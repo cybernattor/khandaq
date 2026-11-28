@@ -17,6 +17,7 @@
     along with qTox.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "src/model/air/airmodel.h"
 #include "src/model/message.h"
 
 #include <tox/tox.h>
@@ -43,7 +44,9 @@ public:
 
 private slots:
     void testSelfMention();
+    void testReplyIsNoMention();
     void testOutgoingMessage();
+    void testOutgoingReplyKeepsItsHeadInTheFirstPart();
     void testIncomingMessage();
 };
 
@@ -106,6 +109,18 @@ void TestMessageProcessor::testSelfMention()
     processedMessage = messageProcessor.processIncomingCoreMessage(false, "NewUserName: hi");
     QVERIFY(messageHasSelfMention(processedMessage));
 
+    // Names outside ASCII are words too: the word boundary has to know Cyrillic and Arabic letters
+    for (const QString& name : {QStringLiteral("Амина Рахимова"), QStringLiteral("أمينة")}) {
+        sharedParams.onUserNameSet(name);
+        processedMessage =
+            messageProcessor.processIncomingCoreMessage(false, name % QStringLiteral(", привет"));
+        QVERIFY2(messageHasSelfMention(processedMessage), qPrintable(name));
+        // A longer word that starts with the name is not a mention
+        processedMessage =
+            messageProcessor.processIncomingCoreMessage(false, name % QStringLiteral("ой"));
+        QVERIFY2(!messageHasSelfMention(processedMessage), qPrintable(name));
+    }
+
     // Regression tests for: https://github.com/qTox/qTox/issues/2119
     {
         // Empty usernames should not match
@@ -117,6 +132,51 @@ void TestMessageProcessor::testSelfMention()
         processedMessage = messageProcessor.processIncomingCoreMessage(false, "a");
         QVERIFY(!messageHasSelfMention(processedMessage));
     }
+}
+
+/**
+ * @brief A reply to my message carries my name in its header and my words in its quote; only the
+ * words its author wrote can mention me.
+ */
+void TestMessageProcessor::testReplyIsNoMention()
+{
+    MessageProcessor::SharedParams sharedParams(tox_max_message_length(), 10 * 1024 * 1024);
+    const QString name = QStringLiteral("Амина Рахимова");
+    sharedParams.onUserNameSet(name);
+    sharedParams.setPublicKey(
+        QStringLiteral("0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"));
+    auto messageProcessor = MessageProcessor(sharedParams);
+    messageProcessor.enableMentions();
+
+    const QString header = QStringLiteral("[KQ|1731400000000|5908ABCD|1731400000000|") % name
+                           % QStringLiteral("]\n") % name % QStringLiteral(": Я возьму проектор\n");
+    // The phones' reply: header, quote, footer, then the words.
+    const QString reply = header % QStringLiteral("[KQ/end]\nОтлично, а я принесу удлинитель");
+    QVERIFY(!messageHasSelfMention(messageProcessor.processIncomingCoreMessage(false, reply)));
+    // Without the footer the first line is the quote.
+    const QString shortReply =
+        QStringLiteral("[KQ|1|5908ABCD|2|") % name % QStringLiteral("]\nЯ возьму проектор\nОтлично");
+    QVERIFY(!messageHasSelfMention(messageProcessor.processIncomingCoreMessage(false, shortReply)));
+    // The older quote.
+    const QString legacy =
+        QStringLiteral("----\n") % name % QStringLiteral(": Я возьму проектор\n----\nОтлично");
+    QVERIFY(!messageHasSelfMention(messageProcessor.processIncomingCoreMessage(false, legacy)));
+    // Markup this build cannot read says nothing to me.
+    const QString poll = QStringLiteral("[KQ|poll|7|") % name % QStringLiteral("?|Да|Нет]");
+    QVERIFY(!messageHasSelfMention(messageProcessor.processIncomingCoreMessage(false, poll)));
+
+    // A reply whose own words name me mentions me, at the place of those words.
+    const QString named = header % QStringLiteral("[KQ/end]\n") % name % QStringLiteral(", а ты?");
+    const Message processed = messageProcessor.processIncomingCoreMessage(false, named);
+    QVERIFY(messageHasSelfMention(processed));
+    QCOMPARE(processed.metadata.front().start, static_cast<size_t>(named.lastIndexOf(name)));
+    QCOMPARE(processed.metadata.front().end,
+             static_cast<size_t>(named.lastIndexOf(name) + name.size()));
+
+    // A mention block with the "@" it puts before the name.
+    const QString mention = QStringLiteral("[KQ|m|ABCDEF12:") % name % QStringLiteral("][KQ/m]@")
+                            % name % QStringLiteral(", ключ от зала у тебя?");
+    QVERIFY(messageHasSelfMention(messageProcessor.processIncomingCoreMessage(false, mention)));
 }
 
 /**
@@ -144,6 +204,71 @@ void TestMessageProcessor::testOutgoingMessage()
 
     // If we have multipart messages we shouldn't split our messages
     QVERIFY(messages.size() == 1);
+}
+
+/**
+ * @brief KHANDAQ (0.2.58): a reply too long for one message goes in parts: the first opens with
+ * the whole head of the reply and some of its words, the others are plain text.
+ */
+void TestMessageProcessor::testOutgoingReplyKeepsItsHeadInTheFirstPart()
+{
+    constexpr uint64_t limit = 120;
+    auto sharedParams = MessageProcessor::SharedParams(limit, 10 * 1024 * 1024);
+    auto messageProcessor = MessageProcessor(sharedParams);
+
+    Air::ReplyMeta reply;
+    reply.localId = 7;
+    reply.authorKey = QStringLiteral("ABCDEF12");
+    reply.timeMs = 1700000000000;
+    reply.authorName = QStringLiteral("Amina");
+    reply.words = QStringLiteral("what time?");
+    const QString head = Air::replyHead(reply);
+    QCOMPARE(head.toUtf8().size(), 56);
+
+    const auto check = [&](const QString& words) {
+        const QString text = head + words;
+        const std::vector<Message> parts =
+            messageProcessor.processOutgoingMessage(false, text, ExtensionSet());
+        QVERIFY(parts.size() >= 2);
+        QString joined;
+        for (size_t i = 0; i < parts.size(); ++i) {
+            QVERIFY(static_cast<uint64_t>(parts[i].content.toUtf8().size()) <= limit);
+            QCOMPARE(Air::replyHeadLength(parts[i].content) > 0, i == 0);
+            joined += parts[i].content;
+        }
+        QCOMPARE(joined, text);
+        // The first part is a reply with words of its own.
+        const Air::MessageText first = Air::readMessageText(parts.front().content);
+        QVERIFY(first.reply);
+        QCOMPARE(first.replyName, QStringLiteral("Amina"));
+        QCOMPARE(first.replyPreview, QStringLiteral("what time?"));
+        QVERIFY(!first.body.isEmpty());
+    };
+    // No line break or space in the words: the only line break within the limit is the one after
+    // the footer, and a cut there would leave the head alone in the first part.
+    check(QString(100, QLatin1Char('y')));
+    // Words with spaces are cut at a space after the head.
+    check(QStringLiteral("word ").repeated(30));
+    // A line break in the words is a place to cut too.
+    check(QStringLiteral("at five\n") + QString(100, QLatin1Char('z')));
+
+    // A head that leaves no room for words is cut as any text is.
+    // The processor keeps a reference to its parameters: they live as long as it does.
+    const auto tightParams = MessageProcessor::SharedParams(40, 10 * 1024 * 1024);
+    auto tight = MessageProcessor(tightParams);
+    const QString text = head + QStringLiteral("ok");
+    QString joined;
+    for (const Message& part : tight.processOutgoingMessage(false, text, ExtensionSet())) {
+        QVERIFY(part.content.toUtf8().size() <= 40);
+        joined += part.content;
+    }
+    QCOMPARE(joined, text);
+
+    // A plain text is cut where it was before: at the last line break within the limit.
+    const QString plain = QStringLiteral("line one\n") + QString(150, QLatin1Char('p'));
+    const std::vector<Message> plainParts =
+        messageProcessor.processOutgoingMessage(false, plain, ExtensionSet());
+    QCOMPARE(plainParts.front().content, QStringLiteral("line one\n"));
 }
 
 /**

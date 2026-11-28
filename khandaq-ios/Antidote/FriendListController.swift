@@ -183,16 +183,7 @@ extension FriendListController: UITableViewDataSource {
                     case .request(let request):
                         self.submanagerFriends.remove(request)
                     case .friend(let friend):
-                        do {
-                            let chat = self.submanagerChats.getOrCreateChat(with: friend)
-
-                            try self.submanagerFriends.remove(friend)
-
-                            self.submanagerChats.removeAllMessages(in: chat, removeChat: true)
-                        }
-                        catch let error as NSError {
-                            handleErrorWithType(.removeFriend, error: error)
-                        }
+                        AirContactRemoval.remove(friend, submanagerChats: self.submanagerChats, submanagerFriends: self.submanagerFriends)
                 }
             })
 
@@ -324,9 +315,14 @@ private extension FriendListController {
         button.addTarget(self, action: action, for: .touchUpInside)
         // KHANDAQ (#132/#133): a bit taller so a two-line title fits on narrow devices.
         button.snp.makeConstraints { $0.height.equalTo(88.0) }
+        // KHANDAQ (accessibility): the card is a button without a title (its words are a label inside),
+        // so it had no accessibility label of its own. The card is one element named by its words; the
+        // icon and the label inside are not read on their own.
+        button.accessibilityLabel = title
 
         let icon = UIImageView()
         icon.isUserInteractionEnabled = false
+        icon.isAccessibilityElement = false
         icon.contentMode = .scaleAspectFit
         icon.tintColor = theme.colorForType(.NormalText)
         if #available(iOS 13.0, *) {
@@ -337,6 +333,7 @@ private extension FriendListController {
 
         let label = UILabel()
         label.isUserInteractionEnabled = false
+        label.isAccessibilityElement = false
         label.text = title
         label.font = UIFont.systemFont(ofSize: 15.0)
         label.textColor = theme.colorForType(.NormalText)

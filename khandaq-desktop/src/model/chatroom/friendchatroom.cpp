@@ -22,7 +22,6 @@
 #include "src/model/dialogs/idialogsmanager.h"
 #include "src/model/friend.h"
 #include "src/model/group.h"
-#include "src/model/status.h"
 #include "src/persistence/settings.h"
 #include "src/widget/contentdialog.h"
 
@@ -43,10 +42,9 @@ QString getShortName(const QString& name)
 }
 
 FriendChatroom::FriendChatroom(Friend* frnd_, IDialogsManager* dialogsManager_,
-    Core& core_, Settings& settings_, GroupList& groupList_)
+    Settings& settings_, GroupList& groupList_)
     : frnd{frnd_}
     , dialogsManager{dialogsManager_}
-    , core{core_}
     , settings{settings_}
     , groupList{groupList_}
 {
@@ -70,11 +68,6 @@ void FriendChatroom::setActive(bool _active)
     }
 }
 
-bool FriendChatroom::canBeInvited() const
-{
-    return Status::isOnline(frnd->getStatus());
-}
-
 int FriendChatroom::getCircleId() const
 {
     return settings.getFriendCircleID(frnd->getPublicKey());
@@ -84,13 +77,6 @@ QString FriendChatroom::getCircleName() const
 {
     const auto circleId = getCircleId();
     return settings.getCircleName(circleId);
-}
-
-void FriendChatroom::inviteToNewGroup()
-{
-    const auto friendId = frnd->getId();
-    const auto groupId = core.createGroup();
-    core.groupInviteFriend(friendId, groupId);
 }
 
 QString FriendChatroom::getAutoAcceptDir() const
@@ -113,13 +99,6 @@ void FriendChatroom::disableAutoAccept()
 bool FriendChatroom::autoAcceptEnabled() const
 {
     return getAutoAcceptDir().isEmpty();
-}
-
-void FriendChatroom::inviteFriend(const Group* group)
-{
-    const auto friendId = frnd->getId();
-    const auto groupId = group->getId();
-    core.groupInviteFriend(friendId, groupId);
 }
 
 QVector<GroupToDisplay> FriendChatroom::getGroups() const

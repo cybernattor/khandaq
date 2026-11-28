@@ -25,12 +25,17 @@
 #include "src/core/coreext.h"
 #include "src/core/dhtserver.h"
 #include "src/core/icoresettings.h"
+#include "src/core/msgv3.h"
 #include "src/core/toxlogger.h"
 #include "src/core/networkdiagnostics.h"
 #include "src/core/reconnectbackoff.h"
 #include "src/core/toxoptions.h"
 #include "src/core/toxstring.h"
 #include "src/core/khandaqlimits.h"
+#include "src/model/air/airgroup.h"
+#include "src/model/air/airgroupleave.h"
+#include "src/model/air/airhistorysync.h"
+#include "src/model/air/airmessagemarks.h"
 #include "src/model/groupinvite.h"
 #include "src/model/status.h"
 #include "src/model/ibootstraplistgenerator.h"
@@ -61,6 +66,7 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <random>
 #include <unordered_map>
@@ -95,6 +101,56 @@ QByteArray parseGroupChatIdHex(const QString& hexInput)
     return bytes;
 }
 
+// QA live F11: the clock of the leaves that wait for their notice, which a change of the wall
+// clock does not move.
+qint64 monotonicMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+// 0.2.56: while files go into groups, the loop turns this often, as for the files of a friend
+// (CoreFile::corefileIterationInterval), and their progress is told this often.
+constexpr unsigned groupFileTurnMs = 10;
+constexpr qint64 groupFileProgressMs = 250;
+// 0.2.57: a file whose chunks all went is kept so long, and so many of them, for the members that
+// ask for chunks they missed. So many resends wait at most; one whose member toxcore takes nothing
+// from tries again this often, and ends after this long: by then toxcore dropped the member. The
+// files that come are looked at this often (Core::checkGroupFileArrivals).
+constexpr qint64 sentGroupFileKeepMs = 10 * 60 * 1000;
+constexpr int sentGroupFilesKept = 32;
+constexpr int groupFileResendsKept = 16;
+constexpr qint64 groupFileResendRetryMs = 250;
+constexpr qint64 groupFileResendRefusedMs = 75 * 1000;
+constexpr qint64 groupFileArrivalsCheckMs = 500;
+
+// The chat id of the group with this number; empty when toxcore has no group with it.
+QByteArray groupChatId(const Tox* tox, uint32_t groupNumber)
+{
+    QByteArray chatId(TOX_GROUP_CHAT_ID_SIZE, '\0');
+    uint8_t* const data = reinterpret_cast<uint8_t*>(chatId.data());
+    Tox_Err_Group_State_Queries error;
+    if (!tox_group_get_chat_id(tox, groupNumber, data, &error)) {
+        return {};
+    }
+    return chatId;
+}
+
+/**
+ * KHANDAQ (beta feedback 2026-11-22): whether toxcore holds the name of ours it was given in a
+ * group. It does at FAIL_SEND too, and tells the name to the members as they connect.
+ */
+bool groupSelfNameHeld(Tox_Err_Group_Self_Name_Set err)
+{
+    return err == TOX_ERR_GROUP_SELF_NAME_SET_OK || err == TOX_ERR_GROUP_SELF_NAME_SET_FAIL_SEND;
+}
+
+// Defined with the friend-assisted join below.
+void forgetFriendAssistedJoin(const QByteArray& chatId);
+// Defined with the files of groups below.
+void ngcForgetFiles();
+
 } // namespace
 
 Core::Core(QThread* coreThread_, IBootstrapListGenerator& bootstrapListGenerator_, const ICoreSettings& settings_)
@@ -123,6 +179,9 @@ Core::~Core()
     coreThread->exit(0);
     coreThread->wait();
 
+    // KHANDAQ (0.2.57, review): what this file keeps of group files was one for every profile of
+    // the process; it is this profile's, and goes with its core.
+    ngcForgetFiles();
     tox.reset();
 }
 
@@ -147,6 +206,11 @@ void Core::registerCallbacks(Tox* tox)
     tox_callback_group_peer_name(tox, onGroupPeerNameChange);
     tox_callback_group_topic(tox, onGroupTopicChange);
     tox_callback_group_self_join(tox, onGroupSelfJoin);
+    tox_callback_group_moderation(tox, onGroupModeration);
+    tox_callback_group_voice_state(tox, onGroupVoiceState);
+    tox_callback_group_privacy_state(tox, onGroupPrivacyState);
+    tox_callback_group_topic_lock(tox, onGroupTopicLock);
+    tox_callback_group_private_message(tox, onGroupPrivateMessage);
     tox_callback_group_join_fail(tox, onGroupJoinFail);
     tox_callback_group_custom_packet(tox, onGroupCustomPacket);
     tox_callback_group_custom_private_packet(tox, onGroupCustomPrivatePacket);
@@ -194,9 +258,11 @@ ToxCorePtr Core::makeToxCore(const QByteArray& savedata, const ICoreSettings& se
         break;
 
     case TOX_ERR_NEW_LOAD_BAD_FORMAT:
+        // KHANDAQ (redesign E20): a save toxcore cannot parse is a damaged file; qTox reported it
+        // as a bad proxy, which sent the person to the network settings.
         qCritical() << "Failed to parse Tox save data";
         if (err) {
-            *err = ToxCoreErrors::BAD_PROXY;
+            *err = ToxCoreErrors::INVALID_SAVE;
         }
         return {};
 
@@ -318,8 +384,7 @@ void Core::onStarted()
     connect(networkManager, &QNetworkConfigurationManager::configurationChanged, this, &Core::onNetworkChanged);
 #endif
 
-    performKhandaqBootstrapBurst();
-
+    // The first turn of the loop asks the bootstrap nodes, the burst among them.
     process(); // starts its own timer
 }
 
@@ -380,7 +445,21 @@ void Core::process()
 
     ASSERT_CORE_THREAD;
 
-    tox_iterate(tox.get(), this);
+    // QA live F11: our leaves whose notice had its time; toxcore lets go of the groups in the
+    // tox_iterate right below.
+    for (const Air::PendingGroupLeaves::Leave& leave : pendingGroupLeaves.takeDue(monotonicMs())) {
+        leaveRecordedGroup(leave, "due");
+    }
+    iterateTox();
+    // 0.2.57: the files of the friends that came back are offered to them again, a moment later.
+    getCoreFile()->process(monotonicMs());
+    // 0.2.56: once toxcore has read the acknowledgements of those before.
+    sendGroupFileChunks();
+    // 0.2.57: the files that come, whose chunks stopped, ask for them again.
+    if (monotonicMs() - groupFileArrivalsCheckedMs >= groupFileArrivalsCheckMs) {
+        groupFileArrivalsCheckedMs = monotonicMs();
+        checkGroupFileArrivals(groupFileArrivalsCheckedMs);
+    }
     ext->process();
     maintainGroups();
 
@@ -389,21 +468,67 @@ void Core::process()
     fflush(stdout);
 #endif
 
-    // TODO(sudden6): recheck if this is still necessary
+    // KHANDAQ (redesign E4): offline, the nodes are asked again every 15 seconds. qTox counted
+    // loop turns instead and asked every 1.2 seconds or so, resolving the names of the bootstrap
+    // nodes on this thread each time.
     if (checkConnection()) {
         ReconnectBackoff::instance().reset();
-        tolerance = CORE_DISCONNECT_TOLERANCE;
-    } else if (!(--tolerance)) {
+    } else if (!bootstrapClock.isValid() || bootstrapClock.elapsed() >= offlineBootstrapIntervalMs) {
         ReconnectBackoff::instance().noteAttempt(QStringLiteral("offline_periodic"), false);
         NetworkDiagnostics::logEvent(QStringLiteral("bootstrap_dht"),
                                      QStringLiteral("attempt=%1").arg(ReconnectBackoff::instance().currentAttempt()));
         bootstrapDht();
-        tolerance = 3 * CORE_DISCONNECT_TOLERANCE;
     }
+    countRelays();
 
     unsigned sleeptime =
         qMin(tox_iteration_interval(tox.get()), getCoreFile()->corefileIterationInterval());
+    // Not while every group with a file waits for a member: nothing of them can go. While the
+    // pace holds the next packet back, the loop sleeps until it may go, or as toxcore asks. The
+    // pace of the relays counts even for a packet to no member over a relay: that costs it a turn
+    // of toxcore's at most.
+    Air::GroupFileQueue::Packet nextGroupFilePacket;
+    const qint64 nowMs = monotonicMs();
+    if (groupFileQueue.next(&nextGroupFilePacket, nowMs) || nextGroupFileResend(nowMs) >= 0) {
+        const qint64 paceMs = qMax(groupFilePace.msUntilReady(nowMs),
+                                   groupFileRelayPace.msUntilReady(nowMs));
+        const qint64 turnMs = qMax<qint64>(groupFileTurnMs, paceMs);
+        sleeptime = static_cast<unsigned>(qMin<qint64>(sleeptime, turnMs));
+    }
     toxTimer->start(sleeptime);
+}
+
+/**
+ * @brief tox_iterate, after which toxcore has let go of the groups we left before it (QA live F11).
+ *
+ * toxcore deletes a group we left in the next tox_iterate, and calls back for it until then: those
+ * callbacks are ignored (ignoresGroup). Only then is the save asked for, as the save holds every
+ * group toxcore still has, and only after it the profile stops keeping the chat id.
+ * A group left during the tox_iterate, by a callback, is deleted by the next one, and so the joins
+ * that wait are run after it. Called with coreLoopLock held.
+ */
+void Core::iterateTox()
+{
+    const QHash<int, QByteArray> exited = exitingGroups;
+    std::vector<std::function<void()>> joins;
+    joins.swap(joinsAfterGroupLeaves);
+
+    tox_iterate(tox.get(), this);
+
+    if (!exited.isEmpty()) {
+        bool kept = false;
+        for (auto it = exited.constBegin(); it != exited.constEnd(); ++it) {
+            exitingGroups.remove(it.key());
+            kept = kept || !it.value().isEmpty();
+        }
+        emit saveRequest();
+        if (kept) {
+            emit pendingGroupLeavesChanged(getPendingGroupLeaves());
+        }
+    }
+    for (const std::function<void()>& join : joins) {
+        join();
+    }
 }
 
 bool Core::checkConnection()
@@ -433,10 +558,17 @@ bool Core::checkConnection()
         emit connected();
     } else if (!toxConnected && isConnected) {
         qDebug() << "Disconnected from the DHT";
+        // The next ask comes after the usual pause: toxcore tries the nodes it knows meanwhile.
+        bootstrapClock.start();
         emit disconnected();
     }
 
     isConnected = toxConnected;
+    const int connection = static_cast<int>(selfConnection);
+    if (connection != lastSelfConnection) {
+        lastSelfConnection = connection;
+        emit selfLinkChanged(connection);
+    }
     return toxConnected;
 }
 
@@ -485,9 +617,47 @@ void Core::onNetworkChanged()
     ReconnectBackoff::instance().noteAttempt(QStringLiteral("network_change"), true);
     qInfo() << "Core: network changed, urgent rebootstrap";
     NetworkDiagnostics::logEvent(QStringLiteral("network_changed"), QStringLiteral("urgent rebootstrap"));
-    tolerance = 0;
-    performKhandaqBootstrapBurst();
+    // While the node stays offline, the next attempt comes after the usual pause (bootstrapDht
+    // starts it again).
     bootstrapDht();
+}
+
+void Core::reconnect()
+{
+    ASSERT_CORE_THREAD;
+    QMutexLocker ml{&coreLoopLock};
+
+    // Pressed again and again, the button would stack bootstraps, each resolving the names of the
+    // bootstrap nodes on this thread: one every two seconds is enough.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - lastNetworkRebootstrapMs < 2000) {
+        return;
+    }
+    lastNetworkRebootstrapMs = now;
+
+    ReconnectBackoff::instance().noteAttempt(QStringLiteral("manual"), true);
+    NetworkDiagnostics::logEvent(QStringLiteral("reconnect_manual"),
+                                 QStringLiteral("asked for in Settings"));
+    bootstrapDht();
+}
+
+void Core::countRelays()
+{
+    ASSERT_CORE_THREAD;
+    constexpr qint64 countEveryMs = 5000;
+    if (relaysCounted.isValid() && relaysCounted.elapsed() < countEveryMs) {
+        return;
+    }
+    relaysCounted.start();
+    // The report of this fork (tox.h): a buffer of that size, cleared to zero bytes.
+    QByteArray report(NetworkDiagnostics::relayReportSize, '\0');
+    tox_get_all_tcp_relays(tox.get(), report.data());
+    const int relays = NetworkDiagnostics::relayCount(report);
+    lastGroupRelays = NetworkDiagnostics::groupRelayCount(report);
+    if (relays != lastRelays) {
+        lastRelays = relays;
+        emit relaysChanged(relays);
+    }
 }
 
 /**
@@ -497,6 +667,7 @@ void Core::bootstrapDht()
 {
     ASSERT_CORE_THREAD;
 
+    bootstrapClock.start();
     performKhandaqBootstrapBurst();
 
     auto const shuffledBootstrapNodes = shuffleBootstrapNodes(bootstrapListGenerator.getBootstrapNodes());
@@ -540,23 +711,49 @@ void Core::onFriendRequest(Tox* tox, const uint8_t* cFriendPk, const uint8_t* cM
                            size_t cMessageSize, void* core)
 {
     std::ignore = tox;
-    std::ignore = cMessage;
-    std::ignore = cMessageSize;
     Core* corePtr = static_cast<Core*>(core);
     const ToxPk friendPk(cFriendPk);
     if (corePtr->hasFriendWithPublicKey(friendPk)) {
         return;
     }
-    corePtr->acceptFriendRequest(friendPk);
+    // Nothing is accepted without the person: the interface drops a blocked key as it lands and
+    // shows any other request, with its message, until it is answered.
+    const QString message = ToxString(cMessage, cMessageSize).getQString();
+    emit corePtr->friendRequestReceived(friendPk, message);
 }
 
 void Core::onFriendMessage(Tox* tox, uint32_t friendId, Tox_Message_Type type, const uint8_t* cMessage,
                            size_t cMessageSize, void* core)
 {
     std::ignore = tox;
-    bool isAction = (type == TOX_MESSAGE_TYPE_ACTION);
-    QString msg = ToxString(cMessage, cMessageSize).getQString();
-    emit static_cast<Core*>(core)->friendMessageReceived(friendId, msg, isAction);
+    // KHANDAQ (msgV3 receipt shown as "_"): every desktop build links the toxcore committed under
+    // buildscripts/toxcore (the zoff99/c-toxcore msgV3 fork the phones use; macOS through
+    // scripts/build-macos-deps.sh, Windows and Linux through their Docker builders and
+    // scripts/build-linux.sh), and it hands this callback a third type as well:
+    // TOX_MESSAGE_TYPE_HIGH_LEVEL_ACK, the receipt for a msgV3 message, whose text is a bare "_".
+    // Everything but an action was taken for a normal message, so a receipt from the iPhone showed
+    // up as a message "_" from it after every message the desktop sent. Only a normal message and
+    // an action are messages, any other type is dropped. The third type is not named here, so this
+    // still builds against an upstream tox.h, which has neither the type nor its packet. The
+    // desktop does not read these receipts: its texts count as delivered by toxcore's own receipt
+    // (onReadReceiptCallback), as before.
+    if (type != TOX_MESSAGE_TYPE_NORMAL && type != TOX_MESSAGE_TYPE_ACTION) {
+        return;
+    }
+    // KHANDAQ (0.2.57): a text from a phone, or from a desktop of 0.2.57, carries the msgV3 trailer:
+    // its words, two zero bytes, its 32-byte id and the time it was sent (src/core/msgv3.h). The
+    // words alone are the message; the id is what a read receipt, an edit, a deletion or a reaction
+    // of it points at. Whoever sends msgV3 waits for the receipt of the third type naming that id:
+    // Android sends such a text again every 30 seconds until one comes (resend_v3_messages), and
+    // shows it delivered only then. So every text with an id gets one, a text that came again too.
+    Core* const corePtr = static_cast<Core*>(core);
+    QByteArray msgV3Id;
+    const QByteArray text = MsgV3::textOf(cMessage, cMessageSize, &msgV3Id, nullptr);
+    if (!msgV3Id.isEmpty()) {
+        corePtr->sendHighLevelAck(friendId, msgV3Id);
+    }
+    const bool isAction = (type == TOX_MESSAGE_TYPE_ACTION);
+    emit corePtr->friendMessageReceived(friendId, ToxString(text).getQString(), isAction, msgV3Id);
 }
 
 void Core::onFriendNameChange(Tox* tox, uint32_t friendId, const uint8_t* cName, size_t cNameSize, void* core)
@@ -630,9 +827,12 @@ void Core::onConnectionStatusChanged(Tox* tox, uint32_t friendId, Tox_Connection
         qWarning() << "tox_callback_friend_connection_status returned unknown enum!";
     }
 
+    emit core->friendLinkChanged(friendId, static_cast<int>(status));
+
     // Ignore Online because it will be emited from onUserStatusChanged
     bool isOffline = friendStatus == Status::Status::Offline;
     if (isOffline) {
+        core->highLevelAcks.remove(friendId);
         emit core->friendStatusChanged(friendId, friendStatus);
         core->checkLastOnline(friendId);
     }
@@ -656,25 +856,54 @@ void Core::onGroupInvite(Tox* tox, uint32_t friendId, const uint8_t* inviteData,
 void Core::onGroupMessage(Tox* tox, uint32_t groupId, uint32_t peerId, Tox_Message_Type type,
                           const uint8_t* cMessage, size_t length, uint32_t messageId, void* vCore)
 {
-    std::ignore = tox;
-    std::ignore = messageId;
     Core* core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
     bool isAction = type == TOX_MESSAGE_TYPE_ACTION;
     QString message = ToxString(cMessage, length).getQString();
-    emit core->groupMessageReceived(groupId, peerId, message, isAction);
+    // KHANDAQ (0.2.57): the author's key is read here, while the peer number is still theirs.
+    // toxcore gives a member's number to the next one who joins once they left, and the main
+    // window reads the signal later: a lookup there could name the newcomer, in the transcript and
+    // in a Report (as files keep the key their BEGIN came with, audit F-5).
+    const ToxPk author =
+        core->getGroupPeerPk(static_cast<int>(groupId), static_cast<int>(peerId));
+    // KHANDAQ (0.2.63): a text a member relayed to us from the history before it came live is
+    // shown once; and a relayed copy of this one, later, is not shown (handleSyncedGroupText).
+    const QByteArray chatId = groupChatId(tox, groupId);
+    if (messageId != 0 && !author.isEmpty() && !chatId.isEmpty()
+        && core->syncedGroupTexts.seen(chatId, author.getByteArray(), messageId, message)) {
+        qDebug() << "Group" << groupId << "text" << messageId
+                 << "came live after its copy from the history; dropped";
+        return;
+    }
+    emit core->groupMessageReceived(groupId, author, message, isAction, messageId);
 }
 
 void Core::onGroupPeerJoin(Tox* tox, uint32_t groupId, uint32_t peerId, void* vCore)
 {
     std::ignore = tox;
     const auto core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
     qDebug() << QString("Group %1 peer %2 joined").arg(groupId).arg(peerId);
+    // QA live F11: a key that said it was leaving and joins again is a member again.
+    const ToxPk joined = core->getGroupPeerPk(static_cast<int>(groupId), static_cast<int>(peerId));
+    if (!joined.isEmpty()) {
+        core->groupLeaveNotices.joined(static_cast<int>(groupId), joined.getByteArray());
+        // KHANDAQ (0.2.63): and the history of a public group is asked of them, as the phones
+        // ask it of a member who joins.
+        core->requestGroupHistoryLater(groupId, joined);
+    }
     emit core->groupPeerlistChanged(groupId);
     // first peers bring the synced shared state — refresh the real group name
     // (Group::setTitle ignores identical titles, so re-emitting is cheap)
-    const QString groupName = core->getGroupName(static_cast<int>(groupId));
-    if (!groupName.isEmpty()) {
-        emit core->groupTitleChanged(static_cast<int>(groupId), QString(), groupName);
+    // KHANDAQ (inbox #13, 27.11): the title the group goes by: its topic, else that name. The name
+    // covered a topic here, which the start of the app shows (loadGroups).
+    const QString groupTitle = core->getGroupTitle(static_cast<int>(groupId));
+    if (!groupTitle.isEmpty()) {
+        emit core->groupTitleChanged(static_cast<int>(groupId), QString(), groupTitle);
     }
 }
 
@@ -689,30 +918,124 @@ void Core::onGroupPeerExit(Tox* tox, uint32_t groupId, uint32_t peerId, Tox_Grou
     std::ignore = partMessage;
     std::ignore = partMessageLength;
     const auto core = static_cast<Core*>(vCore);
-    qDebug() << QString("Group %1 peer %2 left").arg(groupId).arg(peerId);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
+    // QA live F11: the exit a leave notice waited for. The member was gone since the notice, and
+    // stays gone while toxcore still lists it, unconfirmed, after the exit.
+    const bool announced = core->groupLeaveNotices.exited(static_cast<int>(groupId), peerId,
+                                                          QDateTime::currentMSecsSinceEpoch());
+    qDebug() << QString("Group %1 peer %2 left").arg(groupId).arg(peerId)
+             << (announced ? "as it said" : "");
     emit core->groupPeerlistChanged(groupId);
 }
 
 void Core::onGroupSelfJoin(Tox* tox, uint32_t groupId, void* vCore)
 {
-    std::ignore = tox;
     const auto core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
     qDebug() << QString("Group %1 self joined").arg(groupId);
+    // KHANDAQ (beta feedback 2026-11-22): a group joined again, or one that kept a name the
+    // profile had before, takes the name we should have there; the save below keeps it.
+    core->applyGroupSelfName(groupId);
     emit core->saveRequest();
+    // 0.2.56: a group joined by its ID is in that save once it has its shared state, whose name is
+    // never empty; the next start loads it. A member that had none to give leaves it for then.
+    Tox_Err_Group_State_Queries nameError;
+    if (tox_group_get_name_size(tox, groupId, &nameError) > 0) {
+        core->forgetUnsyncedGroupJoin(groupChatId(tox, groupId));
+    }
     // Do NOT kickstart here: we just successfully joined; a reconnect would
     // tear the fresh connection down again and loop join/rejoin forever.
     emit core->groupPeerlistChanged(groupId);
+    // KHANDAQ (0.2.63): what was written while we were away is asked of the members.
+    core->requestGroupHistoryLater(groupId, ToxPk());
     // shared state (incl. the real group name) has just been synced
-    const QString groupName = core->getGroupName(static_cast<int>(groupId));
-    if (!groupName.isEmpty()) {
-        emit core->groupTitleChanged(static_cast<int>(groupId), QString(), groupName);
+    // KHANDAQ (inbox #13, 27.11): and its topic, which toxcore does not call back before we are
+    // connected: the group goes by it, else by that name.
+    const QString groupTitle = core->getGroupTitle(static_cast<int>(groupId));
+    if (!groupTitle.isEmpty()) {
+        emit core->groupTitleChanged(static_cast<int>(groupId), QString(), groupTitle);
     }
+}
+
+void Core::onGroupModeration(Tox* tox, uint32_t groupId, uint32_t sourcePeerId,
+                             uint32_t targetPeerId, Tox_Group_Mod_Event modType, void* vCore)
+{
+    std::ignore = tox;
+    std::ignore = sourcePeerId;
+    std::ignore = targetPeerId;
+    const auto core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
+    qDebug() << QString("Group %1 moderation event %2").arg(groupId).arg(static_cast<int>(modType));
+    emit core->groupModerationChanged(static_cast<int>(groupId));
+    // A removed peer leaves the peer list as well.
+    emit core->groupPeerlistChanged(static_cast<int>(groupId));
+}
+
+void Core::onGroupVoiceState(Tox* tox, uint32_t groupId, Tox_Group_Voice_State voiceState, void* vCore)
+{
+    std::ignore = tox;
+    std::ignore = voiceState;
+    auto* const core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
+    emit core->groupModerationChanged(static_cast<int>(groupId));
+}
+
+void Core::onGroupPrivacyState(Tox* tox, uint32_t groupId, Tox_Group_Privacy_State privacyState,
+                               void* vCore)
+{
+    std::ignore = tox;
+    std::ignore = privacyState;
+    auto* const core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
+    emit core->groupModerationChanged(static_cast<int>(groupId));
+}
+
+void Core::onGroupTopicLock(Tox* tox, uint32_t groupId, Tox_Group_Topic_Lock topicLock, void* vCore)
+{
+    std::ignore = tox;
+    std::ignore = topicLock;
+    auto* const core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
+    // KHANDAQ (inbox #13, 27.11): who may rename the group changed (Air::canRenameGroup).
+    emit core->groupModerationChanged(static_cast<int>(groupId));
+}
+
+void Core::onGroupPrivateMessage(Tox* tox, uint32_t groupId, uint32_t peerId, Tox_Message_Type type,
+                                 const uint8_t* message, size_t length, void* vCore)
+{
+    std::ignore = tox;
+    auto* const core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
+    const ToxPk peerPk = core->getGroupPeerPk(static_cast<int>(groupId), static_cast<int>(peerId));
+    if (peerPk.isEmpty()) {
+        return;
+    }
+    emit core->groupPrivateMessageReceived(static_cast<int>(groupId), peerPk,
+                                           ToxString(message, length).getQString(),
+                                           type == TOX_MESSAGE_TYPE_ACTION);
 }
 
 void Core::onGroupJoinFail(Tox* tox, uint32_t groupId, Tox_Group_Join_Fail failType, void* vCore)
 {
     std::ignore = tox;
     const auto core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
     qWarning() << QString("Group %1 join failed: %2").arg(groupId).arg(static_cast<int>(failType));
     core->kickstartGroupConnection(groupId);
 }
@@ -722,6 +1045,50 @@ void Core::onGroupCustomPacket(Tox* tox, uint32_t groupId, uint32_t peerId, cons
 {
     std::ignore = tox;
     auto core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
+    // QA live F11: a member says it is leaving, and it is gone from the member list at once. Over
+    // a TCP relay the QUIT that follows is often lost: toxcore drops the member only when it times
+    // out, about a minute later, and lists it until then (Air::GroupLeaveNotices).
+    if (Air::isGroupLeaveNotice(data, length)) {
+        const int group = static_cast<int>(groupId);
+        const ToxPk leaving = core->getGroupPeerPk(group, static_cast<int>(peerId));
+        qDebug() << "Group" << groupId << "peer" << peerId << "says it is leaving";
+        if (!leaving.isEmpty()) {
+            core->groupLeaveNotices.note(group, leaving.getByteArray(), peerId,
+                                         QDateTime::currentMSecsSinceEpoch());
+            emit core->groupPeerlistChanged(group);
+            // A notice that no exit follows lapses: the member shows again if toxcore still has it.
+            // Only while the group is still ours: we may have left it in the meantime, and toxcore
+            // may have given its number to another group since.
+            const QByteArray chatId = groupChatId(tox, groupId);
+            QTimer::singleShot(Air::GroupLeaveNotices::windowMs + 1000, core, [core, group, chatId] {
+                QMutexLocker ml{&core->coreLoopLock};
+                const uint32_t groupNumber = static_cast<uint32_t>(group);
+                if (chatId.isEmpty() || core->ignoresGroup(groupNumber)
+                    || groupChatId(core->tox.get(), groupNumber) != chatId) {
+                    return;
+                }
+                emit core->groupPeerlistChanged(group);
+            });
+        }
+        return;
+    }
+    // Edits, deletions and reactions go to the whole group (stage 3, item 10). As on Android, one
+    // that comes privately is not read, nor one of an observer. The sender is resolved now:
+    // toxcore reuses peer ids.
+    if (Air::isGroupMarkPacket(data, length)) {
+        const int group = static_cast<int>(groupId);
+        const int peer = static_cast<int>(peerId);
+        const ToxPk sender = core->getGroupPeerPk(group, peer);
+        if (!sender.isEmpty() && core->getGroupPeerRole(group, peer) != TOX_GROUP_ROLE_OBSERVER) {
+            emit core->groupMessageEffect(static_cast<int>(groupId), sender,
+                                          QByteArray(reinterpret_cast<const char*>(data),
+                                                     static_cast<int>(length)));
+        }
+        return;
+    }
     core->handleNgcFileTransferPacket(groupId, peerId, data, length, false);
 }
 
@@ -730,6 +1097,20 @@ void Core::onGroupCustomPrivatePacket(Tox* tox, uint32_t groupId, uint32_t peerI
 {
     std::ignore = tox;
     auto core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
+    // KHANDAQ (0.2.63): a text of the history, version 1 only: the signed text of version 2 has
+    // the same packet id (02 02) and is dropped with the files' version check below.
+    if (Air::isSyncTextPacket(data, length)) {
+        core->handleSyncedGroupText(groupId, peerId, data, length);
+        return;
+    }
+    // KHANDAQ (26.11.2026): a member offers to become contacts, or accepts our offer (01 61, 01 62).
+    if (Air::isGroupContactPacket(data, length)) {
+        core->handleGroupContactPacket(groupId, peerId, data, length);
+        return;
+    }
     core->handleNgcFileTransferPacket(groupId, peerId, data, length, true);
 }
 
@@ -737,10 +1118,19 @@ void Core::onGroupPeerNameChange(Tox* tox, uint32_t groupId, uint32_t peerId, co
                                  size_t length, void* vCore)
 {
     std::ignore = tox;
+    auto* core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
     const auto newName = ToxString(name, length).getQString();
     qDebug() << QString("Group %1, peer %2, name changed to %3").arg(groupId).arg(peerId).arg(newName);
-    auto* core = static_cast<Core*>(vCore);
     auto peerPk = core->getGroupPeerPk(groupId, peerId);
+    // QA live F11: a member that said it is leaving is not listed; its name would list it again.
+    if (!peerPk.isEmpty()
+        && core->groupLeaveNotices.hides(static_cast<int>(groupId), peerPk.getByteArray(),
+                                         QDateTime::currentMSecsSinceEpoch())) {
+        return;
+    }
     emit core->groupPeerNameChanged(groupId, peerPk, newName);
 }
 
@@ -748,18 +1138,27 @@ void Core::onGroupTopicChange(Tox* tox, uint32_t groupId, uint32_t peerId, const
                               size_t length, void* vCore)
 {
     std::ignore = tox;
+    // toxcore holds the new topic already: getGroupTitle reads it.
+    std::ignore = topic;
+    std::ignore = length;
     Core* core = static_cast<Core*>(vCore);
+    if (core->ignoresGroup(groupId)) {
+        return;
+    }
     emit core->saveRequest();
-    // The NGC group NAME (shared state) is the authoritative display title,
-    // matching the Android client. The topic must not hijack the title.
-    if (!core->getGroupName(static_cast<int>(groupId)).isEmpty()) {
+    // KHANDAQ (inbox #13, 27.11): the topic is the title of the group, as on iOS and Android,
+    // whose rename sets it; an empty one gives the group its name in the group state again. The
+    // name hid every topic here, renames included. Group::setTitle writes the line of the rename
+    // once, under the member who set it when toxcore knows them.
+    const QString groupTitle = core->getGroupTitle(static_cast<int>(groupId));
+    if (groupTitle.isEmpty()) {
         return;
     }
     QString author;
     if (peerId != 0) {
         author = core->getGroupPeerName(groupId, static_cast<int>(peerId));
     }
-    emit core->groupTitleChanged(groupId, author, ToxString(topic, length).getQString());
+    emit core->groupTitleChanged(groupId, author, groupTitle);
 }
 
 /**
@@ -774,14 +1173,37 @@ void Core::onLosslessPacket(Tox* tox, uint32_t friendId,
         core->handleGroupInviteRequestPacket(friendId, data, length);
         return;
     }
+    // Edits, deletions and reactions (stage 3, item 10); toxext packets start with 172.
+    if (Air::isFriendMarkPacket(data, length)) {
+        emit core->friendMessageEffect(friendId, QByteArray(reinterpret_cast<const char*>(data),
+                                                            static_cast<int>(length)));
+        return;
+    }
+    // KHANDAQ (0.2.57): read receipts. A packet 189 of any shape stops here, so that none reaches
+    // toxext, which a desktop of 0.2.56 handed it to and which drops it there.
+    if (Air::isSeenPacket(data, length)) {
+        emit core->friendSeenReceived(friendId, QByteArray(reinterpret_cast<const char*>(data),
+                                                           static_cast<int>(length)));
+        return;
+    }
     core->ext->onLosslessPacket(friendId, data, length);
 }
 
-void Core::onReadReceiptCallback(Tox* tox, uint32_t friendId, uint32_t receipt, void* core)
+void Core::onReadReceiptCallback(Tox* tox, uint32_t friendId, uint32_t receipt, void* vCore)
 {
     std::ignore = tox;
+    Core* const core = static_cast<Core*>(vCore);
+    // KHANDAQ (0.2.57): toxcore confirms our msgV3 receipts like any message, but none of them is a
+    // message the dispatcher sent: it would keep such a number until the friend comes online again.
+    const auto acks = core->highLevelAcks.find(friendId);
+    if (acks != core->highLevelAcks.end() && acks->remove(receipt)) {
+        if (acks->isEmpty()) {
+            core->highLevelAcks.erase(acks);
+        }
+        return;
+    }
     qDebug() << "Core: friend_read_receipt friendId" << friendId << "messageId" << receipt;
-    emit static_cast<Core*>(core)->receiptRecieved(friendId, ReceiptNum{receipt});
+    emit core->receiptRecieved(friendId, ReceiptNum{receipt});
 }
 
 void Core::acceptFriendRequest(const ToxPk& friendPk)
@@ -812,15 +1234,16 @@ QString Core::getFriendRequestErrorMessage(const ToxId& friendId, const QString&
     QMutexLocker ml{&coreLoopLock};
 
     if (!friendId.isValid()) {
-        return tr("Invalid Tox ID", "Error while sending friend request");
+        return tr("The ID is not valid: it has a typo or was not copied whole.",
+                  "Error while sending a request");
     }
 
     if (ToxString(message).size() > tox_max_friend_request_length()) {
-        return tr("Your message is too long!", "Error while sending friend request");
+        return tr("The message is too long for a request.", "Error while sending a request");
     }
 
     if (hasFriendWithPublicKey(friendId.getPublicKey())) {
-        return tr("Friend is already added", "Error while sending friend request");
+        return tr("They are already in your contacts.", "Error while sending a request");
     }
 
     return QString{};
@@ -862,9 +1285,10 @@ void Core::requestFriendship(const ToxId& friendId, const QString& message)
 }
 
 bool Core::sendMessageWithType(uint32_t friendId, const QString& message, Tox_Message_Type type,
-                               ReceiptNum& receipt)
+                               const QByteArray& msgV3Id, quint32 msgV3Time, ReceiptNum& receipt)
 {
-    int size = message.toUtf8().size();
+    QByteArray bytes = message.toUtf8();
+    const int size = bytes.size();
     auto maxSize = static_cast<int>(getMaxMessageSize());
     if (size > maxSize) {
         assert(false);
@@ -873,26 +1297,94 @@ bool Core::sendMessageWithType(uint32_t friendId, const QString& message, Tox_Me
         return false;
     }
 
-    ToxString cMessage(message);
+#ifdef TOX_MSGV3_MSGID_LENGTH
+    // KHANDAQ (0.2.57): a text goes with the msgV3 trailer, as the phones send theirs, so that
+    // their read receipts, edits, deletions and reactions can point at it. A desktop of 0.2.56
+    // reads a text up to its first zero byte (ToxString), so it shows the words alone. The longest
+    // text (getMaxMessageSize) still fits with its trailer.
+    static_assert(MsgV3::guardLength == TOX_MSGV3_GUARD, "the msgV3 guard of the fork");
+    static_assert(MsgV3::idLength == TOX_MSGV3_MSGID_LENGTH, "the msgV3 id of the fork");
+    static_assert(MsgV3::timeLength == TOX_MSGV3_TIMESTAMP_LENGTH, "the msgV3 time of the fork");
+    bytes = MsgV3::withTrailer(bytes, msgV3Id, msgV3Time);
+#else
+    // An upstream toxcore cannot send the receipt of the third type a msgV3 text asks for
+    // (sendHighLevelAck): a phone that got msgV3 from us would wait for receipts that never come.
+    // So the texts go plain, as before.
+    std::ignore = msgV3Id;
+    std::ignore = msgV3Time;
+#endif
+
     Tox_Err_Friend_Send_Message error;
-    receipt = ReceiptNum{tox_friend_send_message(tox.get(), friendId, type, cMessage.data(),
-                                                 cMessage.size(), &error)};
+    receipt = ReceiptNum{tox_friend_send_message(tox.get(), friendId, type,
+                                                 reinterpret_cast<const uint8_t*>(bytes.constData()),
+                                                 static_cast<size_t>(bytes.size()), &error)};
     if (PARSE_ERR(error)) {
         return true;
     }
     return false;
 }
 
-bool Core::sendMessage(uint32_t friendId, const QString& message, ReceiptNum& receipt)
+bool Core::sendMessage(uint32_t friendId, const QString& message, const QByteArray& msgV3Id,
+                       quint32 msgV3Time, ReceiptNum& receipt)
 {
     QMutexLocker ml(&coreLoopLock);
-    return sendMessageWithType(friendId, message, TOX_MESSAGE_TYPE_NORMAL, receipt);
+    return sendMessageWithType(friendId, message, TOX_MESSAGE_TYPE_NORMAL, msgV3Id, msgV3Time, receipt);
 }
 
-bool Core::sendAction(uint32_t friendId, const QString& action, ReceiptNum& receipt)
+bool Core::sendAction(uint32_t friendId, const QString& action, const QByteArray& msgV3Id,
+                      quint32 msgV3Time, ReceiptNum& receipt)
 {
     QMutexLocker ml(&coreLoopLock);
-    return sendMessageWithType(friendId, action, TOX_MESSAGE_TYPE_ACTION, receipt);
+    return sendMessageWithType(friendId, action, TOX_MESSAGE_TYPE_ACTION, msgV3Id, msgV3Time, receipt);
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): confirms a msgV3 text the way the phones do (HelperMessage
+ * send_msgv3_high_level_ack): a message of the third type, "_" with the trailer that names the id
+ * of the text, at the time of the confirmation. Only the fork of toxcore sends this type; an
+ * upstream one would refuse it.
+ */
+void Core::sendHighLevelAck(uint32_t friendId, const QByteArray& msgV3Id)
+{
+#ifdef TOX_MSGV3_MSGID_LENGTH
+    QMutexLocker ml{&coreLoopLock};
+    const QByteArray ack =
+        MsgV3::withTrailer(QByteArrayLiteral("_"), msgV3Id,
+                           static_cast<quint32>(QDateTime::currentSecsSinceEpoch()));
+    Tox_Err_Friend_Send_Message error;
+    const uint32_t ackNumber =
+        tox_friend_send_message(tox.get(), friendId, TOX_MESSAGE_TYPE_HIGH_LEVEL_ACK,
+                                reinterpret_cast<const uint8_t*>(ack.constData()),
+                                static_cast<size_t>(ack.size()), &error);
+    if (error != TOX_ERR_FRIEND_SEND_MESSAGE_OK) {
+        qDebug() << "Core: the msgV3 receipt did not go to friend" << friendId << "error" << error;
+        return;
+    }
+    highLevelAcks[friendId].insert(ackNumber);
+#else
+    std::ignore = friendId;
+    std::ignore = msgV3Id;
+#endif
+}
+
+bool Core::sendSeenReceipt(uint32_t friendId, const QByteArray& packet)
+{
+    return sendFriendLosslessPacket(friendId, packet);
+}
+
+bool Core::sendFriendLosslessPacket(uint32_t friendId, const QByteArray& packet)
+{
+    QMutexLocker ml{&coreLoopLock};
+    Tox_Err_Friend_Custom_Packet error;
+    const bool sent =
+        tox_friend_send_lossless_packet(tox.get(), friendId,
+                                        reinterpret_cast<const uint8_t*>(packet.constData()),
+                                        static_cast<size_t>(packet.size()), &error);
+    if (!sent) {
+        qDebug() << "Core: a lossless packet of" << packet.size() << "bytes did not go to friend"
+                 << friendId << "error" << error;
+    }
+    return sent;
 }
 
 void Core::sendTyping(uint32_t friendId, bool typing)
@@ -906,43 +1398,83 @@ void Core::sendTyping(uint32_t friendId, bool typing)
     }
 }
 
-void Core::sendGroupMessageWithType(int groupId, const QString& message, Tox_Message_Type type)
+Core::SendResult Core::sendGroupMessageWithType(int groupId, const QString& message,
+                                                Tox_Message_Type type, uint32_t& wireId)
 {
     QMutexLocker ml{&coreLoopLock};
+    wireId = 0;
+    const uint32_t groupNumber = static_cast<uint32_t>(groupId);
+
+    // 0.2.56: a group we leave (QA live F11) takes nothing more from us, nor is it connected
+    // again. Its row is gone by then, but for the instance of a group joined by its ID that an
+    // invite replaces: the row goes to the new one, and the text waits for it.
+    if (ignoresGroup(groupNumber)) {
+        qDebug() << "Group" << groupId << "is being left: it takes no text";
+        return SendResult::NotReady;
+    }
 
     // Only revive a genuinely disconnected group; a full reconnect on every
     // outgoing message would drop all peer connections each time we type.
-    reconnectGroupIfDisconnected(static_cast<uint32_t>(groupId));
+    reconnectGroupIfDisconnected(groupNumber);
 
+    // A group message has its own limit, TOX_GROUP_MAX_MESSAGE_LENGTH, larger than the one of a
+    // friend message; toxcore refuses a longer one.
     int size = message.toUtf8().size();
-    auto maxSize = static_cast<int>(getMaxMessageSize());
+    auto maxSize = static_cast<int>(getMaxGroupMessageSize());
     if (size > maxSize) {
-        qCritical() << "Core::sendMessageWithType called with message of size:" << size
+        qCritical() << "Core::sendGroupMessageWithType called with message of size:" << size
                     << "when max is:" << maxSize << ". Ignoring.";
-        return;
+        return SendResult::Failed;
+    }
+
+    // 0.2.56: toxcore takes a text while it has confirmed nobody else, and says it went. Such a
+    // text waits on this device instead, until the group takes it (GroupMessageDispatcher). The
+    // members who said they are leaving count for nobody, as in the list (getGroupPeerList):
+    // toxcore keeps each until its exit arrives, a minute later when that exit is lost.
+    Tox_Err_Group_Is_Connected connectionError;
+    const int32_t connection = tox_group_is_connected(tox.get(), groupNumber, &connectionError);
+    Tox_Err_Group_Peer_Query peerError;
+    uint32_t peerCount = tox_group_peer_count(tox.get(), groupNumber, &peerError);
+    if (peerError == TOX_ERR_GROUP_PEER_QUERY_OK && groupLeaveNotices.hidesAny(groupId)) {
+        peerCount = static_cast<uint32_t>(getGroupPeerList(groupId).size());
+    }
+    if (connectionError != TOX_ERR_GROUP_IS_CONNECTED_OK || peerError != TOX_ERR_GROUP_PEER_QUERY_OK
+        || !Air::groupTakesText(connection, peerCount)) {
+        qDebug() << "Group" << groupId << "takes no text now: connection" << connection << "peers"
+                 << peerCount;
+        return SendResult::NotReady;
     }
 
     ToxString cMsg(message);
     Tox_Err_Group_Send_Message error;
-    tox_group_send_message(tox.get(), groupId, type, cMsg.data(), cMsg.size(), nullptr, &error);
+    // The id is what the members' edits, deletions and reactions point at (stage 3, item 10).
+    uint32_t messageId = 0;
+    tox_group_send_message(tox.get(), groupId, type, cMsg.data(), cMsg.size(), &messageId, &error);
     if (!PARSE_ERR(error)) {
+        // Neither says anything about the text itself: it may go later.
+        if (error == TOX_ERR_GROUP_SEND_MESSAGE_DISCONNECTED
+            || error == TOX_ERR_GROUP_SEND_MESSAGE_FAIL_SEND) {
+            return SendResult::NotReady;
+        }
         emit groupSentFailed(groupId);
-        return;
+        return SendResult::Failed;
     }
+    wireId = messageId;
+    return SendResult::Sent;
 }
 
-void Core::sendGroupMessage(int groupId, const QString& message)
+Core::SendResult Core::sendGroupMessage(int groupId, const QString& message, uint32_t& wireId)
 {
     QMutexLocker ml{&coreLoopLock};
 
-    sendGroupMessageWithType(groupId, message, TOX_MESSAGE_TYPE_NORMAL);
+    return sendGroupMessageWithType(groupId, message, TOX_MESSAGE_TYPE_NORMAL, wireId);
 }
 
-void Core::sendGroupAction(int groupId, const QString& message)
+Core::SendResult Core::sendGroupAction(int groupId, const QString& message, uint32_t& wireId)
 {
     QMutexLocker ml{&coreLoopLock};
 
-    sendGroupMessageWithType(groupId, message, TOX_MESSAGE_TYPE_ACTION);
+    return sendGroupMessageWithType(groupId, message, TOX_MESSAGE_TYPE_ACTION, wireId);
 }
 
 void Core::changeGroupTitle(int groupId, const QString& title)
@@ -952,10 +1484,18 @@ void Core::changeGroupTitle(int groupId, const QString& title)
     ToxString cTitle(title);
     Tox_Err_Group_Topic_Set error;
     tox_group_set_topic(tox.get(), groupId, cTitle.data(), cTitle.size(), &error);
-    if (PARSE_ERR(error)) {
-        emit saveRequest();
-        emit groupTitleChanged(groupId, getUsername(), title);
+    if (!PARSE_ERR(error)) {
+        // KHANDAQ (inbox #13, 27.11): the title stayed locally while toxcore kept the topic it
+        // had. The group keeps its title now, and the window says it was not changed.
+        emit groupTitleChangeFailed(groupId);
+        return;
     }
+    emit saveRequest();
+    // KHANDAQ (inbox #13, 27.11): the title changes now (Group::setName waits for it), with the
+    // line of the rename under our name in the group, as its members see it.
+    const QString selfName = getGroupSelfName(groupId);
+    emit groupTitleChanged(groupId, selfName.isEmpty() ? getUsername() : selfName,
+                           getGroupTitle(groupId));
 }
 
 void Core::removeFriend(uint32_t friendId)
@@ -968,6 +1508,9 @@ void Core::removeFriend(uint32_t friendId)
         emit failedToRemoveFriend(friendId);
         return;
     }
+    // KHANDAQ (0.2.57): a friend added later can get the same number.
+    highLevelAcks.remove(friendId);
+    getCoreFile()->forgetFriend(friendId);
 
     emit saveRequest();
     emit friendRemoved(friendId);
@@ -977,20 +1520,369 @@ void Core::removeGroup(int groupId)
 {
     QMutexLocker ml{&coreLoopLock};
 
-    Tox_Err_Group_Leave error;
-    tox_group_leave(tox.get(), groupId, nullptr, 0, &error);
-    if (PARSE_ERR(error)) {
-        emit saveRequest();
-    }
+    leaveGroupAfterNotice(groupId);
 }
 
 void Core::quitGroupChat(int groupId) const
 {
     QMutexLocker ml{&coreLoopLock};
 
+    // A leave changes what the core holds; the signature stays as it was, and no Core is const.
+    const_cast<Core*>(this)->leaveGroupAfterNotice(groupId);
+}
+
+/**
+ * @brief QA live F11: tells the members that we leave the group, before tox_group_leave.
+ *
+ * toxcore's QUIT that follows is the same one tox_kill sends when the app closes, and Android and iOS
+ * read a QUIT without this notice as an app that closed. Not for the rejoin of a stuck instance
+ * (autoAcceptRequestedGroupInvite), where we stay. Called with coreLoopLock held.
+ * @return Whether toxcore queued the notice.
+ */
+bool Core::sendGroupLeaveNotice(int groupId) const
+{
+    const QByteArray notice = Air::groupLeaveNoticePacket();
+    Tox_Err_Group_Send_Custom_Packet error;
+    const bool sent = tox_group_send_custom_packet(tox.get(), static_cast<uint32_t>(groupId), true,
+                                                   reinterpret_cast<const uint8_t*>(notice.constData()),
+                                                   static_cast<size_t>(notice.size()), &error);
+    qDebug() << "Group" << groupId << "leave notice sent:" << sent << "error:" << static_cast<int>(error);
+    return sent;
+}
+
+bool Core::sendGroupCustomPacket(int groupId, const QByteArray& packet)
+{
+    QMutexLocker ml{&coreLoopLock};
+    Tox_Err_Group_Send_Custom_Packet error;
+    const bool sent =
+        tox_group_send_custom_packet(tox.get(), static_cast<uint32_t>(groupId), true,
+                                     reinterpret_cast<const uint8_t*>(packet.constData()),
+                                     static_cast<size_t>(packet.size()), &error);
+    if (!sent) {
+        qDebug() << "Core: a custom packet of" << packet.size() << "bytes did not go to group"
+                 << groupId << "error" << static_cast<int>(error);
+    }
+    return sent;
+}
+
+/**
+ * @brief QA live F11: our leave of a group, the notice first.
+ *
+ * toxcore deletes a group at the tox_iterate after tox_group_leave, and with it the connections
+ * that still carry the notice. So the group stays while toxcore may resend the notice, and is left
+ * when its time comes (process()); nothing of it is shown meanwhile (ignoresGroup), and the profile
+ * keeps its chat id. A notice that was not queued has nothing to wait for, and neither has one for
+ * a group without another member: toxcore takes that as sent, and nobody gets it nor resends it,
+ * while the group could connect to members only to leave them. Such a group is left at once, and
+ * the save follows the tox_iterate that deletes it (iterateTox). Called with coreLoopLock held.
+ */
+void Core::leaveGroupAfterNotice(int groupId)
+{
+    const uint32_t groupNumber = static_cast<uint32_t>(groupId);
+    groupLeaveNotices.forgetGroup(groupId);
+    // A join by ID asked our friends for an invite: a late one must not join the group again, as
+    // on iOS (OCTSubmanagerGroupsImpl).
+    forgetFriendAssistedJoin(groupChatId(tox.get(), groupNumber));
+    // 0.2.56: nor does the next start join it again.
+    forgetUnsyncedGroupJoin(groupChatId(tox.get(), groupNumber));
+    // KHANDAQ (beta feedback 2026-11-22): nor does a later join take the name it had of its own.
+    if (groupSelfNames.forget(groupChatId(tox.get(), groupNumber))) {
+        emit groupSelfNamesChanged(groupSelfNames.store());
+    }
+    if (sendGroupLeaveNotice(groupId)) {
+        // Our own peer counts as one.
+        Tox_Err_Group_Peer_Query peerError;
+        const uint32_t peerCount = tox_group_peer_count(tox.get(), groupNumber, &peerError);
+        const QByteArray chatId = groupChatId(tox.get(), groupNumber);
+        if (peerError == TOX_ERR_GROUP_PEER_QUERY_OK && peerCount > 1 && !chatId.isEmpty()) {
+            pendingGroupLeaves.record(groupId, chatId, QByteArray(), monotonicMs());
+            qDebug() << "Group" << groupId << "leave pending for"
+                     << Air::PendingGroupLeaves::delayMs << "ms";
+            emit pendingGroupLeavesChanged(getPendingGroupLeaves());
+            return;
+        }
+    }
     Tox_Err_Group_Leave error;
-    tox_group_leave(tox.get(), groupId, nullptr, 0, &error);
-    PARSE_ERR(error);
+    tox_group_leave(tox.get(), groupNumber, nullptr, 0, &error);
+    if (PARSE_ERR(error)) {
+        exitingGroups.insert(groupId, QByteArray());
+    }
+}
+
+/**
+ * @brief QA live F11: a leave that waited for its notice, done now.
+ *
+ * Unless the number no longer holds that group: it is never looked up again by the chat id, which
+ * may be a group joined since. toxcore lets go of the group at the next tox_iterate (iterateTox).
+ * Called with coreLoopLock held.
+ * @param event What brought the leave on, for the log.
+ */
+void Core::leaveRecordedGroup(const Air::PendingGroupLeaves::Leave& leave, const char* event)
+{
+    const uint32_t groupNumber = static_cast<uint32_t>(leave.group);
+    if (groupChatId(tox.get(), groupNumber) != leave.chatId) {
+        qDebug() << "Group" << leave.group << "leave" << event << "- the group is gone";
+        emit pendingGroupLeavesChanged(getPendingGroupLeaves());
+        return;
+    }
+    const QByteArray& part = leave.partMessage;
+    const uint8_t* const partData =
+        part.isEmpty() ? nullptr : reinterpret_cast<const uint8_t*>(part.constData());
+    Tox_Err_Group_Leave error;
+    const bool left = tox_group_leave(tox.get(), groupNumber, partData,
+                                      static_cast<size_t>(part.size()), &error);
+    qDebug() << "Group" << leave.group << "leave" << event << "- left:" << left
+             << "error:" << static_cast<int>(error);
+    if (left) {
+        exitingGroups.insert(leave.group, leave.chatId);
+    } else {
+        emit pendingGroupLeavesChanged(getPendingGroupLeaves());
+    }
+}
+
+/**
+ * @brief QA live F11: the join of a group that we are leaving.
+ *
+ * The members were told that we leave, and we stay gone for them until we join again: so the old
+ * instance is left now, without another notice, and @a join runs once toxcore deleted it, after the
+ * next tox_iterate (iterateTox), since toxcore refuses to join a chat id it still has. The group
+ * shows when it is joined (groupJoined). Called with coreLoopLock held.
+ * @return The number of the old instance then; UINT32_MAX when we are not leaving the group, and
+ * the caller joins it at once.
+ */
+uint32_t Core::replaceLeavingGroup(const QByteArray& chatId, std::function<void()> join)
+{
+    Air::PendingGroupLeaves::Leave cancelled;
+    if (pendingGroupLeaves.cancel(chatId, &cancelled)) {
+        const uint32_t groupNumber = static_cast<uint32_t>(cancelled.group);
+        bool left = false;
+        Tox_Err_Group_Leave error = TOX_ERR_GROUP_LEAVE_OK;
+        if (groupChatId(tox.get(), groupNumber) == chatId) {
+            left = tox_group_leave(tox.get(), groupNumber, nullptr, 0, &error);
+        }
+        qDebug() << "Group" << cancelled.group << "leave cancelled by rejoin - left:" << left
+                 << "error:" << static_cast<int>(error);
+        emit pendingGroupLeavesChanged(getPendingGroupLeaves());
+        if (!left) {
+            return std::numeric_limits<uint32_t>::max();
+        }
+        exitingGroups.insert(cancelled.group, QByteArray());
+        joinsAfterGroupLeaves.push_back(std::move(join));
+        return groupNumber;
+    }
+    for (auto it = exitingGroups.begin(); it != exitingGroups.end(); ++it) {
+        if (groupChatId(tox.get(), static_cast<uint32_t>(it.key())) != chatId) {
+            continue;
+        }
+        if (!it.value().isEmpty()) {
+            // Joined again: it is not left at the next start.
+            it.value().clear();
+            emit pendingGroupLeavesChanged(getPendingGroupLeaves());
+        }
+        joinsAfterGroupLeaves.push_back(std::move(join));
+        return static_cast<uint32_t>(it.key());
+    }
+    return std::numeric_limits<uint32_t>::max();
+}
+
+/**
+ * @brief QA live F11: whether toxcore's callbacks for this group are ignored: we leave it, and for
+ * the person it is gone. No UI, history, notification, receipt or answer to a packet comes of it.
+ * Called with coreLoopLock held.
+ */
+bool Core::ignoresGroup(uint32_t groupNumber) const
+{
+    const int group = static_cast<int>(groupNumber);
+    return pendingGroupLeaves.containsGroup(group) || exitingGroups.contains(group);
+}
+
+void Core::leaveStoredGroups(const QString& stored)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    for (const QByteArray& chatId : Air::PendingGroupLeaves::parseStore(stored)) {
+        const uint8_t* const id = reinterpret_cast<const uint8_t*>(chatId.constData());
+        Tox_Err_Group_State_Queries stateError;
+        const uint32_t groupNumber = tox_group_by_chat_id(tox.get(), id, &stateError);
+        if (stateError != TOX_ERR_GROUP_STATE_QUERIES_OK
+            || groupNumber == std::numeric_limits<uint32_t>::max()) {
+            qDebug() << "Group leave finished at start - the group is gone";
+            continue;
+        }
+        Tox_Err_Group_Leave error;
+        const bool left = tox_group_leave(tox.get(), groupNumber, nullptr, 0, &error);
+        qDebug() << "Group" << groupNumber << "leave finished at start - left:" << left
+                 << "error:" << static_cast<int>(error);
+        if (left) {
+            exitingGroups.insert(static_cast<int>(groupNumber), chatId);
+        }
+    }
+    const QString kept = getPendingGroupLeaves();
+    if (kept != stored) {
+        emit pendingGroupLeavesChanged(kept);
+    }
+}
+
+void Core::rejoinStoredGroups(const QString& stored)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    for (const QByteArray& chatId : Air::PendingGroupLeaves::parseStore(stored)) {
+        const uint8_t* const id = reinterpret_cast<const uint8_t*>(chatId.constData());
+        Tox_Err_Group_State_Queries stateError;
+        const uint32_t loaded = tox_group_by_chat_id(tox.get(), id, &stateError);
+        if (stateError == TOX_ERR_GROUP_STATE_QUERIES_OK
+            && loaded != std::numeric_limits<uint32_t>::max()) {
+            qDebug() << "Group" << loaded << "joined by its ID had synced before the app closed";
+            continue;
+        }
+        // KHANDAQ (beta feedback 2026-11-22): with the name we have there.
+        const ToxString cSelfName(groupSelfNameFor(chatId));
+        Tox_Err_Group_Join error;
+        const uint32_t groupNumber = tox_group_join(tox.get(), id, cSelfName.data(),
+                                                    cSelfName.size(), nullptr, 0, &error);
+        qDebug() << "Group joined by its ID again at start:" << groupNumber
+                 << "error:" << static_cast<int>(error);
+        if (error != TOX_ERR_GROUP_JOIN_OK || groupNumber == std::numeric_limits<uint32_t>::max()) {
+            continue;
+        }
+        unsyncedGroupJoins.append(chatId);
+        // Friends come online later: their invite is asked for then as well.
+        requestGroupInviteFromFriends(chatId);
+    }
+    const QString kept = getUnsyncedGroupJoins();
+    if (kept != stored) {
+        emit unsyncedGroupJoinsChanged(kept);
+    }
+}
+
+QString Core::getUnsyncedGroupJoins() const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    // The same lines as the leaves: the chat ids in hex.
+    return Air::PendingGroupLeaves::store(unsyncedGroupJoins);
+}
+
+/**
+ * @brief 0.2.56: a group joined by its ID that synced, or that we leave: the profile keeps its
+ * chat id no more. Called with coreLoopLock held.
+ */
+void Core::forgetUnsyncedGroupJoin(const QByteArray& chatId)
+{
+    if (!chatId.isEmpty() && unsyncedGroupJoins.removeAll(chatId) > 0) {
+        emit unsyncedGroupJoinsChanged(getUnsyncedGroupJoins());
+    }
+}
+
+void Core::restoreGroupSelfNames(const QString& stored)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    groupSelfNames = Air::GroupSelfNames::parseStore(stored);
+}
+
+QString Core::getGroupSelfNames() const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    return groupSelfNames.store();
+}
+
+/**
+ * @brief The numbers of the groups toxcore holds: those it lists (tox_group_get_grouplist), which
+ * are the ones it saves, then the ones joined by their ID that have not synced yet
+ * (rejoinStoredGroups). Called with coreLoopLock held.
+ */
+std::vector<uint32_t> Core::heldGroupNumbers() const
+{
+    const uint32_t groupCount = tox_group_get_number_groups(tox.get());
+    std::vector<uint32_t> groupNumbers(groupCount);
+    if (groupCount > 0) {
+        tox_group_get_grouplist(tox.get(), groupNumbers.data());
+    }
+    // 0.2.56: toxcore lists only the groups it saves; one joined by its ID shows before it synced
+    // as well.
+    for (const QByteArray& chatId : unsyncedGroupJoins) {
+        const uint8_t* const id = reinterpret_cast<const uint8_t*>(chatId.constData());
+        Tox_Err_Group_State_Queries stateError;
+        const uint32_t groupNumber = tox_group_by_chat_id(tox.get(), id, &stateError);
+        const bool listed =
+            std::find(groupNumbers.begin(), groupNumbers.end(), groupNumber) != groupNumbers.end();
+        if (stateError == TOX_ERR_GROUP_STATE_QUERIES_OK
+            && groupNumber != std::numeric_limits<uint32_t>::max() && !listed) {
+            groupNumbers.push_back(groupNumber);
+        }
+    }
+    return groupNumbers;
+}
+
+/**
+ * @brief KHANDAQ (beta feedback 2026-11-22): the name we join the group with, or give it again:
+ * its own, else the profile name, else the one toxcore needs for a profile without a name. An
+ * empty chat id is a group not founded yet. Called with coreLoopLock held.
+ */
+QString Core::groupSelfNameFor(const QByteArray& chatId) const
+{
+    const QString name = groupSelfNames.nameFor(chatId, getUsername());
+    return name.isEmpty() ? tr("User") : name;
+}
+
+/**
+ * @brief KHANDAQ (beta feedback 2026-11-22): gives the group the name we should have there
+ * (groupSelfNameFor) when toxcore holds another: a name the profile had before, or the one a
+ * join took. Not to a group we are leaving. Called with coreLoopLock held.
+ * @return Whether toxcore took a new name, which the next save keeps.
+ */
+bool Core::applyGroupSelfName(uint32_t groupNumber)
+{
+    if (ignoresGroup(groupNumber)) {
+        return false;
+    }
+    const QByteArray chatId = groupChatId(tox.get(), groupNumber);
+    if (chatId.isEmpty()) {
+        return false;
+    }
+    const QString wanted = groupSelfNameFor(chatId);
+    if (!Air::needsGroupSelfName(getGroupSelfName(static_cast<int>(groupNumber)), wanted)) {
+        return false;
+    }
+    const ToxString cName(wanted);
+    Tox_Err_Group_Self_Name_Set error;
+    tox_group_self_set_name(tox.get(), groupNumber, cName.data(), cName.size(), &error);
+    qDebug() << "Group" << groupNumber << "given our name, error" << static_cast<int>(error);
+    return groupSelfNameHeld(error);
+}
+
+QString Core::getPendingGroupLeaves() const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    QList<QByteArray> chatIds = pendingGroupLeaves.chatIds();
+    for (const QByteArray& chatId : exitingGroups) {
+        if (!chatId.isEmpty() && !chatIds.contains(chatId)) {
+            chatIds.append(chatId);
+        }
+    }
+    return Air::PendingGroupLeaves::store(chatIds);
+}
+
+void Core::leavePendingGroupsNow()
+{
+    if (QThread::currentThread() != coreThread.get() && coreThread->isRunning()) {
+        // The tox_iterate below calls back as the loop does: on the thread of the node.
+        QMetaObject::invokeMethod(this, &Core::leavePendingGroupsNow, Qt::BlockingQueuedConnection);
+        return;
+    }
+
+    QMutexLocker ml{&coreLoopLock};
+
+    for (const Air::PendingGroupLeaves::Leave& leave : pendingGroupLeaves.takeAll()) {
+        leaveRecordedGroup(leave, "flushed");
+    }
+    if (!exitingGroups.isEmpty()) {
+        iterateTox();
+    }
 }
 
 /**
@@ -1030,6 +1922,11 @@ void Core::setUsername(const QString& username)
         return;
     }
 
+    // KHANDAQ (beta feedback 2026-11-22): toxcore gives the profile name to friends only. Every
+    // group without a name of our own takes it as well; one with its own keeps that.
+    for (const uint32_t groupNumber : heldGroupNumbers()) {
+        applyGroupSelfName(groupNumber);
+    }
     emit usernameSet(username);
     emit saveRequest();
 }
@@ -1204,19 +2101,22 @@ void Core::loadGroups()
 {
     QMutexLocker ml{&coreLoopLock};
 
-    const uint32_t groupCount = tox_group_get_number_groups(tox.get());
-    if (groupCount == 0) {
-        return;
-    }
-
-    std::vector<uint32_t> groupNumbers(groupCount);
-    tox_group_get_grouplist(tox.get(), groupNumbers.data());
-
-    for (uint32_t groupNumber : groupNumbers) {
+    bool named = false;
+    for (uint32_t groupNumber : heldGroupNumbers()) {
+        // QA live F11: a group whose leave the profile kept was left by leaveStoredGroups, and
+        // toxcore lists it until the first tox_iterate.
+        if (ignoresGroup(groupNumber)) {
+            continue;
+        }
+        // KHANDAQ (beta feedback 2026-11-22): a group saved with a name the profile had before
+        // takes the one we should have there. A group we founded hears of no join of ours
+        // (onGroupSelfJoin), so it is given here, before any member connects.
+        named = applyGroupSelfName(groupNumber) || named;
         Tox_Err_Group_State_Queries error;
         QString name;
         const GroupId persistentId = getGroupPersistentId(groupNumber);
-        const QString defaultName = tr("Groupchat %1").arg(persistentId.toString().left(8));
+        //: Name of a group that has none; %1 is the start of the group key
+        const QString defaultName = tr("Group %1").arg(persistentId.toString().left(8));
 
         size_t topicSize = tox_group_get_topic_size(tox.get(), groupNumber, &error);
         if (PARSE_ERR(error) && topicSize > 0) {
@@ -1239,6 +2139,9 @@ void Core::loadGroups()
         }
         reconnectGroupIfDisconnected(groupNumber);
         emit emptyGroupCreated(groupNumber, persistentId, name);
+    }
+    if (named) {
+        emit saveRequest();
     }
 }
 
@@ -1294,7 +2197,21 @@ QVector<uint32_t> Core::getGroupPeerList(int groupId) const
     if (!PARSE_ERR(error)) {
         return {};
     }
-    return peers;
+    if (!groupLeaveNotices.hidesAny(groupId)) {
+        return peers;
+    }
+    // QA live F11: a member that said it is leaving is not listed (Air::GroupLeaveNotices).
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QVector<uint32_t> listed;
+    listed.reserve(peers.size());
+    for (const uint32_t peerId : peers) {
+        const ToxPk peerPk = getGroupPeerPk(groupId, static_cast<int>(peerId));
+        if (!peerPk.isEmpty() && groupLeaveNotices.hides(groupId, peerPk.getByteArray(), now)) {
+            continue;
+        }
+        listed.append(peerId);
+    }
+    return listed;
 }
 
 /**
@@ -1309,6 +2226,10 @@ uint32_t Core::getGroupNumberPeers(int groupId) const
     uint32_t count = tox_group_peer_count(tox.get(), groupId, &error);
     if (!PARSE_ERR(error)) {
         return std::numeric_limits<uint32_t>::max();
+    }
+    if (groupLeaveNotices.hidesAny(groupId)) {
+        // QA live F11: without the members that said they are leaving, as getGroupPeerList.
+        return static_cast<uint32_t>(getGroupPeerList(groupId).size());
     }
 
     return count;
@@ -1332,6 +2253,33 @@ QString Core::getGroupName(int groupId) const
         return QString{};
     }
     return ToxString(nameBuf.data(), nameSize).getQString().trimmed();
+}
+
+QString Core::getGroupTopic(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    const uint32_t groupNumber = static_cast<uint32_t>(groupId);
+    Tox_Err_Group_State_Queries error;
+    const size_t topicSize = tox_group_get_topic_size(tox.get(), groupNumber, &error);
+    if (error != TOX_ERR_GROUP_STATE_QUERIES_OK || topicSize == 0) {
+        return QString{};
+    }
+    std::vector<uint8_t> topicBuf(topicSize);
+    if (!tox_group_get_topic(tox.get(), groupNumber, topicBuf.data(), &error)
+        || error != TOX_ERR_GROUP_STATE_QUERIES_OK) {
+        return QString{};
+    }
+    // As the start of the app reads it (loadGroups).
+    return ToxString(topicBuf.data(), topicSize).getQString();
+}
+
+QString Core::getGroupTitle(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    const QString topic = getGroupTopic(groupId);
+    return topic.isEmpty() ? getGroupName(groupId) : topic;
 }
 
 /**
@@ -1358,6 +2306,35 @@ QString Core::getGroupPeerName(int groupId, int peerId) const
 /**
  * @brief Get the public key of a peer of a group
  */
+ToxPk Core::getGroupSelfPublicKey(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    uint8_t selfPk[TOX_GROUP_PEER_PUBLIC_KEY_SIZE] = {0x00};
+    Tox_Err_Group_Self_Query error;
+    if (!tox_group_self_get_public_key(tox.get(), static_cast<uint32_t>(groupId), selfPk, &error)) {
+        return ToxPk{};
+    }
+    return ToxPk(selfPk);
+}
+
+QString Core::getGroupSelfName(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    const uint32_t groupNumber = static_cast<uint32_t>(groupId);
+    Tox_Err_Group_Self_Query error;
+    const size_t size = tox_group_self_get_name_size(tox.get(), groupNumber, &error);
+    if (error != TOX_ERR_GROUP_SELF_QUERY_OK || size == 0) {
+        return QString();
+    }
+    std::vector<uint8_t> name(size);
+    if (!tox_group_self_get_name(tox.get(), groupNumber, name.data(), &error)) {
+        return QString();
+    }
+    return ToxString(name.data(), size).getQString();
+}
+
 ToxPk Core::getGroupPeerPk(int groupId, int peerId) const
 {
     QMutexLocker ml{&coreLoopLock};
@@ -1420,11 +2397,198 @@ bool Core::getGroupAvEnabled(int groupId) const
     return false;
 }
 
+uint32_t Core::getGroupSelfPeerId(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_Self_Query error;
+    const uint32_t peerId =
+        tox_group_self_get_peer_id(tox.get(), static_cast<uint32_t>(groupId), &error);
+    if (error != TOX_ERR_GROUP_SELF_QUERY_OK) {
+        return std::numeric_limits<uint32_t>::max();
+    }
+    return peerId;
+}
+
+Tox_Group_Role Core::getGroupSelfRole(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_Self_Query error;
+    const Tox_Group_Role role =
+        tox_group_self_get_role(tox.get(), static_cast<uint32_t>(groupId), &error);
+    // Unknown is treated as an ordinary member: it shows nothing that member could not do.
+    return error == TOX_ERR_GROUP_SELF_QUERY_OK ? role : TOX_GROUP_ROLE_USER;
+}
+
+Tox_Group_Role Core::getGroupPeerRole(int groupId, int peerId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_Peer_Query error;
+    const Tox_Group_Role role = tox_group_peer_get_role(tox.get(), static_cast<uint32_t>(groupId),
+                                                        static_cast<uint32_t>(peerId), &error);
+    return error == TOX_ERR_GROUP_PEER_QUERY_OK ? role : TOX_GROUP_ROLE_USER;
+}
+
+bool Core::isGroupPeerOnline(int groupId, int peerId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_Peer_Query error;
+    const Tox_Connection connection =
+        tox_group_peer_get_connection_status(tox.get(), static_cast<uint32_t>(groupId),
+                                             static_cast<uint32_t>(peerId), &error);
+    // toxcore says TCP for any member it has no direct path to (Air::groupPeerReachable).
+    return error == TOX_ERR_GROUP_PEER_QUERY_OK
+           && Air::groupPeerReachable(static_cast<int>(connection), lastGroupRelays);
+}
+
+int Core::getGroupConnection(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_Is_Connected error;
+    const int32_t connection =
+        tox_group_is_connected(tox.get(), static_cast<uint32_t>(groupId), &error);
+    return error == TOX_ERR_GROUP_IS_CONNECTED_OK ? connection : -1;
+}
+
+Tox_Group_Voice_State Core::getGroupVoiceState(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_State_Queries error;
+    const Tox_Group_Voice_State voice =
+        tox_group_get_voice_state(tox.get(), static_cast<uint32_t>(groupId), &error);
+    return error == TOX_ERR_GROUP_STATE_QUERIES_OK ? voice : TOX_GROUP_VOICE_STATE_ALL;
+}
+
+Tox_Group_Privacy_State Core::getGroupPrivacyState(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_State_Queries error;
+    const Tox_Group_Privacy_State privacy =
+        tox_group_get_privacy_state(tox.get(), static_cast<uint32_t>(groupId), &error);
+    return error == TOX_ERR_GROUP_STATE_QUERIES_OK ? privacy : TOX_GROUP_PRIVACY_STATE_PUBLIC;
+}
+
+Tox_Group_Topic_Lock Core::getGroupTopicLock(int groupId) const
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_State_Queries error;
+    const Tox_Group_Topic_Lock lock =
+        tox_group_get_topic_lock(tox.get(), static_cast<uint32_t>(groupId), &error);
+    return error == TOX_ERR_GROUP_STATE_QUERIES_OK ? lock : TOX_GROUP_TOPIC_LOCK_DISABLED;
+}
+
+uint32_t Core::getMaxGroupMessageSize()
+{
+    return TOX_GROUP_MAX_MESSAGE_LENGTH;
+}
+
+bool Core::setGroupPeerRole(int groupId, int peerId, Tox_Group_Role role)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_Mod_Set_Role error;
+    tox_group_mod_set_role(tox.get(), static_cast<uint32_t>(groupId), static_cast<uint32_t>(peerId),
+                           role, &error);
+    if (error != TOX_ERR_GROUP_MOD_SET_ROLE_OK) {
+        qWarning() << "Group" << groupId << "could not set the role of peer" << peerId << ":" << error;
+        return false;
+    }
+    emit saveRequest();
+    return true;
+}
+
+bool Core::kickGroupPeer(int groupId, int peerId)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_Mod_Kick_Peer error;
+    tox_group_mod_kick_peer(tox.get(), static_cast<uint32_t>(groupId),
+                            static_cast<uint32_t>(peerId), &error);
+    if (error != TOX_ERR_GROUP_MOD_KICK_PEER_OK) {
+        qWarning() << "Group" << groupId << "could not remove peer" << peerId << ":" << error;
+        return false;
+    }
+    emit saveRequest();
+    return true;
+}
+
+bool Core::setGroupPrivacyState(int groupId, Tox_Group_Privacy_State privacyState)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Tox_Err_Group_Founder_Set_Privacy_State error;
+    tox_group_founder_set_privacy_state(tox.get(), static_cast<uint32_t>(groupId), privacyState,
+                                        &error);
+    if (error != TOX_ERR_GROUP_FOUNDER_SET_PRIVACY_STATE_OK) {
+        qWarning() << "Group" << groupId << "could not set the privacy state" << privacyState << ":"
+                   << error;
+        return false;
+    }
+    emit saveRequest();
+    return true;
+}
+
+bool Core::setGroupSelfName(int groupId, const QString& name)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    const uint32_t groupNumber = static_cast<uint32_t>(groupId);
+    const QByteArray chatId = groupChatId(tox.get(), groupNumber);
+    if (name.isEmpty() || chatId.isEmpty() || ignoresGroup(groupNumber)) {
+        return false;
+    }
+    if (name != getGroupSelfName(groupId)) {
+        const ToxString cName(name);
+        Tox_Err_Group_Self_Name_Set error;
+        tox_group_self_set_name(tox.get(), groupNumber, cName.data(), cName.size(), &error);
+        if (!groupSelfNameHeld(error)) {
+            qWarning() << "Group" << groupId << "refused our name there, error"
+                       << static_cast<int>(error);
+            return false;
+        }
+        emit saveRequest();
+    }
+    if (groupSelfNames.choose(chatId, name, getUsername())) {
+        emit groupSelfNamesChanged(groupSelfNames.store());
+    }
+    return true;
+}
+
+bool Core::sendGroupPrivateMessage(int groupId, int peerId, const QString& message)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    const ToxString cMessage(message);
+    if (cMessage.size() == 0 || cMessage.size() > getMaxGroupMessageSize()) {
+        return false;
+    }
+    Tox_Err_Group_Send_Private_Message error;
+    tox_group_send_private_message(tox.get(), static_cast<uint32_t>(groupId),
+                                   static_cast<uint32_t>(peerId), TOX_MESSAGE_TYPE_NORMAL,
+                                   cMessage.data(), cMessage.size(), &error);
+    if (error != TOX_ERR_GROUP_SEND_PRIVATE_MESSAGE_OK) {
+        qWarning() << "Group" << groupId << "private message to peer" << peerId << "failed:" << error;
+        return false;
+    }
+    return true;
+}
+
 /**
  * @brief Accept a groupchat invite.
  * @param inviteInfo Object which contains info about group invitation
  *
- * @return Conference number on success, UINT32_MAX on failure.
+ * @return Conference number on success, UINT32_MAX on failure. An invite into a group we are
+ * leaving, or one joined by its ID that never synced, is accepted once toxcore let go of that
+ * instance: the number is that instance's then, the group shows when it is joined (groupJoined),
+ * and groupInviteAcceptFailed says when it is not. One joined by its ID stays while the inviter
+ * is away: the invite is refused at once then.
  */
 uint32_t Core::joinGroupchat(const GroupInvite& inviteInfo)
 {
@@ -1434,18 +2598,81 @@ uint32_t Core::joinGroupchat(const GroupInvite& inviteInfo)
     const QByteArray invite = inviteInfo.getInvite();
     const uint8_t* const inviteData = reinterpret_cast<const uint8_t*>(invite.constData());
     const size_t inviteLength = static_cast<size_t>(invite.length());
+    // The chat id of the group when toxcore holds no instance of it: the accept begins one.
+    QByteArray newChatId;
 
-    QString selfName = getUsername();
-    if (selfName.isEmpty()) {
-        selfName = tr("User");
+    // QA live F11: an invite into a group we are leaving is accepted once toxcore let go of it.
+    // The invite starts with the chat id.
+    if (invite.size() >= TOX_GROUP_CHAT_ID_SIZE) {
+        const QByteArray chatId = invite.left(TOX_GROUP_CHAT_ID_SIZE);
+        const uint32_t leavingNum = replaceLeavingGroup(chatId, [this, inviteInfo] {
+            acceptDeferredGroupInvite(inviteInfo, std::numeric_limits<uint32_t>::max());
+        });
+        if (leavingNum != std::numeric_limits<uint32_t>::max()) {
+            return leavingNum;
+        }
+        // 0.2.56: toxcore takes an invite into a group it has already (gc_accept_invite does not
+        // look, unlike a join by its ID), and would then hold the group twice. It hands over no
+        // invite into such a group, but an invitation kept with the profile can be joined after
+        // the group was joined by its ID.
+        Tox_Err_Group_State_Queries stateError;
+        const uint32_t existingNum = tox_group_by_chat_id(
+            tox.get(), reinterpret_cast<const uint8_t*>(chatId.constData()), &stateError);
+        if (stateError == TOX_ERR_GROUP_STATE_QUERIES_OK
+            && existingNum != std::numeric_limits<uint32_t>::max()) {
+            Tox_Err_Group_State_Queries nameError;
+            if (tox_group_get_name_size(tox.get(), existingNum, &nameError) > 0) {
+                // It synced, and holds our place in the group: it opens, as a join by its ID does.
+                return joinGroupByChatId(chatId);
+            }
+            // It never synced, so nothing of it is lost: it is left without a notice, and the
+            // invite accepted once toxcore let go of it, as for a group we are leaving. Not while
+            // the inviter is away or no longer a friend: toxcore refuses the invite then
+            // (FAIL_SEND, the friend not found), and the group would go for nothing.
+            Tox_Err_Friend_Query friendError;
+            if (tox_friend_get_connection_status(tox.get(), friendId, &friendError)
+                == TOX_CONNECTION_NONE) {
+                qDebug() << "Group" << existingNum << "is kept: the inviter of its invite is away";
+                return std::numeric_limits<uint32_t>::max();
+            }
+            Tox_Err_Group_Leave leaveError;
+            if (tox_group_leave(tox.get(), existingNum, nullptr, 0, &leaveError)) {
+                qDebug() << "Group" << existingNum << "that never synced is replaced by an invite";
+                exitingGroups.insert(static_cast<int>(existingNum), QByteArray());
+                joinsAfterGroupLeaves.push_back([this, inviteInfo, existingNum] {
+                    acceptDeferredGroupInvite(inviteInfo, existingNum);
+                });
+                return existingNum;
+            }
+        } else {
+            newChatId = chatId;
+        }
     }
-    ToxString cSelfName(selfName);
+
+    // KHANDAQ (beta feedback 2026-11-22): a group joined again by an invitation takes the name we
+    // had there of our own.
+    const ToxString cSelfName(groupSelfNameFor(invite.left(TOX_GROUP_CHAT_ID_SIZE)));
 
     qDebug() << QString("Accepting NGC group invite from friend %1").arg(friendId);
     Tox_Err_Group_Invite_Accept error;
     const uint32_t groupNum = tox_group_invite_accept(tox.get(), friendId, inviteData, inviteLength,
                                                       cSelfName.data(), cSelfName.size(), nullptr, 0, &error);
     if (!PARSE_ERR(error) || groupNum == std::numeric_limits<uint32_t>::max()) {
+        // 0.2.56: toxcore keeps the group it began when it could not tell the inviter, who is away
+        // (gc_accept_invite): none of the group ever learns of it, and a join by its ID would take
+        // it for the group. It is left; toxcore lets go of it at its next turn.
+        if (!newChatId.isEmpty()) {
+            Tox_Err_Group_State_Queries keptError;
+            const uint32_t keptNum = tox_group_by_chat_id(
+                tox.get(), reinterpret_cast<const uint8_t*>(newChatId.constData()), &keptError);
+            Tox_Err_Group_Leave leaveError;
+            if (keptError == TOX_ERR_GROUP_STATE_QUERIES_OK
+                && keptNum != std::numeric_limits<uint32_t>::max()
+                && tox_group_leave(tox.get(), keptNum, nullptr, 0, &leaveError)) {
+                qDebug() << "Group" << keptNum << "begun for a refused invite is left";
+                exitingGroups.insert(static_cast<int>(keptNum), QByteArray());
+            }
+        }
         return std::numeric_limits<uint32_t>::max();
     }
 
@@ -1453,13 +2680,42 @@ uint32_t Core::joinGroupchat(const GroupInvite& inviteInfo)
     // forcing a reconnect here would abort that handshake.
     emit saveRequest();
     emit groupJoined(groupNum, getGroupPersistentId(groupNum));
-    // NGC invites carry the group name — show it right away instead of the
-    // "Groupchat #N" placeholder (shared state sync will confirm it later)
+    // NGC invites carry the group name: show it right away instead of the
+    // "Group" fallback name (shared state sync will confirm it later)
     const QString inviteGroupName = inviteInfo.getGroupName().trimmed();
     if (!inviteGroupName.isEmpty()) {
         emit groupTitleChanged(static_cast<int>(groupNum), QString(), inviteGroupName);
     }
     return groupNum;
+}
+
+/**
+ * @brief 0.2.56: the accept of an invite that waited for toxcore to let go of another instance of
+ * its group (joinGroupchat), which returned that instance's number: when toxcore refuses the invite
+ * now, groupInviteAcceptFailed says so, as the return of an accept refused at once does. A group
+ * joined by its ID that was left for it, numbered joinedByIdNum (UINT32_MAX for a group we leave),
+ * is joined by its ID again, and so its row takes the new instance (groupJoined), or lets go of
+ * that number (groupRejoinFailed). Called with coreLoopLock held, after the tox_iterate that
+ * deleted the other instance (iterateTox).
+ */
+void Core::acceptDeferredGroupInvite(const GroupInvite& inviteInfo, uint32_t joinedByIdNum)
+{
+    if (joinGroupchat(inviteInfo) != std::numeric_limits<uint32_t>::max()) {
+        return;
+    }
+    qWarning() << "A group invite accepted after another instance of its group went failed";
+    const QByteArray chatId = inviteInfo.getInvite().left(TOX_GROUP_CHAT_ID_SIZE);
+    if (joinedByIdNum != std::numeric_limits<uint32_t>::max()) {
+        // After the next tox_iterate: the group the refused accept began, which joinGroupchat
+        // left, holds the chat id until then, and toxcore joins no chat id it holds.
+        joinsAfterGroupLeaves.push_back([this, chatId, joinedByIdNum] {
+            if (joinGroupByChatId(chatId) == std::numeric_limits<uint32_t>::max()) {
+                qWarning() << "A group left for a refused invite could not be joined again";
+                emit groupRejoinFailed(chatId, joinedByIdNum);
+            }
+        });
+    }
+    emit groupInviteAcceptFailed(chatId);
 }
 
 uint32_t Core::joinGroupByChatId(const QByteArray& chatId)
@@ -1469,6 +2725,13 @@ uint32_t Core::joinGroupByChatId(const QByteArray& chatId)
     if (chatId.size() != TOX_GROUP_CHAT_ID_SIZE) {
         qWarning() << "joinGroupByChatId: invalid chat id size" << chatId.size();
         return std::numeric_limits<uint32_t>::max();
+    }
+
+    // QA live F11: a group we are leaving is joined again once toxcore let go of it.
+    const uint32_t leavingNum =
+        replaceLeavingGroup(chatId, [this, chatId] { joinGroupByChatId(chatId); });
+    if (leavingNum != std::numeric_limits<uint32_t>::max()) {
+        return leavingNum;
     }
 
     Tox_Err_Group_State_Queries stateError;
@@ -1490,11 +2753,9 @@ uint32_t Core::joinGroupByChatId(const QByteArray& chatId)
         return existingNum;
     }
 
-    QString selfName = getUsername();
-    if (selfName.isEmpty()) {
-        selfName = tr("User");
-    }
-    ToxString cSelfName(selfName);
+    // KHANDAQ (beta feedback 2026-11-22): a group joined again takes the name we had there of our
+    // own.
+    const ToxString cSelfName(groupSelfNameFor(chatId));
 
     Tox_Err_Group_Join error;
     const uint32_t groupNum = tox_group_join(tox.get(), reinterpret_cast<const uint8_t*>(chatId.constData()),
@@ -1506,6 +2767,12 @@ uint32_t Core::joinGroupByChatId(const QByteArray& chatId)
     // Fresh tox_group_join already starts the DHT announce lookup; in parallel
     // ask friends that may be group members to invite us in instantly.
     requestGroupInviteFromFriends(chatId);
+    // 0.2.56: toxcore does not save the group before it synced; until then the profile keeps its
+    // chat id, and the next start joins it again (rejoinStoredGroups).
+    if (!unsyncedGroupJoins.contains(chatId)) {
+        unsyncedGroupJoins.append(chatId);
+        emit unsyncedGroupJoinsChanged(getUnsyncedGroupJoins());
+    }
     emit saveRequest();
     emit groupJoined(groupNum, getGroupPersistentId(groupNum));
     return groupNum;
@@ -1570,6 +2837,12 @@ constexpr int64_t GROUP_INVITE_REQUEST_RESEND_MS = 30 * 1000;
 constexpr int64_t GROUP_INVITE_REPLY_MIN_INTERVAL_MS = 60 * 1000;
 // chat ids (raw 32 bytes) we asked friends to invite us to → request time
 std::unordered_map<std::string, int64_t> pendingFriendAssistedJoins;
+
+void forgetFriendAssistedJoin(const QByteArray& chatId)
+{
+    pendingFriendAssistedJoins.erase(std::string(chatId.constData(), static_cast<size_t>(chatId.size())));
+}
+
 // receiver side: (friendId, groupNum) → last time we sent them an invite
 std::unordered_map<uint64_t, int64_t> lastGroupInviteReplyMs;
 // sender side: (friendId, chat id hash) → last time we sent the request
@@ -1595,16 +2868,30 @@ uint32_t chatIdHash32(const uint8_t* chatId)
 //   pkt 0x11 (live file, broadcast):  msg_id(32) create_ts(4) filename(255) data[1..36701]
 //   pkt 0x12 (chunked begin):         same header + total_size(8) chunk_size(4) total_chunks(4)
 //   pkt 0x13 (chunked data):            msg_id(32) chunk_index(4) chunk_size(4) data[...]
+//     0x12 and 0x13 come either way: this client and iOS broadcast them, Android sends each
+//     member a private copy (NgcGroupFileTransfer.sendChunkWithRetry).
+//   pkt 0x14 (a receiver asks for chunks again): msg_id(32) count(4) then the chunks, as a list
+//     (iOS, this client) or a bitmap (Android); Air::FileRequest. 0.2.57: answered for our own
+//     files, to the member that asks alone, and sent for the files that come here.
 //   pkt 0x03 (history-sync file, private): msg_id(32) orig_sender_pk(32) ts(4)
 //                                          peer_name(25) filename(255) data[1..36701]
-// KHANDAQ (audit F-6): this client is a history-sync CONSUMER only — it never emits 0x01 (request),
-// 0x02 (sync text) or 0x03, so a row it received via sync is never re-served to anyone, under our key
-// or any other. Keep it that way: a sender here would have to carry the original author's identity,
+// KHANDAQ (audit F-6): this client is a history-sync CONSUMER only — it never serves 0x02 (sync
+// text) or 0x03, so a row it received via sync is never re-served to anyone, under our key or any
+// other. Keep it that way: a sender here would have to carry the original author's identity,
 // which the local history DB does not record (it has no "was synced" column, unlike Android/iOS).
 // Re-verified round 5: every tox_group_send_custom_packet call site below emits 0x11/0x12/0x13 as a
-// BROADCAST of a file this device is sending itself, and 0x02 is not even parsed on the receive side.
+// BROADCAST of a file this device is sending itself.
+// 0.2.57: so do the private 0x12/0x13 of a resend (sendGroupFileResend), and 0x14 asks only for
+// the chunks of a file that comes to us.
+// KHANDAQ (0.2.63): 0x02 of version 1 is parsed now (handleSyncedGroupText, Air::readSyncText;
+// the signed 02 02 still dies at the version gate), and this client ASKS for the history: the
+// 8-byte 0x01 to the members of a public group (requestGroupHistory). It still answers no 0x01,
+// and the reactions it sends (0x43, sendGroupCustomPacket) carry no record of anyone's.
 const uint8_t NGC_MAGIC[6] = {0x66, 0x77, 0x88, 0x11, 0x34, 0x35};
 constexpr uint8_t NGC_VERSION = 0x01;
+// pkt 0x04 (delivery receipt, private): msg_id(4, big-endian) of the group message that arrived
+constexpr uint8_t NGC_PKT_DELIVERY_RECEIPT = 0x04;
+constexpr size_t NGC_DELIVERY_RECEIPT_SIZE = 6 + 1 + 1 + 4;
 constexpr size_t NGC_SYNC_FILE_HEADER_SIZE = 6 + 1 + 1 + 32 + 32 + 4 + 25 + 255; // 356
 
 // KHANDAQ (audit #29): an assembly with no BEGIN/CHUNK activity for this long is stale — it is swept at
@@ -1625,9 +2912,39 @@ struct NgcIncomingAssembly {
     uint32_t receivedCount = 0;
     QVector<bool> received;
     qint64 lastActivityMs = 0;   // KHANDAQ (audit #29): last BEGIN/CHUNK activity, for stale eviction
+    // 0.2.57: what the repair needs (Core::checkGroupFileArrivals): the group and the msg id it
+    // asks for, when its progress was last told (monotonicMs), and when to ask or give it up.
+    uint32_t groupId = 0;
+    QByteArray msgId;
+    qint64 toldMs = 0;
+    Air::FileArrival arrival;
 };
 
 QHash<QString, NgcIncomingAssembly> ngcIncomingAssemblies;
+
+/**
+ * 0.2.57: the number the sender of an assembly has in its group now; -1 when it is not there. By
+ * the key bound to it; while none was ever resolved, by the number its BEGIN came from, which is
+ * all the identity there is (ngcSenderMatchesAssembly). A request sent to a peer that took that
+ * number over is ignored by it: it never sent the file.
+ */
+int64_t ngcSenderPeerNow(const Tox* tox, const NgcIncomingAssembly& asm_)
+{
+    Tox_Err_Group_Peer_Query error;
+    if (!asm_.senderPk.isEmpty()) {
+        const uint32_t peer =
+            tox_group_peer_by_public_key(tox, asm_.groupId, asm_.senderPk.getData(), &error);
+        return error == TOX_ERR_GROUP_PEER_QUERY_OK ? static_cast<int64_t>(peer) : -1;
+    }
+    if (asm_.senderPeerId < 0) {
+        return -1;
+    }
+    uint8_t key[TOX_GROUP_PEER_PUBLIC_KEY_SIZE];
+    const uint32_t peer = static_cast<uint32_t>(asm_.senderPeerId);
+    return tox_group_peer_get_public_key(tox, asm_.groupId, peer, key, &error)
+               ? static_cast<int64_t>(peer)
+               : -1;
+}
 
 QString ngcAssemblyKey(uint32_t groupId, const QByteArray& msgId)
 {
@@ -1678,9 +2995,61 @@ uint64_t ngcReadU64Be(const uint8_t* p)
     return v;
 }
 
+/** The BEGIN of a file of ours that goes in chunks (pkt 0x12). */
+QByteArray ngcBeginPacket(const QByteArray& fileId, const QString& fileName, qint64 size)
+{
+    QByteArray packet(static_cast<int>(NGC_FILE_BEGIN_SIZE), 0);
+    uint8_t* const p = reinterpret_cast<uint8_t*>(packet.data());
+    ngcPutMagic(p);
+    p[7] = NGC_PKT_FILE_BEGIN;
+    memcpy(p + 8, fileId.constData(), 32);
+    ngcPutFilename(p + 44, fileName);
+    ngcPutU64Be(p + 299, static_cast<uint64_t>(size));
+    ngcPutU32Be(p + 307, static_cast<uint32_t>(NGC_CHUNK_PAYLOAD_MAX));
+    ngcPutU32Be(p + 311, static_cast<uint32_t>(Air::GroupFileQueue::chunkCount(size)));
+    return packet;
+}
+
+/** A chunk of a file of ours (pkt 0x13), read from source; empty when it cannot be read. */
+QByteArray ngcChunkPacket(QFile& source, const QByteArray& fileId, qint64 size, int chunk)
+{
+    const qint64 bytes = Air::GroupFileQueue::chunkBytes(size, chunk);
+    if (bytes <= 0) {
+        return {};
+    }
+    QByteArray packet(static_cast<int>(NGC_FILE_CHUNK_HEADER_SIZE + bytes), 0);
+    uint8_t* const p = reinterpret_cast<uint8_t*>(packet.data());
+    ngcPutMagic(p);
+    p[7] = NGC_PKT_FILE_CHUNK;
+    memcpy(p + 8, fileId.constData(), 32);
+    ngcPutU32Be(p + 40, static_cast<uint32_t>(chunk));
+    ngcPutU32Be(p + 44, static_cast<uint32_t>(bytes));
+    char* const payload = packet.data() + NGC_FILE_CHUNK_HEADER_SIZE;
+    if (!source.seek(Air::GroupFileQueue::chunkOffset(chunk))
+        || source.read(payload, bytes) != bytes) {
+        return {};
+    }
+    return packet;
+}
+
 // dedupe incoming files by msg_id (live + sync copies of the same message)
 QSet<QByteArray> ngcSeenFileMsgIds;
 QList<QByteArray> ngcSeenFileMsgIdOrder;
+
+/**
+ * KHANDAQ (0.2.57, review): the msg ids seen and the files being assembled belong to the core of
+ * one profile (Core::~Core). Kept for the next profile signed in, the ids made it drop the files
+ * of groups the first profile had seen, and a scratch file outlived its assembly.
+ */
+void ngcForgetFiles()
+{
+    ngcSeenFileMsgIds.clear();
+    ngcSeenFileMsgIdOrder.clear();
+    for (const NgcIncomingAssembly& assembly : qAsConst(ngcIncomingAssemblies)) {
+        QFile::remove(assembly.outPath);
+    }
+    ngcIncomingAssemblies.clear();
+}
 
 bool ngcFileMsgIdSeen(const QByteArray& msgId)
 {
@@ -1778,6 +3147,10 @@ void Core::maintainGroups()
 
     std::vector<uint32_t> groupList(groupCount);
     tox_group_get_grouplist(tox.get(), groupList.data());
+    // QA live F11: a group we leave is neither kept connected nor asked for again (ignoresGroup).
+    groupList.erase(std::remove_if(groupList.begin(), groupList.end(),
+                                   [this](uint32_t groupNum) { return ignoresGroup(groupNum); }),
+                    groupList.end());
 
     for (uint32_t groupNum : groupList) {
         Tox_Err_Group_State_Queries privacyError;
@@ -1860,19 +3233,264 @@ void Core::maintainGroups()
     }
 }
 
-void Core::groupInviteFriend(uint32_t friendId, int groupId)
+bool Core::groupInviteFriend(uint32_t friendId, int groupId)
+{
+    return inviteToGroup(friendId, groupId) == GroupInviteResult::Sent;
+}
+
+Core::GroupInviteResult Core::inviteToGroup(uint32_t friendId, int groupId)
 {
     QMutexLocker ml{&coreLoopLock};
 
     Tox_Err_Group_Invite_Friend error;
     tox_group_invite_friend(tox.get(), groupId, friendId, &error);
-    PARSE_ERR(error);
+    switch (error) {
+    case TOX_ERR_GROUP_INVITE_FRIEND_OK:
+        return GroupInviteResult::Sent;
+    case TOX_ERR_GROUP_INVITE_FRIEND_INVITE_FAIL:
+    case TOX_ERR_GROUP_INVITE_FRIEND_FAIL_SEND:
+    case TOX_ERR_GROUP_INVITE_FRIEND_DISCONNECTED:
+        // The packet goes over the link with the contact: offline, it did not go.
+        qDebug() << "Group invitation not sent now, error" << static_cast<int>(error);
+        return GroupInviteResult::Later;
+    default:
+        PARSE_ERR(error);
+        return GroupInviteResult::Refused;
+    }
+}
+
+/**
+ * @brief Tell the author of a group message that it arrived here.
+ *
+ * The receipt is a lossless private custom packet: magic(6) 01 04 msg_id(4, big-endian), the
+ * layout the Android and iOS clients send and read. Without it an Android author keeps its message
+ * at "sent" and re-runs history sync to the whole group every few seconds, waiting for a
+ * confirmation that never comes from a desktop member. The author is looked up by public key at
+ * send time: toxcore reuses peer ids, and the signal that brought the message here may be handled
+ * after the author left.
+ */
+void Core::sendGroupDeliveryReceipt(int groupId, const ToxPk& author, uint32_t messageId)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    if (author.isEmpty() || messageId == 0) {
+        return;
+    }
+
+    const auto group = static_cast<uint32_t>(groupId);
+    Tox_Err_Group_Peer_Query queryError;
+    const uint32_t peerId =
+        tox_group_peer_by_public_key(tox.get(), group, author.getData(), &queryError);
+    if (queryError != TOX_ERR_GROUP_PEER_QUERY_OK) {
+        return;
+    }
+
+    uint8_t receipt[NGC_DELIVERY_RECEIPT_SIZE];
+    ngcPutMagic(receipt);
+    receipt[7] = NGC_PKT_DELIVERY_RECEIPT;
+    ngcPutU32Be(receipt + 8, messageId);
+
+    Tox_Err_Group_Send_Custom_Private_Packet error;
+    tox_group_send_custom_private_packet(tox.get(), group, peerId, true, receipt, sizeof(receipt),
+                                         &error);
+    if (error != TOX_ERR_GROUP_SEND_CUSTOM_PRIVATE_PACKET_OK) {
+        qDebug() << "sendGroupDeliveryReceipt: not sent to peer" << peerId << "of group" << groupId
+                 << "error" << static_cast<int>(error);
+    }
+}
+
+Core::ContactPacketResult Core::sendGroupContactPacket(int groupId, const ToxPk& member,
+                                                       bool accept, const QByteArray& nonce)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    if (member.isEmpty() || nonce.size() != static_cast<int>(Air::groupContactNonceSize)) {
+        return ContactPacketResult::Failed;
+    }
+    const auto group = static_cast<uint32_t>(groupId);
+    Tox_Err_Group_Peer_Query queryError;
+    const uint32_t peerId =
+        tox_group_peer_by_public_key(tox.get(), group, member.getData(), &queryError);
+    if (queryError != TOX_ERR_GROUP_PEER_QUERY_OK
+        || !isGroupPeerOnline(groupId, static_cast<int>(peerId))) {
+        return ContactPacketResult::Offline;
+    }
+    uint8_t address[TOX_ADDRESS_SIZE] = {0x00};
+    tox_self_get_address(tox.get(), address);
+    const QByteArray packet = Air::groupContactPacket(
+        accept ? Air::GroupContactPacket::Kind::Accept : Air::GroupContactPacket::Kind::Offer,
+        QByteArray(reinterpret_cast<const char*>(address), TOX_ADDRESS_SIZE), nonce);
+    if (packet.isEmpty()) {
+        return ContactPacketResult::Failed;
+    }
+    Tox_Err_Group_Send_Custom_Private_Packet error;
+    tox_group_send_custom_private_packet(tox.get(), group, peerId, true,
+                                         reinterpret_cast<const uint8_t*>(packet.constData()),
+                                         static_cast<size_t>(packet.size()), &error);
+    if (error != TOX_ERR_GROUP_SEND_CUSTOM_PRIVATE_PACKET_OK) {
+        qDebug() << "sendGroupContactPacket: not sent to peer" << peerId << "of group" << groupId
+                 << "error" << static_cast<int>(error);
+        return error == TOX_ERR_GROUP_SEND_CUSTOM_PRIVATE_PACKET_PEER_NOT_FOUND
+                   ? ContactPacketResult::Offline
+                   : ContactPacketResult::Failed;
+    }
+    return ContactPacketResult::Sent;
+}
+
+void Core::handleGroupContactPacket(uint32_t groupId, uint32_t peerId, const uint8_t* data,
+                                    size_t length)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Air::GroupContactPacket packet;
+    if (!Air::readGroupContactPacket(data, length, &packet)) {
+        qDebug() << "Dropped a contact packet of group" << groupId << "of" << length << "bytes";
+        return;
+    }
+    const int group = static_cast<int>(groupId);
+    const int peer = static_cast<int>(peerId);
+    const ToxPk member = getGroupPeerPk(group, peer);
+    // Toxcore names the member; the ID in the packet is only what they say it is, and a member
+    // who only observes, or our own key, is not heard.
+    if (member.isEmpty() || member == getGroupSelfPublicKey(group)
+        || getGroupPeerRole(group, peer) == TOX_GROUP_ROLE_OBSERVER) {
+        return;
+    }
+    uint8_t ownAddress[TOX_ADDRESS_SIZE] = {0x00};
+    tox_self_get_address(tox.get(), ownAddress);
+    if (packet.address.left(TOX_PUBLIC_KEY_SIZE)
+        == QByteArray(reinterpret_cast<const char*>(ownAddress), TOX_PUBLIC_KEY_SIZE)) {
+        return;
+    }
+    const bool accept = packet.kind == Air::GroupContactPacket::Kind::Accept;
+    if (!accept) {
+        const QByteArray chatId = groupChatId(tox.get(), groupId);
+        const QString memberId = QString::fromLatin1(chatId.toHex()) + QLatin1Char(':')
+                                 + member.toString();
+        if (!groupContactOffers.admit(memberId, monotonicMs())) {
+            qDebug() << "Dropped a second offer to contacts of a member of group" << groupId;
+            return;
+        }
+    }
+    emit groupContactPacketReceived(group, member, accept, packet.address, packet.nonce);
+}
+
+void Core::handleSyncedGroupText(uint32_t groupId, uint32_t peerId, const uint8_t* data,
+                                 size_t length)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    Air::SyncedText synced;
+    if (length > static_cast<size_t>(std::numeric_limits<int>::max())
+        || !Air::readSyncText(
+            QByteArray(reinterpret_cast<const char*>(data), static_cast<int>(length)), &synced)) {
+        qDebug() << "Dropped a text of the history of group" << groupId << "of" << length
+                 << "bytes";
+        return;
+    }
+    // As for a file of the history (0x03): the window first, so that a record dropped for its
+    // time does not take the place of the real one in the ledger below.
+    if (!Air::syncTimeAccepted(synced.time, QDateTime::currentSecsSinceEpoch())) {
+        return;
+    }
+    // A record that names us is our own text come back, or a forgery: every member sees our key.
+    const ToxPk author(synced.author);
+    if (author == getSelfPublicKey()
+        || author == getGroupSelfPublicKey(static_cast<int>(groupId))) {
+        return;
+    }
+    const QByteArray chatId = groupChatId(tox.get(), groupId);
+    if (chatId.isEmpty()
+        || syncedGroupTexts.seen(chatId, synced.author, synced.messageId, synced.text)) {
+        return;
+    }
+    if (!syncedGroupBudget.take(chatId, synced.text.toUtf8().size())) {
+        // Said once: a flood past the budget would fill the log as well.
+        if (syncedGroupBudget.refused(chatId) == 1) {
+            qWarning() << "Group" << groupId
+                       << "relayed more of its history than one run takes; the rest is dropped";
+        }
+        return;
+    }
+    // KHANDAQ (K-01): the author is what the member who relayed it says; the member is logged
+    // next to it, the only trace when the two disagree. The name in the packet is never read.
+    const ToxPk via = getGroupPeerPk(static_cast<int>(groupId), static_cast<int>(peerId));
+    qDebug() << "NGC sync text received: group" << groupId << "author" << author.toString().left(8)
+             << "via peer" << via.toString().left(8) << synced.text.size() << "characters";
+    emit groupSyncedMessageReceived(static_cast<int>(groupId), author, synced.text,
+                                    synced.messageId,
+                                    QDateTime::fromMSecsSinceEpoch(Air::syncedTextTimeMs(synced)));
+}
+
+void Core::requestGroupHistory(uint32_t groupId, const ToxPk& peerPk)
+{
+    const int group = static_cast<int>(groupId);
+    // As the phones: the history of a private group is neither asked nor served.
+    if (peerPk.isEmpty() || getGroupPrivacyState(group) != TOX_GROUP_PRIVACY_STATE_PUBLIC
+        || getGroupSelfRole(group) == TOX_GROUP_ROLE_OBSERVER) {
+        return;
+    }
+    Tox_Err_Group_Peer_Query queryError;
+    const uint32_t peerId =
+        tox_group_peer_by_public_key(tox.get(), groupId, peerPk.getData(), &queryError);
+    if (queryError != TOX_ERR_GROUP_PEER_QUERY_OK || peerId == getGroupSelfPeerId(group)
+        || getGroupPeerRole(group, static_cast<int>(peerId)) == TOX_GROUP_ROLE_OBSERVER) {
+        return;
+    }
+    const QByteArray chatId = groupChatId(tox.get(), groupId);
+    const qint64 now = monotonicMs();
+    if (chatId.isEmpty() || !groupHistoryRequests.mayAsk(chatId, peerPk.getByteArray(), now)) {
+        return;
+    }
+
+    const QByteArray request = Air::historyRequestPacket();
+    Tox_Err_Group_Send_Custom_Private_Packet error;
+    tox_group_send_custom_private_packet(tox.get(), groupId, peerId, true,
+                                         reinterpret_cast<const uint8_t*>(request.constData()),
+                                         static_cast<size_t>(request.size()), &error);
+    if (error != TOX_ERR_GROUP_SEND_CUSTOM_PRIVATE_PACKET_OK) {
+        qDebug() << "requestGroupHistory: not sent to peer" << peerId << "of group" << groupId
+                 << "error" << static_cast<int>(error);
+        return;
+    }
+    groupHistoryRequests.asked(chatId, peerPk.getByteArray(), now);
+    qDebug() << "Group" << groupId << "history asked of peer" << peerPk.toString().left(8);
+}
+
+void Core::requestGroupHistoryLater(uint32_t groupId, const ToxPk& peerPk)
+{
+    const QByteArray chatId = groupChatId(tox.get(), groupId);
+    if (chatId.isEmpty()) {
+        return;
+    }
+    const int delayMs = static_cast<int>(QRandomGenerator::global()->bounded(
+        Air::HistoryRequestPace::minDelayMs, Air::HistoryRequestPace::maxDelayMs + 1));
+    QTimer::singleShot(delayMs, this, [this, groupId, chatId, peerPk] {
+        QMutexLocker ml{&coreLoopLock};
+        if (ignoresGroup(groupId) || groupChatId(tox.get(), groupId) != chatId) {
+            return;
+        }
+        if (!peerPk.isEmpty()) {
+            requestGroupHistory(groupId, peerPk);
+            return;
+        }
+        for (const uint32_t peerId : getGroupPeerList(static_cast<int>(groupId))) {
+            requestGroupHistory(groupId, getGroupPeerPk(static_cast<int>(groupId),
+                                                        static_cast<int>(peerId)));
+        }
+    });
 }
 
 /**
  * @brief Parse an incoming NGC custom packet; handle TRIfA-style file transfers.
  * Live files (pkt 0x11) arrive as broadcast custom packets, history-sync files
  * (pkt 0x03) as private custom packets from a peer that resyncs history to us.
+ * A chunked file (pkts 0x12 and 0x13) is taken either way: Android sends it to each member as
+ * private packets only, so dropping those lost every large file from Android. Copies of one file
+ * meet in one assembly, keyed by its msg id: a repeated BEGIN keeps what came, a chunk already
+ * held is ignored, and a file that already arrived opens no assembly again.
+ * pkt 0x14 (a member asks the sender for the chunks it misses) is answered for a file of ours, in
+ * either of the forms Android and iOS lay it out (answerGroupFileRequest), however it came.
  */
 void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const uint8_t* data,
                                        size_t length, bool isPrivate)
@@ -1881,6 +3499,12 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
         return;
     }
     const uint8_t pktId = data[7];
+
+    if (pktId == NGC_PKT_FILE_REQUEST) {
+        // Android asks the sender alone, iOS the whole group: only the sender answers.
+        answerGroupFileRequest(groupId, peerId, data, length);
+        return;
+    }
 
     if (pktId == NGC_PKT_FILE && !isPrivate) {
         if (length <= NGC_FILE_HEADER_SIZE
@@ -1902,23 +3526,34 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
                  << fileData.size() << "bytes";
         // Live: toxcore authenticated this peer, and `sender` is that peer.
         emit groupFileReceived(static_cast<int>(groupId), sender, fileName, fileData,
-                               QDateTime::currentDateTime(), false);
+                               QDateTime::currentDateTime(), false, msgId);
         return;
     }
 
-    if (pktId == NGC_PKT_FILE_BEGIN && !isPrivate) {
+    if (pktId == NGC_PKT_FILE_BEGIN) {
         if (length < NGC_FILE_BEGIN_SIZE) {
             return;
         }
         const QByteArray msgId(reinterpret_cast<const char*>(data + 8), 32);
+        // The file already arrived: a copy of its BEGIN that comes late, by the other way or with a
+        // resend, would only hold a scratch file of its size until the sweep below. 0.2.57: and
+        // make an entry of it again (groupFileArrivalStarted), which its chunks, if they came
+        // again too, would end as not come: the file is here already (ngcFileMsgIdSeen). Android
+        // leads every resend with the BEGIN, and iOS got such a file twice ("name 2.bin").
+        if (ngcSeenFileMsgIds.contains(msgId)) {
+            qDebug() << "NGC chunked file: a BEGIN again for a file that came already, dropped:"
+                     << ngcParseFilename(data + 44, 255);
+            return;
+        }
         const QString key = ngcAssemblyKey(groupId, msgId);
         // KHANDAQ (audit F-5): bind the assembly to the peer that opened it. Assemblies are keyed only
         // by (group, msgId) and the BEGIN is broadcast to the whole group, so without this any other
         // member could inject chunks into — or complete — someone else's transfer.
         // An unresolvable pk must NOT refuse the transfer (it did, and that killed honest files): the
-        // lookup can fail for the very peer we just received from, and this client has no resend path, so
-        // one failed lookup lost the whole file. We then bind by peer number and adopt the pk in the CHUNK
-        // path as soon as it resolves — same "cannot verify != foreign" rule as ngcSenderMatchesAssembly.
+        // lookup can fail for the very peer we just received from, and with no resend path (before
+        // 0.2.57) one failed lookup lost the whole file. We then bind by peer number and adopt the
+        // pk in the CHUNK path as soon as it resolves: the same "cannot verify != foreign" rule as
+        // ngcSenderMatchesAssembly.
         const ToxPk beginSender = getGroupPeerPk(static_cast<int>(groupId), static_cast<int>(peerId));
         if (!beginSender.isEmpty() && beginSender == getSelfPublicKey()) {
             return;
@@ -1986,7 +3621,11 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
                     // Nothing is lost by letting those expire: the next BEGIN rebuilds them from scratch.
                     if (existing.value().receivedCount > 0) {
                         existing.value().lastActivityMs = nowMs;
+                        existing.value().arrival.heard(monotonicMs(), false);
                     }
+                    qDebug() << "NGC chunked file: a BEGIN again for" << existing.value().fileName
+                             << "while it comes, which goes on with"
+                             << existing.value().receivedCount << "of" << totalChunks << "chunks";
                     return;
                 } else {
                     // Our own sender restated DIFFERENT parameters for this msgId. Keeping the old ones
@@ -2007,7 +3646,10 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
             while (sweepIt != ngcIncomingAssemblies.end()) {
                 if (nowMs - sweepIt.value().lastActivityMs > NGC_ASSEMBLY_STALL_MS) {
                     QFile::remove(sweepIt.value().outPath);
+                    // 0.2.57: its entry, shown since its BEGIN, says it did not come.
+                    const QByteArray sweptId = sweepIt.value().msgId;
                     sweepIt = ngcIncomingAssemblies.erase(sweepIt);
+                    emit groupFileArrivalFailed(sweptId);
                 } else {
                     ++sweepIt;
                 }
@@ -2065,12 +3707,20 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
         outFile.close();
 
         asm_.lastActivityMs = QDateTime::currentMSecsSinceEpoch();   // KHANDAQ (audit #29)
+        asm_.groupId = groupId;
+        asm_.msgId = msgId;
+        asm_.toldMs = monotonicMs();
+        asm_.arrival = Air::FileArrival(asm_.toldMs);
         ngcIncomingAssemblies.insert(key, asm_);
         qDebug() << "NGC chunked file begin:" << fileName << totalSize << "bytes" << totalChunks << "chunks";
+        // 0.2.57: its entry shows from now on, as under way, so that a file whose chunks do not
+        // come is not missing from the conversation: it ends as received, or as not come.
+        emit groupFileArrivalStarted(static_cast<int>(groupId), beginSender, fileName,
+                                     static_cast<qint64>(totalSize), msgId);
         return;
     }
 
-    if (pktId == NGC_PKT_FILE_CHUNK && !isPrivate) {
+    if (pktId == NGC_PKT_FILE_CHUNK) {
         if (length < NGC_FILE_CHUNK_HEADER_SIZE + 1) {
             return;
         }
@@ -2137,7 +3787,9 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
             asm_.senderPeerId = static_cast<qint64>(peerId);
         }
         asm_.lastActivityMs = nowMs;   // KHANDAQ (audit #29): keep alive on activity from our sender
+        const qint64 steadyMs = monotonicMs();
         if (asm_.received.at(static_cast<int>(chunkIndex))) {
+            asm_.arrival.heard(steadyMs, false);
             return;
         }
 
@@ -2152,8 +3804,16 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
 
         asm_.received[static_cast<int>(chunkIndex)] = true;
         ++asm_.receivedCount;
+        asm_.arrival.heard(steadyMs, true);
 
         if (asm_.receivedCount < asm_.totalChunks) {
+            if (steadyMs - asm_.toldMs >= groupFileProgressMs) {
+                asm_.toldMs = steadyMs;
+                const qint64 came =
+                    qMin(static_cast<qint64>(asm_.totalSize),
+                         static_cast<qint64>(asm_.receivedCount) * asm_.chunkPayload);
+                emit groupFileArrivalProgress(msgId, came);
+            }
             return;
         }
 
@@ -2166,14 +3826,17 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
         // peerId now — toxcore reuses peer ids after a rejoin, so re-resolving can name another member.
         const ToxPk sender = asm_.senderPk;
         ngcIncomingAssemblies.remove(key);
+        // 0.2.57: a file that ends here without coming leaves no entry under way either.
         if (sender == getSelfPublicKey()) {
             QFile::remove(scratchPath);
+            emit groupFileArrivalFailed(msgId);
             return;
         }
 
         QFile in(scratchPath);
         if (!in.open(QIODevice::ReadOnly)) {
             QFile::remove(scratchPath);
+            emit groupFileArrivalFailed(msgId);
             return;
         }
         const QByteArray fileData = in.readAll();
@@ -2181,12 +3844,14 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
         QFile::remove(scratchPath); // scratch fully read into memory; delivered in-memory below
 
         if (ngcFileMsgIdSeen(msgId)) {
+            // It came another way first, and its entry ended with it.
+            emit groupFileArrivalFailed(msgId);
             return;
         }
         qDebug() << "NGC chunked file complete:" << displayName << fileData.size() << "bytes";
         // Live, reassembled from chunks — same authentication as the single-packet case above.
         emit groupFileReceived(static_cast<int>(groupId), sender, displayName, fileData,
-                               QDateTime::currentDateTime(), false);
+                               QDateTime::currentDateTime(), false, msgId);
         return;
     }
 
@@ -2212,9 +3877,6 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
             return;
         }
         const QByteArray msgId(reinterpret_cast<const char*>(data + 8), 32);
-        if (ngcFileMsgIdSeen(msgId)) {
-            return;
-        }
         // KHANDAQ (audit F-6): orig_sender_pk is unauthenticated — the syncing peer picks it freely, so a
         // malicious member can attribute a synced file to anyone. The wire format has no signature and
         // adding one would break the shipped clients, so this pk is treated as a per-message display
@@ -2226,8 +3888,18 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
             return; // all-zero pk is no member; it would show up as a phantom sender in history
         }
         const ToxPk origSender(origSenderRaw);
-        if (origSender == getSelfPublicKey()) {
-            return; // our own message echoed back via history sync
+        // KHANDAQ (0.2.57, review): a record that names us is our own file echoed back, or a
+        // forgery: every member sees our key in the group, and a file "of ours" would skip the hold
+        // of Khandaq Community (Widget::onGroupFileReceived) and stand in the chat under our name.
+        // So our key in the group is dropped as our Tox key always was.
+        if (origSender == getSelfPublicKey()
+            || origSender == getGroupSelfPublicKey(static_cast<int>(groupId))) {
+            return;
+        }
+        // After the checks of the record itself, as the time window above: a record dropped there
+        // must not burn its msg id, or a forged copy would suppress the honest file with that id.
+        if (ngcFileMsgIdSeen(msgId)) {
+            return;
         }
         const QString fileName = ngcParseFilename(data + 101, 255);
         const QByteArray fileData(reinterpret_cast<const char*>(data + NGC_SYNC_FILE_HEADER_SIZE),
@@ -2242,9 +3914,90 @@ void Core::handleNgcFileTransferPacket(uint32_t groupId, uint32_t peerId, const 
         // KHANDAQ (K-01): SYNCED. `origSender` came out of the packet body, not from toxcore —
         // the peer that sent it to us is a different key entirely (logged above). Nothing has
         // authenticated the attribution.
-        emit groupFileReceived(static_cast<int>(groupId), origSender, fileName, fileData, when, true);
+        emit groupFileReceived(static_cast<int>(groupId), origSender, fileName, fileData, when,
+                               true, msgId);
         return;
     }
+}
+
+/**
+ * @brief 0.2.57: looks at the files that come in chunks (Air::FileArrival). One whose chunks
+ * stopped while its sender is in the group asks it for those it misses (askForMissingChunks); one
+ * that does not come is given up, its scratch file with it, and its entry says so. process() calls
+ * it with coreLoopLock held; the tests call it with a clock of their own.
+ */
+void Core::checkGroupFileArrivals(qint64 nowMs)
+{
+    QMutexLocker ml{&coreLoopLock};
+
+    // KHANDAQ (2026-11-22): while no file comes there is nothing to look at. begin() would detach
+    // the empty hash, which writes it, and the hash is the process's (ngcForgetFiles): two cores
+    // started at once (test_core starts two) did that together, and one of them walked the table
+    // the other had just put in its place.
+    if (ngcIncomingAssemblies.isEmpty()) {
+        return;
+    }
+    QVector<QByteArray> givenUp;
+    for (auto it = ngcIncomingAssemblies.begin(); it != ngcIncomingAssemblies.end();) {
+        NgcIncomingAssembly& assembly = it.value();
+        const int64_t senderPeer =
+            ignoresGroup(assembly.groupId) ? -1 : ngcSenderPeerNow(tox.get(), assembly);
+        const Air::FileArrival::Step step = assembly.arrival.look(nowMs, senderPeer >= 0);
+        if (step == Air::FileArrival::Step::Ask) {
+            askForMissingChunks(assembly.groupId, static_cast<uint32_t>(senderPeer),
+                                assembly.msgId, assembly.received);
+        } else if (step == Air::FileArrival::Step::GiveUp) {
+            qDebug() << "NGC chunked file given up:" << assembly.fileName << "with"
+                     << assembly.receivedCount << "of" << assembly.totalChunks << "chunks, after"
+                     << assembly.arrival.requests() << "requests";
+            QFile::remove(assembly.outPath);
+            givenUp.append(assembly.msgId);
+            it = ngcIncomingAssemblies.erase(it);
+            continue;
+        }
+        ++it;
+    }
+    for (const QByteArray& fileId : givenUp) {
+        emit groupFileArrivalFailed(fileId);
+    }
+}
+
+/**
+ * @brief 0.2.57: asks the sender of a file that comes for the chunks it misses (pkt 0x14): as a
+ * list of the first Air::FileRequest::maxListed of them, the form iOS writes and every client
+ * reads; to the sender alone, as Android does, or to the group when toxcore cannot send it so,
+ * where the others drop a request for a file that is not theirs. Called with coreLoopLock held.
+ */
+void Core::askForMissingChunks(uint32_t groupId, uint32_t senderPeer, const QByteArray& msgId,
+                               const QVector<bool>& received)
+{
+    const QVector<int> missing = Air::FileRequest::missing(received);
+    if (missing.isEmpty() || msgId.size() != 32) {
+        return;
+    }
+    QByteArray request(static_cast<int>(NGC_FILE_REQUEST_HEADER_SIZE) + 4 * missing.size(), 0);
+    uint8_t* const p = reinterpret_cast<uint8_t*>(request.data());
+    ngcPutMagic(p);
+    p[7] = NGC_PKT_FILE_REQUEST;
+    memcpy(p + 8, msgId.constData(), 32);
+    ngcPutU32Be(p + 40, static_cast<uint32_t>(missing.size()));
+    for (int i = 0; i < missing.size(); ++i) {
+        ngcPutU32Be(p + NGC_FILE_REQUEST_HEADER_SIZE + 4 * i,
+                    static_cast<uint32_t>(missing.at(i)));
+    }
+    const size_t length = static_cast<size_t>(request.size());
+    Tox_Err_Group_Send_Custom_Private_Packet privateError;
+    tox_group_send_custom_private_packet(tox.get(), groupId, senderPeer, true, p, length,
+                                         &privateError);
+    if (privateError == TOX_ERR_GROUP_SEND_CUSTOM_PRIVATE_PACKET_OK) {
+        qDebug() << "NGC chunked file: asked its sender for" << missing.size() << "chunks";
+        return;
+    }
+    Tox_Err_Group_Send_Custom_Packet error;
+    tox_group_send_custom_packet(tox.get(), groupId, true, p, length, &error);
+    qDebug() << "NGC chunked file: asked the group for" << missing.size()
+             << "chunks; to the sender alone it failed with" << static_cast<int>(privateError)
+             << ", to the group" << static_cast<int>(error);
 }
 
 /**
@@ -2292,7 +4045,7 @@ bool Core::sendGroupFile(int groupId, const QString& fileName, const QString& lo
     }
 
     ngcFileMsgIdSeen(msgId);
-    emit groupFileSent(groupId, fileName, localPath, fileData.size());
+    emit groupFileSent(groupId, fileName, localPath, fileData.size(), msgId);
     return true;
 }
 
@@ -2328,62 +4081,540 @@ bool Core::sendGroupFileFromPath(int groupId, const QString& fileName, const QSt
         in.close();
         return sendGroupFile(groupId, wireName, localPath, payload);
     }
+    in.close();
 
-    const uint32_t totalChunks =
-        static_cast<uint32_t>((static_cast<uint64_t>(fileSize) + NGC_CHUNK_PAYLOAD_MAX - 1)
-                              / NGC_CHUNK_PAYLOAD_MAX);
+    // 0.2.56: the chunks go from the loop of the node, at their pace (sendGroupFileChunks); the
+    // window's thread only queues the file. Air::GroupFileQueue says why.
+    OutgoingGroupFile send;
+    send.group = groupId;
+    send.chatId = groupChatId(tox.get(), static_cast<uint32_t>(groupId));
+    send.fileName = wireName;
+    send.localPath = localPath;
+    send.size = fileSize;
+    if (send.chatId.isEmpty()) {
+        return false;
+    }
+    // A group that would refuse the packets of the file now is said at once, as before: one that
+    // is not connected, or where we only observe. The BEGIN goes from the loop, in its turn and
+    // once the files going leave room for its chunks (Air::GroupFileQueue).
+    if (getGroupConnection(groupId) < 0 || getGroupSelfRole(groupId) == TOX_GROUP_ROLE_OBSERVER) {
+        qWarning() << "sendGroupFileFromPath: the group takes no packets now";
+        return false;
+    }
+    groupFileQueue.add(groupId, msgId, fileSize);
+    groupFileQueue.setMembers(groupId, groupFileMembers(groupId), monotonicMs());
+    outgoingGroupFiles.insert(msgId, send);
+    ngcFileMsgIdSeen(msgId);
+    emit groupFileSendStarted(groupId, wireName, localPath, fileSize, msgId);
+    return true;
+}
 
-    QByteArray beginPkt(static_cast<int>(NGC_FILE_BEGIN_SIZE), 0);
-    uint8_t* bp = reinterpret_cast<uint8_t*>(beginPkt.data());
-    ngcPutMagic(bp);
-    bp[7] = NGC_PKT_FILE_BEGIN;
-    memcpy(bp + 8, msgId.constData(), 32);
-    ngcPutFilename(bp + 44, wireName);
-    ngcPutU64Be(bp + 299, static_cast<uint64_t>(fileSize));
-    ngcPutU32Be(bp + 307, static_cast<uint32_t>(NGC_CHUNK_PAYLOAD_MAX));
-    ngcPutU32Be(bp + 311, totalChunks);
+/**
+ * @brief Whether the group of the file is still the one it was chosen for: not left, and its
+ * number not given to another group meanwhile. Called with coreLoopLock held.
+ */
+bool Core::sendsGroupFileTo(const OutgoingGroupFile& send) const
+{
+    const uint32_t groupNumber = static_cast<uint32_t>(send.group);
+    return !ignoresGroup(groupNumber) && groupChatId(tox.get(), groupNumber) == send.chatId;
+}
 
-    Tox_Err_Group_Send_Custom_Packet error;
-    tox_group_send_custom_packet(tox.get(), static_cast<uint32_t>(groupId), true,
-                                 reinterpret_cast<const uint8_t*>(beginPkt.constData()),
-                                 static_cast<size_t>(beginPkt.size()), &error);
-    if (error != TOX_ERR_GROUP_SEND_CUSTOM_PACKET_OK) {
-        in.close();
+/**
+ * @brief The BEGIN of a file that goes in chunks, which opens the file for them. False when the
+ * file cannot be read as it was chosen, or the group refuses the packet. Called with coreLoopLock
+ * held.
+ */
+bool Core::sendGroupFileBegin(OutgoingGroupFile& send, const QByteArray& fileId)
+{
+    if (!sendsGroupFileTo(send)) {
+        return false;
+    }
+    // Not "file": that is a member of Core, and the Windows build (-Wshadow -Werror) stops on it.
+    std::shared_ptr<QFile> source = std::make_shared<QFile>(send.localPath);
+    if (!source->open(QIODevice::ReadOnly) || source->size() != send.size) {
+        qWarning() << "sendGroupFileBegin: cannot read" << send.localPath << "as it was chosen";
         return false;
     }
 
-    std::array<char, NGC_CHUNK_PAYLOAD_MAX> buf{};
-    for (uint32_t idx = 0; idx < totalChunks; ++idx) {
-        const qint64 toRead = qMin(static_cast<qint64>(NGC_CHUNK_PAYLOAD_MAX),
-                                   fileSize - static_cast<qint64>(idx) * static_cast<qint64>(NGC_CHUNK_PAYLOAD_MAX));
-        const qint64 read = in.read(buf.data(), toRead);
-        if (read != toRead) {
-            in.close();
-            return false;
-        }
+    const QByteArray beginPkt = ngcBeginPacket(fileId, send.fileName, send.size);
+    Tox_Err_Group_Send_Custom_Packet error;
+    tox_group_send_custom_packet(tox.get(), static_cast<uint32_t>(send.group), true,
+                                 reinterpret_cast<const uint8_t*>(beginPkt.constData()),
+                                 static_cast<size_t>(beginPkt.size()), &error);
+    if (error != TOX_ERR_GROUP_SEND_CUSTOM_PACKET_OK) {
+        qWarning() << "sendGroupFileBegin: the group refused the BEGIN, error"
+                   << static_cast<int>(error);
+        return false;
+    }
+    send.file = source;
+    return true;
+}
 
-        QByteArray chunkPkt(static_cast<int>(NGC_FILE_CHUNK_HEADER_SIZE + read), 0);
-        uint8_t* cp = reinterpret_cast<uint8_t*>(chunkPkt.data());
-        ngcPutMagic(cp);
-        cp[7] = NGC_PKT_FILE_CHUNK;
-        memcpy(cp + 8, msgId.constData(), 32);
-        ngcPutU32Be(cp + 40, idx);
-        ngcPutU32Be(cp + 44, static_cast<uint32_t>(read));
-        memcpy(cp + NGC_FILE_CHUNK_HEADER_SIZE, buf.data(), static_cast<size_t>(read));
+/**
+ * @brief One chunk of a file whose BEGIN went. False when the file cannot be read any more, or
+ * the group is gone or refuses the packet. Called with coreLoopLock held.
+ */
+bool Core::sendGroupFileChunk(OutgoingGroupFile& send, const QByteArray& fileId, int chunk)
+{
+    if (!send.file || !sendsGroupFileTo(send)) {
+        return false;
+    }
+    const QByteArray chunkPkt = ngcChunkPacket(*send.file, fileId, send.size, chunk);
+    if (chunkPkt.isEmpty()) {
+        qWarning() << "sendGroupFileChunk: cannot read chunk" << chunk << "of" << send.localPath;
+        return false;
+    }
 
-        tox_group_send_custom_packet(tox.get(), static_cast<uint32_t>(groupId), true,
-                                     reinterpret_cast<const uint8_t*>(chunkPkt.constData()),
-                                     static_cast<size_t>(chunkPkt.size()), &error);
-        if (error != TOX_ERR_GROUP_SEND_CUSTOM_PACKET_OK) {
-            in.close();
-            return false;
+    Tox_Err_Group_Send_Custom_Packet error;
+    tox_group_send_custom_packet(tox.get(), static_cast<uint32_t>(send.group), true,
+                                 reinterpret_cast<const uint8_t*>(chunkPkt.constData()),
+                                 static_cast<size_t>(chunkPkt.size()), &error);
+    if (error != TOX_ERR_GROUP_SEND_CUSTOM_PACKET_OK) {
+        qWarning() << "sendGroupFileChunk: the group refused chunk" << chunk << ", error"
+                   << static_cast<int>(error);
+        return false;
+    }
+    return true;
+}
+
+/**
+ * @brief 0.2.56: the packets of the files we send into groups that their pace lets go now, in
+ * the order of Air::GroupFileQueue. Called by process(), with coreLoopLock held, right after the
+ * tox_iterate that read the acknowledgements of the packets before.
+ */
+void Core::sendGroupFileChunks()
+{
+    const qint64 nowMs = monotonicMs();
+    // 0.2.57: the groups whose packets go to a member over a relay, at the pace of the relays too.
+    QSet<int> relayed;
+    for (const int group : groupFileQueue.groups()) {
+        groupFileQueue.setMembers(group, groupFileMembers(group), nowMs);
+        if (groupFileRelayed(group)) {
+            relayed.insert(group);
         }
     }
-    in.close();
+    // Members came that the files going no longer fit the pace with: those that began last start
+    // again from their BEGIN, and their entries with them.
+    for (const QByteArray& fileId : groupFileQueue.fitGoingFiles()) {
+        emit groupFileSendWaiting(fileId, false);
+    }
+    for (const QByteArray& fileId : groupFileQueue.waitedTooLong(nowMs)) {
+        failGroupFileSend(fileId, "wait for a member");
+    }
+    tellGroupFilesWaiting();
+    // 0.2.57: the files kept for requests go after a while.
+    for (auto it = sentGroupFiles.begin(); it != sentGroupFiles.end();) {
+        if (nowMs - it.value().doneMs >= sentGroupFileKeepMs) {
+            groupFileResendBudget.forget(it.key());
+            it = sentGroupFiles.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    // The chunks members asked for again and the packets of the queue take turns at the pace:
+    // neither holds the other back for long. One to a member over a relay waits for the pace of
+    // the relays too, and the other waits with it.
+    Air::GroupFileQueue::Packet packet;
+    while (groupFilePace.ready(nowMs)) {
+        const bool queued = groupFileQueue.next(&packet, nowMs);
+        const int resend = nextGroupFileResend(nowMs);
+        const bool resendTurn = resend >= 0 && (!queued || !groupFileResendWent);
+        if (!resendTurn && !queued) {
+            break;
+        }
+        const bool overRelay =
+            resendTurn ? groupFileResendRelayed(resend) : relayed.contains(packet.group);
+        if (overRelay && !groupFileRelayPace.ready(nowMs)) {
+            break;
+        }
+        if (resendTurn) {
+            groupFileResendWent = true;
+            sendGroupFileResend(resend, nowMs, overRelay);
+            continue;
+        }
+        groupFileResendWent = false;
+        sendQueuedGroupFilePacket(packet, nowMs, overRelay);
+    }
+}
 
-    ngcFileMsgIdSeen(msgId);
-    emit groupFileSent(groupId, wireName, localPath, fileSize);
+/**
+ * @brief Sends the packet of the queue whose turn it is, and tells what came of its file. False
+ * when it did not go. relayed: it goes to a member over a relay (groupFileRelayed). Called with
+ * coreLoopLock held.
+ */
+bool Core::sendQueuedGroupFilePacket(const Air::GroupFileQueue::Packet& packet, qint64 nowMs,
+                                     bool relayed)
+{
+    const auto it = outgoingGroupFiles.find(packet.fileId);
+    if (it == outgoingGroupFiles.end()) {
+        groupFileQueue.remove(packet.fileId);
+        return false;
+    }
+    OutgoingGroupFile& send = it.value();
+    const bool begin = packet.chunk < 0;
+    if (begin ? !sendGroupFileBegin(send, packet.fileId)
+              : !sendGroupFileChunk(send, packet.fileId, packet.chunk)) {
+        failGroupFileSend(packet.fileId, begin ? "BEGIN" : "chunk");
+        return false;
+    }
+    groupFilePace.spend(groupFileQueue.cost(packet));
+    if (relayed) {
+        groupFileRelayPace.spend(groupFileQueue.bytes(packet));
+    }
+
+    if (groupFileQueue.sent(packet, nowMs)) {
+        const OutgoingGroupFile done = send;
+        outgoingGroupFiles.erase(it);
+        keepSentGroupFile(packet.fileId, done, nowMs);
+        emit groupFileSent(done.group, done.fileName, done.localPath, done.size, packet.fileId);
+    } else if (nowMs - send.toldMs >= groupFileProgressMs) {
+        send.toldMs = nowMs;
+        emit groupFileSendProgress(packet.fileId, groupFileQueue.bytesSent(packet.fileId));
+    }
     return true;
+}
+
+/**
+ * @brief 0.2.57: a file whose chunks all went is kept a while, closed, for the members that ask
+ * for chunks they missed; the oldest goes when too many are. Called with coreLoopLock held.
+ */
+void Core::keepSentGroupFile(const QByteArray& fileId, const OutgoingGroupFile& send,
+                             qint64 nowMs)
+{
+    OutgoingGroupFile kept = send;
+    kept.file.reset();
+    kept.doneMs = nowMs;
+    while (sentGroupFiles.size() >= sentGroupFilesKept) {
+        auto oldest = sentGroupFiles.begin();
+        for (auto it = sentGroupFiles.begin(); it != sentGroupFiles.end(); ++it) {
+            if (it.value().doneMs < oldest.value().doneMs) {
+                oldest = it;
+            }
+        }
+        groupFileResendBudget.forget(oldest.key());
+        sentGroupFiles.erase(oldest);
+    }
+    sentGroupFiles.insert(fileId, kept);
+}
+
+/**
+ * @brief 0.2.57: a member asks for chunks of a file of ours again (pkt 0x14, Air::FileRequest).
+ * Only for a file of ours in the group it went to; only the chunks that went already, as the
+ * others come in their turn; and as often as its budget lets, the whole file to one member at a
+ * time (Air::ResendBudget::answer). The chunks go to that member alone, its BEGIN first, at the
+ * pace of the others (sendGroupFileResend). Called with coreLoopLock held.
+ */
+void Core::answerGroupFileRequest(uint32_t groupId, uint32_t peerId, const uint8_t* data,
+                                  size_t length)
+{
+    if (length < NGC_FILE_REQUEST_HEADER_SIZE) {
+        return;
+    }
+    const QByteArray fileId(reinterpret_cast<const char*>(data + 8), 32);
+    auto found = outgoingGroupFiles.constFind(fileId);
+    const bool going = found != outgoingGroupFiles.constEnd();
+    if (!going) {
+        found = sentGroupFiles.constFind(fileId);
+        if (found == sentGroupFiles.constEnd()) {
+            // 0.2.60: not a file of ours, whose sender answers, or one of ours we no longer hold
+            // (a restart, or kept too long): the history says, and the request waits for it.
+            const QByteArray packet(reinterpret_cast<const char*>(data), static_cast<int>(length));
+            if (sentGroupFileLookups.request(fileId, peerId, packet, monotonicMs())
+                == Air::SentFileLookups::Step::Ask) {
+                emit sentGroupFileWanted(static_cast<int>(groupId), groupChatId(tox.get(), groupId),
+                                         fileId);
+            }
+            return;
+        }
+    }
+    const OutgoingGroupFile& known = found.value();
+    if (known.group != static_cast<int>(groupId) || !sendsGroupFileTo(known)) {
+        return;
+    }
+    const ToxPk member = getGroupPeerPk(static_cast<int>(groupId), static_cast<int>(peerId));
+    if (member.isEmpty() || member == getGroupSelfPublicKey(static_cast<int>(groupId))) {
+        return;
+    }
+    const int totalChunks = Air::GroupFileQueue::chunkCount(known.size);
+    const Air::FileRequest::Wanted wanted = Air::FileRequest::parse(data, length, totalChunks);
+    if (wanted.kind == Air::FileRequest::Wanted::Kind::Invalid) {
+        return;
+    }
+    const int went = going ? groupFileQueue.chunksSent(fileId) : totalChunks;
+    // What goes to that member of the file now, and whether the file goes whole to another one.
+    GroupFileResend* pending = nullptr;
+    bool wholeElsewhere = false;
+    for (GroupFileResend& resend : groupFileResends) {
+        if (resend.fileId != fileId) {
+            continue;
+        }
+        if (resend.member == member) {
+            pending = &resend;
+        } else if (resend.plan.whole) {
+            wholeElsewhere = true;
+        }
+    }
+    if (pending == nullptr && groupFileResends.size() >= groupFileResendsKept) {
+        qDebug() << "answerGroupFileRequest: too many resends wait; this request is dropped";
+        return;
+    }
+    Air::Resend plan = pending != nullptr ? pending->plan : Air::Resend{};
+    const char* const dropped =
+        groupFileResendBudget.answer(fileId, member.getByteArray(), wanted, went, totalChunks,
+                                     wholeElsewhere, plan, monotonicMs());
+    if (dropped != nullptr) {
+        qDebug() << "answerGroupFileRequest: a request for" << known.fileName
+                 << "is not answered:" << dropped;
+        return;
+    }
+    const bool whole = wanted.kind == Air::FileRequest::Wanted::Kind::Whole;
+    qDebug() << "NGC chunked file: a member asked for" << (whole ? "the whole of" : "chunks of")
+             << known.fileName << "again;" << plan.chunks.size() << "chunks go to it";
+    if (pending != nullptr) {
+        pending->plan = plan;
+        return;
+    }
+    GroupFileResend resend;
+    resend.fileId = fileId;
+    resend.member = member;
+    resend.group = known.group;
+    resend.chatId = known.chatId;
+    resend.fileName = known.fileName;
+    resend.localPath = known.localPath;
+    resend.size = known.size;
+    resend.plan = plan;
+    groupFileResends.append(resend);
+}
+
+void Core::restoreSentGroupFile(int groupnumber, const QByteArray& chatId, const QByteArray& fileId,
+                                const QString& fileName, const QString& localPath, qint64 size)
+{
+    QMutexLocker ml{&coreLoopLock};
+    const QList<Air::SentFileLookups::Request> requests = sentGroupFileLookups.found(fileId);
+    OutgoingGroupFile kept;
+    kept.group = groupnumber;
+    kept.chatId = chatId;
+    kept.fileName = fileName;
+    kept.localPath = localPath;
+    kept.size = size;
+    // Only a file that went in chunks: a member gets a file of one packet whole or not at all.
+    if (static_cast<uint64_t>(qMax(qint64{0}, size)) <= NGC_SINGLE_PKT_MAX_FILESIZE
+        || static_cast<uint64_t>(size) > KHANDAQ_MAX_FILE_TRANSFER_BYTES || chatId.isEmpty()
+        || !sendsGroupFileTo(kept) || outgoingGroupFiles.contains(fileId)) {
+        return;
+    }
+    if (!sentGroupFiles.contains(fileId)) {
+        keepSentGroupFile(fileId, kept, monotonicMs());
+        qDebug() << "NGC chunked file:" << fileName
+                 << "is ours, from the history; the members that ask for it get it again";
+    }
+    for (const Air::SentFileLookups::Request& request : requests) {
+        answerGroupFileRequest(static_cast<uint32_t>(groupnumber), request.peer,
+                               reinterpret_cast<const uint8_t*>(request.packet.constData()),
+                               static_cast<size_t>(request.packet.size()));
+    }
+}
+
+void Core::sentGroupFileUnknown(const QByteArray& fileId)
+{
+    QMutexLocker ml{&coreLoopLock};
+    sentGroupFileLookups.notFound(fileId, monotonicMs());
+}
+
+/** @brief 0.2.57: the index of the resend whose packet may go at nowMs; -1 when none may. */
+int Core::nextGroupFileResend(qint64 nowMs) const
+{
+    for (int i = 0; i < groupFileResends.size(); ++i) {
+        if (groupFileResends.at(i).dueMs <= nowMs) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/**
+ * @brief 0.2.57: the next packet of a resend, to its member alone: the BEGIN, then the chunks it
+ * asked for. A member whose send array toxcore says is full gets it a moment later, as Android
+ * waits refusals out; one that left, or a group or a file that changed, ends the resend: a member
+ * that comes back asks again. relayed: the member is over a relay (groupFileResendRelayed).
+ * Called with coreLoopLock held.
+ */
+void Core::sendGroupFileResend(int index, qint64 nowMs, bool relayed)
+{
+    GroupFileResend& resend = groupFileResends[index];
+    const auto end = [this, index](const char* why) {
+        qDebug() << "NGC chunked file: a resend of" << groupFileResends.at(index).fileName
+                 << "ends:" << why;
+        groupFileResends.removeAt(index);
+    };
+    const uint32_t group = static_cast<uint32_t>(resend.group);
+    if (ignoresGroup(group) || groupChatId(tox.get(), group) != resend.chatId) {
+        end("the group is gone");
+        return;
+    }
+    Tox_Err_Group_Peer_Query peerError;
+    const uint32_t peer =
+        tox_group_peer_by_public_key(tox.get(), group, resend.member.getData(), &peerError);
+    if (peerError != TOX_ERR_GROUP_PEER_QUERY_OK) {
+        end("the member left");
+        return;
+    }
+    if (!resend.file) {
+        resend.file = std::make_shared<QFile>(resend.localPath);
+        if (!resend.file->open(QIODevice::ReadOnly) || resend.file->size() != resend.size) {
+            end("the file changed");
+            return;
+        }
+    }
+    const QByteArray packet =
+        resend.plan.begin ? ngcBeginPacket(resend.fileId, resend.fileName, resend.size)
+                          : ngcChunkPacket(*resend.file, resend.fileId, resend.size,
+                                           resend.plan.chunks.at(resend.plan.next));
+    if (packet.isEmpty()) {
+        end("the file cannot be read");
+        return;
+    }
+    Tox_Err_Group_Send_Custom_Private_Packet error;
+    tox_group_send_custom_private_packet(tox.get(), group, peer, true,
+                                         reinterpret_cast<const uint8_t*>(packet.constData()),
+                                         static_cast<size_t>(packet.size()), &error);
+    if (error == TOX_ERR_GROUP_SEND_CUSTOM_PRIVATE_PACKET_FAIL_SEND) {
+        if (resend.refusedSinceMs < 0) {
+            resend.refusedSinceMs = nowMs;
+        } else if (nowMs - resend.refusedSinceMs >= groupFileResendRefusedMs) {
+            end("the member takes nothing");
+            return;
+        }
+        resend.dueMs = nowMs + groupFileResendRetryMs;
+        return;
+    }
+    if (error != TOX_ERR_GROUP_SEND_CUSTOM_PRIVATE_PACKET_OK) {
+        qDebug() << "sendGroupFileResend: toxcore refused the packet, error"
+                 << static_cast<int>(error);
+        end("refused");
+        return;
+    }
+    groupFilePace.spend(Air::UploadPace::cost(packet.size(), 1));
+    if (relayed) {
+        groupFileRelayPace.spend(packet.size());
+    }
+    resend.refusedSinceMs = -1;
+    if (resend.plan.begin) {
+        resend.plan.begin = false;
+    } else {
+        ++resend.plan.next;
+    }
+    if (!resend.plan.goes()) {
+        end("all of it went");
+        return;
+    }
+    // The other resends take their turn before its next packet.
+    groupFileResends.move(index, groupFileResends.size() - 1);
+}
+
+/**
+ * @brief Says which files wait for a member of their group to send to (Air::GroupFileQueue::waits)
+ * where that changed. Called with coreLoopLock held.
+ */
+void Core::tellGroupFilesWaiting()
+{
+    for (auto it = outgoingGroupFiles.begin(); it != outgoingGroupFiles.end(); ++it) {
+        const bool waits = groupFileQueue.waits(it.value().group);
+        if (it.value().waiting != waits) {
+            it.value().waiting = waits;
+            emit groupFileSendWaiting(it.key(), waits);
+        }
+    }
+}
+
+/**
+ * @brief How many members a packet into the group goes to: toxcore sends it to every peer it
+ * confirmed but us, and our own peer counts as one. One when toxcore cannot say, or the group is
+ * not connected: the packet itself finds out, and the file stops at once as before. Called with
+ * coreLoopLock held.
+ */
+int Core::groupFileMembers(int groupId) const
+{
+    Tox_Err_Group_Is_Connected connectionError;
+    if (tox_group_is_connected(tox.get(), static_cast<uint32_t>(groupId), &connectionError) < 0) {
+        return 1;
+    }
+    Tox_Err_Group_Peer_Query error;
+    const uint32_t peers = tox_group_peer_count(tox.get(), static_cast<uint32_t>(groupId), &error);
+    if (error != TOX_ERR_GROUP_PEER_QUERY_OK || peers == 0) {
+        return 1;
+    }
+    return static_cast<int>(peers) - 1;
+}
+
+/**
+ * @brief 0.2.57: whether toxcore reaches the member of the group only through a TCP relay: it
+ * says TCP for any member it has no direct path to. Called with coreLoopLock held.
+ */
+bool Core::groupPeerRelayed(uint32_t groupId, uint32_t peerId) const
+{
+    Tox_Err_Group_Peer_Query error;
+    const Tox_Connection connection =
+        tox_group_peer_get_connection_status(tox.get(), groupId, peerId, &error);
+    return error == TOX_ERR_GROUP_PEER_QUERY_OK && connection == TOX_CONNECTION_TCP;
+}
+
+/**
+ * @brief 0.2.57: whether a packet into the group goes to a member over a relay
+ * (groupPeerRelayed), and so at the pace of the relays too (Air::UploadPace). Called with
+ * coreLoopLock held.
+ */
+bool Core::groupFileRelayed(int groupId) const
+{
+    const uint32_t group = static_cast<uint32_t>(groupId);
+    Tox_Err_Group_Peer_Query error;
+    const uint32_t count = tox_group_peer_count(tox.get(), group, &error);
+    if (error != TOX_ERR_GROUP_PEER_QUERY_OK || count == 0) {
+        return false;
+    }
+    QVector<uint32_t> peers(static_cast<int>(count));
+    tox_group_get_peerlist(tox.get(), group, peers.data(), &error);
+    if (error != TOX_ERR_GROUP_PEER_QUERY_OK) {
+        return false;
+    }
+    // toxcore lists this node too, as TCP while it has no UDP of its own.
+    Tox_Err_Group_Self_Query selfError;
+    const uint32_t self = tox_group_self_get_peer_id(tox.get(), group, &selfError);
+    for (const uint32_t peer : peers) {
+        if (selfError == TOX_ERR_GROUP_SELF_QUERY_OK && peer == self) {
+            continue;
+        }
+        if (groupPeerRelayed(group, peer)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief 0.2.57: whether the member of a resend is over a relay (groupPeerRelayed); not when it
+ * is gone, which ends the resend at its turn. Called with coreLoopLock held.
+ */
+bool Core::groupFileResendRelayed(int index) const
+{
+    const GroupFileResend& resend = groupFileResends.at(index);
+    const uint32_t group = static_cast<uint32_t>(resend.group);
+    Tox_Err_Group_Peer_Query error;
+    const uint32_t peer =
+        tox_group_peer_by_public_key(tox.get(), group, resend.member.getData(), &error);
+    return error == TOX_ERR_GROUP_PEER_QUERY_OK && groupPeerRelayed(group, peer);
+}
+
+/**
+ * @brief The file stops before its last chunk, and the conversation says it was not sent.
+ * Called with coreLoopLock held.
+ */
+void Core::failGroupFileSend(const QByteArray& fileId, const char* reason)
+{
+    qWarning() << "A file sent into a group stopped at its" << reason;
+    groupFileQueue.remove(fileId);
+    outgoingGroupFiles.remove(fileId);
+    emit groupFileSendFailed(fileId);
 }
 
 /**
@@ -2488,8 +4719,9 @@ void Core::handleGroupInviteRequestPacket(uint32_t friendId, const uint8_t* data
     const uint8_t* chatId = data + 2;
     Tox_Err_Group_State_Queries stateError;
     const uint32_t groupNum = tox_group_by_chat_id(tox.get(), chatId, &stateError);
-    if (stateError != TOX_ERR_GROUP_STATE_QUERIES_OK || groupNum == std::numeric_limits<uint32_t>::max()) {
-        return; // we are not in that group — silently ignore
+    if (stateError != TOX_ERR_GROUP_STATE_QUERIES_OK
+        || groupNum == std::numeric_limits<uint32_t>::max() || ignoresGroup(groupNum)) {
+        return; // we are not in that group, or leave it (QA live F11) — silently ignore
     }
 
     // KHANDAQ (audit 2026-08-20): only auto-invite into groups whose chat id is enough to join
@@ -2571,9 +4803,14 @@ bool Core::autoAcceptRequestedGroupInvite(const GroupInvite& inviteInfo)
         // accept (which creates a fresh instance) — drop it first. toxcore
         // reuses the freed slot, so the accept normally gets the same number.
         qDebug() << "autoAcceptRequestedGroupInvite: replacing stuck group instance" << existingNum;
-        Tox_Err_Group_Leave leaveError;
-        tox_group_leave(tox.get(), existingNum, nullptr, 0, &leaveError);
-        PARSE_ERR(leaveError);
+        // QA live F11: an instance whose leave waits for its notice is left by joinGroupchat, which
+        // accepts the invite once toxcore let go of it.
+        const QByteArray inviteChatId(invite.constData(), TOX_GROUP_CHAT_ID_SIZE);
+        if (pendingGroupLeaves.groupOf(inviteChatId) < 0) {
+            Tox_Err_Group_Leave leaveError;
+            tox_group_leave(tox.get(), existingNum, nullptr, 0, &leaveError);
+            PARSE_ERR(leaveError);
+        }
 
         const uint32_t newGroupNum = joinGroupchat(inviteInfo);
         if (newGroupNum == std::numeric_limits<uint32_t>::max()) {
@@ -2598,17 +4835,13 @@ bool Core::autoAcceptRequestedGroupInvite(const GroupInvite& inviteInfo)
     return true;
 }
 
-int Core::createGroup(Tox_Group_Privacy_State privacyState)
+int Core::createGroup(const QString& groupName, Tox_Group_Privacy_State privacyState)
 {
     QMutexLocker ml{&coreLoopLock};
 
-    const QString groupName = tr("New group");
-    QString selfName = getUsername();
-    if (selfName.isEmpty()) {
-        selfName = tr("User");
-    }
     ToxString cGroupName(groupName);
-    ToxString cSelfName(selfName);
+    // A new group has no name of our own yet: the profile name.
+    const ToxString cSelfName(groupSelfNameFor(QByteArray()));
 
     Tox_Err_Group_New error;
     const uint32_t groupId = tox_group_new(tox.get(), privacyState, cGroupName.data(), cGroupName.size(),
@@ -2743,4 +4976,6 @@ void Core::setNospam(uint32_t nospam)
 
     tox_self_set_nospam(tox.get(), nospam);
     emit idSet(getSelfId());
+    // The ID others are given from now on has to survive a crash: saved at once, like a new name.
+    emit saveRequest();
 }

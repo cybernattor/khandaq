@@ -36,14 +36,27 @@ auto_test(forwarding)
 auto_test(friend_connection)
 auto_test(friend_request)
 auto_test(friend_request_spam)
+# KHANDAQ (FTV2 stale accept): toxcore leaves an FTV2 offer alone until the receiver accepts it.
+auto_test(ftv2_stale_accept)
 auto_test(group_general)
 auto_test(group_invite)
+# KHANDAQ (gc IPv6 MTU): every group packet we send fits the IPv6 minimum MTU; older chunks are still accepted.
+auto_test(group_ipv6_mtu)
 auto_test(group_message)
 auto_test(group_moderation)
+# KHANDAQ (0.2.59, group files): a peer behind a gap catches up; what it already holds is not sent to it again.
+auto_test(group_recv_gap)
+# KHANDAQ (0.2.59, group files): a peer that comes back through a new handshake gets what is sent to it after.
+auto_test(group_rehandshake)
+# KHANDAQ (0.2.60, group roaming): a peer whose address changes gets what is sent to it at its new address.
+auto_test(group_roaming)
 auto_test(group_save)
 auto_test(group_state)
 #auto_test(group_sync) # Does timeout.
 auto_test(group_tcp)
+# KHANDAQ (0.2.63, F9, group TCP relays): a group made before the first relay is up, or loaded in tox_new(), still
+# joins a relay under its own key.
+auto_test(group_tcp_relays)
 #auto_test(group_topic) # Does timeout.
 auto_test(invalid_tcp_proxy)
 auto_test(invalid_udp_proxy)

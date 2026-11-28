@@ -13,7 +13,14 @@ So this runs against the public HTTPS endpoint, never against localhost, and fai
   * the version strings on the homepage and changelog agree with that manifest;
   * the security-header baseline is present on a normal page, a directory, a pretty URL,
     a redirect and a 404 — the five response classes nginx treats differently;
+  * every long-cached file a page links with a ?v= stamp arrives as the bytes that stamp names;
   * /.well-known/security.txt is 200, text/plain, and not expired;
+  * the search engines' ownership files at the site root are 200, text/html, with no redirect and
+    the committed bytes;
+  * the IndexNow key file at the site root is 200, text/plain, with no redirect and the committed
+    bytes;
+  * the desktop update manifest verifies against the release key from this repository, in its own
+    namespace, and every SHA-256 and size it gives is the one published for that download;
   * TLS 1.0/1.1 are refused and 1.2/1.3 negotiate.
 
     scripts/verify-site-deploy.py                      # expect this checkout's HEAD
@@ -25,6 +32,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import gzip
 import hashlib
 import json
 import re
@@ -33,6 +41,7 @@ import ssl
 import sys as _sys
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -41,6 +50,7 @@ from pathlib import Path
 # py/insecure-protocol в CodeQL относилось к одному файлу, а не ко всему репозиторию.
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tls_probe  # noqa: E402
+import desktop_update_manifest as update_manifest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASE = "https://khandaq.org"
@@ -68,6 +78,27 @@ CERT_FAIL_DAYS = 14
 CSP_MUST_CONTAIN = ("default-src 'none'", "object-src 'none'", "base-uri 'none'",
                     # KQ-09: the value matters, not merely the directive's presence.
                     "frame-ancestors 'none'")
+
+# KHANDAQ (SEO, 2026-11-13): a <script> of a data type (the JSON-LD for search engines) is never
+# executed and the CSP does not apply to it, so it carries no hash. The same list and the same
+# reading of the type attribute as scripts/generate-security-headers.py, which writes the policy.
+DATA_SCRIPT_TYPES = ("application/ld+json",)
+SCRIPT_TYPE = re.compile(r"(?:^|\s)type\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'>]+))", re.I)
+# The pages served at these paths, between them, link every long-cached file of the site.
+PAGES = ("/", "/changelog", "/privacy.html", "/ru/", "/ru/changelog.html", "/ru/privacy.html")
+VERSIONED_LINK = re.compile(r"""\s(?:src|href)=(["'])(/[^"'?#\s]+)\?v=([0-9a-f]+)\1""")
+# The names Google Search Console and Yandex Webmaster give their ownership files in web/.
+OWNERSHIP_FILE = re.compile(r"(?:google[0-9a-f]+|yandex_[0-9a-f]+)\.html")
+# KHANDAQ (SEO, 2026-11-16): the IndexNow key file, web/<32 hex digits>.txt (scripts/indexnow-submit.py).
+# Every IndexNow engine fetches it to check a submission, so it is held to the same rule.
+INDEXNOW_KEY_FILE = re.compile(r"[0-9a-f]{32}\.txt")
+
+
+def is_data_script(attrs: str) -> bool:
+    m = SCRIPT_TYPE.search(attrs)
+    if not m:
+        return False
+    return next(group for group in m.groups() if group is not None).strip().lower() in DATA_SCRIPT_TYPES
 
 failures: list[str] = []
 checks = 0
@@ -162,6 +193,8 @@ def check_csp_covers_inline(base: str, path: str, expect: int = 200) -> None:
             attrs, inner = m.group(1), m.group(2)
             if re.search(r"\bsrc\s*=", attrs, re.I) or not inner.strip():
                 continue
+            if tag == "script" and is_data_script(attrs):
+                continue
             digest = base64.b64encode(hashlib.sha256(inner.encode("utf-8")).digest()).decode()
             if f"'sha256-{digest}'" not in csp:
                 line = html[: m.start()].count("\n") + 1
@@ -174,11 +207,171 @@ def check_csp_covers_inline(base: str, path: str, expect: int = 200) -> None:
         ok(f"{path}: все инлайновые блоки покрыты хешами CSP")
 
 
+def check_versioned_assets(base: str) -> None:
+    """Does every long-cached file a page links arrive as the bytes its ?v= stamp names?
+
+    KHANDAQ (SEO, 2026-11-13). The stamp is the hash of the published bytes, and those are the
+    minified build of the file, not the file in the repository (scripts/version-site-assets.py). A
+    deploy that sent the readable source, or left an old copy in place, serves pages that name one
+    file while the server sends another, and a visitor's cache pairs the two for up to a week. The
+    check does not depend on the deployed commit, so the scheduled run holds it too.
+    """
+    linked: dict[tuple[str, str], str] = {}
+    for page in PAGES:
+        status, _, body = get(f"{base}{page}", allow_redirect=True)
+        if status != 200:
+            continue  # the CSP check of the same page reports it
+        for m in VERSIONED_LINK.finditer(body.decode("utf-8", "replace")):
+            linked.setdefault((m.group(2), m.group(3)), page)
+    if not linked:
+        fail("no page links a file with a ?v= stamp: the check would pass vacuously")
+        return
+    for (path, stamp), page in sorted(linked.items()):
+        status, headers, body = get(f"{base}{path}?v={stamp}")
+        if status is None:
+            continue
+        if status != 200:
+            fail(f"{page} links {path}?v={stamp}, which answers {status}")
+            continue
+        if "gzip" in headers.get("content-encoding", ""):
+            body = gzip.decompress(body)
+        served = hashlib.sha256(body).hexdigest()[: len(stamp)]
+        if served != stamp:
+            fail(f"{page} links {path}?v={stamp}, but the server sends bytes stamped {served}: "
+                 f"a cached copy of either would be paired with the wrong one")
+        else:
+            ok(f"{path}?v={stamp}: the server sends the bytes the pages name ({len(body)} B)")
+
+
+def check_ownership_files(base: str, published: str | None, pattern: re.Pattern[str] = OWNERSHIP_FILE,
+                          ctype_want: str = "text/html", what: str = "search-engine ownership file") -> None:
+    """Does the site root serve each search engine's ownership file exactly as committed?
+
+    KHANDAQ (SEO, 2026-11-13). Google Search Console and Yandex Webmaster confirm who owns the site
+    by fetching a file of theirs from its root, and fetch it again later: a file that is gone,
+    redirected or changed costs the verification. Each must answer 200 as text/html, without a
+    redirect, with the bytes of the published commit. A file that commit does not have is not asked
+    for, so a rollback past the commit that added it is reported rather than failed. The IndexNow key
+    file is held to the same rule, as text/plain (pattern, ctype_want and what say which files).
+    """
+    names = sorted(p.name for p in (ROOT / "web").iterdir() if pattern.fullmatch(p.name))
+    if not names:
+        fail(f"web/ holds no {what}: the check would pass vacuously")
+        return
+    for name in names:
+        want = (ROOT / "web" / name).read_bytes()
+        if published:
+            shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{published}:web/{name}"],
+                                   capture_output=True)
+            if shown.returncode == 0:
+                want = shown.stdout
+            elif subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{published}^{{commit}}"],
+                                capture_output=True).returncode == 0:
+                checks_bump()
+                print(f"  note: /{name} is not in the published commit {published[:12]}, not checked")
+                continue
+        status, headers, body = get(f"{base}/{name}")
+        if status is None:
+            continue
+        if status != 200:
+            where = f" (a redirect to {headers.get('location')})" if 300 <= status < 400 else ""
+            fail(f"/{name} answers {status}{where}: the search engine needs 200 at this exact path")
+            continue
+        ctype = headers.get("content-type", "")
+        if ctype.split(";", 1)[0].strip().lower() != ctype_want:
+            fail(f"/{name} is served as {ctype!r}, not {ctype_want}")
+            continue
+        if "gzip" in headers.get("content-encoding", ""):
+            body = gzip.decompress(body)
+        if body != want:
+            fail(f"/{name} sends {len(body)} B that differ from the {len(want)} B of web/{name}")
+        else:
+            ok(f"/{name}: 200, {ctype}, no redirect, the {len(body)} committed bytes")
+
+
+def check_update_manifest(base: str, sums_body: bytes | None, exact: bool, kept: bool = False) -> None:
+    """KHANDAQ (0.2.66): the manifest the desktop app updates from (scripts/generate-desktop-update-
+    manifest.py), as the app gets it: the release key's signature must verify with the key from this
+    repository, never one the site serves, and the manifest must name exactly the bytes the site
+    publishes, by SHA256SUMS.txt and by size. kept: the deploy left the live manifest as it was (it
+    staged no desktop download, or it is a rollback), so it need not be the copy in this checkout."""
+    downloads = ROOT / "web" / "downloads"
+    local = downloads / update_manifest.MANIFEST_NAME
+    status, _, served = get(f"{base}/downloads/{update_manifest.MANIFEST_NAME}")
+    if status == 404 and not local.is_file():
+        print("  note: no desktop update manifest is published, and this checkout has none yet")
+        return
+    if status != 200 or not served:
+        fail(f"/downloads/{update_manifest.MANIFEST_NAME} returned {status} with {len(served)} bytes")
+        return
+    status, _, signature = get(f"{base}/downloads/{update_manifest.SIGNATURE_NAME}")
+    if status != 200:
+        fail(f"/downloads/{update_manifest.SIGNATURE_NAME} returned {status}: the apps refuse an "
+             f"unsigned manifest, so no update reaches anyone")
+        return
+    tampered = bytearray(served)
+    tampered[len(tampered) // 2] ^= 0x01
+    try:
+        with tempfile.TemporaryDirectory(prefix="khandaq-update-manifest-") as work:
+            signature_path = Path(work) / update_manifest.SIGNATURE_NAME
+            signature_path.write_bytes(signature)
+            good, detail = update_manifest.verify_signature(downloads / "allowed_signers", signature_path, served)
+            forged, _ = update_manifest.verify_signature(downloads / "allowed_signers", signature_path,
+                                                         bytes(tampered))
+    except (OSError, subprocess.SubprocessError) as exc:
+        fail(f"the update manifest's signature could not be checked ({exc})")
+        return
+    if not good:
+        fail(f"the update manifest's signature does not verify with the release key ({detail})")
+        return
+    if forged:
+        fail("a copy of the update manifest with one bit flipped verified too: this check proves nothing")
+        return
+    ok(f"update manifest: the release key's signature verifies (namespace {update_manifest.NAMESPACE})")
+    try:
+        manifest = json.loads(served)
+    except ValueError as exc:
+        fail(f"the update manifest does not parse ({exc})")
+        return
+    errors = update_manifest.validate(manifest)
+    if errors:
+        fail("the update manifest would be refused: " + "; ".join(errors))
+        return
+    if sums_body is None:
+        fail("the update manifest cannot be compared: SHA256SUMS.txt is not published")
+    else:
+        errors = update_manifest.against_sums(manifest, update_manifest.parse_sums(
+            sums_body.decode("utf-8", "replace")))
+        if errors:
+            fail("the update manifest disagrees with SHA256SUMS.txt: " + "; ".join(errors))
+        else:
+            ok(f"update manifest: all {len(manifest['platforms'])} SHA-256 values match SHA256SUMS.txt")
+    sizes = []
+    for platform, entry in sorted(manifest["platforms"].items()):
+        status, headers, _ = get(f"{base}/downloads/{entry['file']}", method="HEAD")
+        if status != 200 or headers.get("content-length") != str(entry["size"]):
+            sizes.append(f"{entry['file']} ({status}, {headers.get('content-length')} bytes, the "
+                         f"manifest says {entry['size']})")
+    if sizes:
+        fail("update manifest: downloads that are not the size it gives: " + ", ".join(sizes))
+    else:
+        ok("update manifest: every download it names is served at the size it gives")
+    if exact and local.is_file() and local.read_bytes() != served:
+        if kept:
+            print("  note: the served update manifest is not the one in this checkout; this deploy "
+                  "left it as it was")
+        else:
+            fail("the served update manifest is not the one in this checkout")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--sha", default=None, help="ожидаемый git SHA (по умолчанию — HEAD этого checkout)")
     ap.add_argument("--skip-tls", action="store_true", help="пропустить проверку версий TLS")
+    ap.add_argument("--kept-update-manifest", action="store_true",
+                    help="the deploy left the live desktop update manifest as it was (it staged no "
+                         "desktop download, or it is a rollback): it need not be this checkout's")
     ap.add_argument("--any-sha", action="store_true",
                     help="не требовать конкретный коммит: проверить, что опубликованный SHA вообще "
                          "существует в репозитории, и сообщить, насколько сайт отстал. Режим для "
@@ -254,6 +447,17 @@ def main() -> int:
             ok(f"домашняя страница называет iOS {ios_ver}/{ios_build}")
         else:
             fail(f"на домашней странице нет сборки iOS {ios_build} из манифеста")
+        # KHANDAQ (redesign E23, 2026-11-11): the Russian home page /ru/ carries the same numbers.
+        status, _, body = get(f"{base}/ru/", allow_redirect=True)
+        html = body.decode("utf-8", "replace") if body else ""
+        if f"v{android}" in html or android in html:
+            ok(f"the Russian home page /ru/ names Android {android}")
+        else:
+            fail(f"the Russian home page /ru/ does not name Android {android} from the manifest")
+        if ios_build in html or ios_ver in html:
+            ok(f"the Russian home page /ru/ names iOS {ios_ver}/{ios_build}")
+        else:
+            fail(f"the Russian home page /ru/ does not name iOS build {ios_build} from the manifest")
 
     # 3. header baseline across the five response classes nginx handles differently
     print("-- заголовки безопасности")
@@ -265,11 +469,16 @@ def main() -> int:
     check_headers(f"{base}/definitely-not-a-real-path-{probe}", "404")
 
     print("-- CSP против реально отданного HTML")
-    for page in ("/", "/changelog", "/privacy.html"):
+    # KHANDAQ (redesign E23, 2026-11-11): the Russian pages are served from web/ru/ by the same
+    # `location /`; a deploy that forgets to copy them answers 404 here and fails.
+    for page in PAGES:
         check_csp_covers_inline(base, page)
     # The 404 page is served `internal;`, so it cannot be fetched by its own path — asking for it
     # directly is itself a 404. The body of a real miss is the only way to see what it sends.
     check_csp_covers_inline(base, f"/definitely-not-a-real-path-{probe}", expect=404)
+
+    print("-- long-cached files against the stamps the pages carry")
+    check_versioned_assets(base)
 
     # 4. security.txt
     print("-- security.txt")
@@ -301,24 +510,44 @@ def main() -> int:
         if not re.search(r"^Contact:\s*\S+", text, re.M):
             fail("в security.txt нет поля Contact")
 
+    published_sha = (manifest.get("site") or {}).get("gitSha") if manifest else None
+    print("-- search-engine ownership files")
+    check_ownership_files(base, published_sha)
+    print("-- IndexNow key file")
+    check_ownership_files(base, published_sha, INDEXNOW_KEY_FILE, "text/plain", "IndexNow key file")
+
     # 5. every published artifact must have a published signature beside it
     print("-- подписи артефактов")
     status, _, body = get(f"{base}/downloads/SHA256SUMS.txt")
+    sums_body = body if status == 200 else None
     if status != 200:
         fail(f"/downloads/SHA256SUMS.txt вернул {status}")
     else:
-        names = [m.group(1) for m in re.finditer(r"^[0-9a-fA-F]{64}\s+\*?(\S+)\s*$",
-                                                 body.decode("utf-8", "replace"), re.M)]
+        listed = {m.group(2): m.group(1).lower()
+                  for m in re.finditer(r"^([0-9a-fA-F]{64})\s+\*?(\S+)\s*$",
+                                       body.decode("utf-8", "replace"), re.M)}
+        names = list(listed)
         if not names:
             fail("SHA256SUMS.txt опубликован, но не содержит ни одной записи")
         # A signature file is not an artifact that needs a signature of its own. It ends up in
         # SHA256SUMS.txt because that list is built from whatever is in the directory.
         names = [n for n in names if not n.endswith(".sig")]
         missing = []
+        # KHANDAQ (0.2.66, review of the first deploy from dist/): the list went out with the hashes of
+        # the old signatures of five downloads and no line for a new one, and every check here passed.
+        # The signatures are small and fetched here anyway, so each one served must be listed, with the
+        # SHA-256 of the bytes served.
+        unlisted, differing = [], []
         for name in names:
-            st, _, _ = get(f"{base}/downloads/{name}.sig")
+            st, _, sig = get(f"{base}/downloads/{name}.sig")
             if st != 200:
                 missing.append(name)
+                continue
+            want = listed.get(f"{name}.sig")
+            if want is None:
+                unlisted.append(f"{name}.sig")
+            elif hashlib.sha256(sig).hexdigest() != want:
+                differing.append(f"{name}.sig")
         if missing:
             # Not fatal on its own — the artifacts predate the signing work and are re-signed on the
             # next deploy that stages them — but it must be visible, because "there is a signature"
@@ -326,11 +555,22 @@ def main() -> int:
             fail("нет опубликованной подписи для: " + ", ".join(missing))
         else:
             ok(f"подписи на месте для всех {len(names)} артефактов")
+        if differing:
+            fail("SHA256SUMS.txt gives another SHA-256 for the signature served: " + ", ".join(differing))
+        if unlisted:
+            fail("SHA256SUMS.txt has no line for the signature served: " + ", ".join(unlisted))
+        if not differing and not unlisted:
+            served = len(names) - len(missing)
+            ok(f"SHA256SUMS.txt: the {served} signatures served are listed with their SHA-256")
         st, _, _ = get(f"{base}/downloads/allowed_signers")
         if st != 200:
             fail("/downloads/allowed_signers недоступен — проверить подпись нечем")
         else:
             ok("allowed_signers опубликован")
+
+    # 5a. the manifest the desktop app updates from
+    print("-- desktop update manifest")
+    check_update_manifest(base, sums_body, exact=expected_sha is not None, kept=args.kept_update_manifest)
 
     # 5b. the push relay, from outside
     #
@@ -385,6 +625,8 @@ def main() -> int:
     for host in TLS_HOSTS:
         try:
             ctx = ssl.create_default_context()
+            # Every host here serves TLS 1.2 or later; refuse anything older instead of reading its certificate.
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             with socket.create_connection((host, 443), timeout=15) as sock:
                 with ctx.wrap_socket(sock, server_hostname=host) as tls:
                     cert = tls.getpeercert()

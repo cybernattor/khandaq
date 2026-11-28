@@ -25,21 +25,28 @@
 #include "src/persistence/credentialstore.h"
 #include "src/persistence/profile.h"
 #include "src/ipc.h"
+#include "src/widget/air/airstyle.h"
+#include "src/widget/air/airwidgets.h"
 #include "src/widget/translator.h"
 #include "src/nexus.h"
-#include "src/net/toxuri.h"
+#include "src/platform/apprestart.h"
+#include "src/platform/fileopenrouter.h"
+#include "src/platform/interfacescale.h"
 #include "src/widget/widget.h"
 #include "src/video/camerasource.h"
 
 #if defined(Q_OS_UNIX)
 #include "src/platform/posixsignalnotifier.h"
 #endif
+#if defined(Q_OS_MACOS)
+#include "src/platform/appnap.h"
+#endif
 
 #include <QApplication>
 #include <QFontDatabase>
 #include <QCommandLineParser>
+#include <QDialog>
 #include <QDir>
-#include <QMessageBox>
 #include <QObject>
 
 namespace
@@ -147,41 +154,38 @@ void logMessageHandler(QtMsgType type, const QMessageLogContext& ctxt, const QSt
 #endif
 }
 
-bool toxURIEventHandler(const QByteArray& eventData, void* userData)
-{
-    ToxURIDialog* uriDialog = static_cast<ToxURIDialog*>(userData);
-    if (!eventData.startsWith("tox:")) {
-        return false;
-    }
-
-    if (!uriDialog) {
-        return false;
-    }
-
-    uriDialog->handleToxURI(QString::fromUtf8(eventData));
-    return true;
-}
 } // namespace
 
 AppManager::AppManager(int& argc, char** argv)
-    : qapp((preConstructionInitialization(), new QApplication(argc, argv)))
+    : qapp((preConstructionInitialization(argc > 0 ? argv[0] : nullptr),
+            new QApplication(argc, argv)))
     , messageBoxManager(new MessageBoxManager(nullptr))
     , settings(new Settings(*messageBoxManager))
     , ipc(new IPC(settings->getCurrentProfileId()))
 {
 }
 
-void AppManager::preConstructionInitialization()
+void AppManager::preConstructionInitialization(const char* argv0)
 {
 #if (QT_VERSION >= QT_VERSION_CHECK(5, 6, 0))
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
 #endif
     qInstallMessageHandler(logMessageHandler);
+    // The size of the interface chosen in Settings: Qt reads it from the environment when the
+    // application object is made, so it is set now, from khandaq.ini.
+    InterfaceScale::applyBeforeApplication(argv0);
 }
 
 int AppManager::run()
 {
+#if defined(Q_OS_MACOS)
+    // KHANDAQ (beta ideas 2026-11-20): macOS hands a tox: link or a profile file to the app as an
+    // event, never as an argument, also the one it launches the app with: the router takes them
+    // from the first turn of the loop on and keeps them until a window can take them.
+    openRouter.reset(new FileOpenRouter());
+    qapp->installEventFilter(openRouter.get());
+#endif
 #if defined(Q_OS_UNIX)
     // PosixSignalNotifier is used only for terminating signals,
     // so it's connected directly to quit() without any filtering.
@@ -204,6 +208,11 @@ int AppManager::run()
     if (QFontDatabase::addApplicationFont("://font/DejaVuSans.ttf") == -1) {
         qWarning() << "Couldn't load font";
     }
+    // The redesign's type, IBM Plex, becomes the application font. This also creates the AirStyle
+    // instance here, before any translation callback runs, which must not register handlers.
+    AirStyle::installFonts();
+    // A control that takes the focus inside a scrolled page comes into view, in every window.
+    AirFocus::followIntoView();
 
     QString locale = settings->getTranslation();
     // We need to init the resources in the translations_library explicitely.
@@ -245,6 +254,16 @@ int AppManager::run()
                                         tr("Sets proxy settings. Default is NONE."),
                                         tr("(SOCKS5/HTTP/NONE):(ADDRESS):(PORT)")));
     parser.process(*qapp);
+    // KHANDAQ (0.2.60): Restart in Settings starts Khandaq again with the network options of this
+    // run, so that a proxy given here is not left out of the next.
+    QStringList restartArguments;
+    for (const QString& name : {QStringLiteral("IPv6"), QStringLiteral("UDP"),
+                                QStringLiteral("LAN"), QStringLiteral("proxy")}) {
+        if (parser.isSet(name)) {
+            restartArguments << QStringLiteral("--") + name << parser.value(name);
+        }
+    }
+    AppRestart::keep(restartArguments);
 
     if (ipc->isAttached()) {
         connect(settings.get(), &Settings::currentProfileIdChanged, ipc.get(), &IPC::setProfileId);
@@ -322,6 +341,13 @@ int AppManager::run()
         profileName = settings->getCurrentProfile();
     }
 
+    // KHANDAQ (redesign E17): after Log out every start opens the login screen until a login there,
+    // whatever the stored password or -p would allow; the profile stays chosen on it.
+    if (settings->getLoggedOut()) {
+        qDebug() << "Logged out at the end of the last session: opening the login screen";
+        autoLogin = false;
+    }
+
     if (parser.positionalArguments().empty()) {
         eventType = "activate";
     } else {
@@ -359,11 +385,25 @@ int AppManager::run()
         return -1;
     }
 
+#if defined(Q_OS_MACOS)
+    // KHANDAQ (0.2.57): this instance runs (no other one took the event): from here on the window
+    // may be hidden or covered for hours while Tox has to keep answering the network.
+    AppNap::disable();
+#endif
+
     // TODO(kriby): Consider moving application initializing variables into a globalSettings object
     //  note: Because Settings is shouldering global settings as well as model specific ones it
     //  cannot be integrated into a central model object yet
     cameraSource = std::unique_ptr<CameraSource>(new CameraSource{*settings});
     nexus = std::unique_ptr<Nexus>(new Nexus{*settings, *messageBoxManager, *cameraSource, *ipc});
+    if (openRouter) {
+        openRouter->setTaker([this](const FileOpenRouter::Request& request) {
+            return nexus && nexus->takeOpenRequest(request.profileFile, request.target);
+        });
+        // Queued: what waited goes once the window that came up is shown and in front.
+        connect(nexus.get(), &Nexus::openRequestsReady, openRouter.get(), &FileOpenRouter::deliver,
+                Qt::QueuedConnection);
+    }
     // Autologin
     // TODO (kriby): Shift responsibility of linking views to model objects from nexus
     // Further: generate view instances separately (loginScreen, mainGUI, audio)
@@ -376,18 +416,23 @@ int AppManager::run()
                            && CredentialStore::load(profileName, loginPassword));
 
         if (canAutoLogin) {
+            Air::OpenFailure failure;
             profile = Profile::loadProfile(profileName, loginPassword, *settings, &parser,
-                                           *cameraSource, *messageBoxManager);
-        }
-
-        if (canAutoLogin && !profile) {
-            QMessageBox::information(nullptr, tr("Error"),
-                                     tr("Failed to load profile automatically."));
+                                           *cameraSource, *messageBoxManager, &failure);
+            if (!profile) {
+                // Said under the password field of the start window that comes next (E21).
+                nexus->setLoginFailure(profileName, failure);
+            }
         }
     }
     if (profile) {
         nexus->bootstrapWithProfile(profile);
     } else {
+        // A profile file opened with the app is moved in from the start window (E20).
+        if (eventType == ToxSave::eventHandlerKey) {
+            nexus->setPendingImport(firstParam);
+            eventType.clear();
+        }
         nexus->setParser(&parser);
         int returnval = nexus->showLogin(profileName);
         if (returnval == QDialog::Rejected) {
@@ -396,17 +441,9 @@ int AppManager::run()
         profile = nexus->getProfile();
     }
 
-    uriDialog = std::unique_ptr<ToxURIDialog>(new ToxURIDialog(nullptr, profile->getCore(), *messageBoxManager));
-
-    if (ipc->isAttached()) {
-        // Start to accept Inter-process communication
-        ipc->registerEventHandler("uri", &toxURIEventHandler, uriDialog.get());
-        nexus->registerIpcHandlers();
-    }
-
     // Event was not handled by already running instance therefore we handle it ourselves
     if (eventType == "uri") {
-        uriDialog->handleToxURI(firstParam);
+        nexus->handleToxUri(firstParam);
     } else if (eventType == ToxSave::eventHandlerKey) {
         nexus->handleToxSave(firstParam);
     }

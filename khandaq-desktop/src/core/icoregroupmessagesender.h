@@ -21,6 +21,10 @@
 
 #include <QString>
 
+#include <cstdint>
+
+class ToxPk;
+
 class ICoreGroupMessageSender
 {
 public:
@@ -31,6 +35,35 @@ public:
     ICoreGroupMessageSender(ICoreGroupMessageSender&&) = default;
     ICoreGroupMessageSender& operator=(ICoreGroupMessageSender&&) = default;
 
-    virtual void sendGroupAction(int groupId, const QString& message) = 0;
-    virtual void sendGroupMessage(int groupId, const QString& message) = 0;
+    /** What became of a text handed to a group. */
+    enum class SendResult
+    {
+        /** toxcore took it for the members it confirmed. */
+        Sent,
+        /** Nobody would get it now (Air::groupTakesText): it may go once the group is ready. */
+        NotReady,
+        /** It cannot go as it is: too long, not allowed, refused by toxcore. */
+        Failed,
+    };
+
+    /**
+     * Sends a message or an action to a group. wireId is set to the id toxcore gave a text that
+     * went, which the edits, deletions and reactions of the members point at, and to 0 otherwise.
+     */
+    virtual SendResult sendGroupAction(int groupId, const QString& message, uint32_t& wireId) = 0;
+    virtual SendResult sendGroupMessage(int groupId, const QString& message,
+                                        uint32_t& wireId) = 0;
+
+    /**
+     * Tells the author of a group message, privately, that it arrived here. `messageId` is the id
+     * toxcore handed the receive callback. The Android and iOS clients send the same receipt: the
+     * author's "delivered" mark and its history-sync retries both wait for one.
+     */
+    virtual void sendGroupDeliveryReceipt(int groupId, const ToxPk& author, uint32_t messageId) = 0;
+
+    /**
+     * KHANDAQ (26.11.2026): the key the group knows us by, which a mention of us names
+     * (Air::mentionsKey); empty when it is not known. None by default.
+     */
+    virtual ToxPk getGroupSelfPublicKey(int groupId) const;
 };

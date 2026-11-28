@@ -296,6 +296,34 @@ final class ChatBubbleUiHelper
         return (int) (context.getResources().getDisplayMetrics().density * MEDIA_THUMB_MAX_H_DP);
     }
 
+    /**
+     * Give a video thumbnail a definite box: {@code heightPx} tall, the media width cap wide (never
+     * wider than the screen leaves room for).
+     *
+     * KHANDAQ (QA 02.10): an outgoing media bubble is right-aligned with a WRAP_CONTENT width
+     * (align_outgoing_media_bubble), while ft_preview_image is MATCH_PARENT in XML. Before a bitmap
+     * arrives the pair measures to width 0, and Glide waits for a non-zero width that never comes —
+     * so a sent video vanished the moment its upload finished, leaving only the time and the ticks.
+     * Photos never hit this because their load carries an explicit override size.
+     */
+    static void apply_video_thumb_box(final View preview, final int heightPx)
+    {
+        if (preview == null)
+        {
+            return;
+        }
+        final ViewGroup.LayoutParams lp = preview.getLayoutParams();
+        if (lp == null)
+        {
+            return;
+        }
+        final android.util.DisplayMetrics dm = preview.getContext().getResources().getDisplayMetrics();
+        final int sideRoomPx = (int) (dm.density * 60);
+        lp.width = Math.max(1, Math.min(media_thumb_max_w_px(preview.getContext()), dm.widthPixels - sideRoomPx));
+        lp.height = heightPx;
+        preview.setLayoutParams(lp);
+    }
+
     /** Make a media preview hug its bitmap (wrap_content + FitCenter), not the full row width. */
     static void apply_media_thumb_wrap(final View preview)
     {
@@ -314,6 +342,43 @@ final class ChatBubbleUiHelper
         {
             ((ImageView) preview).setScaleType(ImageView.ScaleType.FIT_CENTER);
             ((ImageView) preview).setAdjustViewBounds(true);
+        }
+        release_fixed_frame_size(preview);
+    }
+
+    /**
+     * ChatFileBubbleHelper.ensureMediaPreviewFrame and ChatTransferProgressHelper.wrapPreviewWithOverlay
+     * move the preview into an id-less FrameLayout — a group video gets both, one inside the other — and
+     * each frame takes over the layout params of what it wraps as they were at that moment; nothing
+     * resizes the frames afterwards. A row recycled from a video to a photo therefore kept the video's
+     * box: since apply_video_thumb_box a fixed 300dp width (the photo pinned to the left edge of an empty
+     * frame, review of QA 02.10), and from before that a fixed 180dp height that shrank the photo. A photo
+     * hugs its bitmap, so every wrapper frame gets its fixed size released.
+     */
+    private static void release_fixed_frame_size(final View preview)
+    {
+        View child = preview;
+        while (child.getParent() instanceof android.widget.FrameLayout)
+        {
+            final View frame = (View) child.getParent();
+            if (frame.getId() != View.NO_ID)
+            {
+                return;
+            }
+            final ViewGroup.LayoutParams lp = frame.getLayoutParams();
+            if ((lp != null) && ((lp.width > 0) || (lp.height > 0)))
+            {
+                if (lp.width > 0)
+                {
+                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                }
+                if (lp.height > 0)
+                {
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                }
+                frame.setLayoutParams(lp);
+            }
+            child = frame;
         }
     }
 
@@ -384,7 +449,8 @@ final class ChatBubbleUiHelper
         final int emojiSizeDp = forceLargeEmojiOnly || is_sticker_style_emoji_message(displayText)
                 ? MESSAGE_EMOJI_ONLY_EMOJI_SIZE[fontSizePrefIndex]
                 : MESSAGE_EMOJI_SIZE[fontSizePrefIndex];
-        textView.setEmojiSize((int) dp2px(emojiSizeDp));
+        // KHANDAQ (inbox #20, 27.11): without setting the text again (EmojiTextViewLinks.applyEmojiSize).
+        textView.applyEmojiSize((int) dp2px(emojiSizeDp));
     }
 
     /**
@@ -536,8 +602,12 @@ final class ChatBubbleUiHelper
     }
 
     static void bind_bubble_time(final TextView bubbleTime, final TextView externalTime,
-                                 final String timeText, final boolean outgoing)
+                                 final String text, final boolean outgoing)
     {
+        // KHANDAQ (redesign, stage 3): the time is formatted once per process (MainActivity.df_time_only),
+        // and an in-app language change keeps the process, so its digits are put in the app's language here.
+        final TextView anchor = (bubbleTime != null) ? bubbleTime : externalTime;
+        final String timeText = (anchor != null && text != null) ? AirUi.localDigits(anchor.getContext(), text) : text;
         if (bubbleTime != null)
         {
             bubbleTime.setVisibility(View.VISIBLE);
@@ -991,7 +1061,7 @@ final class ChatBubbleUiHelper
     // pubkey for a short window so a scroll burst does the DB+VFS work once per peer instead of once per
     // bind. Kept fully synchronous (no background thread) so there is no view-recycling race; Glide's own
     // memory cache makes the repeated load cheap. Self-heals within the TTL when an avatar changes.
-    private static final class AvatarMeta
+    static final class AvatarMeta
     {
         final boolean loadable;
         final String path;
@@ -1052,6 +1122,60 @@ final class ChatBubbleUiHelper
         avatar_meta_cache.put(peerPubkey, v);
         avatar_meta_cache_ts.put(peerPubkey, System.currentTimeMillis());
         return v;
+    }
+
+    /**
+     * Air: the photo of a friend row that was already read from the database. Stats the encrypted file,
+     * so call it off the main thread; the result goes to {@link #load_peer_photo} on the main thread.
+     */
+    static AvatarMeta peer_avatar_meta(final FriendList friend)
+    {
+        if (!VFS_ENCRYPT || friend == null || TrifaToxService.vfs == null)
+        {
+            return AVATAR_META_NONE;
+        }
+        try
+        {
+            if (!shouldLoadVfsAvatar(friend))
+            {
+                return AVATAR_META_NONE;
+            }
+            final info.guardianproject.iocipher.File avatarFile =
+                    new info.guardianproject.iocipher.File(friend.avatar_pathname + "/" + friend.avatar_filename);
+            if (avatarFile.length() <= 0)
+            {
+                return AVATAR_META_NONE;
+            }
+            return new AvatarMeta(true, friend.avatar_pathname, friend.avatar_filename, friend.avatar_update_timestamp);
+        }
+        catch (Exception ignored)
+        {
+            return AVATAR_META_NONE;
+        }
+    }
+
+    /** Air: loads a photo resolved by {@link #peer_avatar_meta} into a square tile, cropped to fill it. */
+    static void load_peer_photo(final Context context, final AvatarMeta meta, final ImageView target)
+    {
+        GlideApp.with(context).clear(target);
+        if (meta == null || !meta.loadable)
+        {
+            target.setImageDrawable(null);
+            return;
+        }
+        try
+        {
+            final info.guardianproject.iocipher.File avatarFile =
+                    new info.guardianproject.iocipher.File(meta.path + "/" + meta.filename);
+            GlideApp.with(context).load(avatarFile).diskCacheStrategy(DiskCacheStrategy.RESOURCE).signature(
+                    new com.bumptech.glide.signature.StringSignatureZ(
+                            "_avatar_" + meta.path + "/" + meta.filename + "_" + meta.updateTs))
+                    .centerCrop().into(target);
+        }
+        catch (Exception ignored)
+        {
+            target.setImageDrawable(null);
+        }
     }
 
     private static void fill_peer_avatar(final Context context, final String peerPubkey, final String peerName,
@@ -1284,10 +1408,18 @@ final class ChatBubbleUiHelper
                 ? context.getString(R.string.chat_reply_unknown_sender) : replyMeta.senderName;
         quoteName.setText(name);
         quoteName.setTextColor(ContextCompat.getColor(context, R.color.tg_reply_quote_name));
-        quoteText.setText(MessageReplyHelper.previewForDisplay(context, replyMeta.previewText, 160));
+        // KHANDAQ (inbox #10, 27.11): the quote of a message deleted here says so, not what the message said.
+        quoteText.setText(replyMeta.targetDeleted ? context.getString(R.string.chat_reply_deleted)
+                          : MessageReplyHelper.quoteForDisplay(context, replyMeta.previewText, 160));
         quoteText.setTextColor(ContextCompat.getColor(context, R.color.tg_reply_quote_text));
         quoteBlock.setBackground(ContextCompat.getDrawable(context, R.drawable.bg_chat_reply_quote));
-        if (clickListener != null && !replyMeta.legacyQuote)
+        if (replyMeta.targetDeleted)
+        {
+            // Nothing to scroll to: the nearest message of that time would be another one.
+            quoteBlock.setOnClickListener(null);
+            quoteBlock.setClickable(false);
+        }
+        else if (clickListener != null && !replyMeta.legacyQuote)
         {
             quoteBlock.setOnClickListener(v -> clickListener.onReplyQuoteClicked(replyMeta));
         }

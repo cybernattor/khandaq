@@ -25,6 +25,7 @@
 #include "src/core/toxpk.h"
 #include "src/friendlist.h"
 #include "src/grouplist.h"
+#include "src/model/air/airmessagemarks.h"
 #include "src/model/chatlogitem.h"
 #include "src/model/friend.h"
 #include "src/model/group.h"
@@ -33,6 +34,7 @@
 #include "util/strongtype.h"
 
 #include <cassert>
+#include <tuple>
 
 using ChatLogIdx =
     NamedType<size_t, struct ChatLogIdxTag, Orderable, UnderlyingAddable, UnitlessDifferencable, Incrementable>;
@@ -142,6 +144,59 @@ public:
      * @param[in] message systemMessage to insert
      */
     virtual void addSystemMessage(const SystemMessage& message) = 0;
+
+    /**
+     * @brief Whether the log shows the item where it stands: a message the user cancelled is not
+     * shown, nor one the delivery gave up on, which waits for "Retry" below the log instead
+     * @param[in] idx index of an item of this log
+     */
+    virtual bool isShown(ChatLogIdx idx) const
+    {
+        std::ignore = idx;
+        return true;
+    }
+
+    /**
+     * @brief Whether the item is a message the user cancelled: it keeps its index until the next
+     * start, but is gone for everyone
+     * @param[in] idx index of an item of this log
+     */
+    virtual bool isCancelled(ChatLogIdx idx) const
+    {
+        std::ignore = idx;
+        return false;
+    }
+
+    /**
+     * @brief KHANDAQ (0.2.63): our own reaction to the message or the file at idx, one per entry,
+     * as on the phones: the same emoji again takes it back, another takes its place. It is kept
+     * under Air::ownReactionActor, and the entry shows it (itemUpdated).
+     * @param[in] idx index of an item of this log
+     * @param[in] emoji the emoji chosen
+     * @param[out] ownAfter takes our reaction after the change: its emoji, or empty when there is
+     * none; may be null
+     * @return Whether the reactions of the entry changed; false for a log that keeps none
+     */
+    virtual bool toggleOwnReaction(ChatLogIdx idx, const QString& emoji, QString* ownAfter)
+    {
+        std::ignore = idx;
+        std::ignore = emoji;
+        std::ignore = ownAfter;
+        return false;
+    }
+
+    /**
+     * @brief KHANDAQ (26.11.2026): the private message with a member of a group that the item at
+     * idx is: the feed of the group draws it apart, and a reply to it goes privately
+     * @param[in] idx index of an item of this log
+     * @return The member and the side; a null one for any other item, and in a log that keeps no
+     * marks
+     */
+    virtual Air::PrivateEntry privateEntry(ChatLogIdx idx) const
+    {
+        std::ignore = idx;
+        return Air::PrivateEntry();
+    }
 
 signals:
     void itemUpdated(ChatLogIdx idx);

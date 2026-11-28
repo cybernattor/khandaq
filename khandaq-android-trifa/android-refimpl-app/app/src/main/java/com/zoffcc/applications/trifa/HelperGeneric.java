@@ -101,10 +101,12 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import androidx.annotation.NonNull;
@@ -437,17 +439,30 @@ public class HelperGeneric
 
                 try
                 {
-                    if (MainActivity.VFS_ENCRYPT)
+                    // KHANDAQ (0.2.57, SPEC-network 1.5): a file of theirs under way keeps its bytes in the temp
+                    // dir across a restart (set_all_filetransfers_inactive keeps its transfer), and the sender's
+                    // next offer goes on from them; the rest of the dir goes. When those files could not be
+                    // read, the dir stays as it is until the next start.
+                    final Set<String> kept = HelperFiletransfer.incoming_files_kept_after_restart();
+                    if (kept == null)
+                    {
+                        Log.w(TAG, "cleanup_temp_dirs:temp dir left, the files under way could not be read");
+                    }
+                    else if (MainActivity.VFS_ENCRYPT)
                     {
                         Log.i(TAG, "cleanup_temp_dirs:001");
-                        vfs_deleteFilesAndFilesSubDirectories_vfs(VFS_PREFIX + VFS_TMP_FILE_DIR + "/");
+                        vfs_deleteFilesAndFilesSubDirectories_vfs(VFS_PREFIX + VFS_TMP_FILE_DIR + "/", kept);
                         Log.i(TAG, "cleanup_temp_dirs:002");
                     }
                     else
                     {
                         Log.i(TAG, "cleanup_temp_dirs:003");
-                        vfs_deleteFilesAndFilesSubDirectories_real(VFS_PREFIX + VFS_TMP_FILE_DIR + "/");
+                        vfs_deleteFilesAndFilesSubDirectories_real(VFS_PREFIX + VFS_TMP_FILE_DIR + "/", kept);
                         Log.i(TAG, "cleanup_temp_dirs:004");
+                    }
+                    if ((kept != null) && !kept.isEmpty())
+                    {
+                        NetworkDiagnosticsLog.log("file_resume", "cleanup_temp_dirs:kept=" + kept.size());
                     }
                 }
                 catch (Exception e)
@@ -476,27 +491,53 @@ public class HelperGeneric
 
     public static void vfs_deleteFilesAndFilesSubDirectories_real(String directoryName)
     {
+        vfs_deleteFilesAndFilesSubDirectories_real(directoryName, Collections.<String>emptySet());
+    }
+
+    /**
+     * Empties the directory but for the files in kept (paths as FileResume.tempFileKey gives them) and the
+     * directories that hold them. True when it kept a file.
+     */
+    static boolean vfs_deleteFilesAndFilesSubDirectories_real(String directoryName, Set<String> kept)
+    {
         File directory1 = new File(directoryName);
         File[] fList1 = directory1.listFiles();
+        boolean kept_one = false;
 
         for (File file : fList1)
         {
             if (file.isFile())
             {
-                // Log.i(TAG, "VFS:REAL:rm:" + file);
-                file.delete();
+                if (kept.contains(FileResume.tempFileKey(file.getAbsolutePath())))
+                {
+                    kept_one = true;
+                }
+                else
+                {
+                    // Log.i(TAG, "VFS:REAL:rm:" + file);
+                    file.delete();
+                }
             }
             else if (file.isDirectory())
             {
                 // Log.i(TAG, "VFS:REAL:rm:D:" + file);
-                vfs_deleteFilesAndFilesSubDirectories_real(file.getAbsolutePath());
-                file.delete();
+                if (vfs_deleteFilesAndFilesSubDirectories_real(file.getAbsolutePath(), kept))
+                {
+                    kept_one = true;
+                }
+                else
+                {
+                    file.delete();
+                }
             }
         }
+        return kept_one;
     }
 
-    public static void vfs_deleteFilesAndFilesSubDirectories_vfs(String directoryName)
+    /** As vfs_deleteFilesAndFilesSubDirectories_real, in the encrypted store. True when it kept a file. */
+    static boolean vfs_deleteFilesAndFilesSubDirectories_vfs(String directoryName, Set<String> kept)
     {
+        boolean kept_one = false;
         if (MainActivity.VFS_ENCRYPT)
         {
             Log.i(TAG, "cleanup_temp_dirs:00a");
@@ -507,19 +548,121 @@ public class HelperGeneric
             {
                 if (file.isFile())
                 {
-                    // Log.i(TAG, "VFS:VFS:rm:" + file);
-                    file.delete();
+                    if (kept.contains(FileResume.tempFileKey(file.getAbsolutePath())))
+                    {
+                        kept_one = true;
+                    }
+                    else
+                    {
+                        // Log.i(TAG, "VFS:VFS:rm:" + file);
+                        file.delete();
+                    }
                 }
                 else if (file.isDirectory())
                 {
                     // Log.i(TAG, "VFS:VFS:rm:D:" + file);
-                    vfs_deleteFilesAndFilesSubDirectories_vfs(file.getAbsolutePath());
-                    file.delete();
+                    if (vfs_deleteFilesAndFilesSubDirectories_vfs(file.getAbsolutePath(), kept))
+                    {
+                        kept_one = true;
+                    }
+                    else
+                    {
+                        file.delete();
+                    }
                 }
             }
 
             Log.i(TAG, "cleanup_temp_dirs:00b");
         }
+        return kept_one;
+    }
+
+    /**
+     * QA only (QaGroupBroadcastReceiver, debug builds): logs what the temp dir of the files under way holds, every
+     * folder and every file with its size, then the totals. A live check sees in which folder the bytes of a file of
+     * theirs are, and that nothing is left there once it finished. Friend keys in the paths are cut to 8 characters.
+     */
+    static void qa_log_temp_dir()
+    {
+        final String root = VFS_PREFIX + VFS_TMP_FILE_DIR + "/";
+        // files, folders, bytes
+        final long[] totals = new long[3];
+        try
+        {
+            if (MainActivity.VFS_ENCRYPT)
+            {
+                qa_log_temp_dir_vfs(new info.guardianproject.iocipher.File(root), root, totals);
+            }
+            else
+            {
+                qa_log_temp_dir_real(new File(root), root, totals);
+            }
+        }
+        catch (Exception e)
+        {
+            logI(TAG, "qa_temp_dir:EE:" + e.getMessage());
+        }
+        logI(TAG, "qa_temp_dir:total files=" + totals[0] + " folders=" + totals[1] + " bytes=" + totals[2]);
+    }
+
+    private static void qa_log_temp_dir_vfs(final info.guardianproject.iocipher.File directory, final String root,
+                                            final long[] totals)
+    {
+        final info.guardianproject.iocipher.File[] entries = directory.listFiles();
+        if (entries == null)
+        {
+            return;
+        }
+        for (final info.guardianproject.iocipher.File entry : entries)
+        {
+            if (entry.isDirectory())
+            {
+                totals[1]++;
+                logI(TAG, "qa_temp_dir:folder " + qa_temp_dir_path(entry.getAbsolutePath(), root));
+                qa_log_temp_dir_vfs(entry, root, totals);
+            }
+            else
+            {
+                totals[0]++;
+                totals[2] += entry.length();
+                logI(TAG, "qa_temp_dir:file " + qa_temp_dir_path(entry.getAbsolutePath(), root) + " bytes="
+                          + entry.length());
+            }
+        }
+    }
+
+    private static void qa_log_temp_dir_real(final File directory, final String root, final long[] totals)
+    {
+        final File[] entries = directory.listFiles();
+        if (entries == null)
+        {
+            return;
+        }
+        for (final File entry : entries)
+        {
+            if (entry.isDirectory())
+            {
+                totals[1]++;
+                logI(TAG, "qa_temp_dir:folder " + qa_temp_dir_path(entry.getAbsolutePath(), root));
+                qa_log_temp_dir_real(entry, root, totals);
+            }
+            else
+            {
+                totals[0]++;
+                totals[2] += entry.length();
+                logI(TAG, "qa_temp_dir:file " + qa_temp_dir_path(entry.getAbsolutePath(), root) + " bytes="
+                          + entry.length());
+            }
+        }
+    }
+
+    /** A path under the temp dir as the QA log shows it: from the dir on, a friend's key cut to 8 characters. */
+    static String qa_temp_dir_path(final String path, final String root)
+    {
+        final String normalized = FileResume.tempFileKey(path);
+        final String rootKey = FileResume.tempFileKey(root);
+        final String relative = normalized.startsWith(rootKey) ? normalized.substring(rootKey.length()) : normalized;
+        return relative.replaceAll("([0-9A-Fa-f]{8})[0-9A-Fa-f]{56}", "$1");
     }
 
     static void conference_message_add_from_sync(long conference_number, long peer_number2, String peer_pubkey, int a_TOX_MESSAGE_TYPE, String message, long length, long sent_timestamp_in_ms, String message_id)
@@ -706,7 +849,9 @@ public class HelperGeneric
             }
 
             HelperFriend.add_all_friends_clear_wrapper(0);
-            HelperFiletransfer.on_friend_connection_available(f.tox_public_key_string);
+            // KHANDAQ (0.2.57): this status also follows a relay and TCP <-> UDP, so it only wakes the queue; the
+            // friend coming back is MainActivity's, from the friend's own connection.
+            HelperFiletransfer.on_friend_connection_available(f.tox_public_key_string, false);
         }
         else // went offline -------------------
         {
@@ -3073,17 +3218,22 @@ public class HelperGeneric
             return "";
         }
 
-        long ts;
-        if (outgoing)
-        {
-            ts = m.sent_timestamp > 0 ? m.sent_timestamp : m.rcvd_timestamp;
-        }
-        else
-        {
-            ts = m.rcvd_timestamp > 0 ? m.rcvd_timestamp : m.sent_timestamp;
-        }
+        return short_time_format(group_message_time_ms(m, outgoing));
+    }
 
-        return short_time_format(ts);
+    /**
+     * The time an entry of a group shows: ours when we sent it, a member's when it reached us. A message a member
+     * synced to us later was written before it reached us, and the transcript already places it by the time it was
+     * sent (orderBySent_timestampAsc): it shows that time, not its arrival ("04:44" on a line written at 04:42 among
+     * its neighbours, QA live 0.2.61).
+     */
+    static long group_message_time_ms(final com.zoffcc.applications.sorm.GroupMessage m, final boolean outgoing)
+    {
+        if (outgoing || (m.was_synced && m.sent_timestamp > 0))
+        {
+            return m.sent_timestamp > 0 ? m.sent_timestamp : m.rcvd_timestamp;
+        }
+        return m.rcvd_timestamp > 0 ? m.rcvd_timestamp : m.sent_timestamp;
     }
 
     static String format_chat_message_time(final com.zoffcc.applications.sorm.Message m, final boolean outgoing)
@@ -3299,6 +3449,31 @@ public class HelperGeneric
     }
 
     /**
+     * KHANDAQ (0.2.57, SPEC-network 1.4, 1.5): a chunk of a 1:1 file of theirs. Its transfer can go on from a later
+     * byte than its first (after a cut, a restart of either app, or a stream closed when the friend went offline),
+     * and the bytes before it are the file's: the write cache this process opens for it then keeps them, where the
+     * stream opened by path empties its file (O_TRUNC). A transfer from the first byte opens it as before. Group
+     * files keep their own way (NgcGroupFileTransfer.writeChunk).
+     */
+    static void write_direct_chunk_to_VFS_file(String file_name_with_path, long position, long file_chunk_length,
+                                               final byte[] data)
+    {
+        if (VFS_CUSTOM_WRITE_CACHE && (position > 0) && (file_name_with_path != null)
+            && !cache_ft_fos.containsKey(file_name_with_path))
+        {
+            try
+            {
+                cache_ft_fos.put(file_name_with_path, BufferedOutputStreamCustom.openAt(file_name_with_path, position));
+            }
+            catch (Exception e)
+            {
+                e.printStackTrace();
+            }
+        }
+        write_chunk_to_VFS_file(file_name_with_path, position, file_chunk_length, data);
+    }
+
+    /**
      * Flush + close the buffered write cache for a VFS file so its tail (up to one buffer) hits disk.
      * Chunked group downloads otherwise leave the last buffered bytes in RAM — lost on app close,
      * making an already-complete file look short and re-download on next launch.
@@ -3328,6 +3503,12 @@ public class HelperGeneric
         {
         }
         cache_ft_fos.remove(file_name_with_path);
+    }
+
+    /** KHANDAQ (0.2.56): this process has the write cache of the file open (it opened, and so emptied, the file). */
+    static boolean has_vfs_write_cache(final String file_name_with_path)
+    {
+        return VFS_CUSTOM_WRITE_CACHE && file_name_with_path != null && cache_ft_fos.containsKey(file_name_with_path);
     }
 
     /** Flush (but keep open) the buffered write cache for one VFS file so written bytes hit disk. */
@@ -3631,10 +3812,27 @@ public class HelperGeneric
             update_message_in_db_resend_count(m);
             return false;
         }
-        ByteBuffer hash_bytes = hexstring_to_bytebuffer(m.msg_idv3_hash);
-        long res = MainActivity.tox_messagev3_friend_send_message(tox_friend_by_public_key__wrapper(m.tox_friendpubkey),
-                                                                  TRIFA_MSG_TYPE_TEXT.value, m.text, hash_bytes,
-                                                                  (m.sent_timestamp / 1000));
+        final long friendnum = tox_friend_by_public_key__wrapper(m.tox_friendpubkey);
+        long res;
+        if (MessageChunker.needsChunks(m.text))
+        {
+            // KHANDAQ: it went out in chunks and goes out in chunks again, under its hash, so the receiver
+            // drops a copy it already has and acks it. Until the friend's keepalive says it reassembles
+            // chunks (the first one after it comes online), nothing is sent and no attempt is spent.
+            if ((friendnum < 0) || (m.msg_idv3_hash.length() != TOX_HASH_LENGTH * 2) ||
+                !MessageChunker.canReassemble(friendnum))
+            {
+                return false;
+            }
+            res = MessageChunker.sendChunked(friendnum, m.text, hex_to_bytes(m.msg_idv3_hash),
+                                             (m.sent_timestamp / 1000)) ? 1L : -3L;
+        }
+        else
+        {
+            ByteBuffer hash_bytes = hexstring_to_bytebuffer(m.msg_idv3_hash);
+            res = MainActivity.tox_messagev3_friend_send_message(friendnum, TRIFA_MSG_TYPE_TEXT.value, m.text,
+                                                                 hash_bytes, (m.sent_timestamp / 1000));
+        }
 
         m.resend_count++;
         m.message_id = res;
@@ -3658,8 +3856,10 @@ public class HelperGeneric
      *
      *    boolean msg_v2: true if msgv2 was used, false otherwise
      *
+     * KHANDAQ (0.2.56): may_wake says whether a friend who is offline gets a wake push for this message.
+     * Only the last part of a long text asks for one (MessageSplitter.partWakes).
      */
-    public static MainActivity.send_message_result tox_friend_send_message_wrapper(final String friend_pubkey, int a_TOX_MESSAGE_TYPE, @NonNull String message, long timestamp_unixtime_seconds)
+    public static MainActivity.send_message_result tox_friend_send_message_wrapper(final String friend_pubkey, int a_TOX_MESSAGE_TYPE, @NonNull String message, long timestamp_unixtime_seconds, final boolean may_wake)
     {
         // Log.d(TAG, "tox_friend_send_message_wrapper:" + friend_pubkey);
         long friendnum_to_use = tox_friend_by_public_key__wrapper(friend_pubkey);
@@ -3727,29 +3927,46 @@ public class HelperGeneric
             }
             else
             {
-                need_call_push_url = true;
+                need_call_push_url = may_wake;
             }
         }
 
         if (MessageChunker.shouldChunk(message) && friendnum_to_use >= 0
-                && live_conn != TOX_CONNECTION_NONE.value)
+                && live_conn != TOX_CONNECTION_NONE.value && MessageChunker.canReassemble(friendnum_to_use))
         {
+            final MainActivity.send_message_result result = new MainActivity.send_message_result();
+            result.msg_v2 = false;
+            result.msg_hash_hex = "";
+            result.raw_message_buf_hex = "";
+            // KHANDAQ: a msgV3 hash as any msgV3 text gets, carried inside the chunks: the receiver acks it
+            // (delivered) and drops a resent copy. A failed send keeps no hash, as an offline one: the row
+            // waits as unsent (message_id -1) and goes out whole again.
+            final ByteBuffer hash_bytes = ByteBuffer.allocateDirect(TOX_HASH_LENGTH);
+            MainActivity.tox_messagev3_get_new_message_id(hash_bytes);
+            final boolean sent = MessageChunker.sendChunked(friendnum_to_use, message,
+                                                            bytebuffer_to_bytearray(hash_bytes),
+                                                            timestamp_unixtime_seconds);
+            result.msg_num = sent ? 1L : -3L;
+            result.msg_hash_v3_hex = sent ? bytebuffer_to_hexstring(hash_bytes, true) : "";
+            return result;
+        }
+
+        // KHANDAQ (#14): not chunked → a single Tox message must fit the protocol limit.
+        // KHANDAQ (0.2.56): a longer text is not sent, rather than cut to the limit as it was here, which lost
+        // its end without a word (a waiting long text that went out before the friend's keepalive said it
+        // takes chunks). It waits as if the friend were offline (-3), and resend_unsent_text_messages sends
+        // it in parts (split_waiting_texts_that_cannot_go_whole). New texts arrive here already in parts.
+        if (MessageChunker.needsChunks(message))
+        {
+            HelperGeneric.logI(TAG, "tox_friend_send_message_wrapper:too_long_for_one_message bytes="
+                                    + message.getBytes(StandardCharsets.UTF_8).length);
             final MainActivity.send_message_result result = new MainActivity.send_message_result();
             result.msg_v2 = false;
             result.msg_hash_hex = "";
             result.msg_hash_v3_hex = "";
             result.raw_message_buf_hex = "";
-            result.msg_num = MessageChunker.sendChunked(friendnum_to_use, message) ? 1L : -3L;
+            result.msg_num = -3L;
             return result;
-        }
-
-        // KHANDAQ (#14): not chunked → a single Tox message must fit the protocol limit, so trim as a
-        // safety net (the chunked path above already sent the full text to an online friend). Short
-        // messages are unchanged; this only prevents an over-length message from being rejected.
-        message = trim_to_utf8_length_bytes(message, ToxVars.TOX_MSGV3_MAX_MESSAGE_LENGTH);
-        if (message == null)
-        {
-            message = "";
         }
 
         if (live_conn == TOX_CONNECTION_NONE.value && relay_pubkey == null)
@@ -3796,7 +4013,14 @@ public class HelperGeneric
 
             if (need_call_push_url)
             {
-                friend_call_push_url(f.tox_public_key_string, System.currentTimeMillis());
+                // KHANDAQ (0.2.64): this wake goes before the caller writes the message's row, so its preview is
+                // made from the text and its msgV3 hash here. The caller's own wake for the row then carries the
+                // same event id, and the relay sends the friend one push for the two (docs/PUSH_PREVIEWS.md).
+                final String wake_pubkey = f.tox_public_key_string;
+                final String wake_hash = result.msg_hash_v3_hex;
+                friend_call_push_url(wake_pubkey, System.currentTimeMillis(),
+                                     () -> PushPreviewSender.forSentText(wake_pubkey, message, wake_hash,
+                                                                         timestamp_unixtime_seconds));
             }
 
             return result;
@@ -3860,6 +4084,13 @@ public class HelperGeneric
                 return result;
             }
         }
+    }
+
+    /** A message of its own: a friend who is offline gets a wake push for it. */
+    public static MainActivity.send_message_result tox_friend_send_message_wrapper(final String friend_pubkey, int a_TOX_MESSAGE_TYPE, @NonNull String message, long timestamp_unixtime_seconds)
+    {
+        return tox_friend_send_message_wrapper(friend_pubkey, a_TOX_MESSAGE_TYPE, message, timestamp_unixtime_seconds,
+                                               true);
     }
 
     static void set_new_random_nospam_value()
@@ -4247,7 +4478,11 @@ public class HelperGeneric
 
             if (do_notification)
             {
-                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.tox_friendpubkey, friendname, m.text);
+                // KHANDAQ (0.2.64): with the event, so that a text a push preview already told of does not sound again.
+                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.tox_friendpubkey, friendname, m.text,
+                                        m.sent_timestamp, null,
+                                        PushPreviewSeen.forText(m.tox_friendpubkey, m.msg_idv3_hash,
+                                                                PushPreviewSender.previewText(m.text), m.text));
             }
 
             if (msgV3hash_hex_string != null)
@@ -4391,7 +4626,11 @@ public class HelperGeneric
 
             if (do_notification)
             {
-                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.tox_friendpubkey, friendname, m.text);
+                // KHANDAQ (0.2.64): with the event, so that a text a push preview already told of does not sound again.
+                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.tox_friendpubkey, friendname, m.text,
+                                        m.sent_timestamp, null,
+                                        PushPreviewSeen.forText(m.tox_friendpubkey, m.msg_idv3_hash,
+                                                                PushPreviewSender.previewText(m.text), m.text));
             }
         }
         else if (msg_type == 2)
@@ -4536,7 +4775,11 @@ public class HelperGeneric
 
             if (do_notification)
             {
-                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.tox_friendpubkey, friendname, m.text);
+                // KHANDAQ (0.2.64): with the event, so that a text a push preview already told of does not sound again.
+                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.tox_friendpubkey, friendname, m.text,
+                                        m.sent_timestamp, null,
+                                        PushPreviewSeen.forText(m.tox_friendpubkey, m.msg_idv3_hash,
+                                                                PushPreviewSender.previewText(m.text), m.text));
             }
         }
     }
@@ -4943,22 +5186,23 @@ public class HelperGeneric
                 f_src.delete();
             }
 
-            AlertDialog.Builder builder = new AlertDialog.Builder(context);
-            builder.setTitle(context.getString(R.string.settings_import_tox_profile));
-            builder.setMessage(context.getString(R.string.settings_import_tox_profile_invalid_file));
-            builder.setPositiveButton(android.R.string.ok, null);
-            builder.create().show();
+            // E21 (redesign stage 5): said from below, as the other refusals of an import.
+            AirSheet.sayUnderOrTell(null, context, context.getString(R.string.settings_import_tox_profile),
+                                    context.getString(R.string.settings_import_tox_profile_invalid_file), true);
             return;
         }
 
         // KHANDAQ #24: the stop-tox wait + DB wipe + savedata copy used to run on the UI thread
-        // (a busy-wait loop), freezing the app for the whole import ("очень долго"). Run it on a
+        // (a busy-wait loop), freezing the app for the whole import ("very slow", as reported). Run it on a
         // background thread behind a progress dialog; only touch the UI from the main handler.
-        final android.app.ProgressDialog progress = new android.app.ProgressDialog(context);
-        progress.setMessage(context.getString(R.string.import_toxsave_in_progress));
-        progress.setCancelable(false);
-        progress.setIndeterminate(true);
-        try { progress.show(); } catch (Exception ignored) {}
+        // E21 (redesign stage 5): the wait is a sheet that holds while the work runs, in words and with
+        // no spinner (no endless motion); the work has no steps to count.
+        final AirSheet progress = AirSheet.create(context, context.getString(R.string.import_toxsave_in_progress),
+                                                  context.getString(R.string.air_import_wait));
+        if (progress != null)
+        {
+            progress.holdOpen().show();
+        }
 
         MainActivity.global_stop_tox();
 
@@ -5094,9 +5338,13 @@ public class HelperGeneric
             }
 
             // back on the UI thread: dismiss progress and show the final restart dialog
+            final boolean copy_ok = copied;
             final Runnable finalUi = () ->
             {
-                try { if (progress.isShowing()) { progress.dismiss(); } } catch (Exception ignored) {}
+                if (progress != null)
+                {
+                    progress.dismiss();
+                }
 
                 if (restart_in_process)
                 {
@@ -5120,26 +5368,30 @@ public class HelperGeneric
 
                 try
                 {
-                    final AlertDialog.Builder builder = new AlertDialog.Builder(context);
-                    builder.setTitle(context.getString(R.string.import_toxsave_ok_title));
-                    builder.setMessage(context.getString(R.string.import_toxsave_ok_message));
-                    builder.setCancelable(false);
-                    builder.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener()
+                    // E21 (redesign stage 5): from below and held: OK is the one way on, and it ends the
+                    // process as before. A copy that did not go through no longer says "Profile imported".
+                    final AirSheet done = AirSheet.create(context, context.getString(
+                            copy_ok ? R.string.import_toxsave_ok_title : R.string.settings_import_tox_profile),
+                                                          context.getString(copy_ok ? R.string.import_toxsave_ok_message
+                                                                                    : R.string.settings_import_tox_profile_failed));
+                    if (done == null)
                     {
-                        public void onClick(DialogInterface dialog, int id)
-                        {
-                            try
-                            {
-                                Log.i(TAG, "Import ToxSaveFile complete, now exiting the application.");
-                                System.exit(0);
-                            }
-                            catch (Exception ignored)
-                            {
-                            }
-                        }
+                        Log.i(TAG, "Import ToxSaveFile: no screen for the final sheet, exiting the application.");
+                        System.exit(0);
+                        return;
+                    }
+                    done.verb(context.getString(android.R.string.ok), false, v ->
+                    {
+                        Log.i(TAG, "Import ToxSaveFile complete, now exiting the application.");
+                        System.exit(0);
                     });
+                    done.holdOpen();
                     Log.i(TAG, "Import ToxSaveFile: show final Dialog.");
-                    builder.create().show();
+                    if (!done.show())
+                    {
+                        Log.i(TAG, "Import ToxSaveFile: final sheet not shown, exiting the application.");
+                        System.exit(0);
+                    }
                 }
                 catch (Exception e)
                 {

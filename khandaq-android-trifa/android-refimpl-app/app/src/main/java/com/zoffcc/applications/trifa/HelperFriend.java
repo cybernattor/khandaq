@@ -30,11 +30,14 @@ import com.zoffcc.applications.sorm.FriendList;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import androidx.annotation.NonNull;
@@ -49,6 +52,7 @@ import okhttp3.Response;
 import static com.zoffcc.applications.trifa.CombinedFriendsAndConferences.COMBINED_IS_FRIEND;
 import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
 import static com.zoffcc.applications.trifa.HelperMessage.get_message_in_db_sent_push_is_read;
+import static com.zoffcc.applications.trifa.HelperMessage.update_message_in_db_sent_push_after_slot;
 import static com.zoffcc.applications.trifa.HelperMessage.update_message_in_db_sent_push_set;
 import static com.zoffcc.applications.trifa.HelperRelay.get_pushurl_for_friend;
 import static com.zoffcc.applications.trifa.HelperRelay.is_valid_pushurl_for_friend_with_whitelist;
@@ -84,6 +88,7 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.global_my_toxid;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_self_connection_status;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_CONNECTION.TOX_CONNECTION_NONE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_ERR_FRIEND_ADD;
+import static com.zoffcc.applications.trifa.ToxVars.TOX_ADDRESS_SIZE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_PUBLIC_KEY_SIZE;
 import static com.zoffcc.applications.trifa.TrifaToxService.is_tox_started;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
@@ -677,11 +682,25 @@ public class HelperFriend
         }
         String result = MainActivity.tox_friend_get_public_key(friend_number);
         // ConcurrentHashMap forbids null values — only cache a real pubkey.
-        if (result != null)
+        // KHANDAQ (0.2.56): nor the JNI's "-1" for a number no friend has yet (see is_friend_pubkey_answer).
+        if (is_friend_pubkey_answer(result))
         {
             MainActivity.cache_fnum_pubkey.put(friend_number, result);
         }
         return result;
+    }
+
+    /**
+     * KHANDAQ (0.2.56): true for a public key from tox_friend_get_public_key, false for its "-1" (toxcore has no
+     * friend with that number) or null (no Tox). The service asks for friend 0 while it loads groups, also when
+     * there is no friend yet; a cached "-1" then stayed with number 0 after the first contact got it, so until
+     * the next start the texts and files that contact sent, and the files sent to it, were stored under "-1":
+     * the chat never showed them and an outgoing file never went. Like the not-found sentinel in
+     * tox_friend_by_public_key__wrapper (audit #32), it is returned but not cached.
+     */
+    static boolean is_friend_pubkey_answer(final String answer)
+    {
+        return (answer != null) && (answer.length() == TOX_PUBLIC_KEY_SIZE * 2);
     }
 
     static void del_friend_avatar(String friend_pubkey, String avatar_path_name, String avatar_file_name)
@@ -914,16 +933,13 @@ public class HelperFriend
                     e.printStackTrace();
                 }
 
-                if (MainActivity.PREF__U_keep_nospam == false)
-                {
-                    // ---- set new random nospam value after each added friend ----
-                    // ---- set new random nospam value after each added friend ----
-                    // ---- set new random nospam value after each added friend ----
-                    HelperGeneric.set_new_random_nospam_value();
-                    // ---- set new random nospam value after each added friend ----
-                    // ---- set new random nospam value after each added friend ----
-                    // ---- set new random nospam value after each added friend ----
-                }
+                // KHANDAQ (QA live, F16): the antispam is not changed here. TRIfA gave the profile a new
+                // random antispam after every friend added, unless U_keep_nospam was on, and that switch is
+                // hidden in release builds. So accepting a request, or a friend's push relay coming in as a
+                // friend, gave the user a new ID without a word, and toxcore drops a request sent to the ID
+                // they had shared, with nothing on either side. The antispam changes when the user asks
+                // (You, Change antispam), which warns that the old ID stops taking requests (DESIGN.md), as
+                // on the desktop and iOS.
             }
         };
         t.start();
@@ -1045,6 +1061,8 @@ public class HelperFriend
                 try
                 {
                     orma.deleteFromMessage().tox_friendpubkeyEq(friend_pubkey).execute();
+                    // KHANDAQ (inbox #10, 27.11): every reply goes too, and what they quoted with them.
+                    HelperReply.forgetDeletedReplyTargets(ReplyTargetTombstones.direct(friend_pubkey));
                 }
                 catch (Exception e)
                 {
@@ -1072,6 +1090,10 @@ public class HelperFriend
                 {
                     e.printStackTrace();
                 }
+                // KHANDAQ (0.2.60): group invitations kept for the contact go with them.
+                HelperGroup.forget_manual_group_invites_for_friend(friend_pubkey);
+                // KHANDAQ (0.2.64): and the key and the group presence they handed us for push previews.
+                PushPreviewPeers.forgetFriend(friend_pubkey);
         //    }
         //};
         //t.start();
@@ -1385,6 +1407,12 @@ public class HelperFriend
         }
 
         final String pk = friend_public_key.trim().toUpperCase(Locale.ROOT);
+        // A contact another live source answers for (AirLiveOverride, debug builds only) lives in the
+        // database only and is never added to toxcore.
+        if (AirLiveOverride.ownsFriend(pk))
+        {
+            return -1;
+        }
         long fn = tox_friend_by_public_key__wrapper(pk);
         if (fn >= 0)
         {
@@ -1543,7 +1571,12 @@ public class HelperFriend
         {
             return;
         }
+        display_toast(friend_add_error_text(friendnum), false, 300);
+    }
 
+    /** KHANDAQ (redesign, E11): the words for a failed tox_friend_add, for a toast or for the screen. */
+    static String friend_add_error_text(final long friendnum)
+    {
         final int errCode = (int) (-friendnum);
         String message = context_s.getString(R.string.add_friend_failed);
 
@@ -1572,55 +1605,126 @@ public class HelperFriend
             message = context_s.getString(R.string.add_friend_failed_memory);
         }
 
-        Log.i(TAG, "show_friend_add_error:friendnum=" + friendnum + " errCode=" + errCode);
-        display_toast(message, false, 300);
+        Log.i(TAG, "friend_add_error_text:friendnum=" + friendnum + " errCode=" + errCode);
+        return message;
+    }
+
+    /**
+     * KHANDAQ (redesign, E11): the request New contact sends: a whole ID whose check the screen has
+     * verified, with the typed message or the greeting. Nothing is toasted: the screen says what went
+     * wrong where the action is. Returns null when the request went, otherwise those words. A key that
+     * was blocked on this device is unblocked once the request goes (design/DESIGN.md, Block).
+     */
+    static String send_friend_request(final String address, final String message)
+    {
+        if (!is_tox_profile_ready())
+        {
+            return context_s.getString(R.string.add_friend_failed_not_ready);
+        }
+        final String friend_tox_id = HelperGeneric.normalize_tox_address(address);
+        if (friend_tox_id == null || friend_tox_id.length() != TOX_ADDRESS_SIZE * 2)
+        {
+            return context_s.getString(R.string.add_friend_failed_invalid_id);
+        }
+        final String friend_public_key = friend_tox_id.substring(0, (TOX_PUBLIC_KEY_SIZE * 2));
+        if (is_own_public_key(friend_public_key))
+        {
+            return context_s.getString(R.string.add_friend_failed_own_key);
+        }
+        if (lookup_friendlist_by_pubkey(friend_public_key) != null || sync_tox_friend_to_contacts(friend_public_key))
+        {
+            return context_s.getString(R.string.add_friend_already_in_contacts);
+        }
+        final long friendnum = MainActivity.tox_friend_add(friend_tox_id, message);
+        Log.i(TAG, "send_friend_request:friend #:" + friendnum);
+        if (friendnum >= 0)
+        {
+            HelperGeneric.update_savedata_file_wrapper_async();
+            if (!persist_new_friend_contact(friend_public_key, friendnum))
+            {
+                return context_s.getString(R.string.add_friend_failed);
+            }
+            AirBlockList.unblock(friend_public_key);
+            // KHANDAQ (QA live, F2): this contact is ours to wait for now, not one whose request we accepted.
+            AirRequestStore.forgetAccepted(friend_public_key);
+            AirRepository.requestRefresh();
+            return null;
+        }
+        if ((-friendnum) == TOX_ERR_FRIEND_ADD.TOX_ERR_FRIEND_ADD_ALREADY_SENT.ordinal()
+            && sync_tox_friend_to_contacts(friend_public_key))
+        {
+            return context_s.getString(R.string.add_friend_already_in_contacts);
+        }
+        return friend_add_error_text(friendnum);
     }
 
     static void add_friend_real(String friend_tox_id)
     {
+        add_friend_real(friend_tox_id, null);
+    }
+
+    /**
+     * E21: as above; with {@code refusals}, what stopped the add (a rule, or a failure) goes to the
+     * caller's place for it instead of a toast. A contact added is still confirmed by a toast.
+     */
+    static void add_friend_real(String friend_tox_id, @Nullable final AirComposerNotice.Field refusals)
+    {
+        add_friend_real(friend_tox_id, null, refusals);
+    }
+
+    /**
+     * KHANDAQ (26.11.2026): as above with the request's own message, null for the greeting of New contact
+     * (the answer to an offer from a member of a group carries its marker, GroupContactExchange). True when
+     * the request went and the contact is kept.
+     */
+    static boolean add_friend_real(String friend_tox_id, @Nullable final String message,
+                                   @Nullable final AirComposerNotice.Field refusals)
+    {
         if (friend_tox_id == null)
         {
             Log.i(TAG, "add_friend_real:add friend ID = NULL");
-            return;
+            return false;
         }
 
         if (!is_tox_profile_ready())
         {
-            display_toast(context_s.getString(R.string.add_friend_failed_not_ready), false, 300);
-            return;
+            refuse_friend_add(context_s.getString(R.string.add_friend_failed_not_ready), false, refusals);
+            return false;
         }
 
         friend_tox_id = HelperGeneric.normalize_tox_address(friend_tox_id);
         if (friend_tox_id == null)
         {
             Log.i(TAG, "add_friend_real:invalid friend ID");
-            display_toast(context_s.getString(R.string.add_friend_failed_invalid_id), false, 300);
-            return;
+            refuse_friend_add(context_s.getString(R.string.add_friend_failed_invalid_id), false, refusals);
+            return false;
         }
 
         final String friend_public_key = friend_tox_id.substring(0, (TOX_PUBLIC_KEY_SIZE * 2));
 
         if (is_own_public_key(friend_public_key))
         {
-            display_toast(context_s.getString(R.string.add_self_disabled_use_favorites), false, 300);
+            refuse_friend_add(context_s.getString(R.string.add_self_disabled_use_favorites), false, refusals);
             FavoritesChatHelper.openChat(context_s);
-            return;
+            return false;
         }
 
         if (lookup_friendlist_by_pubkey(friend_public_key) != null)
         {
-            display_toast(context_s.getString(R.string.add_friend_already_in_contacts), false, 300);
-            return;
+            refuse_friend_add(context_s.getString(R.string.add_friend_already_in_contacts), false, refusals);
+            return false;
         }
 
         if (sync_tox_friend_to_contacts(friend_public_key))
         {
-            display_toast(context_s.getString(R.string.add_friend_already_in_contacts), false, 300);
-            return;
+            refuse_friend_add(context_s.getString(R.string.add_friend_already_in_contacts), false, refusals);
+            return false;
         }
 
         Log.i(TAG, "add_friend_real:add friend ID len:" + friend_tox_id.length());
-        long friendnum = MainActivity.tox_friend_add(friend_tox_id, "Hi");
+        // KHANDAQ (redesign, E11): the greeting of New contact instead of the fork's "Hi".
+        final String request_message = message != null ? message : context_s.getString(R.string.air_nc_greeting);
+        long friendnum = MainActivity.tox_friend_add(friend_tox_id, request_message);
         Log.i(TAG, "add_friend_real:add friend #:" + friendnum);
 
         if (friendnum >= 0)
@@ -1628,31 +1732,53 @@ public class HelperFriend
             // KHANDAQ (ANR): tox_friend_add above stays on this (UI) thread; only offload the slow
             // PBKDF2 savedata persist off-main (fire-and-forget, matches GroupMemberActions pattern).
             HelperGeneric.update_savedata_file_wrapper_async();
+            // Asking a blocked key again lifts the block (design/DESIGN.md, Block).
+            AirBlockList.unblock(friend_public_key);
+            // KHANDAQ (QA live, F2): this contact is ours to wait for now, not one whose request we accepted.
+            AirRequestStore.forgetAccepted(friend_public_key);
             if (persist_new_friend_contact(friend_public_key, friendnum))
             {
                 display_toast(context_s.getString(R.string.add_friend_success), false, 300);
+                return true;
             }
-            else
-            {
-                display_toast(context_s.getString(R.string.add_friend_failed), false, 300);
-            }
-            return;
+            refuse_friend_add(context_s.getString(R.string.air_contact_add_failed), true, refusals);
+            return false;
         }
 
+        // toxcore refused it: the words, and the code iOS gives for the same refusal under Details.
+        final String code = AirErrorCode.toxResult(AirErrorCode.Call.FRIEND_ADD, friendnum);
         if ((-friendnum) == TOX_ERR_FRIEND_ADD.TOX_ERR_FRIEND_ADD_ALREADY_SENT.ordinal())
         {
             if (sync_tox_friend_to_contacts(friend_public_key))
             {
-                display_toast(context_s.getString(R.string.add_friend_already_in_contacts), false, 300);
+                refuse_friend_add(context_s.getString(R.string.add_friend_already_in_contacts), false, refusals);
             }
             else
             {
-                show_friend_add_error(friendnum);
+                refuse_friend_add(friend_add_error_text(friendnum), true, refusals, code);
             }
-            return;
+            return false;
         }
 
-        show_friend_add_error(friendnum);
+        refuse_friend_add(friend_add_error_text(friendnum), true, refusals, code);
+        return false;
+    }
+
+    /** What stopped add_friend_real, at the caller's place for it, or as the toast it was before. */
+    private static void refuse_friend_add(final String text, final boolean failed,
+                                          @Nullable final AirComposerNotice.Field refusals)
+    {
+        refuse_friend_add(text, failed, refusals, null);
+    }
+
+    /** As above, for a refusal of toxcore's: its code goes to a place that shows Details, never to a toast. */
+    private static void refuse_friend_add(final String text, final boolean failed,
+                                          @Nullable final AirComposerNotice.Field refusals, @Nullable final String code)
+    {
+        if (refusals == null || !refusals.say(text, failed, code))
+        {
+            display_toast(text, false, 300);
+        }
     }
 
     static boolean is_placeholder_friend_name(String name, String friend_pubkey)
@@ -1701,6 +1827,13 @@ public class HelperFriend
             {
                 return true;
             }
+        }
+
+        // KHANDAQ (redesign, E11): the name a new contact is stored with before theirs arrives is the
+        // six-character short ID (peer_pubkey_short_id), not only the five-character suffix above.
+        if (friend_pubkey.length() >= 6 && trimmed.equalsIgnoreCase(peer_pubkey_short_id(friend_pubkey)))
+        {
+            return true;
         }
 
         return false;
@@ -2417,8 +2550,15 @@ public class HelperFriend
      */
     static boolean friend_do_actual_weburl_call(final String friend_pubkey, final String pushurl_for_friend, final long message_timestamp_circa, final boolean update_message_flag)
     {
-        OkHttpClient client = null;
+        return friend_do_actual_weburl_call(friend_pubkey, pushurl_for_friend, message_timestamp_circa,
+                                            update_message_flag, null);
+    }
 
+    /** KHANDAQ (0.2.64): the same, the wake carrying {@code preview} (null: none). */
+    static boolean friend_do_actual_weburl_call(final String friend_pubkey, final String pushurl_for_friend,
+                                                final long message_timestamp_circa, final boolean update_message_flag,
+                                                final PushPreviewSender.Preview preview)
+    {
         if (!update_message_flag)
         {
             if (get_message_in_db_sent_push_is_read(friend_pubkey, message_timestamp_circa))
@@ -2428,13 +2568,40 @@ public class HelperFriend
             }
         }
 
+        final int answer = send_wake_request(pushurl_for_friend, preview);
+        // KHANDAQ (0.2.56): a refusal is an attempt too, so the next one waits for its turn.
+        if (update_message_flag && PushBackoffPolicy.wakeAttemptUsed(answer))
+        {
+            update_message_in_db_sent_push_set(friend_pubkey, message_timestamp_circa);
+        }
+
+        return false;
+    }
+
+    /**
+     * KHANDAQ (0.2.56): sends one wake to a friend's push URL. Returns the relay's HTTP answer, or -1 when nothing
+     * went out (inside a 429 backoff) or nothing came back.
+     */
+    static int send_wake_request(final String pushurl_for_friend)
+    {
+        return send_wake_request(pushurl_for_friend, null);
+    }
+
+    /**
+     * KHANDAQ (0.2.64): the same wake, carrying a push preview of the event it is for (PushPreviewSender) when there
+     * is one. KhandaqPush puts it only into a request to our own relay; any other request is what it was.
+     */
+    static int send_wake_request(final String pushurl_for_friend, final PushPreviewSender.Preview preview)
+    {
+        OkHttpClient client = null;
+
         // KHANDAQ (audit 2026-08-20): a 429 used to cost a flat two hours, which turned a transient
         // relay condition into a long local outage — see PushBackoffPolicy for the whole reason.
         // Now: one minute for the first refusal, doubling, same two-hour ceiling at the end.
         if (PushBackoffPolicy.shouldSkip(pushurl_for_friend, System.currentTimeMillis()))
         {
             Log.i(TAG, "friend_call_push_url:HTTP 429: too many requests -> backoff");
-            return false;
+            return -1;
         }
 
         if (PREF__orbot_enabled)
@@ -2481,7 +2648,9 @@ public class HelperFriend
         // For any other host the request is byte-for-byte what it was. A push URL we do not own is
         // not ours to reinterpret, and the legacy tox.zoff.xyz relay speaks only the old shape.
         final org.khandaq.messenger.KhandaqPush.WakeRequest wake =
-                org.khandaq.messenger.KhandaqPush.buildWakeRequest(pushurl_for_friend, sender_pubkey);
+                org.khandaq.messenger.KhandaqPush.buildWakeRequest(pushurl_for_friend, sender_pubkey,
+                                                                   (preview != null) ? preview.sealed : null,
+                                                                   (preview != null) ? preview.pid : null);
 
         final Request.Builder builder = new Request.Builder().
                 cacheControl(new CacheControl.Builder().noCache().build()).
@@ -2523,11 +2692,8 @@ public class HelperFriend
                     // A call that got through clears the streak, so the next 429 starts short again
                     // instead of inheriting a penalty earned an hour ago.
                     PushBackoffPolicy.recordSuccess(pushurl_for_friend);
-                    if (update_message_flag)
-                    {
-                        update_message_in_db_sent_push_set(friend_pubkey, message_timestamp_circa);
-                    }
             }
+            return response.code();
         }
         catch (Exception e1)
         {
@@ -2535,45 +2701,166 @@ public class HelperFriend
             e1.printStackTrace();
         }
 
-        return false;
+        return -1;
+    }
+
+    /** The push address a wake signal for this friend goes to, or null when none can go. */
+    static String wake_url_for_friend(final String friend_pubkey)
+    {
+        if (!PREF__use_push_service)
+        {
+            return null;
+        }
+
+        final String pushurl_for_friend = get_pushurl_for_friend(friend_pubkey);
+        if ((pushurl_for_friend == null) || (pushurl_for_friend.length() <= "https://".length())
+            || !is_valid_pushurl_for_friend_with_whitelist(pushurl_for_friend))
+        {
+            return null;
+        }
+        return pushurl_for_friend;
+    }
+
+    /**
+     * KHANDAQ (redesign, E9): whether friend_call_push_url sends this friend's phone a wake signal, so a
+     * call to someone offline can say what the app does while it waits.
+     */
+    static boolean can_wake_friend_phone(final String friend_pubkey)
+    {
+        try
+        {
+            return wake_url_for_friend(friend_pubkey) != null;
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
     }
 
     static void friend_call_push_url(final String friend_pubkey, final long message_timestamp_circa)
     {
+        friend_call_push_url(friend_pubkey, message_timestamp_circa, true);
+    }
+
+    /**
+     * KHANDAQ (0.2.64): {@code with_preview}: the wake is for an outgoing message, the one sent at about
+     * message_timestamp_circa, and carries a preview of it (PushPreviewSender) when the friend handed us a key. A
+     * call's wake passes false: calls carry no preview (docs/PUSH_PREVIEWS.md).
+     */
+    static void friend_call_push_url(final String friend_pubkey, final long message_timestamp_circa,
+                                     final boolean with_preview)
+    {
+        friend_call_push_url(friend_pubkey, message_timestamp_circa,
+                             with_preview ? () -> PushPreviewSender.forMessageWake(friend_pubkey,
+                                                                                   message_timestamp_circa)
+                                          : null);
+    }
+
+    /**
+     * KHANDAQ (0.2.64): the same, the preview made on the wake's thread by {@code preview_source} (null: none), for a
+     * caller that knows the message better than its row does (HelperGeneric.tox_friend_send_message_wrapper wakes
+     * before the row is written).
+     */
+    static void friend_call_push_url(final String friend_pubkey, final long message_timestamp_circa,
+                                     @Nullable final java.util.function.Supplier<PushPreviewSender.Preview> preview_source)
+    {
         try
         {
-            if (!PREF__use_push_service)
+            final String pushurl_for_friend = wake_url_for_friend(friend_pubkey);
+
+            if (pushurl_for_friend != null)
+            {
+                Thread t = new Thread()
+                {
+                    @Override
+                    public void run()
+                    {
+                        try
+                        {
+                            final PushPreviewSender.Preview preview = (preview_source != null) ? preview_source.get()
+                                                                                                : null;
+                            friend_do_actual_weburl_call(friend_pubkey, pushurl_for_friend,
+                                                         message_timestamp_circa, true, preview);
+                        }
+                        catch (Exception e)
+                        {
+                            Log.i(TAG, "friend_call_push_url:EE2:" + e.getMessage());
+                        }
+                    }
+                };
+                t.start();
+            }
+        }
+        catch (Exception ignored)
+        {
+        }
+    }
+
+    /** KHANDAQ (0.2.56): friends whose wake from friend_call_push_url_for_due_messages has not been answered yet. */
+    private static final Set<String> due_wakes_in_flight = ConcurrentHashMap.newKeySet();
+
+    /**
+     * KHANDAQ (0.2.56): one wake for all of a friend's messages that are due one (PushBackoffPolicy.DueWakes). One
+     * wake brings the friend online for all of them, so when it counts, each moves past the slot it was due for.
+     * The passes come every 5 seconds and a wake through Orbot can take longer, so a friend whose wake is still on
+     * its way is not called again.
+     */
+    static void friend_call_push_url_for_due_messages(final String friend_pubkey,
+                                                      final List<PushBackoffPolicy.DueWake> due)
+    {
+        try
+        {
+            if ((due == null) || due.isEmpty())
             {
                 return;
             }
 
-            final String pushurl_for_friend = get_pushurl_for_friend(friend_pubkey);
-
-            if (pushurl_for_friend != null)
+            final String pushurl_for_friend = wake_url_for_friend(friend_pubkey);
+            if ((pushurl_for_friend == null) || !due_wakes_in_flight.add(friend_pubkey))
             {
-                if (pushurl_for_friend.length() > "https://".length())
-                {
-                    if (is_valid_pushurl_for_friend_with_whitelist(pushurl_for_friend))
-                    {
+                return;
+            }
 
-                        Thread t = new Thread()
+            final List<PushBackoffPolicy.DueWake> due_now = new ArrayList<>(due);
+            Thread t = new Thread()
+            {
+                @Override
+                public void run()
+                {
+                    try
+                    {
+                        // KHANDAQ (0.2.64): the one wake shows the newest of the messages it is for.
+                        final PushPreviewSender.Preview preview = PushPreviewSender.forDueWake(friend_pubkey, due_now);
+                        if (PushBackoffPolicy.wakeAttemptUsed(send_wake_request(pushurl_for_friend, preview)))
                         {
-                            @Override
-                            public void run()
+                            for (final PushBackoffPolicy.DueWake d : due_now)
                             {
-                                try
-                                {
-                                    friend_do_actual_weburl_call(friend_pubkey, pushurl_for_friend,
-                                                                 message_timestamp_circa, true);
-                                }
-                                catch (Exception e)
-                                {
-                                    Log.i(TAG, "friend_call_push_url:EE2:" + e.getMessage());
-                                }
+                                update_message_in_db_sent_push_after_slot(d.messageId, d.slot);
                             }
-                        };
-                        t.start();
+                        }
                     }
+                    catch (Exception e)
+                    {
+                        Log.i(TAG, "friend_call_push_url_for_due_messages:EE2:" + e.getMessage());
+                    }
+                    finally
+                    {
+                        due_wakes_in_flight.remove(friend_pubkey);
+                    }
+                }
+            };
+
+            boolean started = false;
+            try
+            {
+                t.start();
+                started = true;
+            }
+            finally
+            {
+                if (!started)
+                {
+                    due_wakes_in_flight.remove(friend_pubkey);
                 }
             }
         }
@@ -2639,6 +2926,9 @@ public class HelperFriend
                                                                 data_bin, data_bin_len);
                 // Log.i(TAG, "send_pushurl_to_friend:" +
                 //           get_friend_name_from_pubkey(friend_pubkey) + ":send push url:RES=" + res);
+                // KHANDAQ (0.2.64): with the push URL go the key the friend seals our previews with (190/01)
+                // and our group presence (190/02), off this thread (docs/PUSH_PREVIEWS.md).
+                PushPreviewPeers.publishTo(friend_pubkey);
             }
         }
     }
@@ -2782,6 +3072,17 @@ public class HelperFriend
     static boolean is_group_text_send_success(final long message_id)
     {
         return message_id > 0L;
+    }
+
+    /**
+     * KHANDAQ: tox_friend_send_lossless_packet success. The JNI wrapper returns toxcore's bool as 1 when
+     * the packet is sent, -99 on a toxcore error and -9991 when Tox is not running. Several callers tested
+     * for 0 and treated every sent packet as a failure (HelperGroup.is_ngc_custom_packet_send_ok is the
+     * same rule for NGC custom packets).
+     */
+    static boolean is_friend_lossless_packet_send_ok(final int result)
+    {
+        return result > 0;
     }
 
     static boolean is_dm_friend_connected_for_send(@Nullable final String friend_pubkey)
@@ -2946,8 +3247,9 @@ public class HelperFriend
         if (is_same_calendar_day(now, seen))
         {
             final Date seen_date = seen.getTime();
+            // The clock in the digits of the app's language, as the transcript writes it.
             return context.getString(R.string.chat_presence_last_seen_at_time,
-                    MainActivity.df_time_only.format(seen_date));
+                    AirUi.localDigits(context, MainActivity.df_time_only.format(seen_date)));
         }
         final Calendar yesterday = (Calendar) now.clone();
         yesterday.add(Calendar.DAY_OF_YEAR, -1);

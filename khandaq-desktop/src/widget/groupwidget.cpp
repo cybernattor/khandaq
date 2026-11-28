@@ -24,6 +24,8 @@
 #include <QContextMenuEvent>
 #include <QDrag>
 #include <QDragEnterEvent>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QPalette>
@@ -31,11 +33,13 @@
 #include "maskablepixmapwidget.h"
 #include "form/groupchatform.h"
 #include "src/core/core.h"
+#include "src/model/air/aircommunity.h"
 #include "src/model/friend.h"
 #include "src/friendlist.h"
 #include "src/model/group.h"
 #include "src/model/status.h"
 #include "src/grouplist.h"
+#include "src/widget/air/airstrings.h"
 #include "src/widget/friendwidget.h"
 #include "src/widget/style.h"
 #include "src/widget/translator.h"
@@ -77,6 +81,12 @@ void GroupWidget::updateTitle(const QString& author, const QString& newName)
 
 void GroupWidget::contextMenuEvent(QContextMenuEvent* event)
 {
+    showContextMenu(event->globalPos());
+}
+
+void GroupWidget::showContextMenu(const QPoint& globalPos, const QList<QAction*>& leadingActions,
+                                  bool offersGroupId)
+{
     if (!active) {
         setBackgroundRole(QPalette::Highlight);
     }
@@ -84,6 +94,11 @@ void GroupWidget::contextMenuEvent(QContextMenuEvent* event)
     installEventFilter(this); // Disable leave event.
 
     QMenu menu(this);
+
+    if (!leadingActions.isEmpty()) {
+        menu.addActions(leadingActions);
+        menu.addSeparator();
+    }
 
     QAction* openChatWindow = nullptr;
     if (chatroom->possibleToOpenInNewWindow() ) {
@@ -97,11 +112,16 @@ void GroupWidget::contextMenuEvent(QContextMenuEvent* event)
 
     menu.addSeparator();
 
-    QAction* copyGroupId = menu.addAction(tr("Copy Group ID"));
-    QAction* setTitle = menu.addAction(tr("Set title..."));
+    QAction* copyGroupId = offersGroupId ? menu.addAction(tr("Copy Group ID")) : nullptr;
+    // KHANDAQ (inbox #13, 27.11): Rename, as in the dossier: while our role may change the name,
+    // and never for Khandaq Community, whose name never changes (Group::setName).
+    const bool offersRename =
+        (!renameOffered || renameOffered()) && !Air::Community::isCommunity(groupId.getByteArray());
+    QAction* setTitle =
+        offersRename ? menu.addAction(AirStrings::text(AirStrings::Text::DossierRename)) : nullptr;
     QAction* quitGroup = menu.addAction(tr("Quit group", "Menu to quit a groupchat"));
 
-    QAction* selectedItem = menu.exec(event->globalPos());
+    QAction* selectedItem = menu.exec(globalPos);
 
     removeEventFilter(this);
 
@@ -124,6 +144,11 @@ void GroupWidget::contextMenuEvent(QContextMenuEvent* event)
     } else if (selectedItem == copyGroupId) {
         QApplication::clipboard()->setText(groupId.toString());
     }
+}
+
+void GroupWidget::setRenameOffered(std::function<bool()> offered)
+{
+    renameOffered = std::move(offered);
 }
 
 void GroupWidget::mousePressEvent(QMouseEvent* ev)
@@ -191,7 +216,21 @@ QString GroupWidget::getStatusString() const
 
 void GroupWidget::editName()
 {
-    nameLabel->editBegin();
+    if (isVisible()) {
+        nameLabel->editBegin();
+        return;
+    }
+
+    Group* group = chatroom->getGroup();
+    // KHANDAQ (inbox #13, 27.11): titled Rename, as the menu item that opens it.
+    bool accepted = false;
+    const QString name =
+        QInputDialog::getText(window(), AirStrings::text(AirStrings::Text::DossierRename),
+                              AirStrings::text(AirStrings::Text::GroupNamePrompt),
+                              QLineEdit::Normal, group->getName(), &accepted);
+    if (accepted && !name.trimmed().isEmpty()) {
+        group->setName(name.trimmed());
+    }
 }
 
 bool GroupWidget::isFriend() const
@@ -283,7 +322,9 @@ void GroupWidget::dropEvent(QDropEvent* ev)
         return;
     }
 
-    chatroom->inviteFriend(pk);
+    // KHANDAQ (0.2.60): Widget invites them as the menu of a contact does, now or once they are
+    // online; GroupChatroom asked a contact online only and left the others out in silence.
+    emit inviteRequested(pk);
 
     if (!active) {
         setBackgroundRole(QPalette::Window);

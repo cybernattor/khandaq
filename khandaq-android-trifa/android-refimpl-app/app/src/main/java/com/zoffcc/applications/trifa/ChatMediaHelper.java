@@ -52,9 +52,13 @@ public final class ChatMediaHelper
     // KHANDAQ (Figma): sender name + timestamp shown in the media viewer overlay bar.
     public static final String EXTRA_SENDER_NAME = "sender_name";
     public static final String EXTRA_TIMESTAMP = "timestamp_millis";
+    // KHANDAQ (Khandaq Testers 8263): the name of a file the PDF viewer shows and hands to another app.
+    public static final String EXTRA_DISPLAY_NAME = "display_name";
 
     public static final String MODE_IMAGE = "image";
     public static final String MODE_VIDEO = "video";
+
+    static final String PDF_MIME_TYPE = "application/pdf";
 
     private ChatMediaHelper()
     {
@@ -162,6 +166,14 @@ public final class ChatMediaHelper
             return;
         }
 
+        // KHANDAQ (Khandaq Testers 8263): a PDF opens in the app; any other document still opens elsewhere.
+        if (opensInPdfViewer(mimeType))
+        {
+            openPdfViewer(context, message.filename_fullpath, message.storage_frame_work, exportPath,
+                          fileDisplayName(message.text, null, message.filename_fullpath));
+            return;
+        }
+
         if (exportPath != null)
         {
             HelperFiletransfer.open_local_file(exportPath, context);
@@ -179,7 +191,7 @@ public final class ChatMediaHelper
             catch (Exception e)
             {
                 Log.i(TAG, "openMessageMedia:fallback:EE:" + e.getMessage());
-                HelperGeneric.display_toast(context.getString(R.string.chat_opening_file_failed), false, 0);
+                AirComposerNotice.say(context.getString(R.string.chat_opening_file_failed), true);
             }
         }
     }
@@ -293,7 +305,7 @@ public final class ChatMediaHelper
         catch (Exception e)
         {
             e.printStackTrace();
-            HelperGeneric.display_toast(context.getString(R.string.chat_opening_file_failed), false, 0);
+            AirComposerNotice.say(context.getString(R.string.chat_opening_file_failed), true);
         }
     }
 
@@ -342,6 +354,15 @@ public final class ChatMediaHelper
             return;
         }
 
+        // KHANDAQ (Khandaq Testers 8263): a PDF opens in the app; any other document still opens elsewhere.
+        if (opensInPdfViewer(mimeType))
+        {
+            final String mediaPath = HelperFiletransfer.resolveGroupMessageMediaPath(fresh);
+            openPdfViewer(context, mediaPath, fresh.storage_frame_work, exportPath,
+                          fileDisplayName(fresh.text, fresh.file_name, mediaPath));
+            return;
+        }
+
         if (exportPath != null)
         {
             HelperFiletransfer.open_local_file(exportPath, context);
@@ -360,7 +381,7 @@ public final class ChatMediaHelper
             catch (Exception e)
             {
                 Log.i(TAG, "openGroupMessageMedia:fallback:EE:" + e.getMessage());
-                HelperGeneric.display_toast(context.getString(R.string.chat_opening_file_failed), false, 0);
+                AirComposerNotice.say(context.getString(R.string.chat_opening_file_failed), true);
             }
         }
     }
@@ -376,7 +397,7 @@ public final class ChatMediaHelper
         final String mediaPath = HelperFiletransfer.resolveGroupMessageMediaPath(message);
         if ((mediaPath == null) || mediaPath.isEmpty())
         {
-            HelperGeneric.display_toast(context.getString(R.string.chat_opening_file_failed), false, 0);
+            AirComposerNotice.say(context.getString(R.string.chat_opening_file_failed), true);
             return;
         }
 
@@ -418,12 +439,12 @@ public final class ChatMediaHelper
                 return;
             }
 
-            HelperGeneric.display_toast(context.getString(R.string.chat_opening_file_failed), false, 0);
+            AirComposerNotice.say(context.getString(R.string.chat_opening_file_failed), true);
         }
         catch (Exception e)
         {
             e.printStackTrace();
-            HelperGeneric.display_toast(context.getString(R.string.chat_opening_file_failed), false, 0);
+            AirComposerNotice.say(context.getString(R.string.chat_opening_file_failed), true);
         }
     }
 
@@ -484,8 +505,59 @@ public final class ChatMediaHelper
         catch (Exception e)
         {
             e.printStackTrace();
-            HelperGeneric.display_toast(context.getString(R.string.chat_opening_file_failed), false, 0);
+            AirComposerNotice.say(context.getString(R.string.chat_opening_file_failed), true);
         }
+    }
+
+    /** KHANDAQ (Khandaq Testers 8263): the documents the app shows itself, in PdfViewerActivity. */
+    static boolean opensInPdfViewer(final String mimeType)
+    {
+        return PDF_MIME_TYPE.equalsIgnoreCase(mimeType);
+    }
+
+    static void openPdfViewer(final Context context, final String path, final boolean storageFramework,
+                              final String exportPath, final String displayName)
+    {
+        try
+        {
+            final Intent intent = new Intent(context, PdfViewerActivity.class);
+            intent.putExtra(EXTRA_VFS_PATH, path);
+            if (exportPath != null)
+            {
+                intent.putExtra(EXTRA_EXPORT_PATH, exportPath);
+            }
+            if (storageFramework)
+            {
+                intent.putExtra(EXTRA_STORAGE_FRAMEWORK, "1");
+            }
+            intent.putExtra(EXTRA_MIME_TYPE, PDF_MIME_TYPE);
+            intent.putExtra(EXTRA_DISPLAY_NAME, displayName);
+            context.startActivity(intent);
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "openPdfViewer:EE:" + e.getClass().getSimpleName());
+            AirComposerNotice.say(context.getString(R.string.chat_opening_file_failed), true);
+        }
+    }
+
+    /** The name a file is shown under: the first line of its message, else its stored name, else its path's. */
+    static String fileDisplayName(final String text, final String fileName, final String path)
+    {
+        final String fromText = HelperFiletransfer.display_name_from_message_text(text);
+        if ((fromText != null) && !fromText.isEmpty())
+        {
+            return fromText;
+        }
+        if ((fileName != null) && !fileName.isEmpty())
+        {
+            return fileName;
+        }
+        if ((path != null) && !path.isEmpty() && !path.startsWith("content://"))
+        {
+            return new File(path).getName();
+        }
+        return null;
     }
 
     public static String messageMediaDisplayLabel(Context context, Message message)
@@ -562,12 +634,17 @@ public final class ChatMediaHelper
                 optionalTransform(new RoundedCorners(ChatBubbleUiHelper.media_corner_radius_px(context)));
 
         // Cached composed thumb → bind synchronously, no spinner, no flicker (#172).
+        // KHANDAQ (beta 2026-11-20): through Glide's memory, which hands the rounded picture back in the same frame.
+        // skipMemoryCache(true) made every bind decode it again on another thread: the rows clear the preview first
+        // (hideMediaPreview), so it stood blank for a few frames each time a row was drawn whole, and a video being
+        // sent to a group blinked with its progress (Khandaq Testers, Android, 8240). The model is the cached bitmap
+        // itself, so the memory holds one rounded copy of it at the size of the box.
         final Bitmap cached = video_thumb_cache.get(vfsPath);
         if (cached != null)
         {
             previewImage.setTag(R.id.ft_preview_image, previewSig);
             GlideApp.with(context).load(cached).
-                    diskCacheStrategy(DiskCacheStrategy.NONE).skipMemoryCache(true).
+                    diskCacheStrategy(DiskCacheStrategy.NONE).
                     apply(glideOptions).into(previewImage);
             return;
         }
@@ -626,6 +703,13 @@ public final class ChatMediaHelper
                     composed = composeVideoThumb(frame, durationMs);
                     video_thumb_cache.put(vfsPath, composed);
                 }
+                else
+                {
+                    // KHANDAQ (QA 02.10): no decodable frame (a codec this device cannot decode, a
+                    // damaged file) — still draw a video tile, not the bare white glyph that was
+                    // invisible on the light wallpaper. Not cached: the next bind tries the file again.
+                    composed = composeVideoThumb(videoPlaceholderFrame(), durationMs);
+                }
 
                 final Bitmap frameFinal = composed;
                 new Handler(Looper.getMainLooper()).post(new Runnable()
@@ -641,11 +725,11 @@ public final class ChatMediaHelper
 
                         if (frameFinal != null)
                         {
+                            // In Glide's memory too, so that the next bind of the cached bitmap finds it there.
                             GlideApp.
                                     with(context).
                                     load(frameFinal).
                                     diskCacheStrategy(DiskCacheStrategy.NONE).
-                                    skipMemoryCache(true).
                                     apply(glideOptions).
                                     placeholder(R.drawable.round_loading_animation).
                                     error(playOverlay).
@@ -1088,13 +1172,29 @@ public final class ChatMediaHelper
         throw new Exception("no local playback path");
     }
 
+    /** A dark 16:9 tile for composeVideoThumb when the video yields no frame. */
+    private static Bitmap videoPlaceholderFrame()
+    {
+        final Bitmap tile = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888);
+        tile.eraseColor(android.graphics.Color.parseColor("#FF2E3B38"));
+        return tile;
+    }
+
     private static Bitmap extractVideoFrame(String localPath)
     {
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try
         {
             retriever.setDataSource(localPath);
-            return retriever.getFrameAtTime(0);
+            final Bitmap first = retriever.getFrameAtTime(0);
+            if (first != null)
+            {
+                return first;
+            }
+            // Some encoders put no sync frame at 0 (screen recorders, trimmed clips): take the sync
+            // frame nearest to 1 s, then whatever frame the extractor considers representative.
+            final Bitmap nearSecond = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            return (nearSecond != null) ? nearSecond : retriever.getFrameAtTime();
         }
         catch (Exception e)
         {

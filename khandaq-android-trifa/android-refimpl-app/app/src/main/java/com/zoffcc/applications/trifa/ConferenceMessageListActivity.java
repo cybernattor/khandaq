@@ -237,6 +237,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
                         return true;
                     }
                 }).build();
+        DrawerBackHelper.attach(this, conference_message_drawer);
 
 
         rootView = (ViewGroup) findViewById(R.id.emoji_bar);
@@ -261,6 +262,8 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         // do NOT pre-focus the input: with SOFT_INPUT_STATE_HIDDEN a tap on an
         // already-focused field is not a focus change and some IMEs never open.
         ChatInputBarHelper.ensureImeOpensOnTap(ml_new_conf_message);
+        // KHANDAQ (inbox #20, 27.11): before a quote or a shared text comes in.
+        ChatInputBarHelper.keepEmojiCompatToShortTexts(ml_new_conf_message);
         try
         {
             // hide softkeyboard initially
@@ -600,7 +603,8 @@ public class ConferenceMessageListActivity extends AppCompatActivity
 
     private void setUpEmojiPopup()
     {
-        emojiPopup = EmojiPopup.Builder.fromRootView(rootView).setOnEmojiBackspaceClickListener(
+        // KHANDAQ (redesign, stage 5): the panel on the design's grounds, as in the conversations.
+        emojiPopup = AirUi.emojiPanelColors(this, EmojiPopup.Builder.fromRootView(rootView).setOnEmojiBackspaceClickListener(
                 new OnEmojiBackspaceClickListener()
                 {
                     @Override
@@ -651,7 +655,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
             {
                 // Log.d(TAG, "Closed soft keyboard");
             }
-        }).build(ml_new_conf_message);
+        })).build(ml_new_conf_message);
     }
 
     String get_current_conf_id()
@@ -693,19 +697,12 @@ public class ConferenceMessageListActivity extends AppCompatActivity
     @Override
     public boolean dispatchKeyEvent(KeyEvent event)
     {
-        if (event.getAction() == KeyEvent.ACTION_DOWN)
+        // Only a physical keyboard's Enter (or the IME's explicit send action) sends; the soft
+        // keyboard's Enter falls through to the multi-line field as a line break.
+        if (ChatInputBarHelper.isSendKeyEvent(event))
         {
-            switch (event.getKeyCode())
-            {
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    if (!event.isShiftPressed())
-                    {
-                        // Log.i(TAG, "dispatchKeyEvent:KEYCODE_ENTER");
-                        send_message_onclick(null);
-                        return true;
-                    }
-            }
+            send_message_onclick(null);
+            return true;
         }
         return super.dispatchKeyEvent(event);
     }
@@ -838,7 +835,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
                 {
                     if (amode != null)
                     {
-                        amode.setTitle("" + selected_conference_messages.size() + " selected");
+                        amode.setTitle(String.valueOf(selected_conference_messages.size()));
                     }
                 }
             }
@@ -861,7 +858,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
 
                     if (amode != null)
                     {
-                        amode.setTitle("" + selected_conference_messages.size() + " selected");
+                        amode.setTitle(String.valueOf(selected_conference_messages.size()));
                     }
                 }
             }
@@ -913,7 +910,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
 
                         if (amode != null)
                         {
-                            amode.setTitle("" + selected_conference_messages.size() + " selected");
+                            amode.setTitle(String.valueOf(selected_conference_messages.size()));
                         }
                         ret.ret_value = true;
                         return ret;
@@ -932,19 +929,6 @@ public class ConferenceMessageListActivity extends AppCompatActivity
 
         ret.ret_value = true;
         return ret;
-    }
-
-    @Override
-    public void onBackPressed()
-    {
-        if (conference_message_drawer.isDrawerOpen())
-        {
-            conference_message_drawer.closeDrawer();
-        }
-        else
-        {
-            super.onBackPressed();
-        }
     }
 
     long peer_pubkey_to_long_in_list(String peer_pubkey)

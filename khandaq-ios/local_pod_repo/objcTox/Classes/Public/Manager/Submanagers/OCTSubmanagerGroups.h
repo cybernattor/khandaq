@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 
 #import "OCTToxConstants.h"
+#import "OCTGroupContactExchange.h"
 
 @class OCTChat;
 @class OCTMessageAbstract;
@@ -61,9 +62,20 @@ didReceiveInviteFromFriendNumber:(OCTToxFriendNumber)friendNumber
                                    password:(nullable NSString *)password
                                       error:(NSError **)error;
 
+/**
+ * KHANDAQ (QA live, F11): when the leave notice to the group was queued, tox_group_leave follows about 12 s later,
+ * once toxcore has resent the notice; for the app the group is gone at once all the same, and YES is returned.
+ */
 - (BOOL)leaveGroupWithNumber:(OCTToxGroupNumber)groupNumber
                 partMessage:(nullable NSString *)partMessage
                       error:(NSError **)error;
+
+/**
+ * KHANDAQ (QA live, F11): leaves at once the groups whose leave still waits for the notice's resends, clears their
+ * record in the profile and saves it. The app calls it before the manager goes: quit, logout, switching or deleting
+ * the profile, a tox restart. Main queue.
+ */
+- (void)leavePendingGroupsNow;
 
 - (BOOL)sendMessage:(NSString *)message
                type:(OCTToxMessageType)type
@@ -169,6 +181,10 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 
 - (NSTimeInterval)groupPeerLastSeenDateIntervalForPeerId:(uint32_t)peerId inChat:(OCTChat *)chat;
 
+/**
+ * The members of the group online now besides you: the peers toxcore lists for the group, you left
+ * out, whose connection is not NONE. peerCount, by contrast, counts you too.
+ */
 - (int32_t)onlineGroupPeerCountForChat:(OCTChat *)chat;
 
 - (nullable NSString *)groupSelfPeerNameForChat:(OCTChat *)chat error:(NSError **)error;
@@ -294,10 +310,49 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 - (void)deleteGroupMessageForBoth:(OCTMessageAbstract *)message inChat:(OCTChat *)chat;
 
 /**
+ * KHANDAQ (tester 21.11, 8256/8261): delete messages of the group on this device only, for good: a copy that comes
+ * again (the members serve the last 130 minutes in the history sync at every join, a sender resends) is not stored
+ * again. -deleteGroupMessageForBoth:inChat: and a retraction by the author keep it the same way.
+ */
+- (void)removeGroupMessages:(NSArray<OCTMessageAbstract *> *)messages inChat:(OCTChat *)chat;
+
+/**
  * KHANDAQ (#208): edit an OWN group TEXT message in place and broadcast the new text to the group
  * (KQ NGC packet 0x41, byte-parity with Android). Own text only; addressed by message_id + frozen
  * author name. Applied to Realm immediately.
  */
 - (void)editGroupMessage:(OCTMessageAbstract *)message inChat:(OCTChat *)chat newText:(NSString *)newText;
+
+/**
+ * KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): "Add to contacts" on a member. A member's key is
+ * theirs in this group only, so it never makes a contact: the offer asks the member over the group to exchange IDs,
+ * and they accept it as a contact request. Nothing goes while the member is not online in the group.
+ */
+- (OCTGroupContactOfferResult)sendContactOfferToMemberWithPublicKeyHex:(nonnull NSString *)memberPublicKeyHex
+                                                                inChat:(nonnull OCTChat *)chat;
+
+/**
+ * KHANDAQ (26.11.2026): the key (64 hex, upper case) of the contact behind a member of this group, once the two of you
+ * exchanged IDs and while that contact is still one of yours; nil otherwise.
+ */
+- (nullable NSString *)contactPublicKeyForMemberPublicKeyHex:(nonnull NSString *)memberPublicKeyHex inChat:(nonnull OCTChat *)chat;
+
+/**
+ * KHANDAQ (26.11.2026): the whole ID (76 hex, upper case) of the contact behind a member of this group, when the
+ * exchange brought it; nil otherwise.
+ */
+- (nullable NSString *)contactAddressForMemberPublicKeyHex:(nonnull NSString *)memberPublicKeyHex inChat:(nonnull OCTChat *)chat;
+
+/**
+ * KHANDAQ (0.2.57): the folder of the files that come in the group with this chat id, files/group/<chat id in lower
+ * case>, whether the group's chat is still here or not; nothing is created. Empty for an empty chat id.
+ */
+- (nonnull NSString *)groupFilesDirectoryForChatIdHex:(nonnull NSString *)chatIdHex;
+
+/**
+ * KHANDAQ (0.2.57): the paths of the files of groups being written now, a chunked file under way each. Nothing may
+ * delete them.
+ */
+- (nonnull NSSet<NSString *> *)incomingGroupFilePathsInProgress;
 
 @end

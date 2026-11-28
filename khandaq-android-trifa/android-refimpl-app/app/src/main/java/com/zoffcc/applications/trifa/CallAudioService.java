@@ -46,8 +46,6 @@ import com.zoffcc.applications.nativeaudio.NativeAudio;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 
-import static com.zoffcc.applications.trifa.CallingActivity.callactivity_handler_s;
-import static com.zoffcc.applications.trifa.CallingActivity.mute_button;
 import static com.zoffcc.applications.trifa.CallingActivity.stop_active_call;
 import static com.zoffcc.applications.trifa.CallingActivity.trifa_is_MicrophoneMute;
 import static com.zoffcc.applications.trifa.HelperFriend.main_get_friend;
@@ -105,6 +103,27 @@ public class CallAudioService extends Service
         return START_NOT_STICKY;
     }
 
+    /**
+     * KHANDAQ (calls, 27.11): the types the service of a call runs as. With the microphone among them, Android 11 and
+     * later go on giving the call the microphone when the app goes to the background (the power button, another
+     * app); as a special use service only, the call recorded silence there and the other side stopped hearing you.
+     * The microphone type needs the microphone permission (Android 14 refuses the service without it), so without
+     * it the service stays what it was.
+     */
+    static int foregroundServiceTypes(final int sdk, final boolean microphoneGranted)
+    {
+        int type = 0;
+        if (sdk >= Build.VERSION_CODES.Q)
+        {
+            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+        }
+        if ((sdk >= Build.VERSION_CODES.R) && microphoneGranted)
+        {
+            type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        }
+        return type;
+    }
+
     @Override
     public void onCreate()
     {
@@ -120,15 +139,24 @@ public class CallAudioService extends Service
 
         nm3 = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         noti_and_builder = buildNotification(global_gas_status);
-        int type = 0;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        final int types = foregroundServiceTypes(Build.VERSION.SDK_INT, HelperCall.hasMicrophonePermission(this));
+        final int typesWithoutMicrophone = foregroundServiceTypes(Build.VERSION.SDK_INT, false);
+        try
         {
-            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            ServiceCompat.startForeground(this, ONGOING_CALL_AUDIO_NOTIFICATION_ID, noti_and_builder.n, types);
         }
-        ServiceCompat.startForeground(this,
-                                      ONGOING_CALL_AUDIO_NOTIFICATION_ID,
-                                      noti_and_builder.n,
-                                      type);
+        catch (RuntimeException e)
+        {
+            if (types == typesWithoutMicrophone)
+            {
+                throw e;
+            }
+            // KHANDAQ (calls, 27.11): Android 14 refuses the microphone type when the app may not take the
+            // microphone at this moment; the call goes on with the service it had before.
+            Log.i(TAG, "onCreate:startForeground:microphone type refused:" + e);
+            ServiceCompat.startForeground(this, ONGOING_CALL_AUDIO_NOTIFICATION_ID, noti_and_builder.n,
+                                          typesWithoutMicrophone);
+        }
 
         Log.i(TAG, "onCreate:thread:1");
 
@@ -309,8 +337,16 @@ public class CallAudioService extends Service
         views.setTextViewText(R.id.status_bar_artist_name, "...");
         bigViews.setTextViewText(R.id.status_bar_artist_name, "...");
 
-        views.setTextViewText(R.id.status_bar_track_name, "Tox:" + "Call"); // bold
-        bigViews.setTextViewText(R.id.status_bar_track_name, "Tox:" + "Call"); // bold
+        // KHANDAQ (testers' ideas, 0.2.67): the words in the four languages and without "Tox". TalkBack names the two
+        // buttons by what they do in a call, the microphone and End, not by the pause and stop of the shared layout.
+        final String call_title = getString(R.string.notification_call_title);
+        views.setTextViewText(R.id.status_bar_track_name, call_title); // bold
+        bigViews.setTextViewText(R.id.status_bar_track_name, call_title); // bold
+        for (final RemoteViews shown : new RemoteViews[]{views, bigViews})
+        {
+            shown.setContentDescription(R.id.status_bar_play, getString(R.string.air_call_mic));
+            shown.setContentDescription(R.id.status_bar_stop, getString(R.string.air_call_end));
+        }
 
         NotificationCompat.Builder b;
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
@@ -328,7 +364,7 @@ public class CallAudioService extends Service
         b.setColor(getResources().getColor(R.color.colorPrimary));
         b.setSmallIcon(R.drawable.ic_stat_khandaq); // KHANDAQ: monochrome silhouette, not the square launcher icon
         b.setLargeIcon((Bitmap) null);
-        b.setContentText("Tox:" + "Call ...");
+        b.setContentText(getString(R.string.notification_call_text));
         b.setVisibility(NotificationCompat.VISIBILITY_PUBLIC);
         b.setAutoCancel(false);
         b.setOngoing(true);
@@ -397,7 +433,7 @@ public class CallAudioService extends Service
         {
             if (GAThread != null)
             {
-                // KHANDAQ (ANR, 2026-08-26): stop_me() — тот же путь.
+                // KHANDAQ (ANR, 2026-08-26): stop_me() takes the same path, a join with a time limit.
                 GAThread.join(HelperGeneric.AUDIO_THREAD_JOIN_TIMEOUT_MS);
             }
         }
@@ -485,56 +521,9 @@ public class CallAudioService extends Service
 
             try
             {
-                if (trifa_is_MicrophoneMute)
-                {
-                    Runnable myRunnable = new Runnable()
-                    {
-                        @Override
-                        public void run()
-                        {
-                            try
-                            {
-                                Drawable d2a = new IconicsDrawable(context_gas_static).icon(
-                                        GoogleMaterial.Icon.gmd_mic_off).backgroundColor(Color.TRANSPARENT).color(
-                                        context_gas_static.getResources().getColor(R.color.colorPrimaryDark)).sizeDp(
-                                        50);
-                                if (mute_button != null)
-                                {
-                                    mute_button.setImageDrawable(d2a);
-                                }
-                            }
-                            catch (Exception ignored)
-                            {
-                            }
-                        }
-                    };
-                    callactivity_handler_s.post(myRunnable);
-                }
-                else
-                {
-                    Runnable myRunnable = new Runnable()
-                    {
-                        @Override
-                        public void run()
-                        {
-                            try
-                            {
-                                Drawable d2a = new IconicsDrawable(context_gas_static).icon(
-                                        GoogleMaterial.Icon.gmd_mic).backgroundColor(Color.TRANSPARENT).color(
-                                        context_gas_static.getResources().getColor(R.color.colorPrimaryDark)).sizeDp(
-                                        50);
-                                if (mute_button != null)
-                                {
-                                    mute_button.setImageDrawable(d2a);
-                                }
-                            }
-                            catch (Exception ignored)
-                            {
-                            }
-                        }
-                    };
-                    callactivity_handler_s.post(myRunnable);
-                }
+                // KHANDAQ (redesign, stage 3b): the Microphone switch on the call screen follows the mute
+                // of this notification: its glyph, its fill and "on" or "off" to TalkBack.
+                CallingActivity.show_mic_switch_from_outside();
             }
             catch (Exception e)
             {

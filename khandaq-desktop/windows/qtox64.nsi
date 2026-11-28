@@ -1,11 +1,13 @@
 Unicode True
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
 ###################
 #META
 ###################
 !define APP_NAME "Khandaq"
 !define COMP_NAME "Khandaq"
 !define WEB_SITE "https://khandaq.org"
-!define VERSION "0.1.0.0"
+!define VERSION "0.2.79.0"
 !define DESCRIPTION "Khandaq Messenger Installer"
 !define COPYRIGHT "Khandaq Project"
 !define INSTALLER_NAME "Khandaq-installer.exe"
@@ -13,8 +15,12 @@ Unicode True
 !define REG_ROOT "HKLM"
 !define REG_APP_PATH "Software\Microsoft\Windows\CurrentVersion\App Paths\Khandaq.exe"
 !define UNINSTALL_PATH "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
-!define REG_START_MENU "Start Menu Folder"
-var SM_Folder
+; KHANDAQ (0.2.68 installer review): Khandaq.exe as a command line, quoted: the install folder has a
+; space in it, and an unquoted path is tried as "C:\Program" first.
+!define MAIN_APP_COMMAND "$\"$INSTDIR\${MAIN_APP_EXE}$\""
+; KHANDAQ (0.2.66): 1 when the app runs this installer to update itself:
+; /S /UPDATE /WAITPID=<the app's process> /D=<the install folder>
+var UpdateMode
 
 Name "${APP_NAME}"
 Caption "${APP_NAME}"
@@ -160,16 +166,15 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
+; KHANDAQ (0.2.68 installer review): the installer and the uninstaller carry the app's icon, not
+; NSIS's. The build copies windows/* beside this script, so khandaq.ico is found next to it.
+!define MUI_ICON "khandaq.ico"
+!define MUI_UNICON "khandaq.ico"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
-!ifdef REG_START_MENU
-  !define MUI_STARTMENUPAGE_NODISABLE
-  !define MUI_STARTMENUPAGE_DEFAULTFOLDER "Khandaq"
-  !define MUI_STARTMENUPAGE_REGISTRY_ROOT "${REG_ROOT}"
-  !define MUI_STARTMENUPAGE_REGISTRY_KEY "${UNINSTALL_PATH}"
-  !define MUI_STARTMENUPAGE_REGISTRY_VALUENAME "${REG_START_MENU}"
-  !insertmacro MUI_PAGE_STARTMENU Application $SM_Folder
-!endif
+; KHANDAQ (0.2.68 installer review): no Start menu folder page. It asked for a folder name that the
+; Install section never used (the shortcuts always go to "$SMPROGRAMS\Khandaq", which the
+; uninstaller removes by that name), so whatever the person typed there was ignored.
 !insertmacro MUI_PAGE_INSTFILES
 
 Function finishpageaction
@@ -189,6 +194,86 @@ FunctionEnd
 Function Launch_Khandaq_without_Admin
    SetOutPath $INSTDIR
    ShellExecAsUser::ShellExecAsUser "" "$INSTDIR\${MAIN_APP_EXE}" ""
+FunctionEnd
+
+; KHANDAQ (0.2.66): the update the app starts. /WAITPID waits up to two minutes for the app to quit
+; before anything is written, and gives up without touching the install if it has not. /UPDATE with
+; /S starts the updated app as the person once the files are in place, as the Finish page does, and
+; starts what is in place again when the update fails or gives up after the app has quit for it.
+; Without these options the installer runs exactly as before.
+Function .onInit
+  StrCpy $UpdateMode 0
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+  ${AndIf} ${Silent}
+    StrCpy $UpdateMode 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/WAITPID=" $R1
+  ${IfNot} ${Errors}
+    IntOp $R1 $R1 + 0
+    ; SYNCHRONIZE: enough to wait for the process, nothing more.
+    System::Call "kernel32::OpenProcess(i 0x00100000, i 0, i $R1) p .R2"
+    ${If} $R2 != 0
+      System::Call "kernel32::WaitForSingleObject(p $R2, i 120000) i .R3"
+      System::Call "kernel32::CloseHandle(p $R2)"
+      ${If} $R3 <> 0
+        Abort
+      ${EndIf}
+    ${Else}
+      ; Gone already, or not this account's to open: elevated with another account's password
+      ; (over the shoulder), the installer runs as that account. Wait for the program file instead.
+      Call WaitForTheProgramFile
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; KHANDAQ (0.2.66): while Khandaq runs, Windows keeps its program file from being opened for writing,
+; whoever asks. Tried every half second for two minutes; a program that is not there has nothing to
+; wait for. Still held after that, the update gives up before anything is written and starts Khandaq
+; again for the person, who quit it for the update: an Abort here calls no .onInstFailed.
+Function WaitForTheProgramFile
+  StrCpy $R6 "$INSTDIR\${MAIN_APP_EXE}"
+  StrCpy $R9 0
+  ${Do}
+    ; GENERIC_WRITE, no sharing, OPEN_EXISTING; the path from $R6, whatever it holds.
+    System::Call "kernel32::CreateFileW(w R6, i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p .R7 ?e"
+    Pop $R8
+    ${If} $R7 != -1
+      System::Call "kernel32::CloseHandle(p $R7)"
+      Return
+    ${EndIf}
+    ; ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+    ${If} $R8 == 2
+    ${OrIf} $R8 == 3
+      Return
+    ${EndIf}
+    IntOp $R9 $R9 + 1
+    ${If} $R9 >= 240
+      ${ExitDo}
+    ${EndIf}
+    Sleep 500
+  ${Loop}
+  ${If} $UpdateMode == 1
+    Call Launch_Khandaq_without_Admin
+  ${EndIf}
+  Abort
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $UpdateMode == 1
+    Call Launch_Khandaq_without_Admin
+  ${EndIf}
+FunctionEnd
+
+; KHANDAQ (0.2.66): an update that fails once it has begun, on a file it could not write, would leave
+; the person without Khandaq, which they quit for it: what is in place is started again.
+Function .onInstFailed
+  ${If} $UpdateMode == 1
+    Call Launch_Khandaq_without_Admin
+  ${EndIf}
 FunctionEnd
 
 !define MUI_UNABORTWARNING
@@ -277,22 +362,28 @@ Section "Install"
   ${WriteRegStr} "${REG_ROOT}" "${REG_APP_PATH}" "" "$INSTDIR\${MAIN_APP_EXE}"
   ${WriteRegStr} "${REG_ROOT}" "${REG_APP_PATH}" "Path" "$INSTDIR\bin\"
   ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "DisplayName" "Khandaq"
-  ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "DisplayVersion" "1.17.5"
+  ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "DisplayVersion" "0.2.79"
   ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "Publisher" "Khandaq Project"
-  ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "UninstallString" "$INSTDIR\uninstall.exe"
+  ; KHANDAQ (0.2.68 installer review): quoted, like every command line below, and with the app's
+  ; icon in Settings > Apps instead of a blank one.
+  ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
+  ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "DisplayIcon" "$INSTDIR\${MAIN_APP_EXE}"
   ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "URLInfoAbout" "https://khandaq.org"
 
   # Register the tox: protocol
   ${WriteRegStr} HKCR "tox" "" "URL:tox Protocol"
   ${WriteRegStr} HKCR "tox" "URL Protocol" ""
-  ${WriteRegStr} HKCR "tox\shell\open\command" "" "$INSTDIR\${MAIN_APP_EXE} %1"
+  ${WriteRegStr} HKCR "tox\shell\open\command" "" "${MAIN_APP_COMMAND} $\"%1$\""
 
   # Register the .tox file associations
+  ; KHANDAQ (0.2.68 installer review): "%1" quoted. Unquoted, a profile under a folder with a space
+  ; in its name (C:\Users\Jane Doe\...) reached the app as two arguments, and the app took the first
+  ; half for its argument and quit with "Invalid argument".
   ${WriteRegStr} "HKCR" "Applications\Khandaq.exe\SupportedTypes" ".tox" ""
   ${WriteRegStr} HKCR ".tox" "" "toxsave"
   ${WriteRegStr} HKCR "toxsave" "" "Tox save file"
   ${WriteRegStr} HKCR "toxsave\DefaultIcon" "" "$INSTDIR\${MAIN_APP_EXE}"
-  ${WriteRegStr} HKCR "toxsave\shell\open\command" "" "$INSTDIR\${MAIN_APP_EXE} %1"
+  ${WriteRegStr} HKCR "toxsave\shell\open\command" "" "${MAIN_APP_COMMAND} $\"%1$\""
 SectionEnd
 
 
@@ -312,9 +403,14 @@ Section Uninstall
   FileOpen $UninstLog "$INSTDIR\${UninstLog}" r
   StrCpy $R1 -1
 
+  ; KHANDAQ (0.2.68 installer review): the log is written UTF-16LE (FileWriteUTF16LE above), so it
+  ; is read the same way, as qtox.nsi does. FileRead read it as ANSI and stopped at the zero byte
+  ; after each character, so every "line" was one character, which the -2 below left empty: nothing
+  ; the log names was ever removed, and the desktop shortcut the Finish page makes, which only the
+  ; log names, stayed behind after an uninstall.
   GetLineCount:
     ClearErrors
-    FileRead $UninstLog $R0
+    FileReadUTF16LE $UninstLog $R0
     IntOp $R1 $R1 + 1
     StrCpy $R0 $R0 -2
     Push $R0

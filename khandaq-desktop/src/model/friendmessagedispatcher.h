@@ -26,40 +26,67 @@
 #include "src/persistence/offlinemsgengine.h"
 
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <cstdint>
+
+/**
+ * @brief How long a sent message waits for its delivery receipt, and how many times it is sent
+ * again while the friend stays online, before it is reported as not sent.
+ */
+struct FriendMessageRetryPolicy
+{
+    int receiptTimeoutMs = 20000;
+    int maxRetries = 5;
+    int retryBaseMs = 2000;
+    int retryMaxMs = 30000;
+};
 
 class FriendMessageDispatcher : public IMessageDispatcher
 {
     Q_OBJECT
 public:
     FriendMessageDispatcher(Friend& f, MessageProcessor processor,
-                            ICoreFriendMessageSender& messageSender,
-                            ICoreExtPacketAllocator& coreExt);
+                            ICoreFriendMessageSender& messageSender, ICoreExtPacketAllocator& coreExt,
+                            FriendMessageRetryPolicy retryPolicy = FriendMessageRetryPolicy());
 
     std::pair<DispatchedMessageId, DispatchedMessageId> sendMessage(bool isAction,
                                                                     const QString& content) override;
 
     std::pair<DispatchedMessageId, DispatchedMessageId> sendExtendedMessage(const QString& content, ExtensionSet extensions) override;
-    void onMessageReceived(bool isAction, const QString& content);
+    bool cancelMessage(DispatchedMessageId id) override;
+    std::pair<DispatchedMessageId, DispatchedMessageId> resendMessage(const Message& message) override;
+    /** msgV3Id: the id the text came with (Core::friendMessageReceived), or empty. */
+    void onMessageReceived(bool isAction, const QString& content,
+                           const QByteArray& msgV3Id = QByteArray());
     void onReceiptReceived(ReceiptNum receipt);
     void onExtMessageReceived(const QString& content);
     void onExtReceiptReceived(uint64_t receiptId);
-    void clearOutgoingMessages();
 private slots:
     void onFriendOnlineOfflineChanged(const ToxPk& friendPk, bool isOnline);
 
 private:
-    void sendProcessedMessage(Message const& message, OfflineMsgEngine::CompletionFn onOfflineMsgComplete);
-    void sendExtendedProcessedMessage(Message const& message, OfflineMsgEngine::CompletionFn onOfflineMsgComplete);
-    void sendCoreProcessedMessage(Message const& message, OfflineMsgEngine::CompletionFn onOfflineMsgComplete);
-    void scheduleMessageRetry(Message const& message, OfflineMsgEngine::CompletionFn onOfflineMsgComplete, int attempt);
+    void sendProcessedMessage(Message const& message,
+                              OfflineMsgEngine::CompletionFn onOfflineMsgComplete, uint64_t tag,
+                              int attempt = 0);
+    void sendExtendedProcessedMessage(Message const& message,
+                                      OfflineMsgEngine::CompletionFn onOfflineMsgComplete,
+                                      uint64_t tag);
+    void sendCoreProcessedMessage(Message const& message,
+                                  OfflineMsgEngine::CompletionFn onOfflineMsgComplete, uint64_t tag,
+                                  int attempt);
+    void scheduleMessageRetry(Message const& message,
+                              OfflineMsgEngine::CompletionFn onOfflineMsgComplete, uint64_t tag,
+                              int attempt);
     OfflineMsgEngine::CompletionFn getCompletionFn(DispatchedMessageId messageId);
     OfflineMsgEngine::CompletionFn wrapWithReceiptTimeout(Message const& message,
-                                                            OfflineMsgEngine::CompletionFn inner,
-                                                            const char* sendKind, uint64_t receiptId,
-                                                            int attempt, bool isExtended);
+                                                          OfflineMsgEngine::CompletionFn inner,
+                                                          const char* sendKind, uint64_t receiptId,
+                                                          uint64_t tag, int attempt, bool isExtended);
+    static uint64_t tagOf(DispatchedMessageId messageId);
+    void stampParts(std::vector<Message>& parts);
+    std::pair<DispatchedMessageId, DispatchedMessageId> dispatchParts(const std::vector<Message>& parts);
 
     Friend& f;
     ICoreExtPacketAllocator& coreExtPacketAllocator;
@@ -68,4 +95,12 @@ private:
     ICoreFriendMessageSender& messageSender;
     OfflineMsgEngine offlineMsgEngine;
     MessageProcessor processor;
+    FriendMessageRetryPolicy retryPolicy;
+    /** Engine tags of the messages taken back with cancelMessage(). */
+    QSet<quint64> cancelledTags;
+    /**
+     * KHANDAQ (0.2.57): the time the last text went with, in milliseconds since 1970, for the next
+     * (MsgV3::sentMsAfter); 0 before the first. Kept for this launch only, as the phones keep theirs.
+     */
+    qint64 lastSentMs = 0;
 };

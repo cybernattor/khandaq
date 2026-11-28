@@ -24,15 +24,38 @@ extension ChatGroupController {
             editMessagesToolbarBottomConstraint = $0.bottom.equalTo(chatInputView.snp.top).constraint
         }
 
-        if #available(iOS 11.0, *) {
-            let searchController = UISearchController(searchResultsController: nil)
-            searchController.obscuresBackgroundDuringPresentation = false
-            searchController.searchResultsUpdater = self
-            searchController.searchBar.placeholder = String(localized: "group_messages_search_placeholder")
-            navigationItem.searchController = searchController
-            navigationItem.hidesSearchBarWhenScrolling = true
-            definesPresentationContext = true
-            messageSearchController = searchController
+        // KHANDAQ (redesign stage 3, E13): search waits behind its button in the header
+        // (groupSearchButtonPressed) and goes back behind it once closed.
+    }
+
+    func setupGroupMessageSearch() {
+        let searchController = UISearchController(searchResultsController: nil)
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchResultsUpdater = self
+        searchController.delegate = self
+        searchController.searchBar.placeholder = String(localized: "group_messages_search_placeholder")
+        navigationItem.searchController = searchController
+        // The log is vertically flipped, which inverts the pull-to-reveal gesture: the bar stays put.
+        navigationItem.hidesSearchBarWhenScrolling = false
+        definesPresentationContext = true
+        messageSearchController = searchController
+    }
+
+    @objc func groupSearchButtonPressed() {
+        if messageSearchController == nil {
+            setupGroupMessageSearch()
+            navigationController?.navigationBar.setNeedsLayout()
+            navigationController?.view.layoutIfNeeded()
+        }
+        // The bar has to be in the navigation bar before it can take the keyboard.
+        DispatchQueue.main.async { [weak self] in
+            guard let controller = self?.messageSearchController else {
+                return
+            }
+            controller.isActive = true
+            DispatchQueue.main.async {
+                controller.searchBar.becomeFirstResponder()
+            }
         }
     }
 
@@ -74,13 +97,41 @@ extension ChatGroupController {
         MessageReplyHelper.previewText(for: message)
     }
 
+    /// Whether Reply is offered on `message`. KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): a reply
+    /// into the group would quote private words to everyone, so a private entry is answered privately, to the other
+    /// one of the two, while they are in the group and you may write to them.
+    func canReply(to message: OCTMessageAbstract) -> Bool {
+        guard message.groupPrivateMessage else {
+            return quoteText(for: message) != nil
+        }
+        return groupComposeRight.canWritePrivately && privateAnswerPeer(for: message) != nil
+    }
+
     func startReply(to message: OCTMessageAbstract) {
-        replyController.startReply(to: message, submanagerObjects: submanagerObjects, theme: theme)
+        if message.groupPrivateMessage {
+            openPrivateAnswer(to: message)
+            return
+        }
+        // KHANDAQ (redesign stage 3, E13): no reply where you may only read; the field is not there.
+        guard groupComposeRight == .write else {
+            return
+        }
+        replyController.startReply(to: message, submanagerObjects: submanagerObjects, own: ownReplyAuthor, theme: theme)
         _ = chatInputView.becomeFirstResponder()
     }
 
+    /// KHANDAQ (0.2.56): the group knows you by the name you have in it, else by your profile name. The
+    /// members list is not asked: it names you "You" or "Peer N" while toxcore has no name for you.
+    var ownReplyAuthor: ChatReplyController.OwnAuthor {
+        let groupName = ((try? submanagerGroups.groupSelfPeerName(for: chat)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return ChatReplyController.OwnAuthor(name: groupName.isEmpty ? submanagerUser?.userName() : groupName,
+                                             publicKey: nil)
+    }
+
     func attachReplyQuoteHandler(to model: ChatBaseTextCellModel, messages: Results<OCTMessageAbstract>) {
-        guard let meta = model.replyMeta else {
+        // KHANDAQ (inbox #10, 27.11): a quote of a deleted message leads nowhere; the nearest one of its time is another.
+        guard let meta = model.replyMeta, !meta.targetDeleted else {
             model.onReplyQuoteTap = nil
             return
         }
@@ -111,10 +162,11 @@ extension ChatGroupController {
         if editing {
             closeMembersDrawer(animated: false)
             _ = chatInputView.resignFirstResponder()
-            navigationItem.rightBarButtonItem = UIBarButtonItem(
-                    barButtonSystemItem: .cancel,
+            navigationItem.rightBarButtonItems = [UIBarButtonItem(
+                    title: String(localized: "alert_cancel"),
+                    style: .plain,
                     target: self,
-                    action: #selector(ChatGroupController.cancelEditingButtonPressed))
+                    action: #selector(ChatGroupController.cancelEditingButtonPressed))]
         }
         else {
             updateGroupInfoBarButton()
@@ -128,13 +180,17 @@ extension ChatGroupController {
 
         let toRemove = selectedRows.map { messageEntry(atDisplayIndex: $0.row).message }
         // KHANDAQ (#193): own group TEXT messages retract for everyone; the rest delete locally.
+        // KHANDAQ (tester 21.11, 8256/8261): locally through the groups submanager, which keeps them deleted when the
+        // history sync brings them again.
+        var localOnly = [OCTMessageAbstract]()
         for message in toRemove {
             if message.messageText != nil && message.groupSenderPeerId == 0 {
                 submanagerGroups.deleteGroupMessage(forBoth: message, in: chat)
             } else {
-                submanagerChats.removeMessages([message])
+                localOnly.append(message)
             }
         }
+        submanagerGroups.removeGroupMessages(localOnly, in: chat)
         toggleTableViewEditing(false, animated: true)
     }
 
@@ -163,7 +219,7 @@ extension ChatGroupController {
 
         let alert = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
 
-        if quoteText(for: message) != nil {
+        if canReply(to: message) {
             alert.addAction(UIAlertAction(title: String(localized: "chat_reply_action"), style: .default) { [weak self] _ in
                 self?.startReply(to: message)
             })
@@ -190,8 +246,34 @@ extension ChatGroupController {
 }
 
 extension ChatGroupController: ChatReplySwipeDelegate {
+    func chatCellCanReply(_ cell: ChatMovableDateCell) -> Bool {
+        // As startReply and the message menu: only where you may write, and only what can be quoted; a private entry,
+        // answered privately, where you may write privately.
+        guard !tableView.isEditing, let indexPath = tableView.indexPath(for: cell) else {
+            return false
+        }
+        let message = messageEntry(atDisplayIndex: indexPath.row).message
+        guard message.groupPrivateMessage || groupComposeRight == .write else {
+            return false
+        }
+        return canReply(to: message)
+    }
+
     func chatCellDidRequestReply(_ cell: ChatMovableDateCell) {
         chatMovableDateCellReplyPressed(cell)
+    }
+}
+
+extension ChatGroupController: UISearchControllerDelegate {
+    /// Search goes back behind its button once it is closed.
+    func didDismissSearchController(_ searchController: UISearchController) {
+        navigationItem.searchController = nil
+        messageSearchController = nil
+        guard !messageSearchQuery.isEmpty else {
+            return
+        }
+        messageSearchQuery = ""
+        tableView?.reloadData()
     }
 }
 
@@ -226,12 +308,18 @@ extension ChatGroupController: ChatMovableDateCellDelegate {
         if message.messageText != nil && message.groupSenderPeerId == 0 {
             submanagerGroups.deleteGroupMessage(forBoth: message, in: chat)
         } else {
-            submanagerChats.removeMessages([message])
+            // KHANDAQ (tester 21.11, 8256/8261): kept deleted when the history sync brings it again.
+            submanagerGroups.removeGroupMessages([message], in: chat)
         }
     }
 
     func chatMovableDateCellMorePressed(_ cell: ChatMovableDateCell) {
         toggleTableViewEditing(true, animated: true)
+
+        // "Select" starts with the message it was picked on already checked.
+        if let indexPath = tableView.indexPath(for: cell) {
+            tableView.selectRow(at: indexPath, animated: false, scrollPosition: .none)
+        }
     }
 
     func chatMovableDateCellReplyPressed(_ cell: ChatMovableDateCell) {
@@ -266,15 +354,22 @@ extension ChatGroupController: ChatMovableDateCellDelegate {
         guard let indexPath = tableView.indexPath(for: cell) else {
             return
         }
-        let message = messageEntry(atDisplayIndex: indexPath.row).message
-        guard message.messageText != nil, message.groupSenderPeerId == 0 else {
+        presentGroupMessageEditor(for: messageEntry(atDisplayIndex: indexPath.row).message)
+    }
+
+    /// The inline editor of an own group text. KHANDAQ (ideas 1): the long-press menu opens it with the
+    /// message it was opened on, as its other actions take theirs; a message gone in the meantime is left
+    /// alone, as in a chat with one person (audit #11: an invalidated Realm object throws on use). `draft`
+    /// and `notice` bring it back with the words typed and why they were not saved.
+    func presentGroupMessageEditor(for message: OCTMessageAbstract, draft: String? = nil, notice: String? = nil) {
+        guard !message.isInvalidated, message.messageText != nil, message.groupSenderPeerId == 0 else {
             return
         }
         let current = message.messageText?.text ?? ""
 
-        let alert = UIAlertController(title: String(localized: "chat_edit_action"), message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(title: String(localized: "chat_edit_action"), message: notice, preferredStyle: .alert)
         alert.addTextField { textField in
-            textField.text = current
+            textField.text = draft ?? current
             textField.autocapitalizationType = .sentences
             textField.clearButtonMode = .whileEditing
         }
@@ -285,6 +380,15 @@ extension ChatGroupController: ChatMovableDateCellDelegate {
             }
             let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty || trimmed == current {
+                return
+            }
+            guard !message.isInvalidated else {
+                return
+            }
+            // KHANDAQ (ideas 1): longer than an edit can carry, it would change here only: the editor comes
+            // back with the words, to shorten.
+            if trimmed.utf8.count > Int(kOCTMaxEditTextBytes) {
+                self.presentGroupMessageEditor(for: message, draft: newText, notice: String(localized: "chat_edit_too_long"))
                 return
             }
             self.submanagerGroups.editGroupMessage(message, in: self.chat, newText: trimmed)
@@ -326,28 +430,31 @@ extension ChatGroupController: ChatMovableDateCellDelegate {
         if let editable = cell as? ChatEditable, !editable.shouldShowMenu() {
             return
         }
-        presentGroupContextPopup(for: cell, message: message, indexPath: indexPath)
-    }
-
-    fileprivate func presentGroupContextPopup(for cell: ChatMovableDateCell, message: OCTMessageAbstract, indexPath: IndexPath) {
         if #available(iOS 10.0, *) {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
-        var actions: [ChatContextMenuAction] = []
-        if quoteText(for: message) != nil {
-            actions.append(ChatContextMenuAction(title: String(localized: "chat_reply_action"), systemImageName: "arrowshape.turn.up.left") { [weak self] in self?.startReply(to: message) })
+        // KHANDAQ (beta 8251): with the keyboard up the popup stood partly or wholly under it; the keyboard
+        // goes down first and the popup opens where the log then shows the message (ChatPrivateController).
+        guard isKeyboardShown, !message.isInvalidated, let messageId = message.uniqueIdentifier else {
+            presentGroupContextPopup(for: cell, message: message, indexPath: indexPath)
+            return
         }
-        actions.append(ChatContextMenuAction(title: String(localized: "chat_forward_action"), systemImageName: "arrowshape.turn.up.right") { [weak self] in
-            guard let self = self else { return }
-            let source: UIView = self.tableView.cellForRow(at: indexPath) ?? self.tableView
-            MessageForwarder.presentForwardPicker(for: message, from: self, sourceView: source)
-        })
-        actions.append(ChatContextMenuAction(title: String(localized: "chat_pin_action"), systemImageName: "pin") { [weak self] in
-            guard let self = self, let id = message.uniqueIdentifier else { return }
-            ChatPinStore.setPinned(messageId: id, forChat: self.chat.uniqueIdentifier)
-            self.refreshPinnedBanner()
-        })
-        actions.append(ChatContextMenuAction(title: String(localized: "group_messages_select_action"), systemImageName: "checkmark.circle") { [weak self] in self?.toggleTableViewEditing(true, animated: true) })
+        putKeyboardAway { [weak self] in
+            guard let self = self, self.view.window != nil, !self.tableView.isEditing,
+                  let indexPath = self.tableView.indexPathsForVisibleRows?.first(where: { indexPath in
+                      let shown = self.messageEntry(atDisplayIndex: indexPath.row).message
+                      return !shown.isInvalidated && shown.uniqueIdentifier == messageId
+                  }),
+                  let cell = self.tableView.cellForRow(at: indexPath) as? ChatMovableDateCell else {
+                return
+            }
+            let shown = self.messageEntry(atDisplayIndex: indexPath.row).message
+            self.presentGroupContextPopup(for: cell, message: shown, indexPath: indexPath)
+        }
+    }
+
+    fileprivate func presentGroupContextPopup(for cell: ChatMovableDateCell, message: OCTMessageAbstract, indexPath: IndexPath) {
+        let actions = groupContextActions(for: cell, message: message, indexPath: indexPath)
 
         let editable = cell as? ChatEditable
         let bubbleRectInCell = editable?.menuTargetRect() ?? cell.bounds
@@ -359,10 +466,66 @@ extension ChatGroupController: ChatMovableDateCellDelegate {
                                   currentEmoji: ChatReactionsFormat.ownEmoji(from: message.reactionsJSON),
                                   dark: ThemeAppearance.isDarkMode, actions: actions,
                                   bubbleSnapshot: snapshot,
+                                  showsReactions: !message.groupPrivateMessage,
                                   onPick: { [weak self] emoji in
                                       guard let self = self else { return }
                                       self.submanagerGroups.toggleReaction(onGroupMessage: message, emoji: emoji, in: self.chat)
                                   },
                                   onDismiss: { editable?.willHideMenu() })
+    }
+
+    /// The actions of the long-press menu of a message, under its reaction bar.
+    func groupContextActions(for cell: ChatMovableDateCell, message: OCTMessageAbstract, indexPath: IndexPath) -> [ChatContextMenuAction] {
+        var actions: [ChatContextMenuAction] = []
+        if canReply(to: message) {
+            actions.append(ChatContextMenuAction(title: String(localized: "chat_reply_action"), systemImageName: "arrowshape.turn.up.left") { [weak self] in self?.startReply(to: message) })
+        }
+        // KHANDAQ (ideas 1): Edit, on the terms of a chat with one person: the cell offers it for a text of
+        // your own that went out with the group's message ID, not for a reply or a location (#208).
+        if cell.isMenuActionSupportedByCell(#selector(ChatMovableDateCell.editMessageAction)) {
+            actions.append(ChatContextMenuAction(title: String(localized: "chat_edit_action"), systemImageName: "pencil") { [weak self] in
+                self?.presentGroupMessageEditor(for: message)
+            })
+        }
+        // KHANDAQ (0.2.57, SPEC-community item 6): a file of Khandaq Community that waits for Accept is not
+        // the person's to pass on.
+        if KhandaqCommunity.fileHold(of: message, in: chat) == .none {
+            actions.append(ChatContextMenuAction(title: String(localized: "chat_forward_action"), systemImageName: "arrowshape.turn.up.right") { [weak self] in
+                guard let self = self else { return }
+                let source: UIView = self.tableView.cellForRow(at: indexPath) ?? self.tableView
+                MessageForwarder.presentForwardPicker(for: message, from: self, sourceView: source)
+            })
+        }
+        // KHANDAQ (0.2.65, tester feedback): the pinned message offers to unpin it, as the cross on the strip does.
+        if ChatPinStore.isPinned(messageId: message.uniqueIdentifier, inChat: chat.uniqueIdentifier) {
+            actions.append(ChatContextMenuAction(title: String(localized: "air_pin_remove"), systemImageName: "pin.slash") { [weak self] in
+                self?.pinnedBannerClosePressed()
+            })
+        }
+        else {
+            actions.append(ChatContextMenuAction(title: String(localized: "chat_pin_action"), systemImageName: "pin") { [weak self] in
+                guard let self = self, let id = message.uniqueIdentifier else { return }
+                ChatPinStore.setPinned(messageId: id, forChat: self.chat.uniqueIdentifier)
+                self.refreshPinnedBanner()
+            })
+        }
+        actions.append(ChatContextMenuAction(title: String(localized: "group_messages_select_action"), systemImageName: "checkmark.circle") { [weak self] in self?.chatMovableDateCellMorePressed(cell) })
+        // KHANDAQ (0.2.57, SPEC-community item 5): a message or a file someone else sent can be reported.
+        if !message.isOutgoing() {
+            actions.append(ChatContextMenuAction(title: String(localized: "chat_report_action"), systemImageName: "exclamationmark.bubble") { [weak self] in
+                self?.report(message)
+            })
+        }
+        return actions
+    }
+
+    // MARK: Report
+
+    /// The mail about a message someone else wrote here (GroupReport.present).
+    func report(_ message: OCTMessageAbstract) {
+        guard !message.isInvalidated else {
+            return
+        }
+        GroupReport(chat: chat, message: message, groups: submanagerGroups).present(from: self)
     }
 }

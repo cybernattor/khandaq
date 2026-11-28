@@ -77,13 +77,19 @@ web/downloads/*.zip
 web/downloads/*.tar.gz
 web/downloads/*.deb
 
-# Large generated / fixture artifacts that are intentionally not committed.
-# These are regenerated locally from build/test tooling and should never enter git history.
+# Local copies of large generated files and test fixtures that builds and test runs leave behind
+# (contributed in #42). The copies the build and the tests need are tracked, and the `!` lines keep
+# them visible to git: without them a renamed or newly added one would silently stay out of a commit,
+# the way a bare `assets/` once swallowed the site's fonts (see below).
 **/rnnoise_data*.c
 **/rnnoise_data*.h
+!/khandaq-android-trifa/android-refimpl-app/native-audio-jni/src/main/cpp/rnnoise1/src/rnnoise_data*.c
+!/khandaq-android-trifa/android-refimpl-app/native-audio-jni/src/main/cpp/rnnoise1/src/rnnoise_data*.h
 **/*.realm
+!/khandaq-ios/local_pod_repo/objcTox/Tests/*.realm
 **/sqlite-jdbc-*.jar
 **/sorma2/test/*.jar
+!/khandaq-android-trifa/sorma2/test/sqlite-jdbc-*.jar
 
 # Local QA screenshots (not for repo).
 #
@@ -117,6 +123,9 @@ docs/**
 # retirement date, and the evidence file is the measured relay state a release actually shipped
 # against. Both are the answer to a finding, so both have to leave this machine.
 !docs/PUSH-COMPATIBILITY.md
+# KHANDAQ (0.2.64): the push preview format is the contract iOS, Android and the relay all implement,
+# with the test vectors each of them checks; it has to travel with the code.
+!docs/PUSH_PREVIEWS.md
 !docs/release-evidence/
 !docs/release-evidence/*.json
 
@@ -127,6 +136,16 @@ docs/**
 # Разрешения, которые библиотеки добавляют при слиянии манифеста: по этому списку
 # check-policy-claims.py сверяет политику конфиденциальности там, где сборки нет (CI).
 !docs/android-merge-injected-permissions.txt
+
+# KHANDAQ (redesign 2026-11): the design language is public and tracked (design/DESIGN.md,
+# design/check.sh, design/system/). The working record behind it stays on the designer's machine,
+# like docs/**: the plan and the audit are internal, and the 60+ MB of before/after screenshots and
+# the captures of other products' pages are not ours to publish.
+design/redesign/
+# design/system/dist/ is the design system's generated output (tokens.css, tokens.js), not a
+# distribution binary: build.py --check compares it with tokens.json in CI, and the site and the store
+# frames copy from it. The dist/ rule above would leave it out of every checkout.
+!design/system/dist/
 
 # Ops scripts with credential patterns (use SSH keys locally)
 scripts/deploy-bootstrap-remote.sh
@@ -152,3 +171,6 @@ khandaq-desktop/osx/DS_Store-DMG
 
 # KHANDAQ (audit A21): keep Firebase config out of git (rotate the leaked key in GCP)
 **/google-services.json
+
+# Third-party libraries for the macOS bundle, built by scripts/build-macos-deps.sh.
+khandaq-desktop/macos-deps/

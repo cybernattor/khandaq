@@ -27,9 +27,9 @@ class MessageBoxManager;
 class Settings;
 class IPC;
 class QApplication;
-class ToxURIDialog;
 class Nexus;
 class CameraSource;
+class FileOpenRouter;
 
 class AppManager : public QObject
 {
@@ -43,12 +43,13 @@ public:
 private slots:
     void cleanup();
 private:
-    void preConstructionInitialization();
+    void preConstructionInitialization(const char* argv0);
     std::unique_ptr<QApplication> qapp;
     std::unique_ptr<MessageBoxManager> messageBoxManager;
     std::unique_ptr<Settings> settings;
     std::unique_ptr<IPC> ipc;
-    std::unique_ptr<ToxURIDialog> uriDialog;
     std::unique_ptr<CameraSource> cameraSource;
     std::unique_ptr<Nexus> nexus;
+    /** KHANDAQ (beta ideas 2026-11-20): on macOS, the links and files the system asks to open. */
+    std::unique_ptr<FileOpenRouter> openRouter;
 };

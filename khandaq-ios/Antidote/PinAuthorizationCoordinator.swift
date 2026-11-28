@@ -25,8 +25,22 @@ protocol PinAuthorizationCoordinatorDelegate: class {
     func pinAuthorizationCoordinatorDidLogout(_ coordinator: PinAuthorizationCoordinator)
 }
 
+extension Notification.Name {
+    /// KHANDAQ (0.2.57): the PIN lock screen went away, and what it covered is in front of the person again.
+    static let khandaqLockScreenDidHide = Notification.Name("KhandaqLockScreenDidHide")
+}
+
 class PinAuthorizationCoordinator: NSObject {
     weak var delegate: PinAuthorizationCoordinatorDelegate?
+
+    /// KHANDAQ (0.2.57): the lock windows of the coordinators alive (one per running profile). A read
+    /// receipt leaves only for a conversation the person can see, never from behind this screen.
+    private static let lockWindows = NSHashTable<UIWindow>.weakObjects()
+
+    /// KHANDAQ (0.2.57): whether the PIN lock screen covers the app right now.
+    static var isLockScreenShown: Bool {
+        return lockWindows.allObjects.contains { !$0.isHidden }
+    }
 
     fileprivate enum State {
         case unlocked
@@ -60,7 +74,7 @@ class PinAuthorizationCoordinator: NSObject {
 
     init(theme: Theme, submanagerObjects: OCTSubmanagerObjects, lockOnStartup: Bool) {
         self.theme = theme
-        self.window = UIWindow(frame: UIScreen.main.bounds)
+        self.window = PinAuthorizationCoordinator.makeLockWindow()
         self.submanagerObjects = submanagerObjects
         self.state = .unlocked
 
@@ -68,6 +82,7 @@ class PinAuthorizationCoordinator: NSObject {
 
         // Showing window on top of all other windows.
         window.windowLevel = CGFloat(2000 + 1000)
+        PinAuthorizationCoordinator.lockWindows.add(window)
         // KHANDAQ (Figma): the flat lock screen shows the login-logo wordmark (light/dark asset
         // variants) — this window must carry the app theme's interface style, not the system one.
         ThemeChrome.applyWindowStyle(window, theme: theme)
@@ -94,6 +109,17 @@ class PinAuthorizationCoordinator: NSObject {
     deinit {
         NotificationCenter.default.removeObserver(self)
         lockoutTimer?.invalidate()
+    }
+
+    /// KHANDAQ (App Review 2.1(a), 2026-10-21): under the scene lifecycle a window built from a frame
+    /// belongs to no scene and is never shown, which would leave the chats on screen without the PIN.
+    /// The lock window joins the app's window scene.
+    private static func makeLockWindow() -> UIWindow {
+        let scene = AppDelegate.shared.window?.windowScene
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
+        AppLanguage.applyDirection(to: window)
+        return window
     }
 
     /// KHANDAQ (Figma): the lock screen now uses theme backgrounds/keys (no more fixed teal
@@ -211,6 +237,7 @@ private extension PinAuthorizationCoordinator {
         stopLockoutTimer()
         state = .unlocked
         window.isHidden = true
+        NotificationCenter.default.post(name: .khandaqLockScreenDidHide, object: self)
     }
 
     func challengeUserToAuthorize(_ lockTime: CFTimeInterval) {
@@ -258,7 +285,7 @@ private extension PinAuthorizationCoordinator {
         // KHANDAQ (audit #11): single keychain read per presentation, the tick uses the cached value.
         lockedUntil = KeychainManager().pinLockedUntil.map { TimeInterval($0) }
 
-        let controller = EnterPinController(theme: theme, state: .validatePin(validPin: pin))
+        let controller = EnterPinController(theme: theme, state: .validatePin(validPin: pin), lock: true)
         // KHANDAQ (Figma): the unlock screen shows the Khandaq wordmark on top.
         controller.showLogo = true
         controller.delegate = self

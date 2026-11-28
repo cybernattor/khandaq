@@ -30,7 +30,7 @@ struct ChatFavoritesStore {
     static func favoriteKey(for chat: OCTChat) -> String {
         // KHANDAQ (audit #16): key on the STABLE uniqueIdentifier. The old scheme keyed groups on
         // groupChatIdHex, which is empty right after create/join and only fills to 64 chars once the
-        // NGC id syncs — so a group favorited early was stored under "chat:<uid>" but later looked up
+        // NGC id syncs, so a group favorited early was stored under "chat:<uid>" but later looked up
         // under "group:<hex>", silently dropping the star and orphaning the entry.
         return (chat.isGroup ? "group:" : "chat:") + chat.uniqueIdentifier
     }
@@ -92,9 +92,9 @@ class UserDefaultsManager {
         get {
             // KHANDAQ (call-screen report, 17 Aug): Android shipped its call-screen debug telemetry to
             // a real user because nothing gated it. iOS gates the equivalent on this flag, but only the
-            // TOGGLE is compiled out of release (SettingsMainController) — the stored value survives in
+            // TOGGLE is compiled out of release (SettingsMainController); the stored value survives in
             // UserDefaults, so a device that had it on in a debug build (a tester's phone, a restored
-            // backup) keeps showing "rx:… sendV:… feed:…" over a call on release with no way to turn it
+            // backup) keeps showing "rx:... sendV:... feed:..." over a call on release with no way to turn it
             // off. Force it off wherever it cannot be turned back off.
             #if DEBUG
             return boolForKey(Keys.DebugMode, defaultValue: false)
@@ -131,6 +131,8 @@ class UserDefaultsManager {
         }
         set {
             setBool(newValue, forKey: Keys.ShowNotificationsPreview)
+            // KHANDAQ (0.2.64): the push extension words previews by it too, and reads it from the Keychain.
+            PushPreviewStore.mirror(showContent: newValue, language: AppLanguage.current)
         }
     }
 
@@ -143,12 +145,61 @@ class UserDefaultsManager {
         }
     }
 
+    /// KHANDAQ (ideas 1): Settings > Privacy > Send read receipts, on until the person turns it off. Off,
+    /// no read receipt leaves this device (AirSeenGate, and objcTox drops one that waited); the receipts
+    /// of other people still show.
+    var sendReadReceipts: Bool {
+        get {
+            return boolForKey(Keys.SendReadReceipts, defaultValue: true)
+        }
+        set {
+            setBool(newValue, forKey: Keys.SendReadReceipts)
+        }
+    }
+
+    /// KHANDAQ (ideas 1): Settings > Privacy > Show that I'm typing, on until the person turns it off.
+    /// Off, the field never tells the other side that something is being typed (AirTypingGate).
+    var sendTypingIndicator: Bool {
+        get {
+            return boolForKey(Keys.SendTypingIndicator, defaultValue: true)
+        }
+        set {
+            setBool(newValue, forKey: Keys.SendTypingIndicator)
+        }
+    }
+
+    /// KHANDAQ (ideas 1): how fast voice notes play, 1, 1.5 or 2 times (VoicePlaybackSpeed); one choice for
+    /// the whole app, changed with a tap on the speed of the note that plays.
+    var voicePlaybackSpeed: Float {
+        get {
+            return (UserDefaults.standard.object(forKey: Keys.VoicePlaybackSpeed) as? NSNumber)?.floatValue ?? 1
+        }
+        set {
+            setObject(NSNumber(value: newValue), forKey: Keys.VoicePlaybackSpeed)
+        }
+    }
+
     var darkModeEnabled: Bool {
         get {
             return boolForKey(Keys.DarkModeEnabled, defaultValue: false)
         }
         set {
             setBool(newValue, forKey: Keys.DarkModeEnabled)
+        }
+    }
+
+    /// The person's theme choice. Until they make one, the app follows the system. The old dark
+    /// switch is carried over once: a profile that had it on stays dark, everything else follows the
+    /// system (an "off" switch cannot be told apart from a switch nobody ever touched).
+    var themePreference: ThemePreference {
+        get {
+            if let raw = stringForKey(Keys.ThemePreference), let value = ThemePreference(rawValue: raw) {
+                return value
+            }
+            return boolForKey(Keys.DarkModeEnabled, defaultValue: false) ? .dark : .system
+        }
+        set {
+            setObject(newValue.rawValue as AnyObject, forKey: Keys.ThemePreference)
         }
     }
 
@@ -182,7 +233,12 @@ class UserDefaultsManager {
 
     var autodownloadImages: AutodownloadImages {
         get {
-            let defaultValue = AutodownloadImages.Never //Easy enough to reach option for users. Reverting change since there is an extremely high risk of people getting in trouble since an attacked can get you in prison by sending you cp.
+            // KHANDAQ (0.2.57): files download by themselves unless the person says otherwise, the owner's
+            // decision of 2026-11-16 ("all files"). The rule reaches only 1:1 files, and those come only from
+            // contacts the person accepted: Tox carries a file between friends alone, and AutomationCoordinator
+            // looks at nothing else (group files have no sender there). The public Community group gets its
+            // own rule in a separate task. Up to 200 MB (AutomationCoordinator); a bigger file waits for a tap.
+            let defaultValue = AutodownloadImages.Always
 
             guard let string = stringForKey(Keys.AutodownloadImages) else {
                 return defaultValue
@@ -194,8 +250,32 @@ class UserDefaultsManager {
         }
     }
 
+    /// Set by Log out on "You", cleared by the next login with the password (see SessionAutoLogin).
+    var loggedOutByUser: Bool {
+        get {
+            return boolForKey(Keys.LoggedOutByUser, defaultValue: false)
+        }
+        set {
+            setBool(newValue, forKey: Keys.LoggedOutByUser)
+        }
+    }
+
     func resetUDPEnabled() {
         removeObjectForKey(Keys.UDPEnabled)
+    }
+
+    /// KHANDAQ (0.2.57): the first start of 0.2.57 turns automatic downloads on for everyone, once, whatever
+    /// was stored before (the owner's decision of 2026-11-16); from then on the person's own choice in the
+    /// settings stays as they leave it. Call it at launch, before a session reads the setting. Returns whether
+    /// it changed anything.
+    @discardableResult
+    func applyAutoDownloadDefaultOnce() -> Bool {
+        guard !boolForKey(Keys.AutoDownloadDefaultApplied, defaultValue: false) else {
+            return false
+        }
+        autodownloadImages = .Always
+        setBool(true, forKey: Keys.AutoDownloadDefaultApplied)
+        return true
     }
 }
 
@@ -209,10 +289,16 @@ private extension UserDefaultsManager {
         static let ShowNotificationsPreview = "user-info/snow-notification-preview"
         static let LongerbgMode = "user-info/longerbg-mode"
         static let AutodownloadImages = "user-info/autodownload-images"
+        static let AutoDownloadDefaultApplied = "user-info/auto_download_default_v0257_applied"
         static let GroupShowSystemMessages = "user-info/group-show-system-messages"
+        static let SendReadReceipts = "user-info/send-read-receipts"
+        static let SendTypingIndicator = "user-info/send-typing-indicator"
+        static let VoicePlaybackSpeed = "user-info/voice-playback-speed"
         static let DarkModeEnabled = "user-info/dark-mode-enabled"
+        static let ThemePreference = "user-info/theme-preference"
         static let ChatListFilterTab = "user-info/chat-list-filter-tab"
         static let FavoriteChatKeys = "user-info/favorite-chat-keys"
+        static let LoggedOutByUser = "user-info/logged-out-by-user"
     }
 
     func setObject(_ object: AnyObject?, forKey key: String) {

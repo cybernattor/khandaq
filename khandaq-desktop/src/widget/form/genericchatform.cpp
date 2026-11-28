@@ -26,10 +26,22 @@
 #include "src/core/core.h"
 #include "src/friendlist.h"
 #include "src/grouplist.h"
+#include "src/model/air/airmedia.h"
+#include "src/model/air/airmodel.h"
+#include "src/model/air/airvoiceencoder.h"
 #include "src/model/friend.h"
 #include "src/model/group.h"
+#include "src/model/notes.h"
+#include "src/persistence/paths.h"
 #include "src/persistence/settings.h"
 #include "src/persistence/smileypack.h"
+#include "src/platform/mediaaccess.h"
+#include "src/widget/air/aircomposer.h"
+#include "src/widget/air/airmediaparts.h"
+#include "src/widget/air/airoverlay.h"
+#include "src/widget/air/airstrings.h"
+#include "src/widget/air/airtokens.h"
+#include "src/widget/air/airvoicerecorder.h"
 #include "src/widget/chatformheader.h"
 #include "src/widget/contentdialog.h"
 #include "src/widget/contentdialogmanager.h"
@@ -37,6 +49,7 @@
 #include "src/widget/emoticonswidget.h"
 #include "src/widget/form/chatform.h"
 #include "src/widget/form/loadhistorydialog.h"
+#include "src/widget/imagepreviewwidget.h"
 #include "src/widget/maskablepixmapwidget.h"
 #include "src/widget/searchform.h"
 #include "src/widget/style.h"
@@ -47,12 +60,23 @@
 #include "src/widget/widget.h"
 
 #include <QClipboard>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QHBoxLayout>
 #include <QKeyEvent>
-#include <QMessageBox>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStringBuilder>
+#include <QTextDocument>
+#include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QtGlobal>
+
+#include <memory>
 
 #ifdef SPELL_CHECKING
 #include <KF5/SonnetUi/sonnet/spellcheckdecorator.h>
@@ -66,9 +90,6 @@
 
 namespace {
 const QSize FILE_FLYOUT_SIZE{24, 24};
-const short FOOT_BUTTONS_SPACING = 2;
-const short MAIN_FOOT_LAYOUT_SPACING = 5;
-const QString FONT_STYLE[]{"normal", "italic", "oblique"};
 
 QString formatQuoteForSend(const QString& quote)
 {
@@ -82,19 +103,55 @@ QString formatQuoteForSend(const QString& quote)
 }
 
 /**
- * @brief Creates CSS style string for needed class with specified font
- * @param font Font that needs to be represented for a class
- * @param name Class name
- * @return Style string
+ * The words of the field as Send hands them over: after the lines of a quote, or after the header
+ * of a reply (KHANDAQ 0.2.58). A /me action takes no reply: the header would stand in the line of
+ * the action on every reader, so the reply waits for the next message. KHANDAQ (26.11.2026): the
+ * block of mentions goes right after the header of a reply, and first of all before the lines of a
+ * quote, where every reader looks for it.
  */
-QString fontToCss(const QFont& font, const QString& name)
+QString withQuote(const ChatQuotePreview& preview, const QString& words, bool isAction,
+                  const QString& mentions)
 {
-    QString result{"%1{"
-                   "font-family: \"%2\"; "
-                   "font-size: %3px; "
-                   "font-style: \"%4\"; "
-                   "font-weight: normal;}"};
-    return result.arg(name).arg(font.family()).arg(font.pixelSize()).arg(FONT_STYLE[font.style()]);
+    if (!preview.hasQuote()) {
+        return mentions + words;
+    }
+    if (preview.isReply()) {
+        return isAction ? words : Air::replyHead(preview.reply()) + mentions + words;
+    }
+    return mentions + formatQuoteForSend(preview.quoteText()) + words;
+}
+
+/**
+ * The field lies inside the composer's frame: no frame or fill of its own, 8 px above the text
+ * and 4 px at its sides (kq-compose textarea; one pixel less below, so one line is as high as
+ * "Send").
+ */
+const QString MESSAGE_EDIT_STYLE = QStringLiteral(
+    "QTextEdit { background: transparent; border: none; padding: 8px 4px 7px 4px; }");
+
+ChatWidget::Kind chatWidgetKind(const Chat* chat)
+{
+    if (qobject_cast<const Friend*>(chat)) {
+        return ChatWidget::Kind::Person;
+    }
+    if (qobject_cast<const NotesChat*>(chat)) {
+        return ChatWidget::Kind::Notes;
+    }
+    return ChatWidget::Kind::Group;
+}
+
+/** KHANDAQ (0.2.63): the emoji we reacted with to a message or a file; empty for none. */
+QString ownReactionOn(const ChatLogItem& item)
+{
+    switch (item.getContentType()) {
+    case ChatLogItem::ContentType::message:
+        return item.getContentAsMessage().marks.emojiOf(Air::ownReactionActor());
+    case ChatLogItem::ContentType::fileTransfer:
+        return item.getContentAsFile().marks.emojiOf(Air::ownReactionActor());
+    case ChatLogItem::ContentType::systemMessage:
+        break;
+    }
+    return QString();
 }
 } // namespace
 
@@ -168,8 +225,8 @@ GenericChatForm::GenericChatForm(const Core& core_, const Chat* chat, IChatLog& 
     headWidget = new ChatFormHeader(settings, style);
     searchForm = new SearchForm(settings, style);
     dateInfo = new QLabel(this);
-    chatWidget = new ChatWidget(chatLog_, core, documentCache, smileyPack,
-        settings, style, messageBoxManager, this);
+    chatWidget = new ChatWidget(chatLog_, core, documentCache, smileyPack, settings, style,
+                                messageBoxManager, this, chatWidgetKind(chat));
     searchForm->hide();
     dateInfo->setAlignment(Qt::AlignHCenter);
     dateInfo->setVisible(false);
@@ -178,6 +235,7 @@ GenericChatForm::GenericChatForm(const Core& core_, const Chat* chat, IChatLog& 
     connect(&settings, &Settings::emojiFontPointSizeChanged, chatWidget, &ChatWidget::forceRelayout);
     connect(&settings, &Settings::chatMessageFontChanged, this, &GenericChatForm::onChatMessageFontChanged);
 
+    takesReplies = chatWidgetKind(chat) != ChatWidget::Kind::Notes;
     quotePreview = new ChatQuotePreview(this);
     msgEdit = new ChatTextEdit();
 #ifdef SPELL_CHECKING
@@ -203,7 +261,9 @@ GenericChatForm::GenericChatForm(const Core& core_, const Chat* chat, IChatLog& 
     fileLayout->setMargin(0);
 
     msgEdit->setFrameStyle(QFrame::NoFrame);
-    msgEdit->setPlaceholderText(tr("Сообщение"));
+
+    // The conversation stands on the surface of the column it is shown in.
+    setAutoFillBackground(true);
 
     bodySplitter = new QSplitter(Qt::Vertical, this);
     QWidget* contentWidget = new QWidget(this);
@@ -215,29 +275,126 @@ GenericChatForm::GenericChatForm(const Core& core_, const Chat* chat, IChatLog& 
 
     setLayout(mainLayout);
 
-    // KHANDAQ (Figma): single horizontal input bar — emote (left) + msgEdit + file/paperclip + send
-    // (right), instead of the old stacked emote/file column. Pure re-parenting via addWidget; every
-    // button's connect() above (onEmoteButtonClicked / onAttachClicked / onSendTriggered) is unchanged.
-    QHBoxLayout* mainFootLayout = new QHBoxLayout();
-    mainFootLayout->addWidget(emoteButton);
-    mainFootLayout->addWidget(msgEdit);
-    mainFootLayout->addWidget(fileButton);
-    mainFootLayout->addSpacing(MAIN_FOOT_LAYOUT_SPACING);
-    mainFootLayout->addWidget(sendButton);
-    mainFootLayout->setSpacing(4);
+    // kq-composer: the paperclip, the field, the emoji and "Send" in one frame. The old buttons stay
+    // hidden and do what the composer asks of them, so their connections hold.
+    composer = new AirComposer(msgEdit, contentWidget);
+    // KHANDAQ (0.2.60): the emoji came back (users could not send any from the computer); a build
+    // without a set has nothing to offer.
+    composer->setEmojiVisible(!smileyPack.getEmoticons().empty());
+    connect(composer, &AirComposer::emojiRequested, this, &GenericChatForm::showEmoticons);
+    // KHANDAQ (0.2.60): voice notes from the computer too; a build whose FFmpeg cannot write them
+    // offers no microphone.
+    composer->setVoiceVisible(AirVoiceEncoder::canEncode());
+    connect(composer, &AirComposer::voiceRequested, this, &GenericChatForm::startVoiceNote);
+    connect(composer, &AirComposer::voiceSendRequested, this, [this] { sendVoiceNote(false); });
+    connect(composer, &AirComposer::voiceCancelRequested, this, &GenericChatForm::cancelVoiceNote);
+    {
+        // One recorder for the app: every form listens and takes what is about its own note.
+        AirVoiceRecorder* const recorder = &AirVoiceRecorder::instance();
+        // KHANDAQ (beta feedback 2026-11-22): the bar says what the recorder did, which is nothing
+        // without a microphone open for the note.
+        const auto showPause = [this, recorder] {
+            composer->setRecordingPaused(recorder->isPaused(), recorder->canPause());
+        };
+        connect(composer, &AirComposer::voicePauseRequested, this,
+                [this, recorder, showPause](bool paused) {
+                    if (recorder->isRecordingFor(this)) {
+                        recorder->setPaused(paused);
+                        showPause();
+                    }
+                });
+        connect(recorder, &AirVoiceRecorder::elapsedChanged, this, [this, recorder](qint64 ms) {
+            if (recorder->isRecordingFor(this)) {
+                composer->setRecordingTime(ms, static_cast<double>(ms)
+                                                   / AirVoiceRecorder::longestMs);
+            }
+        });
+        connect(recorder, &AirVoiceRecorder::limitReached, this, [this, recorder, showPause] {
+            if (recorder->isRecordingFor(this)) {
+                composer->setRecordingTime(AirVoiceRecorder::longestMs, 1.0);
+                showPause();
+                sendVoiceNote(true);
+            }
+        });
+        connect(recorder, &AirVoiceRecorder::lost, this, [this, recorder, showPause] {
+            if (recorder->isRecordingFor(this)) {
+                showPause();
+                AirToast::post(this, AirStrings::text(AirStrings::Text::VoiceNoMicrophone));
+            }
+        });
+        connect(recorder, &AirVoiceRecorder::ended, this, [this, recorder] {
+            if (!recorder->isRecordingFor(this)) {
+                composer->setRecording(false);
+            }
+        });
+    }
+    composer->addAbove(quotePreview);
+    for (QPushButton* button : {emoteButton, fileButton, sendButton}) {
+        button->setParent(contentWidget);
+        button->hide();
+    }
+    connect(composer, &AirComposer::sendRequested, sendButton, &QPushButton::click);
+    connect(composer, &AirComposer::attachRequested, this, [this](const QPoint& globalPos) {
+        QMenu attachMenu(this);
+        if (!attachLimit.isEmpty()) {
+            attachMenu.addAction(attachLimit)->setEnabled(false);
+            attachMenu.addSeparator();
+        }
+        //: The paper clip's menu: opens the system dialog, where one file or several are chosen
+        QAction* const fileAction = attachMenu.addAction(tr("Send files"));
+        QAction* const screenshotAction = attachMenu.addAction(tr("Send a screenshot"));
+        fileAction->setEnabled(fileButton->isEnabled());
+        screenshotAction->setEnabled(screenshotButton->isEnabled());
+        QAction* const chosen = attachMenu.exec(globalPos);
+        if (chosen == fileAction) {
+            fileButton->click();
+        } else if (chosen == screenshotAction) {
+            screenshotButton->click();
+        }
+    });
+    connect(headWidget, &ChatFormHeader::searchRequested, this, &GenericChatForm::searchFormShow);
 
-    auto* footerLayout = new QVBoxLayout();
-    footerLayout->setSpacing(4);
-    footerLayout->setContentsMargins(0, 0, 0, 0);
-    footerLayout->addWidget(quotePreview);
-    footerLayout->addLayout(mainFootLayout);
-
+    // The log, the tray and the composer keep their own margins; the column has none.
     contentLayout = new QVBoxLayout(contentWidget);
+    contentLayout->setContentsMargins(0, 0, 0, 0);
+    contentLayout->setSpacing(0);
     contentLayout->addWidget(searchForm);
     contentLayout->addWidget(dateInfo);
     contentLayout->addWidget(chatWidget);
-    contentLayout->addLayout(footerLayout);
+    contentLayout->addWidget(composer);
 
+    // A pasted picture or a screenshot waits here, right over the field (takePastedImages).
+    // KHANDAQ (0.2.60): in line with the field, as far from the edge as the composer keeps it; it
+    // stood against the edge of the column. Hidden, its row takes no room.
+    imagePreview = new ImagePreviewButton(this);
+    imagePreview->setFixedSize(100, 100);
+    imagePreview->setFlat(true);
+    imagePreview->setStyleSheet("QPushButton { border: 0px }");
+    imagePreview->hide();
+    auto* const cancelPreview = new QPushButton(imagePreview);
+    cancelPreview->setFixedSize(20, 20);
+    cancelPreview->move(QPoint(80, 0));
+    cancelPreview->setIcon(QIcon(style.getImagePath("rejectCall/rejectCall.svg", settings)));
+    cancelPreview->setFlat(true);
+    connect(cancelPreview, &QPushButton::pressed, this, &GenericChatForm::cancelImagePreview);
+    auto* const previewRow = new QHBoxLayout();
+    previewRow->setContentsMargins(AirTokens::Space::s16, AirTokens::Space::s8,
+                                   AirTokens::Space::s16, 0);
+    previewRow->addWidget(imagePreview);
+    previewRow->addStretch(1);
+    contentLayout->insertLayout(contentLayout->indexOf(composer), previewRow);
+
+    // KHANDAQ (0.2.58): Reply first, on the message or the file the menu is opened on.
+    replyAction = menu.addAction(QString());
+    connect(replyAction, &QAction::triggered, this, &GenericChatForm::replyToMenuEntry);
+    // KHANDAQ (0.2.63): then React, with the emoji the phones offer, on that entry too.
+    reactMenu = menu.addMenu(QString());
+    for (const QString& emoji : Air::quickReactions()) {
+        QAction* const reaction = reactMenu->addAction(emoji);
+        reaction->setCheckable(true);
+        reaction->setData(emoji);
+        connect(reaction, &QAction::triggered, this, [this, emoji] { reactTo(menuEntry, emoji); });
+    }
     quoteAction = menu.addAction(QIcon(), QString(), this, SLOT(quoteSelectedText()),
                                  QKeySequence(Qt::ALT + Qt::Key_Q));
     addAction(quoteAction);
@@ -380,10 +537,11 @@ QDateTime GenericChatForm::getLatestTime() const
 
 void GenericChatForm::reloadTheme()
 {
-    setStyleSheet(style.getStylesheet("genericChatForm/genericChatForm.css", settings));
-    quotePreview->setStyleSheet(style.getStylesheet("quotePreview/quotePreview.css", settings));
-    msgEdit->setStyleSheet(style.getStylesheet("msgEdit/msgEdit.css", settings)
-                           + fontToCss(settings.getChatMessageFont(), "QTextEdit"));
+    // No sheet for the whole form: it painted every child, the tray and the composer included,
+    // with the old theme's ground. The form fills itself with the column's surface instead, and
+    // the quote above the composer paints itself from the tokens.
+    msgEdit->setStyleSheet(MESSAGE_EDIT_STYLE);
+    msgEdit->setFont(ChatMessage::bodyFont(settings));
 
     emoteButton->setStyleSheet(style.getStylesheet(STYLE_PATH, settings));
     fileButton->setStyleSheet(style.getStylesheet(STYLE_PATH, settings));
@@ -400,6 +558,7 @@ void GenericChatForm::show(ContentLayout* contentLayout_)
 {
     contentLayout_->mainHead->layout()->addWidget(headWidget);
     headWidget->show();
+    contentLayout_->setFlush(true);
 
 #if QT_VERSION < QT_VERSION_CHECK(5, 12, 4) && QT_VERSION > QT_VERSION_CHECK(5, 11, 0)
     // HACK: switching order happens to avoid a Qt bug causing segfault, present between these versions.
@@ -413,11 +572,21 @@ void GenericChatForm::show(ContentLayout* contentLayout_)
 #endif
 }
 
+void GenericChatForm::markUnread(int count, const QDateTime& since)
+{
+    chatWidget->markUnread(count, since);
+}
+
+void GenericChatForm::setAttachLimit(const QString& words)
+{
+    attachLimit = words;
+    composer->setAttachNote(words);
+}
+
 void GenericChatForm::showEvent(QShowEvent* event)
 {
     std::ignore = event;
     msgEdit->setFocus();
-    headWidget->showCallConfirm();
 }
 
 bool GenericChatForm::event(QEvent* e)
@@ -456,8 +625,27 @@ void GenericChatForm::onChatContextMenuRequested(QPoint pos)
         }
     }
     copyLinkAction->setVisible(clickedOnLink);
+    ChatLogIdx entry{0};
+    const bool onEntry = chatWidget->entryAtGlobalPos(pos, entry);
+    menuEntry = entry;
+    replyAction->setVisible(onEntry && (canReplyTo(entry) || repliesElsewhere(entry)));
+    const bool reacts = onEntry && canReactTo(entry);
+    reactMenu->menuAction()->setVisible(reacts);
+    if (reacts) {
+        // Ours is checked: choosing it again takes it back.
+        const QString own = ownReactionOn(chatLog.at(entry));
+        for (QAction* const reaction : reactMenu->actions()) {
+            reaction->setChecked(reaction->data().toString() == own);
+        }
+    }
+    prepareChatMenu(pos);
 
     menu.exec(pos);
+}
+
+void GenericChatForm::prepareChatMenu(QPoint globalPos)
+{
+    std::ignore = globalPos;
 }
 
 void GenericChatForm::onPasteFiles(const QStringList& paths)
@@ -465,8 +653,375 @@ void GenericChatForm::onPasteFiles(const QStringList& paths)
     std::ignore = paths;
 }
 
+void GenericChatForm::sendPreparedFiles(const QStringList& paths)
+{
+    std::ignore = paths;
+}
+
+QString GenericChatForm::voiceRefusal() const
+{
+    return QString();
+}
+
+void GenericChatForm::startVoiceNote()
+{
+    AirVoiceRecorder& recorder = AirVoiceRecorder::instance();
+    if (recorder.isRecordingFor(this)) {
+        return;
+    }
+    const QString refusal = voiceRefusal();
+    if (!refusal.isEmpty()) {
+        AirToast::post(this, refusal);
+        return;
+    }
+    const QPointer<GenericChatForm> self(this);
+    MediaAccess::ask(MediaAccess::Device::Microphone, this, [self](bool granted) {
+        GenericChatForm* const form = self.data();
+        if (!form) {
+            return;
+        }
+        if (!granted) {
+            form->explainVoiceMicrophone();
+            return;
+        }
+        AirVoiceRecorder& voice = AirVoiceRecorder::instance();
+        // A note of another window (a chat of its own) gives way to this one, and a note that plays
+        // stops: the microphone would hear it, as in a call.
+        voice.cancel();
+        AirVoicePlayer::instance().stop();
+        if (!voice.start(form)) {
+            AirToast::post(form, AirStrings::text(AirStrings::Text::VoiceNoMicrophone));
+            return;
+        }
+        AirToast::dismiss(form);
+        form->composer->setRecording(true);
+    });
+}
+
+void GenericChatForm::sendVoiceNote(bool atLimit)
+{
+    AirVoiceRecorder& recorder = AirVoiceRecorder::instance();
+    if (!recorder.isRecordingFor(this) || !canSendNow()) {
+        // A group where nobody would get it: the note waits with Send, as a message does.
+        return;
+    }
+    const QString refusal = voiceRefusal();
+    if (!refusal.isEmpty()) {
+        // The person went offline while the note was recorded: it waits for them or the cross.
+        AirToast::post(this, refusal);
+        return;
+    }
+    if (recorder.elapsedMs() < AirVoiceRecorder::shortestMs) {
+        recorder.cancel();
+        AirToast::post(this, AirStrings::text(AirStrings::Text::VoiceTooShort));
+        return;
+    }
+    const QString folder = Air::voiceNoteFolder(settings.getPaths().getAppDataDirPath());
+    if (!QDir().mkpath(folder)) {
+        recorder.cancel();
+        AirDialog::notice(this, AirStrings::text(AirStrings::Text::FileNotSentTitle),
+                          AirStrings::text(AirStrings::Text::VoiceNotSaved));
+        return;
+    }
+    const QString path = QDir(folder).filePath(AirVoiceEncoder::newNoteName());
+    AirVoiceDecoder::Pcm pcm = recorder.finish();
+    // Minutes of sound take a moment to write: off the main thread, the field free meanwhile.
+    const auto samples = std::make_shared<std::vector<int16_t>>();
+    samples->swap(pcm.samples);
+    const int sampleRate = pcm.sampleRate;
+    auto* const writing = new QFutureWatcher<bool>(this);
+    connect(writing, &QFutureWatcher<bool>::finished, this, [this, writing, path, atLimit] {
+        const bool written = writing->result();
+        writing->deleteLater();
+        if (!written) {
+            AirDialog::notice(this, AirStrings::text(AirStrings::Text::FileNotSentTitle),
+                              AirStrings::text(AirStrings::Text::VoiceNotSaved));
+            return;
+        }
+        sendPreparedFiles(QStringList{path});
+        if (atLimit) {
+            AirToast::post(this, AirStrings::text(AirStrings::Text::VoiceLimitSent));
+        }
+    });
+    writing->setFuture(QtConcurrent::run([samples, sampleRate, path]() {
+        return AirVoiceEncoder::encode(*samples, sampleRate, path);
+    }));
+}
+
+void GenericChatForm::cancelVoiceNote()
+{
+    AirVoiceRecorder& recorder = AirVoiceRecorder::instance();
+    if (recorder.isRecordingFor(this)) {
+        recorder.cancel();
+    } else {
+        composer->setRecording(false);
+    }
+}
+
+void GenericChatForm::explainVoiceMicrophone()
+{
+    AirDialog::confirm(this, AirStrings::text(AirStrings::Text::CallMicTitle),
+                       AirStrings::text(AirStrings::Text::VoiceMicMessage),
+                       AirStrings::text(AirStrings::Text::CallOpenSettings), AirDialog::Verb::Ink,
+                       [] { MediaAccess::openSettings(MediaAccess::Device::Microphone); });
+}
+
+void GenericChatForm::takePastedImages()
+{
+    connect(msgEdit, &ChatTextEdit::pasteImage, this, &GenericChatForm::previewImage);
+    connect(sendButton, &QPushButton::pressed, this, &GenericChatForm::sendImageFromPreview);
+    connect(msgEdit, &ChatTextEdit::enterPressed, this, &GenericChatForm::sendImageFromPreview);
+    connect(msgEdit, &ChatTextEdit::escapePressed, this, &GenericChatForm::cancelImagePreview);
+}
+
+void GenericChatForm::previewImage(const QPixmap& pixmap)
+{
+    imagePreviewSource = pixmap;
+    imagePreview->setIconFromPixmap(pixmap);
+    imagePreview->show();
+}
+
+void GenericChatForm::cancelImagePreview()
+{
+    imagePreviewSource = QPixmap();
+    imagePreview->hide();
+}
+
+void GenericChatForm::sendImageFromPreview()
+{
+    if (!imagePreview->isVisible()) {
+        return;
+    }
+
+    QDir(settings.getPaths().getAppDataDirPath()).mkpath("images");
+
+    // ~ISO 8601 for the name, without the colons Windows does not take in a file name.
+    const QString filepath =
+        QString("%1images%2Khandaq_Image_%3.png")
+            .arg(settings.getPaths().getAppDataDirPath())
+            .arg(QDir::separator())
+            .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH-mm-ss.zzz"));
+    QFile file(filepath);
+    if (!file.open(QFile::WriteOnly) || !imagePreviewSource.save(&file, "PNG")) {
+        // The operation as the title, over the window (E21).
+        AirDialog::notice(this, AirStrings::text(AirStrings::Text::FileNotSentTitle),
+                          AirStrings::text(AirStrings::Text::ScreenshotNotSaved));
+        return;
+    }
+    file.close();
+    cancelImagePreview();
+    // KHANDAQ (0.2.60): the same way as a chosen file, with its checks and their words (the picture
+    // went past them before, straight to the core).
+    sendPreparedFiles({QFileInfo(file).filePath()});
+}
+
+void GenericChatForm::offerFiles(const QStringList& paths)
+{
+    if (paths.isEmpty()) {
+        return;
+    }
+    const QPointer<GenericChatForm> self(this);
+    AirDialog* const dialog = AirDialog::confirm(
+        this, AirStrings::text(AirStrings::Text::FilesSendTitle, paths.size()), QString(),
+        AirStrings::text(AirStrings::Text::ComposeSend), AirDialog::Verb::Ink, [self, paths] {
+            // The chat may have gone while the question was open: then nothing goes. Read once
+            // into a plain pointer: GCC's -Wnull-dereference, an error in the Windows build,
+            // cannot tell that a QPointer checked a line above is still set when read again.
+            if (GenericChatForm* const form = self.data()) {
+                form->sendPreparedFiles(paths);
+            }
+        });
+    if (!dialog) {
+        return;
+    }
+    auto* const list = new OutgoingFileList(paths);
+    dialog->setContent(list);
+    dialog->setAccessibleDescription(list->spokenText());
+    // KHANDAQ (beta feedback 2026-11-22): more files join the list. Send checks each of them as it
+    // checks any file chosen, and says why for each one it refuses.
+    dialog->addChoice(AirStrings::text(AirStrings::Text::FilesAddMore), [self, paths] {
+        if (GenericChatForm* const form = self.data()) {
+            // The system dialog runs a loop of its own: it opens once this one has gone.
+            QTimer::singleShot(0, form, [form, paths] { form->addMoreFiles(paths); });
+        }
+    });
+}
+
+void GenericChatForm::addMoreFiles(const QStringList& listed)
+{
+    const QString folder =
+        listed.isEmpty() ? QDir::homePath() : QFileInfo(listed.last()).absolutePath();
+    const QStringList chosen =
+        QFileDialog::getOpenFileNames(window(), tr("Send files"), folder, QString(), nullptr);
+    onPasteFiles(Air::withMoreFiles(listed, chosen));
+}
+
+void GenericChatForm::putAddressesInField(const QStringList& addresses)
+{
+    if (addresses.isEmpty()) {
+        return;
+    }
+    QString text = addresses.join(QLatin1Char(' '));
+    // Apart from a word right before the cursor.
+    const QChar before = msgEdit->document()->characterAt(msgEdit->textCursor().position() - 1);
+    if (!before.isNull() && !before.isSpace()) {
+        text.prepend(QLatin1Char(' '));
+    }
+    msgEdit->insertPlainText(text);
+    msgEdit->setFocus(Qt::OtherFocusReason);
+}
+
+QString GenericChatForm::outgoingText() const
+{
+    QString msg = msgEdit->toPlainText();
+    const bool isAction = msg.startsWith(ChatForm::ACTION_PREFIX, Qt::CaseInsensitive);
+    if (isAction) {
+        msg.remove(0, ChatForm::ACTION_PREFIX.length());
+    }
+    return withQuote(*quotePreview, msg, isAction, isAction ? QString() : mentionBlockFor(msg));
+}
+
+QString GenericChatForm::mentionBlockFor(const QString& words) const
+{
+    std::ignore = words;
+    return QString();
+}
+
+bool GenericChatForm::repliesElsewhere(ChatLogIdx idx) const
+{
+    std::ignore = idx;
+    return false;
+}
+
+void GenericChatForm::replyElsewhere(ChatLogIdx idx)
+{
+    std::ignore = idx;
+}
+
+GenericChatForm::ReplyAuthor GenericChatForm::replyAuthorOf(const ChatLogItem& item) const
+{
+    ReplyAuthor author;
+    author.key = item.getSender();
+    author.self = item.getSender() == core.getSelfPublicKey();
+    author.name = author.self ? core.getUsername() : item.getDisplayName();
+    return author;
+}
+
+bool GenericChatForm::canReplyTo(ChatLogIdx idx) const
+{
+    if (!takesReplies || composer->isReadOnly() || idx < chatLog.getFirstIdx()
+        || idx >= chatLog.getNextIdx() || repliesElsewhere(idx)) {
+        return false;
+    }
+    const ChatLogItem& item = chatLog.at(idx);
+    switch (item.getContentType()) {
+    case ChatLogItem::ContentType::message:
+        return !Air::replyQuote(AirStrings::quotedWords(item.getContentAsMessage().message.content))
+                    .isEmpty();
+    case ChatLogItem::ContentType::fileTransfer:
+        return !Air::replyQuote(item.getContentAsFile().file.fileName).isEmpty();
+    case ChatLogItem::ContentType::systemMessage:
+        // A line nobody wrote, a call among them, has nothing to answer.
+        return false;
+    }
+    return false;
+}
+
+bool GenericChatForm::startReply(ChatLogIdx idx, const QString& words)
+{
+    if (!canReplyTo(idx)) {
+        return false;
+    }
+    const ChatLogItem& item = chatLog.at(idx);
+    QString shown;
+    if (item.getContentType() == ChatLogItem::ContentType::fileTransfer) {
+        // A file is quoted by its name, as on the phones.
+        shown = item.getContentAsFile().file.fileName;
+    } else {
+        // KHANDAQ (28.11.2026): a place is quoted by the words it came as, as the phones quote it;
+        // the quote shows it by its name (AirStrings::shownWords). The id stays what it was.
+        shown = AirStrings::quotedWords(item.getContentAsMessage().message.content);
+    }
+
+    const ReplyAuthor author = replyAuthorOf(item);
+    Air::ReplyMeta meta;
+    meta.authorKey = author.key.isEmpty() ? QString() : author.key.toString();
+    meta.timeMs = item.getTimestamp().toMSecsSinceEpoch();
+    meta.authorName = author.name;
+    meta.words = words.trimmed().isEmpty() ? shown : words;
+    // The same entry gives the same id every time; the phones compare it with ids of their own only.
+    meta.localId = Air::stableLocalId(item.getSender().toString() + QLatin1Char('|')
+                                      + QString::number(meta.timeMs) + QLatin1Char('|') + shown);
+    if (Air::replyQuote(meta.words).isEmpty()) {
+        return false;
+    }
+    const QString name =
+        item.getDisplayName().trimmed().isEmpty() ? author.name : item.getDisplayName();
+    quotePreview->setReply(meta, name, author.self);
+    return true;
+}
+
+void GenericChatForm::replyToMenuEntry()
+{
+    // KHANDAQ (26.11.2026): an entry that may not be quoted here is answered where it can be.
+    if (repliesElsewhere(menuEntry)) {
+        replyElsewhere(menuEntry);
+        return;
+    }
+    if (startReply(menuEntry)) {
+        msgEdit->setFocus();
+    }
+}
+
+bool GenericChatForm::canReactTo(ChatLogIdx idx) const
+{
+    std::ignore = idx;
+    return false;
+}
+
+void GenericChatForm::reactTo(ChatLogIdx idx, const QString& emoji)
+{
+    std::ignore = idx;
+    std::ignore = emoji;
+}
+
+bool GenericChatForm::reactionAnchorOf(ChatLogIdx idx, Air::MessageEffect::Anchor* anchor,
+                                       QByteArray* id) const
+{
+    if (idx < chatLog.getFirstIdx() || idx >= chatLog.getNextIdx() || !chatLog.isShown(idx)) {
+        return false;
+    }
+    const ChatLogItem& item = chatLog.at(idx);
+    Air::MessageEffect::Anchor found = Air::MessageEffect::Anchor::Text;
+    QByteArray foundId;
+    if (item.getContentType() == ChatLogItem::ContentType::message) {
+        foundId = item.getContentAsMessage().message.wireId;
+    } else if (item.getContentType() == ChatLogItem::ContentType::fileTransfer) {
+        found = Air::MessageEffect::Anchor::File;
+        foundId = item.getContentAsFile().file.resumeFileId;
+    } else {
+        return false;
+    }
+    // A group's text still on its way has the id 0, and the receivers drop a reaction to it.
+    if (foundId.isEmpty() || foundId.count('\0') == foundId.size()) {
+        return false;
+    }
+    *anchor = found;
+    *id = foundId;
+    return true;
+}
+
+bool GenericChatForm::canSendNow() const
+{
+    return true;
+}
+
 void GenericChatForm::onSendTriggered()
 {
+    if (!canSendNow()) {
+        return;
+    }
+
     auto msg = msgEdit->toPlainText();
 
     bool isAction = msg.startsWith(ChatForm::ACTION_PREFIX, Qt::CaseInsensitive);
@@ -474,9 +1029,14 @@ void GenericChatForm::onSendTriggered()
         msg.remove(0, ChatForm::ACTION_PREFIX.length());
     }
 
-    if (quotePreview->hasQuote()) {
-        msg = formatQuoteForSend(quotePreview->quoteText()) + msg;
+    // KHANDAQ (0.2.58): a reply needs words of its own; its header alone sends nothing. An action
+    // goes without it and leaves the reply waiting (withQuote).
+    const bool replying = quotePreview->hasQuote() && quotePreview->isReply();
+    if (replying && msg.trimmed().isEmpty()) {
+        return;
     }
+    const bool keepsQuote = replying && isAction;
+    msg = withQuote(*quotePreview, msg, isAction, isAction ? QString() : mentionBlockFor(msg));
 
     if (msg.trimmed().isEmpty()) {
         return;
@@ -484,13 +1044,23 @@ void GenericChatForm::onSendTriggered()
 
     msgEdit->setLastMessage(msgEdit->toPlainText());
     msgEdit->clear();
-    quotePreview->clearQuote();
+    if (!keepsQuote) {
+        quotePreview->clearQuote();
+    }
 
     messageDispatcher.sendMessage(isAction, msg);
 }
 
 
 void GenericChatForm::onEmoteButtonClicked()
+{
+    QWidget* sender = qobject_cast<QWidget*>(QObject::sender());
+    if (sender) {
+        showEmoticons(sender->mapToGlobal(QPoint()));
+    }
+}
+
+void GenericChatForm::showEmoticons(const QPoint& anchor)
 {
     // don't show the smiley selection widget if there are no smileys available
     if (smileyPack.getEmoticons().empty())
@@ -500,12 +1070,10 @@ void GenericChatForm::onEmoteButtonClicked()
     connect(&widget, SIGNAL(insertEmoticon(QString)), this, SLOT(onEmoteInsertRequested(QString)));
     widget.installEventFilter(this);
 
-    QWidget* sender = qobject_cast<QWidget*>(QObject::sender());
-    if (sender) {
-        QPoint pos =
-            -QPoint(widget.sizeHint().width() / 2, widget.sizeHint().height()) - QPoint(0, 10);
-        widget.exec(sender->mapToGlobal(pos));
-    }
+    // Centred over the anchor, 10 px above it; QMenu keeps it on the screen.
+    const QPoint pos =
+        -QPoint(widget.sizeHint().width() / 2, widget.sizeHint().height()) - QPoint(0, 10);
+    widget.exec(anchor + pos);
 }
 
 void GenericChatForm::onEmoteInsertRequested(QString str)
@@ -533,9 +1101,9 @@ void GenericChatForm::onChatMessageFontChanged(const QFont& font)
     // chat log
     chatWidget->fontChanged(font);
     chatWidget->forceRelayout();
-    // message editor
-    msgEdit->setStyleSheet(style.getStylesheet("msgEdit/msgEdit.css", settings)
-                           + fontToCss(font, "QTextEdit"));
+    // message editor: the same type as the log
+    std::ignore = font;
+    msgEdit->setFont(ChatMessage::bodyFont(settings));
 }
 
 void GenericChatForm::setColorizedNames(bool enable)
@@ -577,13 +1145,18 @@ void GenericChatForm::clearChatArea()
 void GenericChatForm::clearChatArea(bool confirm, bool inform)
 {
     if (confirm) {
-        QMessageBox::StandardButton mboxResult =
-                QMessageBox::question(this, tr("Confirmation"),
-                                      tr("Are you sure that you want to clear all displayed messages?"),
-                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (mboxResult == QMessageBox::No) {
-            return;
-        }
+        // Asked over the window, the consequence in one sentence and the verb on the button (E21).
+        using AirStrings::Text;
+        QPointer<GenericChatForm> form(this);
+        AirDialog::confirm(this, AirStrings::text(Text::ClearScreenTitle),
+                           AirStrings::text(Text::ClearScreenMessage),
+                           AirStrings::text(Text::ClearScreenAction), AirDialog::Verb::Ink,
+                           [form, inform] {
+                               if (form) {
+                                   form->clearChatArea(false, inform);
+                               }
+                           });
+        return;
     }
 
     chatWidget->clear();
@@ -600,6 +1173,11 @@ void GenericChatForm::onSelectAllClicked()
 void GenericChatForm::hideEvent(QHideEvent* event)
 {
     hideFileMenu();
+    // A note is recorded for the chat on the screen: another chat opened cancels it. A window
+    // minimized (a hide of the system) does not.
+    if (!event->spontaneous() && AirVoiceRecorder::instance().isRecordingFor(this)) {
+        AirVoiceRecorder::instance().cancel();
+    }
     QWidget::hideEvent(event);
 }
 
@@ -665,7 +1243,28 @@ void GenericChatForm::quoteSelectedText()
         return;
     }
 
-    quotePreview->setQuoteText(selectedText);
+    // KHANDAQ (0.2.58): words chosen in one message answer it, with those words as its quote; a
+    // choice across several entries, or where a reply cannot go, stays a quote of the old kind.
+    ChatLogIdx idx{0};
+    const bool oneEntry = chatWidget->selectedEntry(idx);
+    // KHANDAQ (26.11.2026): words of an entry that may not be quoted here (a private message of a
+    // group) are answered where they can be, and a choice across one quotes nothing.
+    if (oneEntry && repliesElsewhere(idx)) {
+        replyElsewhere(idx);
+        return;
+    }
+    ChatLogIdx first{0};
+    ChatLogIdx last{0};
+    if (!oneEntry && chatWidget->selectedRange(first, last)) {
+        for (ChatLogIdx i = first; i <= last; ++i) {
+            if (repliesElsewhere(i)) {
+                return;
+            }
+        }
+    }
+    if (!oneEntry || !startReply(idx, selectedText)) {
+        quotePreview->setQuoteText(selectedText);
+    }
     msgEdit->setFocus();
 }
 
@@ -708,6 +1307,10 @@ void GenericChatForm::onExportChat()
 
     QString buffer;
     for (auto i = chatLog.getFirstIdx(); i < chatLog.getNextIdx(); ++i) {
+        // A message cancelled here or deleted by its author is gone for the saved log too.
+        if (chatLog.isCancelled(i)) {
+            continue;
+        }
         const auto& item = chatLog.at(i);
         if (item.getContentType() != ChatLogItem::ContentType::message) {
             continue;
@@ -717,9 +1320,12 @@ void GenericChatForm::onExportChat()
         QString datestamp = item.getTimestamp().date().toString("yyyy-MM-dd");
         QString author = item.getDisplayName();
 
-        buffer = buffer
-                 % QString{datestamp % '\t' % timestamp % '\t' % author % '\t'
-                           % item.getContentAsMessage().message.content % '\n'};
+        // The words the transcript shows: no markup of a reply, a place with its coordinates.
+        buffer =
+            buffer
+            % QString{datestamp % '\t' % timestamp % '\t' % author % '\t'
+                      % AirStrings::transcriptWords(item.getContentAsMessage().message.content)
+                      % '\n'};
     }
     file.write(buffer.toUtf8());
     file.close();
@@ -750,11 +1356,17 @@ void GenericChatForm::updateShowDateInfo(const ChatLine::Ptr& prevLine, const Ch
 
 void GenericChatForm::retranslateUi()
 {
+    msgEdit->setPlaceholderText(AirStrings::text(AirStrings::Text::ComposePlaceholder));
+    // A screen reader names the field as the placeholder does, which goes once text is typed.
+    msgEdit->setAccessibleName(AirStrings::text(AirStrings::Text::ComposePlaceholder));
     sendButton->setToolTip(tr("Send message"));
     emoteButton->setToolTip(tr("Smileys"));
-    fileButton->setToolTip(tr("Send file(s)"));
+    //: The paper clip's menu: opens the system dialog, where one file or several are chosen
+    fileButton->setToolTip(tr("Send files"));
     screenshotButton->setToolTip(tr("Send a screenshot"));
     clearAction->setText(tr("Clear displayed messages"));
+    replyAction->setText(AirStrings::text(AirStrings::Text::MessageReply));
+    reactMenu->setTitle(AirStrings::text(AirStrings::Text::MessageReact));
     quoteAction->setText(tr("Quote selected text"));
     copyLinkAction->setText(tr("Copy link address"));
     searchAction->setText(tr("Search in text"));

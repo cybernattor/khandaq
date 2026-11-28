@@ -36,15 +36,15 @@
     },
     {
       "name": "ffmpeg",
-      "version": "4.4.8",
-      "purpose": "video decode for calls",
+      "version": "8.1.3",
+      "purpose": "video decode for calls, voice messages (MOV demuxer, AAC decoder)",
       "pin_file": "khandaq-desktop/buildscripts/download/download_ffmpeg.sh",
       "pin_var": "FFMPEG_VERSION",
       "platforms": [
         "windows",
         "macos"
       ],
-      "note": "4.4 is an upstream LONG-TERM branch that still receives point releases (4.4.8), so it is not EOL — but it is the oldest maintained line and worth revisiting with the Qt 6 work.",
+      "note": "Since desktop v0.2.51 the Windows build carries 8.1.3 (8.1.1 in v0.2.50), the release scripts/build-macos-deps.sh and build_ffmpeg_linux.sh pin, built with only what the app uses (build_ffmpeg.sh). 8.1.3 (2026-09-21) is the newest release of the 8.1 line, which still receives point releases (9.0 is the newest line), so it is not EOL.",
       "pin_governs": [
         "windows"
       ]
@@ -90,7 +90,7 @@
     },
     {
       "name": "libexif",
-      "version": "0.6.24",
+      "version": "0.6.26",
       "purpose": "EXIF parsing for image previews",
       "pin_file": "khandaq-desktop/buildscripts/download/download_libexif.sh",
       "pin_var": "LIBEXIF_VERSION",
@@ -104,7 +104,7 @@
     },
     {
       "name": "libexpat",
-      "version": "2.8.3",
+      "version": "2.10.0",
       "purpose": "XML target descriptions for the bundled gdb; debug packaging only",
       "pin_file": "khandaq-desktop/buildscripts/download/download_libexpat.sh",
       "pin_var": "EXPAT_VERSION",
@@ -113,7 +113,7 @@
       ],
       "min_version": "2.7.0",
       "min_version_source": "CVE-2024-8176 (improper restriction of XML entity expansion depth) is fixed in libexpat 2.7.0. 2.4.1 (May 2021) also predates the Feb-Mar 2022 CVE wave fixed across 2.4.5-2.4.7. Upstream is at 2.8.3 as of 2026-08-21.",
-      "note": "Bumped 2.8.3 on 2026-08-21 (re-audit R-03), clearing the floor unwaived. Nothing structural blocked it: expat is its own Docker layer built immediately before gdb and consumed by nothing else, so the messenger never parses untrusted XML with it. Verified before the bump: the tarball digest was computed from the downloaded bytes and agrees with the one GitHub publishes, and 2.8.3 configures and builds with this repository's exact flags for x86_64-w64-mingw32, producing a static libexpat.a that still exports every symbol gdb 11.1 needs. NOT verified: a full Windows container build — there is no Docker here.",
+      "note": "Bumped 2.10.0 on 2026-11-13: it fixes the seven advisories NVD attached to 2.8.3 since August (CVE-2026-66046, -76956, -76957, -113351, -115506, -117610, -118370; NVD lists none for 2.10.0), so they are retired rather than waived. The pinned digest is the one GitHub publishes for the expat-2.10.0.tar.xz release asset (543404 bytes); the Windows CI image build downloads the tarball, checks it against that digest and builds gdb against it, which is the first full build of this pin. expat is its own Docker layer built immediately before gdb and consumed by nothing else, so the messenger never parses untrusted XML with it, and gdb.exe goes only into Debug packages, not the published Release zip. History: 2.8.3 on 2026-08-21 (re-audit R-03) cleared the 2.7.0 floor unwaived.",
       "pin_governs": [
         "windows"
       ]
@@ -184,10 +184,10 @@
       "eol": "2023-09-11",
       "eol_source": "OpenSSL Project — the 1.1.1 branch reached End Of Life on 11 Sep 2023; 1.1.1w is its final release.",
       "waiver": {
-        "reason": "Qt 5.12 cannot link against OpenSSL 3. The only exit is the Qt 6 migration scoped in DESIGN-qt6-openssl3-migration-scope.md; bumping OpenSSL alone would break the Qt build and the runtime-DLL allowlist in khandaq-desktop/windows/cross-compile/build.sh, which hard-codes the 1_1 SONAME.",
+        "reason": "Qt 5.12 cannot link against OpenSSL 3. The only exit is the Qt 6 migration scoped in DESIGN-qt6-openssl3-migration-scope.md; bumping OpenSSL alone would break the Qt build and the runtime-DLL allowlist in khandaq-desktop/windows/cross-compile/build.sh, which hard-codes the 1_1 SONAME. Renewed 2026-11-10 (first opened 2026-08-21): the migration is still at the scoping stage, so the case is unchanged.",
         "owner": "Isa (repository owner)",
-        "opened": "2026-08-21",
-        "expires": "2026-11-19",
+        "opened": "2026-11-10",
+        "expires": "2027-02-08",
         "tracking": "DESIGN-qt6-openssl3-migration-scope.md"
       },
       "pin_governs": [
@@ -238,10 +238,10 @@
       "eol": "2021-12-05",
       "eol_source": "Qt 5.12 LTS: standard support ended 2020-12-05, extended commercial LTS ended 2021-12-05.",
       "waiver": {
-        "reason": "Migrating to Qt 6 is a scoped project, not a version bump — see DESIGN-qt6-openssl3-migration-scope.md. It is also the blocker on retiring OpenSSL 1.1.1.",
+        "reason": "Migrating to Qt 6 is a scoped project, not a version bump — see DESIGN-qt6-openssl3-migration-scope.md. It is also the blocker on retiring OpenSSL 1.1.1. Renewed 2026-11-10 (first opened 2026-08-21): the migration is still at the scoping stage, so the case is unchanged.",
         "owner": "Isa (repository owner)",
-        "opened": "2026-08-21",
-        "expires": "2026-11-19",
+        "opened": "2026-11-10",
+        "expires": "2027-02-08",
         "tracking": "DESIGN-qt6-openssl3-migration-scope.md"
       },
       "pin_governs": [
@@ -375,12 +375,12 @@
     },
     "macos": {
       "pinned": false,
-      "how": "Homebrew-формулы в CI-образе; версии не закреплены и в этом файле не отражены",
-      "gap": "Закрепить через Brewfile.lock.json и генерировать состав из готового .app (otool -L). До тех пор поле platforms описывает, ГДЕ компонент используется, а не что закреплено."
+      "how": "Since v0.2.48 scripts/build-macos-deps.sh builds every third-party library except Qt from source archives pinned there by version and sha256, for the bundle's LSMinimumSystemVersion; scripts/build-macos.sh checks the bundle against that macOS. Qt 5 is Homebrew's qt@5, unpinned. None of these versions are in this file, so the SBOM and scripts/check-native-advisories.py do not see them.",
+      "gap": "Carry the build-macos-deps.sh pins into this inventory (or generate them from it) so the SBOM and the advisory scan cover them, and pin Qt. Until then the platforms field says WHERE a component is used, not what is pinned."
     },
     "linux": {
       "pinned": false,
-      "how": "apt-пакеты образа Ubuntu",
+      "how": "Ubuntu 24.04 packages of the build image (buildscripts/docker/Dockerfile.khandaq_ubuntu2404), unpinned, except what the image builds itself: toxcore from the copy committed under buildscripts/toxcore (since v0.2.48), toxext and toxext_messages from the archives download_toxext*.sh pin, and, since v0.2.49, FFmpeg (8.1.3 since v0.2.51) from the archive buildscripts/build_ffmpeg_linux.sh pins by version and sha256 (the release and digest of the macOS build). None of these versions are in this file, so the SBOM and scripts/check-native-advisories.py do not see them.",
       "gap": "Та же работа, что и для macOS: состав снимать с готового тарбола (dpkg-query/ldd)."
     }
   }

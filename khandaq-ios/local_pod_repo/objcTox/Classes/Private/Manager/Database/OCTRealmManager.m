@@ -24,8 +24,12 @@
 // KHANDAQ (#82): 36 adds OCTMessageFile.groupPeerName + groupSenderPubkey (nullable strings).
 // KHANDAQ (#192): 37 adds OCTMessageAbstract.reactionsJSON (nullable string) + reactionsPending
 // (BOOL, defaults NO). All additive auto-migrations (existing rows get nil/0); no enumerate block.
-static const uint64_t kCurrentSchemeVersion = 42; // 42: +OCTMessageText.groupSenderPubkey (nullable string, additive — the author a signature is checked against, mirroring OCTMessageFile.groupSenderPubkey from 36); 41: +OCTNgcKeyValue table (audit#2 finding 1 — new CLASS, no existing row touched); 40: +OCTMessageAbstract.sortTimestamp (#H5 stable cross-device chat order) w/ backfill; 39: +edited/editedTimestamp/editPending (#208); 38: +OCTMessageFile.fileIdHex
+static const uint64_t kCurrentSchemeVersion = 44; // 44: +OCTMessageFile.transferredBytes (0.2.57 transfers that resume after the connection comes back; additive, 0 on existing files, nothing to rewrite); 43: +OCTFriend.seenWatermark/seenReportedDateInterval/seenPendingPacket (0.2.57 read receipts; additive, 0 and nil on existing friends, nothing to rewrite); 42: +OCTMessageText.groupSenderPubkey (nullable string, additive — the author a signature is checked against, mirroring OCTMessageFile.groupSenderPubkey from 36); 41: +OCTNgcKeyValue table (audit#2 finding 1 — new CLASS, no existing row touched); 40: +OCTMessageAbstract.sortTimestamp (#H5 stable cross-device chat order) w/ backfill; 39: +edited/editedTimestamp/editPending (#208); 38: +OCTMessageFile.fileIdHex
 static NSString *kSettingsStorageObjectPrimaryKey = @"kSettingsStorageObjectPrimaryKey";
+/// KHANDAQ (inbox #10, 27.11): the OCTNgcKeyValue row of a chat's removed messages that replies may quote.
+static NSString *const kOCTDeletedReplyTargetsKeyPrefix = @"kq_reply_deleted:";
+/// The newest removals a chat keeps; a reply to an older one shows its quote again.
+static const NSUInteger kOCTDeletedReplyTargetsPerChat = 500;
 
 @interface OCTRealmManager ()
 
@@ -203,6 +207,42 @@ static NSString *kSettingsStorageObjectPrimaryKey = @"kSettingsStorageObjectPrim
     return ok;
 }
 
+- (NSDictionary<NSString *, NSString *> *)ngcValuesWithKeyPrefix:(NSString *)prefix
+{
+    NSMutableDictionary<NSString *, NSString *> *values = [NSMutableDictionary new];
+    if (prefix.length == 0) {
+        return values;
+    }
+
+    dispatch_sync(self.queue, ^{
+        RLMResults *rows = [OCTNgcKeyValue objectsInRealm:self.realm where:@"uniqueIdentifier BEGINSWITH %@", prefix];
+        for (OCTNgcKeyValue *row in rows) {
+            // Copied while still inside the queue, as -ngcValueForKey: does.
+            if (row.uniqueIdentifier.length > 0 && row.value != nil) {
+                values[[row.uniqueIdentifier copy]] = [row.value copy];
+            }
+        }
+    });
+    return values;
+}
+
+- (void)removeNgcValueForKey:(NSString *)key
+{
+    if (key.length == 0) {
+        return;
+    }
+
+    dispatch_sync(self.queue, ^{
+        OCTNgcKeyValue *row = [OCTNgcKeyValue objectInRealm:self.realm forPrimaryKey:key];
+        if (row == nil) {
+            return;
+        }
+        [self.realm beginWriteTransaction];
+        [self.realm deleteObject:row];
+        [self.realm commitWriteTransaction];
+    });
+}
+
 - (RLMResults *)objectsWithClass:(Class)class predicate:(NSPredicate *)predicate
 {
     NSParameterAssert(class);
@@ -296,6 +336,12 @@ static NSString *kSettingsStorageObjectPrimaryKey = @"kSettingsStorageObjectPrim
     RLMRealmConfiguration *configuration = [RLMRealmConfiguration defaultConfiguration];
     configuration.fileURL = fileURL;
     configuration.schemaVersion = kCurrentSchemeVersion;
+    // KHANDAQ (0.2.57): the copy of the default configuration carries deleteRealmIfMigrationNeeded, which init
+    // sets for the stray default.realm once the first profile of the process is open. Realm then deletes, not
+    // migrates, a profile of an older schema opened after that one (switching profiles, logging in again),
+    // and the migration block is never run. A profile always migrates; a file Realm cannot open is moved
+    // aside by init.
+    configuration.deleteRealmIfMigrationNeeded = NO;
     configuration.migrationBlock = [self realmMigrationBlock];
     configuration.encryptionKey = encryptionKey;
 
@@ -731,7 +777,7 @@ static NSString *kSettingsStorageObjectPrimaryKey = @"kSettingsStorageObjectPrim
         [self removeMessagesWithSubmessages:messages];
 
         RLMResults *remaining = [OCTMessageAbstract objectsInRealm:self.realm where:@"chatUniqueIdentifier == %@", chat.uniqueIdentifier];
-        remaining = [remaining sortedResultsUsingKeyPath:@"dateInterval" ascending:YES];
+        remaining = [remaining sortedResultsUsingDescriptors:[self lastMessageSortDescriptors]];
         chat.lastMessage = remaining.lastObject;
 
         [self.realm commitWriteTransaction];
@@ -951,11 +997,13 @@ static NSString *kSettingsStorageObjectPrimaryKey = @"kSettingsStorageObjectPrim
             [changedChats addObject:message.chatUniqueIdentifier];
         }
 
+        // KHANDAQ (inbox #10, 27.11): in the same write, so that the chat redraws its replies knowing it.
+        [self recordDeletedReplyTargetsOfMessages:messages];
         [self removeMessagesWithSubmessages:messages];
 
         for (NSString *chatUniqueIdentifier in changedChats) {
             RLMResults *messages = [OCTMessageAbstract objectsInRealm:self.realm where:@"chatUniqueIdentifier == %@", chatUniqueIdentifier];
-            messages = [messages sortedResultsUsingKeyPath:@"dateInterval" ascending:YES];
+            messages = [messages sortedResultsUsingDescriptors:[self lastMessageSortDescriptors]];
 
             OCTChat *chat = [OCTChat objectInRealm:self.realm forPrimaryKey:chatUniqueIdentifier];
             chat.lastMessage = messages.lastObject;
@@ -973,9 +1021,16 @@ static NSString *kSettingsStorageObjectPrimaryKey = @"kSettingsStorageObjectPrim
 
     dispatch_sync(self.queue, ^{
         RLMResults *messages = [OCTMessageAbstract objectsInRealm:self.realm where:@"chatUniqueIdentifier == %@", chat.uniqueIdentifier];
+        // KHANDAQ (inbox #10, 27.11): every reply goes, and what they quoted with them.
+        OCTNgcKeyValue *deletedReplyTargets =
+            [OCTNgcKeyValue objectInRealm:self.realm
+                            forPrimaryKey:[kOCTDeletedReplyTargetsKeyPrefix stringByAppendingString:chat.uniqueIdentifier]];
 
         [self.realm beginWriteTransaction];
 
+        if (deletedReplyTargets) {
+            [self.realm deleteObject:deletedReplyTargets];
+        }
         [self removeMessagesWithSubmessages:messages];
         if (removeChat) {
             [self.realm deleteObject:chat];
@@ -1022,6 +1077,29 @@ static NSString *kSettingsStorageObjectPrimaryKey = @"kSettingsStorageObjectPrim
                                     tssent:(UInt32)tssent
                                     tsrcvd:(UInt32)tsrcvd
 {
+    return [self addMessageWithText:text
+                               type:type
+                               chat:chat
+                             sender:sender
+                          messageId:messageId
+                       msgv3HashHex:msgv3HashHex
+                           sentPush:sentPush
+                             tssent:tssent
+                             tsrcvd:tsrcvd
+                   sentDateInterval:0];
+}
+
+- (OCTMessageAbstract *)addMessageWithText:(NSString *)text
+                                      type:(OCTToxMessageType)type
+                                      chat:(OCTChat *)chat
+                                    sender:(OCTFriend *)sender
+                                 messageId:(OCTToxMessageId)messageId
+                              msgv3HashHex:(NSString *)msgv3HashHex
+                                  sentPush:(BOOL)sentPush
+                                    tssent:(UInt32)tssent
+                                    tsrcvd:(UInt32)tsrcvd
+                          sentDateInterval:(NSTimeInterval)sentDateInterval
+{
     NSParameterAssert(text);
 
     OCTLogInfo(@"adding messageText to chat %@", chat);
@@ -1034,7 +1112,14 @@ static NSString *kSettingsStorageObjectPrimaryKey = @"kSettingsStorageObjectPrim
     messageText.msgv3HashHex = msgv3HashHex;
     messageText.sentPush = sentPush;
 
-    return [self addMessageAbstractWithChat:chat sender:sender messageText:messageText messageFile:nil messageCall:nil tssent:tssent tsrcvd:tsrcvd];
+    return [self addMessageAbstractWithChat:chat
+                                     sender:sender
+                                messageText:messageText
+                                messageFile:nil
+                                messageCall:nil
+                                     tssent:tssent
+                                     tsrcvd:tsrcvd
+                           sentDateInterval:sentDateInterval];
 }
 
 - (OCTMessageAbstract *)addGroupMessageWithText:(NSString *)text
@@ -1311,9 +1396,10 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
     // KHANDAQ (audit F-6): "ours" is peerId 0 AND not history-synced — a synced row whose author was
     // unresolvable at insert time also carries peerId 0, so a foreign ack could land on it and our own
     // message never went ticked. groupHistorySync is @NO on every pre-existing row (migration 20).
+    // KHANDAQ (0.2.63): the id as the row keeps it, an int (groupTextMessageExistsInChat:messageId:peerId:text:).
     NSPredicate *predicate = [NSPredicate predicateWithFormat:
-                              @"chatUniqueIdentifier == %@ AND groupSenderPeerId == 0 AND groupHistorySync == NO AND messageText != nil AND messageText.messageId == %u",
-                              chat.uniqueIdentifier, messageId];
+                              @"chatUniqueIdentifier == %@ AND groupSenderPeerId == 0 AND groupHistorySync == NO AND messageText != nil AND messageText.messageId == %d",
+                              chat.uniqueIdentifier, (OCTToxMessageId)messageId];
     OCTMessageAbstract *message = [OCTMessageAbstract objectsWithPredicate:predicate].firstObject;
 
     if (! message || ! message.messageText) {
@@ -1477,13 +1563,18 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
         // asking us for history handed out other people's 1:1 threads to the whole group. System lines
         // (join/leave/create) are local UI artifacts every client writes for itself; re-broadcasting
         // them made them look like chat messages from us. Both are excluded at the source.
+        // KHANDAQ (0.2.56): so is a row still waiting in the outbox (groupPendingSend). It has not gone: it
+        // goes live once somebody is there, and its id, 0 until then, is what every receiver tells copies
+        // apart by. The first member to join a group got each text its founder wrote alone twice, the
+        // synced copy at the time it was written and the live one when it came, so out of order too.
         NSPredicate *predicate = [NSPredicate predicateWithFormat:
                                   @"chatUniqueIdentifier == %@ AND dateInterval > %f AND "
-                                  @"groupPrivateMessage == NO AND groupSystemMessage == NO AND "
+                                  @"groupPrivateMessage == NO AND groupSystemMessage == NO AND groupPendingSend == NO AND "
                                   @"(messageText != nil OR (messageFile != nil AND messageFile.fileType == %d AND messageFile.fileSize <= %llu))",
                                   chat.uniqueIdentifier, since, (int)OCTMessageFileTypeReady, kMaxSyncFileBytes];
         RLMResults *results = [OCTMessageAbstract objectsInRealm:self.realm withPredicate:predicate];
-        RLMResults *sorted = [results sortedResultsUsingKeyPath:@"dateInterval" ascending:YES];
+        // KHANDAQ (0.2.56): in the order the chat shows them, ties included (+chatOrderSortDescriptorsAscending:).
+        RLMResults *sorted = [results sortedResultsUsingDescriptors:[OCTMessageAbstract chatOrderSortDescriptorsAscending:YES]];
 
         for (OCTMessageAbstract *message in sorted) {
             if (message.messageFile && message.messageFile.groupMsgIdHashHex.length == 0) {
@@ -1518,13 +1609,15 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
         // to groupMessagesForHistorySyncInChat above, private and system rows excluded. A private DM
         // (text AND its attached file payload) must never leave this device towards the group; the
         // builder in OCTNgcGroupHistSync refuses one too, so neither layer alone can leak it.
+        // KHANDAQ (0.2.56): and no row still waiting in the outbox, see above.
         NSPredicate *predicate = [NSPredicate predicateWithFormat:
                                   @"chatUniqueIdentifier == %@ AND dateInterval > %f AND "
-                                  @"groupPrivateMessage == NO AND groupSystemMessage == NO AND "
+                                  @"groupPrivateMessage == NO AND groupSystemMessage == NO AND groupPendingSend == NO AND "
                                   @"(messageText != nil OR (messageFile != nil AND messageFile.fileType == %d AND messageFile.fileSize <= %llu))",
                                   chat.uniqueIdentifier, since, (int)OCTMessageFileTypeReady, kMaxSyncFileBytes];
         RLMResults *results = [OCTMessageAbstract objectsInRealm:self.realm withPredicate:predicate];
-        RLMResults *sorted = [results sortedResultsUsingKeyPath:@"dateInterval" ascending:YES];
+        // KHANDAQ (0.2.56): in the order the chat shows them, ties included (+chatOrderSortDescriptorsAscending:).
+        RLMResults *sorted = [results sortedResultsUsingDescriptors:[OCTMessageAbstract chatOrderSortDescriptorsAscending:YES]];
 
         for (OCTMessageAbstract *message in sorted) {
             if (message.messageFile && message.messageFile.groupMsgIdHashHex.length == 0) {
@@ -1554,9 +1647,17 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
     // this group message"; a private thread is a different conversation, so matching one there both
     // swallowed an honest public message and — because a match makes history sync answer with a
     // delivery receipt — let a peer probe whether a given text exists in someone's private DMs.
+    //
+    // KHANDAQ (0.2.63): the id goes in as the row keeps it. toxcore draws the id of a group text at random
+    // from all 32 bits, and messageText.messageId is an OCTToxMessageId, an int, so every id from 0x80000000
+    // on is kept negative; passed unsigned (%u) it never equalled the kept one, and half of the texts were
+    // never found by their id. A text relayed from the group's history then came in a second time next to
+    // its live copy whenever its name and time differed too (QA-Live of 0.2.63: a text from Windows twice
+    // on the iPhone, once under the short key Android named its author by). The retraction, reaction and
+    // edit lookups in OCTSubmanagerGroupsImpl already pass the id this way.
     NSPredicate *predicate = [NSPredicate predicateWithFormat:
-                              @"chatUniqueIdentifier == %@ AND groupPrivateMessage == NO AND messageText != nil AND messageText.messageId == %u AND messageText.text == %@",
-                              chat.uniqueIdentifier, messageId, text];
+                              @"chatUniqueIdentifier == %@ AND groupPrivateMessage == NO AND messageText != nil AND messageText.messageId == %d AND messageText.text == %@",
+                              chat.uniqueIdentifier, (OCTToxMessageId)messageId, text];
     RLMResults *results = [self objectsWithClass:[OCTMessageAbstract class] predicate:predicate];
 
     return results.count > 0;
@@ -1573,10 +1674,11 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
         return NO;
     }
 
-    // KHANDAQ (audit): public-timeline scope, see the peerId variant above.
+    // KHANDAQ (audit): public-timeline scope, see the peerId variant above; the id as the row keeps it (0.2.63),
+    // see there too.
     NSPredicate *predicate = [NSPredicate predicateWithFormat:
-                              @"chatUniqueIdentifier == %@ AND groupPrivateMessage == NO AND messageText != nil AND messageText.messageId == %u AND messageText.text == %@",
-                              chat.uniqueIdentifier, messageId, text];
+                              @"chatUniqueIdentifier == %@ AND groupPrivateMessage == NO AND messageText != nil AND messageText.messageId == %d AND messageText.text == %@",
+                              chat.uniqueIdentifier, (OCTToxMessageId)messageId, text];
     RLMResults *results = [self objectsWithClass:[OCTMessageAbstract class] predicate:predicate];
 
     return results.count > 0;
@@ -1641,6 +1743,45 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
     return results.count > 0;
 }
 
+/**
+ * KHANDAQ (0.2.56): where a row synced into a chat sorts. Its time comes in whole seconds, so the rows a member
+ * wrote within one second, the parts of a long text, tied and showed in no given order. It sorts a millisecond
+ * after the rows of its chat already stored within that second, which keeps the order they came in: the order
+ * the member that synced them holds them in. sortTimestamp orders the timeline and nothing else; the time shown,
+ * the unread count and the dedup keep dateInterval and groupSyncDedupTimestamp.
+ */
+- (NSTimeInterval)sortTimestampOfSyncedRowAt:(NSTimeInterval)dateInterval inChat:(OCTChat *)chat
+{
+    const NSTimeInterval second = floor(dateInterval);
+    __block NSTimeInterval latest = 0.0;
+
+    dispatch_sync(self.queue, ^{
+        // The bounds go as NSNumbers: NSPredicate keeps a %f as a float, whose steps are 128 s at today's times.
+        RLMResults *sameSecond = [OCTMessageAbstract objectsInRealm:self.realm
+                                                              where:@"chatUniqueIdentifier == %@ AND sortTimestamp >= %@ AND sortTimestamp < %@",
+                                  chat.uniqueIdentifier, @(second), @(second + 1.0)];
+        latest = [[sameSecond maxOfProperty:@"sortTimestamp"] doubleValue];
+    });
+
+    if (latest < dateInterval) {
+        return dateInterval;
+    }
+
+    return MIN(latest + 0.001, second + 0.999);
+}
+
+/**
+ * KHANDAQ (0.2.56): which message is a chat's last once some are removed: the one that came last, as when a
+ * message is added, and of the ones that came within one second (the synced rows) the last in the chat's order.
+ */
+- (NSArray<RLMSortDescriptor *> *)lastMessageSortDescriptors
+{
+    return @[
+        [RLMSortDescriptor sortDescriptorWithKeyPath:@"dateInterval" ascending:YES],
+        [RLMSortDescriptor sortDescriptorWithKeyPath:@"sortTimestamp" ascending:YES],
+    ];
+}
+
 - (OCTMessageAbstract *)addGroupSyncedMessageWithText:(NSString *)text
                                                  type:(OCTToxMessageType)type
                                                  chat:(OCTChat *)chat
@@ -1673,7 +1814,8 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
     NSTimeInterval nowTimestamp = [[NSDate date] timeIntervalSince1970];
     NSTimeInterval originalTimestamp = dateInterval > 0 ? dateInterval : nowTimestamp;
     messageAbstract.dateInterval = MIN(originalTimestamp, nowTimestamp);
-    messageAbstract.sortTimestamp = messageAbstract.dateInterval; // KHANDAQ (#H5): group sync = clamped original
+    // KHANDAQ (#H5): group sync = clamped original. KHANDAQ (0.2.56): after the rows of its second that came first.
+    messageAbstract.sortTimestamp = [self sortTimestampOfSyncedRowAt:messageAbstract.dateInterval inChat:chat];
     messageAbstract.groupSyncDedupTimestamp = originalTimestamp;
     messageAbstract.senderUniqueIdentifier = nil;
     messageAbstract.groupSenderPeerId = peerId;
@@ -1741,7 +1883,8 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
     NSTimeInterval nowTimestamp = [[NSDate date] timeIntervalSince1970];
     NSTimeInterval originalTimestamp = dateInterval > 0 ? dateInterval : nowTimestamp;
     messageAbstract.dateInterval = MIN(originalTimestamp, nowTimestamp);
-    messageAbstract.sortTimestamp = messageAbstract.dateInterval; // KHANDAQ (#H5): group sync = clamped original
+    // KHANDAQ (#H5): group sync = clamped original. KHANDAQ (0.2.56): after the rows of its second that came first.
+    messageAbstract.sortTimestamp = [self sortTimestampOfSyncedRowAt:messageAbstract.dateInterval inChat:chat];
     messageAbstract.groupSyncDedupTimestamp = originalTimestamp;
     messageAbstract.senderUniqueIdentifier = nil;
     messageAbstract.groupSenderPeerId = peerId;
@@ -1838,6 +1981,29 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
                                 filePath:(NSString *)filePath
                                 fileSize:(uint64_t)fileSize
 {
+    return [self markGroupIncomingFileReadyInChat:chat
+                                        msgIdHash:msgIdHash
+                                           peerId:peerId
+                                     senderPubkey:senderPubkey
+                                         fileName:fileName
+                                         filePath:filePath
+                                         fileSize:fileSize
+                                    readyFilePath:NULL];
+}
+
+- (BOOL)markGroupIncomingFileReadyInChat:(OCTChat *)chat
+                               msgIdHash:(NSString *)msgIdHash
+                                  peerId:(uint32_t)peerId
+                            senderPubkey:(NSString *)senderPubkey
+                                fileName:(NSString *)fileName
+                                filePath:(NSString *)filePath
+                                fileSize:(uint64_t)fileSize
+                           readyFilePath:(NSString **)readyFilePath
+{
+    if (readyFilePath) {
+        *readyFilePath = nil;
+    }
+
     // KHANDAQ (#15): find the loading bubble AND update it to ready ATOMICALLY on the manager's own
     // realm/queue. The previous approach looked up via the calling thread's default realm (which can
     // be a stale/separate instance) and then updated via this realm — so the lookup missed the
@@ -1848,6 +2014,8 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
     }
 
     __block BOOL handled = NO;
+    // Set on the Realm's queue and handed out after it: the queue's autorelease pool must not own what the caller gets.
+    __block NSString *foundReadyFilePath = nil;
 
     dispatch_sync(self.queue, ^{
         OCTMessageAbstract *existing = nil;
@@ -1887,6 +2055,7 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
         handled = YES;
 
         if (existing.messageFile.fileType == OCTMessageFileTypeReady) {
+            foundReadyFilePath = existing.messageFile.filePath;
             return;
         }
 
@@ -1904,12 +2073,72 @@ static void OCTRealmApplyGroupSyncConfirmation(int32_t *count,
         [self.realm commitWriteTransaction];
     });
 
+    if (readyFilePath) {
+        *readyFilePath = foundReadyFilePath;
+    }
+
     return handled;
+}
+
+- (BOOL)markGroupIncomingFileInterruptedInChat:(OCTChat *)chat
+                                     msgIdHash:(NSString *)msgIdHash
+                                  senderPubkey:(NSString *)senderPubkey
+{
+    if (chat.uniqueIdentifier.length == 0 || msgIdHash.length == 0) {
+        return NO;
+    }
+
+    __block BOOL ended = NO;
+
+    dispatch_sync(self.queue, ^{
+        OCTMessageAbstract *existing =
+            [self groupFileRowOwnedBySenderPubkey:senderPubkey
+                                        inResults:[OCTMessageAbstract objectsInRealm:self.realm
+                                                                               where:@"chatUniqueIdentifier == %@ AND messageFile.groupMsgIdHashHex ==[c] %@ AND messageFile.fileType == %d",
+                                                   chat.uniqueIdentifier, msgIdHash, (int)OCTMessageFileTypeLoading]];
+
+        if (! existing || existing.isInvalidated || ! existing.messageFile) {
+            return;
+        }
+
+        // Our own file is never ended here: the same test of "ours" as for a BEGIN and a COMPLETE. Our row
+        // is loading for the whole upload, and its msg-id hash rides in the clear in every packet we send.
+        if (existing.groupSenderPeerId == 0 && ! existing.groupHistorySync) {
+            return;
+        }
+
+        [self.realm beginWriteTransaction];
+        existing.messageFile.fileType = OCTMessageFileTypeCanceled;
+        [self.realm commitWriteTransaction];
+        ended = YES;
+    });
+
+    return ended;
+}
+
+- (BOOL)groupIncomingFileIsReadyInChat:(OCTChat *)chat
+                             msgIdHash:(NSString *)msgIdHash
+                          senderPubkey:(NSString *)senderPubkey
+{
+    if (chat.uniqueIdentifier.length == 0 || msgIdHash.length == 0) {
+        return NO;
+    }
+
+    __block BOOL ready = NO;
+
+    dispatch_sync(self.queue, ^{
+        ready = [self groupFileRowOwnedBySenderPubkey:senderPubkey
+                                            inResults:[OCTMessageAbstract objectsInRealm:self.realm
+                                                                                   where:@"chatUniqueIdentifier == %@ AND messageFile.groupMsgIdHashHex ==[c] %@ AND messageFile.fileType == %d",
+                                                       chat.uniqueIdentifier, msgIdHash, (int)OCTMessageFileTypeReady]] != nil;
+    });
+
+    return ready;
 }
 
 // KHANDAQ (#170): strip the "NNN_" uniquifier prefixes that OCTFileTools/receivers prepend when
 // storing a file under an already-taken name, so re-broadcast copies compare equal to the original.
-static NSString *OCTGroupFileBaseName(NSString *fileName)
+NSString *OCTGroupFileBaseName(NSString *fileName)
 {
     NSString *base = fileName ?: @"";
     NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"^[0-9]+_"
@@ -2140,6 +2369,17 @@ static NSString *OCTGroupFileBaseName(NSString *fileName)
                // additive: Realm creates an empty table and no existing object is read, rewritten
                // or enumerated, so there is deliberately nothing to do here. Left explicit rather
                // than absent so the next reader can see the version was considered, not skipped.
+
+               // KHANDAQ (0.2.57): 43 adds three columns to OCTFriend for read receipts: seenWatermark and
+               // seenReportedDateInterval (0 on every existing friend: nothing seen, nothing reported
+               // yet) and seenPendingPacket (nil: nothing waits). Realm adds a column with its zero value
+               // to every existing row by itself, and zero is the right start, so nothing is read or
+               // rewritten here either (OCTSeenReceiptTests opens a schema-42 profile to prove it).
+
+               // KHANDAQ (0.2.57): 44 adds OCTMessageFile.transferredBytes, the bytes a 1:1 transfer had moved
+               // when the friend connection went, shown on the card of a file waiting for the connection. 0 on
+               // every existing file is right (none of them waits that way yet), so nothing is read or
+               // rewritten here (OCTFileResumeTests opens a schema-43 profile to prove it).
     };
 }
 
@@ -2419,6 +2659,29 @@ static NSString *OCTGroupFileBaseName(NSString *fileName)
                                             tssent:(UInt32)tssent
                                             tsrcvd:(UInt32)tsrcvd
 {
+    return [self addMessageAbstractWithChat:chat
+                                     sender:sender
+                                messageText:messageText
+                                messageFile:messageFile
+                                messageCall:messageCall
+                                     tssent:tssent
+                                     tsrcvd:tsrcvd
+                           sentDateInterval:0];
+}
+
+/**
+ * @param sentDateInterval For a text this device sends, the moment it was sent, to the fraction of a
+ *        second; 0 for anything else.
+ */
+- (OCTMessageAbstract *)addMessageAbstractWithChat:(OCTChat *)chat
+                                            sender:(OCTFriend *)sender
+                                       messageText:(OCTMessageText *)messageText
+                                       messageFile:(OCTMessageFile *)messageFile
+                                       messageCall:(OCTMessageCall *)messageCall
+                                            tssent:(UInt32)tssent
+                                            tsrcvd:(UInt32)tsrcvd
+                                  sentDateInterval:(NSTimeInterval)sentDateInterval
+{
     NSParameterAssert(chat);
 
     NSAssert( (messageText && ! messageFile && ! messageCall) ||
@@ -2436,6 +2699,13 @@ static NSString *OCTGroupFileBaseName(NSString *fileName)
     // message lands in its true chronological slot — matching its displayed tssent label — and the order
     // is identical across devices. dateInterval == arrival here, so MIN keeps future-skewed senders put.
     messageAbstract.sortTimestamp = (tssent > 0) ? MIN((NSTimeInterval)tssent, messageAbstract.dateInterval) : messageAbstract.dateInterval;
+    if (sentDateInterval > 0) {
+        // KHANDAQ (caption above its own photo): a text this device sends sorts at the moment it was
+        // sent, to the fraction of a second, as a file sorts by its own fractional time. By tssent,
+        // whole seconds as msgV3 carries them, it sorted before a photo sent a moment earlier in the
+        // same second, so a caption went above its photo and was not merged into it.
+        messageAbstract.sortTimestamp = MIN(sentDateInterval, messageAbstract.dateInterval);
+    }
     messageAbstract.messageText = messageText;
     messageAbstract.messageFile = messageFile;
     messageAbstract.messageCall = messageCall;
@@ -2448,6 +2718,68 @@ static NSString *OCTGroupFileBaseName(NSString *fileName)
     }];
 
     return messageAbstract;
+}
+
+#pragma mark -  Deleted messages that replies quote (inbox #10, 27.11)
+
+- (NSArray<NSString *> *)deletedReplyTargetsInChatWithUniqueIdentifier:(NSString *)chatUniqueIdentifier
+{
+    if (chatUniqueIdentifier.length == 0) {
+        return @[];
+    }
+    NSString *value = [self ngcValueForKey:[kOCTDeletedReplyTargetsKeyPrefix stringByAppendingString:chatUniqueIdentifier]];
+    if (value.length == 0) {
+        return @[];
+    }
+    return [value componentsSeparatedByString:@"\n"];
+}
+
+/// Inside a write transaction, while the messages are still there: each one's date in milliseconds, as a reply to
+/// it carries it (Int64(dateInterval * 1000), ChatReplyController.replyMeta), and its uniqueIdentifier, which a reply
+/// written here names it by (MessageReplyHelper.stableLocalId), go into its chat's row.
+- (void)recordDeletedReplyTargetsOfMessages:(id)messages
+{
+    NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *byChat = [NSMutableDictionary new];
+    for (OCTMessageAbstract *message in messages) {
+        if (message.isInvalidated || message.chatUniqueIdentifier.length == 0 || message.uniqueIdentifier.length == 0) {
+            continue;
+        }
+        long long dateMs = (long long)(message.dateInterval * 1000);
+        if (dateMs <= 0) {
+            continue;
+        }
+        NSMutableArray<NSString *> *lines = byChat[message.chatUniqueIdentifier];
+        if (! lines) {
+            lines = [NSMutableArray new];
+            byChat[message.chatUniqueIdentifier] = lines;
+        }
+        [lines addObject:[NSString stringWithFormat:@"%lld %@", dateMs, message.uniqueIdentifier]];
+    }
+
+    [byChat enumerateKeysAndObjectsUsingBlock:^(NSString *chatUniqueIdentifier, NSMutableArray<NSString *> *added, BOOL *stop) {
+        NSString *key = [kOCTDeletedReplyTargetsKeyPrefix stringByAppendingString:chatUniqueIdentifier];
+        OCTNgcKeyValue *row = [OCTNgcKeyValue objectInRealm:self.realm forPrimaryKey:key];
+
+        NSMutableOrderedSet<NSString *> *lines = [NSMutableOrderedSet new];
+        if (row.value.length > 0) {
+            [lines addObjectsFromArray:[row.value componentsSeparatedByString:@"\n"]];
+        }
+        [lines addObjectsFromArray:added];
+        if (lines.count > kOCTDeletedReplyTargetsPerChat) {
+            [lines removeObjectsInRange:NSMakeRange(0, lines.count - kOCTDeletedReplyTargetsPerChat)];
+        }
+
+        NSString *value = [lines.array componentsJoinedByString:@"\n"];
+        if (row) {
+            row.value = value;
+        }
+        else {
+            row = [OCTNgcKeyValue new];
+            row.uniqueIdentifier = key;
+            row.value = value;
+            [self.realm addObject:row];
+        }
+    }];
 }
 
 // Delete an NSArray, RLMArray, or RLMResults of messages from this Realm.

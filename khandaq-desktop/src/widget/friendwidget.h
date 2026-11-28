@@ -26,6 +26,7 @@
 #include <memory>
 
 class FriendChatroom;
+class Group;
 class QPixmap;
 class MaskablePixmapWidget;
 class CircleWidget;
@@ -43,6 +44,11 @@ public:
         Profile& profile);
 
     void contextMenuEvent(QContextMenuEvent* event) final;
+    /**
+     * The friend's menu at globalPos. leadingActions, owned by the caller, stand first: the Air
+     * list puts its favourite toggle there.
+     */
+    void showContextMenu(const QPoint& globalPos, const QList<QAction*>& leadingActions = {});
     void setAsActiveChatroom() final;
     void setAsInactiveChatroom() final;
     void updateStatusLight() final;
@@ -65,6 +71,12 @@ signals:
     void friendWidgetClicked(FriendWidget* widget);
     void removeFriend(const ToxPk& friendPk);
     void copyFriendIdToClipboard(const ToxPk& friendPk);
+    /** "To new group": New group opens with this contact chosen for the invitations. */
+    void newGroupRequested(const ToxPk& friendPk);
+    /** A group chosen under "Invite to group": the invitation goes now or waits on this device. */
+    void groupInviteRequested(Group* group);
+    /** Rename from the menu of the list: the chat opens with its name being edited in its head. */
+    void renameRequested(FriendWidget* widget);
     void contextMenuCalled(QContextMenuEvent* event);
     void friendHistoryRemoved();
     void updateFriendActivity(Friend& frnd);
@@ -73,6 +85,8 @@ public slots:
     void onAvatarSet(const ToxPk& friendPk, const QPixmap& pic);
     void onAvatarRemoved(const ToxPk& friendPk);
     void onContextMenuCalled(QContextMenuEvent* event);
+    /** Edits the alias in place, or in a dialog while the old list row is hidden. */
+    void editAlias();
     void setActive(bool active_);
 
 protected:

@@ -125,6 +125,13 @@
 - (void)performSyncBlockOnToxQueue:(void (^)(void))block;
 
 /**
+ * KHANDAQ (QA live, F11): runs one tox_iterate now, on the tox_iterate queue (inline when already on it), as the
+ * main loop does. toxcore deletes a group it was asked to leave only on its next iterate and saves it until then:
+ * a caller that saves, or joins the same group again, right after a leave runs this first.
+ */
+- (void)iterateOnce;
+
+/**
  * Reset the offline rebootstrap timer so the next iterate pass can rebootstrap sooner.
  */
 - (void)resetOfflineRebootstrapTimer;
@@ -680,6 +687,13 @@
 // KHANDAQ (#9): saved members currently offline. Total real members = peer count + this. Both come
 // from NGC-synced group state, so every client agrees on the count.
 - (uint32_t)groupOfflinePeerCountForGroupNumber:(OCTToxGroupNumber)groupNumber error:(NSError **)error;
+
+/**
+ * KHANDAQ (0.2.69, group message wakes): the keys (64 uppercase hex) of the members toxcore saved for the group and
+ * does not list as peers now. A member stays saved after it leaves.
+ */
+- (nonnull NSArray<NSString *> *)groupSavedPeerPublicKeyHexesForGroupNumber:(OCTToxGroupNumber)groupNumber
+                                                                       error:(NSError *_Nullable *_Nullable)error;
 
 /**
  * Returns array of dictionaries with keys @"peerId" (NSNumber), @"name" (NSString), @"role" (NSNumber/OCTToxGroupRole).

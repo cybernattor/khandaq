@@ -14,7 +14,9 @@ class ChatBaseTextCell: ChatMovableDateCell {
 
     var bubbleNormalBackground: UIColor?
     var bubbleView: BubbleView!
-    
+    /// KHANDAQ (location row): the place this cell shows the map of, nil on any other row.
+    private var shownLocationKey: NSString?
+
     override func setupWithTheme(_ theme: Theme, model: BaseCellModel) {
         super.setupWithTheme(theme, model: model)
 
@@ -30,10 +32,11 @@ class ChatBaseTextCell: ChatMovableDateCell {
         bubbleView.onLocationTap = nil
         bubbleView.onReplyQuoteTap = nil
         bubbleView.setLocationMapImage(nil)
+        shownLocationKey = nil
         bubbleView.bindReplyQuote(textModel.replyMeta, theme: theme)
         bubbleView.onReplyQuoteTap = textModel.onReplyQuoteTap
         // KHANDAQ (#192): reaction chips + tap-to-toggle (opens the quick bar via the delegate)
-        bubbleView.bindReactions(textModel.reactionsDisplay)
+        bubbleView.bindReactions(textModel.reactionChips)
         bubbleView.onReactionsTap = { [weak self] in
             guard let cell = self else { return }
             cell.delegate?.chatMovableDateCellReactPressed(cell)
@@ -42,7 +45,7 @@ class ChatBaseTextCell: ChatMovableDateCell {
         if textModel.hasLocation,
            let latitude = textModel.locationLatitude,
            let longitude = textModel.locationLongitude {
-            bubbleView.text = String(format: "%.5f, %.5f", latitude, longitude)
+            bubbleView.showLocationCoordinates(LocationMessage.coordinatesText(latitude: latitude, longitude: longitude))
             bubbleView.onLocationTap = { [weak self] in
                 self?.openLocationInMaps(latitude: latitude, longitude: longitude)
             }
@@ -116,32 +119,111 @@ class ChatBaseTextCell: ChatMovableDateCell {
         bubbleView.attributedText = current
     }
 
-    fileprivate func loadLocationMapSnapshot(latitude: Double, longitude: Double) {
-        let cacheKey = NSString(string: String(format: "%.5f,%.5f", latitude, longitude))
+    /// The key a place's map snapshot is cached and matched under.
+    static func mapSnapshotKey(latitude: Double, longitude: Double) -> NSString {
+        return NSString(string: String(format: "%.5f,%.5f", latitude, longitude))
+    }
 
-        if let cachedImage = ChatBaseTextCell.mapSnapshotCache.object(forKey: cacheKey) {
+    /// KHANDAQ (location row): the snapshot comes late, and by then the table may have given this cell
+    /// another row, so it goes on only while the cell still shows the place it was made for. Without
+    /// the check one row's map was drawn on the next row of the log (TestFlight 1.4.33 (142993)).
+    func applyLocationMapSnapshot(_ image: UIImage, forKey key: NSString) {
+        guard shownLocationKey == key else {
+            return
+        }
+        bubbleView.setLocationMapImage(image)
+    }
+
+    fileprivate func loadLocationMapSnapshot(latitude: Double, longitude: Double) {
+        let cacheKey = ChatBaseTextCell.mapSnapshotKey(latitude: latitude, longitude: longitude)
+        shownLocationKey = cacheKey
+
+        if let cachedImage = ChatBaseTextCell.cachedMapSnapshot(latitude: latitude, longitude: longitude) {
             bubbleView.setLocationMapImage(cachedImage)
             return
         }
 
+        // The row is measured now, before the snapshot exists: the tile takes the map's place from the
+        // start and the snapshot only fills it in.
+        bubbleView.showLocationMapPlaceholder()
+
+        ChatBaseTextCell.makeMapSnapshot(latitude: latitude, longitude: longitude) { [weak self] image in
+            self?.applyLocationMapSnapshot(image, forKey: cacheKey)
+        }
+    }
+
+    /// The size of a place's map snapshot, in points.
+    static let mapSnapshotSize = CGSize(width: 260, height: 120)
+
+    /// KHANDAQ (inbox #28, 28.11): the map of a place made before, by a row of a conversation or by the preview of a
+    /// chat, which show one place by one snapshot.
+    static func cachedMapSnapshot(latitude: Double, longitude: Double) -> UIImage? {
+        return mapSnapshotCache.object(forKey: mapSnapshotKey(latitude: latitude, longitude: longitude))
+    }
+
+    /// Makes the map of a place and keeps it for the next row that shows the place. `completion` gets the map on the
+    /// main queue, and never runs when no map could be made (no network).
+    static func makeMapSnapshot(latitude: Double, longitude: Double, completion: @escaping (UIImage) -> Void) {
+        let cacheKey = mapSnapshotKey(latitude: latitude, longitude: longitude)
         let options = MKMapSnapshotter.Options()
         options.region = MKCoordinateRegionMakeWithDistance(
             CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
             800,
             800)
-        options.size = CGSize(width: 260, height: 120)
+        options.size = mapSnapshotSize
         options.scale = UIScreen.main.scale
 
-        MKMapSnapshotter(options: options).start { [weak self] snapshot, _ in
-            guard let self = self, let image = snapshot?.image else {
+        MKMapSnapshotter(options: options).start { snapshot, _ in
+            guard let snapshot = snapshot else {
                 return
             }
+            let place = snapshot.point(for: CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
+            let image = drawPin(on: snapshot.image, at: place)
 
-            ChatBaseTextCell.mapSnapshotCache.setObject(image, forKey: cacheKey)
+            mapSnapshotCache.setObject(image, forKey: cacheKey)
 
             DispatchQueue.main.async {
-                self.bubbleView.setLocationMapImage(image)
+                completion(image)
             }
+        }
+    }
+
+    /// KHANDAQ (owner, 28.11): the pin of the place on its map, drawn into the snapshot, so the conversation and the
+    /// preview of a chat show where on the map it is (the map alone left that to guess): a red head with a white
+    /// dot and a white edge, its point on the place, a soft shadow under the point. Android draws its marker into
+    /// its map the same way (LocationMapSnapshot.drawMarker).
+    static func drawPin(on map: UIImage, at place: CGPoint) -> UIImage {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = map.scale
+        return UIGraphicsImageRenderer(size: map.size, format: format).image { context in
+            map.draw(at: .zero)
+            let cg = context.cgContext
+
+            let radius: CGFloat = 10
+            let head = CGPoint(x: place.x, y: place.y - 2.2 * radius)
+            // The two sides run from the point to where they touch the head: there the radius is square to them.
+            let spread = acos(radius / (place.y - head.y))
+            let pin = UIBezierPath()
+            pin.move(to: place)
+            pin.addArc(withCenter: head, radius: radius,
+                       startAngle: .pi / 2 + spread, endAngle: 2.5 * .pi - spread, clockwise: true)
+            pin.close()
+
+            cg.setFillColor(UIColor.black.withAlphaComponent(0.22).cgColor)
+            cg.fillEllipse(in: CGRect(x: place.x - 5, y: place.y - 2, width: 10, height: 4))
+
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor.black.withAlphaComponent(0.3).cgColor)
+            KQColor.dangerFill.setFill()
+            pin.fill()
+            cg.restoreGState()
+
+            KQColor.fixedWhite.setStroke()
+            pin.lineWidth = 1.5
+            pin.stroke()
+
+            KQColor.fixedWhite.setFill()
+            UIBezierPath(arcCenter: head, radius: 3.5, startAngle: 0, endAngle: 2 * .pi, clockwise: true).fill()
         }
     }
 
@@ -149,7 +231,7 @@ class ChatBaseTextCell: ChatMovableDateCell {
         let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
         let placemark = MKPlacemark(coordinate: coordinate)
         let mapItem = MKMapItem(placemark: placemark)
-        mapItem.name = "Location"
+        mapItem.name = LocationMessage.title
         mapItem.openInMaps()
     }
 

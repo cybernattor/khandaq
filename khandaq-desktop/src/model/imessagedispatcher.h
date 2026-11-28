@@ -27,6 +27,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <tuple>
 
 using DispatchedMessageId = NamedType<size_t, struct SentMessageIdTag, Orderable, Incrementable>;
 Q_DECLARE_METATYPE(DispatchedMessageId)
@@ -57,11 +58,45 @@ public:
     virtual std::pair<DispatchedMessageId, DispatchedMessageId>
     sendExtendedMessage(const QString& content, ExtensionSet extensions) = 0;
 
+    /**
+     * @brief Takes back a message that has not been delivered yet: it is not sent again, and
+     * neither messageComplete nor messageBroken is emitted for it.
+     * @param[in] id Id of a message this dispatcher sent
+     * @return False if this dispatcher keeps no queue to take messages back from
+     */
+    virtual bool cancelMessage(DispatchedMessageId id)
+    {
+        std::ignore = id;
+        return false;
+    }
+
+    /**
+     * @brief KHANDAQ (0.2.57): sends one of our messages again, a message kept in the queue from an
+     * earlier launch or one sent again by hand, as the same message: with the id it had
+     * (Message::wireId) and, when Message::timestamp is valid, the time it had. By default it goes
+     * as a new message, for a dispatcher that gives its messages no ids.
+     * @param[in] message The message as it was sent: its words, without the action prefix
+     * @return Pair of first and last dispatched message IDs
+     */
+    virtual std::pair<DispatchedMessageId, DispatchedMessageId> resendMessage(const Message& message)
+    {
+        return message.extensionSet.none()
+                   ? sendMessage(message.isAction, message.content)
+                   : sendExtendedMessage(message.content, message.extensionSet);
+    }
+
 signals:
     /**
      * @brief Emitted when a message is received and processed
      */
     void messageReceived(const ToxPk& sender, const Message& message);
+
+    /**
+     * @brief KHANDAQ (0.2.63): a message of the history of a group that a member relayed instead
+     * of its author, processed, with the time it was written. Nothing vouches for the author it
+     * names (K-01), so it alerts nobody: nothing that alerts listens here.
+     */
+    void messageSynced(const ToxPk& sender, const Message& message);
 
     /**
      * @brief Emitted when a message is processed and sent
@@ -77,4 +112,12 @@ signals:
     void messageComplete(DispatchedMessageId id);
 
     void messageBroken(DispatchedMessageId id, BrokenMessageReason reason);
+
+    /**
+     * @brief Emitted when a message that waited goes, with the id its chat gave it then, right
+     * before it completes: what the others' edits, deletions and reactions of it point at
+     * @param id Id of the message (messageSent, which had no wireId for it)
+     * @param wireId The id, as Message::wireId holds it
+     */
+    void messageWireIdAssigned(DispatchedMessageId id, const QByteArray& wireId);
 };

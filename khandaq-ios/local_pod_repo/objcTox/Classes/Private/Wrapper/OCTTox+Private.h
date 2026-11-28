@@ -9,6 +9,14 @@
  * Tox functions
  */
 extern void (*_tox_self_get_public_key)(const Tox *tox, uint8_t *public_key);
+extern uint32_t (*_tox_file_send)(Tox *tox, uint32_t friend_number, uint32_t kind, uint64_t file_size, const uint8_t *file_id,
+                                  const uint8_t *filename, size_t filename_length, Tox_Err_File_Send *error);
+
+/**
+ * KHANDAQ (0.2.57): the UTF-8 of a file name in at most TOX_MAX_FILENAME_LENGTH bytes, cut on a whole character and
+ * keeping its extension; nil for an empty name.
+ */
+extern NSData *OCTToxFileNameBytes(NSString *fileName);
 
 /**
  * Callbacks
@@ -99,6 +107,19 @@ tox_group_private_message_cb groupPrivateMessageCallback;
 - (struct Tox_Options) cToxOptionsFromOptions:(OCTToxOptions *)options;
 + (NSString *)binToHexString:(uint8_t *)bin length:(NSUInteger)length;
 + (uint8_t *)hexStringToBin:(NSString *)string;
+
+/**
+ * How many UTF-8 bytes of `message` to send when only `maxLength` fit: all of them when they fit,
+ * otherwise up to the end of the last whole character (grapheme cluster) that fits. Only a single
+ * character longer than `maxLength` is cut, between two of its Unicode scalars.
+ */
++ (NSUInteger)utf8LengthOfMessage:(NSString *)message fittingLength:(NSUInteger)maxLength;
+
+/**
+ * The status of a group as OCTToxDelegate and -groupConnectionStatusForGroupNumber: give it (1 connected,
+ * 0 connecting, -1 disconnected) for the GC_Conn_State the group connection callback passes.
+ */
++ (int32_t)groupConnectionStatusFromCConnectionState:(int32_t)state;
 
 - (BOOL)sendLosslessPacketWithFriendNumber:(OCTToxFriendNumber)friendNumber
                                       bytes:(NSData *)bytes

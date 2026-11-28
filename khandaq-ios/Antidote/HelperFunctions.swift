@@ -5,7 +5,16 @@
 import Foundation
 
 enum KhandaqBranding {
-    static let defaultStatusMessage = "Khandaq is Tox"
+    /// What older builds wrote into every new profile's status. New profiles now start with an empty
+    /// status, as on Android, and profiles still carrying this untouched text are cleared on login.
+    static let legacyDefaultStatusMessage = "Khandaq is Tox"
+
+    static func clearLegacyDefaultStatus(of user: OCTSubmanagerUser) {
+        guard user.userStatusMessage() == legacyDefaultStatusMessage else {
+            return
+        }
+        _ = try? user.setUserStatusMessage("")
+    }
 }
 
 private func isHexString(_ string: String, length: Int) -> Bool {
@@ -53,6 +62,29 @@ private func stripInvisibleFormattingCharacters(_ string: String) -> String {
 /// Returns normalized 76-char Tox address, or nil if input cannot be parsed.
 func normalizedToxAddress(from raw: String) -> String? {
     return normalizeAddressString(raw)
+}
+
+/**
+ A full 76-character Tox ID typed or pasted on its own, normalized; nil for anything else.
+
+ Spaces, line breaks, invisible formatting characters and one `tox:`-style prefix are allowed, but every
+ other character has to be part of the ID. sanitizeAddressInput keeps the hex digits out of any text, so
+ a search like "cafe bead" would turn into hex there; the Air command line must only treat a real ID as
+ one. A 64-character key is not accepted: it is also the length of a group ID.
+ */
+func standaloneToxAddress(from raw: String) -> String? {
+    var text = stripInvisibleFormattingCharacters(raw.uppercased())
+    text = text.components(separatedBy: .whitespacesAndNewlines).joined()
+
+    for prefix in ["TOX://", "KHANDAQ://"] + toxAddressInputPrefixes where text.hasPrefix(prefix) {
+        text = String(text.dropFirst(prefix.count))
+        break
+    }
+
+    guard text.count == Int(kOCTToxAddressLength), text.allSatisfy({ $0.isHexDigit }) else {
+        return nil
+    }
+    return normalizeAddressString(text)
 }
 
 /// Public key prefix (64 hex chars) from a normalized address or sanitized input.

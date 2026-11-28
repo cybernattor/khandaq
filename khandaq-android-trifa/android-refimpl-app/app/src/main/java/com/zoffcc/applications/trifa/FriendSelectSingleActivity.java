@@ -40,7 +40,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
 
 public class FriendSelectSingleActivity extends ListActivity
@@ -68,6 +67,18 @@ public class FriendSelectSingleActivity extends ListActivity
             also_ngc_groups = extras.getInt("ngc_groups", 0);
         }
         Log.i(TAG, "onCreate:also_ngc_groups=" + also_ngc_groups);
+
+        // KHANDAQ (QA 02.10): sharing from the gallery offered only contacts — the share sheet asks for
+        // the local Favorites chat as a target too. Off unless the caller asks (group invites etc.).
+        int also_favorites = 0;
+        if (extras != null)
+        {
+            also_favorites = extras.getInt("favorites", 0);
+        }
+        // KHANDAQ (stage 5): only the Share menu offers the saved chat as a target; when nothing can be chosen,
+        // the words say what this list was for, sending something or inviting someone.
+        final String nothing_to_choose = getString(also_favorites == 1 ? R.string.share_no_targets
+                                                                       : R.string.group_invite_no_friends_available);
 
         String exclude_group_id = null;
         if (extras != null)
@@ -132,7 +143,7 @@ public class FriendSelectSingleActivity extends ListActivity
 
             if (also_ngc_groups == 0 && fl.size() < 1)
             {
-                display_toast(getString(R.string.group_invite_no_friends_available), false, 300);
+                AirComposerNotice.sayOnReturn(nothing_to_choose, false);
                 finish();
                 return;
             }
@@ -142,7 +153,7 @@ public class FriendSelectSingleActivity extends ListActivity
             e.printStackTrace();
             if (also_ngc_groups == 0)
             {
-                display_toast(getString(R.string.group_invite_no_friends_available), false, 300);
+                AirComposerNotice.sayOnReturn(nothing_to_choose, false);
                 finish();
                 return;
             }
@@ -190,6 +201,13 @@ public class FriendSelectSingleActivity extends ListActivity
         {
             friends_list = new ArrayList<>();
 
+            if (also_favorites == 1)
+            {
+                friends_list.add(new FriendSelectSingle(FavoritesChatHelper.displayName(this),
+                                                        FavoritesChatHelper.CHAT_ID,
+                                                        FriendSelectSingle.TYPE_FAVORITES));
+            }
+
             for (FriendList f : fl)
             {
                 if ((f.tox_public_key_string != null) &&
@@ -217,7 +235,8 @@ public class FriendSelectSingleActivity extends ListActivity
                 for (GroupDB g : gr)
                 {
                     // Log.i(TAG, "g___:" + g);
-                    friends_list.add(new FriendSelectSingle("NGC Group: " + g.name, g.group_identifier, 2));
+                    // The row says "Group" under the name in the app's language (FriendSelectSingleAdapter).
+                    friends_list.add(new FriendSelectSingle(group_row_name(g), g.group_identifier, 2));
                 }
             }
             catch(Exception e)
@@ -225,9 +244,10 @@ public class FriendSelectSingleActivity extends ListActivity
                 Log.i(TAG, "onCreate:EE001:add:gr:" +e.getMessage());
             }
 
-            if (also_ngc_groups == 0 && friends_list.size() < 1)
+            // An empty list says why instead of standing empty, for sharing as for inviting.
+            if (friends_list.size() < 1)
             {
-                display_toast(getString(R.string.group_invite_no_friends_available), false, 300);
+                AirComposerNotice.sayOnReturn(nothing_to_choose, false);
                 finish();
                 return;
             }
@@ -236,6 +256,7 @@ public class FriendSelectSingleActivity extends ListActivity
                                                                               R.layout.friend_select_single_single_list_item_view_custom,
                                                                               friends_list);
             this.setListAdapter(adapter);
+            ViewUtil.fitRootToSystemBars(this); // KHANDAQ (inbox #3, 27.11): Android 16 draws this screen edge to edge.
             ListView lv = getListView();
 
             lv.setOnItemClickListener(new AdapterView.OnItemClickListener()
@@ -254,6 +275,10 @@ public class FriendSelectSingleActivity extends ListActivity
                         {
                             String return_ngc_id = "2:" + friends_list.get((int) id).pubkey;
                             data.setData(Uri.parse(return_ngc_id));
+                        }
+                        else if (friends_list.get((int) id).getType() == FriendSelectSingle.TYPE_FAVORITES)
+                        {
+                            data.setData(Uri.parse(FriendSelectSingle.TYPE_FAVORITES + ":" + FavoritesChatHelper.CHAT_ID));
                         }
                         setResult(RESULT_OK, data);
                     }
@@ -276,5 +301,28 @@ public class FriendSelectSingleActivity extends ListActivity
         }
 
         Log.i(TAG, "onCreate:010");
+    }
+
+    /**
+     * KHANDAQ (0.2.56): a group is offered under the name the chat list shows (AirRepository.groupEntry), toxcore's
+     * first. The stored name alone left a group joined by its ID under the start of its ID.
+     */
+    private static String group_row_name(final GroupDB g)
+    {
+        String effective_title = null;
+        if (g.group_identifier != null)
+        {
+            try
+            {
+                effective_title = HelperGroup.get_effective_group_title(
+                        HelperGroup.tox_group_by_groupid__wrapper(g.group_identifier), g.group_identifier);
+            }
+            catch (Throwable e)
+            {
+                // The native group may be gone while the row is still in the database: the stored name then.
+                Log.i(TAG, "group_row_name:EE:" + e.getMessage());
+            }
+        }
+        return HelperGroup.group_list_title(effective_title, g.name, g.group_identifier);
     }
 }

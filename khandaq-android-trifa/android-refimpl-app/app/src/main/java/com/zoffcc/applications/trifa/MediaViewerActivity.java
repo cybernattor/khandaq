@@ -48,6 +48,7 @@ public class MediaViewerActivity extends AppCompatActivity
     {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_media_viewer);
+        ViewUtil.fitRootToSystemBars(this); // KHANDAQ (inbox #3, 27.11): Android 16 draws this screen edge to edge.
 
         photoView = findViewById(R.id.media_photo_view);
         playerView = findViewById(R.id.media_player_view);
@@ -60,6 +61,8 @@ public class MediaViewerActivity extends AppCompatActivity
         final String exportPath = getIntent().getStringExtra(ChatMediaHelper.EXTRA_EXPORT_PATH);
         final boolean storageFramework = "1".equals(getIntent().getStringExtra(ChatMediaHelper.EXTRA_STORAGE_FRAMEWORK));
         final String mimeType = getIntent().getStringExtra(ChatMediaHelper.EXTRA_MIME_TYPE);
+        ChatFileShare.bindMoreButton(this, () -> shareSource(vfsPath, exportPath, storageFramework, mimeType),
+                                     loadingView);
 
         if (ChatMediaHelper.MODE_VIDEO.equals(mode))
         {
@@ -71,9 +74,25 @@ public class MediaViewerActivity extends AppCompatActivity
         }
     }
 
+    /**
+     * KHANDAQ (Khandaq Testers 8263): what Share and Open in another app hand over. A video the viewer has
+     * already decrypted to play goes as that plain copy, which is not decrypted a second time.
+     */
+    private ChatFileShare.Source shareSource(final String vfsPath, final String exportPath,
+                                             final boolean storageFramework, final String mimeType)
+    {
+        if ((currentPlaybackUri != null) && "file".equals(currentPlaybackUri.getScheme()))
+        {
+            return new ChatFileShare.Source(currentPlaybackUri.getPath(), false, null, mimeType);
+        }
+        final boolean exported = (exportPath != null) && !exportPath.isEmpty();
+        return new ChatFileShare.Source(exported ? exportPath : vfsPath, !exported && storageFramework, null,
+                                        mimeType);
+    }
+
     private void failOpenAndFinish()
     {
-        HelperGeneric.display_toast(getString(R.string.chat_opening_file_failed), false, 0);
+        AirComposerNotice.sayOnReturn(getString(R.string.chat_opening_file_failed), true);
         finish();
     }
 
@@ -230,7 +249,7 @@ public class MediaViewerActivity extends AppCompatActivity
     {
         if (!HelperFiletransfer.isMediaFileReadyToView(vfsPath, storageFramework, exportPath))
         {
-            HelperGeneric.display_toast(getString(R.string.chat_media_still_downloading), false, 0);
+            AirComposerNotice.sayOnReturn(getString(R.string.chat_media_still_downloading), false);
             finish();
             return;
         }
@@ -267,7 +286,7 @@ public class MediaViewerActivity extends AppCompatActivity
                         public void run()
                         {
                             loadingView.setVisibility(View.GONE);
-                            HelperGeneric.display_toast(getString(R.string.chat_opening_file_failed), false, 0);
+                            AirComposerNotice.sayOnReturn(getString(R.string.chat_opening_file_failed), true);
                             finish();
                         }
                     });
@@ -330,7 +349,7 @@ public class MediaViewerActivity extends AppCompatActivity
             public void onPlayerError(PlaybackException error)
             {
                 Log.i(TAG, "onPlayerError:" + error.getMessage());
-                HelperGeneric.display_toast("opening file failed", false, 0);
+                AirComposerNotice.sayOnReturn(getString(R.string.chat_opening_file_failed), true);
                 finish();
             }
         });

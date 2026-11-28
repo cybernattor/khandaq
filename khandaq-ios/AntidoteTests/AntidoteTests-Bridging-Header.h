@@ -7,6 +7,7 @@
 #import <objcTox/OCTDefaultFileStorage.h>
 #import <objcTox/OCTFriend.h>
 #import <objcTox/OCTFriendRequest.h>
+#import <objcTox/OCTGroupContactExchange.h>
 #import <objcTox/OCTManager.h>
 #import <objcTox/OCTManagerFactory.h>
 #import <objcTox/OCTManagerConfiguration.h>
@@ -29,6 +30,266 @@
 #import <objcTox/OCTToxEncryptSave.h>
 #import <objcTox/OCTToxConstants.h>
 #import <objcTox/OCTView.h>
+#import <objcTox/OCTPushPreview.h>
+
+// The order of a 1:1 chat (QA-Live 14.11): objcTox's realm manager, declared here so the tests can keep
+// a chat in a Realm of their own, store a file message as sending a file does, and read the chat in the
+// order the app shows it. objcTox is unchanged by these declarations.
+@interface OCTRealmManager : NSObject
+- (instancetype)initWithDatabaseFileURL:(NSURL *)fileURL encryptionKey:(NSData *)encryptionKey;
+- (void)addObject:(OCTObject *)object;
+- (OCTChat *)getOrCreateChatWithFriend:(OCTFriend *)friend;
+- (RLMResults *)objectsWithClass:(Class)class predicate:(NSPredicate *)predicate;
+- (OCTMessageAbstract *)addMessageWithFileNumber:(OCTToxFileNumber)fileNumber
+                                        fileType:(OCTMessageFileType)fileType
+                                        fileSize:(OCTToxFileSize)fileSize
+                                        fileName:(NSString *)fileName
+                                        filePath:(NSString *)filePath
+                                         fileUTI:(NSString *)fileUTI
+                                            chat:(OCTChat *)chat
+                                          sender:(OCTFriend *)sender;
+// QA live F11 (deferred leave): the profile's key-value rows, which keep the chat ids of the pending leaves.
+- (NSString *)ngcValueForKey:(NSString *)key;
+- (BOOL)setNgcValue:(NSString *)value forKey:(NSString *)key;
+// Who can join a group (new groups public by default): the Realm the dossier watches, written as the privacy
+// callback of toxcore writes it.
+@property (strong, nonatomic, readonly) RLMRealm *realm;
+// The group settings and the dossier while objcTox stores what toxcore holds of a group: its writes, made
+// through the queue of the realm manager.
+- (void)updateGroupPrivacyState:(OCTToxGroupPrivacyState)privacyState forChat:(OCTChat *)chat;
+- (void)updateGroupVoiceState:(OCTToxGroupVoiceState)voiceState forChat:(OCTChat *)chat;
+// KHANDAQ (notification parity, 2026-11-20): the rows the history sync stores, the unread count and the badges read
+// as they are stored, the author's key included.
+- (OCTMessageAbstract *)addGroupSyncedMessageWithText:(NSString *)text
+                                                 type:(OCTToxMessageType)type
+                                                 chat:(OCTChat *)chat
+                                               peerId:(uint32_t)peerId
+                                             peerName:(NSString *)peerName
+                                      senderPubkeyHex:(NSString *)senderPubkeyHex
+                                            messageId:(OCTToxMessageId)messageId
+                                         dateInterval:(NSTimeInterval)dateInterval;
+- (OCTMessageAbstract *)addGroupSyncedMessageWithFileName:(NSString *)fileName
+                                                 fileSize:(uint64_t)fileSize
+                                                 filePath:(NSString *)filePath
+                                                 fileType:(OCTMessageFileType)fileType
+                                                     chat:(OCTChat *)chat
+                                                   peerId:(uint32_t)peerId
+                                                 peerName:(NSString *)peerName
+                                          senderPubkeyHex:(NSString *)senderPubkeyHex
+                                                  fileUTI:(NSString *)fileUTI
+                                       groupMsgIdHashHex:(NSString *)groupMsgIdHashHex
+                                             dateInterval:(NSTimeInterval)dateInterval;
+// Tester 21.11 (8256/8257/8261): the chat of a group made on a Tox of the test's own, and the plain removal of rows
+// that the app used for the group messages deleted on this device.
+- (OCTChat *)getOrCreateGroupChatWithGroupNumber:(uint32_t)groupNumber
+                                       chatIdHex:(NSString *)chatIdHex
+                                       groupName:(NSString *)groupName
+                                    privacyState:(OCTToxGroupPrivacyState)privacyState;
+- (void)removeMessages:(NSArray<OCTMessageAbstract *> *)messages;
+// KHANDAQ (inbox #10, 27.11): what a chat keeps of the messages removed from it, for the replies that quote them, and
+// the removal of a whole conversation, which takes it with the replies.
+- (void)removeAllMessagesInChat:(OCTChat *)chat removeChat:(BOOL)removeChat;
+- (NSArray<NSString *> *)deletedReplyTargetsInChatWithUniqueIdentifier:(NSString *)chatUniqueIdentifier
+    NS_SWIFT_NAME(deletedReplyTargets(inChatWithUniqueIdentifier:));
+// Beta 8253 (an edited note of Saved Messages): the Saved chat and a note in it as the app keeps them, and a text
+// to a friend as objcTox stores one it sent.
+- (OCTChat *)getOrCreateSavedMessagesChat;
+- (OCTMessageAbstract *)addSavedTextMessage:(NSString *)text toChat:(OCTChat *)chat;
+- (OCTMessageAbstract *)addMessageWithText:(NSString *)text
+                                      type:(OCTToxMessageType)type
+                                      chat:(OCTChat *)chat
+                                    sender:(OCTFriend *)sender
+                                 messageId:(OCTToxMessageId)messageId
+                              msgv3HashHex:(NSString *)msgv3HashHex
+                                  sentPush:(BOOL)sentPush
+                                    tssent:(UInt32)tssent
+                                    tsrcvd:(UInt32)tsrcvd;
+// 26.11.2026 (DESIGN-group-contacts-private-mentions.md): the two queries the group history sync serves from, which
+// must never hand out a private message.
+- (NSArray<OCTMessageAbstract *> *)groupMessagesForHistorySyncInChat:(OCTChat *)chat;
+- (NSArray<NSData *> *)groupHistorySyncPacketsForGroupNumber:(uint32_t)groupNumber
+                                         packetFromMessage:(NSData *(^)(OCTMessageAbstract *message))packetBlock;
+@end
+
+// 26.11.2026 (DESIGN-group-contacts-private-mentions.md): the builder of the group history sync's packets, which
+// refuses a private message as the queries above do. objcTox is unchanged by these declarations.
+@interface OCTNgcGroupHistSync : NSObject
+- (instancetype)initWithSendPrivatePacketBlock:(BOOL (^)(uint32_t groupNumber, uint32_t peerId, NSData *packet, NSError **error))sendPrivatePacketBlock
+                            peerPublicKeyBlock:(NSString *(^)(uint32_t groupNumber, uint32_t peerId))peerPublicKeyBlock
+                        peerNameForPeerIdBlock:(NSString *(^)(uint32_t groupNumber, uint32_t peerId))peerNameForPeerIdBlock
+                          defaultPeerNameBlock:(NSString *(^)(void))defaultPeerNameBlock
+                            selfPublicKeyBlock:(NSString *(^)(uint32_t groupNumber))selfPublicKeyBlock
+                       peerIdForPublicKeyBlock:(uint32_t (^)(uint32_t groupNumber, NSString *publicKeyHex))peerIdForPublicKeyBlock
+                            isPublicGroupBlock:(BOOL (^)(uint32_t groupNumber))isPublicGroupBlock
+                               selfPeerIdBlock:(uint32_t (^)(uint32_t groupNumber))selfPeerIdBlock
+                                  peerIdsBlock:(NSArray<NSNumber *> *(^)(uint32_t groupNumber))peerIdsBlock
+                             chatForGroupBlock:(OCTChat *(^)(uint32_t groupNumber, BOOL createIfNeeded))chatForGroupBlock
+                           messagesToSyncBlock:(NSArray<OCTMessageAbstract *> *(^)(OCTChat *chat))messagesToSyncBlock
+                            messageExistsBlock:(BOOL (^)(OCTChat *chat, uint32_t messageId, uint32_t peerId, NSString *senderPubkeyHex, NSString *peerName, NSString *text, NSTimeInterval dateInterval))messageExistsBlock
+                               fileExistsBlock:(BOOL (^)(OCTChat *chat, NSString *msgIdHashHex))fileExistsBlock
+                      insertSyncedMessageBlock:(OCTMessageAbstract *(^)(OCTChat *chat, NSString *text, OCTToxMessageType type, uint32_t peerId, NSString *peerName, NSString *senderPubkeyHex, uint32_t messageId, NSTimeInterval dateInterval))insertSyncedMessageBlock
+                         insertSyncedFileBlock:(OCTMessageAbstract *(^)(OCTChat *chat, NSString *fileName, NSString *filePath, uint64_t fileSize, NSString *fileUTI, uint32_t peerId, NSString *peerName, NSString *senderPubkeyHex, NSString *msgIdHashHex, NSTimeInterval dateInterval))insertSyncedFileBlock
+                   incomingFilesDirectoryBlock:(NSString *(^)(uint32_t groupNumber))incomingFilesDirectoryBlock
+                                  fileUTIBlock:(NSString *(^)(NSString *fileName))fileUTIBlock
+                            isBlockedPeerBlock:(BOOL (^)(uint32_t groupNumber, uint32_t peerId))isBlockedPeerBlock
+                          deliveryReceiptBlock:(void (^)(OCTChat *chat, uint32_t messageId, uint32_t peerId))deliveryReceiptBlock
+                     fileSyncConfirmationBlock:(void (^)(OCTChat *chat, NSString *msgIdHashHex, uint32_t syncerPeerId))fileSyncConfirmationBlock;
+- (NSData *)buildSyncPacketForMessage:(OCTMessageAbstract *)message groupNumber:(uint32_t)groupNumber
+    NS_SWIFT_NAME(syncPacket(for:groupNumber:));
+// Tester 21.11 (8256/8261): the history sync of a group, handed a member's packet as toxcore hands it over.
+- (void)handleIncomingPrivatePacketWithGroupNumber:(uint32_t)groupNumber peerId:(uint32_t)peerId data:(NSData *)data;
+@end
+
+// 26.11.2026 (DESIGN-group-contacts-private-mentions.md): the offers of the member-to-contact exchange, which the
+// accept over the group and the contact request with the offer's nonce each take, only one of them. objcTox is
+// unchanged by these declarations.
+@interface OCTGroupContactPendingOffer : NSObject
+@property (nonatomic, copy, readonly) NSString *memberPublicKeyHex;
+@property (nonatomic, copy, readonly) NSString *nonceHex;
+- (instancetype)initWithGroupChatIdHex:(NSString *)groupChatIdHex
+                    memberPublicKeyHex:(NSString *)memberPublicKeyHex
+                            memberName:(NSString *)memberName
+                              nonceHex:(NSString *)nonceHex
+                                sentAt:(NSTimeInterval)sentAt;
+@end
+
+@interface OCTGroupContactStore : NSObject
+- (instancetype)initWithRealmManager:(OCTRealmManager *)realmManager;
+- (void)savePendingOffer:(OCTGroupContactPendingOffer *)offer;
+- (OCTGroupContactPendingOffer *)takePendingOfferToMember:(NSString *)memberPublicKeyHex
+                                                  inGroup:(NSString *)groupChatIdHex
+                                                 nonceHex:(NSString *)nonceHex
+                                                       at:(NSTimeInterval)now;
+- (OCTGroupContactPendingOffer *)takePendingOfferWithNonceHex:(NSString *)nonceHex at:(NSTimeInterval)now;
+@end
+
+// Tester 21.11 (8256/8261): the group messages deleted on this device, which the history sync and a resend do not
+// store again; and the base name of a group file, which a deleted file is also known by.
+@interface OCTGroupMessageTombstones : NSObject
++ (NSTimeInterval)retention;
++ (NSUInteger)capacityPerChat;
++ (NSString *)storeKeyForChatIdHex:(NSString *)chatIdHex chatUniqueIdentifier:(NSString *)chatUniqueIdentifier;
+- (instancetype)initWithGetValueBlock:(NSString *(^)(NSString *key))getValueBlock
+                        setValueBlock:(BOOL (^)(NSString *key, NSString *value))setValueBlock;
+- (void)recordMessages:(NSArray<OCTMessageAbstract *> *)messages storeKey:(NSString *)storeKey now:(NSTimeInterval)now;
+- (BOOL)isDeletedTextInStoreKey:(NSString *)storeKey
+                      messageId:(uint32_t)messageId
+                           text:(NSString *)text
+                      authorKey:(NSString *)authorKey
+                     authorName:(NSString *)authorName
+                   dateInterval:(NSTimeInterval)dateInterval
+                  windowSeconds:(NSTimeInterval)windowSeconds
+                            now:(NSTimeInterval)now;
+- (BOOL)isDeletedFileInStoreKey:(NSString *)storeKey msgIdHashHex:(NSString *)msgIdHashHex now:(NSTimeInterval)now;
+- (BOOL)isDeletedFileInStoreKey:(NSString *)storeKey
+                       baseName:(NSString *)baseName
+                       fileSize:(uint64_t)fileSize
+                   dateInterval:(NSTimeInterval)dateInterval
+                            now:(NSTimeInterval)now;
+- (NSUInteger)countInStoreKey:(NSString *)storeKey now:(NSTimeInterval)now;
+@end
+
+NSString *OCTGroupFileBaseName(NSString *fileName);
+
+// Redesign stage 3, item 10: the receive paths of the KQ packets (1:1 186, 187, 188 and group 0x41,
+// 0x42, 0x43), declared here so the tests can hand them the bytes Android sends. objcTox is unchanged.
+void friendLosslessPacketCallback(void *cTox, uint32_t friendNumber, const uint8_t *data, size_t length, void *userData);
+
+// QA live F11 (deferred leave): the leaves that wait for the leave notice's resends, declared here so the tests can
+// keep their books and run the glue that leaves them on a Tox made without the network. The arrays of leaves that
+// objcTox returns are untyped: objcTox is in the app and in this bundle ("implemented in both"), and an array of its
+// leaves does not bridge to a Swift array of the class, so the tests read them by key.
+@interface OCTGroupPendingLeave : NSObject
+@property (nonatomic, assign, readonly) OCTToxGroupNumber groupNumber;
+@property (nonatomic, copy, readonly) NSString *chatIdHex;
+@property (nonatomic, copy, readonly) NSString *partMessage;
+@property (nonatomic, assign, readonly) NSTimeInterval dueAt;
+- (instancetype)initWithGroupNumber:(OCTToxGroupNumber)groupNumber chatIdHex:(NSString *)chatIdHex partMessage:(NSString *)partMessage dueAt:(NSTimeInterval)dueAt;
+@end
+
+@interface OCTGroupPendingLeaves : NSObject
++ (NSTimeInterval)delay;
++ (BOOL)leaveWaitsForNoticeSent:(BOOL)noticeSent confirmedPeerCount:(uint32_t)confirmedPeerCount;
++ (NSArray<NSString *> *)chatIdHexesFromSerialized:(NSString *)serialized;
+@property (nonatomic, assign, readonly) NSUInteger count;
+- (OCTGroupPendingLeave *)recordLeaveOfGroupNumber:(OCTToxGroupNumber)groupNumber chatIdHex:(NSString *)chatIdHex partMessage:(NSString *)partMessage at:(NSTimeInterval)now;
+- (BOOL)removeEntry:(OCTGroupPendingLeave *)entry;
+- (BOOL)containsGroupNumber:(OCTToxGroupNumber)groupNumber;
+- (NSArray *)entriesForChatIdHex:(NSString *)chatIdHex;
+- (NSArray *)dueEntriesAt:(NSTimeInterval)now;
+- (NSArray *)allEntries;
+- (NSTimeInterval)nextDueAt;
+- (NSString *)serializedChatIds;
+@end
+
+@interface OCTSubmanagerGroupsImpl : NSObject
+- (BOOL)handleIncomingGroupEditPacketWithGroupNumber:(OCTToxGroupNumber)groupNumber peerId:(uint32_t)peerId data:(NSData *)data;
+- (BOOL)handleIncomingGroupDeletePacketWithGroupNumber:(OCTToxGroupNumber)groupNumber peerId:(uint32_t)peerId data:(NSData *)data;
+- (BOOL)handleIncomingGroupReactionPacketWithGroupNumber:(OCTToxGroupNumber)groupNumber peerId:(uint32_t)peerId data:(NSData *)data;
+// 0.2.63: the reaction packet on a group file names the file's author (nil or not 64 hex digits: zero).
+- (NSData *)kqGroupReactionPacketForMsgIdHash:(NSString *)msgIdHashHex authorHex:(NSString *)authorHex emoji:(NSString *)emoji add:(BOOL)add;
+// QA live F11: the leave notice that tells a member who leaves from an app that closes.
++ (NSData *)groupLeaveNoticePacket;
++ (BOOL)isGroupLeaveNoticePacket:(NSData *)data;
++ (BOOL)groupExitEndsMembership:(OCTToxGroupExitType)exitType saidItWasLeaving:(BOOL)saidItWasLeaving;
++ (NSString *)groupExitSystemMessageFormatKey:(OCTToxGroupExitType)exitType saidItWasLeaving:(BOOL)saidItWasLeaving;
+- (BOOL)noteGroupLeaveNoticeForChatKey:(NSString *)chatKey peerId:(uint32_t)peerId publicKeyHex:(NSString *)publicKeyHex at:(NSTimeInterval)now;
+- (BOOL)takeGroupLeaveNoticeForChatKey:(NSString *)chatKey peerId:(uint32_t)peerId at:(NSTimeInterval)now publicKeyHex:(NSString **)publicKeyHex;
+- (void)forgetGroupLeaveNoticeForChatKey:(NSString *)chatKey peerId:(uint32_t)peerId;
+// QA live F11: a member that said it is leaving is out of the members at once, until its exit or the window.
+- (BOOL)isGroupPeerLeavingForChatKey:(NSString *)chatKey peerId:(uint32_t)peerId publicKeyHex:(NSString *)publicKeyHex at:(NSTimeInterval)now;
+- (BOOL)hasGroupLeaveNoticesForChatKey:(NSString *)chatKey;
+- (void)forgetGroupLeaveNoticesForChatKey:(NSString *)chatKey publicKeyHex:(NSString *)publicKeyHex;
+// QA live F11 (deferred leave): the glue around OCTGroupPendingLeaves.
+- (BOOL)leaveGroupWithNumber:(OCTToxGroupNumber)groupNumber partMessage:(NSString *)partMessage error:(NSError **)error;
+@property (nonatomic, strong, readonly) OCTGroupPendingLeaves *pendingGroupLeaves;
+- (BOOL)isGroupNumberBeingLeft:(OCTToxGroupNumber)groupNumber;
+- (NSUInteger)leaveGroupsOfPendingLeaves:(NSArray<OCTGroupPendingLeave *> *)entries event:(NSString *)event onTox:(OCTTox *)tox;
+- (NSArray *)leavePendingGroupsBeforeRejoinOfChatIdHex:(NSString *)chatIdHex onTox:(OCTTox *)tox;
+- (OCTToxGroupNumber)groupNumberInToxForChatIdHex:(NSString *)chatIdHex onTox:(OCTTox *)tox;
+- (void)recordPendingGroupLeaveOfGroupNumber:(OCTToxGroupNumber)groupNumber chatIdHex:(NSString *)chatIdHex partMessage:(NSString *)partMessage;
+- (void)leaveGroupsOfStoredPendingLeaves;
+- (void)leavePendingGroupsNow;
+// Tester 21.11 (8256/8261): the history sync as the submanager sets it up, with its dedup and its store.
+@property (nonatomic, strong) OCTNgcGroupHistSync *histSync;
+- (void)setupHistSyncIfNeeded;
+@end
+
+// KHANDAQ (msgV3 receipt shown as "_"): the 1:1 message receive path and the msgV3 receipt sender,
+// declared here so MsgV3ReceiptTests can check which message gets a receipt. cType is a
+// TOX_MESSAGE_TYPE (0 normal, 1 action, 2 receipt).
+void friendMessageCallback(void *cTox, uint32_t friendNumber, uint32_t cType, const uint8_t *cMessage, size_t length, void *userData);
+
+@interface OCTSubmanagerChatsImpl : NSObject
+@property (strong, nonatomic, readonly) NSOperationQueue *sendMessageQueue;
+- (void)tox:(OCTTox *)tox sendFriendHighlevelACK:(NSString *)message friendNumber:(OCTToxFriendNumber)friendNumber msgv3HashHex:(NSString *)msgv3HashHex sendTimestamp:(uint32_t)sendTimestamp;
+@end
+
+// KHANDAQ (calls stage, 26.11): objcTox's view of the remote video, declared here so the tests can feed it frames
+// and read the size it takes from them. objcTox is unchanged by these declarations.
+#import <CoreVideo/CoreVideo.h>
+@interface OCTVideoView : UIView
++ (instancetype)view;
+- (void)enqueuePixelBuffer:(CVPixelBufferRef)pixelBuffer;
+@end
+
+// KHANDAQ (calls, 27.11): the rate a call sends its video at, declared here so the tests can follow it as toxav's
+// loss suggestions and the seconds come.
+@interface OCTVideoBitRateAdapter : NSObject
+@property (nonatomic, assign, readonly) OCTToxAVVideoBitRate startBitRate;
+@property (nonatomic, assign, readonly) OCTToxAVVideoBitRate floorBitRate;
+@property (nonatomic, assign, readonly) OCTToxAVVideoBitRate ceilingBitRate;
+@property (nonatomic, assign, readonly) OCTToxAVVideoBitRate bitRate;
++ (nonnull instancetype)adapterForCalls NS_SWIFT_NAME(forCalls());
+- (void)restartAt:(NSTimeInterval)now;
+- (BOOL)takeLossSuggestion:(OCTToxAVVideoBitRate)suggestedBitRate at:(NSTimeInterval)now;
+- (BOOL)tickAt:(NSTimeInterval)now;
+@end
+
+// KHANDAQ (calls, 27.11): the sizes a call's camera is asked for, declared here so a test can read them.
+@interface OCTVideoEngine : NSObject
++ (nonnull NSArray<NSString *> *)capturePresetsInOrder;
+@end
 
 #undef LOG_INFO
 #undef LOG_DEBUG

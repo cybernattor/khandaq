@@ -28,8 +28,10 @@
 #import <objcTox/OCTSubmanagerUser.h>
 #import <objcTox/OCTTox.h>
 #import <objcTox/OCTToxEncryptSave.h>
+#import <objcTox/OCTToxEncryptSaveConstants.h>
 #import <objcTox/OCTToxConstants.h>
 #import <objcTox/OCTView.h>
+#import <objcTox/OCTPushPreview.h>
 
 #undef LOG_INFO
 #undef LOG_DEBUG

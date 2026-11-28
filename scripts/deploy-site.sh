@@ -77,7 +77,11 @@ if [[ "${1:-}" == "--rollback" ]]; then
     exit 1
   fi
   echo "    восстановленный сайт собран из $RB_SHA"
-  python3 "$ROOT/scripts/verify-site-deploy.py" --sha "$RB_SHA"
+  # KHANDAQ (0.2.66): the desktop update manifest served now is the snapshot's, not this checkout's.
+  # Apps that verified a newer one refuse it (its serial is lower) until a release publishes a
+  # manifest with a higher serial; the rest are offered what the snapshot offers.
+  echo "    desktop update manifest: the snapshot's; apps that saw a newer one wait for the next release"
+  python3 "$ROOT/scripts/verify-site-deploy.py" --sha "$RB_SHA" --kept-update-manifest
   exit $?
 fi
 
@@ -103,6 +107,10 @@ python3 "$ROOT/scripts/generate-security-headers.py"
 python3 "$ROOT/scripts/generate-security-headers.py" --check
 python3 "$ROOT/scripts/check-security-txt.py"
 python3 "$ROOT/scripts/vendor-webfonts.py" --check
+# KHANDAQ (redesign E23, 2026-11-11): /assets/ is cached for a week and /style.css for an hour. A page
+# whose ?v= stamp does not match the file it links would meet the visitor's cached copy, so the deploy
+# refuses instead of restamping on its own; scripts/version-site-assets.py restamps on purpose.
+python3 "$ROOT/scripts/version-site-assets.py" --check
 
 # KHANDAQ: Android is now distributed via Google Play (official), so the website no longer hosts a
 # sideload/debug APK. (This also closes KHQ-01: a debug-signed APK could previously be published here
@@ -125,11 +133,17 @@ drop_stale_sig() {
   done
 }
 
+# KHANDAQ (0.2.66): the downloads the desktop app updates from that this run staged from dist/. The
+# update manifest is written from these files and nothing else, and above all never from a file
+# fetched from the server further down: the manifest tells every app which bytes to install.
+UPDATE_STAGED=()
+
 echo "==> Package desktop/mobile mirrors (optional — skip missing)"
 if [[ -d "$ROOT/dist/macos/khandaq.app" ]]; then
   rm -f "$DL/khandaq-macos.zip"
   ditto -c -k --keepParent "$ROOT/dist/macos/khandaq.app" "$DL/khandaq-macos.zip"
   drop_stale_sig khandaq-macos.zip
+  UPDATE_STAGED+=("$DL/khandaq-macos.zip")
 fi
 if [[ -f "$ROOT/dist/linux/khandaq" && -f "$ROOT/dist/linux/khandaq.bin" && -d "$ROOT/dist/linux/lib" ]]; then
   # Only ship the -portable name; the bare khandaq-linux-x86_64.tar.gz was an
@@ -139,6 +153,7 @@ if [[ -f "$ROOT/dist/linux/khandaq" && -f "$ROOT/dist/linux/khandaq.bin" && -d "
     khandaq khandaq.bin lib plugins khandaq.desktop org.khandaq.messenger.appdata.xml INSTALL.txt 2>/dev/null \
     || tar -C "$ROOT/dist/linux" -czf "$DL/khandaq-linux-x86_64-portable.tar.gz" khandaq khandaq.bin lib INSTALL.txt
   drop_stale_sig khandaq-linux-x86_64-portable.tar.gz khandaq-linux-x86_64.tar.gz
+  UPDATE_STAGED+=("$DL/khandaq-linux-x86_64-portable.tar.gz")
 fi
 # KHANDAQ (re-audit 2026-08-22, W-02 — root cause): this line used to end the deploy.
 #
@@ -155,6 +170,7 @@ if [[ -n "$DEB" && -f "$DEB" ]]; then
   DEB_VER="$(basename "$DEB" | sed -n 's/khandaq-messenger_\(.*\)_amd64\.deb/\1/p')"
   cp -f "$DEB" "$DL/khandaq-messenger_amd64.deb"
   drop_stale_sig khandaq-messenger_amd64.deb
+  UPDATE_STAGED+=("$DL/khandaq-messenger_amd64.deb")
   if [[ -n "$DEB_VER" ]]; then
     cp -f "$DEB" "$DL/khandaq-messenger_${DEB_VER}_amd64.deb"
     drop_stale_sig "khandaq-messenger_${DEB_VER}_amd64.deb"
@@ -162,7 +178,33 @@ if [[ -n "$DEB" && -f "$DEB" ]]; then
 fi
 WIN_EXE="$ROOT/dist/windows/x86_64/khandaq-windows-installer.exe"
 [[ -f "$WIN_EXE" ]] || WIN_EXE="$ROOT/dist/windows/x86_64/Khandaq-installer.exe"
-[[ -f "$WIN_EXE" ]] && { cp -f "$WIN_EXE" "$DL/khandaq-windows-installer.exe"; drop_stale_sig khandaq-windows-installer.exe; }
+if [[ -f "$WIN_EXE" ]]; then
+  cp -f "$WIN_EXE" "$DL/khandaq-windows-installer.exe"
+  drop_stale_sig khandaq-windows-installer.exe
+  UPDATE_STAGED+=("$DL/khandaq-windows-installer.exe")
+fi
+# KHANDAQ (desktop release v0.2.47): the portable zip is the Windows download the site leads with, and
+# nothing staged it: every deploy carried over the zip it found on the server, so a new Windows build
+# would have gone out as a new installer beside the old zip. CI names it khandaq-<arch>-Release.zip
+# (khandaq-desktop/windows/cross-compile/build.sh); the release asset is khandaq-windows-x86_64.zip.
+WIN_ZIP="$ROOT/dist/windows/x86_64/khandaq-windows-x86_64.zip"
+[[ -f "$WIN_ZIP" ]] || WIN_ZIP="$ROOT/dist/windows/x86_64/khandaq-x86_64-Release.zip"
+if [[ -f "$WIN_ZIP" ]]; then
+  cp -f "$WIN_ZIP" "$DL/khandaq-windows-x86_64.zip"
+  drop_stale_sig khandaq-windows-x86_64.zip
+  UPDATE_STAGED+=("$DL/khandaq-windows-x86_64.zip")
+fi
+
+# KHANDAQ (0.2.66): the manifest the desktop app updates from, made from what was staged above. The
+# generator reads each version from the program inside the artifact and refuses a build that is not
+# the exact release tag, a QA build, and a platform going back to an older version. Platforms not
+# staged in this run keep their entry while SHA256SUMS.txt still lists the same bytes for them. A
+# manifest that changes gets a higher serial and loses its old signature, so the signer below signs
+# it in its own namespace. Only a run that wrote it here publishes it (below, last).
+if [[ ${#UPDATE_STAGED[@]} -gt 0 ]]; then
+  echo "==> Desktop update manifest"
+  python3 "$ROOT/scripts/generate-desktop-update-manifest.py" "${UPDATE_STAGED[@]}"
+fi
 
 # KHANDAQ (audit 2026-08-20): MERGE the checksum list, never blindly overwrite it.
 #
@@ -178,34 +220,49 @@ WIN_EXE="$ROOT/dist/windows/x86_64/khandaq-windows-installer.exe"
 # never offering it, because a missing entry reads as "nothing to check" rather than as a failure.
 #
 # Entries computed now win; entries for artifacts not staged this run are carried over.
-( cd "$DL" && {
-    fresh="$(mktemp)"
-    shasum -a 256 khandaq-* 2>/dev/null | sort -u > "$fresh" || true
+#
+# KHANDAQ (0.2.66, review of the first deploy from dist/): a function, because the list is made twice.
+# Here the downloads need their lines, which the update manifest is checked against below; after the
+# signing step, the signatures need theirs (see there).
+merge_checksums() {
+  ( cd "$DL" && {
+      fresh="$(mktemp)"
+      # KHANDAQ (0.2.66): the update manifest is not a download and has its own signature namespace;
+      # the checksum list and verify-desktop-signatures.py treat every line here as a release artifact.
+      for name in khandaq-*; do
+        case "$name" in
+          khandaq-desktop-update.json|khandaq-desktop-update.json.sig) continue ;;
+        esac
+        [[ -f "$name" ]] && shasum -a 256 "$name"
+      done 2>/dev/null | sort -u > "$fresh" || true
 
-    if [[ ! -s "$fresh" && -s SHA256SUMS.txt ]]; then
-      echo "    WARNING: no artifacts staged; leaving the existing SHA256SUMS.txt untouched" >&2
-    else
-      if [[ -s SHA256SUMS.txt ]]; then
-        # Carry over any entry whose FILE is not being republished in this run.
-        #
-        # The filename is extracted by stripping the hash rather than taken as $2, because the two
-        # tools that produce these lines disagree about the separator: macOS `shasum` writes
-        # "HASH  name" while GNU `sha256sum` in binary mode writes "HASH *name". Keying on $2 works
-        # under one and silently duplicates every entry under the other — which is exactly the kind
-        # of difference that shows up only on someone else's machine.
-        awk '
-          function fname(s) { sub(/^[0-9a-fA-F]+[ \t]+\*?/, "", s); return s }
-          NR == FNR { republished[fname($0)] = 1; next }
-          !(fname($0) in republished)
-        ' "$fresh" SHA256SUMS.txt >> "$fresh" || true
+      if [[ ! -s "$fresh" && -s SHA256SUMS.txt ]]; then
+        echo "    WARNING: no artifacts staged; leaving the existing SHA256SUMS.txt untouched" >&2
+      else
+        if [[ -s SHA256SUMS.txt ]]; then
+          # Carry over any entry whose FILE is not being republished in this run.
+          #
+          # The filename is extracted by stripping the hash rather than taken as $2, because the two
+          # tools that produce these lines disagree about the separator: macOS `shasum` writes
+          # "HASH  name" while GNU `sha256sum` in binary mode writes "HASH *name". Keying on $2 works
+          # under one and silently duplicates every entry under the other — which is exactly the kind
+          # of difference that shows up only on someone else's machine.
+          awk '
+            function fname(s) { sub(/^[0-9a-fA-F]+[ \t]+\*?/, "", s); return s }
+            NR == FNR { republished[fname($0)] = 1; next }
+            fname($0) ~ /^khandaq-desktop-update\.json/ { next }
+            !(fname($0) in republished)
+          ' "$fresh" SHA256SUMS.txt >> "$fresh" || true
+        fi
+        # Sorted by filename for a readable published file; correctness comes from the dedup above.
+        awk '{ n = $0; sub(/^[0-9a-fA-F]+[ \t]+\*?/, "", n); print n "\t" $0 }' "$fresh" \
+          | sort -f | cut -f2- > SHA256SUMS.txt
       fi
-      # Sorted by filename for a readable published file; correctness comes from the dedup above.
-      awk '{ n = $0; sub(/^[0-9a-fA-F]+[ \t]+\*?/, "", n); print n "\t" $0 }' "$fresh" \
-        | sort -f | cut -f2- > SHA256SUMS.txt
-    fi
-    rm -f "$fresh"
-  } )
-echo "    SHA256SUMS.txt: $(wc -l < "$DL/SHA256SUMS.txt" 2>/dev/null || echo 0) entries"
+      rm -f "$fresh"
+    } )
+  echo "    SHA256SUMS.txt: $(wc -l < "$DL/SHA256SUMS.txt" 2>/dev/null || echo 0) entries"
+}
+merge_checksums
 
 # KHANDAQ (re-audit 2026-08-22, K-05): bring down anything already published that this checkout does
 # not hold, so it is signed too.
@@ -227,6 +284,9 @@ for name in $REMOTE_FILES; do
   esac
   case "$name" in
     *.sig|*.pub) continue ;;
+    # KHANDAQ (0.2.66): the update manifest is committed with its signature and written only from
+    # artifacts built here; a copy from the server is never taken.
+    khandaq-desktop-update.json) continue ;;
   esac
   if [[ ! -f "$DL/$name" ]]; then
     echo "    fetching $name"
@@ -248,6 +308,28 @@ if [[ -n "${FETCHED_ARTIFACTS// /}" ]]; then
   echo "    доставлено с сервера (подписывать их нельзя):${FETCHED_ARTIFACTS}"
 fi
 
+# KHANDAQ (0.2.65, review of the desktop update): the update manifest goes up only from a run that
+# staged a desktop download and wrote the manifest from it. Otherwise the live one stays as it is: the
+# copy committed in this checkout can be older than the one live, and putting it back would hold the
+# apps on an older release. Before it goes up, every SHA-256 it gives must be the one SHA256SUMS.txt
+# publishes, and every download it names must be here, staged from dist/ or fetched just above, as
+# those bytes: nothing else is uploaded. Then it must take nothing back from the live manifest, read
+# from the server for this comparison and nothing else: not the serial, below which every app that
+# verified the live one refuses to go, and not the version of any platform.
+if [[ ${#UPDATE_STAGED[@]} -gt 0 ]]; then
+  echo "==> Desktop update manifest against the downloads here and the live one"
+  python3 "$ROOT/scripts/generate-desktop-update-manifest.py" --check --with-downloads
+  LIVE_UPDATE="$(mktemp -d "${TMPDIR:-/tmp}/khandaq-live-update.XXXXXX")"
+  trap 'rm -rf "$LIVE_UPDATE"' EXIT
+  # Empty when none is live yet; a copy that fails stops the deploy.
+  ssh "$REMOTE" "if [ -e '$REMOTE_SITE_DIR/downloads/khandaq-desktop-update.json' ]; then cat '$REMOTE_SITE_DIR/downloads/khandaq-desktop-update.json'; fi" > "$LIVE_UPDATE/live.json"
+  python3 "$ROOT/scripts/generate-desktop-update-manifest.py" --against-live "$LIVE_UPDATE/live.json"
+  rm -rf "$LIVE_UPDATE"
+  trap - EXIT
+else
+  echo "==> Desktop update manifest: nothing staged from dist/, the live one stays as it is"
+fi
+
 # KHANDAQ (re-audit 2026-08-22, K-05): sign what is about to be published, with a key that is not
 # this web server. A checksum list beside a download is an integrity check, not a trust anchor —
 # whoever can replace the binary can replace the list, because both come down the same pipe. The
@@ -256,6 +338,20 @@ fi
 # verifies. Authenticode and Developer ID close the rest; see docs/DESKTOP-SIGNING.md.
 echo "==> Sign desktop artifacts"
 bash "$ROOT/scripts/sign-desktop-artifacts.sh"
+
+# KHANDAQ (0.2.66, review of the first deploy from dist/): the checksum list lists the signatures too,
+# and it was made above, before they were. Staging a download drops its old signature, so the list
+# carried over the line of that old signature and had none for a new one: v0.2.66 went out with five
+# lines that did not match and one missing, and `shasum -a 256 -c SHA256SUMS.txt`, which the site
+# tells people to run, failed. Made again now that every signature is beside its artifact, then held
+# to the bytes: every line must match a file here, and every file the server serves is here by now
+# (staged, committed or fetched above), so a line that does not is a list that would go out wrong.
+echo "==> Checksum list, now that every signature is made"
+merge_checksums
+if ! ( cd "$DL" && shasum -a 256 -c --quiet SHA256SUMS.txt ); then
+  echo "ERROR: SHA256SUMS.txt does not match the files in $DL; the deploy stops before the upload" >&2
+  exit 1
+fi
 
 echo "==> Backup Element/Matrix static site on server"
 ssh "$REMOTE" "mkdir -p '$REMOTE_BACKUP_ROOT' && \
@@ -303,7 +399,21 @@ ssh "$REMOTE" "rm -f '$REMOTE_SITE_DIR/downloads/khandaq-android.apk' '$REMOTE_S
 # verify-site-deploy.py refuses a published manifest whose gitSha is null or does not match.
 STAMPED="$(mktemp -t khandaq-manifest)"
 trap 'rm -f "$STAMPED"' EXIT
+# KHANDAQ (SEO, 2026-11-13): the same idea for the stylesheets and the script. pr-cy, after
+# Lighthouse, reported them as unminified. web/ keeps the readable sources; what gets published is
+# their minified form (scripts/site_minify.py), written here by the same script that stamps the
+# pages, so the ?v= every page carries is the hash of exactly these bytes. It refuses to write
+# them if any stamp is stale, and verify-site-deploy.py compares the served files with the stamps.
+PUBLISHED="$(mktemp -d "${TMPDIR:-/tmp}/khandaq-site-assets.XXXXXX")"
+# KHANDAQ (SEO, 2026-11-16): the sitemap pages as served before anything below replaces them, so that
+# the pages this deploy changes, and only those, go to IndexNow once the site is verified. It also
+# stops the deploy here when web/ lost its IndexNow key file (scripts/indexnow-submit.py).
+INDEXNOW_BEFORE="$(mktemp -t khandaq-indexnow)"
+trap 'rm -rf "$STAMPED" "$PUBLISHED" "$INDEXNOW_BEFORE"' EXIT
 python3 "$ROOT/scripts/generate-release-manifest.py" --stamp "$STAMPED"
+python3 "$ROOT/scripts/version-site-assets.py" --out "$PUBLISHED"
+python3 "$ROOT/scripts/indexnow-submit.py" snapshot --out "$INDEXNOW_BEFORE"
+INDEXNOW_KEY="$(python3 "$ROOT/scripts/indexnow-submit.py" key)"
 
 # KHANDAQ (re-audit 2026-08-22, W-02): upload to a staging directory, then replace.
 #
@@ -318,15 +428,57 @@ python3 "$ROOT/scripts/generate-release-manifest.py" --stamp "$STAMPED"
 # file is never served.
 INCOMING="$REMOTE_SITE_DIR.incoming"
 ssh "$REMOTE" "rm -rf '$INCOMING' && mkdir -p '$INCOMING/downloads' '$INCOMING/.well-known'"
-scp -p "$WEB/index.html" "$WEB/changelog.html" "$WEB/changelog.json" "$WEB/404.html" "$WEB/privacy.html" "$WEB/style.css" "$WEB/robots.txt" "$WEB/sitemap.xml" "$REMOTE:$INCOMING/"
+scp -p "$WEB/index.html" "$WEB/changelog.html" "$WEB/changelog.json" "$WEB/404.html" "$WEB/privacy.html" "$WEB/robots.txt" "$WEB/llms.txt" "$WEB/sitemap.xml" "$REMOTE:$INCOMING/"
+# KHANDAQ (SEO, 2026-11-13): the files that prove ownership of the site to Google Search Console and
+# Yandex Webmaster. Both services fetch them from the site root again from time to time and drop the
+# verification once they are gone, so they stay for good, byte for byte as the services issued them.
+# verify-site-deploy.py checks that each answers 200, text/html, with no redirect and these bytes.
+scp -p "$WEB/googleed8b77188642d163.html" "$WEB/yandex_3641f7482369653c.html" "$REMOTE:$INCOMING/"
+# KHANDAQ (SEO, 2026-11-16): the IndexNow key file. The engines fetch it to check every submission,
+# so it stays for good too; verify-site-deploy.py checks it is 200, text/plain, the committed bytes.
+scp -p "$WEB/$INDEXNOW_KEY.txt" "$REMOTE:$INCOMING/"
 scp -p "$STAMPED" "$REMOTE:$INCOMING/release-manifest.json"
 scp -pr "$WEB/assets" "$REMOTE:$INCOMING/"
+# style.css, assets/site.js and assets/tokens.css as published: minified, over the readable copies
+# of assets/ that the line above has just sent. Order matters.
+scp -pr "$PUBLISHED"/* "$REMOTE:$INCOMING/"
+# KHANDAQ (redesign 2026-11): the Russian site is its own folder (/ru/), so it needs its own copy;
+# verify-site-deploy.py checks the /ru/ pages and fails the deploy if this line goes missing.
+scp -pr "$WEB/ru" "$REMOTE:$INCOMING/"
 scp -p "$WEB/.well-known/security.txt" "$REMOTE:$INCOMING/.well-known/security.txt"
-scp -p "$DL"/* "$REMOTE:$INCOMING/downloads/" 2>/dev/null || true
+# KHANDAQ (0.2.65, review of the desktop update): a download that fails to go up stops the deploy;
+# this line used to end in 2>/dev/null || true, and a manifest naming bytes that never arrived would
+# have gone live. The update manifest and its signature are not among these: they go up last, below.
+DOWNLOADS=()
+for f in "$DL"/*; do
+  [[ -f "$f" ]] || continue
+  case "$(basename "$f")" in
+    khandaq-desktop-update.json|khandaq-desktop-update.json.sig) continue ;;
+  esac
+  DOWNLOADS+=("$f")
+done
+if [[ ${#DOWNLOADS[@]} -gt 0 ]]; then
+  scp -p "${DOWNLOADS[@]}" "$REMOTE:$INCOMING/downloads/"
+fi
 ssh "$REMOTE" "set -e
   mkdir -p '$REMOTE_SITE_DIR/downloads' '$REMOTE_SITE_DIR/.well-known'
   cp -a --remove-destination '$INCOMING/.' '$REMOTE_SITE_DIR/'
   rm -rf '$INCOMING'"
+# KHANDAQ (0.2.65, review of the desktop update): the update manifest last, once every download it
+# names is in place, so that an app that reads it finds those bytes. The signature first, then the
+# manifest, each renamed into place: a reader gets the old file or the new one, never half of one.
+# Between the two renames the old manifest meets the new signature, and an app checking just then
+# refuses it and tries again within the hour, which is the safe way to be wrong.
+if [[ ${#UPDATE_STAGED[@]} -gt 0 ]]; then
+  echo "==> Desktop update manifest, last"
+  UPDATE_INCOMING="$REMOTE_SITE_DIR.incoming-update"
+  ssh "$REMOTE" "rm -rf '$UPDATE_INCOMING' && mkdir -p '$UPDATE_INCOMING'"
+  scp -p "$DL/khandaq-desktop-update.json.sig" "$DL/khandaq-desktop-update.json" "$REMOTE:$UPDATE_INCOMING/"
+  ssh "$REMOTE" "set -e
+    mv -f '$UPDATE_INCOMING/khandaq-desktop-update.json.sig' '$REMOTE_SITE_DIR/downloads/khandaq-desktop-update.json.sig'
+    mv -f '$UPDATE_INCOMING/khandaq-desktop-update.json' '$REMOTE_SITE_DIR/downloads/khandaq-desktop-update.json'
+    rm -rf '$UPDATE_INCOMING'"
+fi
 scp -p "$ROOT/infra/nginx/khandaq-static-site.locations.conf" "$REMOTE:/tmp/khandaq-static-site.locations.conf"
 
 # Every location block includes this file, so it must exist BEFORE nginx -t runs or the reload
@@ -399,11 +551,25 @@ ssh "$REMOTE" "chown -R www-data:www-data '$REMOTE_SITE_DIR' && chmod -R a+r '$R
 # actually receives. It runs from this machine, not over ssh on the host, precisely so that it goes
 # through the same path a user's browser does.
 echo "==> Post-deploy verification over public HTTPS"
-if ! python3 "$ROOT/scripts/verify-site-deploy.py"; then
+# A run that staged no desktop download left the live update manifest as it was, which need not be
+# the copy in this checkout.
+VERIFY=(python3 "$ROOT/scripts/verify-site-deploy.py")
+if [[ ${#UPDATE_STAGED[@]} -eq 0 ]]; then
+  VERIFY+=(--kept-update-manifest)
+fi
+if ! "${VERIFY[@]}"; then
   echo "" >&2
   echo "DEPLOY FAILED VERIFICATION — the site is live but does not match this checkout." >&2
   echo "Fix the failures above and re-run; do not announce the release until this passes." >&2
   exit 1
+fi
+
+# KHANDAQ (SEO, 2026-11-16): the site is live and verified, so tell IndexNow (Bing, Yandex and the
+# others) which pages changed. A failure here leaves a correct site that the engines recrawl on their
+# own schedule, so it warns instead of failing the deploy.
+echo "==> IndexNow: the pages this deploy changed"
+if ! python3 "$ROOT/scripts/indexnow-submit.py" submit --since "$INDEXNOW_BEFORE"; then
+  echo "    WARNING: the IndexNow submission failed; the site itself is deployed and verified" >&2
 fi
 
 echo "==> Done"

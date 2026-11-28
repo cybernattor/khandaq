@@ -33,6 +33,7 @@
 #include "src/model/status.h"
 #include "src/persistence/settings.h"
 #include "src/widget/about/aboutfriendform.h"
+#include "src/widget/air/airstrings.h"
 #include "src/widget/form/chatform.h"
 #include "src/widget/style.h"
 #include "src/widget/tool/croppinglabel.h"
@@ -43,9 +44,10 @@
 #include <QContextMenuEvent>
 #include <QDrag>
 #include <QFileDialog>
-#include <QInputDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
+#include <QPointer>
 
 #include <cassert>
 
@@ -101,6 +103,11 @@ void FriendWidget::contextMenuEvent(QContextMenuEvent* event)
  */
 void FriendWidget::onContextMenuCalled(QContextMenuEvent* event)
 {
+    showContextMenu(event->globalPos());
+}
+
+void FriendWidget::showContextMenu(const QPoint& globalPos, const QList<QAction*>& leadingActions)
+{
     if (!active) {
         setBackgroundRole(QPalette::Highlight);
     }
@@ -108,6 +115,11 @@ void FriendWidget::onContextMenuCalled(QContextMenuEvent* event)
     installEventFilter(this); // Disable leave event.
 
     QMenu menu;
+
+    if (!leadingActions.isEmpty()) {
+        menu.addActions(leadingActions);
+        menu.addSeparator();
+    }
 
     if (chatroom->possibleToOpenInNewWindow()) {
         const auto openChatWindow = menu.addAction(tr("Open chat in new window"));
@@ -122,14 +134,22 @@ void FriendWidget::onContextMenuCalled(QContextMenuEvent* event)
     menu.addSeparator();
     QMenu* inviteMenu =
         menu.addMenu(tr("Invite to group", "Menu to invite a friend to a groupchat"));
-    inviteMenu->setEnabled(chatroom->canBeInvited());
     const auto newGroupAction = inviteMenu->addAction(tr("To new group"));
-    connect(newGroupAction, &QAction::triggered, chatroom.get(), &FriendChatroom::inviteToNewGroup);
+    connect(newGroupAction, &QAction::triggered, this,
+            [this] { emit newGroupRequested(chatroom->getFriend()->getPublicKey()); });
     inviteMenu->addSeparator();
 
     for (const auto& group : chatroom->getGroups()) {
         const auto groupAction = inviteMenu->addAction(tr("Invite to group '%1'").arg(group.name));
-        connect(groupAction, &QAction::triggered, [=]() { chatroom->inviteFriend(group.group); });
+        // KHANDAQ (0.2.60): offline too, the way New group and the dossier invite (Widget): the
+        // invitation went past the queue for the contacts offline, and the menu was disabled then.
+        // The menu runs the events, so the group may be gone by the time it is chosen.
+        const QPointer<Group> chosen = group.group;
+        connect(groupAction, &QAction::triggered, this, [this, chosen] {
+            if (chosen) {
+                emit groupInviteRequested(chosen);
+            }
+        });
     }
 
     const auto circleId = chatroom->getCircleId();
@@ -154,8 +174,8 @@ void FriendWidget::onContextMenuCalled(QContextMenuEvent* event)
         circleMenu->addAction(action);
     }
 
-    const auto setAlias = menu.addAction(tr("Set alias..."));
-    connect(setAlias, &QAction::triggered, nameLabel, &CroppingLabel::editBegin);
+    const auto setAlias = menu.addAction(AirStrings::text(AirStrings::Text::DossierRename));
+    connect(setAlias, &QAction::triggered, this, &FriendWidget::editAlias);
 
     menu.addSeparator();
     auto autoAccept =
@@ -177,14 +197,25 @@ void FriendWidget::onContextMenuCalled(QContextMenuEvent* event)
     const auto aboutWindow = menu.addAction(tr("Show details"));
     connect(aboutWindow, &QAction::triggered, this, &FriendWidget::showDetails);
 
-    const auto pos = event->globalPos();
-    menu.exec(pos);
+    menu.exec(globalPos);
 
     removeEventFilter(this);
 
     if (!active) {
         setBackgroundRole(QPalette::Window);
     }
+}
+
+void FriendWidget::editAlias()
+{
+    if (isVisible()) {
+        nameLabel->editBegin();
+        return;
+    }
+
+    // KHANDAQ (0.2.60): the same field as Rename in the dossier, in the head of the chat, instead of a
+    // dialog of its own.
+    emit renameRequested(this);
 }
 
 void FriendWidget::removeChatWindow()
@@ -340,14 +371,9 @@ QString FriendWidget::getStatusString() const
     const int status = static_cast<int>(frnd->getStatus());
     const bool event = frnd->getEventFlag();
 
-    static const QVector<QString> names = {
-        tr("Online"),
-        tr("Away"),
-        tr("Busy"),
-        tr("Offline"),
-        tr("Blocked"),
-        tr("Negotiating")
-    };
+    // Not kept in a static: the window title says it, and it follows a change of language.
+    const QVector<QString> names = {tr("Online"),  tr("Away"),    tr("Busy"),
+                                    tr("Offline"), tr("Blocked"), tr("Negotiating")};
 
     return event ? tr("New message") : names.value(status);
 }

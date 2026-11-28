@@ -12,15 +12,102 @@
     "native_waivers — то же самое для вендоренных C-библиотек, которые OSV не индексирует; их",
     "спрашивает scripts/check-native-advisories.py у NVD по CPE. До 22.08.2026 этот слой не",
     "проверялся ничем, и первый же прогон нашёл 114 advisory, включая критическую CVE-2024-5197 в",
-    "libvpx 1.8.0, который едет в каждом APK. Даты по Android намеренно короче остальных."
+    "libvpx 1.8.0, который едет в каждом APK. Даты по Android намеренно короче остальных.",
+    "",
+    "2026-11-10, renewal (Claude on the repository owner's instruction). Everything that expired on",
+    "2026-11-19/20 was renewed: versions and build flags are unchanged since the August review, the Qt 6",
+    "/ OpenSSL 3 migration is still at the scoping stage, and check-ffmpeg-surface.py passes on the",
+    "release slices pinned in nativelibs/SHA256SUMS.txt. Desktop and build-only entries now run to",
+    "2027-02-08 (the 90-day limit of the bundled-deps EOL waivers they share a cause with); Android to",
+    "2027-01-11, kept shorter as above. The rubyzip waiver was closed instead of renewed: fastlane",
+    "2.241.2 accepts rubyzip 3.x, and the lockfile now has 3.7.0. 58 native advisories that NVD attached",
+    "to openssl 1.1.1w, ffmpeg 4.4.8/6.0 and libexpat 2.8.3 since August (seven are 2024-2025 CVEs that",
+    "the August scan did not get for 1.1.1w; NVD updated them on 2026-11-06..09) were triaged one by one",
+    "and added below. None corrupts memory in the messenger; the paragraph below corrects what this",
+    "one said about CVE-2026-35189.",
+    "",
+    "2026-11-13, re-check (Claude; the repository owner delegated the decision that day). All 60",
+    "entries marked \"owner to confirm\" were checked again against the shipped binaries (nm on the",
+    "pinned Android slices, the v0.2.47 Windows DLLs), the FFmpeg/OpenSSL/expat sources and NVD.",
+    "Every conclusion held; some texts did not. CVE-2026-35189 is NOT reachable: Windows release",
+    "builds open no TLS connection at all (UPDATE_CHECK=OFF compiles updatecheck.cpp out, and",
+    "BootstrapNodeUpdater's HTTPS fetch was removed), so the 13 OpenSSL texts no longer speak of",
+    "background HTTPS requests. The Android FFmpeg texts claimed check-ffmpeg-surface.py fails the",
+    "build; it ran only on checkouts without the .so, so release-provenance.yml now runs it on the",
+    "release slices and it also holds parsers and bitstream filters. libexpat moved to 2.10.0, which",
+    "fixes all seven of its advisories, and those entries were removed. CVE-2025-9231/9232 do not",
+    "affect 1.1.1 at all (OpenSSL advisory of 2025-09-30); NVD's range is wider than the advisory. NVD",
+    "attached CVE-2024-5535 (SSL_select_next_proto over-read) to 1.1.1w on 2026-11-10; it is",
+    "waived on the same ground as the other OpenSSL entries: release builds make no TLS connection.",
+    "libexif moved to 0.6.26 (2026-04-14), which fixes CVE-2026-32775, -40385 and -40386, all",
+    "in MakerNote handling. -40386 (Fuji and Olympus notes) sits in the decoding that",
+    "exif_data_new_from_data runs on every received image the desktop previews",
+    "(src/model/exiftransform.cpp, from src/widget/imagepreviewwidget.cpp), so one accepted",
+    "file reached it. -40385 affects 32-bit builds only, and -32775 needs a caller that passes",
+    "a zero size to exif_mnote_data_get_value, which the desktop never calls. The three",
+    "waivers are removed rather than kept until the Qt 6 migration.",
+    "bcprov-jdk18on, which Robolectric brings to the JVM unit tests, is constrained to 1.85,",
+    "the release that fixes GHSA-574f-3g2m-x479 and GHSA-9pwp-9qqc-pr26; both entries are",
+    "removed. witness.gradle took exactly that one line from witness-checksums-update.yml",
+    "(run 43401422094), and the jar fetched separately from Maven Central has the same sha256.",
+    "",
+    "2026-11-13, desktop v0.2.50 (Claude; the repository owner delegated the decision that day). The",
+    "Windows build moved from FFmpeg 4.4.8 to 8.1.1, the release the macOS and Linux builds pin, with",
+    "the MOV demuxer and the AAC decoder, so the app reads phone voice messages itself instead of",
+    "offering an external player. The 52 entries for ffmpeg 4.4.8 are removed with the version. NVD",
+    "lists 35 advisories against 8.1.1; each was checked against the 8.1.1 source and the configure",
+    "line of build_ffmpeg.sh and added below. 28 are in components the build does not compile. Four",
+    "are in code that ships but that only uncompiled components call: the IAMF allocator and two",
+    "libavutil helpers (CVE-2025-25469, CVE-2026-107676, CVE-2026-107677) and the muxing queue",
+    "(CVE-2025-25468). Three are in the MOV demuxer, which the build now has: its iacb box exists",
+    "only with IAMF, which is configured out, and build_ffmpeg.sh deletes the pssh and ispe boxes from",
+    "the demuxer's table, as the macOS and Linux builds do. 8.1.3 (2026-09-21) is the newest 8.1",
+    "release.",
+    "",
+    "2026-11-14, confirmation. The repository owner confirmed the decisions delegated on 2026-11-13:",
+    "the 33 entries re-checked that day and the 35 ffmpeg 8.1.1 entries of desktop v0.2.50. Their",
+    "owner fields now name the repository owner and keep who did the analysis; no text, date or",
+    "expiry changed.",
+    "",
+    "2026-11-14, desktop v0.2.51 (Claude). FFmpeg 8.1.3 replaces 8.1.1 in the Windows, macOS and Linux",
+    "builds, with the same configure lines and the same MOV changes (the pssh and ispe lines are in the",
+    "mov.c of 8.1.3 exactly once, as the builds require). NVD lists 16 advisories against 8.1.3, all of",
+    "them among the 35 of 8.1.1; the 19 that 8.1.2 and 8.1.3 fix are removed. The 16 were checked",
+    "against the 8.1.3 source and moved to 8.1.3 with their texts; CVE-2026-107677 now names every",
+    "caller of av_strireplace() (the whisper filter and the ffmpeg tools call it too; neither is built).",
+    "",
+    "2026-11-20, desktop update check (Claude, branch feat/065-desktop-auto-update; the owner confirmed",
+    "it on 2026-11-20). UPDATE_CHECK is on in every release build, so the Windows release now opens TLS",
+    "connections as a client: the update check's HTTPS GETs to khandaq.org through Qt Network and",
+    "OpenSSL 1.1.1w. The 14 OpenSSL texts said release builds open none; that sentence now says what",
+    "the build does. 13 of them stay unreachable for the reasons each gives (server-side, DTLS, SM2,",
+    "ECDSA signing, CMS, functions Qt does not call). CVE-2026-35189 becomes reachable by whoever can",
+    "intercept that connection: memory pressure while a crafted certificate is parsed, no memory",
+    "corruption, and nothing installed, because the update is verified by the release key's",
+    "signature and SHA-256, not by TLS. The Qt detail added to CVE-2024-5535 was not re-read at",
+    "v5.12.12 for this change (no Qt sources on the machine). The way out of all 14 is unchanged: the",
+    "Qt 6 / OpenSSL 3 migration."
   ],
-  "waivers": [],
+  "waivers": [
+    {
+      "id": "GHSA-8474-xrp6-wh69",
+      "package": "pkg:gem/activesupport@7.2.3.2",
+      "version": "7.2.3.2",
+      "aliases": [
+        "CVE-2026-126080"
+      ],
+      "severity": "HIGH",
+      "owner": "Isa (repository owner)",
+      "exploitability": "Build machine only. activesupport is in khandaq-ios/Gemfile.lock because cocoapods-core 1.16.2 needs it for `pod install` on the release Mac; it is not part of the iOS app or any other shipped artifact. The flaw needs untrusted input to reach ActiveSupport::Inflector#safe_constantize, which in practice means a Rails server with Action Cable. Nothing in the build runs Rails or Action Cable, and CocoaPods and fastlane look up only names from our own Podfile, podspecs and Fastfile. The fix exists only in activesupport 8.0.5.2 and 8.1.4.1, and cocoapods-core 1.16.2 requires activesupport < 8, so it cannot be taken without a newer CocoaPods. Revisit when CocoaPods allows activesupport 8. Assessed by Claude (AI assistant) on the repository owner's instruction of 2026-11-12; the owner, told the same day that it awaited confirmation, asked for it to be closed as written.",
+      "expires": "2027-02-08"
+    }
+  ],
   "scope_waivers": {
     "build-only": {
       "owner": "Isa (repository owner)",
       "exploitability": "Не попадает пользователю. Это артефакты, которые витнесс-файл закрепляет для аннотейшн-процессоров, линта и тестовых раннеров; в releaseRuntimeClasspath их нет, значит в APK они не входят (проверено: sbom/android-release-runtime.txt, guava в поставке 33.0.0-android — без advisory). Остаточный риск — компрометация цепочки сборки, а не устройства пользователя; его закрывают закреплённые sha256 в witness.gradle и провенанс SLSA на релизной сборке.",
-      "expires": "2026-11-20",
-      "review_note": "Снимать вместе с обновлением инструментов сборки в том же цикле, что и K-04 (Qt 6 / OpenSSL 3, waiver до 2026-11-19) — оба про поддерживаемость, и держать их на разных датах смысла нет.",
+      "expires": "2027-02-08",
+      "review_note": "Снимать вместе с обновлением инструментов сборки в том же цикле, что и K-04 (Qt 6 / OpenSSL 3, waiver до 2027-02-08) — оба про поддерживаемость, и держать их на разных датах смысла нет.",
       "packages": [
         "io.netty:netty-codec-http",
         "io.netty:netty-codec-http2",
@@ -40,37 +127,180 @@
   },
   "native_waivers": [
     {
-      "id": "CVE-2022-3109",
+      "id": "CVE-2025-25468",
       "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
-    },
-    {
-      "id": "CVE-2022-3341",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
       "severity": "MEDIUM",
       "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Memory leak, not corruption, that NVD files under libavutil/mem.c; the leaking path is the muxing interleave queue (libavformat/mux.c, ff_interleave_add_packet) as the ffmpeg command-line tool drives it. The app never muxes, no muxer is built, and the ffmpeg programs are not built (--disable-programs). Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
     },
     {
-      "id": "CVE-2022-48434",
+      "id": "CVE-2025-25469",
       "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
       "severity": "HIGH",
       "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Memory leak, not corruption, of IAMF parameter definitions: av_iamf_param_definition_alloc() in libavutil/iamf.c, whose only callers are the IAMF reader and parser (libavformat/iamf_reader.c, iamf_parse.c). Those files are compiled only with CONFIG_IAMFDEC, which --disable-iamf turns off; libavutil/iamf.c ships in avutil-60.dll with nothing in the build calling that allocator. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-70628",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "HIGH",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Signed overflow in the DVB subtitle parser (libavcodec/dvbsub_parser.c), fed by a WTV file; neither the dvbsub parser nor the WTV demuxer is built. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-70629",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Uninitialised read in the RSCC decoder (libavcodec/rscc.c), which is not built. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-70630",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Uninitialised read in the Screenpresso decoder (libavcodec/screenpresso.c), which is not built. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-70631",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Uninitialised read in the TIFF decoder's Deflate strip path (libavcodec/tiff.c); the TIFF decoder is not built, and zlib is disabled. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-70632",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "HIGH",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Heap write in the CineForm HD decoder (libavcodec/cfhd.c), which is not built. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-52295",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "LOW",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Over-read in the IAMF muxer (libavformat/iamf_writer.c); muxers and IAMF are not built. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-52296",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "LOW",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Over-read in the WMA encoder (libavcodec/wmaenc.c), which is not built: the one encoder built is the native AAC encoder (libavcodec/aacenc.c) for voice messages. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-52297",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "LOW",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Over-read in the MOV demuxer's iacb box (mov_read_iacb, IAMF in MP4). The MOV demuxer IS built, for voice messages, but mov_read_iacb() and its entry in the box table are compiled only with CONFIG_IAMFDEC; build_ffmpeg.sh configures --disable-iamf and stops unless CONFIG_IAMFDEC is 0, so an iacb box is skipped as unknown. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-96611",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Signed overflow in the MOV demuxer's ispe box (mov_read_ispe, HEIF image items). The MOV demuxer IS built, for voice messages, but build_ffmpeg.sh deletes the ispe entry from its box table and stops unless the entry was there exactly once, so mov_read_ispe() is never called and an ispe box is skipped as unknown. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-107675",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "No host-key check in the libssh sftp protocol; protocols are not built and libssh is not linked. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-107676",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "LOW",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Uninitialised bytes from av_dynamic_hdr_plus_to_t35() (libavutil), a writer whose only callers in FFmpeg 8.1.3 are the Matroska muxer and the libaom encoder; neither is built, and the app never calls it. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-107677",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Infinite loop in av_strireplace() (libavutil/avstring.c) when the DASH demuxer passes an empty SegmentTemplate media string. av_strireplace() ships in avutil-60.dll, but its callers in FFmpeg 8.1.3 are the DASH demuxer and muxer (dashdec.c, dashenc.c), the whisper audio filter (libavfilter) and the text formatter of the ffmpeg tools (fftools); none of them is built, and the app never calls it. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-107678",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Stack exhaustion in av_encryption_init_info_free() (libavutil) on the lists the MOV demuxer's mov_read_pssh() builds. The MOV demuxer IS built, for voice messages, but build_ffmpeg.sh deletes the pssh entry from its box table and stops unless the entry was there exactly once, so mov_read_pssh() is never called; the only other producer, the MOV muxer (movenc.c), is not built. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
+    },
+    {
+      "id": "CVE-2026-107696",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14 for FFmpeg 8.1.1; assessed by Claude (AI assistant) on 2026-11-13 against the FFmpeg 8.1.1 source and the Windows build configuration, re-checked on 2026-11-14 against the FFmpeg 8.1.3 source",
+      "exploitability": "Unbounded RTSP redirects (ff_rtsp_connect, libavformat/rtsp.c); the RTSP demuxer is not built and network is disabled. Not in the Windows build: build_ffmpeg.sh configures FFmpeg 8.1.3 with --disable-everything and enables only the dshow, gdigrab and vfwcap input devices, the h264, mjpeg and mov demuxers, the aac, h264 and mjpeg parsers, the aac, h264, mjpeg and rawvideo decoders (gdigrab adds bmp) and, since 0.2.60, the native AAC encoder, which codes only the voice messages recorded on the computer itself (the app writes their M4A boxes without libavformat): no other encoders, no muxers, protocols, network, filters (libavfilter is not built), hardware decoders, IAMF or zlib, and the build stops if configure turns IAMF, network, zlib or libavfilter on, or any muxer, or any encoder but AAC. This pin is the Windows build's; the macOS and Linux builds configure the same release with the same MOV changes but are not in this inventory (platform_sources in bundled-deps.json).",
+      "expires": "2027-02-08",
+      "version": "8.1.3"
     },
     {
       "id": "CVE-2023-6601",
@@ -80,19 +310,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/hls.c (HLS demuxer) + libavformat data: URI protocol handling — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2023-6601",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2023-6602",
@@ -102,19 +321,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/tty.c (TTY/ANSI-art демуксер), эксплуатируется через HLS-плейлист — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2023-6602",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2023-6603",
@@ -124,19 +332,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/hls.c (разбор HLS-плейлиста, NULL-разыменование при инициализации) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2023-6603",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2023-6604",
@@ -146,19 +343,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/xbin.c (XBIN-демуксер), эксплуатируется через HLS — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят. Отдельно проверено: совпадение по strings — это статическая таблица имён codec ID (libavcodec/codec_desc.c), исполняемого кода за ней нет.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2023-6604",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2023-6605",
@@ -168,19 +354,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/dashdec.c (DASH-демуксер) + HTTP-протокол libavformat/http.c — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2023-6605",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2024-31578",
@@ -190,19 +365,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavutil/hwcontext.c (av_hwframe_ctx_init), провоцируется отказом vulkan_frames_init в libavutil/hwcontext_vulkan.c — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2024-31578",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2024-31585",
@@ -212,7 +376,7 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavfilter/avf_showspectrum.c (фильтры showspectrum/showspectrumpic) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
     },
     {
@@ -223,7 +387,7 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/cafdec.c (демуксер CAF, Apple Core Audio Format) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
     },
     {
@@ -234,19 +398,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/pnmdec.c (декодер PNM/PGM/PPM/PBM/PAM, функция pnm_decode_frame) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2024-7272",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2025-10256",
@@ -256,19 +409,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavfilter/af_firequalizer.c (аудиофильтр firequalizer, config_input) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2025-10256",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2025-1373",
@@ -278,19 +420,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/mov.c (демуксер MOV/MP4, функция mov_read_trak) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2025-1373",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "LOW",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2025-1594",
@@ -300,19 +431,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/aacenc_tns.c (AAC-энкодер, функция ff_aac_search_for_tns) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2025-1594",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2025-25468",
@@ -322,19 +442,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/mux.c (ff_interleave_add_packet) + fftools/ffmpeg_mux.c; libavutil/mem.c указан лишь как точка av_malloc — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2025-25468",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2025-25469",
@@ -344,19 +453,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/iamf_parse.c (param_parse / mix_presentation_obu) и libavformat/iamfdec.c; аллокация в libavutil/iamf.c:av_iamf_param_definition_alloc — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2025-25469",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-30997",
@@ -366,19 +464,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/av1dec.c, функция read_global_param() (декодер AV1) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-30997",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-30998",
@@ -388,19 +475,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — tools/zmqsend.c — отдельная утилита из каталога tools/, не часть библиотек — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-30998",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-30999",
@@ -410,19 +486,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026, ВЕРДИКТ С ОГОВОРКОЙ — единственная из 32, по которой недостижимость НЕ доказана. Функция av_bprint_finalize в бинарнике ПРИСУТСТВУЕТ (проверено nm), и advisory называет именно её, а не tools/zmqsend.c из ссылок. Разбор дизассемблера показывает восемь вызывающих: av_escape, av_opt_serialize, bsf_list_item_name, av_strireplace, av_dict_get_string, av_log_format_line, av_log_format_line2, av_log_default_callback — то есть единственный путь от недоверенных данных лежит через логирование ошибок разбора H.264. Уровень логов в поставляемом Android-бинарнике = AV_LOG_ERROR (в vc_new_h264 инструкция orr w0, wzr, #0x10 = 16); ветка с AV_LOG_TRACE закрыта #ifdef NGC___TRIFA_CODEC_DECODER_, а сам define закомментирован (toxav.c:2797) — то есть не компилируется. Первоисточник репортёра озаглавлен «Memory Leak», NVD переформулировал как heap buffer overflow; воспроизведение шло через утилиту zmqsend, которой в сборке нет (--disable-programs). ЧТО НЕ СДЕЛАНО: не установлено, может ли содержимое H.264-потока довести bprint-буфер до состояния, в котором дефект проявляется. Пересмотреть при обновлении ffmpeg.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-30999",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-40962",
@@ -432,19 +497,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/mov.c (обработка CENC subsample, MP4/ISOBMFF-демуксер) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-40962",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-64830",
@@ -454,19 +508,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/mpeg.c (демуксер субтитров VobSub) + ff_subtitles_queue_insert из libavformat/subtitles.c — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-64830",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-64832",
@@ -476,19 +519,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/nvdec.c (аппаратный декодер NVIDIA NVDEC, ff_nvdec_start_frame_sep_ref / nvdec_fdd_priv_free) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-64832",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-64833",
@@ -498,19 +530,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/spdifenc.c (S/PDIF мультиплексор, функция spdif_header_dts4) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-64833",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-64834",
@@ -520,19 +541,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/rtpdec_asf.c (RTP/ASF демуксер, функция rtp_asf_fix_header) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-64834",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-64835",
@@ -542,19 +552,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/adxdec.c (аудиодекодер ADX/AAX, функция adx_decode_frame) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят. Отдельно проверено: совпадение по strings — это статическая таблица имён codec ID (libavcodec/codec_desc.c), исполняемого кода за ней нет.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-64835",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-65703",
@@ -564,19 +563,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/tdsc.c (видеодекодер TDSC, функции tdsc_parse_tdsf/tdsc_blit/tdsc_yuv2rgb) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-65703",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-65704",
@@ -586,19 +574,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/tydemux.c (TY demuxer, demux_audio) + libavcodec/shorten.c (Shorten decoder, shorten_decode_frame) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-65704",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-65705",
@@ -608,19 +585,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavfilter/vf_floodfill.c (filter_frame/config_input) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-65705",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-65706",
@@ -630,19 +596,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavfilter/vf_swaprect.c (filter_frame) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-65706",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-66036",
@@ -652,19 +607,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavfilter/vf_hqdn3d.c (config_input/denoise_spatial) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-66036",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-66037",
@@ -674,19 +618,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavformat/iamf_parse.c — IAMF demuxer, mix_presentation_obu() — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-66037",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-66038",
@@ -696,19 +629,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/lcldec.c — LCL/ZLIB (MSZH/ZLIB) видеодекодер, zlib_decomp() — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-66038",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-66039",
@@ -718,19 +640,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/mace.c — MACE6 аудиодекодер, mace_decode_frame() (вход — CAF-демуксер libavformat/cafdec.c) — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-66039",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2026-66040",
@@ -740,19 +651,8 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "РАЗОБРАНО ПОИМЁННО 23.08.2026. Затронутый компонент — libavcodec/pngenc.c — нативные PNG/APNG ЭНКОДЕРЫ, add_exif_profile_size()/png_write_chunk() — ФИЗИЧЕСКИ ОТСУТСТВУЕТ в поставляемом бинарнике. Измерено через nm по обоим поставляемым ABI (arm64-v8a, armeabi-v7a) файла app/nativelibs/*/libjni-c-toxcore.so: из всего ffmpeg слинкован ровно ОДИН декодер — ff_h264_decoder; демуксеров, муксеров, протоколов, фильтров, hwaccel и энкодеров ноль; avformat/avfilter/swscale/swresample отсутствуют целиком (avformat_open_input, av_read_frame, sws_scale, swr_convert, avfilter_graph_alloc — 0 символов). Сборка: --disable-everything --disable-network --enable-parser=h264 --enable-decoder=h264 (circle_scripts/deps.sh). Недоверенный вход — сырой поток H.264 от собеседника по toxav; контейнеры, плейлисты, URL и файлы через ffmpeg не проходят.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "6.0"
-    },
-    {
-      "id": "CVE-2026-66040",
-      "package": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "ffmpeg 4.4.8 в кросс-сборке Windows. Та же поверхность, что на Android, но десктоп обновляется вместе с миграцией Qt 6 / OpenSSL 3 — держим на её дате, чтобы переобосновывать один раз.",
-      "expires": "2026-11-19",
-      "version": "4.4.8"
     },
     {
       "id": "CVE-2021-43618",
@@ -762,41 +662,8 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "gmp 6.2.1, транзитивная зависимость сборки. Обновляется в том же цикле.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "6.2.1"
-    },
-    {
-      "id": "CVE-2026-32775",
-      "package": "libexif",
-      "purl": "pkg:generic/libexif@0.6.24",
-      "severity": "HIGH",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "libexif 0.6.24 читает EXIF присланных изображений на десктопе. Обновляется вместе с остальным bundled-стеком в цикле миграции Qt 6.",
-      "expires": "2026-11-19",
-      "version": "0.6.24"
-    },
-    {
-      "id": "CVE-2026-40385",
-      "package": "libexif",
-      "purl": "pkg:generic/libexif@0.6.24",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "libexif 0.6.24 читает EXIF присланных изображений на десктопе. Обновляется вместе с остальным bundled-стеком в цикле миграции Qt 6.",
-      "expires": "2026-11-19",
-      "version": "0.6.24"
-    },
-    {
-      "id": "CVE-2026-40386",
-      "package": "libexif",
-      "purl": "pkg:generic/libexif@0.6.24",
-      "severity": "MEDIUM",
-      "platform": "desktop",
-      "owner": "Isa (repository owner)",
-      "exploitability": "libexif 0.6.24 читает EXIF присланных изображений на десктопе. Обновляется вместе с остальным bundled-стеком в цикле миграции Qt 6.",
-      "expires": "2026-11-19",
-      "version": "0.6.24"
     },
     {
       "id": "CVE-2009-1390",
@@ -806,7 +673,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -817,7 +684,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -828,7 +695,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -839,7 +706,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -850,7 +717,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -861,7 +728,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -872,7 +739,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -883,7 +750,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -894,7 +761,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -905,7 +772,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -916,7 +783,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -927,7 +794,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -938,7 +805,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -949,7 +816,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -960,7 +827,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -971,7 +838,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -982,7 +849,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -993,7 +860,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -1004,7 +871,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -1015,7 +882,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -1026,7 +893,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -1037,7 +904,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -1048,7 +915,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "OpenSSL 1.1.1w EOL. Уже покрыто RR2-06/KQ-04: связано с миграцией на Qt 6, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "1.1.1w"
     },
     {
@@ -1059,7 +926,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1070,7 +937,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1081,7 +948,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1092,7 +959,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1103,7 +970,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1114,7 +981,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1125,7 +992,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1136,7 +1003,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1147,7 +1014,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1158,7 +1025,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1169,7 +1036,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1180,7 +1047,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1191,7 +1058,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1202,7 +1069,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1213,7 +1080,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1224,7 +1091,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1235,7 +1102,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1246,7 +1113,7 @@
       "platform": "desktop",
       "owner": "Isa (repository owner)",
       "exploitability": "Qt 5.12.12 EOL. Уже покрыто RR2-06/KQ-04: миграция на Qt 6 запланирована, дата та же.",
-      "expires": "2026-11-19",
+      "expires": "2027-02-08",
       "version": "5.12.12"
     },
     {
@@ -1257,7 +1124,7 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "ЭНКОДЕР VP9, не декодер. NVD: «mishandles widths, leading to a crash related to encoding». Достижимо только тем, кто задаёт размеры кодируемого кадра. В Khandaq они приходят с локальной камеры: toxav_video_send_frame(av, call, frame.width, frame.height, …) вызывается клиентом (coreav.cpp:429), а энкодер переконфигурируется под эти же размеры перед кодированием (toxav.c:1607). Удалённый собеседник на них не влияет. Тот же класс, что CVE-2023-5217, которая по этой же причине намеренно не бэкпортируется. Пересмотреть, если появится путь, где размеры кодирования задаются удалённой стороной.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "1.8.0"
     },
     {
@@ -1268,7 +1135,7 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "ЭНКОДЕР VP8: переполнение кучи при смене конфигурации посреди кодирования. Энкодер toxav работает по локально заданной конфигурации, удалённый собеседник её не задаёт. Осознанно НЕ бэкпортируется — правка энкодера добавила бы риск без выигрыша; аргумент записан в circle_scripts/deps.sh.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "1.8.0"
     },
     {
@@ -1279,23 +1146,386 @@
       "platform": "android",
       "owner": "Isa (repository owner)",
       "exploitability": "ЭНКОДЕР VP9, не декодер. Описание: «Encoding a frame that has larger dimensions than the originally configured size with VP9 may result in a heap overflow». В Khandaq энкодер переконфигурируется под размеры каждого отправляемого кадра до кодирования, а сами размеры берутся с локального захвата, поэтому состояние «кадр больше сконфигурированного» не возникает и не задаётся снаружи. См. разбор в CVE-2023-44488.",
-      "expires": "2026-11-19",
+      "expires": "2027-01-11",
       "version": "1.8.0"
+    },
+    {
+      "id": "CVE-2024-2511",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Server-side only: unbounded session-cache growth in a TLS 1.3 server that sets SSL_OP_NO_TICKET. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1y), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2024-9143",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "HIGH",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Low-level GF(2^m) EC APIs fed untrusted explicit field polynomials. Qt 5.12.12 resolves no such function (qsslsocket_openssl_symbols.cpp at v5.12.12), and per OpenSSL's analysis the X9.62 encoding through which explicit binary curves reach a TLS client in a certificate cannot carry the problematic values. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zb), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2024-4741",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "CRITICAL",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Use-after-free that needs the application to call SSL_free_buffers. Qt 5.12.12 neither resolves nor calls it (checked in qsslsocket_openssl_symbols.cpp at v5.12.12), and nothing else links libssl. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1y), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2024-13176",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Timing leak in ECDSA signing (mainly P-521). Nothing here signs with ECDSA through OpenSSL: no TLS client certificate is configured, SQLCipher does not sign, and Tox identities are Ed25519 in libsodium. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zb), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2025-9230",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "CRITICAL",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Out-of-bounds read/write when decrypting password-based (PWRI) CMS messages. No CMS anywhere: Qt 5.12.12 resolves no CMS_* function and SQLCipher does not use CMS. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zd), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2025-9231",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "SM2 signing timing leak on 64-bit ARM. The pinned 1.1.1w is the x86_64 Windows build, and nothing uses SM2. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. OpenSSL's advisory of 2025-09-30 lists 1.1.1 as not affected; the entry exists only because NVD's CPE range covers 1.1.1 before 1.1.1zd, so there is nothing to fix in this version, and the entry goes with the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2025-9232",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Over-read in OpenSSL's own HTTP client (OCSP/CMP) with no_proxy and an IPv6 host; the vulnerable code was introduced in 3.0.16, 3.1.8, 3.2.4, 3.3.3, 3.4.0 and 3.5.0. Qt Network has its own HTTP stack, and Qt 5.12.12 resolves no OCSP or HTTP-client function. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. OpenSSL's advisory of 2025-09-30 lists 1.1.1 as not affected; the entry exists only because NVD's CPE range covers 1.1.1 before 1.1.1zd, so there is nothing to fix in this version, and the entry goes with the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2026-54874",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "HIGH",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "DTLS only: memory amplification from future-epoch records during a DTLS handshake. The desktop never creates a DTLS endpoint; Tox runs over UDP with libsodium, not DTLS. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zi), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2026-35189",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Memory pressure only: a certificate with many nameRelativeToCRLIssuer CRL distribution points makes X.509 extension caching allocate several hundred MiB on the receiving side of a TLS handshake (a client, or a server that requests client certificates); no memory corruption. Reachable since desktop 0.2.65 on Windows through the update check: whoever can intercept the connection to khandaq.org can send such a certificate in the handshake, before it fails verification, and the app allocates that memory while it parses it. The update itself does not rest on TLS: the manifest must carry the release key's Ed25519 signature and every download the SHA-256 it gives, so nothing is installed. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zj), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2026-54872",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "LOW",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Nonce timing leak in ECDSA/SM2 signing on curves without a dedicated constant-time implementation (Brainpool and other generic prime curves; P-256, P-384 and P-521 are not affected). Nothing here signs with ECDSA or SM2 through OpenSSL. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zj), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2026-75806",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "MEDIUM",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "DTLS 1.2 only: one unauthenticated short datagram tears down an AEAD association. There is no DTLS in the desktop. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zj), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2026-77696",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "LOW",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "SM2 signing timing leak. SM2 is not used anywhere. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zj), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2026-84782",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "HIGH",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "DTLS only: over-read when retransmitting a partially written handshake message. There is no DTLS in the desktop. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls and no client key. The fix exists only in OpenSSL 3.x or later or in paid 1.1.1 support (1.1.1zj), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2024-5535",
+      "package": "openssl",
+      "purl": "pkg:generic/openssl@1.1.1w",
+      "severity": "CRITICAL",
+      "platform": "desktop",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD; text updated by Claude (AI assistant) on 2026-11-20 for the desktop update check of 0.2.66, confirmed by the owner on 2026-11-20",
+      "exploitability": "Over-read in SSL_select_next_proto() when the caller passes an empty list of client protocols (ALPN/NPN negotiation): only an application that calls it with a zero-length client list is affected, which OpenSSL describes as a configuration or programming error rather than something a peer controls. NVD attached 1.1.1w to it on 2026-11-10. OpenSSL 1.1.1w ships only in the Windows build, where Qt Network loads libssl at runtime and SQLCipher links libcrypto (AES, HMAC, PBKDF2); ffmpeg is built with --disable-network. Since desktop 0.2.65 the Windows release opens TLS connections of one kind, as a client: the update check, HTTPS GETs to khandaq.org through Qt Network with certificate verification (src/net/updatecheck.cpp, a minute or more after each start and then once a day, and src/net/updateinstaller.cpp, a download only when the person asks); BootstrapNodeUpdater still only reads the bundled nodes.json since its HTTPS fetch was removed (audit A44). src/ has no direct OpenSSL call, no TLS server, no QDtls, no client key and sets no ALPN or NPN protocol list, and neither does Qt Network for the update check's plain HTTPS requests; Qt 5.12 calls SSL_select_next_proto only from the NPN callback that QSslContext::createSsl installs when that list is not empty (qsslcontext_openssl.cpp). The fix exists only in OpenSSL 3.x or in paid 1.1.1 support (1.1.1za), so the exit is the Qt 6 / OpenSSL 3 migration (DESIGN-qt6-openssl3-migration-scope.md), same as the rest of K-04.",
+      "expires": "2027-02-08",
+      "version": "1.1.1w"
+    },
+    {
+      "id": "CVE-2026-70628",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "HIGH",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Signed overflow in the DVB subtitle parser (dvbsub_parser.c), fed by a WTV file; neither is configured, and nm finds no parser structure at all in the pinned slices. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-70629",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Uninitialised read in the RSCC decoder (rscc.c). Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-70630",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Uninitialised read in the Screenpresso decoder (screenpresso.c). Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-70631",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Uninitialised read in the TIFF decoder (tiff.c, zlib strips). Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-70632",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "HIGH",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Heap write in the CineForm HD decoder (cfhd). Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-52295",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "LOW",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Over-read in the IAMF muxer (libavformat/iamf_writer.c); IAMF arrived in FFmpeg 7.0, so n6.0 has no such code, and there is no libavformat in the library at all. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-30754",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "HIGH",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Negative memcpy in the RTP H.264/HEVC muxer (rtpenc_h264_hevc.c); there is no libavformat at all. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-52296",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "LOW",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Over-read in the WMA encoder (wmaenc.c). Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-52297",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "LOW",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Over-read in the MOV demuxer (mov_read_iacb, added in FFmpeg 7.0 and absent from n6.0); there is no libavformat at all. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-96611",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Signed overflow in the MOV/HEIF demuxer (mov_read_ispe, added in FFmpeg 7.0 and absent from n6.0); there is no libavformat at all. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107660",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Hostname check skipped in the mbedTLS TLS protocol (tls_mbedtls.c); no protocols, no network, no mbedTLS. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107675",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "No host-key check in the libssh sftp protocol; no protocols, no libssh. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107676",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "LOW",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Uninitialised bytes from av_dynamic_hdr_plus_to_t35(), a writer used when remuxing/transcoding HDR10+ metadata. FFmpeg 6.0 does not have this function (it arrived in 6.1; absent from n6.0 libavutil/hdr_dynamic_metadata.h and .c), and nm finds no av_dynamic_hdr_plus_* symbol in the shipped library. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107677",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Infinite loop in av_strireplace() (libavutil/avstring.c) when the DASH demuxer's get_current_fragment() passes an empty SegmentTemplate media string; the upstream fix (ed27bfcb) is in libavutil. av_strireplace() is in both pinned release slices because avstring.o comes with libavutil.a, but nothing calls it: objdump finds no call site in either slice, and its only callers in FFmpeg 6.0, dashdec.c and dashenc.c, are in libavformat, which is not linked. The DASH demuxer is not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107678",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Stack exhaustion freeing AVEncryptionInitInfo lists built by the MOV demuxer (mov_read_pssh); there is no MOV demuxer, and nm finds no av_encryption_init_info_* symbol in the shipped library. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107695",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Infinite loop in the HLS demuxer. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107696",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "Unbounded RTSP redirects (ff_rtsp_connect); no RTSP, no network. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107697",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "HLS demuxer protocol whitelist bypass. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
+    },
+    {
+      "id": "CVE-2026-107698",
+      "package": "ffmpeg",
+      "purl": "pkg:generic/ffmpeg@6.0?platform=android",
+      "severity": "MEDIUM",
+      "platform": "android",
+      "owner": "Isa (repository owner), confirmed 2026-11-14; re-checked by Claude (AI assistant) on 2026-11-13 against the shipped binaries and NVD",
+      "exploitability": "SSRF through RTSP redirects (ff_rtsp_connect); no RTSP, no network. Not in the shipped binary: the Android libjni-c-toxcore.so links only libavcodec.a and libavutil.a of FFmpeg n6.0, configured by circle_scripts/deps.sh with --disable-everything --disable-network plus only --enable-parser=h264 --enable-decoder=h264. nm on both release slices pinned in nativelibs/SHA256SUMS.txt (re-run 2026-11-13) finds ff_h264_decoder as the only ff_* codec, parser, bitstream filter, demuxer, muxer, protocol or hwaccel structure, and no avformat or avio symbol. scripts/check-ffmpeg-surface.py holds this on the release slices themselves: release-provenance.yml runs it after fetching them and checking their digests, and a second decoder or any demuxer, muxer, protocol, filter, hwaccel, encoder, parser or bitstream filter fails the release. The argument covers that library only: the prebuilt one inside pkgs_ToxAndroidRefImpl, which a build with an empty nativelibs/ silently falls back to, also carries HEVC and MediaCodec decoders; release-provenance.yml and nativelibs/SHA256SUMS.txt keep it out of releases.",
+      "expires": "2027-01-11",
+      "version": "6.0"
     }
   ],
   "build_only_reviewed": [
     {
-      "id": "GHSA-574f-3g2m-x479",
-      "package": "org.bouncycastle:bcprov-jdk18on",
-      "version": "1.77",
+      "id": "GHSA-c4c3-7fpv-j4q5",
+      "package": "io.netty:netty-handler",
+      "version": "4.1.93.Final",
       "aliases": [
-        "CVE-2025-14813"
+        "CVE-2026-75595"
       ],
       "severity": "CRITICAL",
-      "first_seen": "2026-08-23",
-      "reviewer": "Isa (repository owner)",
-      "rationale": "Затронут G3413CTRBlockCipher — режим CTR шифра ГОСТ 28147-2015: счётчик инкрементирует только последний байт, после 255 блоков поток ключа повторяется. В Khandaq ГОСТ-шифры не используются нигде: транспорт — NaCl из toxcore, база — SQLCipher (AES). Сам bcprov в releaseRuntimeClasspath отсутствует, то есть в APK не попадает — это артефакт сборочной цепочки. Остаточный риск ограничен сборочной средой и не касается устройств пользователей.",
-      "expires": "2026-11-20"
+      "first_seen": "2026-10-02",
+      "reviewer": "Claude (AI assistant), re-checked 2026-11-13 against the shipped binaries and NVD; the repository owner delegated the decision on 2026-11-13",
+      "rationale": "Server-side flaw: SslClientHelloHandler falls back to the default SslContext on a fragmented ClientHello, which bypasses mTLS only where per-SNI SslContext selection is the sole gate and the default context is more permissive; fixed in 4.1.137.Final. Netty 4.1.93.Final comes from grpc-netty 1.57.0, pulled in by the Android Gradle Plugin 8.6.0 and its Unified Test Platform artifacts (com.android.tools.utp 31.6.0), which run only for connected (instrumented) tests; CI runs none. The UTP plugins use it as gRPC clients, and AGP's own result-listener server (UtpTestResultListenerServer) uses a single SslContext with clientAuth=REQUIRE and no SNI routing, so there is no fallback to bypass. It is not in releaseRuntimeClasspath (sbom/android-release-runtime.txt has no netty or grpc artifact), so it never ships in the APK. There is no plain version bump: the Netty version follows AGP's grpc. Residual risk is limited to the build environment.",
+      "expires": "2027-02-08"
     }
   ]
 }

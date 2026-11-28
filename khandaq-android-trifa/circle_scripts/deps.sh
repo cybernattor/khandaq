@@ -541,6 +541,36 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_ngc_chroma
 # the libvpx CVE backport is applied here rather than committed. Fail-fast: a silent skip means an
 # .so built without the fix while the build reports success.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_audio_length.py toxav/audio.c || exit 1 ; cd "$_s_"
+# KHANDAQ (join by ID): a friend's invite can finish a join by group ID — Messenger.c stops dropping it,
+# and gc_accept_invite() replaces the chat no peer has answered. The iOS copy of toxcore carries the
+# same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_join_by_id.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (group search key): look a group up on the DHT by its chat id, not by a random key, so a
+# join by chat id finds the members that are online (the Khandaq Community founder). The desktop and
+# iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_group_search_key.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (FTV2 stale accept): toxcore's stale-receiver step (SEEK + ACCEPT) runs only for an FTV2
+# transfer this side accepted and has not paused, so an offer waiting for the person no longer starts
+# the sender and a paused transfer stays paused. The desktop and iOS copies of toxcore carry the same
+# change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_ftv2_stale_accept.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc IPv6 MTU): every group packet we send is at most 1232 bytes of UDP payload, so it fits
+# the IPv6 minimum MTU and a direct IPv6 path does not split it into IP fragments that get lost;
+# chunks of up to 1372 bytes from a peer before this change are still accepted. The desktop and iOS
+# copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_ipv6_mtu.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (0.2.59, group files): a group member behind a gap catches up with a file. A fragment that
+# comes out of order is kept and acknowledged, what is kept is taken in one go and acknowledged by its
+# own id, and a kept copy of what then comes in order goes. The sending side is apply_khandaq_media_resend.py
+# (#201) above. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (0.2.60, group roaming): a group member whose address changes (Wi-Fi to mobile data) gets what
+# we send it at its new address within seconds. It was sent everything at the old address until it
+# timed us out a minute later, as its packets from the new one kept the connection direct. Nothing
+# changes on the wire. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the
+# patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_roaming.py toxcore || exit 1 ; cd "$_s_"
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_tcp_relays.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && if [ -n "$KHQ201_INSTRUMENT" ]; then python3 /root/work/patches/apply_khandaq_201_instrument.py toxcore/group_connection.c || exit 1; fi ; cd "$_s_"
 
 # ------ set c-toxcore git commit hash ------
@@ -1140,6 +1170,36 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_ngc_chroma
 # the libvpx CVE backport is applied here rather than committed. Fail-fast: a silent skip means an
 # .so built without the fix while the build reports success.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_audio_length.py toxav/audio.c || exit 1 ; cd "$_s_"
+# KHANDAQ (join by ID): a friend's invite can finish a join by group ID — Messenger.c stops dropping it,
+# and gc_accept_invite() replaces the chat no peer has answered. The iOS copy of toxcore carries the
+# same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_join_by_id.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (group search key): look a group up on the DHT by its chat id, not by a random key, so a
+# join by chat id finds the members that are online (the Khandaq Community founder). The desktop and
+# iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_group_search_key.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (FTV2 stale accept): toxcore's stale-receiver step (SEEK + ACCEPT) runs only for an FTV2
+# transfer this side accepted and has not paused, so an offer waiting for the person no longer starts
+# the sender and a paused transfer stays paused. The desktop and iOS copies of toxcore carry the same
+# change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_ftv2_stale_accept.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc IPv6 MTU): every group packet we send is at most 1232 bytes of UDP payload, so it fits
+# the IPv6 minimum MTU and a direct IPv6 path does not split it into IP fragments that get lost;
+# chunks of up to 1372 bytes from a peer before this change are still accepted. The desktop and iOS
+# copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_ipv6_mtu.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (0.2.59, group files): a group member behind a gap catches up with a file. A fragment that
+# comes out of order is kept and acknowledged, what is kept is taken in one go and acknowledged by its
+# own id, and a kept copy of what then comes in order goes. The sending side is apply_khandaq_media_resend.py
+# (#201) above. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (0.2.60, group roaming): a group member whose address changes (Wi-Fi to mobile data) gets what
+# we send it at its new address within seconds. It was sent everything at the old address until it
+# timed us out a minute later, as its packets from the new one kept the connection direct. Nothing
+# changes on the wire. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the
+# patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_roaming.py toxcore || exit 1 ; cd "$_s_"
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_tcp_relays.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && if [ -n "$KHQ201_INSTRUMENT" ]; then python3 /root/work/patches/apply_khandaq_201_instrument.py toxcore/group_connection.c || exit 1; fi ; cd "$_s_"
 
 # ------ set c-toxcore git commit hash ------
@@ -1740,6 +1800,36 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_ngc_chroma
 # the libvpx CVE backport is applied here rather than committed. Fail-fast: a silent skip means an
 # .so built without the fix while the build reports success.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_audio_length.py toxav/audio.c || exit 1 ; cd "$_s_"
+# KHANDAQ (join by ID): a friend's invite can finish a join by group ID — Messenger.c stops dropping it,
+# and gc_accept_invite() replaces the chat no peer has answered. The iOS copy of toxcore carries the
+# same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_join_by_id.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (group search key): look a group up on the DHT by its chat id, not by a random key, so a
+# join by chat id finds the members that are online (the Khandaq Community founder). The desktop and
+# iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_group_search_key.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (FTV2 stale accept): toxcore's stale-receiver step (SEEK + ACCEPT) runs only for an FTV2
+# transfer this side accepted and has not paused, so an offer waiting for the person no longer starts
+# the sender and a paused transfer stays paused. The desktop and iOS copies of toxcore carry the same
+# change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_ftv2_stale_accept.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc IPv6 MTU): every group packet we send is at most 1232 bytes of UDP payload, so it fits
+# the IPv6 minimum MTU and a direct IPv6 path does not split it into IP fragments that get lost;
+# chunks of up to 1372 bytes from a peer before this change are still accepted. The desktop and iOS
+# copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_ipv6_mtu.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (0.2.59, group files): a group member behind a gap catches up with a file. A fragment that
+# comes out of order is kept and acknowledged, what is kept is taken in one go and acknowledged by its
+# own id, and a kept copy of what then comes in order goes. The sending side is apply_khandaq_media_resend.py
+# (#201) above. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (0.2.60, group roaming): a group member whose address changes (Wi-Fi to mobile data) gets what
+# we send it at its new address within seconds. It was sent everything at the old address until it
+# timed us out a minute later, as its packets from the new one kept the connection direct. Nothing
+# changes on the wire. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the
+# patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_roaming.py toxcore || exit 1 ; cd "$_s_"
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_tcp_relays.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && if [ -n "$KHQ201_INSTRUMENT" ]; then python3 /root/work/patches/apply_khandaq_201_instrument.py toxcore/group_connection.c || exit 1; fi ; cd "$_s_"
 
 # ------ set c-toxcore git commit hash ------
@@ -2186,6 +2276,36 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_ngc_chroma
 # the libvpx CVE backport is applied here rather than committed. Fail-fast: a silent skip means an
 # .so built without the fix while the build reports success.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_audio_length.py toxav/audio.c || exit 1 ; cd "$_s_"
+# KHANDAQ (join by ID): a friend's invite can finish a join by group ID — Messenger.c stops dropping it,
+# and gc_accept_invite() replaces the chat no peer has answered. The iOS copy of toxcore carries the
+# same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_join_by_id.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (group search key): look a group up on the DHT by its chat id, not by a random key, so a
+# join by chat id finds the members that are online (the Khandaq Community founder). The desktop and
+# iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_group_search_key.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (FTV2 stale accept): toxcore's stale-receiver step (SEEK + ACCEPT) runs only for an FTV2
+# transfer this side accepted and has not paused, so an offer waiting for the person no longer starts
+# the sender and a paused transfer stays paused. The desktop and iOS copies of toxcore carry the same
+# change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_ftv2_stale_accept.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc IPv6 MTU): every group packet we send is at most 1232 bytes of UDP payload, so it fits
+# the IPv6 minimum MTU and a direct IPv6 path does not split it into IP fragments that get lost;
+# chunks of up to 1372 bytes from a peer before this change are still accepted. The desktop and iOS
+# copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_ipv6_mtu.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (0.2.59, group files): a group member behind a gap catches up with a file. A fragment that
+# comes out of order is kept and acknowledged, what is kept is taken in one go and acknowledged by its
+# own id, and a kept copy of what then comes in order goes. The sending side is apply_khandaq_media_resend.py
+# (#201) above. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (0.2.60, group roaming): a group member whose address changes (Wi-Fi to mobile data) gets what
+# we send it at its new address within seconds. It was sent everything at the old address until it
+# timed us out a minute later, as its packets from the new one kept the connection direct. Nothing
+# changes on the wire. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the
+# patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_roaming.py toxcore || exit 1 ; cd "$_s_"
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_tcp_relays.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && if [ -n "$KHQ201_INSTRUMENT" ]; then python3 /root/work/patches/apply_khandaq_201_instrument.py toxcore/group_connection.c || exit 1; fi ; cd "$_s_"
 
 # ------ set c-toxcore git commit hash ------

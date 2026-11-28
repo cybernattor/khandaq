@@ -21,11 +21,13 @@ package com.zoffcc.applications.trifa;
 
 import org.khandaq.messenger.R;
 
+import android.app.Activity;
 import android.content.Context;
 import android.os.Build;
 import android.util.Log;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.View;
 
 import androidx.appcompat.view.ActionMode;
 import androidx.core.view.MenuItemCompat;
@@ -59,6 +61,10 @@ public class ToolbarActionMode implements ActionMode.Callback
 
     private Context context;
     private boolean action_active = false;
+    // KHANDAQ (0.2.60): the chat bar, hidden while the selection bar lies over it.
+    private View hidden_toolbar = null;
+    // KHANDAQ (testers' ideas, 0.2.67): the seven quick reactions over the message held down (AirReactionBar).
+    private AirReactionBar reaction_bar = null;
 
     public ToolbarActionMode(Context context)
     {
@@ -71,7 +77,42 @@ public class ToolbarActionMode implements ActionMode.Callback
         Log.i(TAG, "onCreateActionMode");
         mode.getMenuInflater().inflate(R.menu.toolbar_message_activity, menu); // Inflate the menu over action mode
         action_active = false;
+        hide_chat_toolbar();
+        reaction_bar = new AirReactionBar(context);
         return true;
+    }
+
+    /**
+     * KHANDAQ (0.2.60): the selection bar lies over the chat bar (windowActionModeOverlay), which can be taller than
+     * it: the chat bar's name and status showed under the selection. It is hidden while the selection bar is up and
+     * comes back with it; INVISIBLE, so the messages do not move.
+     */
+    private void hide_chat_toolbar()
+    {
+        try
+        {
+            final Activity activity = AirSheet.activityOf(context);
+            final View toolbar = activity == null ? null : activity.findViewById(R.id.toolbar);
+            if (toolbar != null && toolbar.getVisibility() == View.VISIBLE)
+            {
+                toolbar.setVisibility(View.INVISIBLE);
+                hidden_toolbar = toolbar;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "hide_chat_toolbar:EE:" + e.getMessage());
+        }
+    }
+
+    private void show_chat_toolbar()
+    {
+        final View toolbar = hidden_toolbar;
+        hidden_toolbar = null;
+        if (toolbar != null)
+        {
+            toolbar.setVisibility(View.VISIBLE);
+        }
     }
 
     @Override
@@ -104,18 +145,34 @@ public class ToolbarActionMode implements ActionMode.Callback
             replyItem.setVisible(HelperReply.canReplyToCurrentSelection());
         }
 
-        // KHANDAQ (#9): "Изменить" — exactly one OWN text message, addressable, inside the window
+        // KHANDAQ (#9): Edit — exactly one OWN text message. QA 02.10: offered even when this
+        // message cannot be edited (queued, too old, ...); the tap then says why instead of the item
+        // silently missing, which read as "editing does not exist on my phone".
         final MenuItem editItem = menu.findItem(R.id.action_edit);
         if (editItem != null)
         {
-            editItem.setVisible(HelperMessageEdit.canEditCurrentSelection());
+            editItem.setVisible(HelperMessageEdit.isOwnSingleTextSelection());
         }
 
         // KHANDAQ (#192): "Реакция" — exactly one message that can hold a reaction
+        final boolean can_react = HelperMessageReaction.canReactToCurrentSelection();
         final MenuItem reactItem = menu.findItem(R.id.action_react);
         if (reactItem != null)
         {
-            reactItem.setVisible(HelperMessageReaction.canReactToCurrentSelection());
+            reactItem.setVisible(can_react);
+        }
+        // KHANDAQ (testers' ideas, 0.2.67): the same reactions one tap away, in a bar over the message; asked
+        // again after every change of the selection (the chats invalidate this mode then). A pick ends it.
+        if (reaction_bar != null)
+        {
+            reaction_bar.update(can_react, mode::finish);
+        }
+
+        // KHANDAQ (0.2.57, SPEC-community item 5): Report — exactly one message someone else wrote in a group
+        final MenuItem reportItem = menu.findItem(R.id.action_report);
+        if (reportItem != null)
+        {
+            reportItem.setVisible(HelperMessageReport.canReportCurrentSelection());
         }
 
         // KHANDAQ (#Saved): hide "В избранное" (forward-to-self) when we are ALREADY inside the
@@ -148,6 +205,15 @@ public class ToolbarActionMode implements ActionMode.Callback
     @Override
     public boolean onActionItemClicked(ActionMode mode, MenuItem item)
     {
+        if (item.getItemId() == R.id.action_report)
+        {
+            // KHANDAQ (0.2.57, SPEC-community item 5): the mail is built from the selection before it ends. Not a
+            // case of the switch below: resource IDs stop being constants (lint NonConstantResourceId).
+            action_active = true;
+            HelperMessageReport.reportSelectedGroupMessage(context);
+            mode.finish();
+            return false;
+        }
         switch (item.getItemId())
         {
             case R.id.action_delete:
@@ -222,7 +288,13 @@ public class ToolbarActionMode implements ActionMode.Callback
             case R.id.action_edit:
                 // KHANDAQ (#9): prefill the input with the old text; the send button saves the edit
                 action_active = true;
-                if ((selected_group_messages.isEmpty()) && (MainActivity.group_message_list_activity == null))
+                final int editBlockReason = HelperMessageEdit.editBlockReasonForCurrentSelection();
+                if (editBlockReason != 0)
+                {
+                    // E21: why it cannot be edited stands under the field, where the edit would go.
+                    AirComposerNotice.say(context.getString(editBlockReason), false);
+                }
+                else if ((selected_group_messages.isEmpty()) && (MainActivity.group_message_list_activity == null))
                 {
                     HelperMessageEdit.editSelectedDirectMessage(context);
                 }
@@ -380,6 +452,12 @@ public class ToolbarActionMode implements ActionMode.Callback
     @Override
     public void onDestroyActionMode(ActionMode mode)
     {
+        show_chat_toolbar();
+        if (reaction_bar != null)
+        {
+            reaction_bar.dismiss();
+            reaction_bar = null;
+        }
         try
         {
             // KHANDAQ: ALWAYS clear the selection + redraw when the action mode ends. This used to be

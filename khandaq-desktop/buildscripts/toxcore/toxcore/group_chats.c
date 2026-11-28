@@ -119,6 +119,21 @@ static_assert(MAX_GC_PACKET_SIZE >= 50000,
 static_assert(MAX_GC_PACKET_SIZE <= UINT16_MAX - MAX_GC_PACKET_CHUNK_SIZE,
               "MAX_GC_PACKET_SIZE must be <= UINT16_MAX - MAX_GC_PACKET_CHUNK_SIZE");
 
+// KHANDAQ (gc IPv6 MTU): we accept every chunk we send, a reassembled packet stays within 16 bits, and a
+// full chunk we send, wrapped (packet type, sender key, nonce, group packet type, message id, MAC; a full
+// chunk has no padding), fits the IPv6 minimum MTU of 1280 bytes less the IPv6 (40) and UDP (8) headers.
+static_assert(MAX_GC_PACKET_INCOMING_CHUNK_SIZE >= MAX_GC_PACKET_CHUNK_SIZE,
+              "MAX_GC_PACKET_INCOMING_CHUNK_SIZE must be >= MAX_GC_PACKET_CHUNK_SIZE");
+
+static_assert(MAX_GC_PACKET_INCOMING_CHUNK_SIZE < MAX_GC_PACKET_SIZE,
+              "MAX_GC_PACKET_INCOMING_CHUNK_SIZE must be < MAX_GC_PACKET_SIZE");
+
+static_assert(MAX_GC_PACKET_SIZE <= UINT16_MAX - MAX_GC_PACKET_INCOMING_CHUNK_SIZE,
+              "MAX_GC_PACKET_SIZE must be <= UINT16_MAX - MAX_GC_PACKET_INCOMING_CHUNK_SIZE");
+
+static_assert(1 + ENC_PUBLIC_KEY_SIZE + GC_MIN_LOSSLESS_PAYLOAD_SIZE + MAX_GC_PACKET_CHUNK_SIZE <= 1280 - 40 - 8,
+              "a full group packet chunk we send must fit the IPv6 minimum MTU");
+
 /** Types of broadcast messages. */
 typedef enum Group_Message_Type {
     GC_MESSAGE_TYPE_NORMAL = 0x00,
@@ -214,7 +229,12 @@ GC_Connection *get_gc_connection(const GC_Chat *chat, int peer_number)
     return &peer->gconn;
 }
 
-/** Returns the amount of empty padding a packet of designated length should have. */
+/** @brief Returns the amount of empty padding a packet of designated length should have.
+ *
+ * KHANDAQ (gc IPv6 MTU): only the sender uses it. The receiver drops the zero bytes in front of the group
+ * packet type (group_packet_unwrap), so a packet padded up to another chunk size, as a peer before this
+ * change pads it, reads the same.
+ */
 static uint16_t group_packet_padding_length(uint16_t length)
 {
     return (MAX_GC_PACKET_CHUNK_SIZE - length) % GC_MAX_PACKET_PADDING;
@@ -5799,6 +5819,23 @@ static bool send_gc_handshake_response(const GC_Chat *chat, GC_Connection *gconn
     return send_gc_handshake_packet(chat, gconn, GH_RESPONSE, gconn->pending_handshake_type, 0);
 }
 
+/** KHANDAQ (0.2.59, group files): drops every packet held for the peer of `gconn` and every one kept from it. */
+non_null()
+static void clear_message_arrays(GC_Connection *gconn)
+{
+    for (uint16_t i = 0; i < GCC_BUFFER_SIZE; ++i) {
+        free(gconn->send_array[i].data);
+        free(gconn->recv_array[i].data);
+
+        gconn->send_array[i] = (GC_Message_Array_Entry) {
+            nullptr
+        };
+        gconn->recv_array[i] = (GC_Message_Array_Entry) {
+            nullptr
+        };
+    }
+}
+
 /** @brief Handles handshake request packets.
  *
  * Peer is added to peerlist and a lossless connection is established.
@@ -5858,6 +5895,12 @@ static int handle_gc_handshake_request(GC_Chat *chat, const IP_Port *ipp, const 
 
         if (gconn->handshaked) {
             gconn->handshaked = false;
+            // KHANDAQ (0.2.59, group files): the peer starts the connection again, and the new handshake starts the
+            // message ids again at 2 and 3. What the old ids left in the arrays goes with them: a packet still held
+            // for the peer took the slot of a new one, which was then not queued for it ("Send array entry isn't
+            // empty") while the same group packet went to the other members, and a packet kept from the peer would
+            // be handed on as the new message of its id.
+            clear_message_arrays(gconn);
             LOGGER_DEBUG(chat->log, "Handshaked peer sent a handshake request");
             return -1;
         }
@@ -6134,7 +6177,9 @@ static bool handle_gc_packet_fragment(const GC_Session *c, GC_Chat *chat, uint32
         return false;
     }
 
-    if (frag_ret == 0) {
+    // KHANDAQ (0.2.59, group files): a fragment kept for its sequence is acknowledged too. It was not: the sender
+    // sent each one again about 3 s later, and only that duplicate was acknowledged.
+    if (frag_ret == 0 || frag_ret == 1) {
         gc_send_message_ack(chat, gconn, message_id, GR_ACK_RECV);
     }
 
@@ -6143,15 +6188,50 @@ static bool handle_gc_packet_fragment(const GC_Session *c, GC_Chat *chat, uint32
     return true;
 }
 
+/** @brief KHANDAQ (0.2.60, group roaming): Follows a peer whose packets come from another address now.
+ *
+ * A peer whose network changes (Wi-Fi to mobile data, or a NAT that maps it anew) keeps its session with
+ * us and goes on sending from its new address. Its packets were taken and counted as direct, so its
+ * connection stayed direct, and what we sent it went over UDP to the old address alone, never over a
+ * relay: the peer heard nothing of us until it timed us out (GC_CONFIRMED_PEER_TIMEOUT) and came back
+ * through a new handshake.
+ *
+ * `ipp` is where the packet came from over UDP; it opened with the session key of the peer, so the peer
+ * sent it. We take that address when the packet is a message we have not had (`new_message`: a copy of
+ * an old one proves nothing, as anyone who saw it go by can send it again from elsewhere), or when what
+ * we send the peer goes unanswered (gcc_sent_messages_unanswered).
+ */
+non_null(1, 2) nullable(3)
+static void follow_moved_gc_peer(GC_Chat *chat, GC_Connection *gconn, const IP_Port *ipp, bool new_message)
+{
+    if (ipp == nullptr || !ipport_isset(ipp) || !gconn->confirmed || ipport_equal(ipp, &gconn->addr.ip_port)) {
+        return;
+    }
+
+    if (!new_message && !gcc_sent_messages_unanswered(chat->mono_time, gconn)) {
+        return;
+    }
+
+    Ip_Ntoa old_ip;
+    Ip_Ntoa new_ip;
+    LOGGER_INFO(chat->log, "Group peer moved from %s:%d to %s:%d", net_ip_ntoa(&gconn->addr.ip_port.ip, &old_ip),
+                net_ntohs(gconn->addr.ip_port.port), net_ip_ntoa(&ipp->ip, &new_ip), net_ntohs(ipp->port));
+
+    gcc_set_ip_port(gconn, ipp);
+    add_gc_saved_peers(chat, gconn);
+}
+
 /** @brief Handles lossless groupchat packets.
  *
- * This function assumes the length has already been validated.
+ * This function assumes the length has already been validated. KHANDAQ (0.2.60, group roaming): `ipp`
+ * is where a direct packet came from; null for one over TCP.
  *
  * Returns true if packet is successfully handled.
  */
-non_null(1, 2, 3, 4) nullable(7)
+non_null(1, 2, 3, 4) nullable(7, 8)
 static bool handle_gc_lossless_packet(const GC_Session *c, GC_Chat *chat, const uint8_t *sender_pk,
-                                      const uint8_t *packet, uint16_t length, bool direct_conn, void *userdata)
+                                      const uint8_t *packet, uint16_t length, bool direct_conn, const IP_Port *ipp,
+                                      void *userdata)
 {
     if (length < GC_MIN_LOSSLESS_PAYLOAD_SIZE) {
         return false;
@@ -6205,6 +6285,11 @@ static bool handle_gc_lossless_packet(const GC_Session *c, GC_Chat *chat, const 
         return false;
     }
 
+    // KHANDAQ (0.2.60, group roaming): a peer that sends from another address now gets what we send it there.
+    if (direct_conn) {
+        follow_moved_gc_peer(chat, gconn, ipp, gcc_message_is_new(gconn, message_id));
+    }
+
     const int lossless_ret = gcc_handle_received_message(chat->log, chat->mono_time, gconn, data, (uint16_t) len,
                              packet_type, message_id, direct_conn);
 
@@ -6231,6 +6316,14 @@ static bool handle_gc_lossless_packet(const GC_Session *c, GC_Chat *chat, const 
         LOGGER_TRACE(chat->log, "received out of order packet from peer %u. expected %llu, got %llu", peer_number,
                      (unsigned long long)gconn->received_message_id + 1, (unsigned long long)message_id);
         free(data);
+
+        // KHANDAQ (0.2.59, group files): a fragment with data, kept until the gap before it fills, is acknowledged
+        // now, so that its sender does not send it again: taking it later cannot fail. Any other packet kept is
+        // acknowledged once it was handled, as before, since its handler may fail and ask for it again.
+        if (packet_type == GP_FRAGMENT && len > 0) {
+            gc_send_message_ack(chat, gconn, message_id, GR_ACK_RECV);
+        }
+
         return gc_send_message_ack(chat, gconn, gconn->received_message_id + 1, GR_ACK_REQ);
     }
 
@@ -6265,11 +6358,14 @@ static bool handle_gc_lossless_packet(const GC_Session *c, GC_Chat *chat, const 
  *
  * This function assumes the length has already been validated.
  *
+ * KHANDAQ (0.2.60, group roaming): `ipp` is where a direct packet came from; null for one over TCP.
+ *
  * Return true if packet is handled successfully.
  */
-non_null(1, 2, 3, 4) nullable(7)
+non_null(1, 2, 3, 4) nullable(7, 8)
 static bool handle_gc_lossy_packet(const GC_Session *c, GC_Chat *chat, const uint8_t *sender_pk,
-                                   const uint8_t *packet, uint16_t length, bool direct_conn, void *userdata)
+                                   const uint8_t *packet, uint16_t length, bool direct_conn, const IP_Port *ipp,
+                                   void *userdata)
 {
     if (length < GC_MIN_LOSSY_PAYLOAD_SIZE) {
         return false;
@@ -6307,6 +6403,12 @@ static bool handle_gc_lossy_packet(const GC_Session *c, GC_Chat *chat, const uin
                      net_ip_ntoa(&gconn->addr.ip_port.ip, &ip_str), net_ntohs(gconn->addr.ip_port.port), len);
         free(data);
         return false;
+    }
+
+    // KHANDAQ (0.2.60, group roaming): a lossy packet has no id, so a copy of an old one looks like a new one:
+    // it moves us to where it came from only when what we send its peer goes unanswered.
+    if (direct_conn) {
+        follow_moved_gc_peer(chat, gconn, ipp, false);
     }
 
     int ret = -1;
@@ -6387,15 +6489,18 @@ static int handle_gc_tcp_packet(void *object, int id, const uint8_t *packet, uin
         return -1;
     }
 
+    // KHANDAQ (gc IPv6 MTU): a peer before this change sends chunks of up to MAX_GC_PACKET_INCOMING_CHUNK_SIZE.
     if (length <= MIN_TCP_PACKET_SIZE) {
         LOGGER_WARNING(m->log, "Got tcp packet with invalid length: %u (expected %u to %u)", length,
-                       MIN_TCP_PACKET_SIZE, MAX_GC_PACKET_CHUNK_SIZE + MIN_TCP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE);
+                       MIN_TCP_PACKET_SIZE,
+                       MAX_GC_PACKET_INCOMING_CHUNK_SIZE + MIN_TCP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE);
         return -1;
     }
 
-    if (length > MAX_GC_PACKET_CHUNK_SIZE + MIN_TCP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE) {
+    if (length > MAX_GC_PACKET_INCOMING_CHUNK_SIZE + MIN_TCP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE) {
         LOGGER_WARNING(m->log, "Got tcp packet with invalid length: %u (expected %u to %u)", length,
-                       MIN_TCP_PACKET_SIZE, MAX_GC_PACKET_CHUNK_SIZE + MIN_TCP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE);
+                       MIN_TCP_PACKET_SIZE,
+                       MAX_GC_PACKET_INCOMING_CHUNK_SIZE + MIN_TCP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE);
         return -1;
     }
 
@@ -6425,7 +6530,7 @@ static int handle_gc_tcp_packet(void *object, int id, const uint8_t *packet, uin
 
     switch (packet_type) {
         case NET_PACKET_GC_LOSSLESS: {
-            if (!handle_gc_lossless_packet(c, chat, sender_pk, payload, payload_len, false, userdata)) {
+            if (!handle_gc_lossless_packet(c, chat, sender_pk, payload, payload_len, false, nullptr, userdata)) {
                 return -1;
             }
 
@@ -6433,7 +6538,7 @@ static int handle_gc_tcp_packet(void *object, int id, const uint8_t *packet, uin
         }
 
         case NET_PACKET_GC_LOSSY: {
-            if (!handle_gc_lossy_packet(c, chat, sender_pk, payload, payload_len, false, userdata)) {
+            if (!handle_gc_lossy_packet(c, chat, sender_pk, payload, payload_len, false, nullptr, userdata)) {
                 return -1;
             }
 
@@ -6468,15 +6573,18 @@ static int handle_gc_tcp_oob_packet(void *object, const uint8_t *public_key, uns
         return -1;
     }
 
+    // KHANDAQ (gc IPv6 MTU): a peer before this change sends chunks of up to MAX_GC_PACKET_INCOMING_CHUNK_SIZE.
     if (length <= GC_MIN_HS_PACKET_PAYLOAD_SIZE) {
         LOGGER_WARNING(m->log, "Got tcp oob packet with invalid length: %u (expected %u to %u)", length,
-                       GC_MIN_HS_PACKET_PAYLOAD_SIZE, MAX_GC_PACKET_CHUNK_SIZE + CRYPTO_MAC_SIZE + CRYPTO_NONCE_SIZE);
+                       GC_MIN_HS_PACKET_PAYLOAD_SIZE,
+                       MAX_GC_PACKET_INCOMING_CHUNK_SIZE + CRYPTO_MAC_SIZE + CRYPTO_NONCE_SIZE);
         return -1;
     }
 
-    if (length > MAX_GC_PACKET_CHUNK_SIZE + CRYPTO_MAC_SIZE + CRYPTO_NONCE_SIZE) {
+    if (length > MAX_GC_PACKET_INCOMING_CHUNK_SIZE + CRYPTO_MAC_SIZE + CRYPTO_NONCE_SIZE) {
         LOGGER_WARNING(m->log, "Got tcp oob packet with invalid length: %u (expected %u to %u)", length,
-                       GC_MIN_HS_PACKET_PAYLOAD_SIZE, MAX_GC_PACKET_CHUNK_SIZE + CRYPTO_MAC_SIZE + CRYPTO_NONCE_SIZE);
+                       GC_MIN_HS_PACKET_PAYLOAD_SIZE,
+                       MAX_GC_PACKET_INCOMING_CHUNK_SIZE + CRYPTO_MAC_SIZE + CRYPTO_NONCE_SIZE);
         return -1;
     }
 
@@ -6524,15 +6632,18 @@ static int handle_gc_udp_packet(void *object, const IP_Port *ipp, const uint8_t 
         return -1;
     }
 
+    // KHANDAQ (gc IPv6 MTU): a peer before this change sends chunks of up to MAX_GC_PACKET_INCOMING_CHUNK_SIZE.
     if (length <= MIN_UDP_PACKET_SIZE) {
         LOGGER_WARNING(m->log, "Got UDP packet with invalid length: %u (expected %u to %u)", length,
-                       MIN_UDP_PACKET_SIZE, MAX_GC_PACKET_CHUNK_SIZE + MIN_UDP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE);
+                       MIN_UDP_PACKET_SIZE,
+                       MAX_GC_PACKET_INCOMING_CHUNK_SIZE + MIN_UDP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE);
         return -1;
     }
 
-    if (length > MAX_GC_PACKET_CHUNK_SIZE + MIN_UDP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE) {
+    if (length > MAX_GC_PACKET_INCOMING_CHUNK_SIZE + MIN_UDP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE) {
         LOGGER_WARNING(m->log, "Got UDP packet with invalid length: %u (expected %u to %u)", length,
-                       MIN_UDP_PACKET_SIZE, MAX_GC_PACKET_CHUNK_SIZE + MIN_UDP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE);
+                       MIN_UDP_PACKET_SIZE,
+                       MAX_GC_PACKET_INCOMING_CHUNK_SIZE + MIN_UDP_PACKET_SIZE + ENC_PUBLIC_KEY_SIZE);
         return -1;
     }
 
@@ -6562,12 +6673,12 @@ static int handle_gc_udp_packet(void *object, const IP_Port *ipp, const uint8_t 
 
     switch (packet_type) {
         case NET_PACKET_GC_LOSSLESS: {
-            ret = handle_gc_lossless_packet(c, chat, sender_pk, payload, payload_len, true, userdata);
+            ret = handle_gc_lossless_packet(c, chat, sender_pk, payload, payload_len, true, ipp, userdata);
             break;
         }
 
         case NET_PACKET_GC_LOSSY: {
-            ret = handle_gc_lossy_packet(c, chat, sender_pk, payload, payload_len, true, userdata);
+            ret = handle_gc_lossy_packet(c, chat, sender_pk, payload, payload_len, true, ipp, userdata);
             break;
         }
 
@@ -7119,6 +7230,10 @@ static bool ping_peer(const GC_Chat *chat, GC_Connection *gconn)
  * do not have a direct connection with.
  */
 #define GC_DO_PINGS_INTERVAL 2
+/** KHANDAQ (0.2.60, group roaming): seconds of silence of a peer after which a ping goes with a peer info
+ * request.
+ */
+#define GC_SILENT_PEER_PROBE_TIMEOUT (GC_PING_TIMEOUT + GC_PING_TIMEOUT / 2)
 non_null()
 static void do_gc_ping_and_key_rotation(GC_Chat *chat)
 {
@@ -7139,6 +7254,13 @@ static void do_gc_ping_and_key_rotation(GC_Chat *chat)
         if (mono_time_is_timeout(chat->mono_time, gconn->last_sent_ping_time, GC_PING_TIMEOUT)) {
             if (ping_peer(chat, gconn)) {
                 gconn->last_sent_ping_time = tm;
+            }
+
+            // KHANDAQ (0.2.60, group roaming): a peer we have heard nothing of for a ping and a half may be
+            // sending to an address we left, our network having changed. A lossless packet from where we are
+            // now moves it here (follow_moved_gc_peer); a peer that is gone ignores it and times out.
+            if (mono_time_is_timeout(chat->mono_time, gconn->last_received_packet_time, GC_SILENT_PEER_PROBE_TIMEOUT)) {
+                send_gc_peer_info_request(chat, gconn);
             }
         }
 
@@ -7173,6 +7295,17 @@ static void do_new_connection_cooldown(GC_Chat *chat)
 }
 
 #define TCP_RELAYS_CHECK_INTERVAL 10
+
+/* KHANDAQ (F9, group TCP relays): the group keeps at least this many relays connected under its own
+ * key: as many as an invite confirm carries, and no more than kill_nonused_tcp() leaves standing. */
+#define GC_MIN_CONNECTED_TCP_RELAYS GCC_MAX_TCP_SHARED_RELAYS
+
+/* KHANDAQ (F9, group TCP relays): how long after our last sync request every TCP connection of the group
+ * stays awake. Longer than the 24 s between the requests of a peer whose peer list stays out of step (a
+ * ping every GC_PING_TIMEOUT, at most one request per GC_SYNC_REQUEST_LIMIT), so it holds while we
+ * re-sync. */
+#define GC_TCP_AWAKE_AFTER_SYNC_REQUEST (GC_PING_TIMEOUT * 3)
+
 non_null(1, 2) nullable(3)
 static void do_gc_tcp(const GC_Session *c, GC_Chat *chat, void *userdata)
 {
@@ -7182,16 +7315,41 @@ static void do_gc_tcp(const GC_Session *c, GC_Chat *chat, void *userdata)
 
     do_tcp_connections(chat->log, chat->tcp_conn, userdata);
 
+    /* KHANDAQ (F9, group TCP relays): a peer announces us on relays tied to our connection with it, and
+     * that connection going direct (UDP) puts them to sleep. A peer that can reach us only over TCP -- one
+     * behind our NAT, which gets our public address from the announce and cannot hairpin -- then sends its
+     * first handshake to a relay we are no longer on, and the relay drops it. While we re-sync the peer
+     * list (someone has peers we lack), keep every connection awake so that we stay on those relays. */
+    const bool resyncing = !mono_time_is_timeout(chat->mono_time, chat->last_sync_request,
+                           GC_TCP_AWAKE_AFTER_SYNC_REQUEST);
+    uint32_t num_woken = 0;
+
     for (uint32_t i = 1; i < chat->numpeers; ++i) {
         const GC_Connection *gconn = get_gc_connection(chat, i);
         assert(gconn != nullptr);
 
-        const bool tcp_set = !gcc_conn_is_direct(chat->mono_time, gconn);
-        set_tcp_connection_to_status(chat->tcp_conn, gconn->tcp_connection_num, tcp_set);
+        const bool direct = gcc_conn_is_direct(chat->mono_time, gconn);
+        const bool tcp_set = !direct || resyncing;
+
+        // 0 only when the status changed, so this counts the direct peers woken now
+        if (set_tcp_connection_to_status(chat->tcp_conn, gconn->tcp_connection_num, tcp_set) == 0
+                && direct && tcp_set) {
+            ++num_woken;
+        }
     }
 
+    if (num_woken > 0) {
+        LOGGER_INFO(chat->log, "KHANDAQ F9: group %d re-syncing, TCP kept awake for %u direct peer(s)",
+                    chat->group_number, num_woken);
+    }
+
+    /* KHANDAQ (F9, group TCP relays): also top the group up while it has fewer than
+     * GC_MIN_CONNECTED_TCP_RELAYS connected relays. The old test alone (the count changed) never fires for
+     * a pool that started empty -- every group loaded at tox_new() and every group created before the
+     * first relay was up -- so such a group never had a relay to hand anyone. */
     if (mono_time_is_timeout(chat->mono_time, chat->last_checked_tcp_relays, TCP_RELAYS_CHECK_INTERVAL)
-            && tcp_connected_relays_count(chat->tcp_conn) != chat->connected_tcp_relays) {
+            && (tcp_connected_relays_count(chat->tcp_conn) != chat->connected_tcp_relays
+                || tcp_connected_relays_count(chat->tcp_conn) < GC_MIN_CONNECTED_TCP_RELAYS)) {
         add_tcp_relays_to_chat(c, chat);
         chat->connected_tcp_relays = tcp_connected_relays_count(chat->tcp_conn);
         chat->last_checked_tcp_relays = mono_time_get(chat->mono_time);
@@ -7369,12 +7527,106 @@ static int get_new_group_index(GC_Session *c)
     return new_index;
 }
 
+/** KHANDAQ (F9, group TCP relays): appends `relay` to `tcp_relays` unless it is full or holds a relay
+ * with that key. */
+non_null()
+static void append_unique_tcp_relay(Node_format *tcp_relays, uint32_t *num, uint32_t max_num,
+                                    const Node_format *relay)
+{
+    if (*num >= max_num) {
+        return;
+    }
+
+    for (uint32_t i = 0; i < *num; ++i) {
+        if (pk_equal(tcp_relays[i].public_key, relay->public_key)) {
+            return;
+        }
+    }
+
+    tcp_relays[*num] = *relay;
+    ++*num;
+}
+
+/** @brief KHANDAQ (F9, group TCP relays): appends the relays of `tcp_c` whose status is `status`
+ * (TCP_CONN_CONNECTED or TCP_CONN_SLEEPING) to `tcp_relays`, up to `max_num` in all, skipping keys already
+ * there.
+ *
+ * A sleeping relay keeps its address and key in its TCP_con, and tying it to a connection that is awake
+ * (add_tcp_relay_connection) wakes it. The family is set to TCP_INET/TCP_INET6, as
+ * tcp_copy_connected_relays() does.
+ */
+non_null()
+static void append_tcp_relays_with_status(const TCP_Connections *tcp_c, uint8_t status, Node_format *tcp_relays,
+        uint32_t *num, uint32_t max_num)
+{
+    const uint32_t count = tcp_connections_count(tcp_c);
+
+    for (uint32_t i = 0; i < count && *num < max_num; ++i) {
+        const TCP_con *tcp_con = get_tcp_connection(tcp_c, i);
+
+        if (tcp_con == nullptr || tcp_con->status != status) {
+            continue;
+        }
+
+        Node_format relay;
+        memset(&relay, 0, sizeof(relay));
+
+        if (status == TCP_CONN_CONNECTED) {
+            if (tcp_con->connection == nullptr) {
+                continue;
+            }
+
+            memcpy(relay.public_key, tcp_con_public_key(tcp_con->connection), CRYPTO_PUBLIC_KEY_SIZE);
+            relay.ip_port = tcp_con_ip_port(tcp_con->connection);
+        } else {
+            memcpy(relay.public_key, tcp_con->relay_pk, CRYPTO_PUBLIC_KEY_SIZE);
+            relay.ip_port = tcp_con->ip_port;
+        }
+
+        if (net_family_is_ipv4(relay.ip_port.ip.family)) {
+            relay.ip_port.ip.family = net_family_tcp_ipv4();
+        } else if (net_family_is_ipv6(relay.ip_port.ip.family)) {
+            relay.ip_port.ip.family = net_family_tcp_ipv6();
+        } else {
+            continue;
+        }
+
+        append_unique_tcp_relay(tcp_relays, num, max_num, &relay);
+    }
+}
+
+/** @brief KHANDAQ (F9, group TCP relays): puts up to `max_num` relays to hand a peer that joins through
+ * us in `tcp_relays`.
+ *
+ * Connected group relays first, then the group's sleeping relays, then the messenger's (connected, then
+ * sleeping). add_gc_tcp_relays() ties each to the peer's connection, which wakes a sleeping one and joins a
+ * messenger one under the group key. Before this an inviter whose group relays were all asleep, or had
+ * never been seeded, confirmed the invite with no relay -- or not at all, when it had no UDP address for
+ * the friend either.
+ *
+ * @return the number of relays put in `tcp_relays`.
+ */
+non_null()
+static uint32_t copy_gc_shareable_tcp_relays(const GC_Session *c, const GC_Chat *chat, Node_format *tcp_relays,
+        uint32_t max_num)
+{
+    const TCP_Connections *m_tcp_c = nc_get_tcp_c(c->messenger->net_crypto);
+
+    uint32_t num = tcp_copy_connected_relays(chat->tcp_conn, tcp_relays, (uint16_t)max_num);
+    append_tcp_relays_with_status(chat->tcp_conn, TCP_CONN_SLEEPING, tcp_relays, &num, max_num);
+    append_tcp_relays_with_status(m_tcp_c, TCP_CONN_CONNECTED, tcp_relays, &num, max_num);
+    append_tcp_relays_with_status(m_tcp_c, TCP_CONN_SLEEPING, tcp_relays, &num, max_num);
+
+    return num;
+}
+
 /** Attempts to associate new TCP relays with our group connection. */
 static void add_tcp_relays_to_chat(const GC_Session *c, GC_Chat *chat)
 {
     const Messenger *m = c->messenger;
+    const TCP_Connections *m_tcp_c = nc_get_tcp_c(m->net_crypto);
 
-    const uint32_t num_relays = tcp_connections_count(nc_get_tcp_c(m->net_crypto));
+    const uint32_t num_relays = tcp_connections_count(m_tcp_c);
 
     if (num_relays == 0) {
         return;
@@ -7386,10 +7638,27 @@ static void add_tcp_relays_to_chat(const GC_Session *c, GC_Chat *chat)
         return;
     }
 
-    const uint32_t num_copied = tcp_copy_connected_relays(nc_get_tcp_c(m->net_crypto), tcp_relays, (uint16_t)num_relays);
+    /* KHANDAQ (F9, group TCP relays): the messenger's sleeping relays too, connected ones first. On a
+     * client whose friends are all direct the messenger's relays sleep, and a group seeded from connected
+     * relays alone started (and, see do_gc_tcp, stayed) empty. New ones only while the group has fewer
+     * than GC_MIN_CONNECTED_TCP_RELAYS connected: kill_nonused_tcp() closes unused ones above three
+     * anyway. */
+    uint32_t num_copied = 0;
+    append_tcp_relays_with_status(m_tcp_c, TCP_CONN_CONNECTED, tcp_relays, &num_copied, num_relays);
+    append_tcp_relays_with_status(m_tcp_c, TCP_CONN_SLEEPING, tcp_relays, &num_copied, num_relays);
 
-    for (uint32_t i = 0; i < num_copied; ++i) {
-        add_tcp_relay_global(chat->tcp_conn, &tcp_relays[i].ip_port, tcp_relays[i].public_key);
+    const uint32_t num_connected = tcp_connected_relays_count(chat->tcp_conn);
+    uint32_t num_added = 0;
+
+    for (uint32_t i = 0; i < num_copied && num_connected + num_added < GC_MIN_CONNECTED_TCP_RELAYS; ++i) {
+        if (add_tcp_relay_global(chat->tcp_conn, &tcp_relays[i].ip_port, tcp_relays[i].public_key) == 0) {
+            ++num_added;
+        }
+    }
+
+    if (num_added > 0) {
+        LOGGER_INFO(chat->log, "KHANDAQ F9: group %d joined %u relay(s) under its key (%u connected before)",
+                    chat->group_number, num_added, num_connected);
     }
 
     free(tcp_relays);
@@ -7845,6 +8114,33 @@ bool group_not_added(const GC_Session *c, const uint8_t *chat_id, uint32_t lengt
     return !group_exists(c, chat_id);
 }
 
+// KHANDAQ (join by ID): see the declaration in group_chats.h.
+bool gc_group_known_only_by_id(const GC_Session *c, const uint8_t *chat_id, uint32_t length)
+{
+    if (length < CHAT_ID_SIZE) {
+        return false;
+    }
+
+    static const uint8_t no_founder[EXT_PUBLIC_KEY_SIZE] = {0};
+
+    for (uint32_t i = 0; i < c->chats_index; ++i) {
+        const GC_Chat *chat = &c->chats[i];
+
+        if (chat->connection_state == CS_NONE) {
+            continue;
+        }
+
+        if (memcmp(get_chat_id(chat->chat_public_key), chat_id, CHAT_ID_SIZE) != 0) {
+            continue;
+        }
+
+        return chat->shared_state.version == 0
+               && memeq(chat->shared_state.founder_public_key, EXT_PUBLIC_KEY_SIZE, no_founder, EXT_PUBLIC_KEY_SIZE);
+    }
+
+    return false;
+}
+
 int gc_invite_friend(const GC_Session *c, GC_Chat *chat, int32_t friend_number,
                      gc_send_group_invite_packet_cb *callback)
 {
@@ -8123,9 +8419,14 @@ bool handle_gc_invite_accepted_packet(const GC_Session *c, int friend_number, co
     }
 
     Node_format tcp_relays[GCC_MAX_TCP_SHARED_RELAYS];
-    const uint32_t num_tcp_relays = tcp_copy_connected_relays(chat->tcp_conn, tcp_relays, GCC_MAX_TCP_SHARED_RELAYS);
+    // KHANDAQ (F9, group TCP relays): not only the connected group relays, see copy_gc_shareable_tcp_relays().
+    const uint32_t num_tcp_relays = copy_gc_shareable_tcp_relays(c, chat, tcp_relays, GCC_MAX_TCP_SHARED_RELAYS);
 
     const bool copy_ip_port_result = copy_friend_ip_port_to_gconn(m, friend_number, gconn);
+
+    LOGGER_INFO(chat->log, "KHANDAQ F9: invite confirm to friend %d: %u TCP relay(s) (%u connected in group %d), "
+                "friend address %s", friend_number, num_tcp_relays, tcp_connected_relays_count(chat->tcp_conn),
+                chat->group_number, copy_ip_port_result ? "known" : "unknown");
 
     if (num_tcp_relays == 0 && !copy_ip_port_result) {
         return false;
@@ -8152,7 +8453,9 @@ bool handle_gc_invite_accepted_packet(const GC_Session *c, int friend_number, co
             return false;
         }
 
-        len += nodes_len;
+        if (nodes_len > 0) {  // KHANDAQ (F9, group TCP relays): a failed pack must not cut the join data short
+            len += nodes_len;
+        }
     }
 
     return send_gc_invite_confirmed_packet(m, chat, friend_number, out_data, len);
@@ -8179,6 +8482,16 @@ int gc_accept_invite(GC_Session *c, int32_t friend_number, const uint8_t *data, 
 
     const uint8_t *chat_id = data;
     const uint8_t *invite_chat_pk = data + CHAT_ID_SIZE;
+
+    // KHANDAQ (join by ID): packets for the group find their chat by its ID, and the first chat with
+    // that ID wins. A chat we just left is only deleted on the next do_gc(), and one we joined by its ID
+    // that no peer has answered yet stays; either would take the inviter's confirmation and drop it, so
+    // the join never completed. Neither has anything worth keeping. Android: apply_khandaq_join_by_id.py.
+    GC_Chat *stale_chat = gc_get_group_by_public_key(c, chat_id);
+
+    if (stale_chat != nullptr && (stale_chat->flag_exit || !gc_group_is_valid(stale_chat))) {
+        group_delete(c, stale_chat);
+    }
 
     const int group_number = create_new_group(c, nick, nick_length, false, GI_PUBLIC);
 

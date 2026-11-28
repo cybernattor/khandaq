@@ -56,13 +56,25 @@ public final class MediaSendPreviewHelper
      */
     public static Intent buildMediaPickerIntent(final Context context)
     {
+        return buildMediaPickerIntent(context, Integer.MAX_VALUE);
+    }
+
+    /**
+     * KHANDAQ (Khandaq Testers 8265): the same picker for at most {@code room} more items, for "Add" on the send
+     * screen. Integer.MAX_VALUE keeps the picker's own limit, as the chat opens it.
+     */
+    static Intent buildMediaPickerIntent(final Context context, final int room)
+    {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
         {
             final Intent intent = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
             try
             {
-                intent.putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX,
-                        android.provider.MediaStore.getPickImagesMaxLimit());
+                final int max = pickImagesMax(room, android.provider.MediaStore.getPickImagesMaxLimit());
+                if (max > 0)
+                {
+                    intent.putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, max);
+                }
             }
             catch (Throwable ignored)
             {
@@ -73,9 +85,86 @@ public final class MediaSendPreviewHelper
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
-        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, room > 1);
         intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         return intent;
+    }
+
+    /**
+     * KHANDAQ (Khandaq Testers 8265): the photo picker's EXTRA_PICK_IMAGES_MAX for a room, or 0 to leave it out.
+     * The picker takes a limit above 1 and up to its own only, and cancels on any other, so a room of one picks
+     * a single item, which is what it does without the extra.
+     */
+    static int pickImagesMax(final int room, final int pickerLimit)
+    {
+        final int max = Math.min(room, pickerLimit);
+        return (max > 1) ? max : 0;
+    }
+
+    /**
+     * KHANDAQ (Khandaq Testers 8265): the photo picker's own limit, which bounds one send as it bounded the first
+     * pick; 0 where there is none (the document picker before Android 13).
+     */
+    static int sendItemLimit()
+    {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
+        {
+            try
+            {
+                return Math.max(0, android.provider.MediaStore.getPickImagesMaxLimit());
+            }
+            catch (Throwable ignored)
+            {
+            }
+        }
+        return 0;
+    }
+
+    /** KHANDAQ (Khandaq Testers 8265): how many more items a send of {@code selected} takes; a limit of 0 is none. */
+    static int addMoreRoom(final int selected, final int limit)
+    {
+        if (limit <= 0)
+        {
+            return Integer.MAX_VALUE;
+        }
+        return Math.max(0, limit - Math.max(0, selected));
+    }
+
+    /**
+     * KHANDAQ (Khandaq Testers 8265): what "Add" brings to a send: the picked items it does not hold yet (a picker
+     * may offer a chosen photo again), once each, in the order picked, as many as its room takes.
+     */
+    static <T> List<T> itemsToAdd(final List<T> current, final List<T> picked, final int room,
+                                  final java.util.function.Function<T, String> key)
+    {
+        final List<T> out = new ArrayList<>();
+        if ((picked == null) || (room <= 0))
+        {
+            return out;
+        }
+        final Set<String> seen = new LinkedHashSet<>();
+        if (current != null)
+        {
+            for (final T item : current)
+            {
+                if (item != null)
+                {
+                    seen.add(key.apply(item));
+                }
+            }
+        }
+        for (final T item : picked)
+        {
+            if (out.size() >= room)
+            {
+                break;
+            }
+            if ((item != null) && seen.add(key.apply(item)))
+            {
+                out.add(item);
+            }
+        }
+        return out;
     }
 
     /** KHANDAQ (Figma attachments grid): is the device media-read permission granted? */
@@ -219,31 +308,56 @@ public final class MediaSendPreviewHelper
             return;
         }
 
-        dispatchAttachments(context, uris, target, friendnum, groupId, activityPeer);
+        // KHANDAQ (0.2.56): the files picked here are one batch: the caption follows them (below).
+        final OutgoingFilePreparation.Batch batch = OutgoingFilePreparation.ACTIVE.openBatch();
+        try
+        {
+            dispatchAttachments(context, uris, target, friendnum, groupId, activityPeer);
+        }
+        finally
+        {
+            OutgoingFilePreparation.ACTIVE.closeBatch(batch);
+        }
 
         if (captionText == null)
         {
             return;
         }
 
-        // KHANDAQ (#127): the file send is dispatched ASYNC (add_attachment -> posted dispatchOutgoing ->
-        // add_outgoing_file -> tox_file_send), but the caption text would otherwise be sent SYNCHRONOUSLY
-        // right here — so the caption packet hits the wire BEFORE the file is even initiated. The receiver
-        // stamps each message on arrival, so it then renders the caption ABOVE the photo (desync). Defer the
-        // caption so the file's initiation (a fast control packet — only the chunk transfer is slow) goes out
-        // first; Tox preserves per-friend order, so the receiver gets file-then-caption and renders photo,
-        // then caption. Imperceptible (~1s). (1:1 only — groups take the transfer-completion path above.)
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() ->
+        // KHANDAQ (#127): the caption must not hit the wire before the file is initiated: the receiver stamps
+        // each message on arrival and renders the caption ABOVE the photo. Tox keeps per-friend order, so
+        // the file's offer (a fast control packet) going first is enough. (1:1 only — groups take the
+        // transfer-completion path above.)
+        // KHANDAQ (0.2.56): the caption went 1.2 s after Send, but a large video is copied for many seconds
+        // before its transfer is queued, so it still went first. It now goes after the copies of its files
+        // have ended and their transfers are queued (MessageListActivity.after_outgoing_file_preparations),
+        // and not when none of them was. The text is composed now, with the reply it answers; when it goes
+        // the field may hold a new text, which stays.
+        final String pk = friendCaptionPubkey(context, friendnum, activityPeer);
+        if (pk == null)
+        {
+            return;
+        }
+        final String body = HelperGeneric.normalize_chat_input_text(captionText);
+        final String fullText = ChatReplyPreviewController.composeOutgoingText(body);
+        MessageListActivity.after_outgoing_file_preparations(() ->
         {
             try
             {
-                sendFriendCaption(context, friendnum, activityPeer, captionText);
+                if (batch.captionGoes())
+                {
+                    MessageListActivity.send_caption_text(pk, body, fullText);
+                }
+                else
+                {
+                    Log.i(TAG, "sendConfirmedMedia:caption:no file of it was queued");
+                }
             }
             catch (Exception e)
             {
                 Log.i(TAG, "sendConfirmedMedia:caption:EE:" + e.getMessage());
             }
-        }, 1200L);
+        });
     }
 
     /** Send picked URIs through the legacy attachment path (async friendnum wait, proven stable). */
@@ -331,27 +445,51 @@ public final class MediaSendPreviewHelper
         intent.setClipData(clip);
     }
 
-    private static void sendFriendCaption(final Context context, final long friendnum,
-                                          final boolean activityPeer, final String caption)
+    /**
+     * KHANDAQ (Khandaq Testers 8265): the read grants of a send, handed back to the chat with the result. Items
+     * picked by "Add" came with grants the send screen holds, which end with it, before the chat has copied
+     * them, wherever the system keeps no lasting grant. Only content URIs travel in the clip: a photo cropped
+     * here is a file of this app and needs none, and a file URI in an intent's clip is refused.
+     */
+    static void grantContentUriReadPermissions(final Intent intent, final Context context, final List<Uri> uris)
     {
-        if (activityPeer && MainActivity.message_list_activity != null)
+        if (uris == null)
         {
-            final String pk = MainActivity.message_list_activity.get_friend_pubkey();
-            if (pk != null && !pk.isEmpty())
-            {
-                MainActivity.message_list_activity.send_text_message(pk, caption);
-            }
             return;
         }
-
-        if (friendnum >= 0 && context instanceof MessageListActivity)
+        final List<Uri> content = new ArrayList<>(uris.size());
+        for (final Uri uri : uris)
         {
-            final String pk = HelperFriend.tox_friend_get_public_key__wrapper(friendnum);
-            if (pk != null && !pk.isEmpty())
+            if ((uri != null) && android.content.ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()))
             {
-                ((MessageListActivity) context).send_text_message(pk, caption);
+                content.add(uri);
             }
         }
+        try
+        {
+            grantUriReadPermissions(intent, context, content);
+        }
+        catch (Exception e)
+        {
+            // The send goes on: a grant the system made lasting (persistUriPermissions) still holds.
+            Log.i(TAG, "grantContentUriReadPermissions:EE:" + e.getMessage());
+        }
+    }
+
+    /** The chat a caption of media sent from the preview goes to, by the same rules as its files; null for none. */
+    private static String friendCaptionPubkey(final Context context, final long friendnum,
+                                              final boolean activityPeer)
+    {
+        String pk = null;
+        if (activityPeer && MainActivity.message_list_activity != null)
+        {
+            pk = MainActivity.message_list_activity.get_friend_pubkey();
+        }
+        else if (friendnum >= 0 && context instanceof MessageListActivity)
+        {
+            pk = HelperFriend.tox_friend_get_public_key__wrapper(friendnum);
+        }
+        return (pk == null || pk.isEmpty()) ? null : pk;
     }
 
     // package-private: OutgoingAttachmentQueue delivers group captions after the transfer finishes.
@@ -370,32 +508,57 @@ public final class MediaSendPreviewHelper
         {
             TrifaToxService.wakeup_tox_thread();
 
+            // KHANDAQ (0.2.56): a caption longer than one group message goes as several, as a long text from
+            // the field does (AirGroupModel.textParts). It was cut at tox_max_message_length() chars, which
+            // lost its end, and a Cyrillic caption of that many chars was twice the bytes toxcore takes, so
+            // it was refused and not sent at all.
             final String trimmed = caption.trim();
-            final String msg = trimmed.substring(0,
-                    (int) Math.min(MainActivity.tox_max_message_length(), trimmed.length()));
+            final List<int[]> parts = AirGroupModel.textParts(trimmed, trimmed);
 
             final long group_num = HelperGroup.tox_group_by_groupid__wrapper(groupId);
-            final long message_id = HelperGroup.send_group_text_message_resilient(groupId, group_num, msg);
-            if (message_id == HelperGroup.GROUP_SEND_QUEUE_WHEN_UNCONNECTED)
+            final long first_sent_timestamp = System.currentTimeMillis();
+            for (int i = 0; i < parts.size(); i++)
             {
-                final com.zoffcc.applications.sorm.GroupMessage m = new com.zoffcc.applications.sorm.GroupMessage();
-                m.is_new = false;
-                m.tox_group_peer_pubkey = MainActivity.tox_group_self_get_public_key(group_num).toUpperCase();
-                m.direction = 1;
-                m.TOX_MESSAGE_TYPE = 0;
-                m.read = true;
-                m.tox_group_peername = null;
-                m.private_message = 0;
-                m.group_identifier = groupId.toLowerCase();
-                m.TRIFA_MESSAGE_TYPE = TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_TYPE_TEXT.value;
-                m.sent_timestamp = System.currentTimeMillis();
-                m.rcvd_timestamp = System.currentTimeMillis();
-                m.text = msg;
-                m.was_synced = false;
-                m.TRIFA_SYNC_TYPE = TRIFAGlobals.TRIFA_SYNC_TYPE.TRIFA_SYNC_TYPE_NONE.value;
-                m.message_id_tox = HelperGroup.PENDING_GROUP_MESSAGE_ID_TOX;
-                HelperGroup.insert_into_group_message_db(m, true);
-                HelperGroup.schedule_pending_group_message_flush(groupId);
+                final String msg = trimmed.substring(parts.get(i)[0], parts.get(i)[1]);
+                final long message_id = HelperGroup.send_group_text_message_resilient(groupId, group_num, msg);
+                final boolean queued = (message_id == HelperGroup.GROUP_SEND_QUEUE_WHEN_UNCONNECTED);
+                if (!queued && (message_id < 0))
+                {
+                    Log.i(TAG, "sendGroupCaption:not sent res=" + message_id + " part=" + i + "/" + parts.size());
+                    break;
+                }
+                // A part that waits for the group takes the parts after it along, so they go in order.
+                final int last = queued ? parts.size() - 1 : i;
+                for (int j = i; j <= last; j++)
+                {
+                    // KHANDAQ (QA 02.10): record the caption on this side whether it went out now or was
+                    // queued. Only the queued case used to be written down, so a caption sent straight away
+                    // reached the group but never appeared in the sender's own chat, not even after
+                    // reopening it (the group activity's own send path has always recorded both).
+                    final com.zoffcc.applications.sorm.GroupMessage m = new com.zoffcc.applications.sorm.GroupMessage();
+                    m.is_new = false;
+                    m.tox_group_peer_pubkey = MainActivity.tox_group_self_get_public_key(group_num).toUpperCase();
+                    m.direction = 1;
+                    m.TOX_MESSAGE_TYPE = 0;
+                    m.read = true;
+                    m.tox_group_peername = null;
+                    m.private_message = 0;
+                    m.group_identifier = groupId.toLowerCase();
+                    m.TRIFA_MESSAGE_TYPE = TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_TYPE_TEXT.value;
+                    m.sent_timestamp = first_sent_timestamp + j;
+                    m.rcvd_timestamp = m.sent_timestamp;
+                    m.text = trimmed.substring(parts.get(j)[0], parts.get(j)[1]);
+                    m.was_synced = false;
+                    m.TRIFA_SYNC_TYPE = TRIFAGlobals.TRIFA_SYNC_TYPE.TRIFA_SYNC_TYPE_NONE.value;
+                    m.message_id_tox = queued ? HelperGroup.PENDING_GROUP_MESSAGE_ID_TOX
+                                              : HelperGeneric.fourbytes_of_long_to_hex(message_id);
+                    HelperGroup.insert_into_group_message_db(m, true);
+                }
+                if (queued)
+                {
+                    HelperGroup.schedule_pending_group_message_flush(groupId);
+                    break;
+                }
             }
         }
         catch (Exception e)

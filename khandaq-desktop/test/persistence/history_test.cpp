@@ -1,0 +1,800 @@
+/*
+    Copyright © 2026 by The Khandaq Project
+
+    This file is part of Khandaq, a Qt-based graphical interface for Tox.
+
+    Khandaq is libre software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Khandaq is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Khandaq.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include "src/persistence/history.h"
+#include "src/core/groupid.h"
+#include "src/core/toxfile.h"
+#include "src/core/toxpk.h"
+#include "src/persistence/db/rawdatabase.h"
+#include "src/persistence/settings.h"
+#include "src/widget/tool/imessageboxmanager.h"
+
+#include <QApplication>
+#include <QDateTime>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
+#include <QtTest/QtTest>
+
+#include <memory>
+
+namespace {
+const GroupId family{QByteArray(GroupId::size, 'g')};
+const ToxPk maryam{QByteArray(ToxPk::size, 'm')};
+const ToxPk self{QByteArray(ToxPk::size, 's')};
+const QByteArray fileId{"0123456789abcdef0123456789abcdef"};
+const QString filePath{QStringLiteral("/files/photo.jpg")};
+
+class SilentMessageBoxes : public IMessageBoxManager
+{
+public:
+    ~SilentMessageBoxes() override = default;
+    void showInfo(const QString& title, const QString& msg) override
+    {
+        std::ignore = title;
+        std::ignore = msg;
+    }
+    void showWarning(const QString& title, const QString& msg) override
+    {
+        std::ignore = title;
+        std::ignore = msg;
+    }
+    void showError(const QString& title, const QString& msg) override
+    {
+        std::ignore = title;
+        std::ignore = msg;
+    }
+    bool askQuestion(const QString& title, const QString& msg, bool defaultAns = false,
+                     bool warning = true, bool yesno = true) override
+    {
+        std::ignore = title;
+        std::ignore = msg;
+        std::ignore = warning;
+        std::ignore = yesno;
+        return defaultAns;
+    }
+    bool askQuestion(const QString& title, const QString& msg, const QString& button1,
+                     const QString& button2, bool defaultAns = false, bool warning = true) override
+    {
+        std::ignore = title;
+        std::ignore = msg;
+        std::ignore = button1;
+        std::ignore = button2;
+        std::ignore = warning;
+        return defaultAns;
+    }
+    void confirmExecutableOpen(const QFileInfo& file) override
+    {
+        std::ignore = file;
+    }
+};
+} // namespace
+
+/**
+ * The files of a group in the history, on a real database: what a later start reads of them.
+ */
+class TestHistory : public QObject
+{
+    Q_OBJECT
+private slots:
+    void initTestCase();
+    void init();
+    void cleanup();
+    void cleanupTestCase();
+    void aGroupFileFromAMemberIsStoredAsReceived();
+    void aGroupFileWeSendIsStoredAsSent();
+    void aFileThatEndsBeforeItsRowIsInKeepsItsEnd();
+    void textsBetweenTwoPeopleKeepTheirMsgV3Ids();
+    void aReadReceiptFindsOnlyOurOwnMessage();
+    void theNewestMessageOfThePersonIsWhatWeSaw();
+    void anAcceptedFileOfThePersonIsKeptAsInterrupted();
+    void aFileThatGoesOnAfterARestartEndsInItsRow();
+    void aFileOfThePersonThatEndedCancelledIsRefusedAfterARestart();
+    void anInterruptedFileKeepsWhatTellsItsPartAfterARestart();
+    void aLaterFileOfAPersonThatGoesToThePathIsKnown();
+    void aFileOfOursKeepsWhatItWasWhenItWentAfterARestart();
+    void aFileWeSentTheGroupIsFoundAfterARestart();
+    void aRelayedGroupTextIsKnownByItsAuthorAndWords();
+    void entriesKeptWithoutANameTakeTheNameTheGroupGivesTheirAuthor();
+    void aDeletionInAGroupIsKeptAfterARestart();
+    void anOldDeletionIsDroppedAtTheNextStart();
+    void aFileNotLoadedIsErasedForItsSenderOnly();
+    void theTextsOfAnAuthorThatHaveWordsComeNewestFirst();
+
+private:
+    /** The one file of the chat, as a later start reads it. */
+    ToxFile storedFile(const ChatId& chat = family);
+    /** A later start of the app: a history of its own on the same database. */
+    void restart();
+    /** Lets the history learn the row of what it put in (History::onFileInserted). */
+    void letRowsIn();
+
+    SilentMessageBoxes messageBoxes;
+    std::unique_ptr<Settings> settings;
+    std::unique_ptr<QTemporaryFile> file;
+    std::shared_ptr<History> history;
+};
+
+void TestHistory::initTestCase()
+{
+    // As Nexus does at start: the rows the database put in reach the history through a queue.
+    qRegisterMetaType<RowId>("RowId");
+    settings.reset(new Settings(messageBoxes));
+    settings->setEnableLogging(true);
+}
+
+void TestHistory::init()
+{
+    file.reset(new QTemporaryFile());
+    QVERIFY(file->open());
+    file->close();
+    auto db = std::make_shared<RawDatabase>(file->fileName(), QString(), QByteArray());
+    history = std::make_shared<History>(db, *settings, messageBoxes);
+    QVERIFY(history->isValid());
+}
+
+void TestHistory::cleanup()
+{
+    history.reset();
+    file.reset();
+}
+
+void TestHistory::cleanupTestCase()
+{
+    settings.reset();
+}
+
+ToxFile TestHistory::storedFile(const ChatId& chat)
+{
+    const auto messages = history->getMessagesForChat(chat, 0, 1);
+    if (messages.size() != 1
+        || messages.first().content.getType() != HistMessageContentType::file) {
+        return ToxFile();
+    }
+    return messages.first().content.asFile();
+}
+
+void TestHistory::letRowsIn()
+{
+    history->sync();
+    QCoreApplication::processEvents();
+}
+
+void TestHistory::restart()
+{
+    history->sync();
+    history.reset();
+    auto db = std::make_shared<RawDatabase>(file->fileName(), QString(), QByteArray());
+    history = std::make_shared<History>(db, *settings, messageBoxes);
+    QVERIFY(history->isValid());
+}
+
+/**
+ * @brief 0.2.56: a file a member sent the group is stored as received, so that a later start shows
+ * it as one that came, not as one of ours that did not go. Its sender is the member, never the
+ * chat, which told the direction for a file from a person only.
+ */
+void TestHistory::aGroupFileFromAMemberIsStoredAsReceived()
+{
+    history->addNewFileMessage(family, fileId, QStringLiteral("photo.jpg"), filePath, 1234, maryam,
+                               QDateTime::currentDateTime(), QStringLiteral("Maryam"),
+                               ToxFile::RECEIVING);
+    letRowsIn();
+    history->setFileFinished(fileId, true, filePath, QByteArray("hash"));
+
+    QTRY_COMPARE(storedFile().status, ToxFile::FINISHED);
+    QCOMPARE(storedFile().direction, ToxFile::RECEIVING);
+    QCOMPARE(storedFile().fileName, QStringLiteral("photo.jpg"));
+}
+
+/**
+ * @brief A file we send the group stays ours.
+ */
+void TestHistory::aGroupFileWeSendIsStoredAsSent()
+{
+    history->addNewFileMessage(family, fileId, QStringLiteral("photo.jpg"), filePath, 1234, self,
+                               QDateTime::currentDateTime(), QStringLiteral("Me"),
+                               ToxFile::SENDING);
+    letRowsIn();
+    history->setFileFinished(fileId, true, filePath, QByteArray("hash"));
+
+    QTRY_COMPARE(storedFile().status, ToxFile::FINISHED);
+    QCOMPARE(storedFile().direction, ToxFile::SENDING);
+}
+
+/**
+ * @brief 0.2.56: a group file that arrives whole ends at once (Widget::dispatchGroupFileToChatLog),
+ * before the database has put its row in. The end waits for the row instead of being forgotten,
+ * which left the file at the state a row begins with (cancelled) for every later start.
+ */
+void TestHistory::aFileThatEndsBeforeItsRowIsInKeepsItsEnd()
+{
+    history->addNewFileMessage(family, fileId, QStringLiteral("photo.jpg"), filePath, 1234, maryam,
+                               QDateTime::currentDateTime(), QStringLiteral("Maryam"),
+                               ToxFile::RECEIVING);
+    history->setFileFinished(fileId, true, filePath, QByteArray("hash"));
+
+    QTRY_COMPARE(storedFile().status, ToxFile::FINISHED);
+    QCOMPARE(storedFile().filePath, filePath);
+    QCOMPARE(storedFile().direction, ToxFile::RECEIVING);
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): a text between two people keeps the msgV3 id it went or came with
+ * (schema 13); one without, from 0.2.56 or an old client, keeps none.
+ */
+void TestHistory::textsBetweenTwoPeopleKeepTheirMsgV3Ids()
+{
+    const QByteArray theirs(32, '\x01');
+    const QByteArray ours(32, '\x02');
+    const QDateTime start = QDateTime::fromMSecsSinceEpoch(1700000000000);
+    history->addNewMessage(maryam, QStringLiteral("Salam"), maryam, start, true, ExtensionSet(),
+                           QStringLiteral("Maryam"), {}, theirs);
+    history->addNewMessage(maryam, QStringLiteral("plain"), maryam, start.addSecs(1), true,
+                           ExtensionSet(), QStringLiteral("Maryam"));
+    history->addNewMessage(maryam, QStringLiteral("Wa alaykum"), self, start.addSecs(2), true,
+                           ExtensionSet(), QStringLiteral("Me"), {}, ours);
+
+    const auto messages = history->getMessagesForChat(maryam, 0, 3);
+    QCOMPARE(messages.size(), 3);
+    QCOMPARE(messages[0].msgV3Id, theirs);
+    QVERIFY(messages[1].msgV3Id.isEmpty());
+    QCOMPARE(messages[2].msgV3Id, ours);
+
+    // A text that comes again is known by its author and id, in that chat only.
+    QVERIFY(history->hasText(maryam, maryam, theirs));
+    QVERIFY(!history->hasText(maryam, self, theirs));
+    QVERIFY(!history->hasText(maryam, maryam, ours));
+    QVERIFY(!history->hasText(maryam, maryam, QByteArray()));
+    QVERIFY(!history->hasText(ToxPk(QByteArray(ToxPk::size, 'o')), maryam, theirs));
+}
+
+/**
+ * @brief A read receipt names one of our texts by its id or one of our files by its file id: the
+ * time it has in the conversation. One of theirs, or of another chat, names nothing.
+ */
+void TestHistory::aReadReceiptFindsOnlyOurOwnMessage()
+{
+    const QByteArray theirs(32, '\x01');
+    const QByteArray ours(32, '\x02');
+    const QDateTime start = QDateTime::fromMSecsSinceEpoch(1700000000123);
+    history->addNewMessage(maryam, QStringLiteral("Salam"), maryam, start, true, ExtensionSet(),
+                           QStringLiteral("Maryam"), {}, theirs);
+    history->addNewMessage(maryam, QStringLiteral("Wa alaykum"), self, start.addSecs(2), true,
+                           ExtensionSet(), QStringLiteral("Me"), {}, ours);
+    const QByteArray ourFile = QByteArray(32, 'F');
+    history->addNewFileMessage(maryam, ourFile, QStringLiteral("plan.pdf"), filePath, 10, self,
+                               start.addSecs(3), QStringLiteral("Me"), ToxFile::SENDING);
+    history->addNewFileMessage(maryam, fileId, QStringLiteral("photo.jpg"), filePath, 10, maryam,
+                               start.addSecs(4), QStringLiteral("Maryam"), ToxFile::RECEIVING);
+    letRowsIn();
+
+    Air::SeenAnchor anchor;
+    anchor.anchor = Air::MessageEffect::Anchor::Text;
+    anchor.id = ours;
+    QCOMPARE(history->ownItemTime(maryam, self, anchor), start.addSecs(2).toMSecsSinceEpoch());
+    anchor.id = theirs;
+    QCOMPARE(history->ownItemTime(maryam, self, anchor), qint64{-1});
+    anchor.id = QByteArray(32, '\x7F');
+    QCOMPARE(history->ownItemTime(maryam, self, anchor), qint64{-1});
+    anchor.id = ours;
+    QCOMPARE(history->ownItemTime(ToxPk(QByteArray(ToxPk::size, 'o')), self, anchor), qint64{-1});
+
+    anchor.anchor = Air::MessageEffect::Anchor::File;
+    anchor.id = ourFile;
+    QCOMPARE(history->ownItemTime(maryam, self, anchor), start.addSecs(3).toMSecsSinceEpoch());
+    anchor.id = fileId;
+    QCOMPARE(history->ownItemTime(maryam, self, anchor), qint64{-1});
+    // A text id is no file id.
+    anchor.id = ours;
+    QCOMPARE(history->ownItemTime(maryam, self, anchor), qint64{-1});
+}
+
+/**
+ * @brief What a read receipt we send names: the newest text of the person that has a msgV3 id, or
+ * the newest file they sent, whichever came last; never ours, and never one they deleted.
+ */
+void TestHistory::theNewestMessageOfThePersonIsWhatWeSaw()
+{
+    QVERIFY(history->newestIncomingAnchor(maryam, self).isEmpty());
+
+    const QByteArray first(32, '\x01');
+    const QByteArray later(32, '\x03');
+    const QDateTime start = QDateTime::fromMSecsSinceEpoch(1700000000000);
+    history->addNewMessage(maryam, QStringLiteral("Salam"), maryam, start, true, ExtensionSet(),
+                           QStringLiteral("Maryam"), {}, first);
+    // From an old client: no id, so no receipt can name it.
+    history->addNewMessage(maryam, QStringLiteral("plain"), maryam, start.addSecs(1), true,
+                           ExtensionSet(), QStringLiteral("Maryam"));
+    history->addNewMessage(maryam, QStringLiteral("ours"), self, start.addSecs(2), true,
+                           ExtensionSet(), QStringLiteral("Me"), {}, QByteArray(32, '\x02'));
+
+    Air::SeenAnchor anchor = history->newestIncomingAnchor(maryam, self);
+    QCOMPARE(anchor.anchor, Air::MessageEffect::Anchor::Text);
+    QCOMPARE(anchor.id, first);
+    QCOMPARE(anchor.timeMs, start.toMSecsSinceEpoch());
+
+    history->addNewFileMessage(maryam, fileId, QStringLiteral("photo.jpg"), filePath, 10, maryam,
+                               start.addSecs(3), QStringLiteral("Maryam"), ToxFile::RECEIVING);
+    history->addNewFileMessage(maryam, QByteArray(32, 'F'), QStringLiteral("plan.pdf"), filePath,
+                               10, self, start.addSecs(4), QStringLiteral("Me"), ToxFile::SENDING);
+    letRowsIn();
+    anchor = history->newestIncomingAnchor(maryam, self);
+    QCOMPARE(anchor.anchor, Air::MessageEffect::Anchor::File);
+    QCOMPARE(anchor.id, fileId);
+    QCOMPARE(anchor.timeMs, start.addSecs(3).toMSecsSinceEpoch());
+
+    history->addNewMessage(maryam, QStringLiteral("later"), maryam, start.addSecs(5), true,
+                           ExtensionSet(), QStringLiteral("Maryam"), {}, later);
+    QCOMPARE(history->newestIncomingAnchor(maryam, self).id, later);
+
+    // Deleted by her: the one before it again.
+    history->setMessageText(maryam, maryam, start.addSecs(5), QStringLiteral("later"), QString());
+    QCOMPARE(history->newestIncomingAnchor(maryam, self).id, fileId);
+    history->eraseFileEntry(maryam, fileId);
+    QCOMPARE(history->newestIncomingAnchor(maryam, self).id, first);
+
+    // Another chat has none of it.
+    QVERIFY(history->newestIncomingAnchor(ToxPk(QByteArray(ToxPk::size, 'o')), self).isEmpty());
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): a file of the person, once accepted, is kept as interrupted with the
+ * path it goes to, until its end writes the row again: a restart in the middle of it knows what
+ * came.
+ */
+void TestHistory::anAcceptedFileOfThePersonIsKeptAsInterrupted()
+{
+    history->addNewFileMessage(maryam, fileId, QStringLiteral("video.mp4"), QString(), 5000, maryam,
+                               QDateTime::currentDateTime(), QStringLiteral("Maryam"),
+                               ToxFile::RECEIVING);
+    history->setFileUnderway(maryam, fileId, filePath);
+    history->sync();
+    QCOMPARE(storedFile(maryam).status, ToxFile::BROKEN);
+    QCOMPARE(storedFile(maryam).filePath, filePath);
+    QCOMPARE(storedFile(maryam).resumeFileId, fileId);
+
+    letRowsIn();
+    history->setFileFinished(fileId, true, filePath, QByteArray("hash"));
+    history->sync();
+    QCOMPARE(storedFile(maryam).status, ToxFile::FINISHED);
+
+    // The same id in another chat is another file.
+    const ToxPk other{QByteArray(ToxPk::size, 'o')};
+    history->addNewFileMessage(other, fileId, QStringLiteral("video.mp4"), QString(), 5000, other,
+                               QDateTime::currentDateTime(), QStringLiteral("Omar"),
+                               ToxFile::RECEIVING);
+    history->setFileUnderway(maryam, fileId, QStringLiteral("/files/elsewhere.mp4"));
+    history->sync();
+    QCOMPARE(storedFile(other).status, ToxFile::CANCELED);
+    QCOMPARE(storedFile(other).filePath, QString());
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): after a restart, a file offered again with the id of its row goes on in
+ * that row: its end writes it, and no row is added. Its hash may not be known.
+ */
+void TestHistory::aFileThatGoesOnAfterARestartEndsInItsRow()
+{
+    history->addNewFileMessage(maryam, fileId, QStringLiteral("video.mp4"), QString(), 5000, maryam,
+                               QDateTime::currentDateTime(), QStringLiteral("Maryam"),
+                               ToxFile::RECEIVING);
+    history->setFileUnderway(maryam, fileId, filePath);
+    letRowsIn();
+    restart();
+    QCOMPARE(storedFile(maryam).status, ToxFile::BROKEN);
+
+    // Without the row again, its end has nowhere to go.
+    history->setFileFinished(fileId, true, filePath, QByteArray());
+    history->sync();
+    QCOMPARE(storedFile(maryam).status, ToxFile::BROKEN);
+
+    restart();
+    history->reopenFileMessage(maryam, fileId, ToxFile::SENDING);
+    history->reopenFileMessage(maryam, fileId, ToxFile::RECEIVING);
+    history->setFileFinished(fileId, true, filePath, QByteArray());
+    history->sync();
+    QCOMPARE(storedFile(maryam).status, ToxFile::FINISHED);
+    QCOMPARE(storedFile(maryam).filePath, filePath);
+    QCOMPARE(history->getNumMessagesForChat(maryam), size_t{1});
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): a file of the person whose row ended cancelled counts as one they
+ * refused after a restart: the row does not say who stopped it, so an offer of it again waits for
+ * their tap (ToxFile::refusedHere). One that was interrupted, and one of ours, are none.
+ */
+void TestHistory::aFileOfThePersonThatEndedCancelledIsRefusedAfterARestart()
+{
+    history->addNewFileMessage(maryam, fileId, QStringLiteral("video.mp4"), QString(), 5000, maryam,
+                               QDateTime::currentDateTime(), QStringLiteral("Maryam"),
+                               ToxFile::RECEIVING);
+    const ToxPk omar{QByteArray(ToxPk::size, 'o')};
+    const QByteArray cutId{"fedcba9876543210fedcba9876543210"};
+    history->addNewFileMessage(omar, cutId, QStringLiteral("talk.mkv"), QString(), 5000, omar,
+                               QDateTime::currentDateTime(), QStringLiteral("Omar"),
+                               ToxFile::RECEIVING);
+    history->setFileUnderway(omar, cutId, filePath);
+    const ToxPk yusuf{QByteArray(ToxPk::size, 'y')};
+    const QByteArray oursId{"00112233445566778899aabbccddeeff"};
+    history->addNewFileMessage(yusuf, oursId, QStringLiteral("notes.zip"), filePath, 5000, self,
+                               QDateTime::currentDateTime(), QStringLiteral("Me"),
+                               ToxFile::SENDING);
+    letRowsIn();
+    history->setFileFinished(fileId, false, QString(), QByteArray());
+    history->setFileFinished(oursId, false, filePath, QByteArray());
+    restart();
+
+    QCOMPARE(storedFile(maryam).status, ToxFile::CANCELED);
+    QVERIFY(storedFile(maryam).refusedHere);
+    QCOMPARE(storedFile(omar).status, ToxFile::BROKEN);
+    QVERIFY(!storedFile(omar).refusedHere);
+    QCOMPARE(storedFile(yusuf).status, ToxFile::CANCELED);
+    QVERIFY(!storedFile(yusuf).refusedHere);
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): an interrupted file of the person keeps what tells the part it left
+ * (ToxFile::Stamp) for a later start, as it changes; once it ends, its hash takes that place and
+ * nothing of it is read as a stamp.
+ */
+void TestHistory::anInterruptedFileKeepsWhatTellsItsPartAfterARestart()
+{
+    history->addNewFileMessage(maryam, fileId, QStringLiteral("video.mp4"), QString(), 5000, maryam,
+                               QDateTime::currentDateTime(), QStringLiteral("Maryam"),
+                               ToxFile::RECEIVING);
+    ToxFile::Stamp made;
+    made.bornMs = 1700000000123;
+    history->setFileUnderway(maryam, fileId, filePath, made);
+    letRowsIn();
+    restart();
+    QCOMPARE(storedFile(maryam).status, ToxFile::BROKEN);
+    QCOMPARE(storedFile(maryam).stamp, made);
+
+    ToxFile::Stamp cut = made;
+    cut.bytes = 2500;
+    cut.modifiedMs = 1700000004567;
+    history->setFileUnderway(maryam, fileId, filePath, cut);
+    restart();
+    QCOMPARE(storedFile(maryam).stamp, cut);
+
+    history->reopenFileMessage(maryam, fileId, ToxFile::RECEIVING);
+    history->setFileFinished(fileId, true, filePath, QByteArray(32, '\x5c'));
+    restart();
+    QCOMPARE(storedFile(maryam).status, ToxFile::FINISHED);
+    QCOMPARE(storedFile(maryam).stamp, ToxFile::Stamp());
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): a file of a person that came after another goes to that one's path too:
+ * what is there may be the later one. One that came before, one of ours, or another path is none.
+ */
+void TestHistory::aLaterFileOfAPersonThatGoesToThePathIsKnown()
+{
+    history->addNewFileMessage(maryam, fileId, QStringLiteral("photo.jpg"), QString(), 5000, maryam,
+                               QDateTime::currentDateTime(), QStringLiteral("Maryam"),
+                               ToxFile::RECEIVING);
+    history->setFileUnderway(maryam, fileId, filePath);
+    const ToxPk omar{QByteArray(ToxPk::size, 'o')};
+    const QByteArray laterId{"fedcba9876543210fedcba9876543210"};
+    history->addNewFileMessage(omar, laterId, QStringLiteral("photo.jpg"), QString(), 7000, omar,
+                               QDateTime::currentDateTime(), QStringLiteral("Omar"),
+                               ToxFile::RECEIVING);
+    history->setFileUnderway(omar, laterId, filePath);
+    const ToxPk yusuf{QByteArray(ToxPk::size, 'y')};
+    history->addNewFileMessage(yusuf, QByteArray("00112233445566778899aabbccddeeff"),
+                               QStringLiteral("photo.jpg"), filePath, 9000, self,
+                               QDateTime::currentDateTime(), QStringLiteral("Me"),
+                               ToxFile::SENDING);
+    letRowsIn();
+
+    QVERIFY(history->laterFileGoesTo(maryam, fileId, filePath));
+    QVERIFY(!history->laterFileGoesTo(omar, laterId, filePath));
+    QVERIFY(!history->laterFileGoesTo(maryam, fileId, QStringLiteral("/files/other.jpg")));
+    QVERIFY(!history->laterFileGoesTo(maryam, laterId, filePath));
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): a file of ours keeps what it was when it went (ToxFile::Stamp) in its
+ * row, also once it stopped, so Send again after a restart knows whether it is still that file.
+ */
+void TestHistory::aFileOfOursKeepsWhatItWasWhenItWentAfterARestart()
+{
+    ToxFile::Stamp sent;
+    sent.bornMs = 1700000000123;
+    sent.bytes = 5000;
+    sent.modifiedMs = 1700000000456;
+    history->addNewFileMessage(maryam, fileId, QStringLiteral("notes.zip"), filePath, 5000, self,
+                               QDateTime::currentDateTime(), QStringLiteral("Me"),
+                               ToxFile::SENDING, sent);
+    letRowsIn();
+    QCOMPARE(storedFile(maryam).stamp, sent);
+
+    history->setFileFinished(fileId, false, filePath, History::stampRecord(sent));
+    restart();
+    QCOMPARE(storedFile(maryam).status, ToxFile::CANCELED);
+    QCOMPARE(storedFile(maryam).direction, ToxFile::SENDING);
+    QCOMPARE(storedFile(maryam).stamp, sent);
+}
+
+/**
+ * @brief KHANDAQ (0.2.60): a file we sent a group is found by its id after a restart, with where it
+ * went from, its length and when it went: what answers a member that asks for chunks of it again.
+ * Not a file of a member, not one of another chat, and not one we deleted.
+ */
+void TestHistory::aFileWeSentTheGroupIsFoundAfterARestart()
+{
+    const QDateTime sentAt = QDateTime::fromMSecsSinceEpoch(1700000000000);
+    history->addNewFileMessage(family, fileId, QStringLiteral("talk.mp4"), filePath, 5000, self,
+                               sentAt, QStringLiteral("Me"), ToxFile::SENDING);
+    const QByteArray theirs(32, 't');
+    history->addNewFileMessage(family, theirs, QStringLiteral("photo.jpg"), filePath, 1234, maryam,
+                               sentAt, QStringLiteral("Maryam"), ToxFile::RECEIVING);
+    letRowsIn();
+    history->setFileFinished(fileId, true, filePath, QByteArray("hash"));
+    restart();
+
+    const History::SentFile sent = history->sentFile(family, fileId);
+    QCOMPARE(sent.fileName, QStringLiteral("talk.mp4"));
+    QCOMPARE(sent.filePath, filePath);
+    QCOMPARE(sent.size, qint64{5000});
+    QCOMPARE(sent.sentMs, sentAt.toMSecsSinceEpoch());
+
+    QVERIFY(history->sentFile(family, theirs).filePath.isEmpty());
+    QVERIFY(history->sentFile(GroupId(QByteArray(GroupId::size, 'o')), fileId).filePath.isEmpty());
+    QVERIFY(history->sentFile(family, QByteArray(32, 'x')).filePath.isEmpty());
+
+    history->eraseFileEntry(family, fileId);
+    QVERIFY(history->sentFile(family, fileId).filePath.isEmpty());
+    restart();
+    QVERIFY(history->sentFile(family, fileId).filePath.isEmpty());
+}
+
+/**
+ * @brief KHANDAQ (0.2.63): a text a member relays from the history of a group is one kept already
+ * when its author's same words are there since the time given, in that group, after a restart too
+ */
+void TestHistory::aRelayedGroupTextIsKnownByItsAuthorAndWords()
+{
+    const QString words = QStringLiteral("Salam \u00e9 \U0001F44D");
+    const QDateTime start = QDateTime::fromMSecsSinceEpoch(1700000000000);
+    history->addNewMessage(family, words, maryam, start, true, ExtensionSet(),
+                           QStringLiteral("Maryam"));
+    history->addNewMessage(family, QStringLiteral("Wa alaykum"), self, start.addSecs(1), true,
+                           ExtensionSet(), QStringLiteral("Me"));
+    const qint64 since = start.toMSecsSinceEpoch() - 1000;
+
+    QVERIFY(history->hasGroupText(family, maryam, words, since));
+    QVERIFY(history->hasGroupText(family, maryam, words, start.toMSecsSinceEpoch()));
+    QVERIFY(history->hasGroupText(family, self, QStringLiteral("Wa alaykum"), since));
+    // Kept before that time, it is not looked at.
+    QVERIFY(!history->hasGroupText(family, maryam, words, start.toMSecsSinceEpoch() + 1));
+    // Other words, another author, another chat, or no words.
+    QVERIFY(!history->hasGroupText(family, maryam, words.toLower(), since));
+    QVERIFY(!history->hasGroupText(family, maryam, words + QStringLiteral("!"), since));
+    QVERIFY(!history->hasGroupText(family, self, words, since));
+    QVERIFY(!history->hasGroupText(GroupId{QByteArray(GroupId::size, 'h')}, maryam, words, since));
+    QVERIFY(!history->hasGroupText(family, maryam, QString(), since));
+
+    restart();
+    QVERIFY(history->hasGroupText(family, maryam, words, since));
+}
+
+/**
+ * @brief KHANDAQ (0.2.63): texts and files a member relayed before the group knew their author
+ * were kept without a name (none, or the key); in that chat they take the name the group gives
+ * the author later, after a restart too. Others keep theirs, and the history answers the name it
+ * kept last for the author.
+ */
+void TestHistory::entriesKeptWithoutANameTakeTheNameTheGroupGivesTheirAuthor()
+{
+    const ToxPk author{QByteArray(ToxPk::size, 'r')};
+    const GroupId elsewhere{QByteArray(GroupId::size, 'e')};
+    const QDateTime start = QDateTime::fromMSecsSinceEpoch(1700000000000);
+    history->addNewMessage(family, QStringLiteral("relayed"), author, start, true, ExtensionSet(),
+                           QString());
+    history->addNewMessage(family, QStringLiteral("relayed again"), author, start.addSecs(1), true,
+                           ExtensionSet(), author.toString());
+    history->addNewFileMessage(family, fileId, QStringLiteral("photo.jpg"), filePath, 1234, author,
+                               start.addSecs(2), QString(), ToxFile::RECEIVING);
+    history->addNewMessage(family, QStringLiteral("Salam"), maryam, start.addSecs(3), true,
+                           ExtensionSet(), QString());
+    history->addNewMessage(elsewhere, QStringLiteral("in another group"), author, start.addSecs(4),
+                           true, ExtensionSet(), QString());
+    letRowsIn();
+    QCOMPARE(history->lastAuthorName(author), QString());
+
+    // No name, or the key, names nobody.
+    history->nameUnnamedEntries(family, author, QString());
+    history->nameUnnamedEntries(family, author, author.toString());
+    history->nameUnnamedEntries(family, author, QStringLiteral("Maryam B"));
+    restart();
+
+    const auto names = [this](const ChatId& chat) {
+        QStringList kept;
+        for (const auto& message : history->getMessagesForChat(chat, 0,
+                                                               history->getNumMessagesForChat(chat))) {
+            kept.append(message.dispName);
+        }
+        return kept;
+    };
+    QCOMPARE(names(family), (QStringList{QStringLiteral("Maryam B"), QStringLiteral("Maryam B"),
+                                         QStringLiteral("Maryam B"), QString()}));
+    QCOMPARE(names(elsewhere), QStringList{QString()});
+    QCOMPARE(history->lastAuthorName(author), QStringLiteral("Maryam B"));
+    QCOMPARE(history->lastAuthorName(maryam), QString());
+
+    // Named once, they keep it; the other group's text takes the name given there.
+    history->nameUnnamedEntries(family, author, QStringLiteral("Maryam C"));
+    history->nameUnnamedEntries(elsewhere, author, QStringLiteral("Maryam E"));
+    QCOMPARE(names(family).first(), QStringLiteral("Maryam B"));
+    QCOMPARE(names(elsewhere), QStringList{QStringLiteral("Maryam E")});
+}
+
+/**
+ * @brief KHANDAQ (beta feedback 2026-11-22): a member's deletion of a text or a file of theirs in a
+ * group is kept by the chat, the author, what it points at and its id, after a restart too: a copy
+ * a member relays later is known by it. It goes with the history of the chat, and with all of it.
+ */
+void TestHistory::aDeletionInAGroupIsKeptAfterARestart()
+{
+    using Anchor = Air::MessageEffect::Anchor;
+    const QByteArray textId("\x00\x00\x01\x02", 4);
+    QVERIFY(!history->isDeleted(family, maryam, Anchor::Text, textId));
+    history->addDeletion(family, maryam, Anchor::Text, textId);
+    history->addDeletion(family, maryam, Anchor::File, fileId);
+    // Kept once.
+    history->addDeletion(family, maryam, Anchor::Text, textId);
+    QVERIFY(history->isDeleted(family, maryam, Anchor::Text, textId));
+    QVERIFY(history->isDeleted(family, maryam, Anchor::File, fileId));
+
+    // Another author, chat, kind or id is not that deletion.
+    QVERIFY(!history->isDeleted(family, self, Anchor::Text, textId));
+    const GroupId elsewhere{QByteArray(GroupId::size, 'h')};
+    QVERIFY(!history->isDeleted(elsewhere, maryam, Anchor::Text, textId));
+    QVERIFY(!history->isDeleted(family, maryam, Anchor::File, textId));
+    QVERIFY(!history->isDeleted(family, maryam, Anchor::Text, QByteArray("\x00\x00\x01\x03", 4)));
+    QVERIFY(!history->isDeleted(family, maryam, Anchor::Text, QByteArray()));
+
+    restart();
+    QVERIFY(history->isDeleted(family, maryam, Anchor::Text, textId));
+    QVERIFY(history->isDeleted(family, maryam, Anchor::File, fileId));
+    QVERIFY(!history->isDeleted(family, self, Anchor::Text, textId));
+
+    // Leaving the group takes its history, and the deletions of the group with it.
+    const GroupId other{QByteArray(GroupId::size, 'o')};
+    history->addDeletion(other, maryam, Anchor::Text, textId);
+    history->removeChatHistory(family);
+    QVERIFY(!history->isDeleted(family, maryam, Anchor::Text, textId));
+    QVERIFY(history->isDeleted(other, maryam, Anchor::Text, textId));
+    restart();
+    QVERIFY(!history->isDeleted(family, maryam, Anchor::File, fileId));
+    QVERIFY(history->isDeleted(other, maryam, Anchor::Text, textId));
+
+    history->eraseHistory();
+    QVERIFY(!history->isDeleted(other, maryam, Anchor::Text, textId));
+    restart();
+    QVERIFY(!history->isDeleted(other, maryam, Anchor::Text, textId));
+}
+
+/**
+ * @brief KHANDAQ (beta feedback 2026-11-22): a deletion is kept for History::deletionKeepMs; an
+ * older one is dropped at the next start, and a newer one stays.
+ */
+void TestHistory::anOldDeletionIsDroppedAtTheNextStart()
+{
+    using Anchor = Air::MessageEffect::Anchor;
+    const QByteArray textId("\x00\x00\x01\x02", 4);
+    history->addDeletion(family, maryam, Anchor::Text, textId);
+    history->sync();
+    history.reset();
+    {
+        RawDatabase db(file->fileName(), QString(), QByteArray());
+        const qint64 old = QDateTime::currentMSecsSinceEpoch() - History::deletionKeepMs - 60000;
+        QVERIFY(db.execNow(RawDatabase::Query(
+            QStringLiteral("INSERT INTO deleted_messages (chat_uuid, author, anchor, anchor_id, "
+                           "deleted_at) VALUES (?, ?, 1, ?, %1);")
+                .arg(old),
+            {family.getByteArray(), maryam.getByteArray(), fileId})));
+    }
+    auto db = std::make_shared<RawDatabase>(file->fileName(), QString(), QByteArray());
+    history = std::make_shared<History>(db, *settings, messageBoxes);
+    QVERIFY(history->isValid());
+
+    QVERIFY(history->isDeleted(family, maryam, Anchor::Text, textId));
+    QVERIFY(!history->isDeleted(family, maryam, Anchor::File, fileId));
+}
+
+/**
+ * @brief KHANDAQ (beta feedback 2026-11-22): a deletion of a file the conversation has not loaded
+ * names who sent it, which nothing has checked: only a file of that sender is erased.
+ */
+void TestHistory::aFileNotLoadedIsErasedForItsSenderOnly()
+{
+    history->addNewFileMessage(family, fileId, QStringLiteral("photo.jpg"), filePath, 1234, maryam,
+                               QDateTime::currentDateTime(), QStringLiteral("Maryam"),
+                               ToxFile::RECEIVING);
+    letRowsIn();
+    history->setFileFinished(fileId, true, filePath, QByteArray("hash"));
+    QTRY_COMPARE(storedFile().filePath, filePath);
+
+    history->eraseFileEntry(family, fileId, self);
+    QCOMPARE(storedFile().fileName, QStringLiteral("photo.jpg"));
+    QCOMPARE(storedFile().filePath, filePath);
+
+    history->eraseFileEntry(family, fileId, maryam);
+    QVERIFY(storedFile().fileName.isEmpty());
+    QVERIFY(storedFile().filePath.isEmpty());
+    restart();
+    QVERIFY(storedFile().fileName.isEmpty());
+    QVERIFY(storedFile().filePath.isEmpty());
+}
+
+/**
+ * @brief KHANDAQ (beta feedback 2026-11-22): what a deletion of a text not loaded is looked for
+ * among: the author's texts in the chat with words, as kept (an action with its prefix), the
+ * newest first, as many as asked.
+ */
+void TestHistory::theTextsOfAnAuthorThatHaveWordsComeNewestFirst()
+{
+    const QDateTime start = QDateTime::fromMSecsSinceEpoch(1700000000000);
+    history->addNewMessage(family, QStringLiteral("first"), maryam, start, true, ExtensionSet(),
+                           QStringLiteral("Maryam"));
+    history->addNewMessage(family, QStringLiteral("/me waves"), maryam, start.addSecs(1), true,
+                           ExtensionSet(), QStringLiteral("Maryam"));
+    history->addNewMessage(family, QStringLiteral("mine"), self, start.addSecs(2), true,
+                           ExtensionSet(), QStringLiteral("Me"));
+    const GroupId elsewhere{QByteArray(GroupId::size, 'h')};
+    history->addNewMessage(elsewhere, QStringLiteral("elsewhere"), maryam, start.addSecs(3), true,
+                           ExtensionSet(), QStringLiteral("Maryam"));
+    history->addNewMessage(family, QStringLiteral("deleted"), maryam, start.addSecs(4), true,
+                           ExtensionSet(), QStringLiteral("Maryam"));
+    history->setMessageText(family, maryam, start.addSecs(4), QStringLiteral("deleted"), QString());
+
+    const QVector<History::KeptText> texts = history->textsOf(family, maryam, 10);
+    QCOMPARE(texts.size(), 2);
+    QCOMPARE(texts[0].time, start.addSecs(1));
+    QCOMPARE(texts[0].text, QStringLiteral("/me waves"));
+    QCOMPARE(texts[1].time, start);
+    QCOMPARE(texts[1].text, QStringLiteral("first"));
+
+    const QVector<History::KeptText> newest = history->textsOf(family, maryam, 1);
+    QCOMPARE(newest.size(), 1);
+    QCOMPARE(newest[0].text, QStringLiteral("/me waves"));
+    QVERIFY(history->textsOf(family, maryam, 0).isEmpty());
+    QVERIFY(history->textsOf(family, ToxPk(QByteArray(ToxPk::size, 'y')), 10).isEmpty());
+}
+
+int main(int argc, char* argv[])
+{
+    // The settings need a platform, not a screen: CI runs the tests without a display.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+    // Settings reads and creates its folder under the home folder: a scratch one, not the user's.
+    QTemporaryDir home;
+    if (!home.isValid()) {
+        return 1;
+    }
+    qputenv("HOME", home.path().toLocal8Bit());
+    QApplication app(argc, argv);
+    TestHistory test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "history_test.moc"

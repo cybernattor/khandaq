@@ -45,6 +45,48 @@ echo "==> Verifying $BIN"
 [[ -d "$LIB_DIR" ]] && ok "lib/ bundled ($(find "$LIB_DIR" -maxdepth 1 \( -type f -o -type l \) | wc -l | tr -d ' ') entries)" || bad "lib/ missing"
 [[ -f "$ROOT/dist/linux/plugins/platforms/libqxcb.so" ]] && ok "Qt xcb plugin bundled" || bad "Qt plugins missing"
 
+# KHANDAQ (desktop v0.2.51): the bundle must carry the binary of this build. bundle-linux-portable.sh
+# used to keep a khandaq.bin it found in dist/linux and write the launcher over the new binary, so a
+# build into a dist/ left by an earlier one shipped the earlier binary next to the new libraries, and
+# every other check here passed. The binary names the commit it was built from (GIT_VERSION, shown in
+# Settings > About), and that must be the commit of this tree.
+BUILT_BIN="$(strings_target)"
+if [[ -f "$REAL_BIN" && -f "$BIN" && "$(LC_ALL=C head -c 4 "$BIN")" == $'\177ELF' ]]; then
+  bad "the launcher is a binary next to khandaq.bin: the bundle step did not run on this build"
+fi
+HEAD_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
+if [[ -z "$HEAD_COMMIT" ]]; then
+  echo "  SKIP: built commit (no git in $ROOT)"
+elif [[ -f "$BUILT_BIN" ]] && LC_ALL=C grep -aqF -- "$HEAD_COMMIT" "$BUILT_BIN"; then
+  ok "$(basename "$BUILT_BIN") is the build of $HEAD_COMMIT"
+else
+  bad "$(basename "$BUILT_BIN") does not name $HEAD_COMMIT: a binary of an earlier build?"
+fi
+
+# KHANDAQ (desktop v0.2.49): the bundle carries the FFmpeg khandaq-desktop/buildscripts/
+# build_ffmpeg_linux.sh builds (8.1.3 since v0.2.51, without the MOV boxes of the open advisories; its
+# --extra-version is in every library's configuration string), never Ubuntu's 6.1.1. libavfilter and
+# libswresample are configured out of it, so finding one means some other FFmpeg came along.
+FFMPEG_MARK="khandaq-mov-hardening"
+for name in libavcodec libavdevice libavformat libavutil libswscale; do
+  found=""
+  for lib in "$LIB_DIR/$name".so.*; do
+    [[ -f "$lib" && ! -L "$lib" ]] || continue
+    found="$lib"
+    if LC_ALL=C grep -aqF -- "--extra-version=$FFMPEG_MARK" "$lib"; then
+      ok "$(basename "$lib") is the FFmpeg built from source"
+    else
+      bad "$(basename "$lib") is not the FFmpeg of build_ffmpeg_linux.sh (no $FFMPEG_MARK)"
+    fi
+  done
+  [[ -n "$found" ]] || bad "$name missing from lib/"
+done
+for name in libavfilter libswresample libpostproc; do
+  if compgen -G "$LIB_DIR/$name.so*" >/dev/null; then
+    bad "$name bundled: build_ffmpeg_linux.sh configures it out"
+  fi
+done
+
 FILE_INFO="$(file -b "$(strings_target)" 2>/dev/null || echo unknown)"
 echo "  info: $FILE_INFO"
 

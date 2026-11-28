@@ -66,6 +66,10 @@ jobs:
       # while every pin it names is a Windows cross-build script, and the SBOM repeated the claim.
       - name: The bundled inventory must not claim unpinned platforms
         run: python3 scripts/check-bundled-deps-platforms.py
+      # KHANDAQ (desktop v0.2.51): a Linux build into a dist/ left by an earlier one kept the earlier
+      # binary and bundled it with the new libraries. The real bundle script runs on throwaway trees.
+      - name: The Linux bundle must carry the binary of the build that made it
+        run: python3 scripts/check-linux-bundle.py
 
   release-metadata:
     # KHANDAQ (re-audit 2026-08-21, R-07): the package name, the version and the iOS build number were
@@ -137,6 +141,22 @@ jobs:
       # a release signature on the next ordinary deploy. This proves the signer refuses.
       - name: The release key must refuse bytes from the download channel
         run: python3 scripts/check-signing-refuses-untrusted.py
+      # KHANDAQ (0.2.66): the deploy made SHA256SUMS.txt before it signed the downloads it staged, so
+      # v0.2.66 went out listing the old signatures. This runs the deploy's own merge through that
+      # sequence and checks that the list is made again after signing and held to the bytes.
+      - name: The published checksum list must match the signatures the deploy made
+        run: python3 scripts/check-deploy-checksums.py
+      # KHANDAQ (0.2.66): the desktop app installs what a manifest signed by the release key names.
+      # The app must trust that key and no other, agree with the release scripts on what it reads,
+      # and every release build must have the update on and the QA mode off. The generator reads each
+      # version from the program in the artifact and must refuse every build that may not be offered.
+      - name: The desktop update must trust the release key alone and offer only release builds
+        run: |
+          set -euo pipefail
+          python3 scripts/check-desktop-update-key.py
+          python3 scripts/check-desktop-update-key.py --self-test
+          python3 scripts/generate-desktop-update-manifest.py --self-test
+          python3 scripts/generate-desktop-update-manifest.py --check
 
   website:
     # KHANDAQ (re-audit 2026-08-22, W-01/W-03). The site's security posture used to live in a
@@ -154,6 +174,28 @@ jobs:
         run: python3 scripts/check-security-txt.py
       - name: Webfonts must be self-hosted, with no third-party origin
         run: python3 scripts/vendor-webfonts.py --check
+      # KHANDAQ (redesign E23, 2026-11-11): /assets/ is cached for a week and /style.css for an hour,
+      # so every page links site.js, tokens.css and style.css with a version taken from their content.
+      # A stale stamp would pair new pages with the old file still sitting in the visitor's cache.
+      - name: Long-cached site files must be linked with their current version
+        run: python3 scripts/version-site-assets.py --check
+      # KHANDAQ (SEO, 2026-11-13): those files are published minified (pr-cy, after Lighthouse,
+      # reported them unminified), and the stamps above are the hashes of the minified bytes. The
+      # minifier must pass its fixtures, and the script it publishes must still parse.
+      - name: Published CSS and JS must be minified, and the script must still parse
+        run: |
+          set -euo pipefail
+          python3 scripts/site_minify.py --self-test
+          out="$(mktemp -d)"
+          python3 scripts/version-site-assets.py --out "$out"
+          node --check "$out/assets/site.js"
+          node --check "$out/assets/visit-stats.js"
+      # KHANDAQ (visit statistics, 2026-11-13): Yandex Metrica and Google Analytics run only after the
+      # visitor accepts. Nothing but web/assets/visit-stats.js may load them, every content page must
+      # carry it, the privacy policies must let a visitor withdraw, and ad cookie matching stays shut.
+      # The loader itself runs under Node against a stand-in page: it must ask before it loads anything.
+      - name: Visit statistics must stay behind the visitor's consent
+        run: python3 scripts/check-visit-stats.py
       - name: nginx must accept the generated config
         run: |
           set -euo pipefail
@@ -171,6 +213,20 @@ jobs:
             echo '}'
           } | sudo tee /etc/nginx/khandaq-test.conf >/dev/null
           sudo nginx -t -c /etc/nginx/khandaq-test.conf
+
+  design-system:
+    # KHANDAQ (redesign 2026-11): design/system/build.py writes colour, type and icon files into all
+    # four clients from one tokens.json and enforces its contrast rules. Without this gate a hand edit
+    # of a generated file, or a token change that was never rebuilt, would ship one client in a
+    # different palette from the others, and nothing would say so until the screens disagreed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Generated client files, contrast rules and forbidden glyphs
+        run: bash design/check.sh
+      - name: Desktop token header matches tokens.json
+        run: python3 khandaq-desktop/tools/gen-design-tokens.py --check
 
   android-unit-tests:
     # KHANDAQ (re-audit 2026-08-22, S-01). The 172 JVM tests existed and ran only on a TAG, inside
@@ -360,6 +416,71 @@ jobs:
       # asserts from the builds users run. One packet from a contact already in a call.
       - name: The audio path must check the payload length before trusting it
         run: python3 scripts/check-audio-length-gate.py
+      # KHANDAQ (0.2.57): a group's onion friend walked the DHT toward a random key, so a join by chat
+      # id met the members only by chance and never found a lone founder. Every copy of toxcore (and
+      # the Android build) must look a group up by its chat id, or the change works on no platform.
+      - name: Every toxcore copy must look a group up by its chat id
+        run: python3 scripts/check-group-search-key.py
+      # KHANDAQ (0.2.57): toxcore's stale-receiver step sent ACCEPT for an FTV2 offer still waiting for
+      # the person, so the sender streamed the whole file into the void about once a minute, and it
+      # resumed a transfer the receiver had paused. Every copy of toxcore (and the Android build) must
+      # leave an offer alone until it is accepted.
+      - name: Every toxcore copy must leave an FTV2 offer alone until it is accepted
+        run: python3 scripts/check-ftv2-stale-accept.py
+      # KHANDAQ (0.2.57): a full group chunk went out as a 1502 byte IPv6 packet, over a 1500 byte MTU, so
+      # a direct IPv6 path split it into fragments that were lost and no group file chunk arrived. Every
+      # copy of toxcore (and the Android build) must send chunks that fit the IPv6 minimum MTU and still
+      # accept the 1372 byte chunks of an older peer. toxcore refuses a lossy packet over the size it
+      # sends, so Android and iOS must send live media lossy up to that size and no further, and each
+      # check must catch the mutant made for it.
+      - name: Every toxcore copy must send group packets that fit the IPv6 minimum MTU
+        run: |
+          set -euo pipefail
+          python3 scripts/check-gc-ipv6-mtu.py
+          python3 scripts/check-gc-ipv6-mtu.py --self-test
+      # KHANDAQ (0.2.59): a group file never reached a member that lost its network for 10 s. toxcore dropped a
+      # fragment that came out of order, did not acknowledge one it took, handed on what it kept at one per
+      # iteration and acknowledged it as message 0, so its sender timed the member out. A member that came back
+      # through a new handshake got the next file only in part: the connection kept what the old message ids had
+      # left in its arrays. Every copy of toxcore (and the Android build) must keep, take and acknowledge what
+      # comes out of order, resend the oldest packet every second and start a new handshake with empty arrays,
+      # and each check must catch the mutant made for it.
+      - name: Every toxcore copy must catch up with a group peer after a gap
+        run: |
+          set -euo pipefail
+          python3 scripts/check-gc-recv-gap.py
+          python3 scripts/check-gc-recv-gap.py --self-test
+      # KHANDAQ (0.2.60): a phone whose address changed (Wi-Fi to mobile data) got nothing of a group file for a
+      # minute: its packets from the new address kept the connection direct, so the sender sent it everything over
+      # UDP to the old address until the phone timed it out. Every copy of toxcore (and the Android build) must
+      # follow a group peer to the address its new messages come from, or to any address when what it sends goes
+      # unanswered, and ask a peer silent for a ping and a half for its info; each check must catch the mutant
+      # made for it.
+      - name: Every toxcore copy must follow a group peer whose address changes
+        run: |
+          set -euo pipefail
+          python3 scripts/check-gc-roaming.py
+          python3 scripts/check-gc-roaming.py --self-test
+      # KHANDAQ (0.2.63, F9): members of a group behind one NAT never met, and a desktop founder's invite could die
+      # without a word: a group took TCP relays only from the messenger's connected ones and only when its own count
+      # changed, so a group loaded at start, or made before the first relay, kept none, and a relay it shared slept
+      # while its peers were direct. Every copy of toxcore (and the Android build) must top each group up with relays,
+      # sleeping ones too, confirm an invite with them and keep them awake while it re-syncs; each check must catch the
+      # mutant made for it.
+      - name: Every toxcore copy must keep TCP relays of its own for each group
+        run: |
+          set -euo pipefail
+          python3 scripts/check-gc-tcp-relays.py
+          python3 scripts/check-gc-tcp-relays.py --self-test
+      # KHANDAQ (0.2.59): a desktop that joined a group by its key stayed out of it while a friend inside sent it
+      # an invite every 30 s: the desktop copy of toxcore dropped the invite as "already added". Android and iOS
+      # carried the fix; every copy of toxcore (and the Android build) must let a friend's invite finish a join
+      # by group ID, and each check must catch the mutant made for it.
+      - name: Every toxcore copy must let a friend's invite finish a join by group ID
+        run: |
+          set -euo pipefail
+          python3 scripts/check-join-by-id.py
+          python3 scripts/check-join-by-id.py --self-test
       # KHANDAQ (2026-08-23, CodeQL triage): a group file's name arrives unfiltered off the wire, and
       # it was stored as-is on the row. send_ngch_syncfile joins that name with the directory, reads the
       # file and sends the bytes to a peer — so ../ in a filename read a file outside the group and

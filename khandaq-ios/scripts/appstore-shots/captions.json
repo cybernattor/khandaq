@@ -1,0 +1,105 @@
+{
+  "_comment": "Frames of the store screenshots, rendered by render.py. 'capture' says what the raw capture must show (own demo people only; status bar 9:41); 'theme' is the theme of that capture and of the frame ground.",
+  "frames": [
+    {
+      "name": "air",
+      "file": "air.png",
+      "theme": "light",
+      "capture": "Air, light theme: the you block and the network line, a request card, Online now with a group row ('4 online') and two people, Offline with 'In transit' on one row, Just for you with Saved Messages; the In transit pill shows its count",
+      "captions": {
+        "en-US": {
+          "title": "Who you can reach, at a glance",
+          "subtitle": "People, groups and requests in one list, sorted by who is online now"
+        },
+        "ru": {
+          "title": "Сразу видно, кто на связи",
+          "subtitle": "Люди, группы и запросы в одном списке: кто в сети сейчас, видно сразу"
+        },
+        "ar-SA": {
+          "title": "من يمكنك الوصول إليه، بنظرة واحدة",
+          "subtitle": "الأشخاص والمجموعات والطلبات في قائمة واحدة، مرتبة حسب من هو متصل الآن"
+        }
+      }
+    },
+    {
+      "name": "conversation",
+      "file": "conversation.png",
+      "theme": "light",
+      "capture": "A one-to-one conversation, light theme: the time column, delivered messages, the In transit tray with one message waiting for the person who is offline, the composer with its delivery hint",
+      "captions": {
+        "en-US": {
+          "title": "See what has left",
+          "subtitle": "A message for someone offline waits in transit and goes out by itself when they are back"
+        },
+        "ru": {
+          "title": "Видно, что ушло",
+          "subtitle": "Сообщение для того, кто не в сети, ждёт в пути и уходит само, как только собеседник вернётся"
+        },
+        "ar-SA": {
+          "title": "اعرف ما الذي أُرسل",
+          "subtitle": "الرسالة لمن هو غير متصل تنتظر في الطريق، وتُرسل تلقائيًا فور عودته"
+        }
+      }
+    },
+    {
+      "name": "new-contact",
+      "file": "new-contact.png",
+      "theme": "light",
+      "capture": "New contact, light theme: a whole valid ID in groups of four, the ruler with key 64, antispam 8 and check 4 all passed, the greeting, Send request enabled on the bar above the keyboard",
+      "captions": {
+        "en-US": {
+          "title": "Add people by ID or QR code",
+          "subtitle": "Khandaq checks the ID before your request goes out, so a typo shows up right away"
+        },
+        "ru": {
+          "title": "Добавляйте по ID или QR-коду",
+          "subtitle": "Khandaq проверяет ID до отправки запроса, так что опечатка видна сразу"
+        },
+        "ar-SA": {
+          "title": "أضف جهات الاتصال بالمعرّف أو رمز QR",
+          "subtitle": "يتحقق خندق من المعرّف قبل إرسال طلبك، فيظهر الخطأ المطبعي فورًا"
+        }
+      }
+    },
+    {
+      "name": "group",
+      "file": "group.png",
+      "theme": "light",
+      "capture": "A group conversation, light theme: the header '9 members, 4 online now', the Get it now strip, authors named over their runs with a moderator role, the hint under the field '4 of 8 get it now, the rest when they come online'",
+      "captions": {
+        "en-US": {
+          "title": "Groups that show who is there",
+          "subtitle": "See who is online and who gets your message now, before you send it"
+        },
+        "ru": {
+          "title": "В группе видно, кто на месте",
+          "subtitle": "Кто в сети и кто получит сообщение сейчас, видно ещё до отправки"
+        },
+        "ar-SA": {
+          "title": "مجموعات تُظهر من الحاضر",
+          "subtitle": "ترى من المتصل ومن سيستلم رسالتك الآن قبل أن ترسلها"
+        }
+      }
+    },
+    {
+      "name": "you",
+      "file": "you.png",
+      "theme": "dark",
+      "capture": "You, DARK theme: the QR card of your ID on its white card, Share ID and Copy ID, your name and status, the ID in its three parts",
+      "captions": {
+        "en-US": {
+          "title": "Your key is your account",
+          "subtitle": "No phone number, no email, no account on a server: the key is made on your iPhone"
+        },
+        "ru": {
+          "title": "Ключ и есть ваш аккаунт",
+          "subtitle": "Без номера, email и аккаунта на сервере: ключ создаётся на вашем iPhone"
+        },
+        "ar-SA": {
+          "title": "مفتاحك هو حسابك",
+          "subtitle": "بلا رقم هاتف ولا بريد إلكتروني ولا حساب على خادم: يُنشأ المفتاح على جهاز iPhone الخاص بك"
+        }
+      }
+    }
+  ]
+}

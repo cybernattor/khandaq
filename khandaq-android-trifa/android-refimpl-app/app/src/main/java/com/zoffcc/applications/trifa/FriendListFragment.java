@@ -236,7 +236,8 @@ public class FriendListFragment extends Fragment
 
         if (filterTab == CHAT_FILTER_GROUPS)
         {
-            mainActivity.show_create_private_group(null);
+            // KHANDAQ (0.2.56): a new group is open by default; invitation only stays a choice on that screen.
+            mainActivity.open_create_public_group();
         }
     }
 
@@ -308,6 +309,8 @@ public class FriendListFragment extends Fragment
 
     public void notifyChatListUpdated()
     {
+        // KHANDAQ (redesign): the hidden lists still hear every change first; Air refreshes from them.
+        AirRepository.requestRefresh();
         final Activity activity = getActivity();
         if (activity instanceof MainActivity)
         {
@@ -354,6 +357,8 @@ public class FriendListFragment extends Fragment
 
     public void refresh_group_chat_list_row(final String groupIdentifier)
     {
+        // KHANDAQ (redesign): the hidden lists still hear every change first; Air refreshes from them.
+        AirRepository.requestRefresh();
         if (groupIdentifier == null || main_handler_s == null)
         {
             return;
@@ -693,6 +698,8 @@ public class FriendListFragment extends Fragment
 
     synchronized void modify_friend(final CombinedFriendsAndConferences c, int is_friend)
     {
+        // KHANDAQ (redesign): the hidden lists still hear every change first; Air refreshes from them.
+        AirRepository.requestRefresh();
         // Log.i(TAG, "modify_friend");
 
         if (is_friend == COMBINED_IS_FRIEND)
@@ -885,6 +892,8 @@ public class FriendListFragment extends Fragment
 
     public void remove_group_from_list(@Nullable final String group_identifier)
     {
+        // KHANDAQ (redesign): the hidden lists still hear every change first; Air refreshes from them.
+        AirRepository.requestRefresh();
         if (group_identifier == null || adapter == null)
         {
             return;
@@ -1404,8 +1413,28 @@ public class FriendListFragment extends Fragment
             }
         }
         FavoritesChatHelper.prependPinnedRow(filtered);
+        // KHANDAQ (0.2.57): Khandaq Community right below it, in every filter as it.
+        KhandaqCommunity.pinRow(filtered, items, CHAT_ROWS);
         return filtered;
     }
+
+    /** The rows KhandaqCommunity.pinRow tells apart: Saved Messages, and Khandaq Community while the person is in it. */
+    private static final KhandaqCommunity.ChatRows<CombinedFriendsAndConferences> CHAT_ROWS =
+            new KhandaqCommunity.ChatRows<CombinedFriendsAndConferences>()
+            {
+                @Override
+                public boolean pinned(final CombinedFriendsAndConferences row)
+                {
+                    return (row.is_friend == COMBINED_IS_GROUP) && (row.group_item != null)
+                           && KhandaqCommunity.pinned(row.group_item.group_identifier, row.group_item.group_we_left);
+                }
+
+                @Override
+                public boolean saved(final CombinedFriendsAndConferences row)
+                {
+                    return row.is_friend == CombinedFriendsAndConferences.COMBINED_IS_FAVORITES;
+                }
+            };
 
     private void reloadChatsListFromDb(final int delay)
     {
@@ -1575,6 +1604,8 @@ public class FriendListFragment extends Fragment
 
     void add_all_friends_clear_real(final int delay)
     {
+        // KHANDAQ (redesign): the hidden lists still hear every change first; Air refreshes from them.
+        AirRepository.requestRefresh();
         if (listMode == LIST_MODE_CONTACTS)
         {
             reloadContactsListFromDb(delay);
@@ -1676,6 +1707,8 @@ public class FriendListFragment extends Fragment
 
     synchronized void add_all_friends_clear(final int delay)
     {
+        // KHANDAQ (redesign): the hidden lists still hear every change first; Air refreshes from them.
+        AirRepository.requestRefresh();
         if (listMode == LIST_MODE_CHATS && !shouldRunFullChatListReload())
         {
             scheduleDeferredFullChatListReload(delay);

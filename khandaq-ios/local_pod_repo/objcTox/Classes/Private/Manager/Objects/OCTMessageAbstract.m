@@ -46,6 +46,19 @@
     return (self.senderUniqueIdentifier == nil);
 }
 
+- (NSTimeInterval)outgoingSentDateInterval
+{
+    return (self.sortTimestamp > 0) ? self.sortTimestamp : self.dateInterval;
+}
+
++ (NSArray<RLMSortDescriptor *> *)chatOrderSortDescriptorsAscending:(BOOL)ascending
+{
+    return @[
+        [RLMSortDescriptor sortDescriptorWithKeyPath:@"sortTimestamp" ascending:ascending],
+        [RLMSortDescriptor sortDescriptorWithKeyPath:@"dateInterval" ascending:ascending],
+    ];
+}
+
 - (NSString *)description
 {
     NSString *string = nil;

@@ -40,6 +40,9 @@ final class MediaGalleryViewController: UIViewController {
     private let titleLabel = UILabel()
     private let dateLabel = UILabel()
     private let titleStack = UIStackView()
+    /// KHANDAQ (tester 8263): the photo or the video shown, to another app, to Photos or to Files: the system
+    /// share sheet, as QuickLook has it for the other files.
+    private let shareButton = UIButton(type: .system)
     private let forwardButton = UIButton(type: .system)
     private let deleteButton = UIButton(type: .system)
     private let thumbsCollection: UICollectionView
@@ -112,9 +115,12 @@ final class MediaGalleryViewController: UIViewController {
             make.top.leading.trailing.equalToSuperview()
         }
 
-        backButton.setTitle("‹", for: .normal)
-        backButton.setTitleColor(.white, for: .normal)
-        backButton.titleLabel?.font = .systemFont(ofSize: 30, weight: .medium)
+        // "Backward" turns with the layout in Arabic; a typed angle mark had no name for VoiceOver.
+        backButton.setImage(UIImage(systemName: "chevron.backward",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
+        backButton.tintColor = .white
+        backButton.accessibilityLabel = String(localized: "qr_close_button")
+        backButton.accessibilityIdentifier = "media.gallery.close"
         backButton.backgroundColor = UIColor.black.withAlphaComponent(0.35)
         backButton.layer.cornerRadius = 20
         backButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
@@ -149,10 +155,26 @@ final class MediaGalleryViewController: UIViewController {
             make.centerY.equalTo(backButton)
         }
 
+        shareButton.setImage(UIImage(systemName: "square.and.arrow.up",
+                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
+        shareButton.tintColor = .white
+        shareButton.accessibilityLabel = String(localized: "air_first_share")
+        shareButton.accessibilityIdentifier = "media.gallery.share"
+        shareButton.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        shareButton.layer.cornerRadius = 20
+        shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
+        topBar.addSubview(shareButton)
+        shareButton.snp.makeConstraints { make in
+            make.trailing.equalToSuperview().offset(-10)
+            make.centerY.equalTo(backButton)
+            make.width.height.equalTo(40)
+        }
+
         // Bottom controls: forward (left) + delete (right), thumbnails above
-        forwardButton.setTitle("↪", for: .normal)
-        forwardButton.setTitleColor(.white, for: .normal)
-        forwardButton.titleLabel?.font = .systemFont(ofSize: 22)
+        // Icons, not text glyphs (redesign stage 3: no arrows or emoji typed into the interface).
+        forwardButton.setImage(UIImage(systemName: "arrowshape.turn.up.right"), for: .normal)
+        forwardButton.tintColor = .white
+        forwardButton.accessibilityLabel = String(localized: "chat_forward_action")
         forwardButton.backgroundColor = UIColor.black.withAlphaComponent(0.35)
         forwardButton.layer.cornerRadius = 22
         forwardButton.addTarget(self, action: #selector(forwardTapped), for: .touchUpInside)
@@ -163,8 +185,9 @@ final class MediaGalleryViewController: UIViewController {
             make.width.height.equalTo(44)
         }
 
-        deleteButton.setTitle("🗑", for: .normal)
-        deleteButton.titleLabel?.font = .systemFont(ofSize: 20)
+        deleteButton.setImage(AirIcon.image("trash"), for: .normal)
+        deleteButton.tintColor = .white
+        deleteButton.accessibilityLabel = String(localized: "alert_delete")
         deleteButton.backgroundColor = UIColor.black.withAlphaComponent(0.35)
         deleteButton.layer.cornerRadius = 22
         deleteButton.addTarget(self, action: #selector(deleteTapped), for: .touchUpInside)
@@ -206,6 +229,42 @@ final class MediaGalleryViewController: UIViewController {
 
     @objc private func closeTapped() {
         dismiss(animated: true, completion: nil)
+    }
+
+    @objc private func shareTapped() {
+        guard let sheet = makeShareSheet() else {
+            return
+        }
+        present(sheet, animated: true, completion: nil)
+    }
+
+    /// KHANDAQ (tester 8263): the share sheet for the file shown: Save Image or Save Video, Save to Files,
+    /// another app. Nil while that file is not on this device.
+    func makeShareSheet() -> UIActivityViewController? {
+        guard items.indices.contains(currentIndex) else {
+            return nil
+        }
+        let url = items[currentIndex].url
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = shareButton
+        sheet.popoverPresentationController?.sourceRect = shareButton.bounds
+        return sheet
+    }
+
+    /// KHANDAQ (tester 8263): a video plays in the player screen of the app, with its controls (pause, the
+    /// time bar, the sound, picture in picture); the page had played it with none, not even a pause. Its
+    /// close comes back here.
+    private func playVideo(at url: URL) {
+        let player = AVPlayer(url: url)
+        let controller = AVPlayerViewController()
+        controller.player = player
+        controller.modalPresentationStyle = .fullScreen
+        present(controller, animated: true) {
+            player.play()
+        }
     }
 
     // KHANDAQ (#207): fade the chrome in/out. Alpha (not isHidden) so already-hidden controls
@@ -252,6 +311,7 @@ extension MediaGalleryViewController: UICollectionViewDataSource, UICollectionVi
                                                       for: indexPath) as! MediaPageCell
         cell.configure(with: items[indexPath.item])
         cell.onSingleTap = { [weak self] in self?.toggleChrome() }
+        cell.onPlayVideo = { [weak self] url in self?.playVideo(at: url) }
         return cell
     }
 
@@ -274,7 +334,7 @@ extension MediaGalleryViewController: UICollectionViewDataSource, UICollectionVi
         syncThumbStrip()
     }
 
-    // Telegram-style: the strip follows the page — selection ring + keep the
+    // Telegram-style: the strip follows the page: selection ring + keep the
     // current thumb centered/visible (reloadData alone never scrolls the strip).
     private func syncThumbStrip() {
         thumbsCollection.reloadData()
@@ -302,10 +362,12 @@ extension MediaGalleryViewController: UICollectionViewDataSource, UICollectionVi
 }
 
 private extension DateFormatter {
-    static let galleryFormatter: DateFormatter = {
+    // Built per use, not cached: the app language can change while the process lives.
+    static var galleryFormatter: DateFormatter {
         let f = DateFormatter()
+        f.locale = AppLanguage.locale
         f.dateStyle = .medium
         f.timeStyle = .short
         return f
-    }()
+    }
 }

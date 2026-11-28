@@ -24,7 +24,13 @@ cmake_minimum_required(VERSION 3.7.2)
 set(CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 option(PLATFORM_EXTENSIONS "Enable platform specific extensions, requires extra dependencies" ON)
-option(UPDATE_CHECK "Enable automatic update check" OFF)
+option(UPDATE_CHECK "Enable the update check and the update band" ON)
+# KHANDAQ (0.2.66): for testing the update from end to end on one machine, never for a release:
+# KHANDAQ_UPDATE_MANIFEST_URL may point the check at another manifest (http only to 127.0.0.1),
+# and the key in UPDATE_CHECK_QA_KEY may sign it as well as the release key.
+option(UPDATE_CHECK_QA "QA builds only, never a release: a test manifest address and key" OFF)
+set(UPDATE_CHECK_QA_KEY "" CACHE FILEPATH
+  "UPDATE_CHECK_QA only: the OpenSSH Ed25519 public key (.pub) of a test key")
 option(USE_CCACHE "Use ccache when available" ON)
 option(SPELL_CHECK "Enable spell cheching support" ON)
 option(SVGZ_ICON "Compress the SVG icon of qTox" ON)
@@ -32,6 +38,8 @@ option(ASAN "Compile with AddressSanitizer" OFF)
 option(TSAN "Compile with ThreadSanitizer" OFF)
 option(DESKTOP_NOTIFICATIONS "Use snorenotify for desktop notifications" OFF)
 option(STRICT_OPTIONS "Error on compile warning, used by CI" OFF)
+option(KHANDAQ_SCREENSHOT_HOOK "Test builds only: KHANDAQ_SHOT_SCRIPT plays window states and saves PNGs" OFF)
+option(KHANDAQ_HOMEBREW_PATHS "macOS: look for openal-soft, opus and libvpx in Homebrew" ON)
 
 # process generated files if cmake >= 3.10
 if(POLICY CMP0071)
@@ -56,7 +64,10 @@ set(ENV{PKG_CONFIG_PATH}
   ${CMAKE_SOURCE_DIR}/libs/lib/pkgconfig:/opt/ffmpeg/lib/pkgconfig:$ENV{PKG_CONFIG_PATH})
 
 # necessary to find openal-soft / opus / libvpx on macOS (Homebrew)
-if(APPLE)
+# KHANDAQ: scripts/build-macos.sh turns this off. It builds the three for the bundle's minimum
+# macOS in a prefix of its own, and with these paths first pkg-config handed the app Homebrew's
+# headers and Homebrew's lib directories, which also became rpaths of the executable.
+if(APPLE AND KHANDAQ_HOMEBREW_PATHS)
   set(_khandaq_brew_pkgconfig_paths
     /usr/local/opt/openal-soft/lib/pkgconfig
     /opt/homebrew/opt/openal-soft/lib/pkgconfig
@@ -161,24 +172,17 @@ include(Dependencies)
 ################################################################################
 
 qt5_wrap_ui(${PROJECT_NAME}_FORMS
-  src/chatlog/content/filetransferwidget.ui
-  src/loginscreen.ui
   src/mainwindow.ui
   src/widget/about/aboutfriendform.ui
   src/widget/form/loadhistorydialog.ui
-  src/widget/form/profileform.ui
   src/widget/form/removechatdialog.ui
   src/widget/form/searchsettingsform.ui
   src/widget/form/setpassworddialog.ui
-  src/widget/form/settings/aboutsettings.ui
-  src/widget/form/settings/advancedsettings.ui
-  src/widget/form/settings/avform.ui
-  src/widget/form/settings/generalsettings.ui
-  src/widget/form/settings/privacysettings.ui
-  src/widget/form/settings/userinterfacesettings.ui)
+  src/widget/form/settings/avform.ui)
 
 set(${PROJECT_NAME}_RESOURCES
     res.qrc
+    res/air.qrc
 )
 
 if(NOT SMILEYS)
@@ -219,6 +223,10 @@ set(${PROJECT_NAME}_SOURCES
   src/chatlog/chatwidget.h
   src/chatlog/chatmessage.cpp
   src/chatlog/chatmessage.h
+  src/chatlog/content/airlabel.cpp
+  src/chatlog/content/airlabel.h
+  src/chatlog/content/airlocationcard.cpp
+  src/chatlog/content/airlocationcard.h
   src/chatlog/content/filetransferwidget.cpp
   src/chatlog/content/filetransferwidget.h
   src/chatlog/content/image.cpp
@@ -269,6 +277,8 @@ set(${PROJECT_NAME}_SOURCES
   src/core/icoregroupquery.h
   src/core/icoreidhandler.cpp
   src/core/icoreidhandler.h
+  src/core/msgv3.cpp
+  src/core/msgv3.h
   src/core/toxcall.cpp
   src/core/toxcall.h
   src/core/toxencrypt.cpp
@@ -296,6 +306,52 @@ set(${PROJECT_NAME}_SOURCES
   src/model/about/aboutfriend.h
   src/model/about/iaboutfriend.cpp
   src/model/about/iaboutfriend.h
+  src/model/air/aircallstage.cpp
+  src/model/air/aircallstage.h
+  src/model/air/aircommunity.cpp
+  src/model/air/aircommunity.h
+  src/model/air/airconversation.cpp
+  src/model/air/airconversation.h
+  src/model/air/airgroup.cpp
+  src/model/air/airgroup.h
+  src/model/air/airgroupcontact.cpp
+  src/model/air/airgroupcontact.h
+  src/model/air/airgroupfilequeue.cpp
+  src/model/air/airgroupfilequeue.h
+  src/model/air/airgroupfilerepair.cpp
+  src/model/air/airgroupfilerepair.h
+  src/model/air/airgroupleave.cpp
+  src/model/air/airgroupleave.h
+  src/model/air/airgroupselfname.cpp
+  src/model/air/airgroupselfname.h
+  src/model/air/airhistorysync.cpp
+  src/model/air/airhistorysync.h
+  src/model/air/airlocalstore.cpp
+  src/model/air/airlocalstore.h
+  src/model/air/airlocation.cpp
+  src/model/air/airlocation.h
+  src/model/air/airmessagemarks.cpp
+  src/model/air/airmessagemarks.h
+  src/model/air/airmedia.cpp
+  src/model/air/airmedia.h
+  src/model/air/airmention.cpp
+  src/model/air/airmention.h
+  src/model/air/airmodel.cpp
+  src/model/air/airmodel.h
+  src/model/air/airnetwork.cpp
+  src/model/air/airnetwork.h
+  src/model/air/airpreferences.cpp
+  src/model/air/airpreferences.h
+  src/model/air/airseenreceipts.cpp
+  src/model/air/airseenreceipts.h
+  src/model/air/airstart.cpp
+  src/model/air/airstart.h
+  src/model/air/airvoicedecoder.cpp
+  src/model/air/airvoicedecoder.h
+  src/model/air/airvoiceencoder.cpp
+  src/model/air/airvoiceencoder.h
+  src/model/air/airyou.cpp
+  src/model/air/airyou.h
   src/model/chathistory.cpp
   src/model/chathistory.h
   src/model/chatlogitem.cpp
@@ -334,6 +390,8 @@ set(${PROJECT_NAME}_SOURCES
   src/model/imessagedispatcher.h
   src/model/message.cpp
   src/model/message.h
+  src/model/notes.cpp
+  src/model/notes.h
   src/model/notificationgenerator.cpp
   src/model/notificationgenerator.h
   src/model/profile/iprofileinfo.cpp
@@ -347,10 +405,20 @@ set(${PROJECT_NAME}_SOURCES
   src/model/toxclientstandards.h
   src/net/bootstrapnodeupdater.cpp
   src/net/bootstrapnodeupdater.h
+  src/net/locationmaploader.cpp
+  src/net/locationmaploader.h
+  src/net/sshsig.cpp
+  src/net/sshsig.h
+  src/net/updatecheck.cpp
+  src/net/updatecheck.h
+  src/net/updateinstaller.cpp
+  src/net/updateinstaller.h
+  src/net/updatemanifest.cpp
+  src/net/updatemanifest.h
+  src/net/updateplatform.cpp
+  src/net/updateplatform.h
   src/net/avatarbroadcaster.cpp
   src/net/avatarbroadcaster.h
-  src/net/toxuri.cpp
-  src/net/toxuri.h
   src/persistence/db/rawdatabase.cpp
   src/persistence/db/rawdatabase.h
   src/persistence/db/upgrades/dbupgrader.cpp
@@ -365,14 +433,20 @@ set(${PROJECT_NAME}_SOURCES
   src/persistence/igroupsettings.h
   src/persistence/inotificationsettings.cpp
   src/persistence/inotificationsettings.h
+  src/persistence/iupdatesettings.cpp
+  src/persistence/iupdatesettings.h
   src/persistence/ismileysettings.cpp
   src/persistence/ismileysettings.h
   src/persistence/offlinemsgengine.cpp
   src/persistence/offlinemsgengine.h
+  src/persistence/outbox.cpp
+  src/persistence/outbox.h
   src/persistence/paths.cpp
   src/persistence/paths.h
   src/persistence/profile.cpp
   src/persistence/profile.h
+  src/persistence/profilefile.cpp
+  src/persistence/profilefile.h
   src/persistence/profilelocker.cpp
   src/persistence/profilelocker.h
   src/persistence/credentialstore.cpp
@@ -411,6 +485,64 @@ set(${PROJECT_NAME}_SOURCES
   src/video/videosurface.h
   src/widget/about/aboutfriendform.cpp
   src/widget/about/aboutfriendform.h
+  src/widget/air/airband.cpp
+  src/widget/air/airband.h
+  src/widget/air/aircallparts.cpp
+  src/widget/air/aircallparts.h
+  src/widget/air/airchatparts.cpp
+  src/widget/air/airchatparts.h
+  src/widget/air/aircomposer.cpp
+  src/widget/air/aircomposer.h
+  src/widget/air/aircontroller.cpp
+  src/widget/air/aircontroller.h
+  src/widget/air/airdossier.cpp
+  src/widget/air/airdossier.h
+  src/widget/air/airgroupdossier.cpp
+  src/widget/air/airgroupdossier.h
+  src/widget/air/airgroupviews.cpp
+  src/widget/air/airgroupviews.h
+  src/widget/air/airaccessible.cpp
+  src/widget/air/airaccessible.h
+  src/widget/air/airlistview.cpp
+  src/widget/air/airlistview.h
+  src/widget/air/airlocal.cpp
+  src/widget/air/airlocal.h
+  src/widget/air/airmediaparts.cpp
+  src/widget/air/airmediaparts.h
+  src/widget/air/airnetworkband.cpp
+  src/widget/air/airnetworkband.h
+  src/widget/air/airupdateband.cpp
+  src/widget/air/airupdateband.h
+  src/widget/air/airnewcontact.cpp
+  src/widget/air/airnewcontact.h
+  src/widget/air/airnewgroup.cpp
+  src/widget/air/airnewgroup.h
+  src/widget/air/airoverlay.cpp
+  src/widget/air/airoverlay.h
+  src/widget/air/airpanels.cpp
+  src/widget/air/airpanels.h
+  src/widget/air/airsettings.cpp
+  src/widget/air/airsettings.h
+  src/widget/air/airsettingspage.cpp
+  src/widget/air/airsettingspage.h
+  src/widget/air/airsource.cpp
+  src/widget/air/airsource.h
+  src/widget/air/airstartparts.cpp
+  src/widget/air/airstartparts.h
+  src/widget/air/airstrings.cpp
+  src/widget/air/airstrings.h
+  src/widget/air/airstyle.cpp
+  src/widget/air/airstyle.h
+  src/widget/air/airtokens.h
+  src/widget/air/airtray.cpp
+  src/widget/air/airtray.h
+  src/widget/air/airvoicerecorder.cpp
+  src/widget/air/airvoicerecorder.h
+  src/widget/air/airwidgets.cpp
+  src/widget/air/airwidgets.h
+  src/widget/air/airyou.cpp
+  src/widget/air/airyou.h
+  src/platform/systemappearance.h
   src/widget/categorywidget.cpp
   src/widget/categorywidget.h
   src/widget/chatformheader.cpp
@@ -450,30 +582,18 @@ set(${PROJECT_NAME}_SOURCES
   src/widget/form/groupinvitewidget.h
   src/widget/form/loadhistorydialog.cpp
   src/widget/form/loadhistorydialog.h
-  src/widget/form/profileform.cpp
-  src/widget/form/profileform.h
+  src/widget/form/notesform.cpp
+  src/widget/form/notesform.h
   src/widget/form/searchsettingsform.cpp
   src/widget/form/searchsettingsform.h
   src/widget/form/setpassworddialog.cpp
   src/widget/form/setpassworddialog.h
-  src/widget/form/settings/aboutform.cpp
-  src/widget/form/settings/aboutform.h
-  src/widget/form/settings/advancedform.cpp
-  src/widget/form/settings/advancedform.h
   src/widget/form/settings/avform.cpp
   src/widget/form/settings/avform.h
-  src/widget/form/settings/generalform.cpp
-  src/widget/form/settings/generalform.h
   src/widget/form/settings/genericsettings.cpp
   src/widget/form/settings/genericsettings.h
-  src/widget/form/settings/privacyform.cpp
-  src/widget/form/settings/privacyform.h
-  src/widget/form/settings/userinterfaceform.h
-  src/widget/form/settings/userinterfaceform.cpp
   src/widget/form/settings/verticalonlyscroller.cpp
   src/widget/form/settings/verticalonlyscroller.h
-  src/widget/form/settingswidget.cpp
-  src/widget/form/settingswidget.h
   src/widget/form/tabcompleter.cpp
   src/widget/form/tabcompleter.h
   src/widget/friendlistlayout.cpp
@@ -516,8 +636,6 @@ set(${PROJECT_NAME}_SOURCES
   src/widget/tool/messageboxmanager.h
   src/widget/tool/imageviewerwidget.cpp
   src/widget/tool/imageviewerwidget.h
-  src/widget/tool/callconfirmwidget.cpp
-  src/widget/tool/callconfirmwidget.h
   src/widget/tool/chatquotepreview.cpp
   src/widget/tool/chatquotepreview.h
   src/widget/tool/chattextedit.cpp
@@ -530,8 +648,6 @@ set(${PROJECT_NAME}_SOURCES
   src/widget/tool/identicon.h
   src/widget/tool/movablewidget.cpp
   src/widget/tool/movablewidget.h
-  src/widget/tool/profileimporter.cpp
-  src/widget/tool/profileimporter.h
   src/widget/tool/recursivesignalblocker.cpp
   src/widget/tool/recursivesignalblocker.h
   src/widget/tool/removechatdialog.cpp
@@ -603,21 +719,81 @@ endif()
 
 add_definitions(-DQT_MESSAGELOGCONTEXT=1)
 
+# Light or dark, and less motion: asked of the system the client runs on.
+if(APPLE)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/systemappearance_osx.mm)
+else()
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/systemappearance.cpp)
+endif()
+
+# The microphone and the camera before a call: macOS asks the person, elsewhere access is given.
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/mediaaccess.cpp
+  src/platform/mediaaccess.h
+  src/platform/traynotify.cpp
+  src/platform/traynotify.h)
+
+# The interface size, read before the application object is made, and Restart for it.
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/apprestart.cpp
+  src/platform/apprestart.h
+  src/platform/interfacescale.cpp
+  src/platform/interfacescale.h)
+if(APPLE)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/mediaaccess_osx.mm)
+endif()
+
+# KHANDAQ (beta ideas 2026-11-20): a tox: link or a profile file macOS asks the app to open comes
+# as an event, not as an argument; AppManager sets the router on macOS only.
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/fileopenrouter.cpp
+  src/platform/fileopenrouter.h)
+
+# Tox keeps its connections while the window is hidden or covered: macOS puts no App Nap on it.
+if(APPLE)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/appnap.h
+    src/platform/appnap_osx.mm)
+endif()
+
+if(KHANDAQ_SCREENSHOT_HOOK)
+  add_definitions(-DKHANDAQ_SCREENSHOT_HOOK=1)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/widget/air/airwalk.cpp
+    src/widget/air/airwalk.h)
+  message(STATUS "screenshot hook ENABLED (test builds only)")
+endif()
+
 if(AVFOUNDATION_FOUND)
   set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
     src/platform/camera/avfoundation.mm
     src/platform/camera/avfoundation.h)
 endif()
 
+# The update sources are always built, and tested; UPDATE_CHECK says whether the app uses them.
 if(${UPDATE_CHECK})
     add_definitions(-DUPDATE_CHECK_ENABLED=1)
-    set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
-        src/net/updatecheck.cpp
-        src/net/updatecheck.h)
     message(STATUS "using update check")
 else()
     add_definitions(-DUPDATE_CHECK_ENABLED=0)
     message(STATUS "NOT using update check")
+endif()
+
+if(UPDATE_CHECK_QA)
+    if(NOT UPDATE_CHECK_QA_KEY OR NOT EXISTS "${UPDATE_CHECK_QA_KEY}")
+        message(FATAL_ERROR "UPDATE_CHECK_QA needs UPDATE_CHECK_QA_KEY, the .pub file of a test key")
+    endif()
+    file(READ "${UPDATE_CHECK_QA_KEY}" UPDATE_CHECK_QA_KEY_LINE)
+    if(NOT UPDATE_CHECK_QA_KEY_LINE MATCHES "^ssh-ed25519 (AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]+=*)")
+        message(FATAL_ERROR "UPDATE_CHECK_QA_KEY is not an OpenSSH Ed25519 public key")
+    endif()
+    add_definitions(-DUPDATE_CHECK_QA=1 -DUPDATE_CHECK_QA_KEY="${CMAKE_MATCH_1}")
+    message(WARNING "UPDATE_CHECK_QA is on: a QA build, which must never be released")
+else()
+    add_definitions(-DUPDATE_CHECK_QA=0)
 endif()
 
 if (${DESKTOP_NOTIFICATIONS})
@@ -680,10 +856,13 @@ target_link_libraries(${PROJECT_NAME}_static translations_library)
 
 if(APPLE)
   find_library(KHANDAQ_SECURITY_FRAMEWORK Security REQUIRED)
-  target_link_libraries(${PROJECT_NAME}_static ${KHANDAQ_SECURITY_FRAMEWORK})
+  find_library(KHANDAQ_APPKIT_FRAMEWORK AppKit REQUIRED)
+  target_link_libraries(${PROJECT_NAME}_static ${KHANDAQ_SECURITY_FRAMEWORK}
+    ${KHANDAQ_APPKIT_FRAMEWORK})
 endif()
 if(WIN32)
-  target_link_libraries(${PROJECT_NAME}_static advapi32)
+  # shell32: ShellExecuteExW, which starts the update installer with elevation.
+  target_link_libraries(${PROJECT_NAME}_static advapi32 shell32)
 endif()
 
 add_executable(${PROJECT_NAME}

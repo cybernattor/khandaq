@@ -21,8 +21,15 @@
 #include "chatlinecontent.h"
 #include "chatlinecontentproxy.h"
 #include "chatmessage.h"
+#include "content/airlabel.h"
 #include "content/filetransferwidget.h"
 #include "content/text.h"
+#include "src/model/air/airmention.h"
+#include "src/widget/air/airaccessible.h"
+#include "src/widget/air/airstrings.h"
+#include "src/widget/air/airstyle.h"
+#include "src/widget/air/airtokens.h"
+#include "src/widget/air/airwidgets.h"
 #include "src/widget/translator.h"
 #include "src/widget/style.h"
 #include "src/persistence/settings.h"
@@ -33,7 +40,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDebug>
+#include <QLocale>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QTimer>
@@ -61,42 +70,51 @@ T clamp(T x, T min, T max)
     return x;
 }
 
+/** "Today", "Yesterday" or the date: the day mark above the first entry of a day. */
 ChatMessage::Ptr createDateMessage(QDateTime timestamp, DocumentCache& documentCache,
     Settings& settings, Style& style)
 {
-    const auto date = timestamp.date();
-    auto dateText = date.toString(settings.getDateFormat());
-    return ChatMessage::createChatInfoMessage(dateText, ChatMessage::INFO, QDateTime(),
-        documentCache, settings, style);
+    const QString code = settings.getTranslation();
+    const QLocale locale = code.isEmpty() ? QLocale::system() : QLocale(code);
+    const QString dateText = AirStrings::dayMarkText(timestamp.date(), QDate::currentDate(), locale);
+    return ChatMessage::createDayMark(dateText, documentCache, settings, style);
 }
 
-ChatMessage::Ptr createMessage(const QString& displayName, bool isSelf, bool colorizeNames,
+ChatMessage::MessageType messageTypeOf(const ChatMessage::AirLook& look,
+                                       const ChatLogMessage& chatLogMessage)
+{
+    // KHANDAQ (26.11.2026): a mention of the key the group knows us by marks it too, also once it
+    // comes back from the history without the marks the dispatcher gave it.
+    const bool bSelfMentioned =
+        look.mentionsYou
+        || std::any_of(chatLogMessage.message.metadata.begin(),
+                       chatLogMessage.message.metadata.end(), [](const MessageMetadata& metadata) {
+                           return metadata.type == MessageMetadataType::selfMention;
+                       });
+
+    if (bSelfMentioned) {
+        return ChatMessage::MessageType::ALERT;
+    }
+    return chatLogMessage.message.isAction ? ChatMessage::MessageType::ACTION
+                                           : ChatMessage::MessageType::NORMAL;
+}
+
+ChatMessage::Ptr createMessage(const ChatMessage::AirLook& look, const QString& displayName,
                                const ChatLogMessage& chatLogMessage, DocumentCache& documentCache,
                                SmileyPack& smileyPack, Settings& settings, Style& style)
 {
-    auto messageType = chatLogMessage.message.isAction ? ChatMessage::MessageType::ACTION
-                                                       : ChatMessage::MessageType::NORMAL;
-
-    const bool bSelfMentioned =
-        std::any_of(chatLogMessage.message.metadata.begin(), chatLogMessage.message.metadata.end(),
-                    [](const MessageMetadata& metadata) {
-                        return metadata.type == MessageMetadataType::selfMention;
-                    });
-
-    if (bSelfMentioned) {
-        messageType = ChatMessage::MessageType::ALERT;
-    }
-
     const auto timestamp = chatLogMessage.message.timestamp;
-    return ChatMessage::createChatMessage(displayName, chatLogMessage.message.content,messageType,
-                                          isSelf, chatLogMessage.state, timestamp, documentCache,
-                                          smileyPack, settings, style, colorizeNames);
+    return ChatMessage::createChatMessage(look, displayName, chatLogMessage.message.content,
+                                          messageTypeOf(look, chatLogMessage), timestamp,
+                                          chatLogMessage.marks, documentCache, smileyPack, settings,
+                                          style);
 }
 
-void renderMessageRaw(const QString& displayName, bool isSelf, bool colorizeNames,
-                   const ChatLogMessage& chatLogMessage, ChatLine::Ptr& chatLine,
-                   DocumentCache& documentCache, SmileyPack& smileyPack,
-                   Settings& settings, Style& style)
+/** Returns whether a line drawn before may have changed its height: an edit, a reaction. */
+bool renderMessageRaw(const ChatMessage::AirLook& look, const QString& displayName,
+                      const ChatLogMessage& chatLogMessage, ChatLine::Ptr& chatLine,
+                      DocumentCache& documentCache, SmileyPack& smileyPack, Settings& settings,
+                      Style& style)
 {
     // HACK: This is kind of gross, but there's not an easy way to fit this into
     // the existing architecture. This shouldn't ever fail since we should only
@@ -106,15 +124,16 @@ void renderMessageRaw(const QString& displayName, bool isSelf, bool colorizeName
     auto chatMessage = static_cast<ChatMessage*>(chatLine.get());
 
     if (chatMessage) {
-        if (chatLogMessage.state == MessageState::complete) {
-            chatMessage->markAsDelivered(chatLogMessage.message.timestamp);
-        } else if (chatLogMessage.state == MessageState::broken) {
-            chatMessage->markAsBroken();
-        }
-    } else {
-        chatLine = createMessage(displayName, isSelf, colorizeNames, chatLogMessage,
-            documentCache, smileyPack, settings, style);
+        chatMessage->setStatus(look.status);
+        const bool authorChanged = chatMessage->updateAuthor(look);
+        const bool bodyChanged = chatMessage->updateMessage(chatLogMessage.message.content,
+                                                            messageTypeOf(look, chatLogMessage),
+                                                            chatLogMessage.marks, smileyPack);
+        return authorChanged || bodyChanged;
     }
+    chatLine =
+        createMessage(look, displayName, chatLogMessage, documentCache, smileyPack, settings, style);
+    return false;
 }
 
 /**
@@ -206,12 +225,47 @@ ChatLogIdx clampedAdd(ChatLogIdx idx, int val, IChatLog& chatLog)
     }
 }
 
+/** A text or a file of ours, under either of our keys; groupSelf may be empty. */
+bool isOwnEntry(const ChatLogItem& item, const ToxPk& self, const ToxPk& groupSelf)
+{
+    const ToxPk& sender = item.getSender();
+    return item.getContentType() != ChatLogItem::ContentType::systemMessage
+           && (sender == self || (!groupSelf.isEmpty() && sender == groupSelf));
+}
+
+/**
+ * KHANDAQ (beta ideas 2026-11-20): an entry of the kinds a conversation counts as unread while it
+ * is not in front (Widget::newFriendMessageAlert, Widget::newGroupMessageAlert): a text or a file
+ * of someone else, or a call of theirs.
+ */
+bool countsAsUnread(const ChatLogItem& item, const ToxPk& self, const ToxPk& groupSelf)
+{
+    switch (item.getContentType()) {
+    case ChatLogItem::ContentType::message:
+    case ChatLogItem::ContentType::fileTransfer:
+        return !isOwnEntry(item, self, groupSelf);
+    case ChatLogItem::ContentType::systemMessage: {
+        Air::CallEntry call;
+        return Air::callEntryOf(item.getContentAsSystemMessage(), &call)
+               && (call.outcome == Air::CallOutcome::Missed
+                   || call.outcome == Air::CallOutcome::Incoming);
+    }
+    }
+    return false;
+}
+
+/** How many entries the history reads at once while firstUnreadIdx goes back. */
+constexpr size_t unreadReadAhead = 100;
+
 } // namespace
+
+constexpr size_t ChatWidget::unreadLookBack;
+constexpr int ChatWidget::unreadSlackSecs;
 
 
 ChatWidget::ChatWidget(IChatLog& chatLog_, const Core& core_, DocumentCache& documentCache_,
-    SmileyPack& smileyPack_, Settings& settings_, Style& style_,
-    IMessageBoxManager& messageBoxManager_, QWidget* parent)
+                       SmileyPack& smileyPack_, Settings& settings_, Style& style_,
+                       IMessageBoxManager& messageBoxManager_, QWidget* parent, Kind kind)
     : QGraphicsView(parent)
     , selectionRectColor{style_.getColor(Style::ColorPalette::SelectText)}
     , chatLog(chatLog_)
@@ -223,6 +277,12 @@ ChatWidget::ChatWidget(IChatLog& chatLog_, const Core& core_, DocumentCache& doc
     , style{style_}
     , messageBoxManager{messageBoxManager_}
 {
+    personChat = kind == Kind::Person;
+    groupChat = kind == Kind::Group;
+    notesChat = kind == Kind::Notes;
+    // Every entry an element of its own for a screen reader, with what the phones say for it.
+    AirAccessible::install();
+
     // Create the scene
     busyScene = new QGraphicsScene(this);
     scene = new QGraphicsScene(this);
@@ -281,6 +341,12 @@ ChatWidget::ChatWidget(IChatLog& chatLog_, const Core& core_, DocumentCache& doc
     workerTimer->setInterval(5);
     connect(workerTimer, &QTimer::timeout, this, &ChatWidget::onWorkerTimeout);
 
+    // A file entry that grows or shrinks moves the lines after it, once per turn of the loop.
+    resizedLater = new QTimer(this);
+    resizedLater->setSingleShot(true);
+    resizedLater->setInterval(0);
+    connect(resizedLater, &QTimer::timeout, this, &ChatWidget::layoutResizedLines);
+
     // This timer is used to detect multiple clicks
     multiClickTimer = new QTimer(this);
     multiClickTimer->setSingleShot(true);
@@ -294,14 +360,23 @@ ChatWidget::ChatWidget(IChatLog& chatLog_, const Core& core_, DocumentCache& doc
     });
 
     connect(&style, &Style::themeReload, this, &ChatWidget::reloadTheme);
+    connect(&AirStyle::instance(), &AirStyle::changed, this, [this]() {
+        setBackgroundBrush(QBrush(style.getColor(Style::ColorPalette::GroundBase), Qt::SolidPattern));
+        viewport()->update();
+    });
 
     reloadTheme();
     retranslateUi();
     Translator::registerHandler(std::bind(&ChatWidget::retranslateUi, this), this);
 
     connect(this, &ChatWidget::renderFinished, this, &ChatWidget::onRenderFinished);
+    seenEnd = chatLog_.getNextIdx();
     connect(&chatLog_, &IChatLog::itemUpdated, this, &ChatWidget::onMessageUpdated);
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &ChatWidget::onScrollValueChanged);
+    // KHANDAQ (beta ideas 2026-11-20): a scroll of the person's own (the wheel, the keys, the bar)
+    // ends the rest on "Unread messages".
+    connect(verticalScrollBar(), &QScrollBar::actionTriggered, this,
+            [this]() { restsOnUnread = false; });
 
     auto firstChatLogIdx = clampedAdd(chatLog_.getNextIdx(), -100, chatLog_);
     renderMessages(firstChatLogIdx, chatLog_.getNextIdx());
@@ -320,6 +395,9 @@ ChatWidget::~ChatWidget()
 
     if (typingNotification)
         typingNotification->removeFromScene();
+
+    if (unreadMark)
+        unreadMark->removeFromScene();
 }
 
 void ChatWidget::clearSelection()
@@ -360,18 +438,28 @@ void ChatWidget::layout(int start, int end, qreal width)
     qreal h = 0.0;
 
     // Line at start-1 is considered to have the correct position. All following lines are
-    // positioned in respect to this line.
-    if (start - 1 >= 0)
-        h = (*chatLineStorage)[start - 1]->sceneBoundingRect().bottom() + lineSpacing;
+    // positioned in respect to this line. A collapsed line takes no room, not even the gap after it.
+    if (start - 1 >= 0 && start - 1 < static_cast<int>(chatLineStorage->size())) {
+        const ChatLine* previous = (*chatLineStorage)[start - 1].get();
+        h = previous->sceneBoundingRect().bottom() + (previous->isCollapsed() ? 0.0 : lineSpacing);
+    }
 
     start = clamp<int>(start, 0, chatLineStorage->size());
     end = clamp<int>(end + 1, 0, chatLineStorage->size());
 
+    // KHANDAQ (beta ideas 2026-11-20): "Unread messages" takes its room over its entry.
+    const ChatLine* const unreadEntry = unreadEntryLine();
     for (int i = start; i < end; ++i) {
         ChatLine* l = (*chatLineStorage)[i].get();
 
+        if (l == unreadEntry) {
+            unreadMark->layout(width, QPointF(0.0, h));
+            h += unreadMark->sceneBoundingRect().height() + lineSpacing;
+        }
         l->layout(width, QPointF(0.0, h));
-        h += l->sceneBoundingRect().height() + lineSpacing;
+        if (!l->isCollapsed()) {
+            h += l->sceneBoundingRect().height() + lineSpacing;
+        }
     }
 }
 
@@ -382,6 +470,15 @@ void ChatWidget::mousePressEvent(QMouseEvent* ev)
     if (ev->button() == Qt::LeftButton) {
         clickPos = ev->pos();
         clearSelection();
+        authorPressed = authorNameAt(mapToScene(ev->pos()), pressedAuthor);
+        pressedMention = mentionAt(mapToScene(ev->pos()));
+    } else {
+        // KHANDAQ (0.2.58): only left clicks add up to a double or a triple click. A right click
+        // opens the chat menu, which takes the release, so the multi-click timer never restarted
+        // and every third right click (Reply among them) selected the text under the pointer.
+        clickCount = 0;
+        lastClickButton = ev->button();
+        return;
     }
 
     if (lastClickButton == ev->button()) {
@@ -405,6 +502,35 @@ void ChatWidget::mouseReleaseEvent(QMouseEvent* ev)
     selectionScrollDir = AutoScrollDirection::NoDirection;
 
     multiClickTimer->start();
+
+    // KHANDAQ (26.11.2026): so does a press and a release on the same mention, under the pointer.
+    if (ev->button() == Qt::LeftButton && !pressedMention.isEmpty()) {
+        const QString key = pressedMention;
+        pressedMention.clear();
+        if (selectionMode == SelectionMode::None && mentionAt(mapToScene(ev->pos())) == key) {
+            const QPoint at = viewport()->mapToGlobal(ev->pos());
+            QTimer::singleShot(0, this, [this, key, at] { emit mentionClicked(key, at); });
+            return;
+        }
+    }
+
+    // KHANDAQ (0.2.58): a press and a release on the same author's name, with no selection made
+    // between them, opens the member's menu under the name. It opens once this event is done: the
+    // menu runs a loop of its own.
+    if (ev->button() != Qt::LeftButton || !authorPressed) {
+        return;
+    }
+    authorPressed = false;
+    ChatLogIdx idx{0};
+    QRectF name;
+    if (selectionMode != SelectionMode::None || !authorNameAt(mapToScene(ev->pos()), idx, &name)
+        || idx != pressedAuthor) {
+        return;
+    }
+    const bool rightToLeft = QGuiApplication::layoutDirection() == Qt::RightToLeft;
+    const QPoint anchor =
+        viewport()->mapToGlobal(mapFromScene(rightToLeft ? name.bottomRight() : name.bottomLeft()));
+    QTimer::singleShot(0, this, [this, idx, anchor] { emit authorClicked(idx, anchor); });
 }
 
 void ChatWidget::mouseMoveEvent(QMouseEvent* ev)
@@ -570,6 +696,12 @@ void ChatWidget::insertChatlines(std::map<ChatLogIdx, ChatLine::Ptr> chatLines)
 
     scene->setItemIndexMethod(oldIndexMeth);
 
+    // New lines may also open a day whose mark was folded, or close a run of one author.
+    const size_t firstMoved = applyEntryFlags();
+    if (firstMoved < startLineSize) {
+        startLineSize = firstMoved;
+    }
+
     // If all insertions are at the bottom we can get away with only rendering
     // the updated lines, otherwise we need to go through the resize workflow to
     // re-layout everything asynchronously.
@@ -604,6 +736,7 @@ bool ChatWidget::stickToBottom() const
 
 void ChatWidget::scrollToBottom()
 {
+    restsOnUnread = false;
     updateSceneRect();
     verticalScrollBar()->setValue(verticalScrollBar()->maximum());
 }
@@ -679,13 +812,13 @@ QString ChatWidget::getSelectedText() const
         // build a nicely formatted message
         QString out;
 
-        forEachLineIn(selFirstRow, selLastRow, *chatLineStorage, [&] (ChatLine::Ptr& line) {
-            if (line->content[1]->getText().isEmpty())
+        forEachLineIn(selFirstRow, selLastRow, *chatLineStorage, [&](ChatLine::Ptr& line) {
+            if (line->isCollapsed() || line->content[1]->getText().isEmpty())
                 return;
 
-            QString timestamp = line->content[2]->getText().isEmpty()
-                                    ? tr("pending")
-                                    : line->content[2]->getText();
+            //: Copied text of several messages: in place of the time of one that has not gone yet
+            QString timestamp = line->content[2]->getText().isEmpty() ? tr("in transit")
+                                                                      : line->content[2]->getText();
             QString author = line->content[0]->getText();
             QString msg = line->content[1]->getText();
 
@@ -697,6 +830,29 @@ QString ChatWidget::getSelectedText() const
     }
 
     return QString();
+}
+
+std::vector<ChatLine::Ptr> ChatWidget::spokenLines() const
+{
+    std::vector<ChatLine::Ptr> spoken;
+    spoken.reserve(chatLineStorage->size() + 1);
+    const ChatLine* const unreadEntry = unreadEntryLine();
+    for (size_t i = 0; i < chatLineStorage->size(); ++i) {
+        const ChatLine::Ptr& line = (*chatLineStorage)[i];
+        // KHANDAQ (beta ideas 2026-11-20): "Unread messages" is said before its entry.
+        if (line && line.get() == unreadEntry) {
+            spoken.push_back(unreadMark);
+        }
+        if (line && !line->isCollapsed()) {
+            spoken.push_back(line);
+        }
+    }
+    return spoken;
+}
+
+QRect ChatWidget::viewportRectOf(const ChatLine& line) const
+{
+    return mapFromScene(line.sceneBoundingRect()).boundingRect();
 }
 
 bool ChatWidget::isEmpty() const
@@ -719,9 +875,138 @@ ChatLineContent* ChatWidget::getContentFromGlobalPos(QPoint pos) const
     return getContentFromPos(mapToScene(mapFromGlobal(pos)));
 }
 
+bool ChatWidget::entryAtGlobalPos(QPoint pos, ChatLogIdx& idx) const
+{
+    if (!chatLineStorage->hasIndexedMessage()) {
+        return false;
+    }
+    const QPointF scenePos = mapToScene(mapFromGlobal(pos));
+    const ChatLine::Ptr line = findLineByPosY(scenePos.y());
+    if (!line || line->isCollapsed()) {
+        return false;
+    }
+    const QRectF bounds = line->sceneBoundingRect();
+    if (scenePos.y() < bounds.top() || scenePos.y() > bounds.bottom()) {
+        return false;
+    }
+    return idxOfLine(line, idx);
+}
+
+bool ChatWidget::idxOfLine(const ChatLine::Ptr& line, ChatLogIdx& idx) const
+{
+    if (!line || !chatLineStorage->hasIndexedMessage()) {
+        return false;
+    }
+    for (auto i = chatLineStorage->firstIdx(); i <= chatLineStorage->lastIdx(); ++i) {
+        if (chatLineStorage->contains(i) && (*chatLineStorage)[i] == line) {
+            idx = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ChatWidget::selectedRange(ChatLogIdx& first, ChatLogIdx& last) const
+{
+    if (selectionMode != SelectionMode::Multi || !selFirstRow || !selLastRow) {
+        return false;
+    }
+    if (!idxOfLine(selFirstRow, first) || !idxOfLine(selLastRow, last)) {
+        return false;
+    }
+    if (last < first) {
+        std::swap(first, last);
+    }
+    return true;
+}
+
+bool ChatWidget::selectedEntry(ChatLogIdx& idx) const
+{
+    // The text of an entry is its content 1; a selection that spans entries is Multi.
+    if (selectionMode != SelectionMode::Precise || selClickedCol != 1 || !selClickedRow
+        || selClickedRow->isCollapsed()) {
+        return false;
+    }
+    return idxOfLine(selClickedRow, idx);
+}
+
+void ChatWidget::setGroupSelfKey(const ToxPk& key)
+{
+    if (groupSelfKey == key) {
+        return;
+    }
+    groupSelfKey = key;
+    refreshAuthorNames();
+}
+
+bool ChatWidget::opensAuthorMenu(const ChatLogItem& item) const
+{
+    if (!groupChat || item.getContentType() == ChatLogItem::ContentType::systemMessage) {
+        return false;
+    }
+    const ToxPk& sender = item.getSender();
+    return !sender.isEmpty() && sender != core.getSelfPublicKey()
+           && (groupSelfKey.isEmpty() || sender != groupSelfKey);
+}
+
+QString ChatWidget::mentionAt(QPointF scenePos) const
+{
+    if (!groupChat) {
+        return QString();
+    }
+    const auto* const text = qobject_cast<const Text*>(getContentFromPos(scenePos));
+    if (!text) {
+        return QString();
+    }
+    return Air::mentionLinkKey(text->anchorAt(scenePos));
+}
+
+bool ChatWidget::authorNameAt(QPointF scenePos, ChatLogIdx& idx, QRectF* name) const
+{
+    if (!groupChat) {
+        return false;
+    }
+    const ChatLine::Ptr line = findLineByPosY(scenePos.y());
+    if (!line || line->isCollapsed() || line->getLayout() != ChatLine::Layout::AirEntry
+        || !line->isAuthorShown()) {
+        return false;
+    }
+    const auto* const author = qobject_cast<AirLabel*>(line->getContent(0));
+    if (!author || !author->opensMenu() || !author->isVisible()) {
+        return false;
+    }
+    const QRectF shown = author->mapRectToScene(author->textRect());
+    if (!shown.contains(scenePos) || !idxOfLine(line, idx)) {
+        return false;
+    }
+    if (name) {
+        *name = shown;
+    }
+    return true;
+}
+
+void ChatWidget::refreshAuthorNames()
+{
+    if (!chatLineStorage->hasIndexedMessage()) {
+        return;
+    }
+    for (auto i = chatLineStorage->firstIdx(); i <= chatLineStorage->lastIdx(); ++i) {
+        if (!chatLineStorage->contains(i)) {
+            continue;
+        }
+        const ChatLine::Ptr& line = (*chatLineStorage)[i];
+        if (auto* const author = qobject_cast<AirLabel*>(line->getContent(0))) {
+            author->setOpensMenu(line->getLayout() == ChatLine::Layout::AirEntry
+                                 && opensAuthorMenu(chatLog.at(i)));
+        }
+    }
+}
+
 void ChatWidget::clear()
 {
     clearSelection();
+    // KHANDAQ (beta ideas 2026-11-20): "Unread messages" goes with the entries.
+    dropUnreadMark();
 
     QVector<ChatLine::Ptr> savedLines;
 
@@ -751,9 +1036,11 @@ void ChatWidget::copySelectedText(bool toSelectionBuffer) const
 
 void ChatWidget::setTypingNotificationVisible(bool visible)
 {
+    typingShown = visible;
     if (typingNotification.get()) {
         typingNotification->setVisible(visible);
         updateTypingNotification();
+        updateSceneRect();
     }
 }
 
@@ -775,6 +1062,7 @@ void ChatWidget::scrollToLine(ChatLine::Ptr line)
     if (!line.get())
         return;
 
+    restsOnUnread = false;
     updateSceneRect();
     verticalScrollBar()->setValue(line->sceneBoundingRect().top());
 }
@@ -799,6 +1087,9 @@ void ChatWidget::fontChanged(const QFont& font)
     for (ChatLine::Ptr l : *chatLineStorage) {
         l->fontChanged(font);
     }
+    if (unreadMark) {
+        unreadMark->fontChanged(font);
+    }
 }
 
 void ChatWidget::reloadTheme()
@@ -812,6 +1103,9 @@ void ChatWidget::reloadTheme()
 
     for (ChatLine::Ptr l : *chatLineStorage) {
         l->reloadTheme();
+    }
+    if (unreadMark) {
+        unreadMark->reloadTheme();
     }
 }
 
@@ -887,8 +1181,11 @@ void ChatWidget::handleSearchResult(SearchResult result, SearchDirection directi
         auto msg = (*chatLineStorage)[searchPos.logIdx];
         scrollToLine(msg);
 
+        // KHANDAQ (28.11.2026): a place is a card, not a text: the search brings it into view.
         auto text = qobject_cast<Text*>(msg->getContent(1));
-        text->selectText(result.exp, std::make_pair(result.start, result.len));
+        if (text) {
+            text->selectText(result.exp, std::make_pair(result.start, result.len));
+        }
     };
 
     // If the requested element is visible the render completion callback will
@@ -951,6 +1248,11 @@ void ChatWidget::checkVisibility()
 void ChatWidget::scrollContentsBy(int dx, int dy)
 {
     QGraphicsView::scrollContentsBy(dx, dy);
+    // The view moves what it shows by copying it; the focus ring stays where it is, so the view
+    // is painted afresh while the ring shows.
+    if (AirPaint::keyboardFocus(this)) {
+        viewport()->update();
+    }
     checkVisibility();
 }
 
@@ -965,8 +1267,14 @@ void ChatWidget::resizeEvent(QResizeEvent* ev)
 
     QGraphicsView::resizeEvent(ev);
 
-    if (stb)
+    // KHANDAQ (beta ideas 2026-11-20): a view that starts at "Unread messages" keeps it at the top;
+    // a layout under way goes back there as it ends.
+    if (restsOnUnread) {
+        if (!workerTimer->isActive())
+            restOnUnread();
+    } else if (stb) {
         scrollToBottom();
+    }
 
     updateBusyNotification();
 }
@@ -1035,6 +1343,11 @@ void ChatWidget::removeLines(ChatLogIdx begin, ChatLogIdx end)
         (*it)->removeFromScene();
         it = chatLineStorage->erase(it);
     }
+    // KHANDAQ (beta ideas 2026-11-20): "Unread messages" goes out of sight with its entry, until
+    // the entry is drawn again.
+    if (unreadMark && !chatLineStorage->contains(unreadIdx)) {
+        unreadMark->setVisible(false);
+    }
 
     // We need to re-layout anything that is after any line we removed. We could
     // probably be smarter and try to only re-render anything under what we
@@ -1048,7 +1361,7 @@ QRectF ChatWidget::calculateSceneRect() const
 {
     qreal bottom = (chatLineStorage->empty() ? 0.0 : chatLineStorage->back()->sceneBoundingRect().bottom());
 
-    if (typingNotification.get() != nullptr)
+    if (typingNotification.get() != nullptr && typingShown)
         bottom += typingNotification->sceneBoundingRect().height() + lineSpacing;
 
     return QRectF(-margins.left(), -margins.top(), useableWidth(),
@@ -1093,8 +1406,11 @@ void ChatWidget::onWorkerTimeout()
         updateTypingNotification();
         updateMultiSelectionRect();
 
-        // scroll
-        if (workerStb)
+        // scroll; KHANDAQ (beta ideas 2026-11-20): a view that starts at "Unread messages" goes
+        // back there
+        if (restsOnUnread)
+            restOnUnread();
+        else if (workerStb)
             scrollToBottom();
         else
             scrollToLine(workerAnchorLine);
@@ -1116,8 +1432,26 @@ void ChatWidget::onMultiClickTimeout()
 
 void ChatWidget::onMessageUpdated(ChatLogIdx idx)
 {
+    // KHANDAQ (beta feedback 2026-11-22): what we send shows at the foot, wherever the transcript
+    // was; what others send moves it only while it rests there, as before.
+    const bool isNew = idx >= seenEnd;
+    const bool ours = isNew && sentFromHere(chatLog, idx, seenEnd, core.getSelfPublicKey());
+    if (isNew) {
+        seenEnd = idx + 1;
+    }
+    if (ours) {
+        // A layout under way ends there too, not at the line it kept in view.
+        workerStb = true;
+    }
     if (shouldRenderMessage(idx)) {
         renderMessage(idx);
+        if (ours) {
+            scrollToBottom();
+        }
+    } else if (ours) {
+        // The lines drawn are far up the conversation: they move to its end first.
+        renderCompletionFns.push_back([this] { scrollToBottom(); });
+        setRenderedWindowEnd(chatLog.getNextIdx());
     }
 }
 
@@ -1130,19 +1464,27 @@ void ChatWidget::renderMessages(ChatLogIdx begin, ChatLogIdx end)
 {
     auto linesToRender = std::map<ChatLogIdx, ChatLine::Ptr>();
 
+    bool updated = false;
     for (auto i = begin; i < end; ++i) {
         bool alreadyRendered = chatLineStorage->contains(i);
         bool prevIdxRendered = i != begin || chatLineStorage->contains(i - 1);
 
         auto chatMessage = alreadyRendered ? (*chatLineStorage)[i] : ChatLine::Ptr();
-        renderItem(chatLog.at(i), needsToHideName(i, prevIdxRendered), colorizeNames, chatMessage);
+        renderItem(i, chatLog.at(i), needsToHideName(i, prevIdxRendered), colorizeNames,
+                   chatMessage);
 
         if (!alreadyRendered) {
             linesToRender.insert({i, chatMessage});
+        } else {
+            updated = true;
         }
     }
 
     insertChatlines(linesToRender);
+    // A line that changed in place may have left the log (cancelled, failed, waiting in the tray).
+    if (updated && linesToRender.empty()) {
+        refreshEntries();
+    }
 }
 
 void ChatWidget::setRenderedWindowStart(ChatLogIdx begin)
@@ -1320,7 +1662,11 @@ void ChatWidget::showEvent(QShowEvent* event)
 
 void ChatWidget::hideEvent(QHideEvent* event)
 {
-    std::ignore = event;
+    // KHANDAQ (beta ideas 2026-11-20): "Unread messages" stays while the conversation is open:
+    // another one opening takes it away; a window minimized is hidden by the system and keeps it.
+    if (!event->spontaneous()) {
+        dropUnreadMark();
+    }
     // Purge accumulated lines from the chatlog. We do not purge messages while
     // the chatlog is open because it causes flickers. When a user leaves the
     // chat we take the opportunity to remove old messages. If a user only has
@@ -1337,9 +1683,23 @@ void ChatWidget::hideEvent(QHideEvent* event)
     }
 }
 
+void ChatWidget::drawForeground(QPainter* painter, const QRectF& rect)
+{
+    QGraphicsView::drawForeground(painter, rect);
+    if (!AirPaint::keyboardFocus(this)) {
+        return;
+    }
+    // In the coordinates of the viewport: the ring stands at its edge, whatever is scrolled.
+    painter->save();
+    painter->resetTransform();
+    AirPaint::focusRing(*painter, QRectF(viewport()->rect()), AirTokens::Radius::control);
+    painter->restore();
+}
+
 void ChatWidget::focusInEvent(QFocusEvent* ev)
 {
     QGraphicsView::focusInEvent(ev);
+    viewport()->update();
 
     if (selectionMode != SelectionMode::None) {
         selGraphItem->setBrush(QBrush(selectionRectColor));
@@ -1359,6 +1719,7 @@ void ChatWidget::focusInEvent(QFocusEvent* ev)
 void ChatWidget::focusOutEvent(QFocusEvent* ev)
 {
     QGraphicsView::focusOutEvent(ev);
+    viewport()->update();
 
     if (selectionMode != SelectionMode::None) {
         selGraphItem->setBrush(QBrush(selectionRectColor.lighter(120)));
@@ -1385,6 +1746,68 @@ void ChatWidget::retranslateUi()
 {
     copyAction->setText(tr("Copy"));
     selectAllAction->setText(tr("Select all"));
+    // What a screen reader says when Tab brings the focus to the messages.
+    setAccessibleName(AirStrings::text(AirStrings::Text::TranscriptName));
+
+    // A language written the other way turns the transcript around: the texts take the new start
+    // edge and the lines are laid out again.
+    const Qt::LayoutDirection direction = QGuiApplication::layoutDirection();
+    const bool turned = direction != lineDirection;
+    if (turned) {
+        lineDirection = direction;
+        for (ChatLine::Ptr l : *chatLineStorage) {
+            l->reloadTheme();
+        }
+    }
+
+    // The words the transcript writes itself come in the new language at once: the day marks
+    // ("Today", "Yesterday", a date) and "You" over your own messages.
+    const QString code = settings.getTranslation();
+    const QLocale locale = code.isEmpty() ? QLocale::system() : QLocale(code);
+    const QDate today = QDate::currentDate();
+    bool renamed = false;
+    for (const auto& day : chatLineStorage->dateLines()) {
+        if (auto* const label = qobject_cast<AirLabel*>(day.first->getContent(0))) {
+            label->setText(AirStrings::dayMarkText(day.second.date(), today, locale));
+            renamed = true;
+        }
+    }
+    if (unreadMark) {
+        if (auto* const label = qobject_cast<AirLabel*>(unreadMark->getContent(0))) {
+            label->setText(AirStrings::text(AirStrings::Text::TranscriptUnread));
+            renamed = true;
+        }
+    }
+    if (chatLineStorage->hasIndexedMessage()) {
+        const QString you = AirStrings::text(AirStrings::Text::You);
+        const ToxPk self = core.getSelfPublicKey();
+        for (auto i = chatLineStorage->firstIdx(); i <= chatLineStorage->lastIdx(); ++i) {
+            if (!chatLineStorage->contains(i)) {
+                continue;
+            }
+            const ChatLogItem& item = chatLog.at(i);
+            if (item.getContentType() == ChatLogItem::ContentType::systemMessage) {
+                // The words of a call entry.
+                Air::CallEntry call;
+                auto* const line = qobject_cast<AirCallLine*>((*chatLineStorage)[i]->getContent(1));
+                if (line && Air::callEntryOf(item.getContentAsSystemMessage(), &call)) {
+                    line->setText(AirStrings::callEntryText(call));
+                    renamed = true;
+                }
+                continue;
+            }
+            if (item.getSender() != self) {
+                continue;
+            }
+            if (auto* const label = qobject_cast<AirLabel*>((*chatLineStorage)[i]->getContent(0))) {
+                label->setText(you);
+                renamed = true;
+            }
+        }
+    }
+    if (turned || renamed) {
+        forceRelayout();
+    }
 }
 
 bool ChatWidget::isActiveFileTransfer(ChatLine::Ptr l)
@@ -1415,58 +1838,361 @@ void ChatWidget::setTypingNotification()
 }
 
 
-void ChatWidget::renderItem(const ChatLogItem& item, bool hideName, bool colorizeNames_, ChatLine::Ptr& chatMessage)
+void ChatWidget::renderItem(ChatLogIdx idx, const ChatLogItem& item, bool hideName,
+                            bool colorizeNames_, ChatLine::Ptr& chatMessage)
 {
-    const auto& sender = item.getSender();
-
-    bool isSelf = sender == core.getSelfPublicKey();
+    // Every author has a tone of their own in the redesign, so the colorized names option has
+    // nothing left to switch.
+    std::ignore = colorizeNames_;
+    const ChatMessage::AirLook look = lookOf(idx, item);
 
     switch (item.getContentType()) {
     case ChatLogItem::ContentType::message: {
         const auto& chatLogMessage = item.getContentAsMessage();
 
-        renderMessageRaw(item.getDisplayName(), isSelf, colorizeNames_, chatLogMessage,
-            chatMessage, documentCache, smileyPack, settings, style);
+        if (renderMessageRaw(look, item.getDisplayName(), chatLogMessage, chatMessage,
+                             documentCache, smileyPack, settings, style)) {
+            resizedLines.push_back(chatMessage);
+            resizedLater->start();
+        }
 
         break;
     }
     case ChatLogItem::ContentType::fileTransfer: {
         const auto& file = item.getContentAsFile();
-        renderFile(item.getDisplayName(), file.file, isSelf, item.getTimestamp(), chatMessage);
+        renderFile(look, file.file, item.getTimestamp(), file.marks, chatMessage);
         break;
     }
     case ChatLogItem::ContentType::systemMessage: {
         const auto& systemMessage = item.getContentAsSystemMessage();
 
+        // A call is an entry of its own: one row per call, with its length or how it went.
+        Air::CallEntry call;
+        if (Air::callEntryOf(systemMessage, &call)) {
+            const bool answered = call.outcome == Air::CallOutcome::Answered
+                                  || call.outcome == Air::CallOutcome::CutOff;
+            chatMessage = ChatMessage::createCallEntry(AirStrings::callEntryText(call), answered,
+                                                       systemMessage.timestamp, documentCache,
+                                                       settings, style);
+            hideName = true;
+            break;
+        }
         auto chatMessageType = getChatMessageType(systemMessage);
         chatMessage = ChatMessage::createChatInfoMessage(systemMessage.toString(),
             chatMessageType, systemMessage.timestamp, documentCache, settings,
             style);
-        // Ignore caller's decision to hide the name. We show the icon in the
-        // slot of the sender's name so we always want it visible
-        hideName = false;
+        // A line nobody wrote has no author to show.
+        hideName = true;
         break;
     }
     }
 
-    if (hideName) {
-        chatMessage->getContent(0)->hide();
+    // Notes are all yours: no author over any of them.
+    chatMessage->setAuthorShown(!hideName && !notesChat);
+
+    // KHANDAQ (0.2.58): in a group the name over someone else's message or file opens their menu.
+    if (auto* const author = qobject_cast<AirLabel*>(chatMessage->getContent(0))) {
+        author->setOpensMenu(chatMessage->getLayout() == ChatLine::Layout::AirEntry
+                             && opensAuthorMenu(item));
     }
 }
 
-void ChatWidget::renderFile(QString displayName, ToxFile file, bool isSelf, QDateTime timestamp,
-                ChatLine::Ptr& chatMessage)
+ChatMessage::AirLook ChatWidget::lookOf(ChatLogIdx idx, const ChatLogItem& item) const
+{
+    ChatMessage::AirLook look;
+    // KHANDAQ (26.11.2026): a private message with a member stands apart in the feed of the group,
+    // and a mention of our key in it marks a message as one that mentions us.
+    if (groupChat && item.getContentType() == ChatLogItem::ContentType::message) {
+        const Air::PrivateEntry entry = chatLog.privateEntry(idx);
+        if (!entry.isNull()) {
+            look.privateNote = entry.ours ? AirStrings::text(AirStrings::Text::PrivateNoteTo)
+                                                .arg(entry.peerName.trimmed().isEmpty()
+                                                         ? Air::unnamedAuthorName(entry.peerKey)
+                                                         : entry.peerName)
+                                          : AirStrings::text(AirStrings::Text::PrivateNoteToYou);
+        }
+        look.mentionsYou = !groupSelfKey.isEmpty()
+                           && Air::mentionsKey(item.getContentAsMessage().message.content,
+                                               groupSelfKey.toString());
+    }
+    const bool isSelf = item.getSender() == core.getSelfPublicKey();
+    if (isSelf) {
+        look.who = AirStrings::text(AirStrings::Text::You);
+        look.tone = Air::youTone;
+        // Notes are all yours: a screen reader says no author over them either.
+        look.spokenWho = notesChat ? QString() : look.who;
+    } else {
+        // KHANDAQ (0.2.63): an author a group relayed an entry of before it knew them has no name
+        // yet: the start of their key stands for them until it does (ChatHistory::nameUnnamedAuthors).
+        const QString key = item.getSender().toString();
+        const QString name = groupChat && Air::authorUnnamed(item.getDisplayName(), key)
+                                 ? Air::unnamedAuthorName(key)
+                                 : item.getDisplayName();
+        look.who = Air::authorName(name, personChat);
+        look.tone = Air::toneIndex(key);
+        look.spokenWho = name;
+    }
+    const ChatLogItem::ContentType type = item.getContentType();
+    look.hasMark = isSelf
+                   && ((personChat
+                        && (type == ChatLogItem::ContentType::message
+                            || type == ChatLogItem::ContentType::fileTransfer))
+                       || (groupChat && type == ChatLogItem::ContentType::message));
+    look.status = look.hasMark ? statusOf(item) : Air::EntryStatus::None;
+    return look;
+}
+
+Air::EntryStatus ChatWidget::statusOf(const ChatLogItem& item) const
+{
+    // KHANDAQ (0.2.57): a read receipt of the person marks every one of our messages and files up
+    // to the time of the one it names (Air::seenStatus).
+    const auto seen = [this](const QDateTime& time) {
+        return personChat && seenUpToMs >= 0 && time.toMSecsSinceEpoch() <= seenUpToMs;
+    };
+    if (item.getContentType() == ChatLogItem::ContentType::fileTransfer) {
+        // Two checks once the person has all of it, a clock while it waits or moves.
+        const ChatLogFile& file = item.getContentAsFile();
+        return Air::seenStatus(Air::fileStatus(file.file, personOnline), seen(file.timestamp));
+    }
+    if (item.getContentType() != ChatLogItem::ContentType::message) {
+        return Air::EntryStatus::None;
+    }
+    const MessageState state = item.getContentAsMessage().state;
+    if (groupChat) {
+        return Air::groupTextStatus(state == MessageState::pending,
+                                    state == MessageState::broken);
+    }
+    // toxcore takes a message as soon as the person is online, so a pending one has left this
+    // computer then: there is no "sending" state on the desktop.
+    return Air::seenStatus(Air::directTextStatus(false, state == MessageState::complete,
+                                                 state == MessageState::broken, true, personOnline),
+                           seen(item.getContentAsMessage().message.timestamp));
+}
+
+bool ChatWidget::isCollapsedAt(ChatLogIdx idx) const
+{
+    if (!chatLog.isShown(idx)) {
+        return true;
+    }
+    if (!personChat || personOnline) {
+        return false;
+    }
+    // While the person is offline, our messages waiting for them are in the tray instead.
+    const ChatLogItem& item = chatLog.at(idx);
+    return item.getContentType() == ChatLogItem::ContentType::message
+           && item.getSender() == core.getSelfPublicKey()
+           && item.getContentAsMessage().state == MessageState::pending;
+}
+
+size_t ChatWidget::applyEntryFlags()
+{
+    const size_t count = chatLineStorage->size();
+    if (!chatLineStorage->hasIndexedMessage()) {
+        return count;
+    }
+
+    std::map<const ChatLine*, ChatLogIdx> idxOf;
+    for (auto i = chatLineStorage->firstIdx(); i <= chatLineStorage->lastIdx(); ++i) {
+        if (chatLineStorage->contains(i)) {
+            idxOf.insert({(*chatLineStorage)[i].get(), i});
+        }
+    }
+
+    size_t firstMoved = count;
+    const auto moved = [&firstMoved](size_t position) {
+        firstMoved = std::min(firstMoved, position);
+    };
+
+    // The day mark folds away with the last entry of its day that the log shows.
+    size_t dayPosition = count;
+    bool dayHasEntries = false;
+    const auto closeDay = [&]() {
+        if (dayPosition < count && (*chatLineStorage)[dayPosition]->setCollapsed(!dayHasEntries)) {
+            moved(dayPosition);
+        }
+    };
+
+    bool hasPrevious = false;
+    Air::RunKey previous;
+    for (size_t position = 0; position < count; ++position) {
+        ChatLine* line = (*chatLineStorage)[position].get();
+        if (line->getLayout() == ChatLine::Layout::AirDay) {
+            closeDay();
+            dayPosition = position;
+            dayHasEntries = false;
+            hasPrevious = false;
+            continue;
+        }
+        const auto found = idxOf.find(line);
+        if (found == idxOf.end()) {
+            continue;
+        }
+
+        const ChatLogIdx idx = found->second;
+        const bool collapsed = isCollapsedAt(idx);
+        if (line->setCollapsed(collapsed)) {
+            moved(position);
+        }
+        if (collapsed) {
+            continue;
+        }
+        dayHasEntries = true;
+
+        const ChatLogItem& item = chatLog.at(idx);
+        const bool isSelf = item.getSender() == core.getSelfPublicKey();
+        const ChatLogItem::ContentType type = item.getContentType();
+        const Air::RunKey key(isSelf ? QString() : item.getSender().toString(), item.getTimestamp(),
+                              type == ChatLogItem::ContentType::message);
+        if (type != ChatLogItem::ContentType::systemMessage) {
+            // KHANDAQ (beta ideas 2026-11-20): the entry under "Unread messages" names its author,
+            // as on iOS.
+            const bool underUnread = unreadMark && idx == unreadIdx;
+            const bool shown = !notesChat
+                               && (underUnread
+                                   || Air::startsRun(key, hasPrevious ? &previous : nullptr));
+            if (line->setAuthorShown(shown)) {
+                moved(position);
+            }
+        }
+        if (personChat && isSelf
+            && (type == ChatLogItem::ContentType::message
+                || type == ChatLogItem::ContentType::fileTransfer)) {
+            static_cast<ChatMessage*>(line)->setStatus(statusOf(item));
+        }
+        previous = key;
+        hasPrevious = true;
+    }
+    closeDay();
+    return firstMoved;
+}
+
+void ChatWidget::refreshEntries()
+{
+    const size_t firstMoved = applyEntryFlags();
+    if (firstMoved >= chatLineStorage->size()) {
+        return;
+    }
+    const bool stickToBtm = stickToBottom();
+    layout(static_cast<int>(firstMoved), static_cast<int>(chatLineStorage->size()), useableWidth());
+    updateSceneRect();
+    // KHANDAQ (beta ideas 2026-11-20): as for a photo that grew (layoutResizedLines).
+    if (restsOnUnread) {
+        restOnUnread();
+    } else if (stickToBtm) {
+        scrollToBottom();
+    }
+    checkVisibility();
+    updateTypingNotification();
+    updateMultiSelectionRect();
+}
+
+void ChatWidget::setPersonOnline(bool online)
+{
+    if (personOnline == online) {
+        return;
+    }
+    personOnline = online;
+    refreshEntries();
+    refreshFileEntries();
+}
+
+void ChatWidget::setSeenUpTo(qint64 timeMs)
+{
+    if (seenUpToMs == timeMs) {
+        return;
+    }
+    seenUpToMs = timeMs;
+    refreshEntries();
+}
+
+void ChatWidget::setPersonName(const QString& name)
+{
+    if (personName == name) {
+        return;
+    }
+    personName = name;
+    refreshFileEntries();
+}
+
+namespace {
+/** The file entry of a line, or null for a line of another kind. */
+FileTransferWidget* fileEntryOf(const ChatLine& line)
+{
+    auto* const proxy = qobject_cast<ChatLineContentProxy*>(line.getContent(1));
+    return proxy ? qobject_cast<FileTransferWidget*>(proxy->getWidget()) : nullptr;
+}
+} // namespace
+
+void ChatWidget::refreshFileEntries()
+{
+    for (const ChatLine::Ptr& line : *chatLineStorage) {
+        if (FileTransferWidget* const entry = fileEntryOf(*line)) {
+            entry->setConversation(!personChat, personName, personOnline);
+        }
+    }
+}
+
+void ChatWidget::layoutResizedLines()
+{
+    size_t first = chatLineStorage->size();
+    for (const std::weak_ptr<ChatLine>& weak : resizedLines) {
+        const ChatLine::Ptr line = weak.lock();
+        if (!line) {
+            continue;
+        }
+        const auto found = chatLineStorage->find(line);
+        if (found != chatLineStorage->end()) {
+            first = std::min(first, static_cast<size_t>(found - chatLineStorage->begin()));
+        }
+    }
+    resizedLines.clear();
+    if (first >= chatLineStorage->size()) {
+        return;
+    }
+    const bool stickToBtm = stickToBottom();
+    layout(static_cast<int>(first), static_cast<int>(chatLineStorage->size()), useableWidth());
+    updateSceneRect();
+    // KHANDAQ (beta ideas 2026-11-20): a photo above "Unread messages" that grew keeps the line at
+    // the top of a view that starts there.
+    if (restsOnUnread) {
+        restOnUnread();
+    } else if (stickToBtm) {
+        scrollToBottom();
+    }
+    checkVisibility();
+    updateTypingNotification();
+    updateMultiSelectionRect();
+}
+
+void ChatWidget::renderFile(const ChatMessage::AirLook& look, ToxFile file, QDateTime timestamp,
+                            const Air::EntryMarks& marks, ChatLine::Ptr& chatMessage)
 {
     if (!chatMessage) {
         CoreFile* coreFile = core.getCoreFile();
         assert(coreFile);
-        chatMessage = ChatMessage::createFileTransferMessage(displayName, *coreFile,
-            file, isSelf, timestamp, documentCache, settings, style, messageBoxManager);
+        chatMessage = ChatMessage::createFileTransferMessage(look, *coreFile, file, timestamp,
+                                                             marks, documentCache, smileyPack,
+                                                             settings, style, messageBoxManager);
+        FileTransferWidget* const entry = fileEntryOf(*chatMessage);
+        assert(entry);
+        entry->setConversation(!personChat, personName, personOnline);
+        const std::weak_ptr<ChatLine> weak = chatMessage;
+        connect(entry, &FileTransferWidget::heightChanged, this, [this, weak] {
+            resizedLines.push_back(weak);
+            resizedLater->start();
+        });
+        connect(entry, &FileTransferWidget::heldFileAccepted, this, &ChatWidget::heldFileAccepted);
     } else {
-        auto proxy = static_cast<ChatLineContentProxy*>(chatMessage->getContent(1));
-        assert(proxy->getWidgetType() == ChatLineContentProxy::FileTransferWidgetType);
-        auto ftWidget = static_cast<FileTransferWidget*>(proxy->getWidget());
-        ftWidget->onFileTransferUpdate(file);
+        FileTransferWidget* const entry = fileEntryOf(*chatMessage);
+        assert(entry);
+        entry->onFileTransferUpdate(file);
+        auto* const line = static_cast<ChatMessage*>(chatMessage.get());
+        line->setStatus(look.status);
+        const bool authorChanged = line->updateAuthor(look);
+        if (line->updateMarks(marks) || authorChanged) {
+            resizedLines.push_back(chatMessage);
+            resizedLater->start();
+        }
     }
 }
 
@@ -1489,17 +2215,14 @@ bool ChatWidget::needsToHideName(ChatLogIdx idx, bool prevIdxRendered) const
     const auto& prevItem = chatLog.at(idx - 1);
     const auto& currentItem = chatLog.at(idx);
 
-    // Always show the * in the name field for action messages
-    if (currentItem.getContentType() == ChatLogItem::ContentType::message
-        && currentItem.getContentAsMessage().message.isAction) {
-        return false;
-    }
-
-    qint64 messagesTimeDiff = prevItem.getTimestamp().secsTo(currentItem.getTimestamp());
-    return currentItem.getSender() == prevItem.getSender()
-           && messagesTimeDiff < repNameAfter;
-
-    return false;
+    // The run rule of the redesign: the same author on the same day, at most five minutes apart.
+    const auto keyOf = [this](const ChatLogItem& item) -> Air::RunKey {
+        const bool isSelf = item.getSender() == core.getSelfPublicKey();
+        return Air::RunKey(isSelf ? QString() : item.getSender().toString(), item.getTimestamp(),
+                           item.getContentType() == ChatLogItem::ContentType::message);
+    };
+    const Air::RunKey previous = keyOf(prevItem);
+    return !Air::startsRun(keyOf(currentItem), &previous);
 }
 
 bool ChatWidget::shouldRenderMessage(ChatLogIdx idx) const
@@ -1518,7 +2241,9 @@ void ChatWidget::disableSearchText()
 
     auto line = (*chatLineStorage)[searchPos.logIdx];
     auto text = qobject_cast<Text*>(line->getContent(1));
-    text->deselectText();
+    if (text) {
+        text->deselectText();
+    }
 }
 
 void ChatWidget::removeSearchPhrase()
@@ -1559,4 +2284,131 @@ void ChatWidget::jumpToIdx(ChatLogIdx idx)
     else {
         setRenderedWindowStart(clampedAdd(idx, -windowChunkSize, chatLog));
     }
+}
+
+void ChatWidget::markUnread(int count, const QDateTime& since)
+{
+    dropUnreadMark();
+    ChatLogIdx idx{0};
+    if (!firstUnreadIdx(chatLog, core.getSelfPublicKey(), groupSelfKey, count, since, &idx)) {
+        return;
+    }
+    unreadIdx = idx;
+    unreadMark = ChatMessage::createUnreadMark(AirStrings::text(AirStrings::Text::TranscriptUnread),
+                                               documentCache, settings, style);
+    unreadMark->addToScene(scene);
+    unreadMark->visibilityChanged(true);
+    restsOnUnread = true;
+
+    if (chatLineStorage->contains(idx)) {
+        relayoutFromEntry(idx);
+        restOnUnread();
+        return;
+    }
+
+    // Drawn first, as a jump to an entry is (jumpToIdx); layout() sets the line over it.
+    unreadMark->setVisible(false);
+    renderCompletionFns.push_back([this] { restOnUnread(); });
+    if (chatLineStorage->hasIndexedMessage() && idx > chatLineStorage->lastIdx()) {
+        setRenderedWindowEnd(clampedAdd(idx, windowChunkSize, chatLog));
+    } else {
+        setRenderedWindowStart(clampedAdd(idx, -windowChunkSize, chatLog));
+    }
+}
+
+bool ChatWidget::sentFromHere(const IChatLog& log, ChatLogIdx idx, ChatLogIdx knownEnd,
+                              const ToxPk& self)
+{
+    if (idx < knownEnd || idx < log.getFirstIdx() || idx >= log.getNextIdx()) {
+        return false;
+    }
+    const ChatLogItem& item = log.at(idx);
+    if (item.getSender() != self) {
+        return false;
+    }
+    const ChatLogItem::ContentType type = item.getContentType();
+    if (type == ChatLogItem::ContentType::fileTransfer) {
+        // A file that goes on from before, its entry of then not loaded, was not sent now.
+        return !item.getContentAsFile().file.continued;
+    }
+    return type == ChatLogItem::ContentType::message;
+}
+
+bool ChatWidget::firstUnreadIdx(const IChatLog& log, const ToxPk& self, const ToxPk& groupSelf,
+                                int count, const QDateTime& since, ChatLogIdx* idx)
+{
+    const QDateTime from = since.isValid() ? since.addSecs(-unreadSlackSecs) : QDateTime();
+    const ChatLogIdx first = log.getFirstIdx();
+    ChatLogIdx at = log.getNextIdx();
+    // The history reads what it does not hold yet from the index asked down to what it holds, so
+    // ahead in steps rather than one entry at a time.
+    ChatLogIdx readFrom = at;
+    bool found = false;
+    for (size_t looked = 0; count > 0 && at > first && looked < unreadLookBack; ++looked) {
+        at = at - 1;
+        if (at < readFrom) {
+            readFrom = at - first > unreadReadAhead ? at - unreadReadAhead : first;
+            std::ignore = log.at(readFrom);
+        }
+        if (!log.isShown(at)) {
+            continue;
+        }
+        const ChatLogItem& item = log.at(at);
+        if (from.isValid() && item.getTimestamp() < from) {
+            if (isOwnEntry(item, self, groupSelf)) {
+                // Ours come in the order they were written, and nobody relays them to us.
+                break;
+            }
+            continue;
+        }
+        if (!countsAsUnread(item, self, groupSelf)) {
+            continue;
+        }
+        *idx = at;
+        found = true;
+        --count;
+    }
+    return found;
+}
+
+ChatLine* ChatWidget::unreadEntryLine() const
+{
+    return unreadMark && chatLineStorage->contains(unreadIdx) ? (*chatLineStorage)[unreadIdx].get()
+                                                              : nullptr;
+}
+
+void ChatWidget::restOnUnread()
+{
+    restsOnUnread = unreadEntryLine() != nullptr;
+    if (!restsOnUnread) {
+        return;
+    }
+    updateSceneRect();
+    verticalScrollBar()->setValue(qRound(unreadMark->sceneBoundingRect().top()));
+}
+
+void ChatWidget::dropUnreadMark()
+{
+    restsOnUnread = false;
+    if (!unreadMark) {
+        return;
+    }
+    unreadMark->removeFromScene();
+    unreadMark.reset();
+    if (chatLineStorage->contains(unreadIdx)) {
+        relayoutFromEntry(unreadIdx);
+    }
+}
+
+void ChatWidget::relayoutFromEntry(ChatLogIdx idx)
+{
+    // Its entry names its author for the line, or by the run again once the line goes.
+    const auto entry = chatLineStorage->find(idx);
+    const size_t position = static_cast<size_t>(std::distance(chatLineStorage->begin(), entry));
+    const size_t from = std::min(applyEntryFlags(), position);
+    layout(static_cast<int>(from), static_cast<int>(chatLineStorage->size()), useableWidth());
+    updateSceneRect();
+    checkVisibility();
+    updateTypingNotification();
+    updateMultiSelectionRect();
 }

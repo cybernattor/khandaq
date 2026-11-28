@@ -86,55 +86,15 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
         switch (viewType)
         {
             case Message_model.TEXT_INCOMING_NOT_READ:
-                if (PREF__compact_chatlist)
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_entry_read_compact,
-                                                                            parent, false);
-                }
-                else
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_entry_read, parent,
-                                                                            false);
-                }
-                return new GroupMessageListHolder_text_incoming_not_read(view, this.context);
-
             case Message_model.TEXT_INCOMING_HAVE_READ:
-                if (PREF__compact_chatlist)
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_entry_read_compact,
-                                                                            parent, false);
-                }
-                else
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_entry_read, parent,
-                                                                            false);
-                }
+                // KHANDAQ (redesign, stage 3b): every text of the group is an entry of the transcript, as in a
+                // conversation with one person, compact list or not.
+                view = LayoutInflater.from(parent.getContext()).inflate(R.layout.air_entry_text, parent, false);
                 return new GroupMessageListHolder_text_incoming_not_read(view, this.context);
 
             case Message_model.TEXT_OUTGOING_NOT_READ:
-                if (PREF__compact_chatlist)
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(
-                            R.layout.message_list_self_entry_read_compact, parent, false);
-                }
-                else
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_self_entry_read,
-                                                                            parent, false);
-                }
-                return new GroupMessageListHolder_text_outgoing_read(view, this.context);
-
             case Message_model.TEXT_OUTGOING_HAVE_READ:
-                if (PREF__compact_chatlist)
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(
-                            R.layout.message_list_self_entry_read_compact, parent, false);
-                }
-                else
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_self_entry_read,
-                                                                            parent, false);
-                }
+                view = LayoutInflater.from(parent.getContext()).inflate(R.layout.air_entry_text, parent, false);
                 return new GroupMessageListHolder_text_outgoing_read(view, this.context);
 
             case Message_model.FILE_INCOMING_STATE_CANCEL:
@@ -235,6 +195,8 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
 
         // KHANDAQ: Telegram-style captions — merge an adjacent TEXT into its media bubble.
         ChatCaptionHelper.apply_group_caption_state(context, this.messagelistitems, position, holder);
+        // KHANDAQ (redesign, stage 3b): a file, a photo or a voice note is an entry of the transcript.
+        AirFileEntry.bindGroup(holder.itemView, m2, position);
     }
 
     private void bindViewHolderForType(final RecyclerView.ViewHolder holder, final GroupMessage message)
@@ -443,6 +405,10 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
             final int insertPos = GroupMessageLayoutHelper.sortedInsertIndex(this.messagelistitems, new_item);
             this.messagelistitems.add(insertPos, new_item);
             this.notifyItemInserted(insertPos);
+            // A caption that arrives after its media collapses into the media row above it, which an
+            // insert alone does not redraw: the caption was invisible until the chat was scrolled.
+            notify_caption_state(insertPos - 1);
+            notify_caption_state(insertPos + 1);
             // HelperGeneric.logI(TAG, "add_item:002:" + this.messagelistitems.size());
         }
         catch (Exception e)
@@ -457,58 +423,71 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position,
                                  @NonNull java.util.List payloads)
     {
-        // KHANDAQ (#181): light-path bind for transfer-progress payloads (no preview reload)
-        boolean progressOnly = !payloads.isEmpty();
+        // Same scheme as MessagelistAdapter: progress (#181), selection (user video 17.08) and caption
+        // (QA 02.10) payloads each touch one self-contained part of the row, so any mix of them is
+        // applied piece by piece; only an unknown payload, or none, takes the full bind.
+        boolean progress = false;
+        boolean selection = false;
+        boolean caption = false;
+        boolean partial = !payloads.isEmpty();
         for (Object p : payloads)
         {
-            if (p != MessagelistAdapter.PAYLOAD_TRANSFER_PROGRESS)
+            if (p == MessagelistAdapter.PAYLOAD_TRANSFER_PROGRESS)
             {
-                progressOnly = false;
+                progress = true;
+            }
+            else if (p == MessagelistAdapter.PAYLOAD_SELECTION)
+            {
+                selection = true;
+            }
+            else if (p == MessagelistAdapter.PAYLOAD_CAPTION)
+            {
+                caption = true;
+            }
+            else
+            {
+                partial = false;
                 break;
             }
         }
 
-        if (progressOnly)
+        if ((selection || caption) && AirTranscript.isEntry(holder.itemView))
+        {
+            // An entry's ground also says whether it mentions you: the full bind draws both. KHANDAQ (tester 21.11,
+            // 8255): a neighbour that came or went (the caption payload) moves where a run starts and ends, so a text
+            // entry takes the full bind for its author and its tile too; a file entry puts both in bindGroup below.
+            partial = false;
+        }
+        if (partial)
         {
             try
             {
                 final GroupMessage m = (GroupMessage) this.messagelistitems.get(position);
-                ChatTransferProgressHelper.applyGroup(context, holder.itemView, m, m.direction == 1);
-                return;
-            }
-            catch (Exception ignored)
-            {
-                // fall through to the full bind
-            }
-        }
-
-        // KHANDAQ (user video 17.08): same cheap path for cancelling a selection in a group chat.
-        boolean selectionOnly = !payloads.isEmpty();
-        for (Object p : payloads)
-        {
-            if (p != MessagelistAdapter.PAYLOAD_SELECTION)
-            {
-                selectionOnly = false;
-                break;
-            }
-        }
-
-        if (selectionOnly)
-        {
-            try
-            {
-                final GroupMessage m = (GroupMessage) this.messagelistitems.get(position);
-                final View container = holder.itemView.findViewById(R.id.layout_message_container);
-                if (container != null)
+                if (progress)
                 {
-                    if (MainActivity.selected_messages.contains(m.id))
+                    ChatTransferProgressHelper.applyGroup(context, holder.itemView, m, m.direction == 1);
+                }
+                if (selection)
+                {
+                    final View container = holder.itemView.findViewById(R.id.layout_message_container);
+                    if (container != null)
                     {
-                        container.setBackgroundResource(R.drawable.bg_message_selection);
+                        // The group's selection, not the conversation's with one person.
+                        if (MainActivity.selected_group_messages.contains(m.id))
+                        {
+                            container.setBackgroundResource(R.drawable.bg_message_selection);
+                        }
+                        else
+                        {
+                            container.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                        }
                     }
-                    else
-                    {
-                        container.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-                    }
+                }
+                if (caption)
+                {
+                    ChatCaptionHelper.apply_group_caption_state(context, this.messagelistitems, position, holder);
+                    // A file entry: its author over a run follows its neighbours (no-op for a text).
+                    AirFileEntry.bindGroup(holder.itemView, m, position);
                 }
                 return;
             }
@@ -519,6 +498,31 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
         }
 
         super.onBindViewHolder(holder, position, payloads);
+    }
+
+    /** Same as MessagelistAdapter.notify_caption_state: a media row and its caption depend on each other. */
+    /**
+     * KHANDAQ (inbox #10, 27.11): the replies draw their quotes again, as one of them may quote the row just removed,
+     * which a delete remembered first (HelperReply.rememberDeletedReplyTarget). Only rows that open with a reply.
+     */
+    private void notify_reply_rows()
+    {
+        for (int i = 0; i < this.messagelistitems.size(); i++)
+        {
+            final com.zoffcc.applications.sorm.GroupMessage row = this.messagelistitems.get(i);
+            if ((row != null) && (row.text != null) && row.text.startsWith(MessageReplyHelper.HEADER_PREFIX))
+            {
+                this.notifyItemChanged(i);
+            }
+        }
+    }
+
+    private void notify_caption_state(final int pos)
+    {
+        if ((pos >= 0) && (pos < this.messagelistitems.size()))
+        {
+            this.notifyItemChanged(pos, MessagelistAdapter.PAYLOAD_CAPTION);
+        }
     }
 
     synchronized public boolean update_item(final GroupMessage new_item)
@@ -577,14 +581,13 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
                     {
                         this.notifyItemChanged(pos);
                     }
-                    // KHANDAQ (captions): a FILE state change (e.g. media downloaded) can turn the
-                    // NEXT row into a merged caption — rebind it too so it collapses/expands in sync.
-                    // Only on an actual content flip, not on every progress tick (#172 flicker).
-                    if ((pos + 1) < this.messagelistitems.size()
-                            && ((old_item.filename_fullpath == null) != (new_item.filename_fullpath == null)
-                                || old_item.TRIFA_MESSAGE_TYPE != new_item.TRIFA_MESSAGE_TYPE))
+                    // KHANDAQ (captions): a change to this row can merge/unmerge it with a neighbour
+                    // (media arriving under the NEXT text, an edit of a text under the media ABOVE
+                    // it). Progress ticks change neither, so they leave the neighbours alone (#172).
+                    if (!progressOnly)
                     {
-                        this.notifyItemChanged(pos + 1);
+                        notify_caption_state(pos - 1);
+                        notify_caption_state(pos + 1);
                     }
                     break;
                 }
@@ -603,6 +606,16 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
 
     synchronized public void refresh_file_progress_by_hash(final String msgIdHash)
     {
+        refresh_file_progress_by_hash(msgIdHash, false);
+    }
+
+    /**
+     * progressOnly: a step of a transfer under way (HelperGroup.post_group_file_progress_refresh), drawn by the
+     * PROGRESS payload alone (ChatTransferProgressHelper.applyGroup in onBindViewHolder), as update_item does
+     * since #181. A whole bind puts the picture of a photo or a video back, which showed as a blink.
+     */
+    synchronized public void refresh_file_progress_by_hash(final String msgIdHash, final boolean progressOnly)
+    {
         if (msgIdHash == null)
         {
             return;
@@ -615,7 +628,14 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
                 final GroupMessage m2 = this.messagelistitems.get(pos);
                 if (msgIdHash.equalsIgnoreCase(m2.msg_id_hash))
                 {
-                    this.notifyItemChanged(pos);
+                    if (progressOnly)
+                    {
+                        this.notifyItemChanged(pos, MessagelistAdapter.PAYLOAD_TRANSFER_PROGRESS);
+                    }
+                    else
+                    {
+                        this.notifyItemChanged(pos);
+                    }
                     return;
                 }
             }
@@ -642,6 +662,8 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
                 {
                     this.messagelistitems.remove(pos);
                     this.notifyItemRemoved(pos);
+                    notify_caption_state(pos - 1);
+                    notify_caption_state(pos);
                     return;
                 }
             }
@@ -666,6 +688,11 @@ public class GroupMessagelistAdapter extends RecyclerView.Adapter implements Fas
                     int pos = this.messagelistitems.indexOf(m2);
                     this.messagelistitems.remove(pos);
                     this.notifyItemRemoved(pos);
+                    // the rows now meeting at pos may pair up (or lose their pair) as media + caption
+                    notify_caption_state(pos - 1);
+                    notify_caption_state(pos);
+                    // KHANDAQ (inbox #10, 27.11): and a reply may quote the row that went.
+                    notify_reply_rows();
                     break;
                 }
             }

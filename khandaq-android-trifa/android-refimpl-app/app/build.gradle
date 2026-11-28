@@ -301,8 +301,8 @@ android {
         minSdkVersion 26
         //noinspection OldTargetApi
         targetSdkVersion 36
-        versionCode 10430
-        versionName "0.2.44"
+        versionCode 10660
+        versionName "0.2.78"
 
         // KHANDAQ (#248): ship exactly the four languages we actually maintain. The upstream tree
         // carries ~28 more locale folders inherited from TRIfA, most of them a few dozen strings
@@ -485,6 +485,14 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer:$media3_version"
     implementation "androidx.media3:media3-ui:$media3_version"
     implementation "androidx.media3:media3-common:$media3_version"
+    // KHANDAQ (GHSA-xxph-c9ww-hj94): media3 1.4.1 brings guava 33.0.0-android, whose CompactHashMap,
+    // CompactHashSet and MapMakerInternalMap size their arrays from an unchecked count when they are
+    // deserialized. Raise only guava to the fixed release; media3 stays where it is.
+    constraints {
+        implementation('com.google.guava:guava:33.7.2-android') {
+            because 'GHSA-xxph-c9ww-hj94 is fixed in 33.7.2'
+        }
+    }
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.daimajia.numberprogressbar:library:1.4@aar'
     implementation 'com.github.lawloretienne:discreteslider:0.0.9'
@@ -508,6 +516,13 @@ dependencies {
     testImplementation 'androidx.test.ext:junit:1.1.5'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.12.2'
+    // KHANDAQ (GHSA-574f-3g2m-x479, GHSA-9pwp-9qqc-pr26): robolectric 4.12.2 brings bcprov-jdk18on
+    // 1.77. Both advisories are fixed in 1.85; raise only bcprov, robolectric stays where it is.
+    constraints {
+        testImplementation('org.bouncycastle:bcprov-jdk18on:1.85') {
+            because 'GHSA-574f-3g2m-x479 and GHSA-9pwp-9qqc-pr26 are fixed in 1.85'
+        }
+    }
     testImplementation 'androidx.test.espresso:espresso-core:3.5.1'
     testImplementation 'androidx.test.espresso:espresso-intents:3.5.1'
     testImplementation 'androidx.test.ext:truth:1.5.0'

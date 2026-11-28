@@ -155,8 +155,10 @@ public class TRIFAGlobals
     final static int LOWER_GLOBAL_VIDEO_BITRATE = 800;
 
     final static int VIDEO_BITRATE_WIFI_CEILING = 5000;
-    final static int VIDEO_BITRATE_CELLULAR_CEILING = 2500;
-    final static int VIDEO_BITRATE_3G_CEILING = 800;
+    // KHANDAQ (calls, 27.11): a mobile link starts and tops out at 1000 kbit/s (it was 2500), a slow one at 400 (was
+    // 800): the video of a call on a mobile network went in blocks at 2500, and the voice with it.
+    final static int VIDEO_BITRATE_CELLULAR_CEILING = 1000;
+    final static int VIDEO_BITRATE_3G_CEILING = 400;
 
     final static int HIGHER_NGC_VIDEO_BITRATE = 400;
     final static int LOWER_NGC_VIDEO_BITRATE = 90;
@@ -203,11 +205,14 @@ public class TRIFAGlobals
     final static int VIDEO_ENCODER_MAX_BITRATE_MED = 1500;
     final static int VIDEO_ENCODER_MAX_BITRATE_HIGH = 3000;
 
-    final static int VIDEO_ENCODER_MIN_BITRATE_LOW = 400;
-    final static int VIDEO_ENCODER_MIN_BITRATE_MED = 800;
-    final static int VIDEO_ENCODER_MIN_BITRATE_HIGH = 1500;
+    // KHANDAQ (calls, 27.11): the floors toxav may take the video down to when the link loses. The quality (high
+    // by default) held it at 1500 kbit/s at least, above the mobile ceilings, so on a link that could not carry
+    // that the call lost its video and its voice in blocks; the quality now sets only how high it climbs.
+    final static int VIDEO_ENCODER_MIN_BITRATE_LOW = 150;
+    final static int VIDEO_ENCODER_MIN_BITRATE_MED = 200;
+    final static int VIDEO_ENCODER_MIN_BITRATE_HIGH = 250;
 
-    final static int GLOBAL_MIN_VIDEO_BITRATE = 500;
+    final static int GLOBAL_MIN_VIDEO_BITRATE = 150;
     final static int GLOBAL_MIN_AUDIO_BITRATE = 6; // allowed values: (xx>=6) && (xx<=510)
 
     final static int GLOBAL_INIT_PLAY_DELAY = 0;
@@ -275,7 +280,8 @@ public class TRIFAGlobals
 
     // ---- lookup cache ----
     // static Map<String, info.guardianproject.iocipher.RandomAccessFile> cache_ft_fos = new HashMap<String, info.guardianproject.iocipher.RandomAccessFile>();
-    static Map<String, BufferedOutputStreamCustom> cache_ft_fos = new HashMap<String, BufferedOutputStreamCustom>();
+    // KHANDAQ (0.2.57): written by the tox thread and closed by a cancel on the main thread, so a concurrent map.
+    static Map<String, BufferedOutputStreamCustom> cache_ft_fos = new java.util.concurrent.ConcurrentHashMap<>();
     // static Map<String, java.io.FileOutputStream> cache_ft_fos_normal = new HashMap<String, java.io.FileOutputStream>();
     static Map<String, PositionInputStream> cache_ft_fis_saf = new HashMap<String, PositionInputStream>();
     // ---- lookup cache ----
@@ -403,6 +409,35 @@ public class TRIFAGlobals
         TOX_GROUP_CONNECTION_STATUS(int value)
         {
             this.value = value;
+        }
+
+        /** toxcore GC_Conn_State (group_common.h), the raw value the group connection status callback carries. */
+        static final int GC_CONN_STATE_NONE = 0;
+        static final int GC_CONN_STATE_DISCONNECTED = 1;
+        static final int GC_CONN_STATE_CONNECTING = 2;
+        static final int GC_CONN_STATE_CONNECTED = 3;
+
+        /**
+         * KHANDAQ (0.2.56): the one conversion from what the group connection status callback carries to this enum.
+         *
+         * tox_group_is_connected() already returns this enum's values (-1, 0, 1). The callback does not: toxcore
+         * calls it from do_gc() with chat->connection_state, the raw GC_Conn_State (1 disconnected, 2 connecting,
+         * 3 connected), and the JNI layer passes it on unchanged. Compared with this enum directly, a group that
+         * disconnected (1) looked connected and one that really connected (3) looked disconnected.
+         *
+         * Anything that is not connecting or connected is ERROR, as tox_group_is_connected() reports it.
+         */
+        public static int from_gc_conn_state(final int gc_conn_state)
+        {
+            if (gc_conn_state == GC_CONN_STATE_CONNECTED)
+            {
+                return TOX_GROUP_CONNECTION_STATUS_CONNECTED.value;
+            }
+            if (gc_conn_state == GC_CONN_STATE_CONNECTING)
+            {
+                return TOX_GROUP_CONNECTION_STATUS_CONNECTING.value;
+            }
+            return TOX_GROUP_CONNECTION_STATUS_ERROR.value;
         }
 
         public static String value_str(int value)

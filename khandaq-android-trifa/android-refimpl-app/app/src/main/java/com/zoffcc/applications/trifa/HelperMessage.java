@@ -94,25 +94,35 @@ public class HelperMessage
             @Override
             public void run()
             {
-                try
-                {
-                    orma.updateMessage().
-                            idEq(m.id).
-                            text(m.text).
-                            sent_timestamp(m.sent_timestamp).
-                            msg_version(m.msg_version).
-                            filename_fullpath(m.filename_fullpath).
-                            raw_msgv2_bytes(m.raw_msgv2_bytes).
-                            msg_id_hash(m.msg_id_hash).
-                            execute();
-                }
-                catch (Exception e)
-                {
-                    e.printStackTrace();
-                }
+                update_message_in_db_no_read_recvedts_now(m);
             }
         };
         t.start();
+    }
+
+    /**
+     * The same write on the caller's thread. KHANDAQ (redesign, stage 2): the resend of a queued text
+     * makes it while it holds the tray's lock, so an edit or a cancel from the tray cannot land between
+     * the send and the write and be overwritten by the text that already left.
+     */
+    static void update_message_in_db_no_read_recvedts_now(final Message m)
+    {
+        try
+        {
+            orma.updateMessage().
+                    idEq(m.id).
+                    text(m.text).
+                    sent_timestamp(m.sent_timestamp).
+                    msg_version(m.msg_version).
+                    filename_fullpath(m.filename_fullpath).
+                    raw_msgv2_bytes(m.raw_msgv2_bytes).
+                    msg_id_hash(m.msg_id_hash).
+                    execute();
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
     }
 
     static void update_message_in_db_filename_fullpath_friendnum_and_filenum(long friend_number, long file_number, String filename_fullpath)
@@ -405,6 +415,8 @@ public class HelperMessage
 
     public static void update_single_message_from_messge_id(final long message_id, final boolean force)
     {
+        // KHANDAQ (redesign): Air's row and its delivery mark follow this change.
+        AirRepository.requestRefresh();
         try
         {
             if (MainActivity.message_list_fragment != null)
@@ -448,6 +460,9 @@ public class HelperMessage
 
     public static void update_single_message_from_ftid(final long filetransfer_id, final boolean force)
     {
+        // KHANDAQ (redesign): Air's row and its delivery mark follow this change. Transfer progress
+        // comes through here many times a second, so Air takes it at a slower pace.
+        AirRepository.requestRefreshLowPriority();
         try
         {
             if (MainActivity.message_list_fragment != null)
@@ -491,6 +506,8 @@ public class HelperMessage
 
     public static void update_single_message(Message m, boolean force)
     {
+        // KHANDAQ (redesign): a delivery state changed; the Air row's mark and "in transit" count follow.
+        AirRepository.requestRefresh();
         try
         {
             if (MainActivity.message_list_fragment != null)
@@ -702,6 +719,8 @@ public class HelperMessage
 
     static long insert_into_message_db(final Message m, final boolean update_message_view_flag)
     {
+        // KHANDAQ (redesign): Air's row and its delivery mark follow this change.
+        AirRepository.requestRefresh();
         // Thread t = new Thread()
         //{
         //    @Override
@@ -757,6 +776,18 @@ public class HelperMessage
                         edited(true).
                         edited_timestamp(m.edited_timestamp).
                         execute();
+            }
+        }
+        catch (Exception ignored)
+        {
+        }
+
+        // KHANDAQ (0.2.57): a row from the person whose conversation is on screen may be the newest one seen.
+        try
+        {
+            if (row_id != -1)
+            {
+                HelperMessageSeen.onIncomingItem(m);
             }
         }
         catch (Exception ignored)
@@ -1404,6 +1435,55 @@ public class HelperMessage
                     execute();
 
             m.sent_push = next_push_count;
+
+            update_single_message(m, true);
+        }
+        catch (Exception e)
+        {
+            // e.printStackTrace();
+        }
+    }
+
+    /**
+     * KHANDAQ (0.2.64): the outgoing message a wake sent at about sent_timestamp is for, found as
+     * update_message_in_db_sent_push_set finds the one it counts the wake for; null when there is none.
+     */
+    static Message outgoing_message_for_wake(final String friend_pubkey, final long sent_timestamp)
+    {
+        try
+        {
+            final List<Message> found = orma.selectFromMessage().
+                    tox_friendpubkeyEq(friend_pubkey).
+                    sent_timestampBetween(sent_timestamp - PUSH_URL_TRIGGER_GET_MESSAGE_FOR_delta_ms_prev,
+                                          sent_timestamp + PUSH_URL_TRIGGER_GET_MESSAGE_FOR_delta_ms_after).
+                    directionEq(1).
+                    orderBySent_timestampAsc().
+                    limit(1).toList();
+            return ((found == null) || found.isEmpty()) ? null : found.get(0);
+        }
+        catch (Exception e)
+        {
+            return null;
+        }
+    }
+
+    /**
+     * KHANDAQ (0.2.56): after the wake for its slot (PushBackoffPolicy.slotToSend), a message waits for the slot
+     * after it. Never moves a message back: another wake may have moved it further meanwhile.
+     */
+    static void update_message_in_db_sent_push_after_slot(final long message_id, final int slot)
+    {
+        try
+        {
+            orma.updateMessage().
+                    idEq(message_id).
+                    sent_pushLt(slot + 1).
+                    sent_push(slot + 1).
+                    execute();
+
+            final Message m = (Message) orma.selectFromMessage().
+                    idEq(message_id).
+                    toList().get(0);
 
             update_single_message(m, true);
         }

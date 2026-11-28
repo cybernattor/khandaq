@@ -473,9 +473,9 @@
     {
       "group": "gem",
       "name": "addressable",
-      "purl": "pkg:gem/addressable@2.9.0",
+      "purl": "pkg:gem/addressable@2.9.1",
       "type": "library",
-      "version": "2.9.0"
+      "version": "2.9.1"
     },
     {
       "group": "gem",
@@ -567,6 +567,13 @@
       "purl": "pkg:gem/bigdecimal@4.1.2",
       "type": "library",
       "version": "4.1.2"
+    },
+    {
+      "group": "gem",
+      "name": "cgi",
+      "purl": "pkg:gem/cgi@0.5.2",
+      "type": "library",
+      "version": "0.5.2"
     },
     {
       "group": "gem",
@@ -717,6 +724,13 @@
     },
     {
       "group": "gem",
+      "name": "erb",
+      "purl": "pkg:gem/erb@6.0.7",
+      "type": "library",
+      "version": "6.0.7"
+    },
+    {
+      "group": "gem",
       "name": "escape",
       "purl": "pkg:gem/escape@0.0.4",
       "type": "library",
@@ -739,9 +753,9 @@
     {
       "group": "gem",
       "name": "faraday",
-      "purl": "pkg:gem/faraday@1.10.6",
+      "purl": "pkg:gem/faraday@2.15.1",
       "type": "library",
-      "version": "1.10.6"
+      "version": "2.15.1"
     },
     {
       "group": "gem",
@@ -752,31 +766,10 @@
     },
     {
       "group": "gem",
-      "name": "faraday-em_http",
-      "purl": "pkg:gem/faraday-em_http@1.0.0",
+      "name": "faraday-follow_redirects",
+      "purl": "pkg:gem/faraday-follow_redirects@0.5.0",
       "type": "library",
-      "version": "1.0.0"
-    },
-    {
-      "group": "gem",
-      "name": "faraday-em_synchrony",
-      "purl": "pkg:gem/faraday-em_synchrony@1.0.1",
-      "type": "library",
-      "version": "1.0.1"
-    },
-    {
-      "group": "gem",
-      "name": "faraday-excon",
-      "purl": "pkg:gem/faraday-excon@1.1.0",
-      "type": "library",
-      "version": "1.1.0"
-    },
-    {
-      "group": "gem",
-      "name": "faraday-httpclient",
-      "purl": "pkg:gem/faraday-httpclient@1.0.1",
-      "type": "library",
-      "version": "1.0.1"
+      "version": "0.5.0"
     },
     {
       "group": "gem",
@@ -788,44 +781,16 @@
     {
       "group": "gem",
       "name": "faraday-net_http",
-      "purl": "pkg:gem/faraday-net_http@1.0.2",
+      "purl": "pkg:gem/faraday-net_http@3.5.0",
       "type": "library",
-      "version": "1.0.2"
-    },
-    {
-      "group": "gem",
-      "name": "faraday-net_http_persistent",
-      "purl": "pkg:gem/faraday-net_http_persistent@1.2.0",
-      "type": "library",
-      "version": "1.2.0"
-    },
-    {
-      "group": "gem",
-      "name": "faraday-patron",
-      "purl": "pkg:gem/faraday-patron@1.0.0",
-      "type": "library",
-      "version": "1.0.0"
-    },
-    {
-      "group": "gem",
-      "name": "faraday-rack",
-      "purl": "pkg:gem/faraday-rack@1.0.0",
-      "type": "library",
-      "version": "1.0.0"
+      "version": "3.5.0"
     },
     {
       "group": "gem",
       "name": "faraday-retry",
-      "purl": "pkg:gem/faraday-retry@1.0.4",
+      "purl": "pkg:gem/faraday-retry@2.4.0",
       "type": "library",
-      "version": "1.0.4"
-    },
-    {
-      "group": "gem",
-      "name": "faraday_middleware",
-      "purl": "pkg:gem/faraday_middleware@1.2.1",
-      "type": "library",
-      "version": "1.2.1"
+      "version": "2.4.0"
     },
     {
       "group": "gem",
@@ -837,9 +802,9 @@
     {
       "group": "gem",
       "name": "fastlane",
-      "purl": "pkg:gem/fastlane@2.237.0",
+      "purl": "pkg:gem/fastlane@2.241.2",
       "type": "library",
-      "version": "2.237.0"
+      "version": "2.241.2"
     },
     {
       "group": "gem",
@@ -1053,6 +1018,20 @@
     },
     {
       "group": "gem",
+      "name": "io-console",
+      "purl": "pkg:gem/io-console@0.9.5",
+      "type": "library",
+      "version": "0.9.5"
+    },
+    {
+      "group": "gem",
+      "name": "irb",
+      "purl": "pkg:gem/irb@1.19.0",
+      "type": "library",
+      "version": "1.19.0"
+    },
+    {
+      "group": "gem",
       "name": "jmespath",
       "purl": "pkg:gem/jmespath@1.6.2",
       "type": "library",
@@ -1151,6 +1130,20 @@
     },
     {
       "group": "gem",
+      "name": "net-http",
+      "purl": "pkg:gem/net-http@0.10.0",
+      "type": "library",
+      "version": "0.10.0"
+    },
+    {
+      "group": "gem",
+      "name": "net-protocol",
+      "purl": "pkg:gem/net-protocol@0.4.0",
+      "type": "library",
+      "version": "0.4.0"
+    },
+    {
+      "group": "gem",
       "name": "netrc",
       "purl": "pkg:gem/netrc@0.11.0",
       "type": "library",
@@ -1193,6 +1186,83 @@
     },
     {
       "group": "gem",
+      "name": "pp",
+      "purl": "pkg:gem/pp@0.6.4",
+      "type": "library",
+      "version": "0.6.4"
+    },
+    {
+      "group": "gem",
+      "name": "prettyprint",
+      "purl": "pkg:gem/prettyprint@0.2.1",
+      "type": "library",
+      "version": "0.2.1"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0",
+      "type": "library",
+      "version": "2.1.0"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0-aarch64-linux-gnu",
+      "type": "library",
+      "version": "2.1.0-aarch64-linux-gnu"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0-aarch64-linux-musl",
+      "type": "library",
+      "version": "2.1.0-aarch64-linux-musl"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0-arm-linux-gnu",
+      "type": "library",
+      "version": "2.1.0-arm-linux-gnu"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0-arm-linux-musl",
+      "type": "library",
+      "version": "2.1.0-arm-linux-musl"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0-arm64-darwin",
+      "type": "library",
+      "version": "2.1.0-arm64-darwin"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0-x86_64-darwin",
+      "type": "library",
+      "version": "2.1.0-x86_64-darwin"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0-x86_64-linux-gnu",
+      "type": "library",
+      "version": "2.1.0-x86_64-linux-gnu"
+    },
+    {
+      "group": "gem",
+      "name": "prism",
+      "purl": "pkg:gem/prism@2.1.0-x86_64-linux-musl",
+      "type": "library",
+      "version": "2.1.0-x86_64-linux-musl"
+    },
+    {
+      "group": "gem",
       "name": "pstore",
       "purl": "pkg:gem/pstore@0.2.1",
       "type": "library",
@@ -1211,6 +1281,27 @@
       "purl": "pkg:gem/rake@13.4.2",
       "type": "library",
       "version": "13.4.2"
+    },
+    {
+      "group": "gem",
+      "name": "rbs",
+      "purl": "pkg:gem/rbs@4.2.0",
+      "type": "library",
+      "version": "4.2.0"
+    },
+    {
+      "group": "gem",
+      "name": "rdoc",
+      "purl": "pkg:gem/rdoc@8.1.0",
+      "type": "library",
+      "version": "8.1.0"
+    },
+    {
+      "group": "gem",
+      "name": "reline",
+      "purl": "pkg:gem/reline@0.7.0",
+      "type": "library",
+      "version": "0.7.0"
     },
     {
       "group": "gem",
@@ -1249,17 +1340,10 @@
     },
     {
       "group": "gem",
-      "name": "ruby2_keywords",
-      "purl": "pkg:gem/ruby2_keywords@0.0.5",
-      "type": "library",
-      "version": "0.0.5"
-    },
-    {
-      "group": "gem",
       "name": "rubyzip",
-      "purl": "pkg:gem/rubyzip@2.4.1",
+      "purl": "pkg:gem/rubyzip@3.7.0",
       "type": "library",
-      "version": "2.4.1"
+      "version": "3.7.0"
     },
     {
       "group": "gem",
@@ -1271,9 +1355,9 @@
     {
       "group": "gem",
       "name": "security",
-      "purl": "pkg:gem/security@0.1.5",
+      "purl": "pkg:gem/security@0.4.0",
       "type": "library",
-      "version": "0.1.5"
+      "version": "0.4.0"
     },
     {
       "group": "gem",
@@ -1292,16 +1376,23 @@
     {
       "group": "gem",
       "name": "terminal-notifier",
-      "purl": "pkg:gem/terminal-notifier@2.0.0",
+      "purl": "pkg:gem/terminal-notifier@3.1.0",
       "type": "library",
-      "version": "2.0.0"
+      "version": "3.1.0"
     },
     {
       "group": "gem",
       "name": "terminal-table",
-      "purl": "pkg:gem/terminal-table@3.0.2",
+      "purl": "pkg:gem/terminal-table@4.0.0",
       "type": "library",
-      "version": "3.0.2"
+      "version": "4.0.0"
+    },
+    {
+      "group": "gem",
+      "name": "timeout",
+      "purl": "pkg:gem/timeout@0.6.1",
+      "type": "library",
+      "version": "0.6.1"
     },
     {
       "group": "gem",
@@ -1309,6 +1400,13 @@
       "purl": "pkg:gem/trailblazer-option@0.1.2",
       "type": "library",
       "version": "0.1.2"
+    },
+    {
+      "group": "gem",
+      "name": "tsort",
+      "purl": "pkg:gem/tsort@0.2.0",
+      "type": "library",
+      "version": "0.2.0"
     },
     {
       "group": "gem",
@@ -1361,6 +1459,13 @@
     },
     {
       "group": "gem",
+      "name": "uri",
+      "purl": "pkg:gem/uri@1.1.2",
+      "type": "library",
+      "version": "1.1.2"
+    },
+    {
+      "group": "gem",
       "name": "word_wrap",
       "purl": "pkg:gem/word_wrap@1.0.0",
       "type": "library",
@@ -1396,12 +1501,12 @@
       "version": "effcebc1d81c5e174a48b870cb420f490fb5fb4d"
     },
     {
-      "description": "video decode for calls",
+      "description": "video decode for calls, voice messages (MOV demuxer, AAC decoder)",
       "group": "generic",
       "name": "ffmpeg",
-      "purl": "pkg:generic/ffmpeg@4.4.8",
+      "purl": "pkg:generic/ffmpeg@8.1.3",
       "type": "library",
-      "version": "4.4.8"
+      "version": "8.1.3"
     },
     {
       "description": "debugger, debug packaging only",
@@ -1431,17 +1536,17 @@
       "description": "EXIF parsing for image previews",
       "group": "generic",
       "name": "libexif",
-      "purl": "pkg:generic/libexif@0.6.24",
+      "purl": "pkg:generic/libexif@0.6.26",
       "type": "library",
-      "version": "0.6.24"
+      "version": "0.6.26"
     },
     {
       "description": "XML target descriptions for the bundled gdb; debug packaging only",
       "group": "generic",
       "name": "libexpat",
-      "purl": "pkg:generic/libexpat@2.8.3",
+      "purl": "pkg:generic/libexpat@2.10.0",
       "type": "library",
-      "version": "2.8.3"
+      "version": "2.10.0"
     },
     {
       "description": "build-time debug helpers",
@@ -4150,6 +4255,20 @@
       "hashes": [
         {
           "alg": "SHA-256",
+          "content": "4667724877f1d37a689202da191e23efa7657c62eef93ccdac406eccfe5cdd0a"
+        }
+      ],
+      "name": "com.google.errorprone:error_prone_annotations",
+      "purl": "pkg:maven/com.google.errorprone/error_prone_annotations@2.50.0",
+      "scope": "excluded",
+      "type": "library",
+      "version": "2.50.0"
+    },
+    {
+      "group": "maven",
+      "hashes": [
+        {
+          "alg": "SHA-256",
           "content": "46f6d5dfdd2ccf3c40de897a14bd9779314c3319f44bfd31e7e0a20d935a5e3e"
         }
       ],
@@ -4346,14 +4465,14 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064"
+          "content": "cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb"
         }
       ],
       "name": "com.google.guava:failureaccess",
-      "purl": "pkg:maven/com.google.guava/failureaccess@1.0.2",
+      "purl": "pkg:maven/com.google.guava/failureaccess@1.0.3",
       "scope": "required",
       "type": "library",
-      "version": "1.0.2"
+      "version": "1.0.3"
     },
     {
       "group": "maven",
@@ -4402,14 +4521,14 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "640535014a304c50221abad19d6b22a096f13119c7c447a655cc1e009a32208d"
+          "content": "b949fe975a32421c1a2633c07a4f1578b462f2f467668aa0a4023c5ff7c4a808"
         }
       ],
       "name": "com.google.guava:guava",
-      "purl": "pkg:maven/com.google.guava/guava@33.0.0-android",
+      "purl": "pkg:maven/com.google.guava/guava@33.7.2-android",
       "scope": "required",
       "type": "library",
-      "version": "33.0.0-android"
+      "version": "33.7.2-android"
     },
     {
       "group": "maven",
@@ -4466,6 +4585,20 @@
       "scope": "excluded",
       "type": "library",
       "version": "2.8"
+    },
+    {
+      "group": "maven",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "84d3a150518485f8140ea99b8a985656749629f6433c92b80c75b36aba3b099b"
+        }
+      ],
+      "name": "com.google.j2objc:j2objc-annotations",
+      "purl": "pkg:maven/com.google.j2objc/j2objc-annotations@3.1",
+      "scope": "excluded",
+      "type": "library",
+      "version": "3.1"
     },
     {
       "group": "maven",
@@ -5396,14 +5529,14 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "dabb98c24d72c9b9f585633d1df9c5cd58d9ad373d0cd681367e6a603a495d58"
+          "content": "20af26bf6060bb8005cc2389916812c1e0e998dc48d2ced7131b89461b54cff7"
         }
       ],
       "name": "org.bouncycastle:bcprov-jdk18on",
-      "purl": "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.77",
+      "purl": "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.85",
       "scope": "excluded",
       "type": "library",
-      "version": "1.77"
+      "version": "1.85"
     },
     {
       "group": "maven",
@@ -5446,20 +5579,6 @@
       "scope": "excluded",
       "type": "library",
       "version": "3.33.0"
-    },
-    {
-      "group": "maven",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "2f9f245bf68e4259d610894f2406dc1f6363dc639302bd566e8272e4f4541172"
-        }
-      ],
-      "name": "org.checkerframework:checker-qual",
-      "purl": "pkg:maven/org.checkerframework/checker-qual@3.41.0",
-      "scope": "excluded",
-      "type": "library",
-      "version": "3.41.0"
     },
     {
       "group": "maven",
@@ -6026,14 +6145,14 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab"
+          "content": "070d75f261fe4c5b8202508366715f7f2d4660f88c8ef7e6d3575e48c9683b66"
         }
       ],
       "name": "org.jspecify:jspecify",
-      "purl": "pkg:maven/org.jspecify/jspecify@1.0.0",
+      "purl": "pkg:maven/org.jspecify/jspecify@1.0.1",
       "scope": "required",
       "type": "library",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "group": "maven",
@@ -6325,9 +6444,9 @@
     {
       "group": "pypi",
       "name": "certifi",
-      "purl": "pkg:pypi/certifi@2026.7.22",
+      "purl": "pkg:pypi/certifi@2026.10.23",
       "type": "library",
-      "version": "2026.7.22"
+      "version": "2026.10.23"
     },
     {
       "group": "pypi",
@@ -6339,23 +6458,23 @@
     {
       "group": "pypi",
       "name": "charset-normalizer",
-      "purl": "pkg:pypi/charset-normalizer@3.5.1",
+      "purl": "pkg:pypi/charset-normalizer@3.5.2",
       "type": "library",
-      "version": "3.5.1"
+      "version": "3.5.2"
     },
     {
       "group": "pypi",
       "name": "click",
-      "purl": "pkg:pypi/click@8.4.2",
+      "purl": "pkg:pypi/click@8.5.1",
       "type": "library",
-      "version": "8.4.2"
+      "version": "8.5.1"
     },
     {
       "group": "pypi",
       "name": "cryptography",
-      "purl": "pkg:pypi/cryptography@50.0.0",
+      "purl": "pkg:pypi/cryptography@50.0.2",
       "type": "library",
-      "version": "50.0.0"
+      "version": "50.0.2"
     },
     {
       "group": "pypi",
@@ -6381,9 +6500,9 @@
     {
       "group": "pypi",
       "name": "idna",
-      "purl": "pkg:pypi/idna@3.19",
+      "purl": "pkg:pypi/idna@3.20",
       "type": "library",
-      "version": "3.19"
+      "version": "3.20"
     },
     {
       "group": "pypi",
@@ -6402,16 +6521,16 @@
     {
       "group": "pypi",
       "name": "markupsafe",
-      "purl": "pkg:pypi/markupsafe@3.0.3",
+      "purl": "pkg:pypi/markupsafe@3.0.4",
       "type": "library",
-      "version": "3.0.3"
+      "version": "3.0.4"
     },
     {
       "group": "pypi",
       "name": "pyasn1",
-      "purl": "pkg:pypi/pyasn1@0.6.4",
+      "purl": "pkg:pypi/pyasn1@0.6.5",
       "type": "library",
-      "version": "0.6.4"
+      "version": "0.6.5"
     },
     {
       "group": "pypi",
@@ -6423,9 +6542,9 @@
     {
       "group": "pypi",
       "name": "pycparser",
-      "purl": "pkg:pypi/pycparser@3.0",
+      "purl": "pkg:pypi/pycparser@3.12",
       "type": "library",
-      "version": "3.0"
+      "version": "3.12"
     },
     {
       "group": "pypi",
@@ -6437,16 +6556,16 @@
     {
       "group": "pypi",
       "name": "urllib3",
-      "purl": "pkg:pypi/urllib3@2.7.0",
+      "purl": "pkg:pypi/urllib3@2.8.0",
       "type": "library",
-      "version": "2.7.0"
+      "version": "2.8.0"
     },
     {
       "group": "pypi",
       "name": "werkzeug",
-      "purl": "pkg:pypi/werkzeug@3.1.8",
+      "purl": "pkg:pypi/werkzeug@3.1.9",
       "type": "library",
-      "version": "3.1.8"
+      "version": "3.1.9"
     }
   ],
   "metadata": {

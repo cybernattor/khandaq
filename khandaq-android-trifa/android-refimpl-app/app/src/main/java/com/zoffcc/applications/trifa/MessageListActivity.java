@@ -30,7 +30,6 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
-import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -57,7 +56,6 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.github.piasy.rxandroidaudio.AudioRecorder;
 import com.mikepenz.fontawesome_typeface_library.FontAwesome;
 import com.mikepenz.google_material_typeface_library.GoogleMaterial;
 import com.mikepenz.iconics.IconicsDrawable;
@@ -113,7 +111,6 @@ import static com.zoffcc.applications.trifa.HelperGeneric.get_uniq_tmp_filename;
 import static com.zoffcc.applications.trifa.HelperGeneric.seconds_time_format_or_empty;
 import static com.zoffcc.applications.trifa.HelperGeneric.set_g_opts;
 import static com.zoffcc.applications.trifa.HelperGeneric.tox_friend_send_message_wrapper;
-import static com.zoffcc.applications.trifa.HelperGeneric.trim_to_utf8_length_bytes;
 import static com.zoffcc.applications.trifa.HelperMessage.insert_into_message_db;
 import static com.zoffcc.applications.trifa.HelperMessage.update_single_message_from_messge_id;
 import static com.zoffcc.applications.trifa.HelperMsgNotification.change_msg_notification;
@@ -198,11 +195,17 @@ public class MessageListActivity extends AppCompatActivity
     ImageView ml_status_icon = null;
     ImageButton ml_phone_icon = null;
     ImageButton ml_video_icon = null;
+    ImageButton ml_search_icon = null;
+    // KHANDAQ (redesign, stage 3b): Search (slot 0) and the chevron step aside for a long name (AirHeaderFit).
+    private AirHeaderFit headerFit = null;
     ImageButton ml_attach_button_01 = null;
     ImageButton ml_button_recaudio = null;
     static ChatVoiceRecordingUiHelper voiceRecordingUiHelper = null;
     static boolean ml_is_recording = false;
     static boolean ml_is_rec_ok = false;
+    // KHANDAQ (Khandaq Testers 8249): the note being recorded, which the bar's pause button pauses and resumes.
+    static final java.util.concurrent.atomic.AtomicReference<VoiceNoteRecorder> voice_note_recorder =
+            new java.util.concurrent.atomic.AtomicReference<>(null);
     // KHANDAQ (iOS hold-to-record): mic ACTION_DOWN starts, ACTION_UP sends, slide-left cancels,
     // slide-UP locks (WhatsApp-style): recording continues hands-free, finish via the bar buttons.
     private float voice_rec_down_x = 0f;
@@ -221,9 +224,10 @@ public class MessageListActivity extends AppCompatActivity
     final static int TYPING_FLAG_DEACTIVATE_DELAY_IN_MILLIS = 1000; // 1 second
     static boolean attachemnt_instead_of_send = true;
     static boolean friend_is_typing = false;
-    private Runnable typing_anim_runnable = null;
-    private int typing_dot_frame = 0;
-    private static final int TYPING_ANIM_INTERVAL_MS = 450;
+    // KHANDAQ (redesign, stage 2): the header band, the tray, the line under the field and the dossier.
+    AirChatPanel airPanel = null;
+    /** KHANDAQ (redesign, E10): the chat opens with its dossier unfolded (Information in a row's menu). */
+    static final String EXTRA_OPEN_DOSSIER = "open_dossier";
     static ActionMode amode = null;
     static MenuItem amode_save_menu_item = null;
     static MenuItem amode_info_menu_item = null;
@@ -306,11 +310,19 @@ public class MessageListActivity extends AppCompatActivity
         Toolbar toolbar = (Toolbar) findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
         HelperToolbar.enableUpNavigation(this, toolbar);
+        // Before the reply bar and the microphone are bound: both take the design's colours from it.
+        airPanel = new AirChatPanel(this, friend_pubkey);
+        if (intent.getBooleanExtra(EXTRA_OPEN_DOSSIER, false))
+        {
+            airPanel.openDossierWhenShown();
+        }
 
         rootView = (ViewGroup) findViewById(R.id.emoji_bar);
         ml_new_message = (com.vanniktech.emoji.EmojiEditText) findViewById(R.id.ml_new_message);
         HelperGeneric.apply_chat_input_field_style(ml_new_message);
         ChatReplyPreviewController.bind(this, ml_new_message);
+        // KHANDAQ (0.2.60): a photo or a video pasted into the field goes out through the send preview.
+        ComposerMediaPaste.attach(ml_new_message, this::sendPickedMediaToPreview);
 
         messageSearchView = (SearchView) findViewById(R.id.search_view_messages);
         messageSearchView.setQueryHint(getString(R.string.messages_search_default_text));
@@ -400,6 +412,8 @@ public class MessageListActivity extends AppCompatActivity
         // do NOT pre-focus the input: with SOFT_INPUT_STATE_HIDDEN a tap on an
         // already-focused field is not a focus change and some IMEs never open.
         ChatInputBarHelper.ensureImeOpensOnTap(ml_new_message);
+        // KHANDAQ (inbox #20, 27.11): before a draft or a shared text comes in.
+        ChatInputBarHelper.keepEmojiCompatToShortTexts(ml_new_message);
         try
         {
             // hide softkeyboard initially
@@ -423,19 +437,21 @@ public class MessageListActivity extends AppCompatActivity
         ml_status_icon = (ImageView) findViewById(R.id.ml_status_icon);
         ml_phone_icon = (ImageButton) findViewById(R.id.ml_phone_icon);
         ml_video_icon = (ImageButton) findViewById(R.id.ml_video_icon);
+        ml_search_icon = (ImageButton) findViewById(R.id.ml_search_icon);
+        if (ml_search_icon != null)
+        {
+            ml_search_icon.setOnClickListener(v -> enterChatSearchMode());
+        }
         // KHANDAQ (#4): Saved Messages (Избранное) is a self-chat — no call affordance at all. The
         // header phone icon defaults to VISIBLE in the layout and was only hidden by the async
-        // presence update, so a call button flashed (and stayed) in Saved. Hide both header call
-        // icons immediately here, before first draw.
-        if (FavoritesChatHelper.isFavoritesChat(friend_pubkey))
-        {
-            ml_phone_icon.setVisibility(View.GONE);
-            ml_video_icon.setVisibility(View.GONE);
-        }
+        // presence update, so a call button flashed (and stayed) in Saved. Set the header call
+        // icons here, before first draw.
+        applyHeaderCallIcons(friend_pubkey);
         apply_chat_header();
+        watchHeaderFit();
         ml_attach_button_01 = (ImageButton) findViewById(R.id.ml_button_01);
         ml_button_recaudio = (ImageButton) findViewById(R.id.ml_button_recaudio);
-        ml_button_recaudio.setBackgroundColor(Color.TRANSPARENT);
+        ml_button_recaudio.setBackgroundResource(R.drawable.air_bg_composer_button);
         voiceRecordingUiHelper = ChatVoiceRecordingUiHelper.bind(findViewById(R.id.emoji_bar),
                 new ChatVoiceRecordingUiHelper.RecordingActionListener()
                 {
@@ -456,6 +472,14 @@ public class MessageListActivity extends AppCompatActivity
                         ml_is_recording = false;
                         set_recording_pop_visibilty_s(false);
                     }
+
+                    @Override
+                    public boolean onTogglePause()
+                    {
+                        // KHANDAQ (Khandaq Testers 8249): shown once the recording is locked, hands-free.
+                        final VoiceNoteRecorder recorder = voice_note_recorder.get();
+                        return (recorder != null) && ml_is_recording && recorder.togglePause();
+                    }
                 });
 
         ml_is_recording = false;
@@ -467,7 +491,18 @@ public class MessageListActivity extends AppCompatActivity
         final View profileHeaderTap = findViewById(R.id.ml_header_profile_tap);
         if (profileHeaderTap != null)
         {
-            profileHeaderTap.setOnClickListener(v -> open_friend_info_activity());
+            // KHANDAQ (redesign, stage 2): the name opens the dossier over the conversation, as on iOS.
+            // FriendInfoActivity stays reachable from the contacts list.
+            profileHeaderTap.setOnClickListener(v -> {
+                if (airPanel != null && airPanel.hasDossier())
+                {
+                    airPanel.toggleDossier();
+                }
+                else if (airPanel == null)
+                {
+                    open_friend_info_activity();
+                }
+            });
         }
 
         messageSearchView.setOnQueryTextListener(new SearchView.OnQueryTextListener()
@@ -552,8 +587,7 @@ public class MessageListActivity extends AppCompatActivity
 
         final Drawable d1 = new IconicsDrawable(getBaseContext()).
                 icon(GoogleMaterial.Icon.gmd_sentiment_satisfied).
-                color(getResources().
-                        getColor(R.color.icon_colors)).
+                color(ContextCompat.getColor(this, R.color.kq_ink_2)).
                 sizeDp(ChatInputBarHelper.CHAT_INPUT_ICON_DP);
 
         insert_emoji.setImageDrawable(d1);
@@ -571,11 +605,11 @@ public class MessageListActivity extends AppCompatActivity
         // KHANDAQ (18.08): one design across platforms — iOS opens the attachment menu from a "+" on the
         // LEFT of the input bar (Figma), so Android uses the same glyph in the same slot. The emoji
         // button moved to the right of the field; nothing was removed.
-        final Drawable add_attachement_icon = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_add).color(
-                getResources().getColor(R.color.icon_colors)).sizeDp(ChatInputBarHelper.CHAT_INPUT_ICON_DP);
-        // KHANDAQ (18.08): same send button as iOS — white paper plane on the brand-green circle.
-        final Drawable send_message_icon = ChatInputBarHelper.makeCircularSendIcon(this);
-        final Drawable mic_icon = getResources().getDrawable(R.drawable.baseline_keyboard_voice_24);
+        // KHANDAQ (redesign, stage 2): the design system's plus, tinted by the button; the send button is the
+        // ink plate with an arrow, as tall as the field, and the microphone is the design system's.
+        final Drawable add_attachement_icon = ContextCompat.getDrawable(this, R.drawable.kq_ic_plus);
+        final Drawable send_message_icon = AirChatPanel.sendIcon(this);
+        final Drawable mic_icon = AirChatPanel.micIcon(this);
 
         ml_friend_typing.setText("");
         ChatInputBarHelper.setupAttachButton(ml_attach_button_01, add_attachement_icon, v -> send_attatchment(v));
@@ -597,6 +631,12 @@ public class MessageListActivity extends AppCompatActivity
         {
             public void afterTextChanged(Editable s)
             {
+                // KHANDAQ (testers' ideas, 0.2.67): with Show that I'm typing off, global_typing never turns
+                // to 1, so neither the start nor the end of typing is sent (both stops check it first).
+                if (!PrivacyPreference.sendsTyping)
+                {
+                    return;
+                }
                 // TODO bad hack!
                 // HelperGeneric.logI(TAG, "TextWatcher:afterTextChanged");
                 if (global_typing == 0)
@@ -764,8 +804,9 @@ public class MessageListActivity extends AppCompatActivity
                 // Direct/Favorites chat recording needs RECORD_AUDIO too — request it instead of failing silently.
                 if (!HelperCall.hasMicrophonePermission(v.getContext()))
                 {
+                    // E21: refused, the rule stands under the field once the system has answered
+                    // (onRequestPermissionsResult); it used to be a toast about calls.
                     HelperCall.requestCallPermissions((Activity) v.getContext(), true);
-                    HelperCall.showMissingPermissionToast(v.getContext(), true);
                     return false;
                 }
 
@@ -777,6 +818,8 @@ public class MessageListActivity extends AppCompatActivity
                     public void run()
                     {
                         String audio_rec_filename_final = null;
+                        // KHANDAQ (Khandaq Testers 8249): a recorder that can pause, in the format voice notes had.
+                        final VoiceNoteRecorder mAudioRecorder = new VoiceNoteRecorder();
                         ml_is_recording = true;
                         ml_is_rec_ok = false;
                         final MessageListActivity activity = MainActivity.message_list_activity;
@@ -787,7 +830,6 @@ public class MessageListActivity extends AppCompatActivity
                         try
                         {
                             HelperGeneric.logI(TAG, "onCreate:record_audio:start");
-                            AudioRecorder mAudioRecorder = AudioRecorder.getInstance();
                             if (activity == null)
                             {
                                 set_recording_pop_visibilty_s(false);
@@ -868,30 +910,26 @@ public class MessageListActivity extends AppCompatActivity
 
                             File mAudioFile = new File(audio_rec_filename_final);
                             // HelperGeneric.logI(TAG, "onCreate:record_audio:file=" + audio_rec_filename_final);
-                            try
+                            // KHANDAQ: best-out-of-the-box — 1:1 voice notes are 64 kbps AAC (was the library
+                            // default), matching the group path; VoiceNoteRecorder keeps that format.
+                            // A note before whose thread has not seen its cancel yet gives the microphone up first,
+                            // as AudioRecorder, one for the whole app, stopped it.
+                            final VoiceNoteRecorder previous_recorder = voice_note_recorder.getAndSet(null);
+                            if (previous_recorder != null)
                             {
-                                // KHANDAQ: best-out-of-the-box — encode 1:1 voice notes at 64 kbps AAC (was
-                                // the library default), matching the group path for clearer voice messages.
-                                mAudioRecorder.prepareRecord(MediaRecorder.AudioSource.MIC, MediaRecorder.OutputFormat.MPEG_4,
-                                                             MediaRecorder.AudioEncoder.AAC, 44100, 64000, mAudioFile);
+                                previous_recorder.stop(false);
                             }
-                            catch (Exception prepare_error)
-                            {
-                                HelperGeneric.logI(TAG, "onCreate:record_audio:prepare:EE:" + prepare_error.getMessage());
-                                set_recording_pop_visibilty_s(false);
-                                ml_is_recording = false;
-                                ml_is_rec_ok = false;
-                                return;
-                            }
-                            boolean rec_start_result = mAudioRecorder.startRecord();
+                            boolean rec_start_result = mAudioRecorder.start(v.getContext(), mAudioFile);
                             if (!rec_start_result)
                             {
                                 // HINT: some problem on starting the recording
+                                HelperGeneric.logI(TAG, "onCreate:record_audio:start:failed");
                                 set_recording_pop_visibilty_s(false);
                                 ml_is_recording = false;
                                 ml_is_rec_ok = false;
                                 return;
                             }
+                            voice_note_recorder.set(mAudioRecorder);
 
                             while (ml_is_recording && !voice_rec_abort)
                             {
@@ -903,7 +941,8 @@ public class MessageListActivity extends AppCompatActivity
                                 {
                                 }
 
-                                set_recording_pop_text_s(seconds_time_format_or_empty(mAudioRecorder.progress()));
+                                // A paused note's clock holds still, and so does the timer.
+                                set_recording_pop_text_s(seconds_time_format_or_empty(mAudioRecorder.elapsedSeconds()));
                             }
                             // KHANDAQ: lifted before the thread started → discard (no send).
                             if (voice_rec_abort)
@@ -912,7 +951,7 @@ public class MessageListActivity extends AppCompatActivity
                                 ml_is_rec_ok = false;
                             }
                             set_recording_pop_visibilty_s(false);
-                            int rec_result = mAudioRecorder.stopRecord();
+                            int rec_result = mAudioRecorder.stop(ml_is_rec_ok);
                             HelperGeneric.logI(TAG, "onCreate:record_audio:finished:res=" + rec_result);
                             if (rec_result == -1)
                             {
@@ -926,6 +965,9 @@ public class MessageListActivity extends AppCompatActivity
                             ml_is_recording = false;
                             ml_is_rec_ok = false;
                         }
+                        // A note an error left running stops here; a stopped one answers at once.
+                        mAudioRecorder.stop(false);
+                        voice_note_recorder.compareAndSet(mAudioRecorder, null);
                         set_recording_pop_visibilty_s(false);
 
                         if (ml_is_rec_ok)
@@ -1065,6 +1107,12 @@ public class MessageListActivity extends AppCompatActivity
             }
         });
 
+        // KHANDAQ (redesign, stage 2): once the activity's own helpers are bound, the panel styles them and
+        // reads the first look of the band, the tray and the line under the field.
+        if (airPanel != null)
+        {
+            airPanel.start();
+        }
         HelperGeneric.logI(TAG, "onCreate:099");
         oncreate_finished = true;
     }
@@ -1083,17 +1131,18 @@ public class MessageListActivity extends AppCompatActivity
         HelperGeneric.logI(TAG, "onPause");
         super.onPause();
 
-        ml_button_recaudio.setImageResource(R.drawable.baseline_keyboard_voice_24);
-        ChatInputBarHelper.resetMicSendIcon(ml_button_recaudio,
-                getResources().getDrawable(R.drawable.baseline_keyboard_voice_24));
-        ml_button_recaudio.setBackgroundColor(Color.TRANSPARENT);
+        ChatInputBarHelper.resetMicSendIcon(ml_button_recaudio, AirChatPanel.micIcon(this));
+        ml_button_recaudio.setBackgroundResource(R.drawable.air_bg_composer_button);
         set_recording_pop_visibilty_s(false);
         ml_is_recording = false;
         ml_is_rec_ok = false;
 
         stop_self_typing_indicator_s();
-        stop_typing_animation();
         friend_is_typing = false;
+        if (airPanel != null)
+        {
+            airPanel.onPause();
+        }
 
         if (emojiPopup != null)
         {
@@ -1125,13 +1174,22 @@ public class MessageListActivity extends AppCompatActivity
     }
 
     @Override
+    public void onWindowFocusChanged(final boolean hasFocus)
+    {
+        super.onWindowFocusChanged(hasFocus);
+        // KHANDAQ (0.2.57): resumed behind the keyguard, the conversation is seen once its window has the focus.
+        if (hasFocus && airPanel != null)
+        {
+            airPanel.onWindowFocused();
+        }
+    }
+
+    @Override
     protected void onStop()
     {
         super.onStop();
-        ml_button_recaudio.setImageResource(R.drawable.baseline_keyboard_voice_24);
-        ChatInputBarHelper.resetMicSendIcon(ml_button_recaudio,
-                getResources().getDrawable(R.drawable.baseline_keyboard_voice_24));
-        ml_button_recaudio.setBackgroundColor(Color.TRANSPARENT);
+        ChatInputBarHelper.resetMicSendIcon(ml_button_recaudio, AirChatPanel.micIcon(this));
+        ml_button_recaudio.setBackgroundResource(R.drawable.air_bg_composer_button);
         ml_is_recording = false;
         ml_is_rec_ok = false;
     }
@@ -1238,6 +1296,10 @@ public class MessageListActivity extends AppCompatActivity
         message_list_activity = this;
         apply_chat_header();
         refresh_chat_header();
+        if (airPanel != null)
+        {
+            airPanel.onResume();
+        }
         wakeup_tox_thread();
         schedule_delayed_message_refresh();
     }
@@ -1493,7 +1555,7 @@ public class MessageListActivity extends AppCompatActivity
         //            Log.d(TAG, "Clicked on emoji");
         //        }})
 
-        emojiPopup = EmojiPopup.Builder.fromRootView(rootView).setOnEmojiBackspaceClickListener(
+        final EmojiPopup.Builder emojiPopupBuilder = EmojiPopup.Builder.fromRootView(rootView).setOnEmojiBackspaceClickListener(
                 new OnEmojiBackspaceClickListener()
                 {
                     @Override
@@ -1509,8 +1571,7 @@ public class MessageListActivity extends AppCompatActivity
             {
                 final Drawable d1 = new IconicsDrawable(getBaseContext()).
                         icon(FontAwesome.Icon.faw_keyboard).
-                        color(getResources().
-                                getColor(R.color.icon_colors)).
+                        color(ContextCompat.getColor(MessageListActivity.this, R.color.kq_ink_2)).
                         sizeDp(ChatInputBarHelper.CHAT_INPUT_ICON_DP);
 
                 insert_emoji.setImageDrawable(d1);
@@ -1530,8 +1591,7 @@ public class MessageListActivity extends AppCompatActivity
             {
                 final Drawable d1 = new IconicsDrawable(getBaseContext()).
                         icon(GoogleMaterial.Icon.gmd_sentiment_satisfied).
-                        color(getResources().
-                                getColor(R.color.icon_colors)).
+                        color(ContextCompat.getColor(MessageListActivity.this, R.color.kq_ink_2)).
                         sizeDp(ChatInputBarHelper.CHAT_INPUT_ICON_DP);
 
                 insert_emoji.setImageDrawable(d1);
@@ -1544,9 +1604,8 @@ public class MessageListActivity extends AppCompatActivity
             {
                 // Log.d(TAG, "Closed soft keyboard");
             }
-        }).
-                setBackgroundColor(getResources().getColor(R.color.md_grey_800)).
-                build(ml_new_message);
+        });
+        emojiPopup = AirUi.emojiPanelColors(this, emojiPopupBuilder).build(ml_new_message);
     }
 
     long get_current_friendnum()
@@ -1583,13 +1642,13 @@ public class MessageListActivity extends AppCompatActivity
             @Override
             public void run()
             {
-                if (friend_is_typing)
+                // KHANDAQ (redesign, stage 2): "typing" is a word in the presence line, not animated dots.
+                if (airPanel != null)
                 {
-                    start_typing_animation();
+                    airPanel.onTypingChanged();
                 }
-                else
+                else if (!friend_is_typing)
                 {
-                    stop_typing_animation();
                     apply_friend_presence_status_ui();
                 }
             }
@@ -1602,6 +1661,23 @@ public class MessageListActivity extends AppCompatActivity
 
     private void apply_friend_presence_status_ui()
     {
+        if (airPanel != null)
+        {
+            // KHANDAQ (redesign, stage 2): the band under the header says it; the old subtitle stays hidden.
+            if (FavoritesChatHelper.isFavoritesChat(get_friend_pubkey()))
+            {
+                if (ml_phone_icon != null)
+                {
+                    ml_phone_icon.setVisibility(View.GONE);
+                }
+                if (ml_video_icon != null)
+                {
+                    ml_video_icon.setVisibility(View.GONE);
+                }
+            }
+            airPanel.requestUpdate();
+            return;
+        }
         if (ml_presence_status == null)
         {
             return;
@@ -1648,52 +1724,14 @@ public class MessageListActivity extends AppCompatActivity
         }
     }
 
-    private void start_typing_animation()
-    {
-        stop_typing_animation();
-        if (ml_presence_status == null || main_handler_s == null)
-        {
-            return;
-        }
-        typing_dot_frame = 0;
-        ml_presence_status.setVisibility(View.VISIBLE);
-        ml_presence_status.setTextColor(ContextCompat.getColor(this, R.color.tg_chat_header_presence_online));
-        typing_anim_runnable = new Runnable()
-        {
-            @Override
-            public void run()
-            {
-                if (!friend_is_typing || ml_presence_status == null)
-                {
-                    return;
-                }
-                final String base = getString(R.string.chat_presence_typing);
-                final String dots = typing_dot_frame == 0 ? "…" : typing_dot_frame == 1 ? "." : "..";
-                ml_presence_status.setText(base + dots);
-                typing_dot_frame = (typing_dot_frame + 1) % 3;
-                if (main_handler_s != null)
-                {
-                    main_handler_s.postDelayed(this, TYPING_ANIM_INTERVAL_MS);
-                }
-            }
-        };
-        main_handler_s.post(typing_anim_runnable);
-    }
-
-    private void stop_typing_animation()
-    {
-        if (typing_anim_runnable != null && main_handler_s != null)
-        {
-            main_handler_s.removeCallbacks(typing_anim_runnable);
-        }
-        typing_anim_runnable = null;
-    }
-
     @Override
     protected void onDestroy()
     {
-        stop_typing_animation();
         friend_is_typing = false;
+        if (airPanel != null)
+        {
+            airPanel.onDestroy();
+        }
         if (this == message_list_activity)
         {
             message_list_activity = null;
@@ -1710,6 +1748,12 @@ public class MessageListActivity extends AppCompatActivity
 
     void apply_chat_header()
     {
+        if (airPanel != null)
+        {
+            // KHANDAQ (redesign, stage 2): the design's surface, inks and icons instead of the green bar.
+            airPanel.styleHeader();
+            return;
+        }
         ChatBubbleUiHelper.apply_chat_header_theme(
                 (Toolbar) findViewById(R.id.toolbar),
                 (android.view.View) null,
@@ -1750,7 +1794,8 @@ public class MessageListActivity extends AppCompatActivity
             ml_maintext.setText(FavoritesChatHelper.displayName(this));
             apply_chat_header();
             apply_friend_presence_status_ui();
-            if (ml_avatar != null)
+            // KHANDAQ (redesign, stage 2): the panel's tile replaces the round avatar.
+            if (ml_avatar != null && airPanel == null)
             {
                 ml_avatar.setVisibility(View.VISIBLE);
                 FavoritesChatHelper.bindListAvatar(ml_avatar);
@@ -1782,6 +1827,13 @@ public class MessageListActivity extends AppCompatActivity
                     public void run()
                     {
                         apply_chat_header();
+                        if (airPanel != null)
+                        {
+                            // KHANDAQ (redesign, stage 2): the panel names the person (a nickname
+                            // first, as the list does) and draws the tile in place of the avatar.
+                            airPanel.requestUpdate();
+                            return;
+                        }
                         ml_maintext.setText(f_name);
                         update_friend_presence_status();
 
@@ -1818,8 +1870,7 @@ public class MessageListActivity extends AppCompatActivity
 
         // KHANDAQ (#17 + Figma attachments 2031:13703): teal-circle attachment chips (camera / video /
         // gallery) in a bottom sheet, replacing the plain text-list dialog. Same actions, on-brand look.
-        final com.google.android.material.bottomsheet.BottomSheetDialog sheet =
-                new com.google.android.material.bottomsheet.BottomSheetDialog(this);
+        final com.google.android.material.bottomsheet.BottomSheetDialog sheet = AttachSheet.create(this);
         final View content = getLayoutInflater().inflate(R.layout.bottomsheet_attach, null);
         ((ImageView) content.findViewById(R.id.attach_chip_camera_icon)).setImageDrawable(
                 new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_photo_camera).color(Color.WHITE).sizeDp(26));
@@ -1858,47 +1909,63 @@ public class MessageListActivity extends AppCompatActivity
         // permission is missing the grid stays hidden and the Галерея chip (system picker) is the fallback.
         final androidx.recyclerview.widget.RecyclerView grid = content.findViewById(R.id.attach_media_grid);
         final android.widget.Button sendSelected = content.findViewById(R.id.attach_send_selected);
-        final java.util.ArrayList<Uri> recentMedia = MediaSendPreviewHelper.queryRecentMedia(this, 60);
-        if (!recentMedia.isEmpty())
+        // KHANDAQ (0.2.56): the recent media are read off the main thread, a spinner in their place meanwhile.
+        // On a phone with a large gallery the query held the sheet back before it opened.
+        if (MediaSendPreviewHelper.hasMediaReadPermission(this))
         {
-            grid.setLayoutManager(new androidx.recyclerview.widget.GridLayoutManager(this, 4));
-            grid.setAdapter(new MediaGridAdapter(recentMedia,
-                    uri ->
-                    {   // quick single send (no selection active)
-                        sheet.dismiss();
-                        sendPickedMediaToPreview(java.util.Collections.singletonList(uri));
-                    },
-                    selectedList ->
-                    {   // selection changed -> update the "Отправить (N)" button
-                        if (selectedList.isEmpty())
-                        {
-                            sendSelected.setVisibility(View.GONE);
-                            sendSelected.setTag(null);
-                        }
-                        else
-                        {
-                            sendSelected.setText(getString(R.string.attach_send_selected, selectedList.size()));
-                            sendSelected.setTag(new java.util.ArrayList<>(selectedList));
-                            sendSelected.setVisibility(View.VISIBLE);
-                        }
-                    }));
-            sendSelected.setOnClickListener(v ->
+            final View mediaLoading = content.findViewById(R.id.attach_media_loading);
+            mediaLoading.setVisibility(View.VISIBLE);
+            final Context app = getApplicationContext();
+            new Thread(() ->
             {
-                final Object tag = sendSelected.getTag();
-                if (tag instanceof java.util.List)
+                final java.util.ArrayList<Uri> recentMedia = MediaSendPreviewHelper.queryRecentMedia(app, 60);
+                runOnUiThread(() ->
                 {
-                    @SuppressWarnings("unchecked")
-                    final java.util.List<Uri> sel = (java.util.List<Uri>) tag;
-                    if (!sel.isEmpty())
+                    mediaLoading.setVisibility(View.GONE);
+                    if (recentMedia.isEmpty() || isFinishing() || isDestroyed())
                     {
-                        sheet.dismiss();
-                        sendPickedMediaToPreview(sel);
+                        return;
                     }
-                }
-            });
-            grid.setVisibility(View.VISIBLE);
+                    grid.setLayoutManager(new androidx.recyclerview.widget.GridLayoutManager(this, 4));
+                    grid.setAdapter(new MediaGridAdapter(recentMedia,
+                            uri ->
+                            {   // quick single send (no selection active)
+                                sheet.dismiss();
+                                sendPickedMediaToPreview(java.util.Collections.singletonList(uri));
+                            },
+                            selectedList ->
+                            {   // selection changed -> update the "Send (N)" button
+                                if (selectedList.isEmpty())
+                                {
+                                    sendSelected.setVisibility(View.GONE);
+                                    sendSelected.setTag(null);
+                                }
+                                else
+                                {
+                                    sendSelected.setText(getString(R.string.attach_send_selected, selectedList.size()));
+                                    sendSelected.setTag(new java.util.ArrayList<>(selectedList));
+                                    sendSelected.setVisibility(View.VISIBLE);
+                                }
+                            }));
+                    sendSelected.setOnClickListener(v ->
+                    {
+                        final Object tag = sendSelected.getTag();
+                        if (tag instanceof java.util.List)
+                        {
+                            @SuppressWarnings("unchecked")
+                            final java.util.List<Uri> sel = (java.util.List<Uri>) tag;
+                            if (!sel.isEmpty())
+                            {
+                                sheet.dismiss();
+                                sendPickedMediaToPreview(sel);
+                            }
+                        }
+                    });
+                    grid.setVisibility(View.VISIBLE);
+                });
+            }, "attach-recent-media").start();
         }
-        else if (!MediaSendPreviewHelper.hasMediaReadPermission(this))
+        else
         {
             try
             {
@@ -1914,7 +1981,8 @@ public class MessageListActivity extends AppCompatActivity
         }
 
         sheet.setContentView(content);
-        sheet.show();
+        // KHANDAQ (tester 23.11): whole, not at the peek height, so nothing of it waits below the screen.
+        AttachSheet.showWhole(sheet);
     }
 
     /** KHANDAQ (Figma attach grid): route 1..N picked media Uris into the existing send preview / send flow. */
@@ -2012,7 +2080,7 @@ public class MessageListActivity extends AppCompatActivity
 
             if (intent.resolveActivity(getPackageManager()) == null)
             {
-                Toast.makeText(this, R.string.attach_no_camera, Toast.LENGTH_SHORT).show();
+                AirComposerNotice.say(getString(R.string.attach_no_camera), false);
                 return;
             }
 
@@ -2023,26 +2091,24 @@ public class MessageListActivity extends AppCompatActivity
         catch (Exception e)
         {
             HelperGeneric.logI(TAG, "open_camera_capture:EE:" + e.getMessage());
-            Toast.makeText(this, R.string.attach_no_camera, Toast.LENGTH_SHORT).show();
+            AirComposerNotice.say(getString(R.string.attach_no_camera), false);
         }
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event)
     {
-        if (event.getAction() == KeyEvent.ACTION_DOWN)
+        // KHANDAQ (redesign, stage 2): Esc on a hardware keyboard closes the open dossier first.
+        if (airPanel != null && airPanel.handleKey(event))
         {
-            switch (event.getKeyCode())
-            {
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    if (!event.isShiftPressed())
-                    {
-                        // HelperGeneric.logI(TAG, "dispatchKeyEvent:KEYCODE_ENTER");
-                        send_message_onclick(null);
-                        return true;
-                    }
-            }
+            return true;
+        }
+        // Only a physical keyboard's Enter (or the IME's explicit send action) sends; the soft
+        // keyboard's Enter falls through to the multi-line field as a line break.
+        if (ChatInputBarHelper.isSendKeyEvent(event))
+        {
+            send_message_onclick(null);
+            return true;
         }
         return super.dispatchKeyEvent(event);
     }
@@ -2079,7 +2145,9 @@ public class MessageListActivity extends AppCompatActivity
     // message (wire-compatible with iOS). Requests the location permission on first use.
     void share_current_location()
     {
-        if (!ShareLocationHelper.hasPermission(this))
+        // KHANDAQ (owner, 28.11): with only the approximate location allowed, the place sent is kilometres off; a share
+        // asks once in a run for the exact one (ShareLocationHelper.shouldAskForPrecise), and its answer comes back here.
+        if (!ShareLocationHelper.hasPermission(this) || ShareLocationHelper.shouldAskForPrecise(this))
         {
             ShareLocationHelper.requestPermission(this);
             return;
@@ -2107,7 +2175,7 @@ public class MessageListActivity extends AppCompatActivity
             @Override
             public void onError(final String reason)
             {
-                runOnUiThread(() -> display_toast(getString(R.string.location_share_failed), true, 400));
+                AirComposerNotice.say(getString(R.string.location_share_failed), true);
             }
         });
     }
@@ -2130,10 +2198,10 @@ public class MessageListActivity extends AppCompatActivity
             {
                 return;
             }
-            if (newBody.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                > HelperMessageEdit.MAX_EDIT_TEXT_BYTES)
+            // KHANDAQ (Khandaq Testers 8253): a note in Saved Messages has no limit; a correction to a contact does.
+            if (HelperMessageEdit.isDirectEditTooLong(friend_pubkey, newBody))
             {
-                display_toast(getString(R.string.chat_edit_too_long), true, 400);
+                AirComposerNotice.say(getString(R.string.chat_edit_too_long), false);
                 return; // edit mode stays active so the user can shorten the text
             }
             final com.zoffcc.applications.sorm.Message em = ChatReplyPreviewController.consumeEditDirect();
@@ -2157,37 +2225,109 @@ public class MessageListActivity extends AppCompatActivity
             }
             else
             {
-                display_toast(getString(R.string.chat_edit_failed), true, 400);
+                AirComposerNotice.say(getString(R.string.chat_edit_failed), true);
             }
             return;
         }
 
-        final String fullText = rawStandalone
-                ? message
-                : ChatReplyPreviewController.composeOutgoingText(
-                        HelperGeneric.normalize_chat_input_text(message));
+        final String body = rawStandalone ? message : HelperGeneric.normalize_chat_input_text(message);
+        final String fullText = rawStandalone ? message : ChatReplyPreviewController.composeOutgoingText(body);
+        send_composed_text_message(this, this, friend_pubkey, body, fullText);
+    }
+
+    /**
+     * KHANDAQ (0.2.56): the caption of media sent from the preview, once its files are queued
+     * (MediaSendPreviewHelper.sendConfirmedMedia). It was composed at Send. It may go long after, with the
+     * field of the chat on screen in use again, so nothing of a field is touched. On the main thread.
+     */
+    static void send_caption_text(final String friend_pubkey, final String body, final String fullText)
+    {
+        send_composed_text_message(context_s, null, friend_pubkey, body, fullText);
+    }
+
+    /**
+     * A text as composed (a reply's header in front), sent to the person or stored as unsent.
+     * KHANDAQ (0.2.56): composer is the chat whose field held the text; the field empties once it went, with
+     * the draft, the emoji panel and the typing mark. Null for a caption (send_caption_text): no field is
+     * touched, and its rows join the list only when the chat on screen is theirs.
+     */
+    private static void send_composed_text_message(final Context c, final MessageListActivity composer,
+                                                   final String friend_pubkey, final String body,
+                                                   final String fullText)
+    {
         if ((fullText == null) || fullText.isEmpty())
         {
             return;
         }
+        // KHANDAQ (QA live, F13): a reply's header opens the text. When the text goes as several messages,
+        // the header stays in the first one.
+        final int replyHeadChars = (body != null) && (fullText.length() > body.length()) && fullText.endsWith(body)
+                                   ? fullText.length() - body.length() : 0;
+        final boolean showInList = (composer != null) || is_chat_on_screen(friend_pubkey);
 
         if (FavoritesChatHelper.isFavoritesChat(friend_pubkey))
         {
             // KHANDAQ (#14): Saved Messages are stored locally — no Tox per-message length limit, keep full text.
-            final long rowId = FavoritesChatHelper.sendTextMessage(fullText, true);
+            final long rowId = FavoritesChatHelper.sendTextMessage(fullText, showInList);
             if (rowId <= 0)
             {
-                display_toast(getString(R.string.dm_send_failed_friend), true, 400);
+                AirComposerNotice.say(c.getString(R.string.dm_send_failed_friend), true);
                 return;
             }
 
-            HelperGeneric.clear_chat_input_field(ml_new_message);
-            ChatDraftHelper.clear_friend_draft(friend_pubkey);
-            if (emojiPopup != null)
+            if (composer != null)
             {
-                emojiPopup.dismiss();
+                HelperGeneric.clear_chat_input_field(ml_new_message);
+                ChatDraftHelper.clear_friend_draft(friend_pubkey);
+                if (composer.emojiPopup != null)
+                {
+                    composer.emojiPopup.dismiss();
+                }
+                stop_self_typing_indicator_s();
             }
-            stop_self_typing_indicator_s();
+            return;
+        }
+
+        // KHANDAQ (redesign, stage 2): nothing is refused for being offline. Before Tox runs, the text is
+        // stored as unsent (message_id -1) without touching toxcore; the service loop sends it once the
+        // node is up, as it does for a friend who is offline, and the tray shows it meanwhile.
+        if (!is_tox_started)
+        {
+            // KHANDAQ (QA live, F13): a text longer than one message waits as several, one row each, as it
+            // will go. It was cut to one message here, and its end was lost.
+            final List<int[]> parts = MessageSplitter.ranges(fullText, replyHeadChars, TOX_MSGV3_MAX_MESSAGE_LENGTH);
+            if (parts.isEmpty())
+            {
+                return;
+            }
+            // KHANDAQ (0.2.56): the parts a second apart, after the text sent to the person before; they go with
+            // the whole seconds of these times, which the iPhone sorts by (DirectTextStamps).
+            final long first_sent_timestamp = DirectTextStamps.OUTGOING.firstSentTimestamp(friend_pubkey, parts.size(),
+                                                                                         System.currentTimeMillis());
+            for (int i = 0; i < parts.size(); i++)
+            {
+                final String queued = fullText.substring(parts.get(i)[0], parts.get(i)[1]);
+                if (AirChatPanel.queueUnsentText(friend_pubkey, queued,
+                                                 MessageSplitter.partSentTimestamp(first_sent_timestamp, i),
+                                                 showInList) <= 0)
+                {
+                    AirComposerNotice.say(c.getString(R.string.dm_send_failed_not_ready), true);
+                    if (composer != null)
+                    {
+                        composer.keep_unsent_parts_in_field(fullText, parts, i);
+                    }
+                    return;
+                }
+            }
+            if (composer != null)
+            {
+                HelperGeneric.clear_chat_input_field(ml_new_message);
+                ChatDraftHelper.clear_friend_draft(friend_pubkey);
+                if (composer.emojiPopup != null)
+                {
+                    composer.emojiPopup.dismiss();
+                }
+            }
             return;
         }
 
@@ -2195,119 +2335,168 @@ public class MessageListActivity extends AppCompatActivity
         // friend is sent in FULL and split into lossless-packet chunks by MessageChunker (reassembled
         // on the other side, same gate as the send path); otherwise fall back to one length-capped Tox
         // message. Long messages used to arrive truncated because they were trimmed here before the
-        // chunker ever saw them.
+        // chunker ever saw them. Only a friend whose keepalive says it reassembles chunks gets them
+        // (MessageChunker.canReassemble): iOS, desktop and older Android builds get the length-capped
+        // message, as an offline friend does.
+        // KHANDAQ (QA live, F13): to them a longer text now goes as several messages, each one a row of
+        // its own, sent as one message always was (MessageSplitter); the length cap lost its end.
         final long chunkFriendNum = tox_friend_by_public_key__wrapper(friend_pubkey);
         final boolean friendOnline = (chunkFriendNum >= 0) &&
                 (MainActivity.tox_friend_get_connection_status(chunkFriendNum)
                         != ToxVars.TOX_CONNECTION.TOX_CONNECTION_NONE.value);
-        final String msg = (MessageChunker.shouldChunk(fullText) && friendOnline)
-                ? fullText
-                : trim_to_utf8_length_bytes(fullText, TOX_MSGV3_MAX_MESSAGE_LENGTH);
-        if ((msg == null) || msg.isEmpty())
+        // KHANDAQ (0.2.56): a text over what chunks carry (MessageChunker.canCarry) goes in parts too.
+        final List<int[]> parts = (MessageChunker.shouldChunk(fullText) && friendOnline
+                                   && MessageChunker.canReassemble(chunkFriendNum) && MessageChunker.canCarry(fullText))
+                ? java.util.Collections.singletonList(new int[]{0, fullText.length()})
+                : MessageSplitter.ranges(fullText, replyHeadChars, TOX_MSGV3_MAX_MESSAGE_LENGTH);
+        if (parts.isEmpty())
         {
             return;
         }
 
-        if (!is_tox_started)
-        {
-            display_toast(getString(R.string.dm_send_failed_not_ready), true, 400);
-            return;
-        }
-
-        final String dm_precheck = HelperFriend.dm_send_precheck_failure_reason(friend_pubkey);
-        if (dm_precheck != null)
-        {
-            display_toast(dm_precheck, true, 400);
-            return;
-        }
-
+        // KHANDAQ (redesign, stage 2): no early return when our own node is offline any more (it was
+        // dm_send_precheck_failure_reason). The send below fails with "friend offline", the text is
+        // stored as unsent and waits in the tray; the service loop sends it when the link is back.
         wakeup_tox_thread();
 
-        Message m = new Message();
-        m.tox_friendpubkey = friend_pubkey;
-        m.direction = 1; // msg sent
-        m.TOX_MESSAGE_TYPE = 0;
-        m.TRIFA_MESSAGE_TYPE = TRIFA_MSG_TYPE_TEXT.value;
-        m.rcvd_timestamp = 0L;
-        m.is_new = false; // own messages are always "not new"
-        m.sent_timestamp = System.currentTimeMillis();
-        m.read = false;
-        m.text = msg;
-        m.msg_version = 0;
-        m.resend_count = 0; // we have tried to resend this message "0" times
-        m.sent_push = 0;
-        m.msg_idv3_hash = "";
-        m.msg_id_hash = "";
-        m.raw_msgv2_bytes = "";
-
-        MainActivity.send_message_result result = tox_friend_send_message_wrapper(friend_pubkey, 0, msg,
-                                                                                  (m.sent_timestamp / 1000));
-
-        if (result == null)
+        // KHANDAQ (0.2.56): each part a second after the one before, and the text after the last text sent to the
+        // person: a part goes stamped with the whole seconds of its sent time, now and when it goes again, and the
+        // iPhone sorts by them. Parts a tenth of a second apart shared a stamp and showed in any order there
+        // (DirectTextStamps).
+        final long first_sent_timestamp = DirectTextStamps.OUTGOING.firstSentTimestamp(friend_pubkey, parts.size(),
+                                                                                     System.currentTimeMillis());
+        boolean refusal_said = false;
+        for (int i = 0; i < parts.size(); i++)
         {
-            display_toast(getString(R.string.dm_send_failed_friend), true, 400);
+            final String msg = fullText.substring(parts.get(i)[0], parts.get(i)[1]);
+            // KHANDAQ (0.2.56): a friend who is offline is woken once for the text, by its last part; the
+            // other parts start with their wakes spent (MessageSplitter.partWakes).
+            final boolean wakes = MessageSplitter.partWakes(i, parts.size());
+
+            Message m = new Message();
+            m.tox_friendpubkey = friend_pubkey;
+            m.direction = 1; // msg sent
+            m.TOX_MESSAGE_TYPE = 0;
+            m.TRIFA_MESSAGE_TYPE = TRIFA_MSG_TYPE_TEXT.value;
+            m.rcvd_timestamp = 0L;
+            m.is_new = false; // own messages are always "not new"
+            m.sent_timestamp = MessageSplitter.partSentTimestamp(first_sent_timestamp, i);
+            m.read = false;
+            m.text = msg;
+            m.msg_version = 0;
+            m.resend_count = 0; // we have tried to resend this message "0" times
+            m.sent_push = wakes ? 0 : TrifaToxService.PUSH_WAKE_MAX_ATTEMPTS;
+            m.msg_idv3_hash = "";
+            m.msg_id_hash = "";
+            m.raw_msgv2_bytes = "";
+
+            MainActivity.send_message_result result = tox_friend_send_message_wrapper(friend_pubkey, 0, msg,
+                                                                                      (m.sent_timestamp / 1000), wakes);
+
+            if (result == null)
+            {
+                AirComposerNotice.say(c.getString(R.string.dm_send_failed_friend), true);
+                if (composer != null)
+                {
+                    composer.keep_unsent_parts_in_field(fullText, parts, i);
+                }
+                return;
+            }
+
+            long res = result.msg_num;
+
+            if (HelperFriend.is_dm_message_send_success(res))
+            {
+                m.resend_count = 1; // we sent the message successfully
+                m.message_id = res;
+            }
+            else
+            {
+                m.resend_count = 0; // sending was NOT successfull
+                m.message_id = -1;
+                // KHANDAQ (redesign, stage 2): a message that waits for the person (or for our own link) is
+                // not an error: the tray and the hint under the field say it. Other refusals still speak up,
+                // once for all the parts of a text.
+                if ((res != -3L) && !refusal_said && HelperFriend.is_self_tox_connected_to_dht())
+                {
+                    AirComposerNotice.say(HelperFriend.dm_send_failure_reason(res, friend_pubkey), true);
+                    refusal_said = true;
+                }
+            }
+
+            if (result.msg_v2)
+            {
+                m.msg_version = 1;
+            }
+            else
+            {
+                m.msg_version = 0;
+            }
+
+            if ((result.msg_hash_hex != null) && (!result.msg_hash_hex.equalsIgnoreCase("")))
+            {
+                // msgV2 message -----------
+                m.msg_id_hash = result.msg_hash_hex;
+                // msgV2 message -----------
+            }
+
+            if ((result.msg_hash_v3_hex != null) && (!result.msg_hash_v3_hex.equalsIgnoreCase("")))
+            {
+                // msgV3 message -----------
+                m.msg_idv3_hash = result.msg_hash_v3_hex;
+                // msgV3 message -----------
+            }
+
+            if ((result.raw_message_buf_hex != null) && (!result.raw_message_buf_hex.equalsIgnoreCase("")))
+            {
+                // save raw message bytes of this v2 msg into the database
+                // we need it if we want to resend it later
+                m.raw_msgv2_bytes = result.raw_message_buf_hex;
+            }
+
+            long row_id = insert_into_message_db(m, showInList);
+            m.id = row_id;
+
+            if (wakes && !HelperFriend.is_dm_message_send_success(res))
+            {
+                friend_call_push_url(friend_pubkey, m.sent_timestamp);
+            }
+        }
+
+        if (composer != null)
+        {
+            HelperGeneric.clear_chat_input_field(ml_new_message);
+            ChatDraftHelper.clear_friend_draft(friend_pubkey);
+            if (composer.emojiPopup != null)
+            {
+                composer.emojiPopup.dismiss();
+            }
+            stop_self_typing_indicator_s();
+        }
+    }
+
+    /** KHANDAQ (0.2.56): whether this person's chat is the one on screen, its list showing. */
+    private static boolean is_chat_on_screen(final String friend_pubkey)
+    {
+        final MessageListActivity chat = message_list_activity;
+        return (chat != null) && (friend_pubkey != null) && (MainActivity.message_list_fragment != null)
+               && friend_pubkey.equalsIgnoreCase(chat.get_friend_pubkey());
+    }
+
+    /**
+     * KHANDAQ (QA live, F13): part failed of a text that goes as several messages. The parts before it are
+     * in the chat, so the field keeps the rest instead of the whole text, which would send them twice.
+     * Before the first part, the field keeps the text as it is.
+     */
+    private void keep_unsent_parts_in_field(final String fullText, final List<int[]> parts, final int failed)
+    {
+        if ((failed <= 0) || (failed >= parts.size()) || (ml_new_message == null))
+        {
             return;
         }
-
-        long res = result.msg_num;
-
-        if (HelperFriend.is_dm_message_send_success(res))
-        {
-            m.resend_count = 1; // we sent the message successfully
-            m.message_id = res;
-        }
-        else
-        {
-            m.resend_count = 0; // sending was NOT successfull
-            m.message_id = -1;
-            display_toast(HelperFriend.dm_send_failure_reason(res, friend_pubkey), true, 400);
-        }
-
-        if (result.msg_v2)
-        {
-            m.msg_version = 1;
-        }
-        else
-        {
-            m.msg_version = 0;
-        }
-
-        if ((result.msg_hash_hex != null) && (!result.msg_hash_hex.equalsIgnoreCase("")))
-        {
-            // msgV2 message -----------
-            m.msg_id_hash = result.msg_hash_hex;
-            // msgV2 message -----------
-        }
-
-        if ((result.msg_hash_v3_hex != null) && (!result.msg_hash_v3_hex.equalsIgnoreCase("")))
-        {
-            // msgV3 message -----------
-            m.msg_idv3_hash = result.msg_hash_v3_hex;
-            // msgV3 message -----------
-        }
-
-        if ((result.raw_message_buf_hex != null) && (!result.raw_message_buf_hex.equalsIgnoreCase("")))
-        {
-            // save raw message bytes of this v2 msg into the database
-            // we need it if we want to resend it later
-            m.raw_msgv2_bytes = result.raw_message_buf_hex;
-        }
-
-        long row_id = insert_into_message_db(m, true);
-        m.id = row_id;
-
-        if (!HelperFriend.is_dm_message_send_success(res))
-        {
-            friend_call_push_url(friend_pubkey, m.sent_timestamp);
-        }
-
-        HelperGeneric.clear_chat_input_field(ml_new_message);
-        ChatDraftHelper.clear_friend_draft(friend_pubkey);
-        if (emojiPopup != null)
-        {
-            emojiPopup.dismiss();
-        }
-        stop_self_typing_indicator_s();
+        final String rest = fullText.substring(parts.get(failed)[0]);
+        ml_new_message.setText(rest);
+        ml_new_message.setSelection(rest.length());
     }
 
     /* HINT: send a message to a friend */
@@ -2324,7 +2513,7 @@ public class MessageListActivity extends AppCompatActivity
                 final String pk = get_friend_pubkey();
                 if ((pk == null) || pk.isEmpty())
                 {
-                    display_toast(getString(R.string.dm_send_failed_friend), true, 400);
+                    AirComposerNotice.say(getString(R.string.dm_send_failed_friend), true);
                     return;
                 }
                 if (FavoritesChatHelper.isFavoritesChat(pk))
@@ -2345,7 +2534,7 @@ public class MessageListActivity extends AppCompatActivity
             }
             else if (friendnum < 0)
             {
-                display_toast(getString(R.string.dm_send_failed_friend), true, 400);
+                AirComposerNotice.say(getString(R.string.dm_send_failed_friend), true);
             }
             else if (view != null)
             {
@@ -2628,14 +2817,15 @@ public class MessageListActivity extends AppCompatActivity
 
         // KHANDAQ (#17): a captured photo/video lands at the URI we passed to the camera (data is null
         // for capture intents) — send it through the same media path as a gallery pick.
+        // KHANDAQ (testers' ideas, 0.2.67): through the same preview too, with its caption and Send: a shot
+        // went the moment the camera closed, so a wrong one could not be held back.
         if ((requestCode == CAMERA_PHOTO_ID || requestCode == CAMERA_VIDEO_ID) && resultCode == Activity.RESULT_OK)
         {
             final Uri captured = pending_camera_capture_uri;
             pending_camera_capture_uri = null;
             if (captured != null)
             {
-                MediaSendPreviewHelper.dispatchAttachments(this, java.util.Collections.singletonList(captured),
-                        MediaSendPreviewHelper.TARGET_FRIEND, friendnum, null, true);
+                sendPickedMediaToPreview(java.util.Collections.singletonList(captured));
             }
             return;
         }
@@ -2704,7 +2894,11 @@ public class MessageListActivity extends AppCompatActivity
                     return;
                 }
 
-                add_attachment(this, data, data, -1, true);
+                // KHANDAQ (testers' ideas, 0.2.67): a document is asked about first, with its name and size.
+                AirFileSendQuestion.ask(this, data.getData(), () -> {
+                    prepareFriendMediaSendContext();
+                    add_attachment(this, data, data, -1, true);
+                });
             }
         }
         else if (requestCode == MediaSendPreviewHelper.REQUEST_PREVIEW && resultCode == Activity.RESULT_OK)
@@ -2731,19 +2925,31 @@ public class MessageListActivity extends AppCompatActivity
     // per-send disk ordering and avoids disk thrash on multi-select.
     private static final java.util.concurrent.ExecutorService OUTGOING_COPY_EXEC =
             java.util.concurrent.Executors.newSingleThreadExecutor();
-    // Returned synchronously by the small-file branch once the send is ACCEPTED for async copy+insert.
-    // Positive so queue callers treat it as success; it is never a real message id (the row is created
-    // only after the copy completes), so a caller's idEq() lookup simply finds nothing (handled).
-    private static final long OUTGOING_FILE_ACCEPTED_ASYNC = Long.MAX_VALUE;
+    // KHANDAQ (0.2.56): where a copy's progress and end go. All on the main looper: posts there keep their
+    // order, which after_outgoing_file_preparations relies on.
+    private static final Handler OUTGOING_FILE_MAIN = new Handler(Looper.getMainLooper());
 
     // KHANDAQ (ANR): shared tail of the small-file send path — build the Filetransfer + Message rows and
     // kick the transfer. MUST run on the main thread (inserts touch the RecyclerView; finish_...enqueue
     // does the native tox_file_send). Called synchronously for real-file sources (voice — the caller
-    // deletes the source right after) and from the copy executor's main-thread continuation for picker
-    // media. Returns the new message id.
+    // deletes the source right after). Returns the new message id.
     private static long finish_outgoing_file_after_copy(final Context c, final long friendnum,
             final outgoing_file_wrapped ofw, final boolean update_message_view,
             final boolean startTransferImmediately)
+    {
+        final long new_msg_id = insert_outgoing_file_rows(c, friendnum, ofw, update_message_view, false).id;
+        finish_outgoing_file_enqueue(new_msg_id, update_message_view, startTransferImmediately);
+        return new_msg_id;
+    }
+
+    /**
+     * The Filetransfer and Message rows of an outgoing file copied into the outgoing folder; the message's id
+     * is -1 when its row could not be written.
+     * KHANDAQ (0.2.56): preparing, for a copy that is still being written (prepare_outgoing_file).
+     */
+    private static Message insert_outgoing_file_rows(final Context c, final long friendnum,
+                                                     final outgoing_file_wrapped ofw,
+                                                     final boolean update_message_view, final boolean preparing)
     {
         Filetransfer f = new Filetransfer();
         f.tox_public_key_string = tox_friend_get_public_key__wrapper(friendnum);
@@ -2775,8 +2981,13 @@ public class MessageListActivity extends AppCompatActivity
         m.ft_accepted = false;
         m.ft_outgoing_started = false;
         m.ft_outgoing_queued = false;
+        m.ft_outgoing_preparing = preparing;
         m.filename_fullpath = new java.io.File(ofw.filepath_wrapped + "/" + ofw.filename_wrapped).getAbsolutePath();
-        m.sent_timestamp = System.currentTimeMillis();
+        // KHANDAQ (0.2.56): the files of one Send are written one right after the other now, not after their
+        // copies; each gets a later sent time than the one before, which keeps their order in the chat and in
+        // the transfer queue.
+        m.sent_timestamp = preparing ? OutgoingFilePreparation.ACTIVE.sentTimestamp(System.currentTimeMillis())
+                                     : System.currentTimeMillis();
         m.text = HelperFiletransfer.buildOutgoingFileMessageText(c, ofw.filename_wrapped, ofw.file_size_wrapped);
         m.storage_frame_work = false;
         m.sent_push = 0;
@@ -2788,9 +2999,195 @@ public class MessageListActivity extends AppCompatActivity
 
         f.message_id = new_msg_id;
         update_filetransfer_db_full(f);
+        return m;
+    }
 
-        finish_outgoing_file_enqueue(new_msg_id, update_message_view, startTransferImmediately);
-        return new_msg_id;
+    /**
+     * KHANDAQ (0.2.56): a picked file whose copy for sending is made in the background. The owner sent a large
+     * video from the gallery: for a long time nothing showed, then the message came, because its entry was
+     * made only after the copy. Now the entry stands from Send on: its rows are written at once, flagged
+     * ft_outgoing_preparing and naming the copy's reserved place (empty until the copy is complete), and the
+     * copy runs on OUTGOING_COPY_EXEC with a bar and a Cancel of its own (AirFileEntry). Once the copy is
+     * complete the flag goes and the transfer is queued (end_prepared_outgoing_file); no transfer starts from
+     * a row that has it (OutgoingFilePreparation.isReadyToOffer). MUST run on the main thread. Returns the new
+     * message id, or -1 when nothing was made.
+     */
+    private static long prepare_outgoing_file(final Context c, final long friendnum, final String filepath,
+                                              final String filename, final long file_size,
+                                              final boolean update_message_view,
+                                              final boolean startTransferImmediately)
+    {
+        final File copy;
+        try
+        {
+            copy = HelperFiletransfer.claim_outgoing_copy(SD_CARD_FILES_OUTGOING_WRAPPER_DIR,
+                                                           HelperFiletransfer.outgoing_copy_prefix(filepath),
+                                                           filename);
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "prepare_outgoing_file:claim:EE:" + e.getMessage());
+            return -1L;
+        }
+        if (copy == null)
+        {
+            HelperGeneric.logI(TAG, "prepare_outgoing_file:no place for the copy");
+            return -1L;
+        }
+
+        final outgoing_file_wrapped ofw = new outgoing_file_wrapped();
+        ofw.filepath_wrapped = copy.getParentFile().getAbsolutePath();
+        // The name as made safe for the copy (outgoing_copy_file_name): the copy lies under it and goes out with it.
+        ofw.filename_wrapped = copy.getName();
+        ofw.file_size_wrapped = file_size;
+        final Message m = insert_outgoing_file_rows(c, friendnum, ofw, update_message_view, true);
+        if (m.id <= 0L)
+        {
+            HelperGeneric.logI(TAG, "prepare_outgoing_file:no row");
+            HelperFiletransfer.delete_filetransfers_from_id(m.filetransfer_id);
+            HelperFiletransfer.delete_outgoing_copy(copy.getAbsolutePath());
+            return -1L;
+        }
+
+        final OutgoingFilePreparation.Job job = OutgoingFilePreparation.ACTIVE.begin(m.id, file_size);
+        final Context app = c.getApplicationContext();
+        OUTGOING_COPY_EXEC.execute(
+                () -> copy_prepared_outgoing_file(app, job, filepath, filename, copy, update_message_view,
+                                                  startTransferImmediately));
+        return m.id;
+    }
+
+    /** KHANDAQ (0.2.56): the copy of a prepared outgoing file, on OUTGOING_COPY_EXEC; its end always goes to the main thread. */
+    private static void copy_prepared_outgoing_file(final Context app, final OutgoingFilePreparation.Job job,
+                                                    final String filepath, final String filename, final File copy,
+                                                    final boolean update_message_view,
+                                                    final boolean startTransferImmediately)
+    {
+        OutgoingFilePreparation.Result result =
+                new OutgoingFilePreparation.Result(OutgoingFilePreparation.Outcome.FAILED, 0L);
+        try
+        {
+            if (job.isCancelled())
+            {
+                result = new OutgoingFilePreparation.Result(OutgoingFilePreparation.Outcome.CANCELLED, 0L);
+            }
+            else
+            {
+                try (java.io.InputStream in = HelperFiletransfer.open_outgoing_copy_source(filepath, filename))
+                {
+                    if (in != null)
+                    {
+                        final OutgoingFilePreparation.ProgressThrottle throttle =
+                                new OutgoingFilePreparation.ProgressThrottle();
+                        result = OutgoingFilePreparation.copy(
+                                in, OutgoingFilePreparation.partFileFor(copy, job.messageId), copy,
+                                FT_OUTGOING_FILESIZE_FRIEND_MAX_TOTAL, job, bytes -> {
+                                    if (throttle.due(android.os.SystemClock.uptimeMillis()))
+                                    {
+                                        OUTGOING_FILE_MAIN.post(() -> redraw_prepared_outgoing_file(job.messageId));
+                                    }
+                                });
+                    }
+                }
+            }
+        }
+        catch (Throwable t)
+        {
+            // Opening the picked file failed, or closing it after the copy: the result says which.
+            HelperGeneric.logI(TAG, "copy_prepared_outgoing_file:EE:" + t.getMessage());
+        }
+        HelperGeneric.logI(TAG, "copy_prepared_outgoing_file:mid=" + job.messageId + " " + result.outcome + " bytes="
+                                + result.bytes);
+        final OutgoingFilePreparation.Result end = result;
+        OUTGOING_FILE_MAIN.post(() -> end_prepared_outgoing_file(app, job, copy, end, update_message_view,
+                                                                 startTransferImmediately));
+    }
+
+    /**
+     * KHANDAQ (0.2.56): the end of a prepared outgoing file's copy, on the main thread. A complete copy whose
+     * entry still waits for it is queued for the transfer. Any other end (Cancel, a failed copy, the entry
+     * deleted meanwhile) removes what there is of the copy and the entry; a failed one says so.
+     */
+    private static void end_prepared_outgoing_file(final Context app, final OutgoingFilePreparation.Job job,
+                                                   final File copy, final OutgoingFilePreparation.Result result,
+                                                   final boolean update_message_view,
+                                                   final boolean startTransferImmediately)
+    {
+        OutgoingFilePreparation.ACTIVE.end(job.messageId);
+        Message m = null;
+        try
+        {
+            final List<Message> rows = orma.selectFromMessage().idEq(job.messageId).toList();
+            m = ((rows == null) || rows.isEmpty()) ? null : rows.get(0);
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "end_prepared_outgoing_file:read:EE:" + e.getMessage());
+        }
+        final boolean wanted = (m != null) && m.ft_outgoing_preparing && !job.isCancelled();
+        if (wanted && (result.outcome == OutgoingFilePreparation.Outcome.DONE)
+            && queue_prepared_outgoing_file(m, job, result.bytes))
+        {
+            finish_outgoing_file_enqueue(m.id, update_message_view, startTransferImmediately);
+            return;
+        }
+
+        HelperFiletransfer.delete_unfinished_outgoing_copy(copy.getAbsolutePath(), job.messageId);
+        if (m != null)
+        {
+            HelperFiletransfer.drop_outgoing_file_rows(m);
+        }
+        if (wanted)
+        {
+            AirComposerNotice.say(app.getString(R.string.air_file_prepare_failed), true);
+        }
+    }
+
+    /**
+     * KHANDAQ (0.2.56): the copy is complete: the flag goes, and with it ft_outgoing_queued is set, so the
+     * service loop, which picks up file rows by their sent time, takes it as queued from now on. The entry is
+     * drawn again with the file. False when the row could not be written.
+     */
+    private static boolean queue_prepared_outgoing_file(final Message m, final OutgoingFilePreparation.Job job,
+                                                        final long bytes)
+    {
+        try
+        {
+            if (bytes != job.expectedBytes)
+            {
+                // The provider's size at Send was not what it gave: toxcore is offered what was copied.
+                orma.updateFiletransfer().idEq(m.filetransfer_id).filesize(bytes).execute();
+            }
+            orma.updateMessage().idEq(m.id).ft_outgoing_preparing(false).ft_outgoing_queued(true).execute();
+            job.markQueued();
+            update_single_message_from_messge_id(m.id, true);
+            return true;
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "queue_prepared_outgoing_file:EE:" + e.getMessage());
+            return false;
+        }
+    }
+
+    /** KHANDAQ (0.2.56): the entry of a running copy is drawn again: its bar follows the bytes copied. */
+    private static void redraw_prepared_outgoing_file(final long messageId)
+    {
+        final MessageListFragment fragment = MainActivity.message_list_fragment;
+        if ((fragment != null) && (fragment.adapter != null))
+        {
+            fragment.adapter.redraw_progress_only(messageId);
+        }
+    }
+
+    /**
+     * KHANDAQ (0.2.56): runs {@code then} on the main thread once every copy queued so far has ended, with the
+     * transfer of each complete one queued. The copies run one after the other and post their end to the
+     * main looper; this goes after them on both, and so after their ends.
+     */
+    static void after_outgoing_file_preparations(final Runnable then)
+    {
+        OUTGOING_COPY_EXEC.execute(() -> OUTGOING_FILE_MAIN.post(then));
     }
 
     static long add_outgoing_file(Context c, long friendnum, String filepath, String filename, Uri uri, long file_size_manual, boolean real_file_path, boolean update_message_view, boolean use_file_size_manual)
@@ -2825,7 +3222,10 @@ public class MessageListActivity extends AppCompatActivity
             HelperGeneric.logI(TAG, "add_outgoing_file:favorites_size:EE:" + e.getMessage());
         }
 
-        if (FavoritesChatHelper.isFavoritesChat(resolve_outgoing_file_chat_pubkey()))
+        // KHANDAQ (QA 02.10): only a send that names no friend may fall back to the chat on screen.
+        // Sharing from the gallery passes the contact picked in the share list; with Favorites left
+        // open in the background, the file was quietly saved to Favorites and never sent.
+        if ((friendnum < 0) && FavoritesChatHelper.isFavoritesChat(resolve_outgoing_file_chat_pubkey()))
         {
             if (file_size < 1L && uri != null)
             {
@@ -2903,7 +3303,7 @@ public class MessageListActivity extends AppCompatActivity
             HelperGeneric.logI(TAG, "file length 0 ?");
             // KHANDAQ: Tox cannot transfer a 0-byte file (size 0 is the special streaming/avatar
             // mode), so empty files were silently dropped. Tell the user instead of doing nothing.
-            display_toast(c.getString(R.string.chat_file_empty), true, 100);
+            AirComposerNotice.say(c.getString(R.string.chat_file_empty), false);
             return -1L;
         }
 
@@ -2913,7 +3313,7 @@ public class MessageListActivity extends AppCompatActivity
 
         if (file_size > FT_OUTGOING_FILESIZE_FRIEND_MAX_TOTAL)
         {
-            display_toast(c.getString(R.string.chat_file_too_large), true, 100);
+            AirComposerNotice.say(c.getString(R.string.chat_file_too_large), false);
             HelperGeneric.logI(TAG, "add_outgoing_file:documentFile:file_size=File too large");
             return -1L;
         }
@@ -2922,45 +3322,17 @@ public class MessageListActivity extends AppCompatActivity
         {
             HelperGeneric.logI(TAG, "add_outgoing_file:documentFile:0001");
 
-            // KHANDAQ (ANR): for content-picker media (uri != null) — which can be a ~200MB video — do the
-            // VFS copy on a background thread, then build the rows + kick the transfer back on the main
-            // thread. The message row is inserted only AFTER the copy finishes, so the tox resend loop
-            // (which promotes queued file rows older than ~1.5s) can never pick up a half-written file,
-            // and the native tox_file_send stays on the main thread (no new tox-iterate race).
+            // KHANDAQ (ANR): for content-picker media (uri != null) — which can be a ~200MB video — the
+            // VFS copy runs on a background thread and the native tox_file_send stays on the main thread
+            // (no new tox-iterate race).
+            // KHANDAQ (0.2.56): the entry stands from Send on and shows the copy (prepare_outgoing_file); no
+            // transfer starts before the copy is complete, by the row's flag, not by its age.
             // Real-file sources (uri == null, e.g. voice notes) stay SYNCHRONOUS: the caller deletes the
             // source file right after this returns, so the copy must read it before we return.
             if (uri != null)
             {
-                final Context fnl_c = c;
-                final long fnl_friendnum = friendnum;
-                final String fnl_filepath = filepath;
-                final String fnl_filename = filename;
-                final long fnl_file_size = file_size;
-                final boolean fnl_update = update_message_view;
-                final boolean fnl_start = startTransferImmediately;
-                OUTGOING_COPY_EXEC.execute(() ->
-                {
-                    final outgoing_file_wrapped ofw =
-                            copy_outgoing_file_to_sdcard_dir(fnl_filepath, fnl_filename, fnl_file_size);
-                    final Runnable cont = () ->
-                    {
-                        if (ofw == null)
-                        {
-                            HelperGeneric.logI(TAG, "add_outgoing_file:ERR:0002 (async copy failed)");
-                            return;
-                        }
-                        finish_outgoing_file_after_copy(fnl_c, fnl_friendnum, ofw, fnl_update, fnl_start);
-                    };
-                    if (main_handler_s != null)
-                    {
-                        main_handler_s.post(cont);
-                    }
-                    else
-                    {
-                        cont.run();
-                    }
-                });
-                return OUTGOING_FILE_ACCEPTED_ASYNC;
+                return prepare_outgoing_file(c, friendnum, filepath, filename, file_size, update_message_view,
+                                             startTransferImmediately);
             }
 
             outgoing_file_wrapped ofw = copy_outgoing_file_to_sdcard_dir(filepath, filename, file_size);
@@ -3108,22 +3480,44 @@ public class MessageListActivity extends AppCompatActivity
         }
     }
 
-    // KHANDAQ: chat-header overflow (⋮) — search / video call / message filter (Figma).
+    // KHANDAQ (redesign, stage 3): the overflow keeps what has no icon in the header: the log filters,
+    // and the video call below 400dp, where the header has no room for its icon.
     @Override
     public boolean onCreateOptionsMenu(Menu menu)
     {
         getMenuInflater().inflate(R.menu.menu_chat_header, menu);
-        // KHANDAQ: Saved Messages (Избранное) is a local self-chat — a video call to yourself
-        // makes no sense, so hide that overflow item there.
-        if (FavoritesChatHelper.isFavoritesChat(get_friend_pubkey()))
+        final MenuItem searchItem = menu.findItem(R.id.action_chat_search);
+        if (searchItem != null)
         {
-            final MenuItem videoItem = menu.findItem(R.id.action_chat_video);
-            if (videoItem != null)
-            {
-                videoItem.setVisible(false);
-            }
+            searchItem.setVisible(headerSearchInOverflow());
+        }
+        // KHANDAQ: Saved Messages is a local self-chat; a video call to yourself makes no sense, so hide
+        // that overflow item there.
+        final MenuItem videoItem = menu.findItem(R.id.action_chat_video);
+        if (videoItem != null)
+        {
+            videoItem.setVisible(!FavoritesChatHelper.isFavoritesChat(get_friend_pubkey())
+                                 && !getResources().getBoolean(R.bool.air_chat_video_in_header));
         }
         return true;
+    }
+
+    /**
+     * KHANDAQ (redesign, stage 3): the call icons of the header. None in Saved messages; the video call
+     * only from 400dp up (values-w400dp), below that it is in the overflow.
+     */
+    private void applyHeaderCallIcons(final String pubkey)
+    {
+        final boolean saved = FavoritesChatHelper.isFavoritesChat(pubkey);
+        if (ml_phone_icon != null)
+        {
+            ml_phone_icon.setVisibility(saved ? View.GONE : View.VISIBLE);
+        }
+        if (ml_video_icon != null)
+        {
+            ml_video_icon.setVisibility(saved || !getResources().getBoolean(R.bool.air_chat_video_in_header)
+                                        ? View.GONE : View.VISIBLE);
+        }
     }
 
     @Override
@@ -3135,7 +3529,7 @@ public class MessageListActivity extends AppCompatActivity
             enterChatSearchMode();
             return true;
         }
-        else if (id == R.id.action_chat_video)
+        if (id == R.id.action_chat_video)
         {
             // KHANDAQ (#4): never place a (video) call to Saved Messages, even if the overflow item
             // ever slips through the onCreateOptionsMenu gate (e.g. a menu built before the pubkey).
@@ -3193,8 +3587,33 @@ public class MessageListActivity extends AppCompatActivity
         }
     }
 
+    /**
+     * KHANDAQ (redesign, stage 2): the dossier's "Files": every attachment of the chat, as the overflow's
+     * filters show them; "All messages" in the overflow brings the whole log back.
+     */
+    void show_all_attachments()
+    {
+        try
+        {
+            messageSearchView.setQuery("", false);
+            messageSearchView.setIconified(true);
+            show_only_files = true;
+            MessageListFragment.attachment_filter_kind = MessageListFragment.ATTACH_ALL;
+            search_messages_text = null;
+            MainActivity.message_list_fragment.update_all_messages(false, false, PREF__messageview_paging);
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
     private void enterChatSearchMode()
     {
+        if (airPanel != null)
+        {
+            airPanel.closeDossier(true);
+        }
         final View profileTap = findViewById(R.id.ml_header_profile_tap);
         if (profileTap != null)
         {
@@ -3203,6 +3622,14 @@ public class MessageListActivity extends AppCompatActivity
         if (ml_phone_icon != null)
         {
             ml_phone_icon.setVisibility(View.GONE);
+        }
+        if (ml_video_icon != null)
+        {
+            ml_video_icon.setVisibility(View.GONE);
+        }
+        if (ml_search_icon != null)
+        {
+            ml_search_icon.setVisibility(View.GONE);
         }
         if (messageSearchView != null)
         {
@@ -3223,11 +3650,73 @@ public class MessageListActivity extends AppCompatActivity
         {
             profileTap.setVisibility(View.VISIBLE);
         }
-        // KHANDAQ (#4): don't resurrect the call icon in Saved Messages when leaving search.
-        if (ml_phone_icon != null && !FavoritesChatHelper.isFavoritesChat(get_friend_pubkey()))
+        if (ml_search_icon != null)
         {
-            ml_phone_icon.setVisibility(View.VISIBLE);
+            ml_search_icon.setVisibility(headerSearchInOverflow() ? View.GONE : View.VISIBLE);
         }
+        if (headerFit != null)
+        {
+            // The search field had the row: the name may have room again, or less.
+            headerFit.post();
+        }
+        // KHANDAQ (#4): don't resurrect the call icons in Saved Messages when leaving search.
+        applyHeaderCallIcons(get_friend_pubkey());
+    }
+
+    /** KHANDAQ (redesign, stage 3b): Search, then the chevron, step aside when the name gets too little room. */
+    private void watchHeaderFit()
+    {
+        if ((ml_maintext == null) || (ml_search_icon == null))
+        {
+            return;
+        }
+        headerFit = new AirHeaderFit(ml_maintext,
+                                     () -> isFinishing() || ((messageSearchView != null)
+                                                             && (messageSearchView.getVisibility() == View.VISIBLE)),
+                                     new AirHeaderFit.Slot()
+                                     {
+                                         @Override
+                                         public int width()
+                                         {
+                                             return getResources().getDimensionPixelSize(R.dimen.kq_size_target_android);
+                                         }
+
+                                         @Override
+                                         public void setOut(final boolean out)
+                                         {
+                                             ml_search_icon.setVisibility(out ? View.GONE : View.VISIBLE);
+                                             invalidateOptionsMenu();
+                                         }
+                                     },
+                                     new AirHeaderFit.Slot()
+                                     {
+                                         @Override
+                                         public int width()
+                                         {
+                                             final View chevron = findViewById(R.id.air_chat_chevron);
+                                             if ((chevron == null) || (airPanel == null) || !airPanel.hasDossier())
+                                             {
+                                                 return 0;
+                                             }
+                                             final ViewGroup.MarginLayoutParams lp =
+                                                     (ViewGroup.MarginLayoutParams) chevron.getLayoutParams();
+                                             return lp.width + lp.getMarginStart() + lp.getMarginEnd();
+                                         }
+
+                                         @Override
+                                         public void setOut(final boolean out)
+                                         {
+                                             if (airPanel != null)
+                                             {
+                                                 airPanel.setChevronDropped(out);
+                                             }
+                                         }
+                                     });
+    }
+
+    private boolean headerSearchInOverflow()
+    {
+        return (headerFit != null) && headerFit.isOut(0);
     }
 
     public void start_audio_call_to_friend(View view)
@@ -3259,16 +3748,40 @@ public class MessageListActivity extends AppCompatActivity
 
         if (is_friend_online_real(friendnum) == 0)
         {
-            final long fn = friendnum;
-            final String calling_friend_pk = tox_friend_get_public_key__wrapper(fn);
-            Intent intent = new Intent(context_s, CallingWaitingActivity.class);
-            intent.putExtra("calling_friend_pk", calling_friend_pk);
-            startActivityForResult(intent, CallingWaitingActivity_ID);
+            offer_wait_and_call();
         }
         else
         {
             start_call_to_friend_real(view);
         }
+    }
+
+    /**
+     * KHANDAQ (redesign, E9): a call to someone offline first says that it will not get through, and
+     * whether a wake signal goes to their phone, then offers Wait and call. The wait used to open at
+     * once, with a spinner and no word on what the app does.
+     */
+    private void offer_wait_and_call()
+    {
+        final String calling_friend_pk = tox_friend_get_public_key__wrapper(friendnum);
+        String name = get_friend_name_from_pubkey(calling_friend_pk);
+        if ((name == null) || name.trim().isEmpty())
+        {
+            name = calling_friend_pk == null ? "" : calling_friend_pk.substring(0, Math.min(8, calling_friend_pk.length()));
+        }
+        final androidx.appcompat.app.AlertDialog dialog = new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(getString(R.string.air_call_offline_title_format, AirConversationModel.shortName(name)))
+                .setMessage(HelperFriend.can_wake_friend_phone(calling_friend_pk) ? R.string.air_call_offline_push
+                                                                                  : R.string.air_call_offline_wait)
+                .setPositiveButton(R.string.air_call_wait_action, (d, which) ->
+                {
+                    final Intent intent = new Intent(context_s, CallingWaitingActivity.class);
+                    intent.putExtra("calling_friend_pk", calling_friend_pk);
+                    startActivityForResult(intent, CallingWaitingActivity_ID);
+                })
+                .setNegativeButton(R.string.air_call_cancel, null)
+                .create();
+        AirUi.showDialog(this, dialog, false);
     }
 
     @Override
@@ -3288,7 +3801,7 @@ public class MessageListActivity extends AppCompatActivity
             }
             else
             {
-                display_toast(getString(R.string.location_share_failed), true, 400);
+                AirComposerNotice.say(getString(R.string.location_share_failed), false);
             }
             return;
         }
@@ -3300,7 +3813,20 @@ public class MessageListActivity extends AppCompatActivity
 
         if (!pendingCallAfterPermission)
         {
+            // Asked for by the voice button, not by a call: refused, the rule stands under the field. The
+            // screen is paused while the system asks, so the panel says it, not the static router.
+            if (!HelperCall.hasMicrophonePermission(this) && airPanel != null)
+            {
+                airPanel.sayAtComposer(getString(R.string.air_voice_needs_mic), false);
+            }
             return;
+        }
+
+        // The permission dialog paused this screen, and onPause forgot the friend; the answer comes before
+        // onResume puts it back, so the call went to friend -1 ("Unknown is offline").
+        if (friendnum < 0 && friendnum_prev >= 0 && !FavoritesChatHelper.isFavoritesChat(friend_pubkey))
+        {
+            friendnum = friendnum_prev;
         }
 
         if (HelperCall.hasRequiredCallPermissions(this, Callstate.audio_call))
@@ -3310,7 +3836,13 @@ public class MessageListActivity extends AppCompatActivity
         else
         {
             pendingCallAfterPermission = false;
-            HelperCall.showMissingPermissionToast(this, Callstate.audio_call);
+            // KHANDAQ (redesign, E9): say why the call does not start, with the settings one tap away; a
+            // video call without the camera may go with sound alone.
+            HelperCall.explainMissingPermission(this, Callstate.audio_call, () ->
+            {
+                Callstate.audio_call = true;
+                start_call_to_friend_internal(null);
+            });
         }
     }
 
@@ -3331,7 +3863,7 @@ public class MessageListActivity extends AppCompatActivity
             HelperGeneric.logI(TAG, "TOX:friend offline");
             try
             {
-                Toast.makeText(this, R.string.friend_not_online, Toast.LENGTH_SHORT).show();
+                AirComposerNotice.say(getString(R.string.friend_not_online), false);
             }
             catch (Exception e)
             {
@@ -3436,7 +3968,15 @@ public class MessageListActivity extends AppCompatActivity
                                 try
                                 {
                                     CallingActivity.top_text_line_str2 = "0s";
-                                    update_top_text_line();
+                                    try
+                                    {
+                                        update_top_text_line();
+                                    }
+                                    catch (Exception e)
+                                    {
+                                        // KHANDAQ (27.11): the call screen's text never stops the call itself.
+                                        HelperGeneric.logI(TAG, "CALL_OUT:top_text:EE:" + e.getMessage());
+                                    }
                                     HelperGeneric.logI(TAG, "CALL_OUT:001:friendnum=" + fn + " f_audio_enabled=" + f_audio_enabled +
                                                " f_video_enabled=" + f_video_enabled);
 
@@ -3467,17 +4007,17 @@ public class MessageListActivity extends AppCompatActivity
                                     final String friend_pk = Callstate.friend_pubkey;
                                     if (call_res == 1)
                                     {
-                                        friend_call_push_url(friend_pk, System.currentTimeMillis());
-                                        HelperCall.logCallEvent(friend_pk,
-                                                Callstate.audio_call ? R.string.call_log_outgoing_voice
-                                                                     : R.string.call_log_outgoing_video);
+                                        // KHANDAQ (0.2.64): a call's wake carries no message preview.
+                                        friend_call_push_url(friend_pk, System.currentTimeMillis(), false);
+                                        // KHANDAQ (redesign, E9): the entry is written as the call ends.
+                                        HelperCall.callBegins(friend_pk, false);
                                     }
                                     else
                                     {
                                         HelperCall.logCallEvent(friend_pk, R.string.call_log_failed);
                                         try
                                         {
-                                            Toast.makeText(context_s, R.string.call_start_failed, LENGTH_LONG).show();
+                                            AirComposerNotice.say(context_s.getString(R.string.call_start_failed), true);
                                         }
                                         catch (Exception e)
                                         {
@@ -3752,7 +4292,7 @@ public class MessageListActivity extends AppCompatActivity
                 {
                     if (amode != null)
                     {
-                        amode.setTitle("" + selected_messages.size() + " selected");
+                        amode.setTitle(String.valueOf(selected_messages.size()));
                     }
                 }
             }
@@ -3760,7 +4300,7 @@ public class MessageListActivity extends AppCompatActivity
             {
                 if (!selected_messages.isEmpty())
                 {
-                    v.setBackgroundResource(R.drawable.bg_message_selection); // KHANDAQ (#4): translucent teal selection (was opaque gray)
+                    v.setBackgroundResource(AirTranscript.selectionPlate(v)); // KHANDAQ (#4, redesign stage 2): the plate of the screen the row is on
                     is_selected = true;
                     selected_messages.add(message_.id);
                     if (message_.TRIFA_MESSAGE_TYPE == TRIFA_MSG_TYPE_TEXT.value)
@@ -3796,7 +4336,7 @@ public class MessageListActivity extends AppCompatActivity
 
                     if (amode != null)
                     {
-                        amode.setTitle("" + selected_messages.size() + " selected");
+                        amode.setTitle(String.valueOf(selected_messages.size()));
                     }
                 }
             }
@@ -3846,7 +4386,7 @@ public class MessageListActivity extends AppCompatActivity
                         amode = message_list_activity.startSupportActionMode(new ToolbarActionMode(context));
                         amode_save_menu_item = amode.getMenu().findItem(R.id.action_save);
                         amode_info_menu_item = amode.getMenu().findItem(R.id.action_info);
-                        v.setBackgroundResource(R.drawable.bg_message_selection); // KHANDAQ (#4): translucent teal selection (was opaque gray)
+                        v.setBackgroundResource(AirTranscript.selectionPlate(v)); // KHANDAQ (#4, redesign stage 2): the plate of the screen the row is on
                         ret.is_selected = true;
                         selected_messages.add(message_.id);
                         if (message_.TRIFA_MESSAGE_TYPE == TRIFA_MSG_TYPE_TEXT.value)
@@ -3882,7 +4422,7 @@ public class MessageListActivity extends AppCompatActivity
 
                         if (amode != null)
                         {
-                            amode.setTitle("" + selected_messages.size() + " selected");
+                            amode.setTitle(String.valueOf(selected_messages.size()));
                             // KHANDAQ (tester): startSupportActionMode() ran onPrepareActionMode BEFORE the
                             // message was added to selected_messages, so canReplyToCurrentSelection() was
                             // evaluated on an empty selection and the "Reply" icon stayed hidden until the
@@ -3929,6 +4469,10 @@ public class MessageListActivity extends AppCompatActivity
         final String new_friend_pubkey = intent.getStringExtra("friend_pubkey");
         if ((new_friend_pubkey == null) || new_friend_pubkey.equalsIgnoreCase(friend_pubkey))
         {
+            if (airPanel != null && intent.getBooleanExtra(EXTRA_OPEN_DOSSIER, false))
+            {
+                airPanel.openDossierWhenShown();
+            }
             return;
         }
         try

@@ -1,0 +1,874 @@
+/*
+    Copyright © 2026 by The Khandaq Project
+
+    This file is part of Khandaq, a Qt-based graphical interface for Tox.
+
+    Khandaq is libre software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Khandaq is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Khandaq.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include "src/model/air/airgroup.h"
+#include "src/model/air/airlocalstore.h"
+#include "src/model/air/airmodel.h"
+#include "src/model/systemmessage.h"
+#include "src/widget/air/airstrings.h"
+
+#include <QTranslator>
+#include <QtTest/QtTest>
+
+#include <limits>
+#include <memory>
+
+/**
+ * The group screens as plain values (E13 to E15), with the vectors of
+ * khandaq-ios/AntidoteTests/AirGroupModelTests.swift where the desktop has the same data: the order
+ * of the members, who gets a message now and what the header and the hint say about it, who may
+ * write, what the founder and a moderator may change, the invitation list, the name of a new
+ * group, the length counter, the group key and the private messages kept on this device.
+ */
+class TestAirGroup : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void init();
+    void cleanup();
+
+    void membersGoByRoleThenOnlineThenName();
+    void searchByNameIgnoresCaseAndMarks();
+    void authorOfAnEntryIsFoundByTheirKey();
+    void memberRowSaysTheRoleAndThePresence();
+    void toneFollowsTheGroupKeyWhenKnown();
+    void headerAndHintCountTheMembersAndTheOnesOnline();
+    void everyoneOnlineNobodyOnlineAloneAndNotConnected();
+    void countsNeverContradictEachOther();
+    void aTextGoesOnlyOnceTheGroupConfirmedSomeoneElse();
+    void aMemberIsReachableDirectlyOrThroughARelayOfTheGroups();
+    void observersAndTheVoiceStateDecideWhoWrites();
+    void onlyWhoMaySetTheTopicRenamesTheGroup();
+    void founderAndModeratorsChangeRolesWithinTheirRights();
+    void everyChangeIsAskedInOneSentenceAndToldOnceDone();
+    void invitationListPutsThoseOnlineFirst();
+    void sentInvitationsAreCounted();
+    void invitationsForOfflineContactsWaitOnThisDevice();
+    void privacyIsSaidWithItsConsequence();
+    void nameIsOneLineAndFitsInFortyEightBytes();
+    void aGroupHasOneNameThatChangesLater();
+    void counterShowsTheLastTenthOfAGroupMessage();
+    void groupKeyIsCleanedLikeAnIdOfItsOwnLength();
+    void privateMessagesStayOnThisDeviceUntilTheGroupIsLeft();
+
+private:
+    void use(const QString& language);
+    static Air::GroupMember member(quint32 peerId, const QString& name, Air::GroupRole role,
+                                   bool online = false, bool isSelf = false,
+                                   const QString& key = QString());
+    static Air::InviteCandidate candidate(int friendId, const QString& name, bool online);
+    static QStringList names(const QVector<Air::GroupMember>& members);
+
+    std::unique_ptr<QTranslator> translator;
+};
+
+namespace {
+const QString groupKey =
+    QStringLiteral("8F2A41C07D3B9E6152A4F0C8B7D3E9A1C2F4B6D8E0A1C3E5F7B9D1F3A5C7E9B1");
+const QString peerKey =
+    QStringLiteral("1B3D5F7A9C1E3B5D7F9A1C3E5B7D9F1A3C5E7B9D1F3A5C7E9B1D3F5A7C9E1B3D");
+const QString otherPeerKey =
+    QStringLiteral("2C4E6A8B0D2F4A6C8E0B2D4F6A8C0E2B4D6F8A0C2E4B6D8F0A2C4E6B8D0F2A4C");
+} // namespace
+
+void TestAirGroup::initTestCase()
+{
+    Q_INIT_RESOURCE(translations);
+}
+
+void TestAirGroup::init()
+{
+    use(QStringLiteral("en"));
+}
+
+void TestAirGroup::cleanup()
+{
+    if (translator) {
+        QCoreApplication::removeTranslator(translator.get());
+        translator.reset();
+    }
+}
+
+void TestAirGroup::use(const QString& language)
+{
+    cleanup();
+    translator.reset(new QTranslator);
+    QVERIFY2(translator->load(language, QStringLiteral(":translations/")), qPrintable(language));
+    QCoreApplication::installTranslator(translator.get());
+}
+
+Air::GroupMember TestAirGroup::member(quint32 peerId, const QString& name, Air::GroupRole role,
+                                      bool online, bool isSelf, const QString& key)
+{
+    Air::GroupMember result;
+    result.peerId = peerId;
+    result.name = name;
+    result.role = role;
+    result.online = online;
+    result.isSelf = isSelf;
+    result.publicKey = key;
+    return result;
+}
+
+Air::InviteCandidate TestAirGroup::candidate(int friendId, const QString& name, bool online)
+{
+    Air::InviteCandidate result;
+    result.friendId = friendId;
+    result.name = name;
+    result.online = online;
+    result.publicKey = QString::number(friendId) + name;
+    return result;
+}
+
+QStringList TestAirGroup::names(const QVector<Air::GroupMember>& members)
+{
+    QStringList result;
+    for (const Air::GroupMember& one : members) {
+        result.append(one.name);
+    }
+    return result;
+}
+
+void TestAirGroup::membersGoByRoleThenOnlineThenName()
+{
+    using Air::GroupRole;
+    const QVector<Air::GroupMember> members = {
+        member(1, QStringLiteral("Yusuf"), GroupRole::Member),
+        member(2, QStringLiteral("Ibrahim"), GroupRole::Observer, true),
+        member(3, QStringLiteral("Bilal"), GroupRole::Member, true),
+        member(4, QStringLiteral("Amina"), GroupRole::Moderator),
+        member(5, QStringLiteral("Samir"), GroupRole::Founder, true, true),
+        member(6, QStringLiteral("Zaynab"), GroupRole::Member),
+        member(7, QStringLiteral("Hamza"), GroupRole::Member),
+        member(8, QStringLiteral("Aisha"), GroupRole::Member, true),
+    };
+    // The desktop learns nothing of when a member was last seen: the offline go by name.
+    QCOMPARE(names(Air::sortedRoster(members)),
+             QStringList({"Samir", "Amina", "Aisha", "Bilal", "Hamza", "Yusuf", "Zaynab", "Ibrahim"}));
+    // Everyone online but you, in the order of the dossier.
+    QCOMPARE(names(Air::reachableNow(members)), QStringList({"Aisha", "Bilal", "Ibrahim"}));
+    // You are never offered to yourself.
+    QCOMPARE(names(Air::askable(members, false)), QStringList({"Amina"}));
+    QVERIFY(Air::askable(members, true).isEmpty());
+
+    QVector<Air::GroupMember> founderElsewhere = members;
+    founderElsewhere.append(member(9, QStringLiteral("Imam Khalid"), GroupRole::Founder));
+    // An observer can ask the founder too; the one online now comes first.
+    QCOMPARE(names(Air::askable(founderElsewhere, false)), QStringList({"Imam Khalid", "Amina"}));
+    QCOMPARE(names(Air::askable(founderElsewhere, true)), QStringList({"Imam Khalid"}));
+    founderElsewhere[3].online = true;
+    QCOMPARE(names(Air::askable(founderElsewhere, false)), QStringList({"Amina", "Imam Khalid"}));
+
+    // The same name twice keeps both, in the order of their peer numbers.
+    const QVector<Air::GroupMember> twins = {member(12, QStringLiteral("Omar"), GroupRole::Member),
+                                             member(11, QStringLiteral("Omar"), GroupRole::Member)};
+    const QVector<Air::GroupMember> sortedTwins = Air::sortedRoster(twins);
+    QCOMPARE(sortedTwins.at(0).peerId, 11u);
+    QCOMPARE(sortedTwins.at(1).peerId, 12u);
+}
+
+/**
+ * KHANDAQ (0.2.58): a click on the name over an entry finds its author among the members by the
+ * key the entry carries, whatever the case of its hex digits; a key nobody has now finds nobody.
+ */
+void TestAirGroup::authorOfAnEntryIsFoundByTheirKey()
+{
+    const QString otherKey = QString(peerKey).replace(QLatin1Char('1'), QLatin1Char('2'));
+    const QVector<Air::GroupMember> members{
+        member(0, QStringLiteral("Amina"), Air::GroupRole::Founder, true, true, groupKey),
+        member(4, QStringLiteral("Yusuf"), Air::GroupRole::Member, true, false, peerKey),
+        member(9, QStringLiteral("Mariam"), Air::GroupRole::Moderator, false, false, QString())};
+
+    Air::GroupMember found;
+    QVERIFY(Air::memberWithKey(members, peerKey.toLower(), &found));
+    QCOMPARE(found.name, QStringLiteral("Yusuf"));
+    QCOMPARE(found.peerId, 4u);
+    QVERIFY(!found.isSelf);
+    // Our own key finds us: the caller opens no menu on it.
+    QVERIFY(Air::memberWithKey(members, groupKey, &found));
+    QVERIFY(found.isSelf);
+    // Someone who left, and an entry without a key, find nobody; a member without a key is never
+    // taken for them.
+    found = Air::GroupMember{};
+    QVERIFY(!Air::memberWithKey(members, otherKey, &found));
+    QVERIFY(!Air::memberWithKey(members, QString(), &found));
+    QVERIFY(found.name.isEmpty());
+}
+
+void TestAirGroup::searchByNameIgnoresCaseAndMarks()
+{
+    using Air::GroupRole;
+    const QVector<Air::GroupMember> members = {member(1, QStringLiteral("Zaynab Alieva"),
+                                                      GroupRole::Member),
+                                               member(2, QStringLiteral("Ibrahim Gasanov"),
+                                                      GroupRole::Member),
+                                               member(3, QStringLiteral("Zoë"), GroupRole::Member)};
+    QCOMPARE(Air::filteredRoster(members, QStringLiteral("  ")).size(), 3);
+    QCOMPARE(names(Air::filteredRoster(members, QStringLiteral("alieva"))),
+             QStringList({"Zaynab Alieva"}));
+    QCOMPARE(names(Air::filteredRoster(members, QStringLiteral("zoe"))), QStringList({"Zoë"}));
+    QVERIFY(Air::filteredRoster(members, QStringLiteral("Omar")).isEmpty());
+    QCOMPARE(Air::groupSearchFrom, 20);
+}
+
+void TestAirGroup::memberRowSaysTheRoleAndThePresence()
+{
+    using Air::GroupRole;
+    QCOMPARE(AirStrings::groupMemberStatusText(
+                 member(1, QStringLiteral("Amina"), GroupRole::Moderator, true)),
+             QStringLiteral("moderator, online"));
+    QCOMPARE(AirStrings::groupMemberStatusText(member(2, QStringLiteral("Hamza"), GroupRole::Member)),
+             QStringLiteral("member, offline"));
+
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::groupMemberStatusText(
+                 member(1, QStringLiteral("Амина"), GroupRole::Founder, true)),
+             QStringLiteral("основатель, в сети"));
+    QCOMPARE(AirStrings::groupMemberStatusText(member(2, QStringLiteral("Хамза"), GroupRole::Member)),
+             QStringLiteral("участник, не в сети"));
+}
+
+void TestAirGroup::toneFollowsTheGroupKeyWhenKnown()
+{
+    QCOMPARE(member(1, QStringLiteral("Amina"), Air::GroupRole::Member, false, false,
+                    QStringLiteral("ABC"))
+                 .toneKey(),
+             QStringLiteral("ABC"));
+    QCOMPARE(member(1, QStringLiteral("Amina"), Air::GroupRole::Member).toneKey(),
+             QStringLiteral("Amina"));
+}
+
+void TestAirGroup::headerAndHintCountTheMembersAndTheOnesOnline()
+{
+    // The plan's group: 9 members with you, 4 others online. A message is for the 8 others.
+    const Air::GroupReach reach = Air::GroupReach::make(9, 9, 4, true);
+    QCOMPARE(reach.total, 9);
+    QCOMPARE(reach.recipients(), 8);
+    QCOMPARE(AirStrings::groupHeaderText(reach), QStringLiteral("9 members, 4 online now"));
+    const Air::GroupHint hint = Air::GroupHint::make(reach);
+    QCOMPARE(hint.dot, Air::ComposeHint::Dot::Live);
+    QCOMPARE(AirStrings::groupHintText(hint, reach),
+             QStringLiteral("4 of 8 get it now, the rest when they come online"));
+    const Air::GroupReach one = Air::GroupReach::make(9, 9, 1, true);
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(one), one),
+             QStringLiteral("1 of 8 gets it now, the rest when they come online"));
+
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::groupHeaderText(reach), QStringLiteral("9 участников, 4 в сети сейчас"));
+    QCOMPARE(AirStrings::groupHintText(hint, reach),
+             QStringLiteral("Сразу получат 4 из 8, остальные, когда появятся в сети"));
+    const Air::GroupReach large = Air::GroupReach::make(31, 31, 21, true);
+    QCOMPARE(AirStrings::groupHeaderText(large), QStringLiteral("31 участник, 21 в сети сейчас"));
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(large), large),
+             QStringLiteral("Сразу получит 21 из 30, остальные, когда появятся в сети"));
+    QCOMPARE(AirStrings::groupHeaderText(Air::GroupReach::make(3, 3, 1, true)),
+             QStringLiteral("3 участника, 1 в сети сейчас"));
+}
+
+void TestAirGroup::everyoneOnlineNobodyOnlineAloneAndNotConnected()
+{
+    using Kind = Air::GroupHint::Kind;
+    const Air::GroupReach all = Air::GroupReach::make(5, 5, 4, true);
+    QCOMPARE(Air::GroupHint::make(all).kind, Kind::All);
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(all), all),
+             QStringLiteral("All 4 get it now: everyone is online"));
+    const Air::GroupReach pair = Air::GroupReach::make(2, 2, 1, true);
+    QCOMPARE(Air::GroupHint::make(pair).kind, Kind::OneOther);
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(pair), pair),
+             QStringLiteral("The other member is online and gets it now"));
+
+    // NGC keeps no history and the desktop neither keeps group messages for later nor serves them
+    // to members who come online (the phones do): with nobody to get it, Send waits and says so,
+    // and no amber dot claims something is on its way.
+    const Air::GroupReach nobody = Air::GroupReach::make(9, 9, 0, true);
+    QCOMPARE(AirStrings::groupHeaderText(nobody), QStringLiteral("9 members, only you online now"));
+    QCOMPARE(Air::GroupHint::make(nobody).dot, Air::ComposeHint::Dot::None);
+    QVERIFY(Air::GroupHint::make(nobody).sendWaits());
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(nobody), nobody),
+             QStringLiteral("Nobody else is online: you can send once someone comes online"));
+
+    const Air::GroupReach alone = Air::GroupReach::make(1, 1, 0, true);
+    QCOMPARE(AirStrings::groupHeaderText(alone), QStringLiteral("1 member, only you online now"));
+    QCOMPARE(Air::GroupHint::make(alone).dot, Air::ComposeHint::Dot::None);
+    QVERIFY(Air::GroupHint::make(alone).sendWaits());
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(alone), alone),
+             QStringLiteral(
+                 "Only you are in the group so far: invite people from the group dossier"));
+
+    // Nobody gets anything while the group is not connected.
+    const Air::GroupReach offline = Air::GroupReach::make(9, 9, 4, false);
+    QCOMPARE(offline.online, 0);
+    QCOMPARE(AirStrings::groupHeaderText(offline),
+             QStringLiteral("9 members, not connected to the group"));
+    QCOMPARE(Air::GroupHint::make(offline).kind, Kind::Offline);
+    QCOMPARE(Air::GroupHint::make(offline).dot, Air::ComposeHint::Dot::None);
+    QVERIFY(Air::GroupHint::make(offline).sendWaits());
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(offline), offline),
+             QStringLiteral("No connection to the group: you can send once it connects"));
+    // Without a connection to the group, the line says when our own node is the reason; Send
+    // waits all the same.
+    const Air::GroupHint selfConnecting = Air::GroupHint::make(offline, Air::NetworkState::Connecting);
+    QCOMPARE(selfConnecting.kind, Kind::SelfConnecting);
+    QCOMPARE(selfConnecting.dot, Air::ComposeHint::Dot::None);
+    QVERIFY(selfConnecting.sendWaits());
+    QCOMPARE(
+        AirStrings::groupHintText(selfConnecting, offline),
+        QStringLiteral(
+            "No connection to the group: the app is connecting. You can send once it connects"));
+    const Air::GroupHint selfOffline = Air::GroupHint::make(offline, Air::NetworkState::Offline);
+    QCOMPARE(selfOffline.kind, Kind::SelfOffline);
+    QVERIFY(selfOffline.sendWaits());
+    QCOMPARE(AirStrings::groupHintText(selfOffline, offline),
+             QStringLiteral("No connection to the group: this computer has no network. You can "
+                            "send once it is back"));
+    QCOMPARE(Air::GroupHint::make(offline, Air::NetworkState::Relay).kind, Kind::Offline);
+    // A group still connected (members on the same local network) keeps its words: a message
+    // sent then reaches them.
+    QCOMPARE(Air::GroupHint::make(all, Air::NetworkState::Offline).kind, Kind::All);
+    QVERIFY(!Air::GroupHint::make(all, Air::NetworkState::Connecting).sendWaits());
+    // Someone gets it now: Send goes.
+    QVERIFY(!Air::GroupHint::make(all).sendWaits());
+    QVERIFY(!Air::GroupHint::make(pair).sendWaits());
+    QVERIFY(!Air::GroupHint::make(Air::GroupReach::make(9, 9, 4, true)).sendWaits());
+
+    use(QStringLiteral("ru"));
+    // 21 takes the form of one in Russian; it is still not "the other member".
+    const Air::GroupReach twentyOne = Air::GroupReach::make(22, 22, 21, true);
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(twentyOne), twentyOne),
+             QStringLiteral("Сразу получат все 21: все в сети"));
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(pair), pair),
+             QStringLiteral("Второй участник в сети и получит сразу"));
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(nobody), nobody),
+             QStringLiteral(
+                 "Больше никого нет в сети: отправить получится, когда кто-нибудь появится"));
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(offline), offline),
+             QStringLiteral("Нет связи с группой: отправить получится, когда связь появится"));
+    QCOMPARE(AirStrings::groupHintText(selfConnecting, offline),
+             QStringLiteral("Нет связи с группой: приложение подключается. Отправить получится, "
+                            "когда связь появится"));
+    QCOMPARE(
+        AirStrings::groupHintText(selfOffline, offline),
+        QStringLiteral(
+            "Нет связи с группой: у компьютера нет сети. Отправить получится, когда она появится"));
+}
+
+void TestAirGroup::countsNeverContradictEachOther()
+{
+    // The roster arrived before the peer count did: the known members count.
+    QCOMPARE(Air::GroupReach::make(0, 4, 2, true).total, 4);
+    // Never fewer than you.
+    QCOMPARE(Air::GroupReach::make(0, 0, 0, true).total, 1);
+    // More online than there are others is capped, so "5 of 3" cannot happen.
+    const Air::GroupReach capped = Air::GroupReach::make(4, 4, 9, true);
+    QCOMPARE(capped.online, 3);
+    QCOMPARE(AirStrings::groupHintText(Air::GroupHint::make(capped), capped),
+             QStringLiteral("All 3 get it now: everyone is online"));
+    QCOMPARE(Air::GroupReach::make(4, 4, -2, true).online, 0);
+}
+
+/**
+ * 0.2.56: toxcore's connection (-1 disconnected, 0 connecting, 1 connected) and its peer count,
+ * which counts you too: a text goes to a group that is not disconnected and confirmed someone else,
+ * one still connecting too (a founder's group back from the save, which its members reach), never
+ * to one with you alone (a group just made, or every member timed out), nor when the count failed
+ * (UINT32_MAX).
+ */
+void TestAirGroup::aTextGoesOnlyOnceTheGroupConfirmedSomeoneElse()
+{
+    QVERIFY(Air::groupTakesText(1, 2));
+    QVERIFY(Air::groupTakesText(1, 50));
+    QVERIFY(Air::groupTakesText(0, 2));
+    QVERIFY(!Air::groupTakesText(1, 1));
+    QVERIFY(!Air::groupTakesText(1, 0));
+    QVERIFY(!Air::groupTakesText(1, std::numeric_limits<quint32>::max()));
+    QVERIFY(!Air::groupTakesText(0, std::numeric_limits<quint32>::max()));
+    QVERIFY(!Air::groupTakesText(0, 1));
+    QVERIFY(!Air::groupTakesText(-1, 2));
+}
+
+/**
+ * 0.2.56: the page counts a member online only while toxcore has a path to them: direct (UDP), or
+ * through a relay of the groups. toxcore says TCP for every other member it lists, as for two
+ * members who never reached each other: the page said "2 online" and "all 2 get it at once" to one
+ * of them while neither got the other's texts.
+ */
+void TestAirGroup::aMemberIsReachableDirectlyOrThroughARelayOfTheGroups()
+{
+    // TOX_CONNECTION_NONE, TOX_CONNECTION_TCP and TOX_CONNECTION_UDP.
+    constexpr int none = 0;
+    constexpr int tcp = 1;
+    constexpr int udp = 2;
+    QVERIFY(Air::groupPeerReachable(udp, 0));
+    QVERIFY(Air::groupPeerReachable(udp, 3));
+    QVERIFY(Air::groupPeerReachable(tcp, 1));
+    QVERIFY(!Air::groupPeerReachable(tcp, 0));
+    QVERIFY(!Air::groupPeerReachable(none, 3));
+
+    // What the head and the line under the field say then: one of the two others online.
+    const Air::GroupReach reach = Air::GroupReach::make(3, 3, 1, true);
+    QCOMPARE(Air::GroupHint::make(reach).kind, Air::GroupHint::Kind::Some);
+}
+
+void TestAirGroup::observersAndTheVoiceStateDecideWhoWrites()
+{
+    using Air::ComposeRight;
+    using Air::GroupRole;
+    using Air::GroupVoice;
+    for (const GroupVoice voice : {GroupVoice::All, GroupVoice::Moderators, GroupVoice::Founder}) {
+        QCOMPARE(Air::composeRight(GroupRole::Observer, voice), ComposeRight::Observer);
+    }
+    QCOMPARE(Air::composeRight(GroupRole::Member, GroupVoice::All), ComposeRight::Write);
+    QCOMPARE(Air::composeRight(GroupRole::Member, GroupVoice::Moderators),
+             ComposeRight::ModeratorsOnly);
+    QCOMPARE(Air::composeRight(GroupRole::Moderator, GroupVoice::Moderators), ComposeRight::Write);
+    QCOMPARE(Air::composeRight(GroupRole::Founder, GroupVoice::Moderators), ComposeRight::Write);
+    QCOMPARE(Air::composeRight(GroupRole::Moderator, GroupVoice::Founder), ComposeRight::FounderOnly);
+    QCOMPARE(Air::composeRight(GroupRole::Founder, GroupVoice::Founder), ComposeRight::Write);
+
+    QVERIFY(AirStrings::groupReadOnlyText(ComposeRight::Write).isEmpty());
+    QVERIFY(AirStrings::groupAskText(ComposeRight::Write).isEmpty());
+    QCOMPARE(AirStrings::groupReadOnlyText(ComposeRight::Observer),
+             QStringLiteral(
+                 "Read only. You are an observer: a moderator can give you the right to write."));
+    QCOMPARE(AirStrings::groupAskText(ComposeRight::Observer),
+             QStringLiteral("Write to a moderator"));
+    QCOMPARE(AirStrings::groupAskText(ComposeRight::ModeratorsOnly),
+             QStringLiteral("Write to a moderator"));
+    QCOMPARE(AirStrings::groupAskText(ComposeRight::FounderOnly),
+             QStringLiteral("Write to the founder"));
+
+    // toxcore refuses an observer's private messages and drops them on the other side, so the
+    // button waits for an observer even with moderators online; otherwise only for nobody to ask.
+    const QString observerWaits = QStringLiteral(
+        "An observer cannot write here, not even privately: ask a moderator outside the group.");
+    QCOMPARE(AirStrings::groupAskUnavailableText(ComposeRight::Observer, false), observerWaits);
+    QCOMPARE(AirStrings::groupAskUnavailableText(ComposeRight::Observer, true), observerWaits);
+    QVERIFY(AirStrings::groupAskUnavailableText(ComposeRight::ModeratorsOnly, false).isEmpty());
+    QCOMPARE(AirStrings::groupAskUnavailableText(ComposeRight::ModeratorsOnly, true),
+             QStringLiteral("No moderator of this group is known yet"));
+    QCOMPARE(AirStrings::groupAskUnavailableText(ComposeRight::FounderOnly, true),
+             QStringLiteral("No moderator of this group is known yet"));
+    QVERIFY(AirStrings::groupAskUnavailableText(ComposeRight::Write, true).isEmpty());
+
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::groupReadOnlyText(ComposeRight::Observer),
+             QStringLiteral("Только чтение. Вы наблюдатель: право писать может дать модератор."));
+    QCOMPARE(AirStrings::groupAskText(ComposeRight::Observer),
+             QStringLiteral("Написать модератору"));
+    QCOMPARE(
+        AirStrings::groupAskUnavailableText(ComposeRight::Observer, false),
+        QStringLiteral(
+            "Наблюдатель не может писать здесь, даже лично: попросите модератора вне группы."));
+}
+
+/**
+ * KHANDAQ (inbox #13, 27.11): a rename sets the topic, which toxcore lets an observer never set,
+ * and only the founder and the moderators while the topic lock is on, as it is in a new group.
+ * Where toxcore refuses it all the same, the error says the name was not changed.
+ */
+void TestAirGroup::onlyWhoMaySetTheTopicRenamesTheGroup()
+{
+    using Air::GroupRole;
+    for (const bool locked : {true, false}) {
+        QVERIFY(Air::canRenameGroup(GroupRole::Founder, locked));
+        QVERIFY(Air::canRenameGroup(GroupRole::Moderator, locked));
+        QVERIFY(!Air::canRenameGroup(GroupRole::Observer, locked));
+    }
+    QVERIFY(!Air::canRenameGroup(GroupRole::Member, true));
+    QVERIFY(Air::canRenameGroup(GroupRole::Member, false));
+
+    using AirStrings::Text;
+    QCOMPARE(AirStrings::text(Text::ErrorGroupRenameTitle),
+             QStringLiteral("Couldn't change the name"));
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::text(Text::ErrorGroupRenameTitle),
+             QStringLiteral("Не удалось сменить название"));
+    use(QStringLiteral("ar"));
+    QCOMPARE(AirStrings::text(Text::ErrorGroupRenameTitle), QStringLiteral("تعذّر تغيير الاسم"));
+    use(QStringLiteral("zh_CN"));
+    QCOMPARE(AirStrings::text(Text::ErrorGroupRenameTitle), QStringLiteral("无法更改名称"));
+}
+
+void TestAirGroup::founderAndModeratorsChangeRolesWithinTheirRights()
+{
+    using Air::GroupRole;
+    using Air::MemberAction;
+    const QVector<GroupRole> roles = {GroupRole::Founder, GroupRole::Moderator, GroupRole::Member,
+                                      GroupRole::Observer};
+    for (const GroupRole target : roles) {
+        for (const GroupRole role : roles) {
+            QVERIFY2(!Air::canSetRole(role, target, GroupRole::Member), "a member manages nothing");
+            QVERIFY2(!Air::canSetRole(role, target, GroupRole::Observer),
+                     "an observer manages nothing");
+            QVERIFY2(!Air::canSetRole(GroupRole::Founder, target, GroupRole::Founder),
+                     "nobody is made founder");
+            QVERIFY2(!Air::canSetRole(role, GroupRole::Founder, GroupRole::Founder),
+                     "the founder's role stays");
+        }
+        QVERIFY(!Air::canRemove(target, GroupRole::Member));
+        QVERIFY(!Air::canRemove(target, GroupRole::Observer));
+    }
+    QCOMPARE(Air::roleRank(GroupRole::Founder), 0);
+    QCOMPARE(Air::roleRank(GroupRole::Observer), 3);
+
+    using Actions = QVector<MemberAction>;
+    QCOMPARE(Air::memberActions(GroupRole::Member, GroupRole::Founder),
+             Actions({MemberAction::MakeModerator, MemberAction::MakeObserver, MemberAction::Remove}));
+    QCOMPARE(Air::memberActions(GroupRole::Moderator, GroupRole::Founder),
+             Actions({MemberAction::MakeMember, MemberAction::MakeObserver, MemberAction::Remove}));
+    QCOMPARE(Air::memberActions(GroupRole::Observer, GroupRole::Founder),
+             Actions({MemberAction::MakeModerator, MemberAction::MakeMember, MemberAction::Remove}));
+    QVERIFY(Air::memberActions(GroupRole::Founder, GroupRole::Founder).isEmpty());
+
+    QCOMPARE(Air::memberActions(GroupRole::Member, GroupRole::Moderator),
+             Actions({MemberAction::MakeObserver, MemberAction::Remove}));
+    QCOMPARE(Air::memberActions(GroupRole::Observer, GroupRole::Moderator),
+             Actions({MemberAction::MakeMember, MemberAction::Remove}));
+    QVERIFY2(Air::memberActions(GroupRole::Moderator, GroupRole::Moderator).isEmpty(),
+             "moderators do not manage each other");
+    QVERIFY(Air::memberActions(GroupRole::Founder, GroupRole::Moderator).isEmpty());
+    QVERIFY(Air::memberActions(GroupRole::Member, GroupRole::Member).isEmpty());
+
+    GroupRole role = GroupRole::Member;
+    QVERIFY(Air::actionRole(MemberAction::MakeObserver, &role));
+    QCOMPARE(role, GroupRole::Observer);
+    QVERIFY(!Air::actionRole(MemberAction::Remove, &role));
+}
+
+void TestAirGroup::everyChangeIsAskedInOneSentenceAndToldOnceDone()
+{
+    using Air::MemberAction;
+    QCOMPARE(AirStrings::memberActionTitle(MemberAction::MakeModerator, QStringLiteral("Amina")),
+             QStringLiteral("Make Amina a moderator?"));
+    QCOMPARE(AirStrings::memberActionMessage(MemberAction::MakeModerator),
+             QStringLiteral("A moderator makes members observers and back and can remove them."));
+    QCOMPARE(AirStrings::memberActionDone(MemberAction::MakeModerator, QStringLiteral("Amina")),
+             QStringLiteral("Amina is a moderator now"));
+    QCOMPARE(AirStrings::memberActionTitle(MemberAction::Remove, QStringLiteral("Omar")),
+             QStringLiteral("Remove Omar from the group?"));
+    QCOMPARE(AirStrings::memberActionDone(MemberAction::Remove, QStringLiteral("Omar")),
+             QStringLiteral("Omar is no longer in the group"));
+
+    use(QStringLiteral("ru"));
+    // The name stays as it is written, so it opens the question instead of taking a case ending.
+    QCOMPARE(AirStrings::memberActionTitle(MemberAction::MakeObserver, QStringLiteral("Амина")),
+             QStringLiteral("Амина: сделать наблюдателем?"));
+    QCOMPARE(AirStrings::memberActionDone(MemberAction::MakeMember, QStringLiteral("Омар")),
+             QStringLiteral("Омар теперь участник"));
+    QCOMPARE(AirStrings::groupRoleExplanation(Air::GroupRole::Observer),
+             QStringLiteral(
+                 "Вы наблюдатель: читаете группу, но писать не можете. Право писать может "
+                 "дать модератор."));
+}
+
+void TestAirGroup::invitationListPutsThoseOnlineFirst()
+{
+    const QVector<Air::InviteCandidate> candidates = {
+        candidate(1, QStringLiteral("Yusuf"), false), candidate(2, QStringLiteral("Bilal"), true),
+        candidate(3, QStringLiteral("Amina"), true),  candidate(4, QStringLiteral("Timur"), true),
+        candidate(5, QStringLiteral("Aisha"), false), candidate(-1, QStringLiteral("Zaid"), true),
+    };
+    QStringList order;
+    for (const Air::InviteCandidate& one : Air::arrangedInvites(candidates, QString())) {
+        order.append(one.name);
+    }
+    QCOMPARE(order, QStringList({"Amina", "Bilal", "Timur", "Aisha", "Yusuf", "Zaid"}));
+    const QVector<Air::InviteCandidate> found =
+        Air::arrangedInvites(candidates, QStringLiteral("AMI"));
+    QCOMPARE(found.size(), 1);
+    QCOMPARE(found.first().name, QStringLiteral("Amina"));
+
+    QVERIFY(candidate(3, QStringLiteral("Amina"), true).canInvite());
+    // KHANDAQ (0.2.60): the invitation of a contact offline waits for them on this device.
+    QVERIFY2(candidate(1, QStringLiteral("Yusuf"), false).canInvite(),
+             "a contact offline is invited too");
+    QVERIFY2(!candidate(-1, QStringLiteral("Zaid"), true).canInvite(),
+             "no friend number, nothing to send it over");
+}
+
+void TestAirGroup::sentInvitationsAreCounted()
+{
+    using AirStrings::Text;
+    QCOMPARE(AirStrings::text(Text::InviteSent, 1), QStringLiteral("Invitation sent"));
+    QCOMPARE(AirStrings::text(Text::InviteSent, 3), QStringLiteral("3 invitations sent"));
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::text(Text::InviteSent, 1), QStringLiteral("Отправлено 1 приглашение"));
+    QCOMPARE(AirStrings::text(Text::InviteSent, 3), QStringLiteral("Отправлено 3 приглашения"));
+    QCOMPARE(AirStrings::text(Text::InviteSent, 5), QStringLiteral("Отправлено 5 приглашений"));
+    QCOMPARE(AirStrings::text(Text::InviteLater, 1),
+             QStringLiteral("1 приглашение уйдёт при появлении в сети"));
+    QCOMPARE(AirStrings::text(Text::InviteLater, 21),
+             QStringLiteral("21 приглашение уйдёт при появлении в сети"));
+    QCOMPARE(AirStrings::text(Text::InviteLater, 2),
+             QStringLiteral("2 приглашения уйдут при появлении в сети"));
+    QCOMPARE(AirStrings::text(Text::InviteWhenOnline),
+             QStringLiteral("получит приглашение, когда появится"));
+    use(QStringLiteral("en"));
+    QCOMPARE(AirStrings::text(Text::InviteLater, 1),
+             QStringLiteral("Invitation will go once the contact is online"));
+    QCOMPARE(AirStrings::text(Text::InviteLater, 2),
+             QStringLiteral("2 invitations will go once the contacts are online"));
+}
+
+void TestAirGroup::invitationsForOfflineContactsWaitOnThisDevice()
+{
+    using Air::LocalStore;
+    const QDateTime now = QDateTime::fromMSecsSinceEpoch(1800000000000);
+    const auto friendKey = [](int index) {
+        return QStringLiteral("%1").arg(index, 64, 16, QLatin1Char('0')).toUpper();
+    };
+    LocalStore store;
+    QVERIFY2(!store.save().contains("outgoingInvites"), "a store without any writes no field");
+
+    // Kept once, whatever the case of the keys; keys that are not keys are not kept.
+    QVERIFY(store.keepOutgoingInvite(peerKey.toLower(), groupKey.toLower(), now, now));
+    QVERIFY(!store.keepOutgoingInvite(peerKey, groupKey, now.addSecs(60), now.addSecs(60)));
+    QVERIFY(!store.keepOutgoingInvite(QStringLiteral("1B3D"), groupKey, now, now));
+    QVERIFY(!store.keepOutgoingInvite(peerKey, QString(), now, now));
+    QVERIFY(store.keepOutgoingInvite(otherPeerKey, groupKey, now.addSecs(60), now.addSecs(60)));
+    QCOMPARE(store.outgoingInvites().size(), 2);
+    QCOMPARE(store.outgoingInvites().first().friendKey, peerKey);
+    QCOMPARE(store.outgoingInvites().first().groupKey, groupKey);
+    QCOMPARE(store.outgoingInvites().first().date, now.toMSecsSinceEpoch());
+
+    // Kept with the profile; one asked for more than thirty days before the start goes.
+    LocalStore reloaded;
+    reloaded.load(store.save(), now.addDays(10));
+    QVERIFY(reloaded.outgoingInvites() == store.outgoingInvites());
+    LocalStore late;
+    late.load(store.save(), now.addDays(31));
+    QVERIFY(late.outgoingInvites().isEmpty());
+    // And while the app runs.
+    LocalStore running;
+    running.load(store.save(), now);
+    QVERIFY(!running.pruneOutgoingInvites(now.addDays(29)));
+    QVERIFY(running.pruneOutgoingInvites(now.addDays(30).addSecs(30)));
+    QCOMPARE(running.outgoingInvites().size(), 1);
+    QCOMPARE(running.outgoingInvites().first().friendKey, otherPeerKey);
+
+    // Sent: it goes, once.
+    QVERIFY(reloaded.dropOutgoingInvite(otherPeerKey.toLower(), groupKey));
+    QVERIFY(!reloaded.dropOutgoingInvite(otherPeerKey, groupKey));
+    QCOMPARE(reloaded.outgoingInvites().size(), 1);
+
+    // A contact removed takes theirs along; a group left takes its own.
+    LocalStore forgetting;
+    forgetting.load(store.save(), now);
+    QVERIFY(forgetting.forget(peerKey));
+    QCOMPARE(forgetting.outgoingInvites().size(), 1);
+    QCOMPARE(forgetting.outgoingInvites().first().friendKey, otherPeerKey);
+    QVERIFY(forgetting.forgetGroup(groupKey));
+    QVERIFY(forgetting.outgoingInvites().isEmpty());
+    QVERIFY(!forgetting.save().contains("outgoingInvites"));
+
+    // At most outgoingInviteLimit; the oldest make room.
+    LocalStore many;
+    for (int index = 0; index < LocalStore::outgoingInviteLimit + 3; ++index) {
+        QVERIFY(many.keepOutgoingInvite(friendKey(index), groupKey, now, now));
+    }
+    QCOMPARE(many.outgoingInvites().size(), LocalStore::outgoingInviteLimit);
+    QCOMPARE(many.outgoingInvites().first().friendKey, friendKey(3));
+}
+
+void TestAirGroup::privacyIsSaidWithItsConsequence()
+{
+    QCOMPARE(AirStrings::groupPrivacyText(Air::GroupPrivacy::InviteOnly),
+             QStringLiteral("By invitation only"));
+    QCOMPARE(AirStrings::groupPrivacyNote(Air::GroupPrivacy::Open),
+             QStringLiteral("Anyone who has the group key can join, no invitation needed."));
+    // A group by invitation only cannot be joined with its key, and says so.
+    QCOMPARE(AirStrings::groupPrivacyNote(Air::GroupPrivacy::InviteOnly),
+             QStringLiteral("Only people invited by a member can join. "
+                            "The group key alone does not let anyone in."));
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::groupPrivacyText(Air::GroupPrivacy::InviteOnly),
+             QStringLiteral("Только по приглашению"));
+    QCOMPARE(AirStrings::groupPrivacyNote(Air::GroupPrivacy::InviteOnly),
+             QStringLiteral("Войти можно только по приглашению кого-то из участников. "
+                            "Одного ключа группы для этого мало."));
+}
+
+void TestAirGroup::nameIsOneLineAndFitsInFortyEightBytes()
+{
+    QCOMPARE(Air::cleanGroupName(QStringLiteral("  Book\nclub \r\n2026 ")),
+             QStringLiteral("Book club 2026"));
+    QCOMPARE(Air::groupNameOverflow(QString(48, QLatin1Char('a'))), 0);
+    QCOMPARE(Air::groupNameOverflow(QString(50, QLatin1Char('a'))), 2);
+    // Cyrillic takes two bytes a letter: 25 letters are 50 bytes.
+    QCOMPARE(Air::groupNameOverflow(QString(25, QChar(0x0436))), 2);
+    QCOMPARE(Air::groupNameOverflow(QString(24, QChar(0x0436))), 0);
+    // Trimmed before it is counted.
+    QCOMPARE(Air::groupNameOverflow(QStringLiteral("  ") + QString(48, QLatin1Char('a'))
+                                    + QStringLiteral("  ")),
+             0);
+    QCOMPARE(Air::groupNameLimitBytes, 48);
+}
+
+/**
+ * KHANDAQ (inbox #13, 27.11): a group has one name, which Rename in its dossier changes later. The
+ * note under the name of a new group speaks of no topic beside it, and the transcript says that the
+ * group was renamed, in the four languages of the app.
+ */
+void TestAirGroup::aGroupHasOneNameThatChangesLater()
+{
+    using AirStrings::Text;
+    // The line GroupChatForm::onTitleChanged writes.
+    const auto renamed = [](const QString& member, const QString& name) -> QString {
+        SystemMessage line;
+        line.messageType = SystemMessageType::titleChanged;
+        line.args[0] = member;
+        line.args[1] = name;
+        return line.toString();
+    };
+
+    QCOMPARE(AirStrings::text(Text::NewGroupNameNote),
+             QStringLiteral("Everyone you invite sees it. You can change it later in the group "
+                            "dossier."));
+    QCOMPARE(renamed(QStringLiteral("Amina"), QStringLiteral("Reading circle")),
+             QStringLiteral("Amina renamed the group to Reading circle"));
+    // A "%1" or a "%2" in a name is part of the name.
+    QCOMPARE(renamed(QStringLiteral("Amina %2"), QStringLiteral("Book club %1")),
+             QStringLiteral("Amina %2 renamed the group to Book club %1"));
+
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::text(Text::NewGroupNameNote),
+             QStringLiteral(
+                 "Его увидят все приглашённые. Потом его можно поменять в досье группы."));
+    QCOMPARE(renamed(QStringLiteral("Amina"), QStringLiteral("Книжный клуб")),
+             QStringLiteral("Amina переименовал(а) группу: Книжный клуб"));
+
+    use(QStringLiteral("ar"));
+    QCOMPARE(AirStrings::text(Text::NewGroupNameNote),
+             QStringLiteral("سيراه كل من تدعوهم. يمكنك تغييره لاحقًا من ملف المجموعة."));
+    QCOMPARE(renamed(QStringLiteral("Amina"), QStringLiteral("Reading circle")),
+             QStringLiteral("Amina غيّر اسم المجموعة إلى Reading circle"));
+
+    use(QStringLiteral("zh_CN"));
+    QCOMPARE(AirStrings::text(Text::NewGroupNameNote),
+             QStringLiteral("你邀请的每个人都会看到它。之后可以在群组资料中更改。"));
+    QCOMPARE(renamed(QStringLiteral("Amina"), QStringLiteral("Reading circle")),
+             QStringLiteral("Amina 将群组名称改为 Reading circle"));
+}
+
+void TestAirGroup::counterShowsTheLastTenthOfAGroupMessage()
+{
+    QCOMPARE(Air::groupMessageLimitBytes, 1372);
+    QVERIFY(!Air::composeRoom(0, Air::groupMessageLimitBytes).shown);
+    QVERIFY(!Air::composeRoom(1234, Air::groupMessageLimitBytes).shown);
+    QVERIFY(Air::composeRoom(1235, Air::groupMessageLimitBytes).shown);
+    QCOMPARE(Air::composeRoom(1235, Air::groupMessageLimitBytes).left, 137);
+    QCOMPARE(Air::composeRoom(1372, Air::groupMessageLimitBytes).left, 0);
+    // Over the limit: toxcore would refuse it, so Send waits and the counter says by how much.
+    QCOMPARE(Air::composeRoom(1400, Air::groupMessageLimitBytes).left, -28);
+    QCOMPARE(AirStrings::groupCounterText(-28),
+             QStringLiteral("28 bytes over the limit of a group message"));
+    QCOMPARE(AirStrings::groupCounterText(-1),
+             QStringLiteral("1 byte over the limit of a group message"));
+}
+
+void TestAirGroup::groupKeyIsCleanedLikeAnIdOfItsOwnLength()
+{
+    // As pasted from the dossier, the QR code or a message: case, spaces, the prefix of the code.
+    QCOMPARE(Air::cleanHex(groupKey.toLower(), Air::toxKeyHexLength), groupKey);
+    QCOMPARE(Air::cleanHex(Air::keyLines(groupKey), Air::toxKeyHexLength), groupKey);
+    QCOMPARE(Air::cleanHex(QStringLiteral("khandaq:group:") + groupKey.toLower(), Air::toxKeyHexLength),
+             groupKey);
+    QCOMPARE(Air::cleanHex(QStringLiteral("the key: ") + groupKey + QStringLiteral(", join us"),
+                           Air::toxKeyHexLength),
+             groupKey);
+    // Never longer than a key, and a part of one stays a part.
+    QCOMPARE(Air::cleanHex(groupKey + QStringLiteral("ABCD"), Air::toxKeyHexLength), groupKey);
+    QCOMPARE(Air::cleanHex(groupKey.left(10), Air::toxKeyHexLength), groupKey.left(10));
+
+    // The key field groups it by four, like the ID field, and stops at 64.
+    const Air::IdFieldState typed =
+        Air::IdFieldState::regroup(groupKey.left(9).toLower(), 9, Air::toxKeyHexLength);
+    QCOMPARE(typed.text, groupKey.left(4) + QLatin1Char(' ') + groupKey.mid(4, 4) + QLatin1Char(' ')
+                             + groupKey.mid(8, 1));
+    QCOMPARE(typed.caret, typed.text.size());
+    const Air::IdFieldState whole =
+        Air::IdFieldState::regroup(groupKey + QStringLiteral("FFFF"), 68, Air::toxKeyHexLength);
+    QCOMPARE(whole.text, Air::keyGroups(groupKey).join(QLatin1Char(' ')));
+}
+
+void TestAirGroup::privateMessagesStayOnThisDeviceUntilTheGroupIsLeft()
+{
+    using Air::LocalStore;
+    const QDateTime now = QDateTime::fromMSecsSinceEpoch(1800000000000);
+    LocalStore store;
+    LocalStore::PrivateLine line;
+    line.groupKey = groupKey.toLower();
+    line.peerKey = peerKey;
+    line.ours = true;
+    line.text = QStringLiteral("Assalamu alaikum, may I write in the group?");
+    line.date = now.toMSecsSinceEpoch();
+    QVERIFY(store.addPrivateLine(line));
+    line.ours = false;
+    line.text = QStringLiteral("Wa alaikum assalam, you can now.");
+    line.date += 60000;
+    QVERIFY(store.addPrivateLine(line));
+    LocalStore::PrivateLine other = line;
+    other.peerKey = otherPeerKey;
+    other.text = QStringLiteral("Another member");
+    QVERIFY(store.addPrivateLine(other));
+
+    // Keys that are not keys, and an empty text, are not kept.
+    LocalStore::PrivateLine bad = line;
+    bad.peerKey = QStringLiteral("1B3D");
+    QVERIFY(!store.addPrivateLine(bad));
+    bad = line;
+    bad.text.clear();
+    QVERIFY(!store.addPrivateLine(bad));
+
+    // Kept with the profile: the order, the side and the words come back in the next session.
+    LocalStore reloaded;
+    reloaded.load(store.save(), now);
+    const QVector<LocalStore::PrivateLine> lines = reloaded.privateLines(groupKey, peerKey);
+    QCOMPARE(lines.size(), 2);
+    QCOMPARE(lines.at(0).groupKey, groupKey);
+    QVERIFY(lines.at(0).ours);
+    QVERIFY(!lines.at(1).ours);
+    QCOMPARE(lines.at(1).text, QStringLiteral("Wa alaikum assalam, you can now."));
+    QCOMPARE(reloaded.privateLines(groupKey, otherPeerKey).size(), 1);
+
+    // Each conversation keeps its last privateLimit messages, the oldest go first.
+    for (int index = 0; index < LocalStore::privateLimit + 5; ++index) {
+        LocalStore::PrivateLine many = line;
+        many.text = QString::number(index);
+        QVERIFY(reloaded.addPrivateLine(many));
+    }
+    const QVector<LocalStore::PrivateLine> kept = reloaded.privateLines(groupKey, peerKey);
+    QCOMPARE(kept.size(), LocalStore::privateLimit);
+    QCOMPARE(kept.first().text, QStringLiteral("5"));
+    QCOMPARE(reloaded.privateLines(groupKey, otherPeerKey).size(), 1);
+
+    // Leaving the group takes its private messages and its mute along.
+    QVERIFY(reloaded.setMuted(true, groupKey));
+    QVERIFY(reloaded.isMuted(groupKey));
+    QVERIFY(reloaded.forgetGroup(groupKey));
+    QVERIFY(reloaded.privateLines(groupKey, peerKey).isEmpty());
+    QVERIFY(reloaded.privateLines(groupKey, otherPeerKey).isEmpty());
+    QVERIFY(!reloaded.isMuted(groupKey));
+    QVERIFY(!reloaded.forgetGroup(groupKey));
+}
+
+QTEST_GUILESS_MAIN(TestAirGroup)
+#include "airgroup_test.moc"

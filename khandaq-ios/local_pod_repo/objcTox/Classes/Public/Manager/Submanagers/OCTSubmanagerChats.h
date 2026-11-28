@@ -10,6 +10,21 @@
 @class OCTFriend;
 @class OCTMessageAbstract;
 
+/**
+ * KHANDAQ (0.2.64): someone added a reaction to one of OUR messages, in a 1:1 chat or in a group. Posted
+ * on the manager's notification center, on the main thread, with the keys below.
+ */
+FOUNDATION_EXPORT NSNotificationName const kOCTMessageReactionNotification;
+/// The chat of the reacted message.
+FOUNDATION_EXPORT NSString *const kOCTMessageReactionChatUniqueIdentifierKey;
+/// The reacted message (ours).
+FOUNDATION_EXPORT NSString *const kOCTMessageReactionMessageUniqueIdentifierKey;
+FOUNDATION_EXPORT NSString *const kOCTMessageReactionEmojiKey;
+/// The group member who reacted, as the group knows them; absent in a 1:1 chat.
+FOUNDATION_EXPORT NSString *const kOCTMessageReactionReactorNameKey;
+/// The event key of docs/PUSH_PREVIEWS.md (`r:<anchor>:<emoji>`), to match a push already shown for it.
+FOUNDATION_EXPORT NSString *const kOCTMessageReactionEventKeyKey;
+
 @protocol OCTSubmanagerChats <NSObject>
 
 /**
@@ -29,6 +44,14 @@
  * @warning Destructive operation! There is no way to restore messages after removal.
  */
 - (void)removeMessages:(NSArray<OCTMessageAbstract *> *)messages;
+
+/**
+ * KHANDAQ (inbox #10, 27.11): the messages of the chat removed on this device, by any of the removals (yours, for
+ * both, the other side's, in a group too), that a reply may still quote. Oldest first, each as
+ * "<date in ms> <uniqueIdentifier>": the date as a reply carries it, Int64(dateInterval * 1000), and the identifier a
+ * reply written here names its message by. The newest 500 of a chat; empty when there are none.
+ */
+- (NSArray<NSString *> *)deletedReplyTargetsInChat:(OCTChat *)chat NS_SWIFT_NAME(deletedReplyTargets(in:));
 
 /**
  * KHANDAQ (#179): delete an OWN 1:1 text message locally AND retract it on the peer
@@ -81,6 +104,29 @@
              failureBlock:(void (^)(NSError *error))userFailureBlock;
 
 /**
+ * Send the parts of one long text to specific chat, in order, each as sendMessageToChat sends a text.
+ *
+ * The receiver sorts a message by its msgV3 timestamp, which has whole seconds, so a text to a chat is
+ * stamped at least a second after the text sent to it before: the parts, sent within one second, and a
+ * text sent right after them keep their order there. Only the first part wakes a friend who is offline:
+ * its wake-up loop covers the text, and the push relay counts each wake.
+ *
+ * @param chat Chat send the parts to.
+ * @param parts Texts that each fit one message.
+ * @param type Type of message to send.
+ * @param successBlock Block called for each part that was successfully sent, in order.
+ * @param message Message that was sent.
+ * @param index Index of the part in `parts`.
+ * @param failureBlock Block called for each part submanager failed to send.
+ * @param error Error that occurred. See OCTToxErrorFriendSendMessage for all error codes.
+ */
+- (void)sendMessagePartsToChat:(OCTChat *)chat
+                         parts:(NSArray<NSString *> *)parts
+                          type:(OCTToxMessageType)type
+                  successBlock:(void (^)(OCTMessageAbstract *message, NSInteger index))userSuccessBlock
+                  failureBlock:(void (^)(NSError *error, NSInteger index))userFailureBlock;
+
+/**
  * Trigger PUSH Message to yourself
  */
 - (void)sendOwnPush;
@@ -113,6 +159,28 @@
  * @return YES on success, NO on failure.
  */
 - (BOOL)setIsTyping:(BOOL)isTyping inChat:(OCTChat *)chat error:(NSError **)error;
+
+/**
+ * KHANDAQ (0.2.57): tells the friend of a 1:1 chat that the newest message or file they sent has been seen
+ * (read receipt, "KQ" lossless packet 189). Call it only while the conversation is on screen with the app
+ * in the foreground and unlocked, never from a list preview, a notification or the background.
+ *
+ * Does nothing for a group, the Saved chat, or when the newest of their messages and files that has an id
+ * has been reported already. At most one receipt a second leaves for a friend, the later one replacing the
+ * one that waits; while the friend is offline, or the send fails, it waits in the profile and leaves when
+ * they connect.
+ */
+- (void)reportSeenInChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (ideas 1): whether read receipts leave this device at all (the app's Settings > Privacy > Send
+ * read receipts; YES until set). With NO, reportSeenInChat: does nothing and a receipt that waits for a
+ * friend who was offline is dropped instead of leaving when they connect. Set it again for every new
+ * manager: it is not stored in the profile.
+ *
+ * @param sends YES to send read receipts, NO never to send one.
+ */
+- (void)setSendsSeenReceipts:(BOOL)sends;
 
 /**
  * Retry stale undelivered direct messages (watchdog tick, ~5s cadence).

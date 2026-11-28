@@ -37,15 +37,24 @@ public class ChatCaptionHelper
     // sender clocks and receive clocks must not be mixed: an incoming msgV3 TEXT can carry the
     // sender's timestamp while the FILE row carries receive time (or vice versa). Accept the pair
     // if EITHER metric places the text 0..5s after the file.
-    private static boolean within_window(final long file_ts, final long text_ts)
+    // KHANDAQ (QA 02.10): 0 means "not set" and must never match. An outgoing FILE row never gets a
+    // rcvd_timestamp and an outgoing TEXT keeps 0 until the peer's receipt, so ANY text sent after a
+    // photo (a minute later, say) counted as "0 s apart" and was folded into the photo as its caption.
+    // The receipt then set the text's timestamp, the text row re-rendered on its own, and the photo
+    // above still showed it — the same text twice until the chat was reopened.
+    static boolean within_window(final long file_ts, final long text_ts)
     {
+        if ((file_ts <= 0) || (text_ts <= 0))
+        {
+            return false;
+        }
         final long delta = text_ts - file_ts;
         return (delta >= 0) && (delta <= CAPTION_WINDOW_MS);
     }
 
     // ---------------------------------- 1:1 chats ----------------------------------
 
-    private static boolean is_caption_pair(final Message file_msg, final Message text_msg)
+    static boolean is_caption_pair(final Message file_msg, final Message text_msg)
     {
         if ((file_msg == null) || (text_msg == null))
         {
@@ -77,8 +86,31 @@ public class ChatCaptionHelper
         {
             return false;
         }
-        return within_window(file_msg.sent_timestamp, text_msg.sent_timestamp)
-               || within_window(file_msg.rcvd_timestamp, text_msg.rcvd_timestamp);
+        if (within_window(file_msg.sent_timestamp, text_msg.sent_timestamp))
+        {
+            return true;
+        }
+        // On an OUTGOING 1:1 row rcvd_timestamp is the peer's receipt time (never set on a FILE, and
+        // stored in seconds in Favorites), not when the row was written — a caption we send is paired
+        // by sent_timestamp alone, only incoming rows may fall back to the receive clock.
+        return (file_msg.direction == 0) && within_window(file_msg.rcvd_timestamp, text_msg.rcvd_timestamp);
+    }
+
+    // KHANDAQ (QA live, F3): whether a 1:1 file row shows its photo or video inline in this transfer state,
+    // as the row holders and AirFileEntry draw it: ours from the moment it is sent until it is cancelled
+    // (iOS isFileDisplayedInline: outgoing, or ready), theirs once it is here. Ours used to merge only
+    // once delivered, so right after sending the caption stood as an entry of its own under the photo,
+    // and was folded into it (styled differently) by a later rebind.
+    static boolean shows_media_inline(final int direction, final int state, final long filedb_id,
+                                      final long filetransfer_id)
+    {
+        if (direction == 1)
+        {
+            // a cancelled send (over, no file row) draws a file row, not its photo
+            return (state != TOX_FILE_CONTROL_CANCEL.value) || (filedb_id != -1);
+        }
+        // theirs: by the rule MessagelistAdapter picks the row holder with
+        return HelperFiletransfer.incoming_file_is_here(state, filedb_id, filetransfer_id);
     }
 
     private static boolean file_shows_inline_media(final Context c, final Message m)
@@ -87,11 +119,7 @@ public class ChatCaptionHelper
         {
             return false;
         }
-        if (m.state != TOX_FILE_CONTROL_CANCEL.value)
-        {
-            return false;
-        }
-        if (m.filedb_id == -1)
+        if (!shows_media_inline(m.direction, m.state, m.filedb_id, m.filetransfer_id))
         {
             return false;
         }

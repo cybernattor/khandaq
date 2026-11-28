@@ -4,6 +4,7 @@
 
 #import "OCTSubmanagerChatsImpl.h"
 #import "OCTPushUrlValidator.h"
+#import "OCTPushPreview.h"
 #import "OCTSubmanagerFriends.h"
 #import "OCTSubmanagerFiles.h"
 #import "OCTTox.h"
@@ -13,11 +14,14 @@
 #import "OCTMessageFile.h"
 #import "OCTChat.h"
 #import "OCTFriend.h"
+#import "OCTGroupPeer.h"
 #import "OCTLogging.h"
 #import "OCTSendMessageOperation.h"
+#import "OCTSeenReceipt.h"
 #import "OCTTox+Private.h"
 #import "OCTToxOptions+Private.h"
 #import <CommonCrypto/CommonHMAC.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
 #if __has_include(<Firebase/Firebase.h>)
 #import <Firebase/Firebase.h>
@@ -30,8 +34,22 @@ static void triggerPush(NSString *used_pushToken,
                         NSString *msgv3HashHex,
                         OCTSubmanagerChatsImpl *strongSelf,
                         OCTChat *chat);
+static void triggerPushWithPreview(NSString *used_pushToken,
+                                   NSString *msgv3HashHex,
+                                   OCTSubmanagerChatsImpl *strongSelf,
+                                   OCTChat *chat,
+                                   NSDictionary<NSString *, NSString *> *previewFields,
+                                   int maxAttempts);
 static NSString *khandaqAppendRelayAuth(NSString *baseURL);
 static NSMutableURLRequest *khandaqBuildWakeRequest(NSString *pushToken);
+static void khandaqAddPreviewToWakeRequest(NSMutableURLRequest *request, NSDictionary<NSString *, NSString *> *previewFields);
+
+NSNotificationName const kOCTMessageReactionNotification = @"kOCTMessageReactionNotification";
+NSString *const kOCTMessageReactionChatUniqueIdentifierKey = @"chatUniqueIdentifier";
+NSString *const kOCTMessageReactionMessageUniqueIdentifierKey = @"messageUniqueIdentifier";
+NSString *const kOCTMessageReactionEmojiKey = @"emoji";
+NSString *const kOCTMessageReactionReactorNameKey = @"reactorName";
+NSString *const kOCTMessageReactionEventKeyKey = @"eventKey";
 int bin_to_hex(const char *bin_id, size_t bin_id_size, char *output);
 
 #pragma mark - KHANDAQ (audit A47) push.khandaq.org certificate pinning
@@ -160,9 +178,30 @@ static NSURLSession *khandaqPinnedPushSession(void)
     return session;
 }
 
+// KHANDAQ (review 0.2.56): how far ahead of the clock the msgV3 stamp of a text may run (see
+// +textStampAfterStamp:now:): far more than a long text needs (a part a second; a megabyte is some 800
+// parts), and a clock set back by more than this starts the stamps from it again.
+static const NSTimeInterval kOCTTextStampMaxLeadSec = 3600.0;
+
+// KHANDAQ (0.2.57): a read receipt leaves for a friend at most once a second; a later one replaces the one
+// that waits (SPEC: coalesce).
+static const NSTimeInterval kOCTSeenMinSendInterval = 1.0;
+// KHANDAQ (0.2.57): a reported arrival time further ahead of the clock than this was stamped by a clock
+// that has since been set back. It is let go, or nothing that came after it would be reported again until
+// the clock caught up with it.
+static const NSTimeInterval kOCTSeenReportedMaxLeadSec = 300.0;
+
 @interface OCTSubmanagerChatsImpl ()
 
 @property (strong, nonatomic, readonly) NSOperationQueue *sendMessageQueue;
+// KHANDAQ (review 0.2.56): the msgV3 stamp of the last text sent to each chat (chat id -> seconds).
+@property (strong, nonatomic, readonly) NSMutableDictionary<NSString *, NSNumber *> *lastTextStamps;
+// KHANDAQ (0.2.57): when a read receipt last left for each friend (public key -> CACurrentMediaTime()).
+@property (strong, nonatomic, readonly) NSMutableDictionary<NSString *, NSNumber *> *seenLastSendTimes;
+// KHANDAQ (0.2.57): the friends whose waiting read receipt leaves once their second is over (public keys).
+@property (strong, nonatomic, readonly) NSMutableSet<NSString *> *seenSendsScheduled;
+// KHANDAQ (ideas 1): NO once the person turned read receipts off (setSendsSeenReceipts:).
+@property (assign, nonatomic) BOOL sendsSeenReceipts;
 
 @end
 
@@ -179,8 +218,42 @@ static NSURLSession *khandaqPinnedPushSession(void)
 
     _sendMessageQueue = [NSOperationQueue new];
     _sendMessageQueue.maxConcurrentOperationCount = 1;
+    _lastTextStamps = [NSMutableDictionary new];
+    _seenLastSendTimes = [NSMutableDictionary new];
+    _seenSendsScheduled = [NSMutableSet new];
+    _sendsSeenReceipts = YES;
 
     return self;
+}
+
+/**
+ * KHANDAQ (review 0.2.56): the msgV3 stamp of a text, whole seconds the receiver sorts it by, given the
+ * stamp of the text sent to its chat before it: the clock, or one second after that stamp when the clock
+ * has not passed it yet. Texts sent within one second, as the parts of a long text are, then keep their
+ * order, and so does a text sent right after them. The stamps were the parts' own (the first one's
+ * second plus i), and a text sent next, stamped with the clock, sorted among the last parts once they
+ * all arrived late. A stamp more than kOCTTextStampMaxLeadSec ahead (a clock set back) is let go.
+ */
++ (UInt32)textStampAfterStamp:(UInt32)lastStamp now:(NSTimeInterval)now
+{
+    UInt32 clock = (UInt32)MAX(floor(now), 0.0);
+
+    if (lastStamp < clock || (NSTimeInterval)lastStamp - clock >= kOCTTextStampMaxLeadSec) {
+        return clock;
+    }
+
+    return lastStamp + 1;
+}
+
+- (UInt32)nextTextStampForChat:(OCTChat *)chat now:(NSTimeInterval)now
+{
+    NSString *key = chat.uniqueIdentifier ?: @"";
+
+    @synchronized(self.lastTextStamps) {
+        UInt32 stamp = [OCTSubmanagerChatsImpl textStampAfterStamp:self.lastTextStamps[key].unsignedIntValue now:now];
+        self.lastTextStamps[key] = @(stamp);
+        return stamp;
+    }
 }
 
 - (void)dealloc
@@ -207,6 +280,14 @@ static NSURLSession *khandaqPinnedPushSession(void)
 {
     [[self.dataSource managerGetRealmManager] removeMessages:messages];
     [self.dataSource.managerGetNotificationCenter postNotificationName:kOCTScheduleFileTransferCleanupNotification object:nil];
+}
+
+- (NSArray<NSString *> *)deletedReplyTargetsInChat:(OCTChat *)chat
+{
+    if (! chat || chat.isInvalidated) {
+        return @[];
+    }
+    return [[self.dataSource managerGetRealmManager] deletedReplyTargetsInChatWithUniqueIdentifier:chat.uniqueIdentifier];
 }
 
 - (void)removeAllMessagesInChat:(OCTChat *)chat removeChat:(BOOL)removeChat
@@ -256,6 +337,8 @@ static NSURLSession *khandaqPinnedPushSession(void)
     OCTTox *tox = [self.dataSource managerGetTox];
     OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
     RLMResults *friends = [realmManager objectsWithClass:[OCTFriend class] predicate:nil];
+    NSData *presencePacket = [OCTPushPreview groupPresencePacketWithHashes:[OCTPushPreview ownGroupPresenceHashesWithTox:tox]];
+    NSArray<OCTPushPreviewGroup *> *wakeGroups = [self groupWakeGroupsWithTox:tox];
     for (OCTFriend *friend in friends) {
         if (!friend.isConnected) {
             continue;
@@ -271,10 +354,225 @@ static NSURLSession *khandaqPinnedPushSession(void)
                                           pktid:181
                                            data:data
                                           error:&error];
+
+        // KHANDAQ (0.2.64): the preview key and the group presence go with the wake URL (190/01, 190/02).
+        NSData *keyPacket = [OCTPushPreview keyPacketForFriendPublicKey:friend.publicKey];
+        if (keyPacket != nil) {
+            [tox sendLosslessPacketWithFriendNumber:friend.friendNumber bytes:keyPacket error:nil];
+        }
+        [tox sendLosslessPacketWithFriendNumber:friend.friendNumber bytes:presencePacket error:nil];
+        // KHANDAQ (0.2.69, group message wakes): 190/03 goes wherever 190/02 goes.
+        [self sendGroupWakeToFriend:friend groups:wakeGroups tox:tox];
     }
 #else
     NSLog(@"PUSH:broadcastOwnPushURL:firebase not configured");
 #endif
+}
+
+- (void)broadcastGroupPresenceToConnectedFriends
+{
+#if OCTHasFirebase
+    if ([FIRApp defaultApp] == nil || [FIRMessaging messaging].FCMToken.length == 0) {
+        return; // no wake URL of ours is out there, so nobody could wake us for a reaction anyway
+    }
+
+    OCTTox *tox = [self.dataSource managerGetTox];
+    NSData *presencePacket = [OCTPushPreview groupPresencePacketWithHashes:[OCTPushPreview ownGroupPresenceHashesWithTox:tox]];
+    NSArray<OCTPushPreviewGroup *> *wakeGroups = [self groupWakeGroupsWithTox:tox];
+    RLMResults *friends = [[self.dataSource managerGetRealmManager] objectsWithClass:[OCTFriend class] predicate:nil];
+    for (OCTFriend *friend in friends) {
+        if (friend.isConnected) {
+            [tox sendLosslessPacketWithFriendNumber:friend.friendNumber bytes:presencePacket error:nil];
+            // KHANDAQ (0.2.69, group message wakes): a group joined or created may wake us too.
+            [self sendGroupWakeToFriend:friend groups:wakeGroups tox:tox];
+        }
+    }
+#endif
+}
+
+- (void)broadcastGroupWakeToConnectedFriends
+{
+#if OCTHasFirebase
+    if ([FIRApp defaultApp] == nil || [FIRMessaging messaging].FCMToken.length == 0) {
+        return; // as for the group presence: no wake URL of ours is out there to wake us with
+    }
+
+    OCTTox *tox = [self.dataSource managerGetTox];
+    NSArray<OCTPushPreviewGroup *> *wakeGroups = [self groupWakeGroupsWithTox:tox];
+    RLMResults *friends = [[self.dataSource managerGetRealmManager] objectsWithClass:[OCTFriend class] predicate:nil];
+    for (OCTFriend *friend in friends) {
+        if (friend.isConnected) {
+            [self sendGroupWakeToFriend:friend groups:wakeGroups tox:tox];
+        }
+    }
+#endif
+}
+
+- (void)sendGroupWakeToFriendWithPublicKey:(NSString *)publicKey
+{
+#if OCTHasFirebase
+    if ([FIRApp defaultApp] == nil || [FIRMessaging messaging].FCMToken.length == 0) {
+        return;
+    }
+
+    OCTFriend *friend = publicKey.length > 0 ? [[self.dataSource managerGetRealmManager] friendWithPublicKey:publicKey] : nil;
+    if (friend == nil || ! friend.isConnected) {
+        return;
+    }
+    OCTTox *tox = [self.dataSource managerGetTox];
+    [self sendGroupWakeToFriend:friend groups:[self groupWakeGroupsWithTox:tox] tox:tox];
+#endif
+}
+
+/// KHANDAQ (0.2.69, group message wakes): the friend's own 190/03 set, which leaves out a group where a member muted
+/// here is that friend (its 190/02 set tells which member it is).
+- (void)sendGroupWakeToFriend:(OCTFriend *)friend groups:(NSArray<OCTPushPreviewGroup *> *)groups tox:(OCTTox *)tox
+{
+    NSArray<NSString *> *presence = [OCTPushPreview groupPresenceHashesForFriendPublicKey:friend.publicKey];
+    NSArray<NSString *> *hashes = [OCTPushPreview groupWakeHashesForGroups:groups friendPresenceHashes:presence];
+    [tox sendLosslessPacketWithFriendNumber:friend.friendNumber bytes:[OCTPushPreview groupWakePacketWithHashes:hashes] error:nil];
+}
+
+/**
+ * KHANDAQ (0.2.69, group message wakes): our groups as the 190/03 sets see them, in the order of the 190/02 set:
+ * each group toxcore has with a known own peer key and the app still has a chat for, with whether it is muted and
+ * the keys of the members muted in it. A group left loses its chat at once, while toxcore may keep it a few seconds
+ * more to resend the leave notice. Main thread.
+ */
+- (NSArray<OCTPushPreviewGroup *> *)groupWakeGroupsWithTox:(OCTTox *)tox
+{
+    NSMutableArray<NSArray<NSString *> *> *toxGroups = [NSMutableArray array];
+    [tox performSyncBlockOnToxQueue:^{
+        for (NSNumber *number in [tox groupNumbers]) {
+            OCTToxGroupNumber groupNumber = (OCTToxGroupNumber)number.unsignedIntValue;
+            NSString *chatId = [tox groupChatIdHexForGroupNumber:groupNumber error:nil];
+            NSString *selfKey = [tox groupSelfPublicKeyHexForGroupNumber:groupNumber error:nil];
+            if (chatId.length == 64 && selfKey.length == 64) {
+                [toxGroups addObject:@[chatId, selfKey]];
+            }
+        }
+    }];
+
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+    NSMutableArray<OCTPushPreviewGroup *> *groups = [NSMutableArray array];
+    for (NSArray<NSString *> *toxGroup in toxGroups) {
+        OCTChat *chat = [realmManager chatWithGroupChatIdHex:toxGroup[0]];
+        if (chat == nil) {
+            continue;
+        }
+        NSPredicate *mutedPeers = [NSPredicate predicateWithFormat:@"chatUniqueIdentifier == %@ AND peerNotificationsSilent == YES",
+                                                                   chat.uniqueIdentifier];
+        NSMutableArray<NSString *> *mutedMemberKeys = [NSMutableArray array];
+        for (OCTGroupPeer *peer in [realmManager objectsWithClass:[OCTGroupPeer class] predicate:mutedPeers]) {
+            if (peer.peerPublicKeyHex.length > 0) {
+                [mutedMemberKeys addObject:peer.peerPublicKeyHex];
+            }
+        }
+        [groups addObject:[[OCTPushPreviewGroup alloc] initWithChatIdHex:toxGroup[0]
+                                                           ownPeerKeyHex:toxGroup[1]
+                                                                   muted:chat.groupNotificationsSilent
+                                                     mutedMemberKeyHexes:mutedMemberKeys]];
+    }
+    return groups;
+}
+
+- (NSMutableDictionary<NSString *, id> *)pushPreviewFieldsWithKind:(NSString *)kind
+{
+    NSMutableDictionary<NSString *, id> *fields = [NSMutableDictionary dictionary];
+    fields[@"k"] = kind;
+    NSString *ownName = [[self.dataSource managerGetTox] userName];
+    if (ownName.length > 0) {
+        fields[@"n"] = ownName;
+    }
+    fields[@"ts"] = @((long long)[[NSDate date] timeIntervalSince1970]);
+    return fields;
+}
+
+- (void)sendPreviewWakeToFriend:(OCTFriend *)friend fields:(NSDictionary<NSString *, id> *)fields
+{
+    if (friend == nil || friend.isConnected || ! [OCTPushUrlValidator isAllowedPushURL:friend.pushToken]) {
+        return;
+    }
+    NSDictionary<NSString *, NSString *> *previewFields = [OCTPushPreview wakeFieldsForFriendPublicKey:friend.publicKey
+                                                                                                fields:fields];
+    if (previewFields == nil) {
+        return;
+    }
+    triggerPushWithPreview(friend.pushToken, nil, self, nil, previewFields, 1);
+}
+
+- (void)triggerWakePushForChat:(OCTChat *)chat fileMessage:(OCTMessageAbstract *)message
+{
+    NSParameterAssert(chat);
+
+    OCTFriend *friend = [chat.friends firstObject];
+    if (friend.pushToken.length == 0) {
+        return;
+    }
+
+    // KHANDAQ (0.2.64): the wake says whether it is a voice message, a video, a photo or a file (and its
+    // name), sealed for the friend's device.
+    NSDictionary<NSString *, NSString *> *previewFields = nil;
+    OCTMessageFile *file = message.messageFile;
+    if (file != nil && friend.publicKey.length > 0) {
+        NSString *kind = [OCTPushPreview kindForFileName:file.fileName];
+        NSMutableDictionary<NSString *, id> *fields = [self pushPreviewFieldsWithKind:kind];
+        if ([kind isEqualToString:kOCTPushPreviewKindFile] && file.fileName.length > 0) {
+            fields[@"b"] = file.fileName;
+        }
+        if (file.fileIdHex.length == 64) {
+            fields[@"h"] = [@"f:" stringByAppendingString:file.fileIdHex.uppercaseString];
+        }
+        previewFields = [OCTPushPreview wakeFieldsForFriendPublicKey:friend.publicKey fields:fields];
+    }
+
+    triggerPushWithPreview(friend.pushToken, nil, self, chat, previewFields, 0);
+}
+
+- (void)postReactionOnOwnMessage:(OCTMessageAbstract *)message
+                           emoji:(NSString *)emoji
+                     reactorName:(NSString *)reactorName
+                        eventKey:(NSString *)eventKey
+{
+    if (message.uniqueIdentifier.length == 0 || message.chatUniqueIdentifier.length == 0 || emoji.length == 0) {
+        return;
+    }
+    NSMutableDictionary *userInfo = [NSMutableDictionary dictionary];
+    userInfo[kOCTMessageReactionChatUniqueIdentifierKey] = message.chatUniqueIdentifier;
+    userInfo[kOCTMessageReactionMessageUniqueIdentifierKey] = message.uniqueIdentifier;
+    userInfo[kOCTMessageReactionEmojiKey] = emoji;
+    userInfo[kOCTMessageReactionEventKeyKey] = eventKey;
+    if (reactorName.length > 0) {
+        userInfo[kOCTMessageReactionReactorNameKey] = reactorName;
+    }
+    [[self.dataSource managerGetNotificationCenter] postNotificationName:kOCTMessageReactionNotification
+                                                                  object:nil
+                                                                userInfo:userInfo];
+}
+
+/**
+ * Wakes a friend who is offline for a message sent to them, again and again until that message is
+ * delivered (triggerPush).
+ */
+- (void)wakeFriendWithPushToken:(NSString *)pushToken
+             forMessageWithHash:(NSString *)msgv3HashHex
+                           text:(NSString *)text
+                         inChat:(OCTChat *)chat
+{
+    // KHANDAQ (0.2.64): the wake says what was written, sealed for the friend's device
+    // (docs/PUSH_PREVIEWS.md). Every retry carries the same preview and event id, so it is shown once.
+    NSDictionary<NSString *, NSString *> *previewFields = nil;
+    OCTFriend *friend = [chat.friends firstObject];
+    NSString *previewText = [OCTPushPreview previewTextFromMessageText:text];
+    if (friend.publicKey.length > 0 && previewText.length > 0) {
+        NSMutableDictionary<NSString *, id> *fields = [self pushPreviewFieldsWithKind:kOCTPushPreviewKindText];
+        fields[@"b"] = previewText;
+        if (msgv3HashHex.length == 64) {
+            fields[@"h"] = [@"t:" stringByAppendingString:msgv3HashHex.uppercaseString];
+        }
+        previewFields = [OCTPushPreview wakeFieldsForFriendPublicKey:friend.publicKey fields:fields];
+    }
+    triggerPushWithPreview(pushToken, msgv3HashHex, self, chat, previewFields, 0);
 }
 
 - (void)triggerWakePushForChat:(OCTChat *)chat
@@ -445,6 +743,33 @@ static NSMutableURLRequest *khandaqBuildWakeRequest(NSString *pushToken)
     return req;
 }
 
+/// KHANDAQ (0.2.64): a sealed preview and its event id ride in the JSON body of a wake to our own relay
+/// (docs/PUSH_PREVIEWS.md). They are outside the signature, as the spec says: a preview someone altered
+/// fails to open on the recipient's device. A wake without a sender, or to any other relay, is left alone.
+static void khandaqAddPreviewToWakeRequest(NSMutableURLRequest *request, NSDictionary<NSString *, NSString *> *previewFields)
+{
+    NSString *preview = previewFields[kOCTPushPreviewWakeFieldPreview];
+    NSString *pid = previewFields[kOCTPushPreviewWakeFieldPid];
+    if (preview.length == 0 || pid.length == 0 || request.HTTPBody == nil
+        || ! [request.URL.absoluteString isEqualToString:@"https://push.khandaq.org/wake"]) {
+        return;
+    }
+    id body = [NSJSONSerialization JSONObjectWithData:request.HTTPBody options:NSJSONReadingMutableContainers error:nil];
+    if (! [body isKindOfClass:[NSMutableDictionary class]]) {
+        return;
+    }
+    NSString *sender = body[@"sender"];
+    if (! [sender isKindOfClass:[NSString class]] || sender.length == 0) {
+        return;
+    }
+    body[kOCTPushPreviewWakeFieldPreview] = preview;
+    body[kOCTPushPreviewWakeFieldPid] = pid;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+    if (data != nil) {
+        [request setHTTPBody:data];
+    }
+}
+
 static NSString *khandaqAppendRelayAuth(NSString *baseURL)
 {
     if (baseURL == nil) {
@@ -492,6 +817,18 @@ static void triggerPush(NSString *used_pushToken,
                         OCTSubmanagerChatsImpl *strongSelf,
                         OCTChat *chat)
 {
+    triggerPushWithPreview(used_pushToken, msgv3HashHex, strongSelf, chat, nil, 0);
+}
+
+/// `previewFields`: the sealed `preview` and its `pid` for our own relay (docs/PUSH_PREVIEWS.md), or nil.
+/// `maxAttempts`: how many times to call the relay; 0 keeps the usual retries (9, 21 s apart).
+static void triggerPushWithPreview(NSString *used_pushToken,
+                                   NSString *msgv3HashHex,
+                                   OCTSubmanagerChatsImpl *strongSelf,
+                                   OCTChat *chat,
+                                   NSDictionary<NSString *, NSString *> *previewFields,
+                                   int maxAttempts)
+{
     // HINT: call push token (URL) here
     //       best in a background thread
     //
@@ -508,6 +845,8 @@ static void triggerPush(NSString *used_pushToken,
         ) {
 
             NSString *strong_pushToken = used_pushToken;
+            // Our own device (sendOwnPush) is the only wake without a sender; it stops once the app is open.
+            const BOOL isSelfWake = (chat == nil && strongSelf == nil);
             if ((strongSelf != nil) && ([strong_pushToken containsString:@"fcm.php?id="]) && (![strong_pushToken containsString:@"from="])) {
                 NSString *selfPublicKey = [[strongSelf.dataSource managerGetTox] publicKey];
                 if ((selfPublicKey != nil) && (selfPublicKey.length > 0)) {
@@ -520,12 +859,12 @@ static void triggerPush(NSString *used_pushToken,
 
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                 // NSString *strong_pushToken = weak_pushToken;
-                int PUSH_URL_TRIGGER_AGAIN_MAX_COUNT = 8;
+                int PUSH_URL_TRIGGER_AGAIN_MAX_COUNT = (maxAttempts > 0) ? (maxAttempts - 1) : 8;
                 int PUSH_URL_TRIGGER_AGAIN_SECONDS = 21;
 
                 for (int i=0; i<(PUSH_URL_TRIGGER_AGAIN_MAX_COUNT + 1); i++)
                 {
-                    if (chat == nil) {
+                    if (isSelfWake) {
                         __block UIApplicationState as = UIApplicationStateBackground;
                         dispatch_sync(dispatch_get_main_queue(), ^{
                             as =[[UIApplication sharedApplication] applicationState];
@@ -555,6 +894,7 @@ static void triggerPush(NSString *used_pushToken,
                         NSLog(@"PUSH:push token is not a usable URL -> skipping wake");
                         break;
                     }
+                    khandaqAddPreviewToWakeRequest(urlRequest, previewFields);
                     [urlRequest setCachePolicy:NSURLRequestReloadIgnoringCacheData];
                     [urlRequest setTimeoutInterval:10]; // HINT: 10 seconds
                     NSString *userAgent = @"Mozilla/5.0 (Windows NT 6.1; rv:60.0) Gecko/20100101 Firefox/60.0";
@@ -585,7 +925,7 @@ static void triggerPush(NSString *used_pushToken,
                         NSLog(@"calling PUSH URL:WAIT:done");
                     }
 
-                    if (chat == nil) {
+                    if (isSelfWake) {
                         __block UIApplicationState as = UIApplicationStateBackground;
                         dispatch_sync(dispatch_get_main_queue(), ^{
                             as =[[UIApplication sharedApplication] applicationState];
@@ -639,6 +979,68 @@ static void triggerPush(NSString *used_pushToken,
              successBlock:(void (^)(OCTMessageAbstract *message))userSuccessBlock
              failureBlock:(void (^)(NSError *error))userFailureBlock
 {
+    // KHANDAQ (caption above its own photo): the moment of sending, to the fraction of a second. The
+    // text is stored only once the send operation has run, and it sorted by its whole-second msgV3
+    // timestamp, so it went before a photo sent a moment earlier: a caption showed above its photo.
+    [self sendMessageToChat:chat
+                       text:text
+                       type:type
+           sentDateInterval:[[NSDate date] timeIntervalSince1970]
+                 wakeFriend:YES
+               successBlock:userSuccessBlock
+               failureBlock:userFailureBlock];
+}
+
+- (void)sendMessagePartsToChat:(OCTChat *)chat
+                         parts:(NSArray<NSString *> *)parts
+                          type:(OCTToxMessageType)type
+                  successBlock:(void (^)(OCTMessageAbstract *message, NSInteger index))userSuccessBlock
+                  failureBlock:(void (^)(NSError *error, NSInteger index))userFailureBlock
+{
+    NSParameterAssert(chat);
+    NSParameterAssert(parts);
+
+    // KHANDAQ (long texts): the parts of one text, sent in order on the serial send queue. A receiver
+    // sorts them by their whole-second msgV3 timestamps, where parts stamped in the same second tie and
+    // can show in any order, so each is stamped at least a second after the one before it (see
+    // +textStampAfterStamp:now:); here they sort by the moment of sending, a millisecond apart. Only the
+    // first part wakes a friend who is offline: the wake-up loop of one message covers the text, and the
+    // push relay counts every wake.
+    NSTimeInterval firstSentDateInterval = [[NSDate date] timeIntervalSince1970];
+
+    [parts enumerateObjectsUsingBlock:^(NSString *part, NSUInteger index, BOOL *stop) {
+        [self sendMessageToChat:chat
+                           text:part
+                           type:type
+               sentDateInterval:firstSentDateInterval + index * 0.001
+                     wakeFriend:(index == 0)
+                   successBlock:^(OCTMessageAbstract *message) {
+            if (userSuccessBlock) {
+                userSuccessBlock(message, (NSInteger)index);
+            }
+        }
+                   failureBlock:^(NSError *error) {
+            if (userFailureBlock) {
+                userFailureBlock(error, (NSInteger)index);
+            }
+        }];
+    }];
+}
+
+/**
+ * @param sentDateInterval The moment of sending, to the fraction of a second: the text sorts by it here.
+ *        The msgV3 timestamp the receiver sorts it by is its whole seconds, or a second after the stamp
+ *        of the text sent to the chat before (+textStampAfterStamp:now:).
+ * @param wakeFriend Whether a friend who is offline is woken for this text.
+ */
+- (void)sendMessageToChat:(OCTChat *)chat
+                     text:(NSString *)text
+                     type:(OCTToxMessageType)type
+         sentDateInterval:(NSTimeInterval)sentDateInterval
+               wakeFriend:(BOOL)wakeFriend
+             successBlock:(void (^)(OCTMessageAbstract *message))userSuccessBlock
+             failureBlock:(void (^)(NSError *error))userFailureBlock
+{
     NSParameterAssert(chat);
     NSParameterAssert(text);
 
@@ -658,7 +1060,7 @@ static void triggerPush(NSString *used_pushToken,
         msgv3HashHex = [[NSString alloc] initWithBytes:message_v3_hash_hexstr length:(TOX_MSGV3_MSGID_LENGTH * 2) encoding:NSUTF8StringEncoding];
 
         // HINT: set sent timestamp to now() as unixtimestamp value
-        msgv3tssec = [[NSNumber numberWithDouble: [[NSDate date] timeIntervalSince1970]] integerValue];
+        msgv3tssec = [self nextTextStampForChat:chat now:sentDateInterval];
 
         free(message_v3_hash_bin);
         free(message_v3_hash_hexstr);
@@ -688,7 +1090,7 @@ static void triggerPush(NSString *used_pushToken,
         }
 
         OCTRealmManager *realmManager = [strongSelf.dataSource managerGetRealmManager];
-        OCTMessageAbstract *message = [realmManager addMessageWithText:text type:type chat:chat sender:nil messageId:messageId msgv3HashHex:msgv3HashHex sentPush:sent_push tssent:msgv3tssec tsrcvd:0];
+        OCTMessageAbstract *message = [realmManager addMessageWithText:text type:type chat:chat sender:nil messageId:messageId msgv3HashHex:msgv3HashHex sentPush:sent_push tssent:msgv3tssec tsrcvd:0 sentDateInterval:sentDateInterval];
 
         if (userSuccessBlock) {
             userSuccessBlock(message);
@@ -700,8 +1102,9 @@ static void triggerPush(NSString *used_pushToken,
 
         if ((error.code == OCTToxErrorFriendSendMessageFriendNotConnected) &&
             [strongSelf.dataSource managerUseFauxOfflineMessaging]) {
-            NSString *friend_pushToken = friend.pushToken;
-            triggerPush(friend_pushToken, msgv3HashHex, strongSelf, chat);
+            if (wakeFriend) {
+                [strongSelf wakeFriendWithPushToken:friend.pushToken forMessageWithHash:msgv3HashHex text:text inChat:chat];
+            }
             successBlock(-1);
             return;
         }
@@ -732,6 +1135,88 @@ static void triggerPush(NSString *used_pushToken,
     return [tox setUserIsTyping:isTyping forFriendNumber:friend.friendNumber error:error];
 }
 
+- (void)setSendsSeenReceipts:(BOOL)sends
+{
+    _sendsSeenReceipts = sends;
+    if (sends) {
+        return;
+    }
+
+    // KHANDAQ (ideas 1): a receipt kept for a friend who was offline would still leave when they connect
+    // (friendConnectionStatusChangeNotification:, tickDeliveryWatchdog): it is dropped with the switch.
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+    NSMutableArray<OCTFriend *> *waiting = [NSMutableArray new];
+    for (OCTFriend *friend in [OCTFriend allObjectsInRealm:realmManager.realm]) {
+        if (friend.seenPendingPacket.length > 0) {
+            [waiting addObject:friend];
+        }
+    }
+    for (OCTFriend *friend in waiting) {
+        [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
+            theFriend.seenPendingPacket = nil;
+        }];
+    }
+}
+
+- (void)reportSeenInChat:(OCTChat *)chat
+{
+    if (! self.sendsSeenReceipts) {
+        return;
+    }
+
+    if (chat == nil || chat.isInvalidated || chat.isGroup || chat.isSavedMessages) {
+        return;
+    }
+
+    OCTFriend *friend = [chat.friends firstObject];
+    if (friend == nil || friend.isInvalidated || friend.publicKey.length == 0) {
+        return;
+    }
+
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSTimeInterval reported = friend.seenReportedDateInterval;
+    if (reported > now + kOCTSeenReportedMaxLeadSec) {
+        reported = 0;
+    }
+
+    // The newest message or file from the friend that has an id, by when it came to this device: the
+    // newest the person has had in front of them. The chat sorts by the sender's clock, and a file, which
+    // carries no time, by when it came; the newest in that order can be older than a text that came after
+    // it, and a receipt for it would leave that text unseen at the sender.
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+    NSPredicate *predicate = [NSPredicate predicateWithFormat:
+                              @"chatUniqueIdentifier == %@ AND senderUniqueIdentifier == %@ AND dateInterval > %@",
+                              chat.uniqueIdentifier, friend.uniqueIdentifier, @(reported)];
+    RLMResults *results = [[realmManager objectsWithClass:[OCTMessageAbstract class] predicate:predicate]
+                           sortedResultsUsingKeyPath:@"dateInterval" ascending:NO];
+
+    for (OCTMessageAbstract *message in results) {
+        NSData *packet = nil;
+        if (message.messageText.msgv3HashHex.length > 0) {
+            packet = [OCTSeenReceipt packetWithAnchorType:OCTSeenAnchorTypeText
+                                                anchorHex:message.messageText.msgv3HashHex
+                                                 seenTime:(uint32_t)MAX(now, 0.0)];
+        }
+        else if (message.messageFile.fileIdHex.length > 0) {
+            packet = [OCTSeenReceipt packetWithAnchorType:OCTSeenAnchorTypeFile
+                                                anchorHex:message.messageFile.fileIdHex
+                                                 seenTime:(uint32_t)MAX(now, 0.0)];
+        }
+        if (packet == nil) {
+            // No id to name it by (a call, a text from a client without msgV3): the one before it.
+            continue;
+        }
+
+        NSTimeInterval arrived = message.dateInterval;
+        [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
+            theFriend.seenReportedDateInterval = arrived;
+            theFriend.seenPendingPacket = packet;
+        }];
+        [self sendPendingSeenToFriend:friend];
+        return;
+    }
+}
+
 #pragma mark -  NSNotification
 
 - (void)friendConnectionStatusChangeNotification:(NSNotification *)notification
@@ -752,6 +1237,8 @@ static void triggerPush(NSString *used_pushToken,
         [self flushPendingReactionsForFriend:friend];
         // KHANDAQ (#208): deliver edits made while this friend was offline
         [self flushPendingEditsForFriend:friend];
+        // KHANDAQ (0.2.57): the read receipt that waited for this friend
+        [self sendPendingSeenToFriend:friend];
     }
 }
 
@@ -774,11 +1261,79 @@ static void triggerPush(NSString *used_pushToken,
             [self flushPendingReactionsForFriend:friend];
             // KHANDAQ (#208): retry pending edit deliveries too
             [self flushPendingEditsForFriend:friend];
+            // KHANDAQ (0.2.57): and a read receipt that still waits (after a start, once they are connected)
+            [self sendPendingSeenToFriend:friend];
         }
     }
 }
 
 #pragma mark -  Private
+
+/**
+ * KHANDAQ (0.2.57): sends the read receipt that waits for the friend, unless one left for them less than a
+ * second ago: then it leaves when that second is over, as the newest one waiting then. It keeps waiting
+ * while the friend is offline or the send fails, and is let go once it has left.
+ */
+- (void)sendPendingSeenToFriend:(OCTFriend *)friend
+{
+    if (! self.sendsSeenReceipts) {
+        return;
+    }
+
+    if (friend.isInvalidated || friend.seenPendingPacket.length == 0 || friend.publicKey.length == 0) {
+        return;
+    }
+
+    NSString *publicKey = friend.publicKey;
+    NSTimeInterval now = CACurrentMediaTime();
+    NSNumber *lastSend = self.seenLastSendTimes[publicKey];
+    if (lastSend != nil && now - lastSend.doubleValue < kOCTSeenMinSendInterval) {
+        [self scheduleSeenSendToFriendWithPublicKey:publicKey after:kOCTSeenMinSendInterval - (now - lastSend.doubleValue)];
+        return;
+    }
+
+    OCTTox *tox = [self.dataSource managerGetTox];
+    OCTToxFriendNumber friendNumber = [tox friendNumberWithPublicKey:publicKey error:nil];
+    if (friendNumber == kOCTToxFriendNumberFailure) {
+        return;
+    }
+
+    NSData *packet = friend.seenPendingPacket;
+    NSError *error = nil;
+    if (! [tox sendLosslessPacketWithFriendNumber:friendNumber bytes:packet error:&error]) {
+        OCTLogDebug(@"seen: the receipt for %@ waits, the send failed: %@", publicKey, error);
+        return;
+    }
+
+    self.seenLastSendTimes[publicKey] = @(now);
+    [[self.dataSource managerGetRealmManager] updateObject:friend withBlock:^(OCTFriend *theFriend) {
+        if ([theFriend.seenPendingPacket isEqualToData:packet]) {
+            theFriend.seenPendingPacket = nil;
+        }
+    }];
+}
+
+- (void)scheduleSeenSendToFriendWithPublicKey:(NSString *)publicKey after:(NSTimeInterval)delay
+{
+    if ([self.seenSendsScheduled containsObject:publicKey]) {
+        return;
+    }
+    [self.seenSendsScheduled addObject:publicKey];
+
+    __weak OCTSubmanagerChatsImpl *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(delay, 0.01) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong OCTSubmanagerChatsImpl *strongSelf = weakSelf;
+        if (! strongSelf) {
+            return;
+        }
+        [strongSelf.seenSendsScheduled removeObject:publicKey];
+
+        OCTFriend *friend = [[strongSelf.dataSource managerGetRealmManager] friendWithPublicKey:publicKey];
+        if (friend) {
+            [strongSelf sendPendingSeenToFriend:friend];
+        }
+    });
+}
 
 - (void)resendUndeliveredMessagesToFriend:(OCTFriend *)friend
 {
@@ -843,6 +1398,13 @@ static void triggerPush(NSString *used_pushToken,
                                     msgv3HashHex:(NSString *)msgv3HashHex
                                    sendTimestamp:(uint32_t)sendTimestamp
 {
+    // KHANDAQ (msgV3 receipt shown as "_"): without a whole hash OCTTox sends the receipt as a bare
+    // "_" that names no message, and a peer that does not read receipts (the desktop) shows it as a
+    // message. Never send one, as Android's send_msgv3_high_level_ack does not.
+    if (msgv3HashHex.length < (TOX_MSGV3_MSGID_LENGTH * 2)) {
+        return;
+    }
+
     OCTSendMessageOperation *operation = [[OCTSendMessageOperation alloc] initWithTox:[self.dataSource managerGetTox]
                                                                          friendNumber:friendNumber
                                                                           messageType:OCTToxMessageTypeHighlevelack
@@ -1227,6 +1789,25 @@ serialize:
     if (deliverable) {
         [self deliverReactionForMessage:message friend:friend];
     }
+
+    // KHANDAQ (0.2.64): a reaction to the friend's own message while they are away wakes them once, saying
+    // what it is (docs/PUSH_PREVIEWS.md). Taking a reaction back never wakes anybody.
+    if (deliverable && add && ! [message isOutgoing] && ! friend.isConnected) {
+        NSMutableDictionary<NSString *, id> *fields = [self pushPreviewFieldsWithKind:kOCTPushPreviewKindReaction];
+        fields[@"e"] = emoji;
+        if (message.messageFile != nil) {
+            fields[@"rk"] = [OCTPushPreview kindForFileName:message.messageFile.fileName];
+        }
+        else {
+            fields[@"rk"] = kOCTPushPreviewKindText;
+            NSString *previewText = [OCTPushPreview previewTextFromMessageText:message.messageText.text];
+            if (previewText.length > 0) {
+                fields[@"b"] = previewText;
+            }
+        }
+        fields[@"h"] = [NSString stringWithFormat:@"r:%@:%@", anchorHex.uppercaseString, emoji];
+        [self sendPreviewWakeToFriend:friend fields:fields];
+    }
 }
 
 - (void)deliverReactionForMessage:(OCTMessageAbstract *)message friend:(OCTFriend *)friend
@@ -1310,10 +1891,19 @@ serialize:
     }
 
     NSString *actor = [publicKey uppercaseString];
+    // KHANDAQ (0.2.64): the same reaction coming again (a resend after a reconnect) is not news.
+    BOOL isNewReaction = add && ! [emoji isEqualToString:kqReactionsActorEmoji(found.reactionsJSON, actor)];
     NSString *newJson = kqReactionsApplyActor(found.reactionsJSON, actor, emoji, add);
     [realmManager updateObject:found withBlock:^(OCTMessageAbstract *msg) {
         msg.reactionsJSON = newJson;
     }];
+
+    if (isNewReaction && [found isOutgoing]) {
+        [self postReactionOnOwnMessage:found
+                                 emoji:emoji
+                           reactorName:nil
+                              eventKey:[NSString stringWithFormat:@"r:%@:%@", msgv3HashHex.uppercaseString, emoji]];
+    }
 }
 
 // KHANDAQ (#192): the friend added/removed a reaction on a FILE/media/voice message in our 1:1 chat.
@@ -1341,10 +1931,19 @@ serialize:
     }
 
     NSString *actor = [publicKey uppercaseString];
+    // KHANDAQ (0.2.64): the same reaction coming again (a resend after a reconnect) is not news.
+    BOOL isNewReaction = add && ! [emoji isEqualToString:kqReactionsActorEmoji(found.reactionsJSON, actor)];
     NSString *newJson = kqReactionsApplyActor(found.reactionsJSON, actor, emoji, add);
     [realmManager updateObject:found withBlock:^(OCTMessageAbstract *msg) {
         msg.reactionsJSON = newJson;
     }];
+
+    if (isNewReaction && [found isOutgoing]) {
+        [self postReactionOnOwnMessage:found
+                                 emoji:emoji
+                           reactorName:nil
+                              eventKey:[NSString stringWithFormat:@"r:%@:%@", fileIdHex.uppercaseString, emoji]];
+    }
 }
 
 - (void)deleteMessageForBoth:(OCTMessageAbstract *)message
@@ -1427,12 +2026,13 @@ serialize:
     if (! message || message.senderUniqueIdentifier != nil || message.messageText == nil) {
         return;
     }
-    NSString *anchorHex = message.messageText.msgv3HashHex;
-    if (anchorHex.length != 64) {
-        return;
-    }
     NSString *trimmed = [newText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
+        return;
+    }
+    // KHANDAQ (ideas 1): a text longer than the packet can carry is refused before the row changes; it
+    // used to change here, stay pending and fail again on every reconnect.
+    if ([trimmed lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > kOCTMaxEditTextBytes) {
         return;
     }
     uint32_t ts = (uint32_t)[[NSDate date] timeIntervalSince1970];
@@ -1441,6 +2041,15 @@ serialize:
     OCTChat *chat = [realmManager objectWithUniqueIdentifier:message.chatUniqueIdentifier class:[OCTChat class]];
     OCTFriend *friend = [chat.friends firstObject];
     const BOOL isSaved = (friend == nil); // Saved Messages self-chat has no friend → local edit only
+
+    // KHANDAQ (beta 8253): the edit packet names the message by its msgV3 hash, which a note of the Saved
+    // chat never has (addSavedTextMessage: there is no peer to name it for). This check ran first, so an
+    // edit there returned before the row changed and the Edit action did nothing. A note is edited in
+    // place only and needs no hash; a message to a friend still does.
+    NSString *anchorHex = message.messageText.msgv3HashHex;
+    if (anchorHex.length != 64 && ! chat.isSavedMessages) {
+        return;
+    }
 
     // update the local row first so the UI reflects the edit immediately (Realm notification → reload)
     [realmManager updateObject:message withBlock:^(OCTMessageAbstract *m) {
@@ -1536,6 +2145,66 @@ serialize:
         m.messageText.text = newText;
         m.edited = YES;
         m.editedTimestamp = (NSTimeInterval)editTs;
+    }];
+}
+
+// KHANDAQ (0.2.57): the friend has seen everything we sent them up to the anchored message or file (read
+// receipt, packet 189). The watermark moves to when we sent that one, never back, and only for an id of our
+// OWN in the 1:1 chat with them: a receipt for anything else is dropped.
+- (void)tox:(OCTTox *)tox friendSeenWithAnchorType:(uint8_t)anchorType
+                                         anchorHex:(NSString *)anchorHex
+                                          seenTime:(uint32_t)seenTime
+                                      friendNumber:(OCTToxFriendNumber)friendNumber
+{
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+
+    NSString *publicKey = [[self.dataSource managerGetTox] publicKeyFromFriendNumber:friendNumber error:nil];
+    OCTFriend *friend = (publicKey.length > 0) ? [realmManager friendWithPublicKey:publicKey] : nil;
+    if (! friend || anchorHex.length != 64) {
+        OCTLogDebug(@"seen: dropping a receipt from friend number %u, not a friend here", friendNumber);
+        return;
+    }
+
+    // The chat as it is: a receipt never makes one.
+    OCTChat *chat = [[realmManager objectsWithClass:[OCTChat class]
+                                          predicate:[NSPredicate predicateWithFormat:@"ANY friends == %@", friend]] firstObject];
+    if (! chat || chat.isGroup) {
+        OCTLogDebug(@"seen: dropping a receipt from %@, there is no chat with them", publicKey);
+        return;
+    }
+
+    NSPredicate *predicate = nil;
+    if (anchorType == OCTSeenAnchorTypeText) {
+        predicate = [NSPredicate predicateWithFormat:
+                     @"chatUniqueIdentifier == %@ AND senderUniqueIdentifier == nil AND messageText.msgv3HashHex == %@",
+                     chat.uniqueIdentifier, anchorHex];
+    }
+    else if (anchorType == OCTSeenAnchorTypeFile) {
+        predicate = [NSPredicate predicateWithFormat:
+                     @"chatUniqueIdentifier == %@ AND senderUniqueIdentifier == nil AND messageFile.fileIdHex ==[c] %@",
+                     chat.uniqueIdentifier, anchorHex];
+    }
+    else {
+        return;
+    }
+
+    RLMResults *results = [realmManager objectsWithClass:[OCTMessageAbstract class] predicate:predicate];
+    if (results.count == 0) {
+        OCTLogDebug(@"seen: dropping a receipt from %@, none of our messages has the id %@", publicKey, anchorHex);
+        return;
+    }
+
+    // A resend can leave two rows with one id (see friendHighLevelACK): the later one counts.
+    NSTimeInterval sentTime = 0;
+    for (OCTMessageAbstract *message in results) {
+        sentTime = MAX(sentTime, [message outgoingSentDateInterval]);
+    }
+    if (sentTime <= friend.seenWatermark) {
+        return;
+    }
+
+    [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
+        theFriend.seenWatermark = sentTime;
     }];
 }
 

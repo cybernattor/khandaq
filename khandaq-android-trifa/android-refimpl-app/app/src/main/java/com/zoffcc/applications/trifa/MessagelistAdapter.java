@@ -37,7 +37,6 @@ import androidx.annotation.Nullable;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
-import static com.zoffcc.applications.trifa.HelperGeneric.format_chat_date_header;
 import static com.zoffcc.applications.trifa.HelperGeneric.only_date_time_format;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__compact_chatlist;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.MESSAGE_PAGING_SHOW_NEWER_HASH;
@@ -91,16 +90,9 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
                                                                         false);
                 return new MessageListHolder_paging(view, this.context);
             case Message_model.TEXT_INCOMING_NOT_READ:
-                if (PREF__compact_chatlist)
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_entry_read_compact,
-                                                                            parent, false);
-                }
-                else
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_entry_read, parent,
-                                                                            false);
-                }
+                // KHANDAQ (redesign, stage 2): every text of the conversation is an entry of the transcript,
+                // compact list or not (the entry is already as dense as the compact bubble was).
+                view = LayoutInflater.from(parent.getContext()).inflate(R.layout.air_entry_text, parent, false);
                 return new MessageListHolder_text_incoming_not_read(view, this.context);
             case Message_model.TEXT_INCOMING_HAVE_READ:
                 view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_entry_read, parent,
@@ -109,28 +101,10 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
                 return new MessageListHolder_error(view, this.context);
 
             case Message_model.TEXT_OUTGOING_NOT_READ:
-                if (PREF__compact_chatlist)
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_self_entry_compact,
-                                                                            parent, false);
-                }
-                else
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_self_entry, parent,
-                                                                            false);
-                }
+                view = LayoutInflater.from(parent.getContext()).inflate(R.layout.air_entry_text, parent, false);
                 return new MessageListHolder_text_outgoing_not_read(view, this.context);
             case Message_model.TEXT_OUTGOING_HAVE_READ:
-                if (PREF__compact_chatlist)
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(
-                            R.layout.message_list_self_entry_read_compact, parent, false);
-                }
-                else
-                {
-                    view = LayoutInflater.from(parent.getContext()).inflate(R.layout.message_list_self_entry_read,
-                                                                            parent, false);
-                }
+                view = LayoutInflater.from(parent.getContext()).inflate(R.layout.air_entry_text, parent, false);
                 return new MessageListHolder_text_outgoing_read(view, this.context);
 
             case Message_model.FILE_INCOMING_STATE_CANCEL:
@@ -235,7 +209,11 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
             if (my_msg.direction == 0)
             {
                 // incoming file -----------
-                if (my_msg.state == TOX_FILE_CONTROL_CANCEL.value)
+                // KHANDAQ (QA live, F3): a file that is here is drawn as one also when a late retry left it in
+                // RESUME (HelperFiletransfer.retry_incoming_filetransfer, now fixed); only this holder offers
+                // "Save to phone".
+                if ((my_msg.state == TOX_FILE_CONTROL_CANCEL.value)
+                    || HelperFiletransfer.incoming_file_is_here(my_msg.state, my_msg.filedb_id, my_msg.filetransfer_id))
                 {
                     // ------- STATE: CANCEL -------------
                     return Message_model.FILE_INCOMING_STATE_CANCEL;
@@ -456,6 +434,8 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
 
             // KHANDAQ: Telegram-style captions — merge an adjacent TEXT into its media bubble.
             ChatCaptionHelper.apply_caption_state(context, this.messagelistitems, position, holder);
+            // KHANDAQ (redesign, stage 3b): a file, a photo or a voice note is an entry of the transcript.
+            AirFileEntry.bindDirect(holder.itemView, m2, position);
         }
         catch (Exception e)
         {
@@ -551,6 +531,7 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
                 a.TOX_MESSAGE_TYPE != b.TOX_MESSAGE_TYPE || a.TRIFA_MESSAGE_TYPE != b.TRIFA_MESSAGE_TYPE ||
                 a.state != b.state || a.ft_accepted != b.ft_accepted ||
                 a.ft_outgoing_started != b.ft_outgoing_started || a.filedb_id != b.filedb_id ||
+                a.ft_outgoing_preparing != b.ft_outgoing_preparing ||
                 a.filetransfer_id != b.filetransfer_id || a.sent_timestamp != b.sent_timestamp ||
                 a.rcvd_timestamp != b.rcvd_timestamp || a.read != b.read || a.edited != b.edited ||
                 a.msg_at_relay != b.msg_at_relay || a.sent_push != b.sent_push ||
@@ -615,66 +596,98 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
     static final Object PAYLOAD_TRANSFER_PROGRESS = new Object();
     // KHANDAQ (user video 17.08): payload marker for selection-highlight-only updates.
     static final Object PAYLOAD_SELECTION = new Object();
+    // KHANDAQ (QA 02.10): payload marker for re-applying only the media-caption merge of a row
+    // (ChatCaptionHelper) after its NEIGHBOUR changed — touches no ImageView, so no Glide reload.
+    static final Object PAYLOAD_CAPTION = new Object();
+    // KHANDAQ (redesign, stage 2): the person came online or went away, or their name changed: an entry
+    // of the transcript redraws its author and mark (AirTranscript.refreshState), never its text.
+    static final Object PAYLOAD_AIR = new Object();
 
     @Override
     @SuppressWarnings({"rawtypes", "unchecked"})
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position,
                                  @NonNull java.util.List payloads)
     {
-        boolean progressOnly = !payloads.isEmpty();
+        // Each payload this adapter emits refreshes one self-contained part of a row: byte counters
+        // (#181), the selection highlight (user video 17.08) or the media-caption merge (QA 02.10).
+        // Any mix of them is applied piece by piece — a neighbour's caption refresh landing in the same
+        // frame as a progress tick used to fall through to the full bind and blink the preview (#172).
+        // Only an unknown payload, or none, takes the full bind.
+        boolean progress = false;
+        boolean selection = false;
+        boolean caption = false;
+        boolean air = false;
+        boolean partial = !payloads.isEmpty();
         for (Object p : payloads)
         {
-            if (p != PAYLOAD_TRANSFER_PROGRESS)
+            if (p == PAYLOAD_TRANSFER_PROGRESS)
             {
-                progressOnly = false;
+                progress = true;
+            }
+            else if (p == PAYLOAD_SELECTION)
+            {
+                selection = true;
+            }
+            else if (p == PAYLOAD_CAPTION)
+            {
+                caption = true;
+            }
+            else if (p == PAYLOAD_AIR)
+            {
+                air = true;
+            }
+            else
+            {
+                partial = false;
                 break;
             }
         }
 
-        if (progressOnly)
+        if (partial)
         {
             try
             {
                 final Message m = (Message) this.messagelistitems.get(position);
-                ChatTransferProgressHelper.applyDirect(context, holder.itemView, m, m.direction == 1);
-                return;
-            }
-            catch (Exception ignored)
-            {
-                // fall through to the full bind
-            }
-        }
-
-        boolean selectionOnly = !payloads.isEmpty();
-        for (Object p : payloads)
-        {
-            if (p != PAYLOAD_SELECTION)
-            {
-                selectionOnly = false;
-                break;
-            }
-        }
-
-        if (selectionOnly)
-        {
-            try
-            {
-                final Message m = (Message) this.messagelistitems.get(position);
-                // Only the background of the row container — deliberately nothing that would make
-                // Glide re-evaluate an ImageView. R.id.layout_message_container exists in every 1:1
-                // row layout (text, self-text, incoming file, outgoing file, both compact variants
-                // and the paging rows), so this covers the whole list.
-                final View container = holder.itemView.findViewById(R.id.layout_message_container);
-                if (container != null)
+                if (progress)
                 {
-                    if (MainActivity.selected_messages.contains(m.id))
+                    ChatTransferProgressHelper.applyDirect(context, holder.itemView, m, m.direction == 1);
+                }
+                if (selection)
+                {
+                    // Only the background of the row container — deliberately nothing that would make
+                    // Glide re-evaluate an ImageView. R.id.layout_message_container exists in every 1:1
+                    // row layout (text, self-text, incoming file, outgoing file, both compact variants
+                    // and the paging rows), so this covers the whole list.
+                    final View container = holder.itemView.findViewById(R.id.layout_message_container);
+                    if (container != null)
                     {
-                        container.setBackgroundResource(R.drawable.bg_message_selection);
+                        if (MainActivity.selected_messages.contains(m.id))
+                        {
+                            container.setBackgroundResource(AirTranscript.SELECTED_BG);
+                        }
+                        else
+                        {
+                            container.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                        }
                     }
-                    else
+                }
+                if (caption)
+                {
+                    ChatCaptionHelper.apply_caption_state(context, this.messagelistitems, position, holder);
+                }
+                // A neighbour that changed or went can start or end a run of one author, and a day.
+                if ((air || caption) && AirTranscript.isEntry(holder.itemView))
+                {
+                    AirTranscript.refreshState(holder.itemView, m, position);
+                    if (caption)
                     {
-                        container.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                        ChatDateSeparatorHelper.bindInlineDateHeader(holder.itemView, position, this);
                     }
+                }
+                // A file entry: its author over a run, its words and its mark follow its neighbours too.
+                if ((air || caption) && AirFileEntry.isEntry(holder.itemView))
+                {
+                    AirFileEntry.bindDirect(holder.itemView, m, position);
                 }
                 return;
             }
@@ -685,6 +698,38 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
         }
 
         super.onBindViewHolder(holder, position, payloads);
+    }
+
+    /**
+     * KHANDAQ (QA 02.10): a FILE row and the TEXT right after it can render as ONE bubble (the text
+     * becomes the media caption, see ChatCaptionHelper), so each of the two rows depends on the other.
+     * Whenever a row changes or disappears, its neighbours re-apply just that merge. Before this only
+     * a FILE state flip refreshed the row below it: a delivery receipt on a text, an edit of it, or
+     * deleting either row left the other one rendered against the old state (the same text shown
+     * twice, or a caption that vanished until the chat was reopened).
+     */
+    /**
+     * KHANDAQ (inbox #10, 27.11): the replies draw their quotes again, as one of them may quote the row just removed,
+     * which a delete remembered first (HelperReply.rememberDeletedReplyTarget). Only rows that open with a reply.
+     */
+    private void notify_reply_rows()
+    {
+        for (int i = 0; i < this.messagelistitems.size(); i++)
+        {
+            final com.zoffcc.applications.sorm.Message row = this.messagelistitems.get(i);
+            if ((row != null) && (row.text != null) && row.text.startsWith(MessageReplyHelper.HEADER_PREFIX))
+            {
+                this.notifyItemChanged(i);
+            }
+        }
+    }
+
+    private void notify_caption_state(final int pos)
+    {
+        if ((pos >= 0) && (pos < this.messagelistitems.size()))
+        {
+            this.notifyItemChanged(pos, PAYLOAD_CAPTION);
+        }
     }
 
     public void add_item(Message new_item)
@@ -740,6 +785,20 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
         this.notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
     }
 
+    /** KHANDAQ (0.2.56): the byte counters of one row drawn again, nothing else (a copy for sending that runs). */
+    synchronized public void redraw_progress_only(final long messageId)
+    {
+        for (int pos = 0; pos < this.messagelistitems.size(); pos++)
+        {
+            final Message m = this.messagelistitems.get(pos);
+            if ((m != null) && (m.id == messageId))
+            {
+                this.notifyItemChanged(pos, PAYLOAD_TRANSFER_PROGRESS);
+                return;
+            }
+        }
+    }
+
     synchronized public boolean update_item(final Message new_item)
     {
         // Log.i(TAG, "update_item:" + new_item);
@@ -780,6 +839,8 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
                             && old_item.state == new_item.state
                             && old_item.filedb_id == new_item.filedb_id
                             && old_item.filetransfer_id == new_item.filetransfer_id
+                            // KHANDAQ (0.2.56): a copy that became complete brings its preview: a full bind.
+                            && old_item.ft_outgoing_preparing == new_item.ft_outgoing_preparing
                             && ((old_item.filename_fullpath == null) == (new_item.filename_fullpath == null))
                             // KHANDAQ: a reaction change must force a FULL rebind (chip row + selection
                             // state), otherwise a reaction on a media/voice row only shows up after
@@ -793,14 +854,14 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
                     {
                         this.notifyItemChanged(pos);
                     }
-                    // KHANDAQ (captions): a FILE state change (e.g. download finished) can turn the
-                    // NEXT row into a merged caption — rebind it too so it collapses/expands in sync.
-                    // Only on an actual state/filedb flip: rebinding on every progress tick made the
-                    // neighbour row (and its Glide preview) flicker through the whole transfer (#172).
-                    if ((pos + 1) < this.messagelistitems.size()
-                            && (old_item.state != new_item.state || old_item.filedb_id != new_item.filedb_id))
+                    // KHANDAQ (captions): a change to this row can merge/unmerge it with a neighbour
+                    // (a finished download turns the NEXT text into a caption, a receipt or an edit on
+                    // a text changes the media row ABOVE it). A progress tick changes neither state nor
+                    // filedb_id, so it skips this and the neighbours stay untouched (#172 flicker).
+                    if (!progressOnly)
                     {
-                        this.notifyItemChanged(pos + 1);
+                        notify_caption_state(pos - 1);
+                        notify_caption_state(pos + 1);
                     }
                     break;
                 }
@@ -831,6 +892,11 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
                     int pos = this.messagelistitems.indexOf(m2);
                     this.messagelistitems.remove(pos);
                     this.notifyItemRemoved(pos);
+                    // the rows now meeting at pos may pair up (or lose their pair) as media + caption
+                    notify_caption_state(pos - 1);
+                    notify_caption_state(pos);
+                    // KHANDAQ (inbox #10, 27.11): and a reply may quote the row that went.
+                    notify_reply_rows();
                     break;
                 }
             }
@@ -894,7 +960,8 @@ public class MessagelistAdapter extends RecyclerView.Adapter implements FastScro
         {
             Message m = (Message) messagelistitems.get(position);
             final long ts = m.direction == 0 ? m.rcvd_timestamp : m.sent_timestamp;
-            return format_chat_date_header(context, ts);
+            // KHANDAQ (redesign, stage 2): the day words of the transcript, as on iOS.
+            return AirTranscript.dayText(context, ts);
         }
         catch (Exception e)
         {

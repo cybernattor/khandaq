@@ -26,7 +26,7 @@ import static com.zoffcc.applications.trifa.TrifaToxService.orma;
 
 final class ChatListUiHelper
 {
-    private static final int PREVIEW_MAX_CHARS = 120;
+    static final int PREVIEW_MAX_CHARS = 120;
 
     private ChatListUiHelper()
     {
@@ -468,6 +468,27 @@ final class ChatListUiHelper
         return cached_group_last_msg(group_identifier).timestampMs;
     }
 
+    /** The newest message of a group, from the same short-lived cache the old list reads; null when none. */
+    static GroupMessage group_last_message(final String group_identifier)
+    {
+        return cached_group_last_msg(group_identifier).latest;
+    }
+
+    /**
+     * Air's preview of a 1:1 or saved message: the visible body only. Air shows whose message it is
+     * with the delivery mark, so there is no "You:" prefix.
+     */
+    static String air_message_body(final Context context, final String text, final String filename)
+    {
+        return format_message_body(context, text, filename);
+    }
+
+    /** Air's preview of a group message: "Sender: body" for others, the body alone for our own. */
+    static String air_group_preview(final Context context, final GroupMessage message)
+    {
+        return format_group_message_preview(context, message, false);
+    }
+
     /** Strip reply/mention wire metadata and return user-visible preview text. */
     static String sanitize_preview_body(final String rawText)
     {
@@ -484,15 +505,32 @@ final class ChatListUiHelper
         {
             return "";
         }
+        return clip_preview(body);
+    }
+
+    /**
+     * The preview as one line of at most PREVIEW_MAX_CHARS chars. KHANDAQ (QA live, F15): the cut leaves every
+     * character whole. It was made at a fixed number of chars, so a preview could end in half a surrogate
+     * pair: the row's description then broke the dump of the accessibility tree ("Bad surrogate pair"), and
+     * a flag or a ZWJ sequence cut in two read as another emoji. Notifications and drafts show the same text.
+     */
+    static String clip_preview(final String body)
+    {
         final String single = body.replace('\n', ' ').replace('\r', ' ').trim();
         if (single.length() <= PREVIEW_MAX_CHARS)
         {
             return single;
         }
-        return single.substring(0, PREVIEW_MAX_CHARS - 3) + "...";
+        return single.substring(0, MessageSplitter.wholeCharacterCut(single, PREVIEW_MAX_CHARS - 3)) + "...";
     }
 
     private static String format_group_message_preview(final Context context, final GroupMessage message)
+    {
+        return format_group_message_preview(context, message, true);
+    }
+
+    private static String format_group_message_preview(final Context context, final GroupMessage message,
+                                                       final boolean prefixOwn)
     {
         if (message == null)
         {
@@ -505,7 +543,7 @@ final class ChatListUiHelper
 
         if (outgoing)
         {
-            return context.getString(R.string.chat_list_preview_you, body);
+            return prefixOwn ? context.getString(R.string.chat_list_preview_you, body) : body;
         }
 
         String sender = message.tox_group_peername;
@@ -537,7 +575,17 @@ final class ChatListUiHelper
 
     private static String format_message_body(final Context context, final String text, final String filename)
     {
-        String body = sanitize_preview_body(text);
+        // KHANDAQ (QA live, F8): a file that reached us keeps TRIfA's text "[name]\n[N] bytes", and the row
+        // showed it whole: "qa-note-win.txt 4440 bytes", a raw count in English words. A photo, a video or a
+        // voice note reads as it does elsewhere in the list, any other file as its name.
+        final String received = received_file_name(text);
+        if (received != null)
+        {
+            final String media = media_kind_label(context, filename, received);
+            return truncate_preview(media != null ? media : received);
+        }
+        // KHANDAQ (owner, 28.11): a place is named, not shown as its wire text "khandaq-location:…".
+        String body = HelperLocationMessage.previewText(context, sanitize_preview_body(text));
         if (TextUtils.isEmpty(body))
         {
             if (!TextUtils.isEmpty(filename))
@@ -562,7 +610,47 @@ final class ChatListUiHelper
         return truncate_preview(body);
     }
 
+    /**
+     * KHANDAQ (QA live, F8): the name in TRIfA's text of a file that reached us, "[name]\n[N] bytes"
+     * (MainActivity, HelperGroup); null for any other text.
+     */
+    static String received_file_name(final String text)
+    {
+        if (text == null)
+        {
+            return null;
+        }
+        final int newline = text.indexOf('\n');
+        if (newline <= 0)
+        {
+            return null;
+        }
+        final String size = text.substring(newline + 1).trim();
+        final String unit = " bytes";
+        final int digits = size.length() - unit.length();
+        if ((digits <= 0) || !size.endsWith(unit))
+        {
+            return null;
+        }
+        for (int i = 0; i < digits; i++)
+        {
+            if ((size.charAt(i) < '0') || (size.charAt(i) > '9'))
+            {
+                return null;
+            }
+        }
+        final String name = text.substring(0, newline).trim();
+        return name.isEmpty() ? null : name;
+    }
+
     private static String media_preview_label(final Context context, final String filename, final String text)
+    {
+        final String media = media_kind_label(context, filename, text);
+        return media != null ? media : context.getString(R.string.chat_list_preview_file);
+    }
+
+    /** The label of a photo, a video or a voice note (a sound file too); null for any other file. */
+    private static String media_kind_label(final Context context, final String filename, final String text)
     {
         if (isVoiceMessagePath(filename) || isVoiceMessagePath(text)
                 || isVoiceMessagePath(display_name_from_message_text(text)))
@@ -584,6 +672,6 @@ final class ChatListUiHelper
         {
             return context.getString(R.string.voice_message_label);
         }
-        return context.getString(R.string.chat_list_preview_file);
+        return null;
     }
 }

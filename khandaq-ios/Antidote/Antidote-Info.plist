@@ -20,6 +20,18 @@
 				<string>public.data</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeIconFiles</key>
+			<array/>
+			<key>CFBundleTypeName</key>
+			<string>Tox profile</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.khandaq.tox-profile</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>${EXECUTABLE_NAME}</string>
@@ -54,6 +66,14 @@
 				<string>khandaq</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>org.khandaq.messenger.tox</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tox</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
@@ -77,19 +97,51 @@
 	<string>Khandaq uses Face ID or Touch ID to unlock the app instead of entering your PIN.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Used to share your location with your contacts</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>ShareLocation</key>
+		<string>Khandaq sends the exact place you are in to the chat when you share your location.</string>
+	</dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>You can use audio and video calls.</string>
+	<string>You can use audio and video calls, record voice messages and videos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save received photos and videos to your gallery.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>You can send photos and videos.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
-		<string>location</string>
 		<string>remote-notification</string>
 		<string>voip</string>
+	</array>
+	<key>UIAppFonts</key>
+	<array>
+		<string>IBMPlexMono-Medium.ttf</string>
+		<string>IBMPlexMono-Regular.ttf</string>
+		<string>IBMPlexSans-Medium.ttf</string>
+		<string>IBMPlexSans-Regular.ttf</string>
+		<string>IBMPlexSans-SemiBold.ttf</string>
+		<string>IBMPlexSansArabic-Medium.ttf</string>
+		<string>IBMPlexSansArabic-Regular.ttf</string>
+		<string>IBMPlexSansArabic-SemiBold.ttf</string>
 	</array>
 	<key>UIDesignRequiresCompatibility</key>
 	<true/>
@@ -111,6 +163,30 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Tox profile</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.khandaq.tox-profile</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>tox</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-tox</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 	<key>UISupportsDocumentBrowser</key>
 	<false/>

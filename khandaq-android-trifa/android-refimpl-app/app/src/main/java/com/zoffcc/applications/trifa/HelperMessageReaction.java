@@ -9,7 +9,6 @@ import com.zoffcc.applications.sorm.Message;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.khandaq.messenger.R;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -59,9 +58,13 @@ public class HelperMessageReaction
     // NGC custom packet id inside the standard NGC header (0x41 = edits, 0x42 = deletes)
     static final byte NGC_PKT_MSG_REACTION = 0x43;
     private static final int NGC_HEADER_LEN = 6 + 1 + 1 + 1 + 32 + 32 + 4 + 1 + 1; // 79
+    /** Where the 32-byte author of the reacted message sits in the NGC packet. */
+    private static final int NGC_AUTHOR_OFFSET = 6 + 1 + 1 + 1 + 32; // 41
+    /** KHANDAQ (0.2.64): where the 32-byte anchor sits in the NGC packet, the event key of a group reaction. */
+    private static final int NGC_ANCHOR_OFFSET = 6 + 1 + 1 + 1; // 9
 
-    private static final byte ANCHOR_MSGV3_HASH = 1;
-    private static final byte ANCHOR_MSG_ID_HASH = 2;
+    static final byte ANCHOR_MSGV3_HASH = 1;
+    static final byte ANCHOR_MSG_ID_HASH = 2;
 
     static final int MAX_EMOJI_BYTES = 16;
     private static final String REMOVE_PLACEHOLDER = "*";
@@ -286,6 +289,14 @@ public class HelperMessageReaction
                     if (friend_number >= 0)
                     {
                         deliverFriendReaction(friend_number, m);
+                        // KHANDAQ (0.2.64): a reaction added to the friend's message that could not go now wakes
+                        // the friend once, with a preview of it, when they handed us their key (PushPreviewSender).
+                        // A removed one never wakes, and the message's own wakes (sent_push) are not touched.
+                        if (add && m.reactions_pending)
+                        {
+                            PushPreviewSender.wakeForFriendReaction(m, emoji, friendFileRow(m) ? m.ft_id_anchor_hex
+                                                                                               : m.msg_idv3_hash);
+                        }
                     }
                 }
             }
@@ -317,12 +328,12 @@ public class HelperMessageReaction
                 return;
             }
             final int res = MainActivity.tox_friend_send_lossless_packet(friend_number, pkt, pkt.length);
-            if (res == 0)
+            if (HelperFriend.is_friend_lossless_packet_send_ok(res))
             {
                 orma.updateMessage().idEq(m.id).reactions_pending(false).execute();
                 m.reactions_pending = false;
             }
-            // res != 0 (offline / temporary): reactions_pending stays set → reconnect flush
+            // not sent (offline / temporary): reactions_pending stays set → reconnect flush
         }
         catch (Exception e)
         {
@@ -442,7 +453,7 @@ public class HelperMessageReaction
 
             if (add && changed)
             {
-                notifyFriendReaction(m, senderPubkey, emoji);
+                notifyFriendReaction(m, senderPubkey, emoji, hashHex);
             }
         }
         catch (Exception e)
@@ -451,10 +462,18 @@ public class HelperMessageReaction
         }
     }
 
-    private static void notifyFriendReaction(final Message m, final String senderPubkey, final String emoji)
+    /** {@code anchorHex}: the anchor of the packet, upper-case hex, the event key of the reaction. */
+    private static void notifyFriendReaction(final Message m, final String senderPubkey, final String emoji,
+                                             final String anchorHex)
     {
         try
         {
+            // KHANDAQ (0.2.64): only a reaction to a message of ours notifies (docs/PUSH_PREVIEWS.md): the friend
+            // reacting to their own message is shown on it, no more.
+            if (m.direction != 1)
+            {
+                return;
+            }
             String friendname = null;
             try
             {
@@ -469,15 +488,30 @@ public class HelperMessageReaction
             catch (Exception ignored)
             {
             }
-            final String body = String.format(
-                    MainActivity.context_s.getString(R.string.reaction_notification_body), emoji);
+            // KHANDAQ (0.2.64): the words of a push preview of the same reaction (PushPreviewText), and its event
+            // key, so that a reaction a push already told of does not sound again.
+            final String body = reactionNotificationBody(emoji, PushPreviewSender.messageKind(m), m.text);
             HelperMsgNotification.change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value,
-                                                          m.tox_friendpubkey, friendname, body);
+                                                          m.tox_friendpubkey, friendname, body, 0L, null,
+                                                          PushPreviewSeen.forReaction(anchorHex, emoji));
         }
         catch (Exception e)
         {
             Log.i(TAG, "notifyFriendReaction:EE:" + e.getMessage());
         }
+    }
+
+    /**
+     * KHANDAQ (0.2.64): the body of the notification of a reaction to our message of this kind (text, voice, video,
+     * photo or file, null when unknown), as the table of docs/PUSH_PREVIEWS.md has it.
+     */
+    private static String reactionNotificationBody(final String emoji, final String reactedKind,
+                                                   final String reactedText)
+    {
+        final PushPreviewPayload p = PushPreviewPayload.reaction(emoji, reactedKind,
+                                                                 PushPreviewSender.previewText(reactedText), null,
+                                                                 null, 0L);
+        return PushPreviewText.reactionBody(p, PushPreviewReceiver.labels(MainActivity.context_s));
     }
 
     // =============================================================================================
@@ -525,6 +559,37 @@ public class HelperMessageReaction
         {
             return null;
         }
+    }
+
+    /**
+     * KHANDAQ (0.2.63): the author a group reaction packet names for its anchor, upper-case hex, or null when the
+     * anchor stands on its own and the packet names nobody.
+     *
+     * A file anchor (type 2) is the 32-byte hash of the transfer, unique on its own. iOS up to 0.2.62 leaves the
+     * author of such an anchor zero, so a reaction from an iPhone on a group file matched no row here and was
+     * dropped: the hash alone has to find it. A text anchor (type 1) is a 4-byte toxcore message id, unique only
+     * together with its author, so its author is returned as it is, zero or not, and a zero one matches nothing.
+     */
+    static String groupReactionAuthor(final byte anchorType, final byte[] data)
+    {
+        if (data == null || data.length < NGC_AUTHOR_OFFSET + 32)
+        {
+            return null;
+        }
+        boolean zero = true;
+        for (int i = NGC_AUTHOR_OFFSET; i < NGC_AUTHOR_OFFSET + 32; i++)
+        {
+            if (data[i] != 0)
+            {
+                zero = false;
+                break;
+            }
+        }
+        if (zero && anchorType == ANCHOR_MSG_ID_HASH)
+        {
+            return null;
+        }
+        return bytesToHexUpper(data, NGC_AUTHOR_OFFSET, 32);
     }
 
     /** Shared anchor for a group row: text → message_id_tox (type 1), file → msg_id_hash (type 2). */
@@ -598,6 +663,13 @@ public class HelperMessageReaction
                     orma.updateGroupMessage().idEq(gm.id).reactions_pending(false).execute();
                     gm.reactions_pending = false;
                 }
+                // KHANDAQ (0.2.64): the broadcast misses an author who is offline. When the author is a friend who
+                // told us their presence in this group and handed us their key, an added reaction wakes them once,
+                // with a preview (PushPreviewSender). The event key is the anchor as it went out.
+                if (add && (gm.direction == 0))
+                {
+                    PushPreviewSender.wakeForGroupReaction(gm, emoji, bytesToHexUpper(pkt, NGC_ANCHOR_OFFSET, 32));
+                }
             }
             catch (Exception e)
             {
@@ -632,9 +704,10 @@ public class HelperMessageReaction
                 return;
             }
             // drop own echoes (history relays may bounce our own packet back)
+            String self = null;
             try
             {
-                final String self = MainActivity.tox_group_self_get_public_key(group_number);
+                self = MainActivity.tox_group_self_get_public_key(group_number);
                 if (self != null && self.equalsIgnoreCase(senderPubkey))
                 {
                     return;
@@ -643,8 +716,8 @@ public class HelperMessageReaction
             catch (Exception ignored)
             {
             }
-            final String authorPubkey =
-                    HelperGeneric.bytesToHex(data, 41, 32).toUpperCase(Locale.ENGLISH);
+            // null only for a file anchor with a zero author (iOS up to 0.2.62): the hash finds it alone
+            final String authorPubkey = groupReactionAuthor(anchorType, data);
 
             GroupMessage gm = null;
             try
@@ -672,12 +745,14 @@ public class HelperMessageReaction
                 {
                     final String msgIdHashHex =
                             HelperGeneric.bytesToHex(data, 9, 32).toUpperCase(Locale.ENGLISH);
-                    final List<GroupMessage> list = orma.selectFromGroupMessage().
+                    GroupMessage query = orma.selectFromGroupMessage().
                             group_identifierEq(groupIdentifier).
-                            tox_group_peer_pubkeyEq(authorPubkey).
-                            msg_id_hashEq(msgIdHashHex).
-                            orderByIdDesc().
-                            toList();
+                            msg_id_hashEq(msgIdHashHex);
+                    if (authorPubkey != null)
+                    {
+                        query = query.tox_group_peer_pubkeyEq(authorPubkey);
+                    }
+                    final List<GroupMessage> list = query.orderByIdDesc().toList();
                     if (list != null && !list.isEmpty())
                     {
                         gm = list.get(0);
@@ -708,9 +783,14 @@ public class HelperMessageReaction
                 updateGroupMessageInUi(gm);
             }
 
-            if (add && changed)
+            // KHANDAQ (0.2.64): only a reaction to a message of ours notifies (docs/PUSH_PREVIEWS.md): one we
+            // sent, or one under our own key in this group (a row that came back from the group's history).
+            final boolean ours = (gm.direction == 1)
+                                 || (self != null && self.equalsIgnoreCase(gm.tox_group_peer_pubkey));
+            if (add && changed && ours)
             {
-                notifyGroupReaction(groupIdentifier, senderPubkey, emoji);
+                notifyGroupReaction(groupIdentifier, senderPubkey, emoji, gm,
+                                    bytesToHexUpper(data, NGC_ANCHOR_OFFSET, 32));
             }
         }
         catch (Exception e)
@@ -719,8 +799,9 @@ public class HelperMessageReaction
         }
     }
 
+    /** {@code anchorHex}: the anchor of the packet, upper-case hex, the event key of the reaction. */
     private static void notifyGroupReaction(final String groupIdentifier, final String senderPubkey,
-                                            final String emoji)
+                                            final String emoji, final GroupMessage gm, final String anchorHex)
     {
         try
         {
@@ -764,14 +845,17 @@ public class HelperMessageReaction
             catch (Exception ignored)
             {
             }
-            String body = String.format(
-                    MainActivity.context_s.getString(R.string.reaction_notification_body), emoji);
+            // KHANDAQ (0.2.64): the words of a push preview of the same reaction, "name: body" as the table of
+            // docs/PUSH_PREVIEWS.md has it for a group, and its event key, so that a reaction a push already told
+            // of does not sound again.
+            String body = reactionNotificationBody(emoji, PushPreviewSender.messageKind(gm), gm.text);
             if (peername != null && peername.length() > 0)
             {
-                body = peername + " " + body;
+                body = peername + ": " + body;
             }
             HelperMsgNotification.change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value,
-                                                          groupIdentifier, groupname, body);
+                                                          groupIdentifier, groupname, body, 0L, null,
+                                                          PushPreviewSeen.forReaction(anchorHex, emoji));
         }
         catch (Exception e)
         {
@@ -896,6 +980,58 @@ public class HelperMessageReaction
         }
     }
 
+    // KHANDAQ (testers' ideas, 0.2.67): the reaction bar over a message held down (AirReactionBar) reads and
+    // toggles the reaction of one message by its id, a 1:1 row or a group row.
+
+    /** Our emoji on that message, null when we have none on it (or the row is gone). */
+    static String ownEmojiOf(final boolean group, final long id)
+    {
+        try
+        {
+            if (group)
+            {
+                final List<GroupMessage> rows = orma.selectFromGroupMessage().idEq(id).toList();
+                return (rows == null || rows.isEmpty()) ? null : actorEmoji(rows.get(0).reactions, OWN_MARKER);
+            }
+            final List<Message> rows = orma.selectFromMessage().idEq(id).toList();
+            return (rows == null || rows.isEmpty()) ? null : actorEmoji(rows.get(0).reactions, OWN_MARKER);
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "ownEmojiOf:EE:" + e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * A pick on the bar: that reaction goes on the message, or comes off when it is already ours, as a pick in
+     * the dialog does. The row is read at the tap, so reactions that came in while the bar was up are kept.
+     */
+    static void toggleOwnReaction(final boolean group, final long id, final String emoji)
+    {
+        try
+        {
+            if (group)
+            {
+                final List<GroupMessage> rows = orma.selectFromGroupMessage().idEq(id).toList();
+                if (rows != null && !rows.isEmpty())
+                {
+                    toggleOwnGroupReaction(rows.get(0), emoji);
+                }
+                return;
+            }
+            final List<Message> rows = orma.selectFromMessage().idEq(id).toList();
+            if (rows != null && !rows.isEmpty())
+            {
+                toggleOwnFriendReaction(rows.get(0), emoji);
+            }
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "toggleOwnReaction:EE:" + e.getMessage());
+        }
+    }
+
     interface OnReactionPicked
     {
         void onPicked(String emoji);
@@ -989,6 +1125,24 @@ public class HelperMessageReaction
         out.write((int) ((v >> 16) & 0xff));
         out.write((int) ((v >> 8) & 0xff));
         out.write((int) (v & 0xff));
+    }
+
+    private static final char[] HEX_UPPER = "0123456789ABCDEF".toCharArray();
+
+    /**
+     * Upper-case hex of len bytes from start. HelperGeneric.bytesToHex does the same through MainActivity, whose
+     * static setup needs a device, so the JVM tests could not call a parser built on it.
+     */
+    private static String bytesToHexUpper(final byte[] data, final int start, final int len)
+    {
+        final char[] out = new char[len * 2];
+        for (int i = 0; i < len; i++)
+        {
+            final int v = data[start + i] & 0xFF;
+            out[i * 2] = HEX_UPPER[v >>> 4];
+            out[i * 2 + 1] = HEX_UPPER[v & 0x0F];
+        }
+        return new String(out);
     }
 
     private static byte[] hexToBytes(final String hex)

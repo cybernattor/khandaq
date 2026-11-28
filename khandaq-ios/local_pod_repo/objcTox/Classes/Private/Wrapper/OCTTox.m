@@ -5,10 +5,64 @@
 #import "OCTTox+Private.h"
 #import "OCTToxOptions+Private.h"
 #import "OCTLogging.h"
+#import "OCTSeenReceipt.h"
+#import "OCTPushPreview.h"
 
 void (*_tox_self_get_public_key)(const Tox *tox, uint8_t *public_key);
+uint32_t (*_tox_file_send)(Tox *tox, uint32_t friend_number, uint32_t kind, uint64_t file_size, const uint8_t *file_id,
+                           const uint8_t *filename, size_t filename_length, Tox_Err_File_Send *error);
 
 uint8_t *hex_to_bin(const char *hex_string_buffer, size_t hex_string_len);
+
+/**
+ * KHANDAQ (0.2.57, SPEC-community risk 3): the bytes toxcore takes for the name of a file offered to a friend: its
+ * UTF-8, at most TOX_MAX_FILENAME_LENGTH bytes. A longer name keeps its extension and loses the end of the rest,
+ * on a whole character. The name field of a group file is as long, so its packets take these bytes too.
+ */
+NSData *OCTToxFileNameBytes(NSString *fileName)
+{
+    if (fileName.length == 0) {
+        return nil;
+    }
+
+    NSData *bytes = [fileName dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
+
+    if (bytes.length <= TOX_MAX_FILENAME_LENGTH) {
+        return bytes;
+    }
+
+    NSString *extension = fileName.pathExtension;
+    NSString *suffix = extension.length ? [@"." stringByAppendingString:extension] : @"";
+    NSUInteger suffixBytes = [suffix dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES].length;
+
+    // An "extension" this long is only the end of the name.
+    if (! [fileName hasSuffix:suffix] || suffixBytes > TOX_MAX_FILENAME_LENGTH / 4) {
+        suffix = @"";
+        suffixBytes = 0;
+    }
+
+    NSString *stem = [fileName substringToIndex:fileName.length - suffix.length];
+    NSUInteger budget = TOX_MAX_FILENAME_LENGTH - suffixBytes;
+    __block NSUInteger used = 0;
+    __block NSUInteger end = 0;
+
+    [stem enumerateSubstringsInRange:NSMakeRange(0, stem.length)
+                             options:NSStringEnumerationByComposedCharacterSequences
+                          usingBlock:^(NSString *character, NSRange range, NSRange enclosingRange, BOOL *stop) {
+        NSUInteger size = [character dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES].length;
+
+        if (used + size > budget) {
+            *stop = YES;
+            return;
+        }
+
+        used += size;
+        end = NSMaxRange(range);
+    }];
+
+    return [[[stem substringToIndex:end] stringByAppendingString:suffix] dataUsingEncoding:NSUTF8StringEncoding
+                                                                         allowLossyConversion:YES];
+}
 
 @interface OCTTox ()
 
@@ -258,6 +312,13 @@ static void perform_khandaq_offline_rebootstrap(Tox *tox)
     }
 
     dispatch_sync(queue, block);
+}
+
+- (void)iterateOnce
+{
+    [self performSyncBlockOnToxQueue:^{
+        tox_iterate(self.tox, (__bridge void *)self);
+    }];
 }
 
 - (void)resetOfflineRebootstrapTimer
@@ -816,7 +877,9 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
             size_t length_orig_corrected = length;
             if (length > TOX_MSGV3_MAX_MESSAGE_LENGTH)
             {
-                length_orig_corrected = TOX_MSGV3_MAX_MESSAGE_LENGTH;
+                // KHANDAQ (long texts): never in the middle of a character. A cut at the byte left half
+                // a letter or an emoji, which is not UTF-8, and the receiver could not read the text.
+                length_orig_corrected = [OCTTox utf8LengthOfMessage:message fittingLength:TOX_MSGV3_MAX_MESSAGE_LENGTH];
             }
 
             cMessage2_alloc = (char *)calloc(1, (size_t)(length_orig_corrected +
@@ -1154,7 +1217,6 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
     TOX_ERR_FILE_SEND cError;
     TOX_FILE_KIND cKind;
     const uint8_t *cFileId = NULL;
-    const uint8_t *cFileName = NULL;
 
     switch (kind) {
         case OCTToxFileKindData:
@@ -1169,11 +1231,14 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
         cFileId = [fileId bytes];
     }
 
-    if (fileName.length) {
-        cFileName = (const uint8_t *)[fileName cStringUsingEncoding:NSUTF8StringEncoding];
-    }
+    // KHANDAQ (0.2.57, SPEC-community risk 3): the name goes as its UTF-8 bytes with their own count. It went with
+    // its UTF-16 length, so a name in Cyrillic, Arabic or Chinese reached the friend cut short: without its
+    // extension, or in the middle of a letter, and then iOS read no name at all and Android and desktop its start
+    // with U+FFFD. A name over TOX_MAX_FILENAME_LENGTH bytes, which toxcore refuses, is cut to fit instead.
+    NSData *cFileName = OCTToxFileNameBytes(fileName);
 
-    OCTToxFileNumber result = tox_file_send(self.tox, friendNumber, cKind, fileSize, cFileId, cFileName, fileName.length, &cError);
+    OCTToxFileNumber result = _tox_file_send(self.tox, friendNumber, cKind, fileSize, cFileId,
+                                             cFileName.length ? cFileName.bytes : NULL, cFileName.length, &cError);
 
     [self fillError:error withCErrorFileSend:cError];
 
@@ -1801,6 +1866,35 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
     return count;
 }
 
+/// KHANDAQ (0.2.69, group message wakes): GC_MAX_SAVED_PEERS of toxcore's group_common.h, which tox.h does not export.
+static const uint32_t kOCTToxGroupSavedPeerSlots = 100;
+
+- (NSArray<NSString *> *)groupSavedPeerPublicKeyHexesForGroupNumber:(OCTToxGroupNumber)groupNumber error:(NSError **)error
+{
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+
+    // KHANDAQ (0.2.69, group message wakes): toxcore checks a slot number against GC_MAX_SAVED_PEERS with `>`, so
+    // slot 100 would be read past the end of its array: only 0..99 are asked.
+    for (uint32_t slot = 0; slot < kOCTToxGroupSavedPeerSlots; slot++) {
+        uint8_t publicKey[TOX_GROUP_PEER_PUBLIC_KEY_SIZE];
+        Tox_Err_Group_Peer_Query cError;
+
+        if (tox_group_savedpeer_get_public_key(self.tox, groupNumber, slot, publicKey, &cError)) {
+            [keys addObject:[OCTTox binToHexString:publicKey length:TOX_GROUP_PEER_PUBLIC_KEY_SIZE]];
+        }
+        else if (cError == TOX_ERR_GROUP_PEER_QUERY_GROUP_NOT_FOUND) {
+            if (error) {
+                *error = [OCTTox createErrorWithCode:OCTToxErrorGroupStateQueriesGroupNotFound
+                                         description:@"Cannot query group saved peers"
+                                       failureReason:@"Group not found"];
+            }
+            return @[];
+        }
+    }
+
+    return keys;
+}
+
 - (NSArray<NSDictionary *> *)groupPeersForGroupNumber:(OCTToxGroupNumber)groupNumber error:(NSError **)error
 {
     Tox_Err_Group_Peer_Query cError;
@@ -2157,6 +2251,7 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
 - (void)setupCFunctions
 {
     _tox_self_get_public_key = tox_self_get_public_key;
+    _tox_file_send = tox_file_send;
 }
 
 - (void)setupCallbacks
@@ -3770,6 +3865,60 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
     return ret;
 }
 
++ (NSUInteger)utf8LengthOfMessage:(NSString *)message fittingLength:(NSUInteger)maxLength
+{
+    NSData *utf8 = [message dataUsingEncoding:NSUTF8StringEncoding];
+
+    if (utf8.length <= maxLength) {
+        return utf8.length;
+    }
+
+    __block NSUInteger fitting = 0;
+    [message enumerateSubstringsInRange:NSMakeRange(0, message.length)
+                                options:NSStringEnumerationByComposedCharacterSequences
+                             usingBlock:^(NSString *character, NSRange range, NSRange enclosingRange, BOOL *stop) {
+        NSUInteger size = [character lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+
+        if (fitting + size > maxLength) {
+            *stop = YES;
+            return;
+        }
+
+        fitting += size;
+    }];
+
+    if (fitting == 0) {
+        // One character longer than the room: it is cut between two of its scalars, before a lead byte.
+        const uint8_t *bytes = utf8.bytes;
+        fitting = maxLength;
+
+        while (fitting > 0 && (bytes[fitting] & 0xC0) == 0x80) {
+            fitting--;
+        }
+    }
+
+    return fitting;
+}
+
+// GC_Conn_State of toxcore's group_common.h, which is not a public header: what the group connection
+// callback passes as its status.
+enum {
+    kOCTGroupConnStateConnecting = 2,
+    kOCTGroupConnStateConnected = 3,
+};
+
++ (int32_t)groupConnectionStatusFromCConnectionState:(int32_t)state
+{
+    switch (state) {
+        case kOCTGroupConnStateConnected:
+            return 1;
+        case kOCTGroupConnStateConnecting:
+            return 0;
+        default:
+            return -1;
+    }
+}
+
 @end
 
 #pragma mark -  Callbacks
@@ -4120,7 +4269,13 @@ void friendMessageCallback(
             }
 
             // HINT: now send msgV3 high level ACK
-            if ([tox.delegate respondsToSelector:@selector(tox:sendFriendHighlevelACK:friendNumber:msgv3HashHex:sendTimestamp:)]) {
+            // KHANDAQ (msgV3 receipt shown as "_"): only for a msgV3 message. The receipt names the
+            // message by its hash, so one for a message without a hash (every message from the
+            // desktop, which sends no msgV3) names nothing: it went out as a bare "_", and the
+            // desktop showed it as a message from this phone after each one it sent. Android acks
+            // only a message with a hash (HelperGeneric.receive_incoming_message).
+            if (msgv3HashHexStr != nil &&
+                [tox.delegate respondsToSelector:@selector(tox:sendFriendHighlevelACK:friendNumber:msgv3HashHex:sendTimestamp:)]) {
                 NSString *message = @"_";
                 [tox.delegate tox:tox sendFriendHighlevelACK:message friendNumber:friendNumber
                             msgv3HashHex:msgv3HashHexStr sendTimestamp:msgv3_timstamp_int];
@@ -4254,6 +4409,59 @@ void friendLosslessPacketCallback(
             }
             else if ([tox.delegate respondsToSelector:@selector(tox:friendMessageReactionWithMsgv3Hash:emoji:add:friendNumber:)]) {
                 [tox.delegate tox:tox friendMessageReactionWithMsgv3Hash:hashHex emoji:emoji add:add friendNumber:friendNumber];
+            }
+        });
+
+        return;
+    }
+
+    if (pktType == kOCTSeenReceiptPacketId) {
+        // KHANDAQ (0.2.57): a read receipt ("KQ" packet 189, exactly 41 bytes, see OCTSeenReceipt). Anything
+        // else under this id is dropped with a debug line only, as the Android and desktop clients drop it.
+        OCTSeenReceipt *receipt = [OCTSeenReceipt receiptWithBytes:data length:length];
+        if (receipt == nil) {
+            OCTLogCDebug(@"dropping a malformed seen packet of %zu bytes from friend %u", tox, length, friendNumber);
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([tox.delegate respondsToSelector:@selector(tox:friendSeenWithAnchorType:anchorHex:seenTime:friendNumber:)]) {
+                [tox.delegate tox:tox friendSeenWithAnchorType:receipt.anchorType
+                                                     anchorHex:receipt.anchorHex
+                                                      seenTime:receipt.seenTime
+                                                  friendNumber:friendNumber];
+            }
+        });
+
+        return;
+    }
+
+    if (pktType == 190) {
+        // KHANDAQ (0.2.64): push previews (docs/PUSH_PREVIEWS.md). 190/01 is the friend's preview key,
+        // 190/02 the friend's group presence, 190/03 (0.2.69) the groups that may wake the friend for our group
+        // messages; any other shape is dropped, as the other clients drop it.
+        NSData *packet = [NSData dataWithBytes:data length:length];
+        NSData *previewKey = [OCTPushPreview peerKeyFromPacket:packet];
+        NSArray<NSString *> *presence = previewKey ? nil : [OCTPushPreview groupPresenceHashesFromPacket:packet];
+        NSArray<NSString *> *wake = (previewKey || presence) ? nil : [OCTPushPreview groupWakeHashesFromPacket:packet];
+        if (previewKey == nil && presence == nil && wake == nil) {
+            OCTLogCDebug(@"dropping a malformed packet 190 of %zu bytes from friend %u", tox, length, friendNumber);
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (previewKey != nil) {
+                if ([tox.delegate respondsToSelector:@selector(tox:friendPushPreviewKey:friendNumber:)]) {
+                    [tox.delegate tox:tox friendPushPreviewKey:previewKey friendNumber:friendNumber];
+                }
+            }
+            else if (presence != nil) {
+                if ([tox.delegate respondsToSelector:@selector(tox:friendGroupPresence:friendNumber:)]) {
+                    [tox.delegate tox:tox friendGroupPresence:presence friendNumber:friendNumber];
+                }
+            }
+            else if ([tox.delegate respondsToSelector:@selector(tox:friendGroupWake:friendNumber:)]) {
+                [tox.delegate tox:tox friendGroupWake:wake friendNumber:friendNumber];
             }
         });
 
@@ -4422,12 +4630,17 @@ void groupConnectionStatusCallback(
     void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    // KHANDAQ (group connection): toxcore passes its own connection state here (1 disconnected,
+    // 2 connecting, 3 connected), not the 1 / 0 / -1 of tox_group_is_connected that the delegate and
+    // every poll speak. Every state read as connected, so a group still connecting, or disconnected,
+    // had its waiting messages sent into it as if it were connected.
+    int32_t connectionStatus = [OCTTox groupConnectionStatusFromCConnectionState:status];
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        OCTLogCInfo(@"groupConnectionStatusCallback group=%u status=%d", tox, groupNumber, status);
+        OCTLogCInfo(@"groupConnectionStatusCallback group=%u state=%d status=%d", tox, groupNumber, status, connectionStatus);
 
         if ([tox.delegate respondsToSelector:@selector(tox:groupConnectionStatusChanged:groupNumber:)]) {
-            [tox.delegate tox:tox groupConnectionStatusChanged:status groupNumber:groupNumber];
+            [tox.delegate tox:tox groupConnectionStatusChanged:connectionStatus groupNumber:groupNumber];
         }
     });
 }

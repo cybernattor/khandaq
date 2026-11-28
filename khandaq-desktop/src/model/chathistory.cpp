@@ -20,7 +20,16 @@
 #include "chathistory.h"
 #include "src/persistence/settings.h"
 #include "src/core/chatid.h"
+#include "src/model/air/airconversation.h"
+#include "src/model/air/airhistorysync.h"
+#include "src/model/air/airlocalstore.h"
+#include "src/model/friend.h"
+#include "src/model/group.h"
 #include "src/widget/form/chatform.h"
+
+#include <QDateTime>
+
+#include <algorithm>
 
 namespace {
 /**
@@ -69,27 +78,52 @@ bool handleActionPrefix(QString& content)
 
     return isAction;
 }
+
+/** A text as the history keeps it: an action with its prefix. */
+QString storedText(const Message& message)
+{
+    return message.isAction ? ChatForm::ACTION_PREFIX + message.content : message.content;
+}
 } // namespace
 
 ChatHistory::ChatHistory(Chat& chat_, History* history_, const ICoreIdHandler& coreIdHandler_,
                          const Settings& settings_, IMessageDispatcher& messageDispatcher,
-                         FriendList& friendList, GroupList& groupList)
+                         FriendList& friendList, GroupList& groupList,
+                         Air::EntryMarksStore* entryStore_)
     : chat(chat_)
     , history(history_)
     , settings(settings_)
     , coreIdHandler(coreIdHandler_)
     , sessionChatLog(getInitialChatLogIdx(), coreIdHandler_, friendList, groupList)
+    , dispatcher(messageDispatcher)
+    , outbox(qobject_cast<Friend*>(&chat_) && history_ ? history_->getOutbox() : nullptr)
+    , entryStore(entryStore_)
+    , friendChat(qobject_cast<Friend*>(&chat_) != nullptr)
 {
     connect(&messageDispatcher, &IMessageDispatcher::messageComplete, this,
             &ChatHistory::onMessageComplete);
     connect(&messageDispatcher, &IMessageDispatcher::messageReceived, this,
             &ChatHistory::onMessageReceived);
+    connect(&messageDispatcher, &IMessageDispatcher::messageSynced, this,
+            &ChatHistory::onMessageSynced);
     connect(&messageDispatcher, &IMessageDispatcher::messageBroken, this,
             &ChatHistory::onMessageBroken);
+    connect(&messageDispatcher, &IMessageDispatcher::messageWireIdAssigned, this,
+            &ChatHistory::onMessageWireIdAssigned);
+    // KHANDAQ (0.2.63): a member relays the texts and files of others from the history of a group,
+    // whose authors may join after them, or name themselves later; each change of the members
+    // names the entries the group knows the author of by now.
+    if (auto* const group = qobject_cast<Group*>(&chat_)) {
+        connect(group, &Group::peerListRefreshed, this, &ChatHistory::nameUnnamedAuthors);
+        connect(group, &Group::numPeersChanged, this, &ChatHistory::nameUnnamedAuthors);
+        connect(group, &Group::peerNameChanged, this, &ChatHistory::nameUnnamedAuthors);
+    }
 
-    if (canUseHistory()) {
-        // Defer messageSent callback until we finish firing off all our unsent messages.
-        // If it was connected all our unsent messages would be re-added ot history again
+    // Defer messageSent callback until we finish firing off all our unsent messages.
+    // If it was connected all our unsent messages would be re-added ot history again
+    if (outbox) {
+        dispatchQueue(messageDispatcher);
+    } else if (canUseHistory()) {
         dispatchUnsentMessages(messageDispatcher);
     }
 
@@ -223,6 +257,18 @@ void ChatHistory::onFileUpdated(const ToxPk& sender, const ToxFile& file)
     if (canUseHistory()) {
         switch (file.status) {
         case ToxFile::INITIALIZING: {
+            // KHANDAQ (0.2.57): an entry that shows the transfer already (one that waits for its
+            // friend, or was offered again) keeps its row, and a file that goes on in an entry of
+            // before has that row again; the session log makes no new entry for either.
+            if (sessionChatLog.isCurrentFile(file)) {
+                break;
+            }
+            if (file.continued
+                && sessionChatLog.findFileEntry(file.resumeFileId, file.direction, nullptr)) {
+                history->reopenFileMessage(chat.getPersistentId(), file.resumeFileId,
+                                           file.direction);
+                break;
+            }
             auto selfPk = coreIdHandler.getSelfPublicKey();
             QString username(selfPk == sender ? coreIdHandler.getUsername() : chat.getDisplayedName(sender));
 
@@ -232,19 +278,50 @@ void ChatHistory::onFileUpdated(const ToxPk& sender, const ToxFile& file)
             // with a different order when loading from history
             history->addNewFileMessage(chat.getPersistentId(), file.resumeFileId, file.fileName,
                                        file.filePath, file.progress.getFileSize(), sender,
-                                       QDateTime::currentDateTime(), username);
-            break;
-        }
-        case ToxFile::CANCELED:
-        case ToxFile::FINISHED:
-        case ToxFile::BROKEN: {
-            const bool isSuccess = file.status == ToxFile::FINISHED;
-            history->setFileFinished(file.resumeFileId, isSuccess, file.filePath,
-                                     file.hashGenerator->result());
+                                       QDateTime::currentDateTime(), username, file.direction,
+                                       file.stamp);
             break;
         }
         case ToxFile::PAUSED:
-        case ToxFile::TRANSMITTING:
+        case ToxFile::TRANSMITTING: {
+            // KHANDAQ (0.2.57): a file of the person, once accepted, is in its row as interrupted,
+            // with the path it goes to and what tells that file (ToxFile::Stamp), as they change:
+            // what came of it stays there for an offer of it later, after a restart too. Its end
+            // writes the row again.
+            const QPair<QString, ToxFile::Stamp> underway{file.filePath, file.stamp};
+            if (friendChat && file.direction == ToxFile::RECEIVING
+                && underwayFiles.value(file.resumeFileId) != underway) {
+                underwayFiles.insert(file.resumeFileId, underway);
+                history->setFileUnderway(chat.getPersistentId(), file.resumeFileId,
+                                         file.filePath, file.stamp);
+            }
+            break;
+        }
+        case ToxFile::BROKEN:
+            // KHANDAQ (0.2.57): between two people an interrupted file keeps its row as it is, so
+            // an offer of it later goes on with what came.
+            underwayFiles.remove(file.resumeFileId);
+            if (friendChat) {
+                break;
+            }
+            history->setFileFinished(file.resumeFileId, false, file.filePath,
+                                     file.hashGenerator ? file.hashGenerator->result()
+                                                        : QByteArray());
+            break;
+        case ToxFile::CANCELED:
+        case ToxFile::FINISHED: {
+            underwayFiles.remove(file.resumeFileId);
+            const bool isSuccess = file.status == ToxFile::FINISHED;
+            // The hash is not known for a transfer that went on from the middle of the file.
+            QByteArray kept = file.hashGenerator ? file.hashGenerator->result() : QByteArray();
+            if (!isSuccess && friendChat && file.direction == ToxFile::SENDING) {
+                // KHANDAQ (0.2.57): a file of ours that stopped keeps what it was when it went
+                // instead, so Send again after a restart knows whether it is still that file.
+                kept = History::stampRecord(file.stamp);
+            }
+            history->setFileFinished(file.resumeFileId, isSuccess, file.filePath, kept);
+            break;
+        }
         default:
             break;
         }
@@ -266,6 +343,11 @@ void ChatHistory::onFileTransferBrokenUnbroken(const ToxPk& sender, const ToxFil
 
 void ChatHistory::onMessageReceived(const ToxPk& sender, const Message& message)
 {
+    // KHANDAQ (beta feedback 2026-11-22): a text of a group its author deleted before it came.
+    if (isDeleted(sender, Air::MessageEffect::Anchor::Text, message.wireId)) {
+        qDebug() << "A text of a group came after its author deleted it; dropped";
+        return;
+    }
     if (canUseHistory()) {
         auto& chatId = chat.getPersistentId();
         auto displayName = chat.getDisplayedName(sender);
@@ -274,14 +356,139 @@ void ChatHistory::onMessageReceived(const ToxPk& sender, const Message& message)
             content = ChatForm::ACTION_PREFIX + content;
         }
 
-        history->addNewMessage(chatId, content, sender, message.timestamp, true, message.extensionSet, displayName);
+        history->addNewMessage(chatId, content, sender, message.timestamp, true,
+                               message.extensionSet, displayName, {}, msgV3IdOf(message));
+        keepWireId(sender, message);
     }
 
     sessionChatLog.onMessageReceived(sender, message);
 }
 
+void ChatHistory::onMessageSynced(const ToxPk& sender, const Message& message)
+{
+    // KHANDAQ (beta feedback 2026-11-22): a member who missed its deletion relays it again, after
+    // a restart too, and the history keeps no words of it to know it by below.
+    if (isDeleted(sender, Air::MessageEffect::Anchor::Text, message.wireId)) {
+        qDebug() << "A text relayed from the history of a group was deleted by its author; dropped";
+        return;
+    }
+    // Core drops a copy of what came in this session (Air::SyncedTextLedger). The history knows
+    // a group's text by its author and words only: it keeps no id of it.
+    const QString content = storedText(message);
+    if (canUseHistory()) {
+        const ChatId& chatId = chat.getPersistentId();
+        const qint64 since = QDateTime::currentMSecsSinceEpoch() - Air::syncedTextKnownMs;
+        if (history->hasGroupText(chatId, sender, content, since)) {
+            qDebug() << "A text relayed from the history of a group is kept here already";
+            return;
+        }
+    }
+    // The member who relays it is often not its author, and the author may join after them.
+    const QString authorName = relayedAuthorName(sender);
+    if (canUseHistory()) {
+        history->addNewMessage(chat.getPersistentId(), content, sender, message.timestamp, true,
+                               message.extensionSet, authorName, {}, msgV3IdOf(message));
+        keepWireId(sender, message);
+    }
+    if (Air::authorUnnamed(authorName, sender.toString())) {
+        unnamedAuthors.insert(sender);
+    }
+    // Nothing vouches for the author it names: a Report on it names nobody, later too.
+    if (entryStore) {
+        entryStore->markRelayed(Air::textEntryKey(chatKey(), sender.toString(),
+                                                  message.timestamp.toMSecsSinceEpoch()));
+    }
+
+    sessionChatLog.onRelayedMessageReceived(sender, authorName, message);
+    emit syncedMessageAdded(sender, message);
+}
+
+void ChatHistory::addPrivateEntry(const ToxPk& author, const QString& text, const QDateTime& time,
+                                  const Air::PrivateEntry& entry)
+{
+    if (author.isEmpty() || text.isEmpty() || !time.isValid() || entry.isNull()) {
+        return;
+    }
+    if (entryStore) {
+        entryStore->markPrivateEntry(
+            Air::textEntryKey(chatKey(), author.toString(), time.toMSecsSinceEpoch()), entry);
+    }
+    Message message;
+    message.content = text;
+    message.isAction = handleActionPrefix(message.content);
+    message.timestamp = time;
+    const QString name = author == coreIdHandler.getSelfPublicKey()
+                             ? coreIdHandler.getUsername()
+                             : chat.getDisplayedName(author);
+    if (canUseHistory()) {
+        history->addNewMessage(chat.getPersistentId(), storedText(message), author, time, true,
+                               message.extensionSet, name);
+    }
+    sessionChatLog.onRelayedMessageReceived(author, name, message);
+}
+
+Air::PrivateEntry ChatHistory::privateEntry(ChatLogIdx idx) const
+{
+    if (friendChat || !entryStore || idx < getFirstIdx() || idx >= getNextIdx()) {
+        return Air::PrivateEntry();
+    }
+    const ChatLogItem& item = at(idx);
+    if (item.getContentType() != ChatLogItem::ContentType::message) {
+        return Air::PrivateEntry();
+    }
+    return entryStore->privateEntry(Air::textEntryKey(chatKey(), item.getSender().toString(),
+                                                      item.getTimestamp().toMSecsSinceEpoch()));
+}
+
+QString ChatHistory::relayedAuthorName(const ToxPk& author) const
+{
+    const QString known = chat.getDisplayedName(author);
+    if (!Air::authorUnnamed(known, author.toString()) || !canUseHistory()) {
+        return known;
+    }
+    return history->lastAuthorName(author);
+}
+
+QString ChatHistory::loadedAuthorName(const ToxPk& author, const QString& keptName) const
+{
+    // Our own entries are signed "You" whatever name they were kept with.
+    if (friendChat || author == coreIdHandler.getSelfPublicKey()
+        || !Air::authorUnnamed(keptName, author.toString())) {
+        return keptName;
+    }
+    // Remembered even when the group names them now: nameUnnamedAuthors then names the rows of
+    // the history too, at the next change of the members.
+    unnamedAuthors.insert(author);
+    const QString known = chat.getDisplayedName(author);
+    return Air::authorUnnamed(known, author.toString()) ? keptName : known;
+}
+
+void ChatHistory::nameUnnamedAuthors()
+{
+    for (auto it = unnamedAuthors.begin(); it != unnamedAuthors.end();) {
+        const ToxPk author = *it;
+        const QString name = chat.getDisplayedName(author);
+        if (Air::authorUnnamed(name, author.toString())) {
+            ++it;
+            continue;
+        }
+        const int named = sessionChatLog.nameAuthor(author, name);
+        if (canUseHistory()) {
+            history->nameUnnamedEntries(chat.getPersistentId(), author, name);
+        }
+        qDebug() << "Entries of" << author.toString().left(8) << "kept without a name took it:"
+                 << named << "in this session";
+        it = unnamedAuthors.erase(it);
+    }
+}
+
 void ChatHistory::onMessageSent(DispatchedMessageId id, const Message& message)
 {
+    if (outbox) {
+        queueSentMessage(id, message);
+        return;
+    }
+
     if (canUseHistory()) {
         auto selfPk = coreIdHandler.getSelfPublicKey();
         auto& chatId = chat.getPersistentId();
@@ -295,8 +502,9 @@ void ChatHistory::onMessageSent(DispatchedMessageId id, const Message& message)
 
         auto onInsertion = [this, id](RowId historyId) { handleDispatchedMessage(id, historyId); };
 
-        history->addNewMessage(chatId, content, selfPk, message.timestamp, false, message.extensionSet, username,
-                               onInsertion);
+        history->addNewMessage(chatId, content, selfPk, message.timestamp, false,
+                               message.extensionSet, username, onInsertion, msgV3IdOf(message));
+        keepWireId(selfPk, message);
     }
 
     sessionChatLog.onMessageSent(id, message);
@@ -304,7 +512,14 @@ void ChatHistory::onMessageSent(DispatchedMessageId id, const Message& message)
 
 void ChatHistory::onMessageComplete(DispatchedMessageId id)
 {
-    if (canUseHistory()) {
+    if (outbox) {
+        const int at = queueIndexOf(id);
+        if (at >= 0) {
+            outbox->remove(queue[at].message.outboxId);
+            queue.remove(at);
+            emit queueChanged();
+        }
+    } else if (canUseHistory()) {
         completeMessage(id);
     }
 
@@ -313,11 +528,449 @@ void ChatHistory::onMessageComplete(DispatchedMessageId id)
 
 void ChatHistory::onMessageBroken(DispatchedMessageId id, BrokenMessageReason reason)
 {
-    if (canUseHistory()) {
+    bool queued = false;
+    if (outbox) {
+        // Marked before the log reports the change, so the conversation moves the message from
+        // the log to the failed row in one step.
+        const int at = queueIndexOf(id);
+        if (at >= 0) {
+            outbox->markFailed(queue[at].message.outboxId);
+            queue[at].message.failed = true;
+            queue[at].dispatched = false;
+            queued = true;
+        }
+    } else if (canUseHistory()) {
         breakMessage(id, reason);
     }
 
     sessionChatLog.onMessageBroken(id, reason);
+
+    if (queued) {
+        emit queueChanged();
+    }
+}
+
+void ChatHistory::onMessageWireIdAssigned(DispatchedMessageId id, const QByteArray& wireId)
+{
+    // A message that waited went: the reactions to it find it by the id it went with, now and
+    // after the next start. One the log has not loaded keeps none.
+    const Message* const message = sessionChatLog.onMessageWireIdAssigned(id, wireId);
+    if (message && canUseHistory()) {
+        keepWireId(coreIdHandler.getSelfPublicKey(), *message);
+    }
+}
+
+bool ChatHistory::isShown(ChatLogIdx idx) const
+{
+    // Cancelled here, or deleted by its author.
+    if (cancelledIdx.contains(idx.get()) || !sessionChatLog.isShown(idx)) {
+        return false;
+    }
+
+    for (const auto& entry : queue) {
+        if (entry.hasIdx && entry.idx == idx.get()) {
+            return !entry.message.failed;
+        }
+    }
+    return true;
+}
+
+bool ChatHistory::isCancelled(ChatLogIdx idx) const
+{
+    return cancelledIdx.contains(idx.get()) || sessionChatLog.isCancelled(idx);
+}
+
+bool ChatHistory::toggleOwnReaction(ChatLogIdx idx, const QString& emoji, QString* ownAfter)
+{
+    if (!isShown(idx) || !sessionChatLog.toggleOwnReaction(idx, emoji, ownAfter)) {
+        return false;
+    }
+    if (!entryStore || !canUseHistory()) {
+        return true;
+    }
+    // Under the key applyEffect keeps the reactions of the others under.
+    const ChatLogItem& item = sessionChatLog.at(idx);
+    if (item.getContentType() == ChatLogItem::ContentType::fileTransfer) {
+        const ChatLogFile& file = item.getContentAsFile();
+        entryStore->setEntryMarks(Air::fileEntryKey(chatKey(), file.file.resumeFileId), file.marks);
+    } else {
+        entryStore->setEntryMarks(Air::textEntryKey(chatKey(), item.getSender().toString(),
+                                                    item.getTimestamp().toMSecsSinceEpoch()),
+                                  item.getContentAsMessage().marks);
+    }
+    return true;
+}
+
+SessionChatLog::EffectResult ChatHistory::applyEffect(const ToxPk& sender,
+                                                      const Air::MessageEffect& effect,
+                                                      const ToxPk& selfKey)
+{
+    using Change = SessionChatLog::EffectResult::Change;
+    const SessionChatLog::EffectResult result = sessionChatLog.applyEffect(sender, effect, selfKey);
+    // KHANDAQ (beta feedback 2026-11-22): a member who missed a deletion relays the message again
+    // from the history of the group, after a restart too: the deletion is kept for that copy, and
+    // one of a message not loaded here erases it in the history. Ours never comes back as theirs,
+    // and a text id of zeros is a message still on its way (SessionChatLog::applyEffect).
+    if (effect.kind == Air::MessageEffect::Kind::Delete && !friendChat && canUseHistory()
+        && sender != coreIdHandler.getSelfPublicKey() && sender != selfKey
+        && effect.anchorId.count('\0') != effect.anchorId.size()) {
+        history->addDeletion(chat.getPersistentId(), sender, effect.anchor, effect.anchorId);
+        if (result.change == Change::None) {
+            eraseUnloaded(sender, effect);
+        }
+    }
+    if (result.change == Change::None || !canUseHistory()) {
+        return result;
+    }
+
+    const ChatId& chatId = chat.getPersistentId();
+    const bool isFile = effect.anchor == Air::MessageEffect::Anchor::File;
+    const QString key = isFile ? Air::fileEntryKey(chatKey(), result.file.resumeFileId)
+                               : Air::textEntryKey(chatKey(), result.author.toString(),
+                                                   result.timestamp.toMSecsSinceEpoch());
+    switch (result.change) {
+    case Change::Edited: {
+        Message after = result.before;
+        after.content = effect.text;
+        history->setMessageText(chatId, result.author, result.timestamp, storedText(result.before),
+                                storedText(after));
+        break;
+    }
+    case Change::Deleted:
+        if (isFile) {
+            history->eraseFileEntry(chatId, result.file.resumeFileId);
+        } else {
+            history->setMessageText(chatId, result.author, result.timestamp,
+                                    storedText(result.before), QString());
+        }
+        break;
+    case Change::Reacted:
+    case Change::None:
+        break;
+    }
+    if (entryStore) {
+        entryStore->setEntryMarks(key, result.change == Change::Deleted ? Air::EntryMarks()
+                                                                        : result.marks);
+        if (result.change == Change::Deleted && !isFile) {
+            entryStore->setWireId(key, QByteArray());
+        }
+    }
+    return result;
+}
+
+bool ChatHistory::isDeleted(const ToxPk& author, Air::MessageEffect::Anchor anchor,
+                            const QByteArray& anchorId) const
+{
+    return !friendChat && canUseHistory()
+           && history->isDeleted(chat.getPersistentId(), author, anchor, anchorId);
+}
+
+void ChatHistory::eraseUnloaded(const ToxPk& author, const Air::MessageEffect& effect)
+{
+    const ChatId& chatId = chat.getPersistentId();
+    if (effect.anchor == Air::MessageEffect::Anchor::File) {
+        // Only a file the author sent: nothing here checked who sent this one.
+        history->eraseFileEntry(chatId, effect.anchorId, author);
+        return;
+    }
+    // The history keeps no id of a group's text; the entry store keeps those of the last texts of
+    // the groups (LocalStore::wireLimit), so a text with one is among its author's last ones.
+    if (!entryStore) {
+        return;
+    }
+    const QVector<History::KeptText> texts =
+        history->textsOf(chatId, author, Air::LocalStore::wireLimit);
+    for (const History::KeptText& kept : texts) {
+        const QString key =
+            Air::textEntryKey(chatKey(), author.toString(), kept.time.toMSecsSinceEpoch());
+        if (entryStore->wireId(key) != effect.anchorId) {
+            continue;
+        }
+        history->setMessageText(chatId, author, kept.time, kept.text, QString());
+        entryStore->setEntryMarks(key, Air::EntryMarks());
+        entryStore->setWireId(key, QByteArray());
+        qDebug() << "A deletion in a group erased a text the conversation has not loaded";
+        return;
+    }
+}
+
+QString ChatHistory::chatKey() const
+{
+    return chat.getPersistentId().toString();
+}
+
+void ChatHistory::keepWireId(const ToxPk& author, const Message& message)
+{
+    // Between two people the history keeps the msgV3 id itself (msgV3IdOf).
+    if (!entryStore || message.wireId.isEmpty() || friendChat) {
+        return;
+    }
+    entryStore->setWireId(Air::textEntryKey(chatKey(), author.toString(),
+                                            message.timestamp.toMSecsSinceEpoch()),
+                          message.wireId);
+}
+
+QByteArray ChatHistory::msgV3IdOf(const Message& message) const
+{
+    return friendChat ? message.wireId : QByteArray();
+}
+
+qint64 ChatHistory::ownItemTime(const Air::SeenAnchor& anchor) const
+{
+    if (!friendChat || anchor.isEmpty()) {
+        return -1;
+    }
+    // The log first, as the conversation shows it: it took a file a moment after its history row
+    // (onFileUpdated). An older message, or one of an earlier launch, is in the history alone.
+    const ToxPk selfPk = coreIdHandler.getSelfPublicKey();
+    const qint64 shown = loggedItemTime(selfPk, anchor);
+    if (shown >= 0 || !canUseHistory()) {
+        return shown;
+    }
+    return history->ownItemTime(chat.getPersistentId(), selfPk, anchor);
+}
+
+qint64 ChatHistory::loggedItemTime(const ToxPk& selfPk, const Air::SeenAnchor& anchor) const
+{
+    const bool isFile = anchor.anchor == Air::MessageEffect::Anchor::File;
+    for (auto idx = sessionChatLog.getNextIdx(); idx > sessionChatLog.getFirstIdx();) {
+        idx = idx - 1;
+        const ChatLogItem& item = sessionChatLog.at(idx);
+        if (isFile && item.getContentType() == ChatLogItem::ContentType::fileTransfer) {
+            const ChatLogFile& file = item.getContentAsFile();
+            if (file.file.direction == ToxFile::SENDING && file.file.resumeFileId == anchor.id) {
+                return file.timestamp.toMSecsSinceEpoch();
+            }
+        } else if (!isFile && item.getContentType() == ChatLogItem::ContentType::message
+                   && item.getSender() == selfPk
+                   && item.getContentAsMessage().message.wireId == anchor.id) {
+            return item.getContentAsMessage().message.timestamp.toMSecsSinceEpoch();
+        }
+    }
+    return -1;
+}
+
+Air::SeenAnchor ChatHistory::newestIncomingAnchor() const
+{
+    if (!friendChat) {
+        return {};
+    }
+    const ToxPk selfPk = coreIdHandler.getSelfPublicKey();
+    if (canUseHistory()) {
+        return history->newestIncomingAnchor(chat.getPersistentId(), selfPk);
+    }
+
+    // Without the history, this launch's messages are all there is.
+    for (auto idx = sessionChatLog.getNextIdx(); idx > sessionChatLog.getFirstIdx();) {
+        idx = idx - 1;
+        if (!sessionChatLog.isShown(idx)) {
+            continue;
+        }
+        const ChatLogItem& item = sessionChatLog.at(idx);
+        Air::SeenAnchor anchor;
+        if (item.getContentType() == ChatLogItem::ContentType::fileTransfer) {
+            const ChatLogFile& file = item.getContentAsFile();
+            if (file.file.direction == ToxFile::RECEIVING) {
+                anchor.anchor = Air::MessageEffect::Anchor::File;
+                anchor.id = file.file.resumeFileId;
+                anchor.timeMs = file.timestamp.toMSecsSinceEpoch();
+            }
+        } else if (item.getContentType() == ChatLogItem::ContentType::message
+                   && item.getSender() != selfPk) {
+            const Message& message = item.getContentAsMessage().message;
+            anchor.id = message.wireId;
+            anchor.timeMs = message.timestamp.toMSecsSinceEpoch();
+        }
+        if (!anchor.isEmpty()) {
+            return anchor;
+        }
+    }
+    return {};
+}
+
+bool ChatHistory::findFileEntry(const QByteArray& fileId, ToxFile::FileDirection direction,
+                                ToxFile* found) const
+{
+    return sessionChatLog.findFileEntry(fileId, direction, found);
+}
+
+bool ChatHistory::laterFileGoesTo(const ToxFile& file) const
+{
+    return canUseHistory()
+           && history->laterFileGoesTo(chat.getPersistentId(), file.resumeFileId, file.filePath);
+}
+
+bool ChatHistory::hasIncomingText(const ToxPk& sender, const QByteArray& msgV3Id) const
+{
+    if (!friendChat || msgV3Id.isEmpty()) {
+        return false;
+    }
+    if (canUseHistory()) {
+        return history->hasText(chat.getPersistentId(), sender, msgV3Id);
+    }
+    for (auto idx = sessionChatLog.getNextIdx(); idx > sessionChatLog.getFirstIdx();) {
+        idx = idx - 1;
+        const ChatLogItem& item = sessionChatLog.at(idx);
+        if (item.getSender() == sender && item.getContentType() == ChatLogItem::ContentType::message
+            && item.getContentAsMessage().message.wireId == msgV3Id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QVector<ChatHistory::QueuedMessage> ChatHistory::queuedMessages() const
+{
+    QVector<QueuedMessage> result;
+    result.reserve(queue.size());
+    for (const auto& entry : queue) {
+        result << entry.message;
+    }
+    return result;
+}
+
+/**
+ * @brief Takes a waiting or failed message back. The dispatcher forgets it, the queue drops it, and
+ * its history row, if any, goes at the next start: removing it now would move the indexes of the
+ * rows after it.
+ * @param[in] outboxId Id of a message of queuedMessages()
+ */
+void ChatHistory::cancelQueuedMessage(qint64 outboxId)
+{
+    if (!outbox) {
+        return;
+    }
+
+    const auto it = std::find_if(queue.begin(), queue.end(), [outboxId](const QueueEntry& entry) {
+        return entry.message.outboxId == outboxId;
+    });
+    if (it == queue.end()) {
+        return;
+    }
+
+    const QueueEntry entry = *it;
+    queue.erase(it);
+
+    if (entry.dispatched) {
+        dispatcher.cancelMessage(entry.dispatchId);
+    }
+    outbox->cancel(outboxId);
+
+    if (entry.historyId.get() >= 0) {
+        cancelledHistoryRows.insert(entry.historyId.get());
+    }
+    if (entry.hasIdx) {
+        cancelledIdx.insert(entry.idx);
+        emit itemUpdated(ChatLogIdx(entry.idx));
+    }
+    emit queueChanged();
+}
+
+/**
+ * @brief Puts a message that just left the dispatcher in the queue: with the history on, its
+ * history row and its queue row are written together.
+ */
+void ChatHistory::queueSentMessage(DispatchedMessageId id, const Message& message)
+{
+    auto content = message.content;
+    if (message.isAction) {
+        content = ChatForm::ACTION_PREFIX + content;
+    }
+
+    QueueEntry entry;
+    if (canUseHistory()) {
+        entry.message.outboxId = outbox->reserveId();
+        history->addNewOutgoingMessage(chat.getPersistentId(), content,
+                                       coreIdHandler.getSelfPublicKey(), message.timestamp,
+                                       message.extensionSet, coreIdHandler.getUsername(),
+                                       entry.message.outboxId, message.wireId);
+    } else {
+        entry.message.outboxId = outbox->add(chat.getPersistentId(), content, message.timestamp,
+                                             message.extensionSet, message.wireId);
+    }
+    entry.message.text = message.content;
+    entry.message.isAction = message.isAction;
+    entry.message.timestamp = message.timestamp;
+    entry.message.msgV3Id = message.wireId;
+    entry.dispatched = true;
+    entry.dispatchId = id;
+    entry.hasIdx = true;
+    entry.idx = sessionChatLog.getNextIdx().get();
+
+    sessionChatLog.onMessageSent(id, message);
+    queue.append(entry);
+    emit queueChanged();
+}
+
+int ChatHistory::queueIndexOf(DispatchedMessageId id) const
+{
+    for (int i = 0; i < queue.size(); ++i) {
+        if (queue[i].dispatched && queue[i].dispatchId == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/**
+ * @brief Gives the queued or cancelled message of a history row its index, once the row is loaded.
+ */
+void ChatHistory::noteLoadedQueueRow(RowId historyId, ChatLogIdx idx) const
+{
+    if (cancelledHistoryRows.contains(historyId.get())) {
+        cancelledIdx.insert(idx.get());
+    }
+
+    for (auto& entry : queue) {
+        if (entry.historyId == historyId) {
+            entry.hasIdx = true;
+            entry.idx = idx.get();
+        }
+    }
+}
+
+/**
+ * @brief Sends the queue of this friend again, oldest first, as it was left last time. With the
+ * history on, a message that has a history row is shown when that row is loaded; any other is
+ * added to the end of the log.
+ * @param[in] messageDispatcher
+ */
+void ChatHistory::dispatchQueue(IMessageDispatcher& messageDispatcher)
+{
+    const bool withHistory = canUseHistory();
+    for (const auto& stored : outbox->entriesForChat(chat.getPersistentId())) {
+        QueueEntry entry;
+        entry.message.outboxId = stored.id;
+        entry.message.text = stored.message;
+        entry.message.isAction = handleActionPrefix(entry.message.text);
+        entry.message.timestamp = stored.timestamp;
+        entry.message.failed = stored.failed;
+        entry.message.msgV3Id = stored.msgV3Id;
+        entry.historyId = stored.historyId;
+
+        if (!stored.failed) {
+            // As in dispatchUnsentMessages: one stored message is one dispatched message, and in
+            // the odd case it splits further, the last part stands for it. KHANDAQ (0.2.57): it
+            // goes as the same message, with the msgV3 id and the time it went with before.
+            const Message kept{entry.message.isAction,
+                               entry.message.text,
+                               stored.timestamp,
+                               stored.extensionSet,
+                               {},
+                               stored.msgV3Id};
+            entry.dispatchId = messageDispatcher.resendMessage(kept).second;
+            entry.dispatched = true;
+
+            if (withHistory && stored.historyId.get() >= 0) {
+                queuedHistoryRows.insert(stored.historyId, entry.dispatchId);
+            } else {
+                entry.hasIdx = true;
+                entry.idx = sessionChatLog.getNextIdx().get();
+                sessionChatLog.onMessageSent(entry.dispatchId, kept);
+            }
+        }
+        queue.append(entry);
+    }
 }
 
 /**
@@ -363,12 +1016,28 @@ void ChatHistory::loadHistoryIntoSessionChatLog(ChatLogIdx start) const
         // Note that message.id is _not_ a valid conversion here since it is a
         // global id not a per-chat id like the ChatLogIdx
         auto currentIdx = nextIdx++;
+        // KHANDAQ (0.2.63): an entry a member relayed before the group knew its author was kept
+        // without a name; the group may know them by now.
+        const QString senderName = loadedAuthorName(message.sender, message.dispName);
         switch (message.content.getType()) {
         case HistMessageContentType::file: {
             const auto date = message.timestamp;
-            const auto file = message.content.asFile();
-            const auto chatLogFile = ChatLogFile{date, file};
-            sessionChatLog.insertFileAtIdx(currentIdx, message.sender, message.dispName, chatLogFile);
+            auto file = message.content.asFile();
+            // KHANDAQ (0.2.57): the friend a file of the history goes to again (Send again); the
+            // history keeps no number, and 0 was another friend.
+            const Friend* const person = qobject_cast<const Friend*>(&chat);
+            if (person) {
+                file.friendId = person->getId();
+            }
+            const Air::EntryMarks marks =
+                entryStore ? entryStore->entryMarks(Air::fileEntryKey(chatKey(), file.resumeFileId))
+                           : Air::EntryMarks();
+            const auto chatLogFile = ChatLogFile{date, file, marks};
+            sessionChatLog.insertFileAtIdx(currentIdx, message.sender, senderName, chatLogFile);
+            // Its sender deleted it: the history keeps neither its name nor its place.
+            if (file.fileName.isEmpty() && file.filePath.isEmpty()) {
+                sessionChatLog.markHidden(currentIdx);
+            }
             break;
         }
         case HistMessageContentType::message: {
@@ -382,27 +1051,62 @@ void ChatHistory::loadHistoryIntoSessionChatLog(ChatLogIdx start) const
             // we hit IMessageDispatcher's signals which history listens for.
             // Items added to history have already been sent so we know they already
             // reflect what was sent/received.
-            auto processedMessage = Message{isAction, messageContent, message.timestamp, {}, {}};
+            // The marks of the entry and the id a group gave it live in the entry store (item 10).
+            const QString entryKey = Air::textEntryKey(chatKey(), message.sender.toString(),
+                                                       message.timestamp.toMSecsSinceEpoch());
+            // KHANDAQ (0.2.57): between two people the history keeps the msgV3 id itself.
+            const QByteArray wireId = friendChat   ? message.msgV3Id
+                                      : entryStore ? entryStore->wireId(entryKey)
+                                                   : QByteArray();
+            const Air::EntryMarks marks =
+                entryStore ? entryStore->entryMarks(entryKey) : Air::EntryMarks();
+            auto processedMessage =
+                Message{isAction, messageContent, message.timestamp, {}, {}, wireId};
+
+            auto chatLogMessage = ChatLogMessage{message.state, processedMessage, marks};
+            // Its author deleted it: the history keeps no words.
+            if (messageContent.isEmpty()) {
+                sessionChatLog.markHidden(currentIdx);
+            }
+
+            if (outbox) {
+                noteLoadedQueueRow(message.id, currentIdx);
+                if (message.state == MessageState::pending) {
+                    const auto queued = queuedHistoryRows.find(message.id);
+                    if (queued != queuedHistoryRows.end()) {
+                        sessionChatLog.insertIncompleteMessageAtIdx(currentIdx, message.sender,
+                                                                    senderName,
+                                                                    chatLogMessage, queued.value());
+                    } else {
+                        // Nothing will ever complete a pending row the queue does not hold.
+                        sessionChatLog.insertBrokenMessageAtIdx(currentIdx, message.sender,
+                                                                senderName, chatLogMessage);
+                    }
+                    break;
+                }
+            }
 
             auto dispatchedMessageIt =
                 std::find_if(dispatchedMessageRowIdMap.begin(), dispatchedMessageRowIdMap.end(),
                              [&](RowId dispatchedId) { return dispatchedId == message.id; });
 
-            assert((message.state != MessageState::pending && dispatchedMessageIt == dispatchedMessageRowIdMap.end()) ||
-                   (message.state == MessageState::pending && dispatchedMessageIt != dispatchedMessageRowIdMap.end()));
+            assert(outbox
+                   || (message.state != MessageState::pending
+                       && dispatchedMessageIt == dispatchedMessageRowIdMap.end())
+                   || (message.state == MessageState::pending
+                       && dispatchedMessageIt != dispatchedMessageRowIdMap.end()));
 
-            auto chatLogMessage = ChatLogMessage{message.state, processedMessage};
             switch (message.state) {
                 case MessageState::complete:
-                    sessionChatLog.insertCompleteMessageAtIdx(currentIdx, message.sender, message.dispName,
+                    sessionChatLog.insertCompleteMessageAtIdx(currentIdx, message.sender, senderName,
                                                               chatLogMessage);
                     break;
                 case MessageState::pending:
-                    sessionChatLog.insertIncompleteMessageAtIdx(currentIdx, message.sender, message.dispName,
+                    sessionChatLog.insertIncompleteMessageAtIdx(currentIdx, message.sender, senderName,
                                                                 chatLogMessage, dispatchedMessageIt.key());
                     break;
                 case MessageState::broken:
-                    sessionChatLog.insertBrokenMessageAtIdx(currentIdx, message.sender, message.dispName,
+                    sessionChatLog.insertBrokenMessageAtIdx(currentIdx, message.sender, senderName,
                                                             chatLogMessage);
                     break;
             }

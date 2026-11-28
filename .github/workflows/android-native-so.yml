@@ -72,6 +72,26 @@ jobs:
           f2_sites=$(grep -c apply_khandaq_toxav_ngc_chroma.py /root/work/circle_scripts/deps.sh)
           echo "wired at $f2_sites site(s)"
           [ "$f2_sites" -eq 4 ]
+          echo "=== confirm the join-by-ID invite patch is wired into deps.sh (4 ABIs) ==="
+          join_sites=$(grep -c apply_khandaq_join_by_id.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $join_sites site(s)"
+          [ "$join_sites" -eq 4 ]
+          echo "=== confirm the group search key patch is wired into deps.sh (4 ABIs) ==="
+          search_sites=$(grep -c apply_khandaq_group_search_key.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $search_sites site(s)"
+          [ "$search_sites" -eq 4 ]
+          echo "=== confirm the FTV2 stale accept patch is wired into deps.sh (4 ABIs) ==="
+          ftv2_sites=$(grep -c apply_khandaq_ftv2_stale_accept.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $ftv2_sites site(s)"
+          [ "$ftv2_sites" -eq 4 ]
+          echo "=== confirm the gc IPv6 MTU patch is wired into deps.sh (4 ABIs) ==="
+          mtu_sites=$(grep -c apply_khandaq_gc_ipv6_mtu.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $mtu_sites site(s)"
+          [ "$mtu_sites" -eq 4 ]
+          echo "=== confirm the gc receive gap patch is wired into deps.sh (4 ABIs) ==="
+          gap_sites=$(grep -c apply_khandaq_gc_recv_gap.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $gap_sites site(s)"
+          [ "$gap_sites" -eq 4 ]
 
       - name: build native deps + patched toxcore + libjni-c-toxcore.so (deps.sh)
         id: build
@@ -100,7 +120,7 @@ jobs:
           path: |
             /root/work/artefacts/android/libs/**/libjni-c-toxcore.so
 
-      - name: fail the job unless arm64 .so was produced AND the patched trees carry the audit-F2 guard
+      - name: fail the job unless arm64 .so was produced AND the patched trees carry the audit-F2 guard, the join-by-ID patch, the group search key, the FTV2 stale accept fix, the gc IPv6 MTU fix and the gc receive gap fix
         if: always()
         run: |
           rc=0
@@ -122,6 +142,49 @@ jobs:
               echo "audit-F2 chroma guard present in $f"
             else
               echo "ERROR: audit-F2 chroma guard MISSING in $f -- .so would ship the overflow"
+              rc=1
+            fi
+            tree=${f%/toxav/toxav.c}
+            for g in toxcore/Messenger.c toxcore/group_chats.c; do
+              if grep -q 'KHANDAQ (join by ID)' "$tree/$g"; then
+                echo "join-by-ID invite patch present in $tree/$g"
+              else
+                echo "ERROR: join-by-ID invite patch MISSING in $tree/$g -- a friend's invite would still be dropped"
+                rc=1
+              fi
+            done
+            if grep -q 'KHANDAQ (group search key)' "$tree/toxcore/onion_client.c"; then
+              echo "group search key present in $tree/toxcore/onion_client.c"
+            else
+              echo "ERROR: group search key MISSING in $tree/toxcore/onion_client.c -- a join by chat id would not find the founder"
+              rc=1
+            fi
+            if grep -q 'KHANDAQ (FTV2 stale accept)' "$tree/toxcore/Messenger.c"; then
+              echo "FTV2 stale accept fix present in $tree/toxcore/Messenger.c"
+            else
+              echo "ERROR: FTV2 stale accept fix MISSING in $tree/toxcore/Messenger.c -- an FTV2 offer waiting for the person would start the sender"
+              rc=1
+            fi
+            for g in toxcore/group_common.h toxcore/group_chats.c toxcore/group_connection.c; do
+              if grep -q 'KHANDAQ (gc IPv6 MTU)' "$tree/$g"; then
+                echo "gc IPv6 MTU fix present in $tree/$g"
+              else
+                echo "ERROR: gc IPv6 MTU fix MISSING in $tree/$g -- a full group chunk would go out as a 1502 byte IPv6 packet and be lost"
+                rc=1
+              fi
+            done
+            for g in toxcore/group_chats.c toxcore/group_connection.c; do
+              if grep -q 'KHANDAQ (0.2.59, group files)' "$tree/$g"; then
+                echo "gc receive gap fix present in $tree/$g"
+              else
+                echo "ERROR: gc receive gap fix MISSING in $tree/$g -- a group member behind a gap would never catch up with a file"
+                rc=1
+              fi
+            done
+            if grep -q 'clear_message_arrays(gconn);' "$tree/toxcore/group_chats.c"; then
+              echo "gc re-handshake fix present in $tree/toxcore/group_chats.c"
+            else
+              echo "ERROR: gc re-handshake fix MISSING in $tree/toxcore/group_chats.c -- a member back through a new handshake would get a file only in part"
               rc=1
             fi
           done

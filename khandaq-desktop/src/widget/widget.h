@@ -36,11 +36,15 @@
 #include "src/core/toxfile.h"
 #include "src/core/toxid.h"
 #include "src/core/toxpk.h"
+#include "src/model/air/aircommunity.h"
+#include "src/model/air/airgroup.h"
 #include "src/model/friendmessagedispatcher.h"
 #include "src/model/groupmessagedispatcher.h"
-#if DESKTOP_NOTIFICATIONS
 #include "src/model/notificationgenerator.h"
+#if DESKTOP_NOTIFICATIONS
 #include "src/platform/desktop_notifications/desktopnotify.h"
+#else
+#include "src/platform/traynotify.h"
 #endif
 
 #define PIXELS_TO_ACT 7
@@ -49,7 +53,25 @@ namespace Ui {
 class MainWindow;
 }
 
+namespace Air {
+struct CommandOffer;
+class SeenReceipts;
+struct PrivateEntry;
+}
+
 class AddFriendForm;
+struct AirMemberMatch;
+class AirBand;
+class AirCommandIdRow;
+class AirController;
+class AirListView;
+class AirLocal;
+class AirNewContact;
+class AirNewGroup;
+class AirNoChat;
+class AirSettingsPage;
+class AirSource;
+class AirYouPage;
 class AlSink;
 class Camera;
 class ChatForm;
@@ -64,23 +86,27 @@ class FriendListWidget;
 class FriendWidget;
 class GenericChatroomWidget;
 class Group;
+class NotesChat;
+class NotesDispatcher;
+class NotesForm;
+class SessionChatLog;
 class GroupChatForm;
 class GroupChatroom;
 class GroupInvite;
 class GroupInviteForm;
 class GroupWidget;
 class MaskablePixmapWidget;
-class ProfileForm;
 class ProfileInfo;
 class QActionGroup;
 class QMenu;
 class QPushButton;
 class QSplitter;
 class QTimer;
-class SettingsWidget;
 class SystemTrayIcon;
 class VideoSurface;
 class UpdateCheck;
+class UpdateInstaller;
+class AirUpdateBand;
 class Settings;
 class IChatLog;
 class ChatHistory;
@@ -115,7 +141,9 @@ private:
         TransferDialog,
         SettingDialog,
         ProfileDialog,
-        GroupDialog
+        GroupDialog,
+        /** Saved Messages in a window of their own. */
+        NotesDialog
     };
 
     enum class FilterCriteria
@@ -150,8 +178,6 @@ public:
     ContentDialog* createContentDialog() const;
     ContentLayout* createContentDialog(DialogType type) const;
 
-    void clearAllReceipts();
-
     static inline QIcon prepareIcon(QString path, int w = 0, int h = 0);
 
     bool groupsVisible() const;
@@ -159,7 +185,28 @@ public:
     void resetIcon();
     void registerIpcHandlers();
     static bool toxActivateEventHandler(const QByteArray& data, void* userData);
+    static bool toxUriEventHandler(const QByteArray& data, void* userData);
     bool handleToxSave(const QString& path);
+    /**
+     * A tox: link opened from outside, from a browser or from another app: New contact opens with
+     * its ID in the field, checked there as a pasted ID is (E11). False for anything else.
+     */
+    bool handleToxUri(const QString& uri);
+    /**
+     * A profile file opened with the app: it is moved in from the start window, after the question
+     * whether to log out of this profile for it. A file that is no profile is said at once.
+     */
+    bool askImportProfile(const QString& path);
+
+    /**
+     * The start window is up (E19, E20): the window is made but waits behind it, and shows when
+     * showFromStart() says so, not by itself.
+     */
+    void holdForStart();
+    /** Where the window will stand, for the start window, which stands at startWindow, to grow into. */
+    QRect frameForStart(const QRect& startWindow) const;
+    /** Shows the window in frame, where the start window grew to; addFirstPerson opens New contact. */
+    void showFromStart(const QRect& frame, bool addFirstPerson);
 
 public slots:
     void reloadTheme();
@@ -171,8 +218,6 @@ public slots:
     void onConnected();
     void onDisconnected();
     void onStatusSet(Status::Status status);
-    void onFailedToStartCore();
-    void onBadProxyCore();
     void onSelfAvatarLoaded(const QPixmap& pic);
     void setUsername(const QString& username);
     void setStatusMessage(const QString& statusMessage);
@@ -184,7 +229,8 @@ public slots:
     void onFriendDisplayedNameChanged(const QString& displayed);
     void onFriendUsernameChanged(int friendId, const QString& username);
     void onFriendAliasChanged(const ToxPk& friendId, const QString& alias);
-    void onFriendMessageReceived(uint32_t friendnumber, const QString& message, bool isAction);
+    void onFriendMessageReceived(uint32_t friendnumber, const QString& message, bool isAction,
+                                 const QByteArray& msgV3Id);
     void onReceiptReceived(int friendId, ReceiptNum receipt);
     void onExtendedMessageSupport(uint32_t friendNumber, bool supported);
     void onFriendExtMessageReceived(uint32_t friendNumber, const QString& message);
@@ -195,18 +241,54 @@ public slots:
     void onGroupJoined(int groupNum, const GroupId& groupId);
     void onGroupInviteReceived(const GroupInvite& inviteInfo);
     void onGroupInviteAccepted(const GroupInvite& inviteInfo);
+    void onGroupInviteAcceptFailed(const QByteArray& chatId);
+    void onGroupRejoinFailed(const QByteArray& chatId, uint32_t groupNumber);
     void onGroupJoinFailed(const QString& reason);
     void onGroupJoinSucceeded();
     void onGroupJoinByIdPrompt();
-    void onGroupMessageReceived(int groupnumber, int peernumber, const QString& message, bool isAction);
+    void onGroupMessageReceived(int groupnumber, const ToxPk& author, const QString& message,
+                                bool isAction, uint32_t messageId);
+    /**
+     * KHANDAQ (0.2.63): a text a member relayed from the history of the group
+     * (Core::groupSyncedMessageReceived): shown under the time it was written, alerting nobody.
+     * KHANDAQ (group notify parity, 2026-11-20): it counts as unread as a live one does, still
+     * without a sound or a notification (ChatHistory::syncedMessageAdded).
+     */
+    void onGroupSyncedMessageReceived(int groupnumber, const ToxPk& author, const QString& message,
+                                      uint32_t messageId, const QDateTime& sentAt);
     void onGroupFileReceived(int groupnumber, const ToxPk& sender, const QString& fileName,
-                             const QByteArray& fileData, const QDateTime& timestamp, bool wasSynced);
+                             const QByteArray& fileData, const QDateTime& timestamp, bool wasSynced,
+                             const QByteArray& fileId);
     void onGroupFileSent(int groupnumber, const QString& fileName, const QString& localPath,
-                         qint64 fileSize);
+                         qint64 fileSize, const QByteArray& fileId);
+    /** 0.2.56: a file we send into a group in chunks shows its progress while they go. */
+    void onGroupFileSendStarted(int groupnumber, const QString& fileName, const QString& localPath,
+                                qint64 fileSize, const QByteArray& fileId);
+    void onGroupFileSendProgress(const QByteArray& fileId, qint64 bytesSent);
+    /**
+     * KHANDAQ (0.2.60): a member asks for chunks of a group file the node does not hold: the
+     * history says whether it is ours and may still go (Core::restoreSentGroupFile).
+     */
+    void onSentGroupFileWanted(int groupnumber, const QByteArray& chatId, const QByteArray& fileId);
+    void onGroupFileSendWaiting(const QByteArray& fileId, bool waiting);
+    void onGroupFileSendFailed(const QByteArray& fileId);
+    /** 0.2.57: a file that comes into a group in chunks shows from its BEGIN, as under way. */
+    void onGroupFileArrivalStarted(int groupnumber, const ToxPk& sender, const QString& fileName,
+                                   qint64 fileSize, const QByteArray& fileId);
+    void onGroupFileArrivalProgress(const QByteArray& fileId, qint64 bytesReceived);
+    void onGroupFileArrivalFailed(const QByteArray& fileId);
+    /** An edit, a deletion or a reaction a friend sent (stage 3, item 10). */
+    void onFriendMessageEffect(uint32_t friendnumber, const QByteArray& packet);
+    /** KHANDAQ (0.2.57): a read receipt a friend sent, lossless packet 189. */
+    void onFriendSeenReceived(uint32_t friendnumber, const QByteArray& packet);
+    /** An edit, a deletion or a reaction a member sent to a group (stage 3, item 10). */
+    void onGroupMessageEffect(int groupnumber, const ToxPk& sender, const QByteArray& packet);
     void onGroupPeerlistChanged(uint32_t groupnumber);
     void onGroupPeerNameChanged(uint32_t groupnumber, const ToxPk& peerPk, const QString& newName);
     void onGroupTitleChanged(uint32_t groupnumber, const QString& author, const QString& title);
     void titleChangedByUser(const QString& title);
+    /** KHANDAQ (inbox #13, 27.11): toxcore refused a rename of the group. */
+    void onGroupTitleChangeFailed(uint32_t groupnumber);
     void onGroupPeerAudioPlaying(int groupnumber, ToxPk peerPk);
     void onGroupSendFailed(uint32_t groupnumber);
     void onFriendTypingChanged(uint32_t friendnumber, bool isTyping);
@@ -279,15 +361,120 @@ private:
     void moveEvent(QMoveEvent* event) final;
 
     bool newMessageAlert(QWidget* currentWindow, bool isActive, bool sound = true, bool notify = true);
+    /**
+     * KHANDAQ (0.2.64): someone reacted to a message or a file of ours
+     * (SessionChatLog::EffectResult::reactedToOwn): the sound, the band or the system notification
+     * and the window's attention of a new message of that chat (newMessageAlert), on the same
+     * terms: nothing while the chat is in front, nothing while it, or in a group the member who
+     * reacted, is muted. A reaction is no message: nothing counts as unread, and no window of a
+     * chat is made for it. In a group it alerts as a mention does, whatever the group setting.
+     * @param words What it says (AirStrings::reactionWords).
+     * @return Whether it alerted.
+     */
+    bool friendReactionAlert(const ToxPk& friendPk, const QString& words);
+    bool groupReactionAlert(const GroupId& groupId, const ToxPk& reactor, const QString& words);
+    /**
+     * The band in front for news while the app is in front (E22), in place of the system
+     * notification: a message or a file of a contact, a message of a group, a request, an invitation.
+     * KHANDAQ (0.2.64): reaction: the text is a reaction to a message of ours, and the band says
+     * "New reaction" when message text is not shown.
+     */
+    void showFriendBand(QWidget* front, const Friend& f, const QString& text,
+                        const QString& filename, bool reaction = false);
+    void showGroupBand(QWidget* front, const Group& g, const ToxPk& author, const QString& message,
+                       bool reaction = false);
+    void showRequestBand(QWidget* front, const QString& message);
+    void showInviteBand(QWidget* front, const Friend& inviter, const QString& groupName);
+    /** Whether a system notification shows for news now; the window is not alerted when it does. */
+    bool systemNotificationShows() const;
+    /**
+     * KHANDAQ (0.2.57): whether the person reads the chat with friendPk right now: it is shown in a
+     * window that is active, visible and not minimized, with the app in front (read receipts).
+     */
+    bool isFriendChatInFront(const ToxPk& friendPk) const;
+    /** Tells friendPk what we have seen of theirs, when their chat is in front. */
+    void reportSeen(const ToxPk& friendPk);
+    /** reportSeen for every chat between two people that is in front now. */
+    void reportSeenInFront();
+    /** Settings, made the first time they are opened and kept for the session. */
+    AirSettingsPage& settingsScreen();
     void setActiveToolMenuButton(ActiveToolMenuButton newActiveButton);
     void hideMainForms(GenericChatroomWidget* chatroomWidget);
+    /** Log out from the tray or the menu bar: You opens and asks, as its own button does. */
+    void askLogout();
     Group* createGroup(uint32_t groupnumber, const GroupId& groupId);
     void removeFriend(Friend* f, bool fake = false);
+    void forgetFriend(const Friend& f, bool removeHistory);
+    void dropFriend(Friend* f, bool fake);
+    void blockFriend(const ToxPk& friendPk);
+    /** Remove, confirmed in the dossier: the contact and the conversation, without a second
+     * question. */
+    void removeConfirmedFriend(const ToxPk& friendPk);
     void removeGroup(Group* g, bool fake = false);
+    /**
+     * Takes the group out of the list and, unless fake, out of toxcore, without asking. fake: only
+     * this window lets go of it (the app closes, or toxcore holds it no more), and its texts that
+     * wait stay pending. historyRemoved: its history went just before.
+     */
+    void discardGroup(Group* g, bool fake, bool historyRemoved = false);
+    /** Leave the group, confirmed in its dossier: the group and its history leave this device. */
+    void leaveGroup(const GroupId& groupId);
+    void onGroupPrivateMessageReceived(int groupnumber, const ToxPk& peerPk, const QString& message,
+                                       bool isAction);
+    /**
+     * KHANDAQ (26.11.2026): a private message with a member stands in the feed of the group too,
+     * for us alone (Air::PrivateEntry): ours, or come to us.
+     */
+    void addPrivateFeedEntry(const GroupId& groupId, const ToxPk& author, const QString& text,
+                             const Air::PrivateEntry& entry);
+    /**
+     * KHANDAQ (26.11.2026): an offer of a member of a group to become contacts, or the accept of
+     * ours (airgroupcontact.h), from the member toxcore names; Core let it through its checks.
+     */
+    void onGroupContactPacket(int groupnumber, const ToxPk& member, bool accept,
+                              const QByteArray& address, const QByteArray& nonce);
+    /**
+     * KHANDAQ (26.11.2026): "Add to contacts" on a member of a group: our ID goes to them over the
+     * group and the offer waits for their answer, or a toast over anchor says why nothing went. A
+     * member who is a contact already opens their conversation. False when nothing went.
+     */
+    bool offerGroupContact(const GroupId& groupId, const ToxPk& member, QWidget* anchor);
+    /**
+     * KHANDAQ (26.11.2026): Accept on the card of a member's offer: our request goes to their ID,
+     * and the accept over the group while they are there.
+     */
+    void acceptGroupOffer(const ToxPk& contactPk);
+    /**
+     * KHANDAQ (26.11.2026): the member our offer went to answered it (its accept, or their request
+     * with its nonce): they become a contact, named as in the group until their own name comes.
+     */
+    void finishContactOffer(const QString& groupKey, const QString& memberKey,
+                            const QString& memberName, const ToxPk& contactPk,
+                            const QString& address);
+    /**
+     * KHANDAQ (26.11.2026): the member of one of our groups whose key there is key, upper case;
+     * a null match for none.
+     */
+    AirMemberMatch groupMemberWithKey(const QString& key) const;
     QDir groupDownloadDir(const Group* g) const;
     void dispatchGroupFileToChatLog(const GroupId& groupId, const ToxPk& sender, ToxFile file);
+    void updateGroupFileInChatLog(const GroupId& groupId, const ToxPk& sender, const ToxFile& file);
+    /**
+     * KHANDAQ (beta feedback 2026-11-22): whether author deleted that text or file of the group
+     * (ChatHistory::isDeleted): a copy that comes again is dropped before anything shows, alerts
+     * or is written.
+     */
+    bool deletedInGroup(const GroupId& groupId, const ToxPk& author,
+                        Air::MessageEffect::Anchor anchor, const QByteArray& anchorId) const;
     void saveWindowGeometry();
     void saveSplitterGeometry();
+    /**
+     * Restart in Settings (the interface size): the window keeps its place as on a close, and
+     * Khandaq starts again on this profile once this run has let go of it (AppRestart).
+     */
+    void restartApplication();
+    /** KHANDAQ (0.2.66): the update installer or helper waits for Khandaq to quit, as Quit does. */
+    void quitForUpdate();
     void cycleChats(bool forward);
     void searchChats();
     void changeDisplayMode();
@@ -302,7 +489,82 @@ private:
     void playNotificationSound(IAudioSink::Sound sound, bool loop = false);
     void cleanupNotificationSound();
     void acceptFileTransfer(const ToxFile &file, const QString &path);
-    void formatWindowTitle(const QString& content);
+
+    // The Air screen (design/redesign stage 1): band, list and their glue.
+    void setupAir();
+    void restyleAir();
+    int airMinimumWidth() const;
+    /** Sets the least size of the window: room for the Air band and what the window holds. */
+    void refreshLeastSize();
+    QString airEntryIdOf(const GenericChatroomWidget* widget) const;
+    GenericChatroomWidget* chatroomWidgetOf(const QString& entryId) const;
+    void openAirEntry(const QString& entryId);
+    /** Saved Messages: the notes to yourself. */
+    void openNotes();
+    /** New contact over the list column; address, whole or not, goes into its ID field. */
+    void openNewContact(const QString& address);
+    /** New group over the list column (E15); a contact's key chooses them for the invitations. */
+    void openNewGroup(const QString& inviteKey = QString());
+    /** The same panel on joining by key; text goes into the key field. */
+    void openJoinGroup(const QString& text = QString());
+    void createAirGroup(const QString& name, Air::GroupPrivacy privacy,
+                        const QVector<Air::InviteCandidate>& invited);
+    void joinAirGroup(const QString& groupKey);
+    /**
+     * Invites a contact to a group from the menu of the contact or a drop on the group's row: now,
+     * or once they are online (GroupChatForm::sendInvites), the toast saying which.
+     */
+    void inviteToGroup(const Group& group, const Friend& frnd);
+    /**
+     * Opens the group the user just joined. A group they were still leaving is joined only after
+     * toxcore let go of the old instance (Core::replaceLeavingGroup), once this has returned: it
+     * opens when Core::groupJoined puts it in the list (onGroupJoined).
+     */
+    void openJoinedGroup(const GroupId& groupId);
+    /**
+     * KHANDAQ (0.2.57): joins Khandaq Community once per profile and never after it was left
+     * (Air::Community); it does not open.
+     */
+    void joinCommunity();
+    /**
+     * KHANDAQ (0.2.60): sends the invitations kept for contacts who were offline, to those online
+     * now (AirLocal::outgoingInvites): when one comes online, and every outgoingInviteRetryMs.
+     */
+    void sendOutgoingInvites();
+    /** KHANDAQ (0.2.57): Accept on a held file of Khandaq Community: written where the group's go. */
+    void saveHeldGroupFile(const GroupId& groupId, const ToxFile& entry);
+    /** Their entries say the download stopped: the files went to make room, or were too big. */
+    void stopHeldGroupFiles(const QVector<Air::Community::HeldFiles::File>& files);
+    /** The contacts New group offers to invite. */
+    QVector<Air::InviteCandidate> inviteCandidates() const;
+    /** The legacy form, kept for importing a file of IDs. */
+    void openImportContacts();
+    /** The conversation column with nothing open: where to look and what to paste. */
+    void showNoChat();
+    void showCommandIdStart(const QString& hex);
+    /** What the command line offers for text, as the rows over the list show it. */
+    Air::CommandOffer commandOffer(const QString& text) const;
+    /** The group with this key: opened when it is in the list, otherwise joined from New group. */
+    void openGroupByKey(const QString& groupKey);
+    void onRequestSent(const ToxPk& friendPk, const QString& message);
+    /** The person New contact waits on came online: they accepted the request. */
+    void followNewContact();
+    /** Accept on a request card, or Join on an invitation card (E12). */
+    void acceptAirRequest(const QString& requestId);
+    /** Decline on a card: it leaves at once, and a toast can bring it back for five seconds. */
+    void declineAirRequest(const QString& requestId);
+    void joinAirInvite(const QString& inviteId);
+    /**
+     * Accepts the invitation, whose card (@a inviteId; none when empty) goes once its group is
+     * joined. False when toxcore refused it now.
+     */
+    bool acceptGroupInvite(const GroupInvite& inviteInfo, const QString& inviteId);
+    void showAirEntryMenu(const QString& entryId, const QPoint& globalPos);
+    void showAirBackgroundMenu(const QPoint& globalPos);
+    void showStatusMenu(const QPoint& globalPos);
+#ifdef KHANDAQ_SCREENSHOT_HOOK
+    void runShotScript(const QString& path);
+#endif
 
 private:
     Profile& profile;
@@ -336,10 +598,15 @@ private:
     GroupInviteForm* groupInviteForm;
 
     ProfileInfo* profileInfo;
-    ProfileForm* profileForm;
+    /** You (E17): your ID, name, status, password and profile file. */
+    AirYouPage* youPage = nullptr;
 
-    QPointer<SettingsWidget> settingsWidget;
+    /** Settings (E18), in the content column like You. */
+    QPointer<AirSettingsPage> settingsPage;
     std::unique_ptr<UpdateCheck> updateCheck; // ownership should be moved outside Widget once non-singleton
+    /** KHANDAQ (0.2.66): downloads and puts in place the version the check found, when asked. */
+    std::unique_ptr<UpdateInstaller> updateInstaller;
+    QPointer<AirUpdateBand> updateBand;
     FilesForm* filesForm;
     static Widget* instance;
     GenericChatroomWidget* activeChatroomWidget;
@@ -348,6 +615,7 @@ private:
     bool notify(QObject* receiver, QEvent* event);
     bool autoAwayActive = false;
     QTimer* timer;
+    QTimer* outgoingInviteTimer = nullptr;
     bool eventFlag;
     bool eventIcon;
     bool wasMaximized = false;
@@ -387,13 +655,57 @@ private:
     QMap<GroupId, std::shared_ptr<IChatLog>> groupChatLogs;
     QMap<GroupId, std::shared_ptr<GroupChatroom>> groupChatrooms;
     QMap<GroupId, QSharedPointer<GroupChatForm>> groupChatForms;
+    /** 0.2.56: a file we send into a group while its chunks go (Core::groupFileSendStarted). */
+    struct GroupFileSend
+    {
+        GroupId groupId;
+        ToxFile file;
+    };
+    /** By the id of the file in its packets. */
+    QHash<QByteArray, GroupFileSend> groupFileSends;
+    /**
+     * 0.2.57: a file that comes into a group while its chunks come (Core::groupFileArrivalStarted),
+     * by the id of the file in its packets. It ends in onGroupFileReceived or as not come.
+     */
+    struct GroupFileArrival
+    {
+        GroupId groupId;
+        ToxPk sender;
+        ToxFile file;
+    };
+    QHash<QByteArray, GroupFileArrival> groupFileArrivals;
+    /** 0.2.57: the files that stopped coming this run: one that comes again has its entry back. */
+    QSet<QByteArray> stoppedGroupFileArrivals;
+    void stopGroupFileArrival(const QByteArray& fileId);
+    /** KHANDAQ (0.2.57): the files of Khandaq Community that wait for Accept. */
+    Air::Community::HeldFiles heldGroupFiles;
+    /** The group the user joined that opens once it comes into the list (openJoinedGroup). */
+    GroupId groupToOpenWhenJoined;
+    /**
+     * KHANDAQ (0.2.57): a group comes into the list now that nobody asked for (the auto-join of
+     * Khandaq Community), so createGroup does not bring the window forward.
+     */
+    bool groupComesByItself = false;
+    /**
+     * 0.2.56: the invitations the user accepts, by their group, with the id of their card (none for
+     * one accepted by itself): the card goes once the group is joined (onGroupJoined), as toxcore
+     * may accept an invitation only after it let go of another instance of its group, and refuse it
+     * then (onGroupInviteAcceptFailed).
+     */
+    QMap<GroupId, QString> invitesJoining;
     Core* core = nullptr;
 
 
     std::unique_ptr<MessageProcessor::SharedParams> sharedMessageProcessorParams;
-#if DESKTOP_NOTIFICATIONS
+    /** The same for groups, whose messages may be longer (TOX_GROUP_MAX_MESSAGE_LENGTH). */
+    std::unique_ptr<MessageProcessor::SharedParams> groupMessageProcessorParams;
     std::unique_ptr<NotificationGenerator> notificationGenerator;
+    // System notifications (E22): snorenotify where the build has it (the Windows release), else
+    // the tray icon, which macOS and Linux show through their own notification service.
+#if DESKTOP_NOTIFICATIONS
     DesktopNotify notifier;
+#else
+    TrayNotify notifier;
 #endif
 
 #ifdef Q_OS_MAC
@@ -418,4 +730,39 @@ private:
     IPC& ipc;
     std::unique_ptr<ToxSave> toxSave;
     Nexus& nexus;
+    /** The start window is in front: nothing shows this window until it gives way (holdForStart). */
+    bool heldByStart = false;
+    /** The start window gave way to this window: the tray does not hide it again at start. */
+    bool openedFromStart = false;
+    /**
+     * The frame saved in the settings was restored in init(). Qt 5.12 restores none saved on a screen whose width
+     * changed by more than a quarter, as at a new scale of the screen: such a window opens as the first time.
+     */
+    bool geometryRestored = false;
+#ifdef KHANDAQ_SCREENSHOT_HOOK
+    /** The screenshot script waits for the window to show from the start window. */
+    QString heldShotScript;
+#endif
+
+    AirBand* airBand = nullptr;
+    AirListView* airList = nullptr;
+    AirSource* airSource = nullptr;
+    AirController* airController = nullptr;
+    AirLocal* airLocal = nullptr;
+    /** KHANDAQ (0.2.57): the read receipts we send (reportSeen). */
+    Air::SeenReceipts* seenReceipts = nullptr;
+    AirNewContact* newContact = nullptr;
+    AirNewGroup* newGroup = nullptr;
+    /** "New contact with this ID" over the list while the command line holds the start of one. */
+    AirCommandIdRow* commandIdRow = nullptr;
+    /** Under it, the group for a whole group key: Join it, or Open it once it is in the list. */
+    AirCommandIdRow* commandGroupRow = nullptr;
+    /** Out of the content column while a conversation is open, so the window deletes it. */
+    QPointer<AirNoChat> noChatView;
+
+    // Saved Messages: the chat with nobody, its log and the form; the form goes first.
+    std::unique_ptr<NotesChat> notesChat;
+    std::unique_ptr<NotesDispatcher> notesDispatcher;
+    std::unique_ptr<SessionChatLog> notesLog;
+    NotesForm* notesForm = nullptr;
 };

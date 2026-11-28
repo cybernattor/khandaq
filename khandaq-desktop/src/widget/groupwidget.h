@@ -24,7 +24,9 @@
 #include "src/model/chatroom/groupchatroom.h"
 #include "src/model/friendlist/ifriendlistitem.h"
 #include "src/core/groupid.h"
+#include "src/core/toxpk.h"
 
+#include <functional>
 #include <memory>
 
 class Settings;
@@ -45,7 +47,20 @@ public:
     Group* getGroup() const final;
     const Chat* getChat() const final;
     void setName(const QString& name);
+    /** Edits the title in place, or in a dialog while the old list row is hidden. */
     void editName();
+    /**
+     * The group's menu at globalPos. leadingActions, owned by the caller, stand first: the Air list
+     * puts its favourite toggle there. Without offersGroupId the menu does not copy the group's
+     * id: a group by invitation only does not share its key.
+     */
+    void showContextMenu(const QPoint& globalPos, const QList<QAction*>& leadingActions = {},
+                         bool offersGroupId = true);
+    /**
+     * KHANDAQ (inbox #13, 27.11): asked as the menu opens whether it offers Rename: while our role
+     * may change the name (GroupChatForm::offersRename). Without it, the menu offers Rename.
+     */
+    void setRenameOffered(std::function<bool()> offered);
 
     bool isFriend() const final;
     bool isGroup() const final;
@@ -59,6 +74,8 @@ public:
 signals:
     void groupWidgetClicked(GroupWidget* widget);
     void removeGroup(const GroupId& groupId);
+    /** A contact dropped on the row: Widget invites them now, or once they are online. */
+    void inviteRequested(const ToxPk& friendPk);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) final;
@@ -78,4 +95,5 @@ public:
 
 private:
     std::shared_ptr<GroupChatroom> chatroom;
+    std::function<bool()> renameOffered;
 };

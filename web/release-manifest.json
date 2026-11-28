@@ -7,17 +7,17 @@
     "minSdk": 26,
     "namespace": "org.khandaq.messenger",
     "targetSdk": 36,
-    "versionCode": 10430,
-    "versionName": "0.2.44"
+    "versionCode": 10660,
+    "versionName": "0.2.78"
   },
   "desktop": {
     "_comment": "The GitHub release the desktop .zip/.deb URLs are built from. NOT the Android versionName: there is no v0.2.38 tag, and aligning them breaks every download link.",
-    "releaseTag": "v0.2.12"
+    "releaseTag": "v0.2.79"
   },
   "ios": {
-    "buildNumber": "142989",
+    "buildNumber": "143017",
     "bundleId": "org.khandaq.messenger",
-    "marketingVersion": "1.4.33"
+    "marketingVersion": "1.4.34"
   },
   "site": {
     "_comment": "Android's minimum is no longer stated twice. minSdkVersion 26 = Android 8, which is what the site has always claimed, so the published claim is checked against the value derived from the build files rather than against a copy kept here.",

@@ -9,9 +9,14 @@ import android.graphics.drawable.shapes.OvalShape;
 import android.util.TypedValue;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.InputDevice;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.TextView;
+
+import androidx.appcompat.widget.AppCompatEditText;
 
 import org.khandaq.messenger.R;
 
@@ -104,6 +109,121 @@ final class ChatInputBarHelper
         });
     }
 
+    /** The longest text with which the input field keeps EmojiCompat on (keepEmojiCompatToShortTexts). */
+    static final int EMOJI_COMPAT_UP_TO = 1024;
+
+    /**
+     * KHANDAQ (inbox #20, 27.11): EmojiCompat (androidx.emoji2, which AppCompatEditText turns on) is off in the
+     * input field while it holds a long text. For each typed char it looks for emoji where the text changed and
+     * then tells the field's layout that all of the text changed (SpannableBuilder.endBatchEdit), so the layout
+     * laid all of it out again: with a long draft, every key took that long on the main thread. It goes off before
+     * a long text comes in and on again once the text is short. The set's pictures come either way
+     * (EmojiEditText); only an emoji that neither the set nor the system font has waits for a short text.
+     */
+    static void keepEmojiCompatToShortTexts(final AppCompatEditText inputField)
+    {
+        if (inputField == null)
+        {
+            return;
+        }
+        if (inputField.length() > EMOJI_COMPAT_UP_TO)
+        {
+            inputField.setEmojiCompatEnabled(false);
+        }
+        inputField.addTextChangedListener(new TextWatcher()
+        {
+            @Override
+            public void beforeTextChanged(final CharSequence text, final int start, final int count, final int after)
+            {
+                // Before the change: EmojiCompat's own watcher is the field's first, and it looks at the change.
+                if (text.length() - count + after > EMOJI_COMPAT_UP_TO && inputField.isEmojiCompatEnabled())
+                {
+                    inputField.setEmojiCompatEnabled(false);
+                }
+            }
+
+            @Override
+            public void onTextChanged(final CharSequence text, final int start, final int before, final int count)
+            {
+            }
+
+            @Override
+            public void afterTextChanged(final Editable text)
+            {
+                // On again, it looks for the emoji of the whole text, short now.
+                if (text.length() <= EMOJI_COMPAT_UP_TO && !inputField.isEmojiCompatEnabled())
+                {
+                    turnEmojiCompatOn(inputField);
+                }
+            }
+        });
+    }
+
+    private static void turnEmojiCompatOn(final AppCompatEditText inputField)
+    {
+        try
+        {
+            inputField.setEmojiCompatEnabled(true);
+        }
+        catch (IllegalStateException notSetUp)
+        {
+            // AppCompat asks EmojiCompat for its state when it turns it on, and that throws where EmojiCompat is not
+            // set up. EmojiCompatInitializer sets it up as the app starts; where it has not, the field is on
+            // already and EmojiCompat's watcher leaves the text alone, as it does with EmojiCompat off.
+        }
+    }
+
+    /**
+     * Whether an Enter key event should send the message instead of reaching the input field.
+     *
+     * KHANDAQ (QA 02.10): the chat activities treated every Enter as "send", so on Samsung Keyboard
+     * (which delivers its Enter key as a KEYCODE_ENTER event rather than committing a line break)
+     * a message could not be split into lines at all. The field is multi-line, so the soft keyboard
+     * shows a newline key and that is what it must do. Enter still sends from a physical keyboard,
+     * and an explicit IME action ("Send" key, FLAG_EDITOR_ACTION) still sends; Shift+Enter is a
+     * line break everywhere.
+     */
+    static boolean isSendKeyEvent(final KeyEvent event)
+    {
+        if (event == null || event.getAction() != KeyEvent.ACTION_DOWN)
+        {
+            return false;
+        }
+
+        final InputDevice device = event.getDevice();
+        final boolean physicalKeyboard = device != null && !device.isVirtual()
+                                         && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+        return isSendKey(event.getKeyCode(), event.isShiftPressed(), event.getFlags(), event.getDeviceId(),
+                         physicalKeyboard);
+    }
+
+    /** The decision behind {@link #isSendKeyEvent}, on plain values so it can be unit tested. */
+    static boolean isSendKey(final int keyCode, final boolean shiftPressed, final int flags, final int deviceId,
+                             final boolean physicalKeyboard)
+    {
+        if (keyCode != KeyEvent.KEYCODE_ENTER && keyCode != KeyEvent.KEYCODE_NUMPAD_ENTER)
+        {
+            return false;
+        }
+
+        if (shiftPressed)
+        {
+            return false;
+        }
+
+        if ((flags & KeyEvent.FLAG_EDITOR_ACTION) != 0)
+        {
+            return true;
+        }
+
+        if ((flags & KeyEvent.FLAG_SOFT_KEYBOARD) != 0 || deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD)
+        {
+            return false;
+        }
+
+        return physicalKeyboard;
+    }
+
     static void setupAttachButton(final ImageButton attachButton,
                                   final Drawable attachIcon,
                                   final View.OnClickListener attachClickListener)
@@ -168,6 +288,7 @@ final class ChatInputBarHelper
         micSendButton.setScaleY(1f);
         micSendButton.setAlpha(1f);
         micSendButton.setTag(TAG_MIC_SEND_MODE, Boolean.FALSE);
+        micSendButton.setContentDescription(micSendButton.getContext().getString(R.string.air_compose_voice));
         applyIconTint(micSendButton, false);
         micSendButton.setImageDrawable(micIcon);
         micSendButton.setColorFilter(null);
@@ -187,8 +308,12 @@ final class ChatInputBarHelper
         }
         else
         {
+            // KHANDAQ (redesign, stage 2): the one-to-one chat puts its design-system tint on the button.
+            final Object airTint = button.getTag(R.id.air_mic_tint);
             androidx.core.widget.ImageViewCompat.setImageTintList(button,
-                    android.content.res.ColorStateList.valueOf(
+                    airTint instanceof android.content.res.ColorStateList
+                    ? (android.content.res.ColorStateList) airTint
+                    : android.content.res.ColorStateList.valueOf(
                             button.getResources().getColor(R.color.tg_chat_input_icon)));
         }
     }
@@ -210,7 +335,21 @@ final class ChatInputBarHelper
         }
 
         button.setTag(TAG_MIC_SEND_MODE, showSend);
+        // KHANDAQ (redesign, E13): TalkBack hears what a tap does now, in groups as in a conversation.
+        button.setContentDescription(button.getContext().getString(
+                showSend ? R.string.air_compose_send : R.string.air_compose_voice));
         button.animate().cancel();
+
+        // KHANDAQ (redesign, stage 2): with animations removed in the system settings the icon just swaps.
+        if (AirUi.reducedMotion())
+        {
+            button.setScaleX(1f);
+            button.setScaleY(1f);
+            button.setAlpha(1f);
+            applyIconTint(button, showSend);
+            button.setImageDrawable(showSend ? sendDrawable : micDrawable);
+            return;
+        }
 
         button.animate()
                 .scaleX(0.35f)

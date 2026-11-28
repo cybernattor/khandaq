@@ -31,7 +31,8 @@ enum GroupMemberStatusFormatter {
             parts.append(String(localized: "group_peer_notifications_muted"))
         }
 
-        return parts.joined(separator: " · ")
+        // A comma, not a middle dot: the brief bans pseudo-graphics in the interface (E21 pass).
+        return parts.joined(separator: ", ")
     }
 
     static func formatLastSeen(_ dateInterval: TimeInterval) -> String {
@@ -86,39 +87,33 @@ enum GroupPeerActionsPresenter {
         })
 
         if let pubkey = peer.peerPublicKeyHex, !pubkey.isEmpty {
-            if let friend = friend(withPublicKeyHex: pubkey, submanagerObjects: submanagerObjects),
-               let onOpenFriend = onOpenFriend {
-                alert.addAction(UIAlertAction(title: String(localized: "group_member_action_open_chat"), style: .default) { _ in
-                    onOpenFriend(friend)
+            // KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): a member's key is theirs in this group
+            // only, so adding it as a contact without a request (#15) made a contact that never came online. The
+            // contact behind a member is the one the two of them exchanged IDs for over the group; the ID copied is
+            // that contact's, never the key of the group.
+            let contact = AirGroupContactOffer.contact(ofMemberKey: pubkey, in: chat,
+                                                       submanagerGroups: submanagerGroups, submanagerObjects: submanagerObjects)
+            if let friend = contact {
+                if let onOpenFriend = onOpenFriend {
+                    alert.addAction(UIAlertAction(title: String(localized: "air_group_open_chat"), style: .default) { _ in
+                        onOpenFriend(friend)
+                    })
+                }
+                if let address = submanagerGroups.contactAddress(forMemberPublicKeyHex: pubkey, in: chat) {
+                    alert.addAction(UIAlertAction(title: String(localized: "group_member_action_copy_id"), style: .default) { _ in
+                        UIPasteboard.general.string = address
+                        AirToast.show(String(localized: "group_member_action_copy_done"), in: viewController.view)
+                    })
+                }
+            }
+            else {
+                alert.addAction(UIAlertAction(title: String(localized: "air_group_add_contact"), style: .default) { _ in
+                    // E21: what came of it is a toast, not a dialog to dismiss.
+                    AirGroupContactOffer.send(toMemberKey: pubkey, name: peerName, in: chat, submanagerGroups: submanagerGroups) { text in
+                        AirToast.show(text, in: viewController.view)
+                    }
                 })
             }
-            else if let submanagerFriends = submanagerFriends {
-                alert.addAction(UIAlertAction(title: String(localized: "group_member_action_add_friend"), style: .default) { _ in
-                    do {
-                        // KHANDAQ (#15): a group peer exposes only a 64-hex public key, not a full
-                        // 76-hex Tox ID, so sendFriendRequest(toAddress:) rejected it ("ошибка на всех").
-                        // Add by public key (tox_friend_add_norequest) instead.
-                        try submanagerFriends.addFriend(byPublicKey: pubkey.uppercased())
-                        let toast = UIAlertController(title: nil,
-                                                      message: String(localized: "group_member_action_add_friend_sent"),
-                                                      preferredStyle: .alert)
-                        toast.addAction(UIAlertAction(title: String(localized: "alert_ok"), style: .default, handler: nil))
-                        viewController.present(toast, animated: true, completion: nil)
-                    }
-                    catch let error as NSError {
-                        presentError(error, on: viewController)
-                    }
-                })
-            }
-
-            alert.addAction(UIAlertAction(title: String(localized: "group_member_action_copy_id"), style: .default) { _ in
-                UIPasteboard.general.string = pubkey.uppercased()
-                let toast = UIAlertController(title: nil,
-                                              message: String(localized: "group_member_action_copy_done"),
-                                              preferredStyle: .alert)
-                toast.addAction(UIAlertAction(title: String(localized: "alert_ok"), style: .default, handler: nil))
-                viewController.present(toast, animated: true, completion: nil)
-            })
         }
 
         if peer.peerNotificationsSilent {
@@ -162,22 +157,6 @@ enum GroupPeerActionsPresenter {
         viewController.present(alert, animated: true, completion: nil)
     }
 
-    private static func friend(withPublicKeyHex pubkey: String, submanagerObjects: OCTSubmanagerObjects) -> OCTFriend? {
-        let normalized = pubkey.uppercased()
-        let friends = submanagerObjects.friends()
-
-        for index in 0..<friends.count {
-            guard let friend = friends[index] as? OCTFriend else {
-                continue
-            }
-            if friend.publicKey.uppercased() == normalized {
-                return friend
-            }
-        }
-
-        return nil
-    }
-
     private static func addRoleChangeActions(to alert: UIAlertController,
                                              peer: OCTGroupPeer,
                                              chat: OCTChat,
@@ -203,7 +182,7 @@ enum GroupPeerActionsPresenter {
                     onPeersChanged?()
                 }
                 catch let error as NSError {
-                    presentError(error, on: viewController)
+                    handleErrorWithType(.setGroupPeerRole, error: error)
                 }
             })
         }
@@ -215,27 +194,23 @@ enum GroupPeerActionsPresenter {
                                     chat: OCTChat,
                                     submanagerGroups: OCTSubmanagerGroups,
                                     onPeersChanged: (() -> Void)?) {
-        let message = String(localized: "group_peer_kick_confirm_format", displayName)
-        let alert = UIAlertController(title: String(localized: "group_peer_kick"), message: message, preferredStyle: .alert)
-
-        alert.addAction(UIAlertAction(title: String(localized: "group_peer_kick"), style: .destructive) { _ in
+        // E21: from below, what happens in one sentence, the verb on the button; the words of the
+        // group dossier (E14).
+        let words = AirGroupMemberAction.kick.confirmation(name: displayName)
+        let sheet = AirConfirm.sheet(title: words.title,
+                                     message: words.message,
+                                     verb: AirGroupMemberAction.kick.title,
+                                     source: viewController.view) {
             do {
                 try submanagerGroups.kickPeer(withId: UInt32(peer.peerId), in: chat)
                 onPeersChanged?()
             }
             catch let error as NSError {
-                presentError(error, on: viewController)
+                handleErrorWithType(.kickGroupPeer, error: error)
             }
-        })
-        alert.addAction(UIAlertAction(title: String(localized: "alert_cancel"), style: .cancel, handler: nil))
+        }
 
-        viewController.present(alert, animated: true, completion: nil)
-    }
-
-    private static func presentError(_ error: NSError, on viewController: UIViewController) {
-        let alert = UIAlertController(title: nil, message: error.localizedDescription, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "alert_ok"), style: .default, handler: nil))
-        viewController.present(alert, animated: true, completion: nil)
+        viewController.present(sheet, animated: true, completion: nil)
     }
 }
 

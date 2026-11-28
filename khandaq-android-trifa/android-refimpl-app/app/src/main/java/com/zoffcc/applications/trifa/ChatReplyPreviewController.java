@@ -206,7 +206,9 @@ final class ChatReplyPreviewController
         meta.senderPubkeyTail = MessageReplyHelper.pubkeyTail(message.tox_friendpubkey);
         if (message.direction == 1)
         {
-            meta.senderName = context.getString(R.string.chat_reply_self_name);
+            // KHANDAQ (0.2.58): the person knows you by your profile name.
+            nameOwnAuthor(meta, context.getString(R.string.chat_reply_self_name),
+                          context.getString(R.string.chat_reply_unknown_sender), TRIFAGlobals.global_my_name);
         }
         else
         {
@@ -238,6 +240,11 @@ final class ChatReplyPreviewController
         {
             return;
         }
+        if (message.private_message != 0)
+        {
+            answerPrivately(context, message);
+            return;
+        }
         final String previewText = previewTextForGroupMessage(context, message);
         if (previewText == null || previewText.trim().isEmpty())
         {
@@ -250,7 +257,11 @@ final class ChatReplyPreviewController
         meta.senderPubkeyTail = MessageReplyHelper.pubkeyTail(message.tox_group_peer_pubkey);
         if (message.direction == 1)
         {
-            meta.senderName = context.getString(R.string.chat_reply_self_name);
+            // KHANDAQ (0.2.58): the group knows you by the name you have in it, else by your profile name.
+            // Our own row has no name frozen on it (tox_group_peername is null on what we send).
+            nameOwnAuthor(meta, context.getString(R.string.chat_reply_self_name),
+                          context.getString(R.string.chat_reply_unknown_sender),
+                          groupSelfName(message.group_identifier), TRIFAGlobals.global_my_name);
         }
         else
         {
@@ -292,6 +303,23 @@ final class ChatReplyPreviewController
         show(context, meta);
     }
 
+    /**
+     * KHANDAQ (26.11.2026): Reply on a private message of a group. A reply into the group would quote the
+     * private words to every member (DESIGN-group-contacts-private-mentions.md), so the answer goes
+     * privately to the other one of the two: the author of a message we got, the recipient of ours.
+     */
+    private static void answerPrivately(final Context context, final GroupMessage message)
+    {
+        final String member = message.direction == 1 ? message.sent_privately_to_tox_group_peer_pubkey
+                                                     : message.tox_group_peer_pubkey;
+        if (member == null || member.length() != 64 || message.group_identifier == null)
+        {
+            return;
+        }
+        GroupMemberActions.showPrivateMessageDialog(context, message.group_identifier, member,
+                                                    GroupContactExchange.memberName(message.group_identifier, member));
+    }
+
     static void startReplyToPlainText(final Context context, final String quoteText)
     {
         if (quoteText == null || quoteText.trim().isEmpty())
@@ -304,6 +332,68 @@ final class ChatReplyPreviewController
         show(context, meta);
     }
 
+    /**
+     * KHANDAQ (0.2.58, as iOS 0.2.56 in ChatReplyController.replyMeta): a reply to our own message. The
+     * header travels, and every client shows the name it carries, so it names us as the others in the chat
+     * know us: the first of {@code knownAs} that is a name, else {@code unknownWord}. "You" there named the
+     * reader on the other side. Only the bar above the field says {@code selfWord} (barName). Pure, so it
+     * can be unit tested.
+     */
+    static void nameOwnAuthor(final MessageReplyHelper.ReplyMeta meta, final String selfWord,
+                              final String unknownWord, @Nullable final String... knownAs)
+    {
+        meta.senderName = unknownWord;
+        if (knownAs != null)
+        {
+            for (final String name : knownAs)
+            {
+                final String trimmed = name == null ? "" : name.trim();
+                // "-1" is what the old name lookups give for none.
+                if (!trimmed.isEmpty() && !"-1".equals(trimmed))
+                {
+                    meta.senderName = trimmed;
+                    break;
+                }
+            }
+        }
+        meta.localSenderName = selfWord;
+    }
+
+    /** How the bar above the field names the author: as the header does, unless only the bar says "You". */
+    static String barName(final MessageReplyHelper.ReplyMeta meta)
+    {
+        final String local = meta.localSenderName;
+        return (local == null || local.isEmpty()) ? meta.senderName : local;
+    }
+
+    /**
+     * KHANDAQ (0.2.59): the bar answers a message of yours, and says "In reply to yourself" (chat_reply_header_self):
+     * "In reply to" + "You" put "You" in the wrong grammatical case in Russian.
+     */
+    static boolean barRepliesToSelf(final MessageReplyHelper.ReplyMeta meta)
+    {
+        final String local = meta.localSenderName;
+        return local != null && !local.isEmpty();
+    }
+
+    /** Our name in this group as its members see it; null while toxcore has none for us or the group is not there. */
+    @Nullable
+    private static String groupSelfName(@Nullable final String groupIdentifier)
+    {
+        if (groupIdentifier == null)
+        {
+            return null;
+        }
+        try
+        {
+            return MainActivity.tox_group_self_get_name_safe(HelperGroup.tox_group_by_groupid__wrapper(groupIdentifier));
+        }
+        catch (Throwable ignored)
+        {
+            return null;
+        }
+    }
+
     private static void show(final Context context, final MessageReplyHelper.ReplyMeta meta)
     {
         pendingReply = meta;
@@ -312,8 +402,9 @@ final class ChatReplyPreviewController
             return;
         }
         applyTheme(context);
-        headerView.setText(context.getString(R.string.chat_reply_header, meta.senderName));
-        previewView.setText(MessageReplyHelper.previewForDisplay(context, meta.previewText, 120));
+        headerView.setText(barRepliesToSelf(meta) ? context.getString(R.string.chat_reply_header_self)
+                                                  : context.getString(R.string.chat_reply_header, barName(meta)));
+        previewView.setText(MessageReplyHelper.quoteForDisplay(context, meta.previewText, 120));
         bar.setVisibility(View.VISIBLE);
         if (inputField != null)
         {
@@ -333,6 +424,14 @@ final class ChatReplyPreviewController
     {
         if (bar == null || headerView == null || previewView == null)
         {
+            return;
+        }
+        // KHANDAQ (redesign, stage 2): the one-to-one chat tags its bar for the design-system colours.
+        if (bar.getTag(R.id.air_reply_style) != null)
+        {
+            bar.setBackgroundColor(androidx.core.content.ContextCompat.getColor(context, R.color.kq_sunken));
+            headerView.setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.kq_ink));
+            previewView.setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.kq_ink_2));
             return;
         }
         bar.setBackgroundColor(androidx.core.content.ContextCompat.getColor(context, R.color.tg_reply_preview_bg));

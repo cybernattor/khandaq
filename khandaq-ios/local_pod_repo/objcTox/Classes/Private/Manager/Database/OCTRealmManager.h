@@ -17,6 +17,10 @@
 @class RLMResults;
 @class RLMRealm;
 
+/// KHANDAQ (#170): the name of a group file without the "NNN_" prefixes a stored copy gets, so that copies of one file
+/// compare equal. Also what OCTGroupMessageTombstones remembers a deleted file by.
+FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
+
 @interface OCTRealmManager : NSObject
 
 /**
@@ -76,6 +80,17 @@
  */
 - (BOOL)setNgcValue:(NSString *)value forKey:(NSString *)key;
 
+/**
+ * KHANDAQ (26.11.2026): every row whose key starts with `prefix`, key to value, copied out of Realm. Empty for an
+ * empty prefix.
+ */
+- (NSDictionary<NSString *, NSString *> *)ngcValuesWithKeyPrefix:(NSString *)prefix;
+
+/**
+ * KHANDAQ (26.11.2026): deletes the row with this key, if there is one.
+ */
+- (void)removeNgcValueForKey:(NSString *)key;
+
 - (RLMResults *)objectsWithClass:(Class)class predicate:(NSPredicate *)predicate;
 
 - (void)addObject:(OCTObject *)object;
@@ -126,6 +141,14 @@
 - (OCTCall *)getCurrentCallForChat:(OCTChat *)chat;
 
 - (void)removeMessages:(NSArray<OCTMessageAbstract *> *)messages;
+
+/**
+ * KHANDAQ (inbox #10, 27.11): the messages of the chat removed on this device (removeMessages:) that a reply may still
+ * quote, oldest first, each as "<date in ms> <uniqueIdentifier>", the marks a reply header names its message by. The
+ * newest 500 of a chat; empty when there are none. A removal of all of a chat's messages takes them away.
+ */
+- (NSArray<NSString *> *)deletedReplyTargetsInChatWithUniqueIdentifier:(NSString *)chatUniqueIdentifier
+    NS_SWIFT_NAME(deletedReplyTargets(inChatWithUniqueIdentifier:));
 - (void)removeAllMessagesInChat:(OCTChat *)chat removeChat:(BOOL)removeChat;
 
 /**
@@ -143,6 +166,23 @@
                                   sentPush:(BOOL)sentPush
                                     tssent:(UInt32)tssent
                                     tsrcvd:(UInt32)tsrcvd;
+
+/**
+ * KHANDAQ (caption above its own photo): a text this device sends, sorted at the moment it was sent.
+ *
+ * @param sentDateInterval The moment the text was sent, to the fraction of a second. tssent is the same
+ *        moment in whole seconds, as msgV3 carries it.
+ */
+- (OCTMessageAbstract *)addMessageWithText:(NSString *)text
+                                      type:(OCTToxMessageType)type
+                                      chat:(OCTChat *)chat
+                                    sender:(OCTFriend *)sender
+                                 messageId:(OCTToxMessageId)messageId
+                              msgv3HashHex:(NSString *)msgv3HashHex
+                                  sentPush:(BOOL)sentPush
+                                    tssent:(UInt32)tssent
+                                    tsrcvd:(UInt32)tsrcvd
+                          sentDateInterval:(NSTimeInterval)sentDateInterval;
 
 - (OCTMessageAbstract *)addGroupMessageWithText:(NSString *)text
                                            type:(OCTToxMessageType)type
@@ -201,6 +241,37 @@
                                 fileName:(NSString *)fileName
                                 filePath:(NSString *)filePath
                                 fileSize:(uint64_t)fileSize;
+
+/**
+ * KHANDAQ (0.2.57): the same, and when the row it finds was Ready already, which it leaves as it was (YES), it
+ * gives the path of that row's file in `readyFilePath` (nil when the row has none). Else `readyFilePath` gets nil.
+ * The caller tells from it whether the file that came now is a second copy of one this device has.
+ */
+- (BOOL)markGroupIncomingFileReadyInChat:(nonnull OCTChat *)chat
+                               msgIdHash:(nonnull NSString *)msgIdHash
+                                  peerId:(uint32_t)peerId
+                            senderPubkey:(nullable NSString *)senderPubkey
+                                fileName:(nonnull NSString *)fileName
+                                filePath:(nonnull NSString *)filePath
+                                fileSize:(uint64_t)fileSize
+                           readyFilePath:(NSString *_Nullable *_Nullable)readyFilePath;
+
+/**
+ * KHANDAQ (0.2.57): ends the loading row of an incoming group file that was dropped before it was complete, as
+ * the next start of the app ends it: canceled, "The download stopped". Looked up on this manager's own Realm, as
+ * the row a COMPLETE finishes is. NO when there is no such row: none, not loading, or our own file.
+ */
+- (BOOL)markGroupIncomingFileInterruptedInChat:(OCTChat *)chat
+                                     msgIdHash:(NSString *)msgIdHash
+                                  senderPubkey:(nullable NSString *)senderPubkey;
+
+/**
+ * KHANDAQ (0.2.57): YES when the chat has a Ready row of the incoming file with this msg-id hash that `senderPubkey`
+ * may own, by the test the row a COMPLETE finishes is found with. Looked up on this manager's own Realm.
+ */
+- (BOOL)groupIncomingFileIsReadyInChat:(nonnull OCTChat *)chat
+                             msgIdHash:(nonnull NSString *)msgIdHash
+                          senderPubkey:(nullable NSString *)senderPubkey;
 
 /**
  * KHANDAQ (#170): content-level dedup for incoming NGC group files. YES when the chat already has a

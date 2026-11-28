@@ -19,7 +19,8 @@
 
 #include "notificationgenerator.h"
 #include "src/chatlog/content/filetransferwidget.h"
-#include "util/display.h"
+#include "src/widget/air/airstrings.h"
+#include "src/widget/translator.h"
 
 #include <QCollator>
 
@@ -42,12 +43,10 @@ namespace
         return friendNotifications.size() + groupNotifications.size();
     }
 
-    QString generateMultiChatTitle(size_t numChats, size_t numMessages)
+    QString generateMultiChatTitle(size_t numMessages)
     {
-        //: e.g. 3 messages from 2 chats
-        return QObject::tr("%1 message(s) from %2 chats")
-            .arg(numMessages)
-            .arg(numChats);
+        // "3 new messages": the chats they came from follow, by name.
+        return AirStrings::text(AirStrings::Text::NotifyNewMessages, static_cast<int>(numMessages));
     }
 
     template <typename T>
@@ -57,9 +56,8 @@ namespace
     {
         if (numNotifications[contact] > 1)
         {
-            //: e.g. 2 messages from Bob
-            return QObject::tr("%1 message(s) from %2")
-                .arg(numNotifications[contact])
+            return AirStrings::text(AirStrings::Text::NotifyMessagesFrom,
+                                    static_cast<int>(numNotifications[contact]))
                 .arg(contact->getDisplayedName());
         }
         else
@@ -76,7 +74,7 @@ namespace
         auto numChats = getNumChats(friendNotifications, groupNotifications);
         if (numChats > 1)
         {
-            return generateMultiChatTitle(numChats, getNumMessages(friendNotifications, groupNotifications));
+            return generateMultiChatTitle(getNumMessages(friendNotifications, groupNotifications));
         }
         else
         {
@@ -92,7 +90,7 @@ namespace
         auto numChats = getNumChats(friendNotifications, groupNotifications);
         if (numChats > 1)
         {
-            return generateMultiChatTitle(numChats, getNumMessages(friendNotifications, groupNotifications));
+            return generateMultiChatTitle(getNumMessages(friendNotifications, groupNotifications));
         }
         else
         {
@@ -143,7 +141,11 @@ namespace
         }
         else {
             if (groupNotifications.size() == 1) {
-                return groupNotifications.begin().key()->getPeerList()[sender] + ": " + lastMessage;
+                // KHANDAQ (group notify parity, 2026-11-20): a member who left is in the peer list
+                // no more, and the line began with ": ". The words alone then, as the band in the
+                // window says them (Widget::showGroupBand).
+                const QString name = groupNotifications.begin().key()->resolveToxPk(sender);
+                return name.isEmpty() ? lastMessage : name + QStringLiteral(": ") + lastMessage;
             }
 
             return lastMessage;
@@ -172,7 +174,7 @@ NotificationData NotificationGenerator::friendMessageNotification(const Friend* 
     NotificationData ret;
 
     if (notificationSettings.getNotifyHide()) {
-        ret.title = tr("New message");
+        ret.title = AirStrings::text(AirStrings::Text::NotifyNewMessage);
         return ret;
     }
 
@@ -190,7 +192,7 @@ NotificationData NotificationGenerator::groupMessageNotification(const Group* g,
     NotificationData ret;
 
     if (notificationSettings.getNotifyHide()){
-        ret.title = tr("New group message");
+        ret.title = AirStrings::text(AirStrings::Text::NotifyNewGroupMessage);
         return ret;
     }
 
@@ -208,23 +210,34 @@ NotificationData NotificationGenerator::fileTransferNotification(const Friend* f
     NotificationData ret;
 
     if (notificationSettings.getNotifyHide()) {
-        ret.title = tr("Incoming file transfer");
+        ret.title = AirStrings::text(AirStrings::Text::NotifyIncomingFile);
         return ret;
     }
 
+    // KHANDAQ (0.2.64): a voice note, a video or a photo by its kind, as the push previews of the
+    // phones say it (Air::fileKindOf); any other file by its name.
+    const QString kind = AirStrings::fileKindWords(filename);
     auto numChats = getNumChats(friendNotifications, groupNotifications);
     auto numMessages = getNumMessages(friendNotifications, groupNotifications);
-
     if (numChats > 1 || numMessages > 1)
     {
         ret.title = generateTitle(friendNotifications, groupNotifications, f);
-        ret.message = generateContent(friendNotifications, groupNotifications, tr("Incoming file transfer"), f->getPublicKey());
+        ret.message = generateContent(friendNotifications, groupNotifications,
+                                      kind.isEmpty() ? AirStrings::fileWords(filename) : kind,
+                                      f->getPublicKey());
     }
     else
     {
-        //: e.g. Bob - file transfer
-        ret.title = tr("%1 - file transfer").arg(f->getDisplayedName());
-        ret.message = filename + " (" + getHumanReadableSize(fileSize) + ")";
+        // The person, then the file with its size: "File: plan.pdf (5.2 MB)", "Voice message
+        // (43 KB)", "Video (5.2 MB)", "Photo (1.1 MB)".
+        ret.title = f->getDisplayedName();
+        const QString size = QStringLiteral(" (")
+                             + AirStrings::byteSizeText(static_cast<qint64>(fileSize),
+                                                        Translator::locale())
+                             + QLatin1Char(')');
+        ret.message = kind.isEmpty()
+                          ? AirStrings::text(AirStrings::Text::FileMessage).arg(filename + size)
+                          : kind + size;
     }
 
     ret.pixmap = getSenderAvatar(profile, f->getPublicKey());
@@ -232,17 +245,21 @@ NotificationData NotificationGenerator::fileTransferNotification(const Friend* f
     return ret;
 }
 
-NotificationData NotificationGenerator::groupInvitationNotification(const Friend* from)
+NotificationData NotificationGenerator::groupInvitationNotification(const Friend* from,
+                                                                    const QString& groupName)
 {
     NotificationData ret;
 
+    // An invitation is a notification of its own kind (E22): who invites, then to what.
     if (notificationSettings.getNotifyHide()) {
-        ret.title = tr("Group invite received");
+        ret.title = AirStrings::text(AirStrings::Text::InviteTag);
         return ret;
     }
 
-    ret.title = tr("%1 invites you to join a group.").arg(from->getDisplayedName());
-    ret.message = "";
+    ret.title = from->getDisplayedName();
+    ret.message = groupName.isEmpty()
+                      ? AirStrings::text(AirStrings::Text::NotifyInvite)
+                      : AirStrings::text(AirStrings::Text::NotifyInviteTo).arg(groupName);
     ret.pixmap = getSenderAvatar(profile, from->getPublicKey());
 
     return ret;
@@ -250,15 +267,57 @@ NotificationData NotificationGenerator::groupInvitationNotification(const Friend
 
 NotificationData NotificationGenerator::friendRequestNotification(const ToxPk& sender, const QString& message)
 {
+    // A request is a notification of its own kind (E22), as its card says it: the person's words,
+    // never their key, which says nothing to anyone.
+    Q_UNUSED(sender)
     NotificationData ret;
+    ret.title = AirStrings::text(AirStrings::Text::RequestTag);
 
     if (notificationSettings.getNotifyHide()) {
-        ret.title = tr("Friend request received");
         return ret;
     }
 
-    ret.title = tr("Friend request received from %1").arg(sender.toString());
     ret.message = message;
+
+    return ret;
+}
+
+NotificationData NotificationGenerator::friendReactionNotification(const Friend* f,
+                                                                   const QString& reaction)
+{
+    // KHANDAQ (0.2.64): a reaction stands alone, as a request does: it is no message, so it takes
+    // no place in the counts of messages ("2 messages from Maryam"), and the next message counts
+    // as before. With message text off it says only that there is one, and from nobody.
+    NotificationData ret;
+
+    if (notificationSettings.getNotifyHide()) {
+        ret.title = AirStrings::text(AirStrings::Text::NotifyNewReaction);
+        return ret;
+    }
+
+    ret.title = f->getDisplayedName();
+    ret.message = reaction;
+    ret.pixmap = getSenderAvatar(profile, f->getPublicKey());
+
+    return ret;
+}
+
+NotificationData NotificationGenerator::groupReactionNotification(const Group* g,
+                                                                  const ToxPk& sender,
+                                                                  const QString& reaction)
+{
+    NotificationData ret;
+
+    if (notificationSettings.getNotifyHide()) {
+        ret.title = AirStrings::text(AirStrings::Text::NotifyNewReaction);
+        return ret;
+    }
+
+    // The group, then who reacted and the words, as a message of the group says it.
+    ret.title = g->getDisplayedName();
+    const QString name = g->resolveToxPk(sender);
+    ret.message = name.isEmpty() ? reaction : name + QStringLiteral(": ") + reaction;
+    ret.pixmap = getSenderAvatar(profile, sender);
 
     return ret;
 }

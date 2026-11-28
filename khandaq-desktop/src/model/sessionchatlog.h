@@ -21,9 +21,12 @@
 
 #include "ichatlog.h"
 #include "imessagedispatcher.h"
+#include "src/model/air/airmessagemarks.h"
 
 #include <QList>
 #include <QObject>
+
+#include <set>
 
 struct SessionChatLogMetadata;
 class FriendList;
@@ -48,6 +51,76 @@ public:
     ChatLogIdx getNextIdx() const override;
     std::vector<DateChatLogIdxPair> getDateIdxs(const QDate& startDate, size_t maxDates) const override;
     void addSystemMessage(const SystemMessage& message) override;
+    bool isShown(ChatLogIdx idx) const override;
+    bool isCancelled(ChatLogIdx idx) const override;
+    bool toggleOwnReaction(ChatLogIdx idx, const QString& emoji, QString* ownAfter) override;
+    /**
+     * KHANDAQ (beta feedback 2026-11-22): our own text at idx, by the profile's key, takes new
+     * words, an action or not, edited at time (seconds since 1970), and shows "edited" as an edit
+     * by someone else does; applyEffect takes none of ours. Saved Messages edits its notes so.
+     * @return False, and nothing changes, for an index without a text of ours shown, or the same
+     * words
+     */
+    bool editOwnMessage(ChatLogIdx idx, bool isAction, const QString& content, quint32 time);
+
+    void hideItem(ChatLogIdx idx);
+    /** Leaves out an item as it is loaded, one the history keeps erased; nothing is signalled. */
+    void markHidden(ChatLogIdx idx);
+
+    /**
+     * KHANDAQ (0.2.57): whether an entry shows this transfer now, while it waits, moves or is
+     * offered; the Tox file id says which, whatever toxcore numbers it now.
+     */
+    bool isCurrentFile(const ToxFile& file) const;
+    /**
+     * KHANDAQ (0.2.57): the newest entry shown of the file with this Tox file id, in this
+     * direction, in whatever state it is.
+     * @param found Takes the file of the entry; may be null.
+     * @return Whether there is one
+     */
+    bool findFileEntry(const QByteArray& fileId, ToxFile::FileDirection direction,
+                       ToxFile* found) const;
+
+    /** What an edit, a deletion or a reaction did to the log (stage 3, item 10). */
+    struct EffectResult
+    {
+        enum class Change
+        {
+            None,
+            Edited,
+            Deleted,
+            Reacted,
+        };
+        Change change = Change::None;
+        ChatLogIdx idx{0};
+        /** Who wrote the item, and when. */
+        ToxPk author;
+        QDateTime timestamp;
+        /** A text as it was before an edit or a deletion. */
+        Message before{};
+        /** A file as it was when it was deleted or got a reaction. */
+        ToxFile file;
+        /** The marks of the item after the change. */
+        Air::EntryMarks marks;
+        /**
+         * KHANDAQ (0.2.64): someone else added a reaction to a message or a file of ours, under
+         * either of our keys, and their emoji stands on it now and did not before. Never for one
+         * taken back, the same one sent again, one on a message of someone else, or one of ours,
+         * which applyEffect never takes; the window alerts on it (Widget::friendReactionAlert).
+         */
+        bool reactedToOwn = false;
+    };
+
+    /**
+     * Applies an edit, a deletion or a reaction of sender to the item it points at, by the rules
+     * Android keeps: only the author edits or deletes, and only what they wrote here; anyone in the
+     * conversation reacts, once per person, to anything; an older edit than the one shown, or one
+     * of ours coming back, changes nothing. Of two items that answer, the newer takes it.
+     * @param selfKey Our key as the others here know it: the profile's key between two people, our
+     * key in the group in a group, which a reaction on one of our messages names.
+     */
+    EffectResult applyEffect(const ToxPk& sender, const Air::MessageEffect& effect,
+                             const ToxPk& selfKey);
 
     void insertCompleteMessageAtIdx(ChatLogIdx idx, const ToxPk& sender, QString senderName,
                                     const ChatLogMessage& message);
@@ -57,6 +130,25 @@ public:
                                   const ChatLogMessage& message);
     void insertFileAtIdx(ChatLogIdx idx, const ToxPk& sender, QString senderName, const ChatLogFile& file);
     void insertSystemMessageAtIdx(ChatLogIdx idx, SystemMessage message);
+    /**
+     * Gives a message of ours that waited the id its group gave it once it went
+     * (IMessageDispatcher::messageWireIdAssigned).
+     * @return The message, or nullptr when the log does not hold it
+     */
+    const Message* onMessageWireIdAssigned(DispatchedMessageId id, const QByteArray& wireId);
+
+    /**
+     * KHANDAQ (0.2.63): a message a member relayed from the history of a group, under the name the
+     * chat knows its author by; none when the group does not know them yet (Air::authorUnnamed).
+     */
+    void onRelayedMessageReceived(const ToxPk& sender, const QString& senderName,
+                                  const Message& message);
+    /**
+     * KHANDAQ (0.2.63): the items of sender kept without a name (Air::authorUnnamed) take name, once
+     * the group knows them; each one that does is updated (itemUpdated).
+     * @return How many items took it
+     */
+    int nameAuthor(const ToxPk& sender, const QString& name);
 
 public slots:
     void onMessageReceived(const ToxPk& sender, const Message& message);
@@ -71,6 +163,8 @@ public slots:
 
 private:
     QString resolveSenderNameFromSender(const ToxPk &sender);
+    bool fileEntryIdx(const QByteArray& fileId, ToxFile::FileDirection direction,
+                      ChatLogIdx* idx) const;
 
 
 private:
@@ -79,6 +173,8 @@ private:
     ChatLogIdx nextIdx = ChatLogIdx(0);
 
     std::map<ChatLogIdx, ChatLogItem> items;
+    /** Items taken out by hideItem: gone, like a cancelled message. */
+    std::set<ChatLogIdx> hiddenItems;
 
     struct CurrentFileTransfer
     {

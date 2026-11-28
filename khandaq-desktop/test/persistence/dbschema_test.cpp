@@ -138,6 +138,10 @@ private slots:
     // test8to9 omitted, data corruption correction upgrade with no schema change
     void test9to10();
     // test10to11 handled in dbTo11_test
+    void test11to12();
+    void test12to13();
+    void test13to14();
+    void test14to15();
     // test suite
 
 private:
@@ -163,7 +167,7 @@ void TestDbSchema::testCreation()
     QVector<RawDatabase::Query> queries;
     auto db = std::shared_ptr<RawDatabase>{new RawDatabase{testDatabaseFile->fileName(), {}, {}}};
     QVERIFY(DbUpgrader::createCurrentSchema(*db));
-    DbUtility::verifyDb(db, DbUtility::schema11);
+    DbUtility::verifyDb(db, DbUtility::schema15);
 }
 
 void TestDbSchema::testIsNewDb()
@@ -420,6 +424,237 @@ void TestDbSchema::test9to10()
     QVERIFY(numHealed == 2);
     QVERIFY(numUnchanged == 3);
     verifyDb(db, DbUtility::schema10);
+}
+
+/**
+ * @brief Messages that wait in the history move to the outgoing queue, oldest first, linked to
+ * their history rows; delivered and broken messages stay out of it.
+ */
+void TestDbSchema::test11to12()
+{
+    auto db = std::shared_ptr<RawDatabase>{new RawDatabase{testDatabaseFile->fileName(), {}, {}}};
+    createSchemaAtVersion(db, DbUtility::schema11);
+
+    const QByteArray chat(32, 'c');
+    const QByteArray author(32, 'a');
+    QVector<RawDatabase::Query> setup;
+    setup += RawDatabase::Query("INSERT INTO chats (id, uuid) VALUES (1, ?);", {chat});
+    setup += RawDatabase::Query("INSERT INTO authors (id, public_key) VALUES (1, ?);", {author});
+    setup += RawDatabase::Query("INSERT INTO aliases (id, owner, display_name) VALUES (1, 1, ?);",
+                                {QByteArray("Amina")});
+    const char* texts[] = {"delivered", "first waits", "broken", "second waits"};
+    for (int i = 0; i < 4; ++i) {
+        setup +=
+            RawDatabase::Query(QStringLiteral("INSERT INTO history (id, message_type, timestamp, "
+                                              "chat_id) VALUES (%1, 'T', %2, 1);")
+                                   .arg(i + 1)
+                                   .arg(1000 * (i + 1)));
+        setup += RawDatabase::Query(QStringLiteral("INSERT INTO text_messages (id, message_type, "
+                                                   "sender_alias, message) VALUES (%1, 'T', 1, ?);")
+                                        .arg(i + 1),
+                                    {QByteArray(texts[i])});
+    }
+    setup += RawDatabase::Query(
+        "INSERT INTO faux_offline_pending (id, required_extensions) VALUES (2, 0);");
+    setup += RawDatabase::Query("INSERT INTO broken_messages (id, reason) VALUES (3, 0);");
+    setup += RawDatabase::Query(
+        "INSERT INTO faux_offline_pending (id, required_extensions) VALUES (4, 0);");
+    QVERIFY(db->execNow(setup));
+
+    QVERIFY(DbUpgrader::dbSchema11to12(*db));
+    verifyDb(db, DbUtility::schema12);
+
+    QVector<QVector<QVariant>> rows;
+    QVERIFY(db->execNow(RawDatabase::Query(
+        "SELECT chat_uuid, timestamp, message, history_id, state FROM outbox ORDER BY id;",
+        [&](const QVector<QVariant>& row) { rows << row; })));
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows[0][0].toByteArray(), chat);
+    QCOMPARE(rows[0][1].toLongLong(), 2000);
+    QCOMPARE(rows[0][2].toByteArray(), QByteArray("first waits"));
+    QCOMPARE(rows[0][3].toLongLong(), 2);
+    QCOMPARE(rows[0][4].toInt(), 0);
+    QCOMPARE(rows[1][2].toByteArray(), QByteArray("second waits"));
+    QCOMPARE(rows[1][3].toLongLong(), 4);
+
+    // The history keeps its pending marks: only the queue is new.
+    int pending = 0;
+    QVERIFY(db->execNow(
+        RawDatabase::Query("SELECT COUNT(*) FROM faux_offline_pending;",
+                           [&](const QVector<QVariant>& row) { pending = row[0].toInt(); })));
+    QCOMPARE(pending, 2);
+
+    int version = 0;
+    QVERIFY(db->execNow(RawDatabase::Query("PRAGMA user_version;", [&](const QVector<QVariant>& row) {
+        version = row[0].toInt();
+    })));
+    QCOMPARE(version, 12);
+}
+
+/**
+ * @brief KHANDAQ (0.2.57): a database of 0.2.56 gets the msgV3 ids. What it holds stays as it was,
+ * without ids: a text and a message waiting in the queue. A text written after keeps its id.
+ */
+void TestDbSchema::test12to13()
+{
+    auto db = std::shared_ptr<RawDatabase>{new RawDatabase{testDatabaseFile->fileName(), {}, {}}};
+    createSchemaAtVersion(db, DbUtility::schema12);
+
+    const QByteArray chat(32, 'c');
+    QVector<RawDatabase::Query> setup;
+    setup += RawDatabase::Query("INSERT INTO chats (id, uuid) VALUES (1, ?);", {chat});
+    setup += RawDatabase::Query("INSERT INTO authors (id, public_key) VALUES (1, ?);",
+                                {QByteArray(32, 'a')});
+    setup += RawDatabase::Query("INSERT INTO aliases (id, owner, display_name) VALUES (1, 1, ?);",
+                                {QByteArray("Amina")});
+    setup += RawDatabase::Query(
+        "INSERT INTO history (id, message_type, timestamp, chat_id) VALUES (1, 'T', 1000, 1);");
+    setup += RawDatabase::Query("INSERT INTO text_messages (id, message_type, sender_alias, "
+                                "message) VALUES (1, 'T', 1, ?);",
+                                {QByteArray("from 0.2.56")});
+    setup += RawDatabase::Query("INSERT INTO outbox (id, chat_uuid, timestamp, message, "
+                                "required_extensions, history_id, state) "
+                                "VALUES (1, ?, 1000, ?, 0, 1, 0);",
+                                {chat, QByteArray("from 0.2.56")});
+    QVERIFY(db->execNow(setup));
+
+    QVERIFY(DbUpgrader::dbSchema12to13(*db));
+    verifyDb(db, DbUtility::schema13);
+    // verifyDb finds every entry of the database among those of the schema; the count says that
+    // none of the schema is missing either.
+    size_t entries = 0;
+    QVERIFY(db->execNow(
+        RawDatabase::Query("SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL;",
+                           [&](const QVector<QVariant>& row) { entries = row[0].toULongLong(); })));
+    QCOMPARE(entries, DbUtility::schema13.size());
+
+    QVector<QVector<QVariant>> rows;
+    QVERIFY(db->execNow(RawDatabase::Query(
+        "SELECT text_messages.message, text_messages.msgv3_id, outbox.message, outbox.msgv3_id "
+        "FROM text_messages JOIN outbox ON outbox.history_id = text_messages.id;",
+        [&](const QVector<QVariant>& row) { rows << row; })));
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows[0][0].toByteArray(), QByteArray("from 0.2.56"));
+    QVERIFY(rows[0][1].isNull());
+    QCOMPARE(rows[0][2].toByteArray(), QByteArray("from 0.2.56"));
+    QVERIFY(rows[0][3].isNull());
+
+    const QByteArray msgV3Id(32, 'i');
+    QVector<RawDatabase::Query> later;
+    later += RawDatabase::Query(
+        "INSERT INTO history (id, message_type, timestamp, chat_id) VALUES (2, 'T', 2000, 1);");
+    later += RawDatabase::Query("INSERT INTO text_messages (id, message_type, sender_alias, "
+                                "message, msgv3_id) VALUES (2, 'T', 1, ?, ?);",
+                                {QByteArray("from 0.2.57"), msgV3Id});
+    QVERIFY(db->execNow(later));
+    qint64 found = -1;
+    QVERIFY(db->execNow(
+        RawDatabase::Query("SELECT id FROM text_messages WHERE msgv3_id = ?;", {msgV3Id},
+                           [&](const QVector<QVariant>& row) { found = row[0].toLongLong(); })));
+    QCOMPARE(found, qint64{2});
+
+    int version = 0;
+    QVERIFY(db->execNow(RawDatabase::Query("PRAGMA user_version;", [&](const QVector<QVariant>& row) {
+        version = row[0].toInt();
+    })));
+    QCOMPARE(version, 13);
+}
+
+/**
+ * @brief KHANDAQ (beta feedback 2026-11-22): a database of 0.2.68 gets the table of the deletions
+ * of groups, empty; what it holds stays as it was. A deletion is kept once.
+ */
+void TestDbSchema::test13to14()
+{
+    auto db = std::shared_ptr<RawDatabase>{new RawDatabase{testDatabaseFile->fileName(), {}, {}}};
+    createSchemaAtVersion(db, DbUtility::schema13);
+
+    const QByteArray chat(32, 'c');
+    QVector<RawDatabase::Query> setup;
+    setup += RawDatabase::Query("INSERT INTO chats (id, uuid) VALUES (1, ?);", {chat});
+    setup += RawDatabase::Query("INSERT INTO authors (id, public_key) VALUES (1, ?);",
+                                {QByteArray(32, 'a')});
+    setup += RawDatabase::Query("INSERT INTO aliases (id, owner, display_name) VALUES (1, 1, ?);",
+                                {QByteArray("Amina")});
+    setup += RawDatabase::Query(
+        "INSERT INTO history (id, message_type, timestamp, chat_id) VALUES (1, 'T', 1000, 1);");
+    setup += RawDatabase::Query("INSERT INTO text_messages (id, message_type, sender_alias, "
+                                "message) VALUES (1, 'T', 1, ?);",
+                                {QByteArray("from 0.2.68")});
+    QVERIFY(db->execNow(setup));
+
+    QVERIFY(DbUpgrader::dbSchema13to14(*db));
+    verifyDb(db, DbUtility::schema14);
+    size_t entries = 0;
+    QVERIFY(db->execNow(
+        RawDatabase::Query("SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL;",
+                           [&](const QVector<QVariant>& row) { entries = row[0].toULongLong(); })));
+    QCOMPARE(entries, DbUtility::schema14.size());
+
+    QByteArray kept;
+    QVERIFY(db->execNow(
+        RawDatabase::Query("SELECT message FROM text_messages WHERE id = 1;",
+                           [&](const QVector<QVariant>& row) { kept = row[0].toByteArray(); })));
+    QCOMPARE(kept, QByteArray("from 0.2.68"));
+    int deletions = -1;
+    const auto countDeletions =
+        RawDatabase::Query("SELECT COUNT(*) FROM deleted_messages;",
+                           [&](const QVector<QVariant>& row) { deletions = row[0].toInt(); });
+    QVERIFY(db->execNow(countDeletions));
+    QCOMPARE(deletions, 0);
+
+    const QByteArray author(32, 'a');
+    const QByteArray textId("\x01\x02\x03\x04", 4);
+    const auto deletion = RawDatabase::Query(
+        "INSERT OR IGNORE INTO deleted_messages (chat_uuid, author, anchor, anchor_id, deleted_at) "
+        "VALUES (?, ?, 0, ?, 5000);",
+        {chat, author, textId});
+    QVERIFY(db->execNow(deletion));
+    QVERIFY(db->execNow(deletion));
+    QVERIFY(db->execNow(countDeletions));
+    QCOMPARE(deletions, 1);
+
+    int version = 0;
+    QVERIFY(db->execNow(RawDatabase::Query("PRAGMA user_version;", [&](const QVector<QVariant>& row) {
+        version = row[0].toInt();
+    })));
+    QCOMPARE(version, 14);
+}
+
+/**
+ * @brief KHANDAQ (beta feedback 2026-11-22): a database of schema 14 learns when a saved message
+ * was edited; the saved messages it holds stay as they were, never edited.
+ */
+void TestDbSchema::test14to15()
+{
+    auto db = std::shared_ptr<RawDatabase>{new RawDatabase{testDatabaseFile->fileName(), {}, {}}};
+    createSchemaAtVersion(db, DbUtility::schema14);
+    QVERIFY(db->execNow(
+        RawDatabase::Query("INSERT INTO notes (id, timestamp, message) VALUES (1, 1000, ?);",
+                           {QByteArray("Buy dates")})));
+
+    QVERIFY(DbUpgrader::dbSchema14to15(*db));
+    verifyDb(db, DbUtility::schema15);
+    size_t entries = 0;
+    QVERIFY(db->execNow(
+        RawDatabase::Query("SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL;",
+                           [&](const QVector<QVariant>& row) { entries = row[0].toULongLong(); })));
+    QCOMPARE(entries, DbUtility::schema15.size());
+
+    QByteArray kept;
+    QVariant editedAt{0};
+    QVERIFY(db->execNow(RawDatabase::Query("SELECT message, edited_at FROM notes WHERE id = 1;",
+                                           [&](const QVector<QVariant>& row) {
+                                               kept = row[0].toByteArray();
+                                               editedAt = row[1];
+                                           })));
+    QCOMPARE(kept, QByteArray("Buy dates"));
+    QVERIFY(editedAt.isNull());
+
+    int version = 0;
+    const auto readVersion = [&](const QVector<QVariant>& row) { version = row[0].toInt(); };
+    QVERIFY(db->execNow(RawDatabase::Query("PRAGMA user_version;", readVersion)));
+    QCOMPARE(version, 15);
 }
 
 QTEST_GUILESS_MAIN(TestDbSchema)

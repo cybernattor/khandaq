@@ -70,6 +70,14 @@ paths = [
   # the --no-git scan reaches it, because git mode does not diff the binary.
   '''.*[/\\]objcTox[/\\]Tests[/\\]unencrypted-database\.realm''',
 
+  # --- Device logs kept as test evidence ----------------------------------------------------------
+  # A logcat dump from the June 2026 smoke test, reachable only from tag v0.2.0-beta.1 (commit
+  # d61a7409; the file is gone from master). Its three findings, lines 6506, 6849 and 6887, are
+  # `GATT_Register: Allocated name:GattClient uuid:...` lines: the identifier Android's Bluetooth
+  # stack gives each GATT client registration. They were the last three of the weekly full-history
+  # sweep (2026-11-13), listed by rule, file and line in the gitleaks workflow log. Not credentials.
+  '''docs[/\\]smoke-test-screenshots[/\\]c3-logcat\.txt''',
+
   # --- Public signing identities ----------------------------------------------------------------
   '''\.github[/\\]allowed_signers''',
   '''\.github[/\\]CONTRIBUTING\.md''',
@@ -81,4 +89,60 @@ regexes = [
   # pinned by exactly the same reasoning as the base-image digest a few lines above it — and it trips
   # `generic-api-key` because the variable name contains "KEY" and the value is 64 hex characters.
   '''d965d646defe94b3dfba6d5b4406900ac6c81065428bf9d9303ad7a72ee8d1b8''',
+
+  # KHANDAQ (redesign, release 0.2.46): Tox PUBLIC keys of people who do not exist. A Tox public key
+  # is the first half of an address people hand out to be found; these are made-up values. They trip
+  # `generic-api-key` because the variable names contain "KEY" and the values are 64 hex characters.
+  # The demo world that draws the store screenshots holds the same people on both platforms:
+  # Android's AirDemoWorld, a debug-only source set, and iOS's OCTManagerMock. The unit and UI tests
+  # use the same people plus a few keys of their own. Listed one value at a time, case-insensitive
+  # because one test spells a key in lower case. Added by Claude (AI assistant), each value checked
+  # against the sources; the repository owner, told on 2026-11-12 that the list awaited confirmation,
+  # asked for it to be closed as written.
+  # Demo people, shared by AirDemoWorld.java, OCTManagerMock.swift and the tests:
+  '''(?i)7F3A91C05D2E8B4416A9C3E07D5F2B8164E0A3C9D7B25F1E8A4C6D0B3F9E2A71''',
+  '''(?i)2C8E5F1A9B3D7046E2A8C5F19D3B7E604A2F8C1D5E9B3A7046C2E8F1A5D9B3E7''',
+  '''(?i)9D1B7E3F5A2C8046B9E1D7F3A5C2084E6B1D9F7A3C5E2048D6B9F1E7A3C5D208''',
+  '''(?i)4E6A2C8F0B5D7193E4A6C8F2B0D5E7193A4C6E8F2D0B5A7193E6C4A8F2B0D5E7''',
+  '''(?i)B5D3F1A7C9E2064B8D5F3A1C7E9B2064D8F5A3C1E7B9D2046F8A5C3E1B7D9F20''',
+  '''(?i)0142EB6ABBDC1C2A417431B4E940E0F48C7C31073CF8606F628A331619493721''',
+  '''(?i)5E1F7A33C0D94B28A6E1F09C3D7B52E4A8C61F0D93B27E5A4C08F16D2B93E7A5''',
+  '''(?i)FA2A8767135B6308EB2300C9AFDBC89DB7E47E9D8A6F11B37CE6F499DD9BB7C6''',
+  # Keys only the tests use (AirBlockListTest, AirContactMarksTest, AirCommandPasteTest, AirGroupModelTests,
+  # SwipeAndLanguageUITests, AirLocalStoreTests):
+  '''(?i)7F3A91C05D2E7F3A91C05D2E7F3A91C05D2E7F3A91C05D2E7F3A91C05D2E7F3A''',
+  '''(?i)88ACED36E3BEC19E5F0A6B7C2D9E1F3A4B5C6D7E8F90A1B2C3D4E5F6A7B8C9D0''',
+  '''(?i)5D0A7C3E9B1F4A6C8E2D0B5F7A9C1E3D5B7F9A1C3E5D7B9F1A3C5E7D9B1F3A5C''',
+  '''(?i)0B1C2D3E4F5061728394A5B6C7D8E9F00112233445566778899AABBCCDDEEFF0''',
+  # KHANDAQ (0.2.56): two more made-up keys of the Android unit tests. The pull-request scans of #129 and
+  # #130 stopped on them: GroupTextPartsTest (also AirInviteStoreTest) spells the hex digits in order four
+  # times, FriendKeyCacheTest uses a random-looking one; both sit in `private static final String KEY`.
+  # Added by Claude (AI assistant), each value checked against the sources.
+  '''(?i)0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF''',
+  '''(?i)B5C3C8BF283B99D7D19E7AB638A675E82A9F4E27036DBCA184F3C44BF3387D21''',
+  # The demo CONTACT's public key (ToxSaveSummaryTest): a real, always-online bot whose whole Tox ID is
+  # handed out on purpose, in the App Review notes, so that reviewers can add it. Like any Tox public key
+  # it is an address, not a credential: knowing it lets you send a friend request and nothing more.
+  '''(?i)872F45C1BAF8AC12C854003E6420C7459339056FF6E40E5BAD8B123AC397E117''',
+  # KHANDAQ (0.2.57): a made-up key of the Android unit tests, abcdef0123456789 four times. In
+  # GroupReportMailTest it sits in `private static final String AUTHOR`, and "AUTHOR" contains "auth", so
+  # `generic-api-key` reads it as a credential (NgcHistoryDowngradePolicyTest holds it as OWN, which does not
+  # trip the rule). The pull-request scan of #148 stopped on it (GroupReportMailTest.java line 29, commit
+  # 73c46c15). Nobody's key. Added by Claude (AI assistant), the value checked against the sources.
+  '''(?i)ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789''',
+  # KHANDAQ (0.2.60): the made-up group chat id that the desktop's group tests share (airgroup_test,
+  # airmodel_test, airgroupviews_test). The iOS test of the invitations waiting for an offline contact
+  # (AirLocalStoreTests) holds it in `let groupKey`, and "Key" in the name makes `generic-api-key` read
+  # it as a credential. The pull-request scan of #161 stopped on it (AirLocalStoreTests.swift line 290,
+  # commit f6f48904). Nobody's group. Added by Claude (AI assistant), the value checked against the sources.
+  '''(?i)8F2A41C07D3B9E6152A4F0C8B7D3E9A1C2F4B6D8E0A1C3E5F7B9D1F3A5C7E9B1''',
+  # KHANDAQ (0.2.64): the push preview test vectors (docs/PUSH_PREVIEWS.md, "Test vectors"), which the
+  # Android, iOS and relay tests share. P, a made-up Tox public key, sits in `publicKey`
+  # (PushPreviewTests.swift); packet 190/01 for it sits in `KEY_PACKET` (PushPreviewCryptoTest.java): the bytes
+  # BE 01 01 and then the K that the published test master key 000102...1f gives P. Nobody's key, and a K
+  # that opens only the vector's own preview. The pull-request scan of #182 reported two findings, and these
+  # are the two values of that commit that `generic-api-key` reads as credentials (a keyword in the name,
+  # 64 or 70 hex characters, no stopword). Added by Claude (AI assistant), each value checked against the sources.
+  '''(?i)7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334''',
+  '''(?i)BE010176437C9F9A1E86D7731AB94A0B7329C55129122BD40E4F05C71C22A7B3D88E75''',
 ]

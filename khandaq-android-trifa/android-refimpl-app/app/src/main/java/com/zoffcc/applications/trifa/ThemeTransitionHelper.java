@@ -7,6 +7,8 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.preference.PreferenceManager;
@@ -47,13 +49,51 @@ final class ThemeTransitionHelper
         MainApplication.applyDarkModeFromPref(darkModePrefValue);
     }
 
+    /**
+     * KHANDAQ (redesign, E18): the theme segment in settings. A choice that leaves the window as it is
+     * (light chosen while the system is light, say) is only stored: no recreate follows it, so a snapshot
+     * taken for it would cross-fade over some later, unrelated recreate.
+     */
+    static void applyThemeChoice(@NonNull final Activity activity, @NonNull final String darkModePrefValue)
+    {
+        final boolean nightNow = HelperGeneric.is_nightmode_active(activity);
+        final boolean nightNext;
+        if ("1".equals(darkModePrefValue))
+        {
+            nightNext = true;
+        }
+        else if ("2".equals(darkModePrefValue))
+        {
+            nightNext = false;
+        }
+        else
+        {
+            nightNext = (Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                        == Configuration.UI_MODE_NIGHT_YES;
+        }
+        if (nightNext != nightNow)
+        {
+            recreateWithThemeCrossfade(activity, darkModePrefValue);
+            return;
+        }
+        PreferenceManager.getDefaultSharedPreferences(activity).edit().putString("dark_mode_pref", darkModePrefValue).apply();
+        MainApplication.applyDarkModeFromPref(darkModePrefValue);
+    }
+
     static void scheduleCrossfadeAfterCreate(@NonNull final Activity activity)
     {
         if (!pendingCrossfade || pendingSnapshot == null)
         {
             return;
         }
-        activity.getWindow().getDecorView().post(() -> playCrossfade(activity));
+        // KHANDAQ (inbox #12, 27.11): the snapshot covers the new window before its first frame, and only its fade
+        // waits for that frame. With both posted, the first frame came in the new theme and the next one in the old,
+        // under the snapshot, before the fade: every switch flashed new, old, then faded to new.
+        final Runnable fade = coverWithSnapshot(activity);
+        if (fade != null)
+        {
+            activity.getWindow().getDecorView().post(fade);
+        }
     }
 
     private static void captureSnapshot(@NonNull final Activity activity)
@@ -83,13 +123,15 @@ final class ThemeTransitionHelper
         }
     }
 
-    private static void playCrossfade(@NonNull final Activity activity)
+    /** The old window's snapshot laid over the new one at once; returns its fade, or null when there is none. */
+    @Nullable
+    private static Runnable coverWithSnapshot(@NonNull final Activity activity)
     {
         if (!pendingCrossfade || pendingSnapshot == null || pendingSnapshot.isRecycled())
         {
             clearPendingSnapshot();
             pendingCrossfade = false;
-            return;
+            return null;
         }
 
         pendingCrossfade = false;
@@ -99,7 +141,7 @@ final class ThemeTransitionHelper
         if (!(activity.getWindow().getDecorView() instanceof ViewGroup))
         {
             snapshot.recycle();
-            return;
+            return null;
         }
 
         final ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
@@ -115,8 +157,17 @@ final class ThemeTransitionHelper
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
+        return () -> fadeOut(activity, decor, overlay, snapshot);
+    }
+
+    private static void fadeOut(@NonNull final Activity activity, @NonNull final ViewGroup decor,
+                                @NonNull final ImageView overlay, @NonNull final Bitmap snapshot)
+    {
         final ValueAnimator animator = ValueAnimator.ofFloat(1f, 0f);
-        animator.setDuration(CROSSFADE_MS);
+        // Reduced motion: the window still changes with a fade, only a short one.
+        animator.setDuration(AirUi.reducedMotion()
+                             ? Math.min(CROSSFADE_MS, activity.getResources().getInteger(R.integer.kq_dur_reduced_max))
+                             : CROSSFADE_MS);
         animator.setInterpolator(new DecelerateInterpolator(1.5f));
         animator.addUpdateListener(animation ->
         {

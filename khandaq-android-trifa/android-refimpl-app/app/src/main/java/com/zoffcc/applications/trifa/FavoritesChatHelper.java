@@ -29,7 +29,6 @@ import static com.zoffcc.applications.trifa.HelperGeneric.copy_vfs_file_to_real_
 import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
 import static com.zoffcc.applications.trifa.HelperGeneric.logI;
 import static com.zoffcc.applications.trifa.HelperGeneric.normalize_chat_input_text;
-import static com.zoffcc.applications.trifa.HelperGeneric.trim_to_utf8_length_bytes;
 import static com.zoffcc.applications.trifa.HelperMessage.insert_into_message_db;
 import static com.zoffcc.applications.trifa.MainActivity.friend_list_fragment;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_TMP_DIR;
@@ -42,7 +41,6 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MS
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_CONTROL.TOX_FILE_CONTROL_CANCEL;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_KIND.TOX_FILE_KIND_DATA;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_my_toxid;
-import static com.zoffcc.applications.trifa.ToxVars.TOX_MSGV3_MAX_MESSAGE_LENGTH;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_PUBLIC_KEY_SIZE;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
@@ -135,6 +133,16 @@ final class FavoritesChatHelper
 
     static void openChat(final Context context)
     {
+        openChat(context, null);
+    }
+
+    /**
+     * Opens Favorites with {@code fillOutText} pre-filled in the input field (shared text). Not via
+     * MessageListActivity.show_messagelist_for_friend: that resolves the pubkey through the native
+     * friend lookup, which parses 64 hex characters out of the much shorter CHAT_ID.
+     */
+    static void openChat(final Context context, final String fillOutText)
+    {
         final Intent intent = new Intent(context, MessageListActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         // KHANDAQ (crash fix): openChat is also called from NON-Activity contexts — e.g. add_friend_real
@@ -145,6 +153,10 @@ final class FavoritesChatHelper
         if (!(context instanceof android.app.Activity))
         {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        if (!TextUtils.isEmpty(fillOutText))
+        {
+            intent.putExtra("fillouttext", fillOutText);
         }
         intent.putExtra("friendnum", -1L);
         intent.putExtra("friend_pubkey", CHAT_ID);
@@ -206,9 +218,10 @@ final class FavoritesChatHelper
             return -1L;
         }
 
-        final String msg = trim_to_utf8_length_bytes(
-                normalize_chat_input_text(rawText),
-                TOX_MSGV3_MAX_MESSAGE_LENGTH);
+        // KHANDAQ (0.2.56): a note stays on this device, so no Tox limit applies and the whole text is kept,
+        // as the send path expects (#14). It was cut at TOX_MSGV3_MAX_MESSAGE_LENGTH bytes, so a long paste
+        // into Saved Messages lost its end without a word.
+        final String msg = normalize_chat_input_text(rawText);
         if (TextUtils.isEmpty(msg))
         {
             return -1L;
@@ -245,6 +258,16 @@ final class FavoritesChatHelper
     static long sendLocalOutgoingFile(final Context context, final String filepath, final String filename,
                                       long fileSize, final boolean updateMessageView)
     {
+        return sendLocalOutgoingFile(context, filepath, filename, fileSize, updateMessageView, true);
+    }
+
+    /**
+     * As above; {@code sayRefusal} false for a caller that says the outcome of several files itself
+     * (sharing into Saved Messages), so a file over the limit is not said twice.
+     */
+    static long sendLocalOutgoingFile(final Context context, final String filepath, final String filename,
+                                      long fileSize, final boolean updateMessageView, final boolean sayRefusal)
+    {
         if ((orma == null) || (context == null) || TextUtils.isEmpty(filename))
         {
             logI(TAG, "sendLocalOutgoingFile:invalid args");
@@ -263,7 +286,11 @@ final class FavoritesChatHelper
 
         if (fileSize > FT_OUTGOING_FILESIZE_FRIEND_MAX_TOTAL)
         {
-            display_toast(context.getString(R.string.chat_file_too_large), true, 100);
+            if (sayRefusal)
+            {
+                // E21: the rule stands under the field, as for a file sent to a person.
+                AirComposerNotice.say(context.getString(R.string.chat_file_too_large), false);
+            }
             return -1L;
         }
 

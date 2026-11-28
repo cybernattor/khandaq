@@ -25,17 +25,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
-import android.graphics.drawable.Drawable;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
 
-import com.mikepenz.fontawesome_typeface_library.FontAwesome;
-import com.mikepenz.iconics.IconicsDrawable;
 import com.zoffcc.applications.sorm.FriendList;
 import com.zoffcc.applications.sorm.GroupDB;
 import com.zoffcc.applications.sorm.GroupMessage;
@@ -55,9 +53,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 import id.zelory.compressor.Compressor;
 
 import static com.zoffcc.applications.trifa.CombinedFriendsAndConferences.COMBINED_IS_CONFERENCE;
@@ -72,7 +73,6 @@ import static com.zoffcc.applications.trifa.HelperFiletransfer.save_group_incomi
 import static com.zoffcc.applications.trifa.HelperGeneric.bytebuffer_to_hexstring;
 import static com.zoffcc.applications.trifa.HelperGeneric.bytes_to_hex;
 import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
-import static com.zoffcc.applications.trifa.HelperGeneric.dp2px;
 import static com.zoffcc.applications.trifa.HelperGeneric.is_valid_tox_public_key;
 import static com.zoffcc.applications.trifa.HelperGeneric.fourbytes_of_long_to_hex;
 import static com.zoffcc.applications.trifa.HelperGeneric.io_file_copy;
@@ -208,6 +208,8 @@ public class HelperGroup
 
         // save tox savedate file
         HelperGeneric.update_savedata_file_wrapper();
+        // KHANDAQ (0.2.64): a group joined or created: friends online learn our presence in it (190/02).
+        PushPreviewPeers.groupsChanged();
     }
 
     static void new_or_updated_group(long group_num, String who_invited_public_key, String group_identifier, int privacy_state)
@@ -281,6 +283,9 @@ public class HelperGroup
                 conf_new.group_active = true;
                 conf_new.tox_group_number = group_num;
                 conf_new.name = get_group_display_name(group_identifier, group_topic);
+                // KHANDAQ (0.2.57, review): Khandaq Community given a row again after its profile was imported or
+                // restored keeps its notification switch as it was (CommunityAutoJoin.mutesNewRow).
+                conf_new.notification_silent = CommunityAutoJoin.mutesNewRow(group_identifier);
                 //
                 orma.insertIntoGroupDB(conf_new);
                 HelperGeneric.logI(TAG, "new_or_updated_group:+ADD+");
@@ -339,6 +344,12 @@ public class HelperGroup
 
     public static long tox_group_by_groupid__wrapper(@NonNull String group_id_string)
     {
+        // KHANDAQ (QA live, F11): a group we left is gone for the app at once, also while toxcore keeps it for its
+        // leave notice (GroupPendingLeaves). Before, toxcore deleted it on the next tox_iterate.
+        if (GroupPendingLeaves.holdsChatId(group_id_string))
+        {
+            return -1;
+        }
         ByteBuffer group_id_buffer = ByteBuffer.allocateDirect(GROUP_ID_LENGTH);
         byte[] data = HelperGeneric.hex_to_bytes(group_id_string.toUpperCase());
         group_id_buffer.put(data);
@@ -507,6 +518,13 @@ public class HelperGroup
             HelperGeneric.logI(TAG, "insert_into_group_message_db:skip empty message");
             return -1;
         }
+        // KHANDAQ (tester 21.11, 8256/8261): a message deleted here is not stored again, whichever way it came. The
+        // receive paths ask before their side effects (a notification, a file written); this holds for any other.
+        if (HelperMessageDelete.isDeletedGroupRow(m))
+        {
+            HelperGeneric.logI(TAG, "insert_into_group_message_db:deleted here, not stored again");
+            return -1;
+        }
 
         long row_id = orma.insertIntoGroupMessage(m);
 
@@ -629,6 +647,37 @@ public class HelperGroup
             return null;
         }
         return sanitized;
+    }
+
+    /**
+     * KHANDAQ (0.2.63): the name a text or a file of the group's history goes out under (send_ngch_syncmsg,
+     * send_ngch_syncfile). It was the name the author has now only, and for an author the group does not know now
+     * (not in the group, no row in the peer table, no friend) that is the end of the key (peer_pubkey_short_id),
+     * while the entry kept the name the author had when it came (tox_group_peername). QA-Live of 0.2.63: the
+     * iPhone took a text of Windows again from this history as "0F2652", next to its live copy as "QA A".
+     */
+    static String history_sync_author_name(final GroupMessage m)
+    {
+        return pick_history_sync_author_name(tox_group_peer_get_name__wrapper(m.group_identifier, m.tox_group_peer_pubkey),
+                                             m.tox_group_peername, m.tox_group_peer_pubkey);
+    }
+
+    /** The name now, unless it is empty or the end of the key only; then the name the entry kept, if that is a name. */
+    static String pick_history_sync_author_name(final String now, final String kept, final String peer_pubkey)
+    {
+        if ((now != null) && !now.trim().isEmpty() && !is_short_hex_peer_id(now.trim(), peer_pubkey))
+        {
+            return now;
+        }
+        if ((kept != null) && !kept.trim().isEmpty() && !"-1".equals(kept.trim()))
+        {
+            final String sanitized = sanitize_group_peer_name(kept);
+            if (!is_short_hex_peer_id(sanitized, peer_pubkey))
+            {
+                return sanitized;
+            }
+        }
+        return (now != null) ? now : "";
     }
 
     public static String tox_group_peer_get_name__wrapper(final String group_identifier, final String group_peer_pubkey,
@@ -850,6 +899,7 @@ public class HelperGroup
             e.printStackTrace();
             HelperGeneric.logI(TAG, "set_group_group_we_left:EE:" + e.getMessage());
         }
+        forget_manual_group_invites_for_group(group_identifier); // KHANDAQ (0.2.60)
     }
 
     static void clear_group_group_we_left(String group_identifier)
@@ -940,6 +990,12 @@ public class HelperGroup
 
     static long ensure_group_in_tox(@NonNull String group_identifier)
     {
+        // A group another live source answers for (AirLiveOverride, debug builds only) lives in the
+        // database only and is never joined.
+        if (AirLiveOverride.group(group_identifier) != null)
+        {
+            return -1;
+        }
         long group_num = tox_group_by_groupid__wrapper(group_identifier);
         if (group_num >= 0)
         {
@@ -949,6 +1005,12 @@ public class HelperGroup
         }
 
         if (is_group_we_left(group_identifier) || !is_tox_started)
+        {
+            return -1;
+        }
+        // KHANDAQ (0.2.57, review): the chat, the header, the members and the mentions of Khandaq Community all come
+        // here; while it is full (CommunityAutoJoin.waitForRoom) none of them joins it again before its pause is over.
+        if (CommunityAutoJoin.waitsForRoom(group_identifier))
         {
             return -1;
         }
@@ -965,7 +1027,7 @@ public class HelperGroup
             join_chat_id_buffer.rewind();
 
             long new_group_num = MainActivity.tox_group_join(join_chat_id_buffer, TOX_GROUP_CHAT_ID_SIZE,
-                                                             get_group_peer_join_name(), null);
+                                                             get_group_peer_join_name(group_identifier), null);
             HelperGeneric.logI(TAG, "ensure_group_in_tox:join=" + new_group_num + " id=" + group_identifier);
 
             if (new_group_num < 0)
@@ -992,6 +1054,8 @@ public class HelperGroup
                 reconnect_group_if_disconnected(new_group_num, group_identifier);
                 sync_group_peers_from_tox_to_db(new_group_num);
                 update_savedata_file_wrapper();
+                // KHANDAQ (0.2.64): joined again: friends online learn our presence in it (190/02).
+                PushPreviewPeers.groupsChanged();
                 return new_group_num;
             }
         }
@@ -1086,24 +1150,35 @@ public class HelperGroup
 
     static boolean invite_friend_to_group(@NonNull String group_identifier, @NonNull String friend_public_key)
     {
+        return invite_friend_to_group(group_identifier, friend_public_key, null);
+    }
+
+    /**
+     * KHANDAQ (redesign, E21): {@code say_failure} takes the words of a failed invitation, for the screen
+     * that asked to say them at its Invite button; without it they come as a toast, as before. A sent or
+     * queued invitation is still confirmed with a toast.
+     */
+    static boolean invite_friend_to_group(@NonNull String group_identifier, @NonNull String friend_public_key,
+                                          @Nullable final java.util.function.Consumer<String> say_failure)
+    {
         final String precheck = group_send_precheck_failure_reason(group_identifier);
         if (precheck != null)
         {
-            display_toast(precheck, false, 300);
+            say_failure_or_toast(precheck, say_failure);
             return false;
         }
 
         final long friend_num = tox_friend_by_public_key__wrapper(friend_public_key);
         if ((friend_num < 0) || (friend_num >= UINT32_MAX_JAVA))
         {
-            display_toast(context_s.getString(R.string.group_invite_friend_not_found), false, 300);
+            say_failure_or_toast(context_s.getString(R.string.group_invite_friend_not_found), say_failure);
             return false;
         }
 
         final long group_num = ensure_group_in_tox(group_identifier);
         if (group_num < 0)
         {
-            display_toast(context_s.getString(R.string.group_send_group_not_found), false, 300);
+            say_failure_or_toast(context_s.getString(R.string.group_send_group_not_found), say_failure);
             return false;
         }
 
@@ -1124,6 +1199,18 @@ public class HelperGroup
         queue_manual_group_invite(group_identifier, friend_public_key);
         display_toast(context_s.getString(R.string.group_invite_friend_queued), false, 300);
         return false;
+    }
+
+    private static void say_failure_or_toast(final String text, @Nullable final java.util.function.Consumer<String> say_failure)
+    {
+        if (say_failure != null)
+        {
+            say_failure.accept(text);
+        }
+        else
+        {
+            display_toast(text, false, 300);
+        }
     }
 
     static String group_send_failure_reason(final long message_id)
@@ -1158,7 +1245,10 @@ public class HelperGroup
         return context_s.getString(R.string.group_send_failed);
     }
 
-    /** Return from send_group_text_message_resilient: queue in DB, flush when group connects. */
+    /**
+     * Return from send_group_text_message_resilient: queue in DB, flush once the group is connected and someone else
+     * is in it (is_group_text_send_ready).
+     */
     public static final long GROUP_SEND_QUEUE_WHEN_UNCONNECTED = -98L;
     public static final String PENDING_GROUP_MESSAGE_ID_TOX = "00000000";
 
@@ -1490,7 +1580,7 @@ public class HelperGroup
         }
         for (final long gn : groups)
         {
-            if (gn < 0)
+            if (gn < 0 || is_group_leave_pending(gn))
             {
                 continue;
             }
@@ -1524,8 +1614,48 @@ public class HelperGroup
         log_group_peer_mesh_diagnostics(group_num, group_identifier, "send_attempt=" + attempt);
     }
 
+    /**
+     * KHANDAQ (0.2.56): whether a group text sent now reaches anybody: the group is connected and toxcore has
+     * confirmed someone besides us. {@code peer_count} is tox_group_peer_count, which counts us too and is negative
+     * when the query failed.
+     *
+     * <p>Connected alone is not enough. toxcore marks a group connected on the first sync response, before any other
+     * peer is confirmed, and does not set it back to connecting when every peer has timed out; a group just created
+     * is connected with only its founder. tox_group_send_message sends to the confirmed peers only and returns a
+     * message id all the same, so the message showed as sent and reached no one, and in a private group no history
+     * sync brought it later.
+     */
+    static boolean is_group_text_send_ready(final int connection_status, final long peer_count)
+    {
+        return connection_status == TRIFAGlobals.TOX_GROUP_CONNECTION_STATUS.TOX_GROUP_CONNECTION_STATUS_CONNECTED.value
+               && peer_count > 1L;
+    }
+
     static long send_group_text_message_resilient(@NonNull final String group_identifier, final long group_number,
                                                 @NonNull final String message)
+    {
+        return send_group_text_message_resilient(group_identifier, group_number, message, true);
+    }
+
+    /**
+     * KHANDAQ (0.2.69, group message wakes): {@code wakes} is false for a text that waited on this device and goes
+     * now (flush_pending_group_messages_pass): it woke the members away when it began to wait, and wakes nobody again.
+     * A text sent now wakes them when it goes, or at once when it has to wait (PushPreviewSender).
+     */
+    static long send_group_text_message_resilient(@NonNull final String group_identifier, final long group_number,
+                                                @NonNull final String message, final boolean wakes)
+    {
+        final long message_id = send_group_text_message_tries(group_identifier, group_number, message, wakes);
+        if (wakes && (message_id == GROUP_SEND_QUEUE_WHEN_UNCONNECTED))
+        {
+            PushPreviewSender.wakeForWaitingGroupText(group_identifier, message);
+        }
+        return message_id;
+    }
+
+    private static long send_group_text_message_tries(@NonNull final String group_identifier,
+                                                      final long group_number, @NonNull final String message,
+                                                      final boolean wakes)
     {
         long group_num = group_number;
         for (int attempt = 0; attempt < GROUP_SEND_MAX_ATTEMPTS; attempt++)
@@ -1563,6 +1693,20 @@ public class HelperGroup
                 continue;
             }
 
+            final long peers = tox_group_peer_count(group_num);
+            if (!is_group_text_send_ready(conn, peers))
+            {
+                // KHANDAQ (0.2.56): connected, but nobody else is in the group; sent now, the message would go to no
+                // one. It waits on this device until a member joins (the peer join callback flushes it). No reconnect:
+                // the group is connected, and a reconnect would start its discovery over; and no retries, which wait
+                // for a connection the group already has.
+                nudge_public_group_dht(group_num, group_identifier);
+                TrifaToxService.wakeup_tox_thread();
+                HelperGeneric.logI(TAG, "send_group_text_message_resilient:alone gn=" + group_num + " id="
+                        + group_identifier_short(group_identifier, false) + " peers=" + peers + " -> waits");
+                return GROUP_SEND_QUEUE_WHEN_UNCONNECTED;
+            }
+
             final long message_id = tox_group_send_message(group_num, 0, message);
             if (HelperFriend.is_group_text_send_success(message_id))
             {
@@ -1577,6 +1721,12 @@ public class HelperGroup
                         + " peers=" + tox_group_peer_count(group_num) + " attempt=" + attempt
                         + " conn=" + tox_group_is_connected(group_num) + " msg_id=" + message_id);
                 schedule_group_message_resync(group_num);
+                // KHANDAQ (0.2.69, group message wakes): the text went, now that toxcore gave it its id: the members
+                // away who are our contacts wake. Not for a text that waited: it woke them when it began to wait.
+                if (wakes)
+                {
+                    PushPreviewSender.wakeForGroupText(group_num, group_identifier, message, message_id);
+                }
                 return message_id;
             }
 
@@ -1652,7 +1802,7 @@ public class HelperGroup
             final long group_num = tox_group_by_groupid__wrapper(group_identifier);
             if (group_num >= 0)
             {
-                tox_group_leave(group_num, "removed");
+                leave_group_with_notice(group_num, "removed");
                 update_savedata_file_wrapper();
             }
             HelperGeneric.logI(TAG, "remove_legacy_public_community_group:done gn=" + group_num);
@@ -1685,7 +1835,7 @@ public class HelperGroup
 
             for (long group_num : group_numbers)
             {
-                if (group_num < 0)
+                if (group_num < 0 || is_group_leave_pending(group_num))
                 {
                     continue;
                 }
@@ -1713,7 +1863,7 @@ public class HelperGroup
                 if (should_leave)
                 {
                     HelperGeneric.logI(TAG, "prune_stale_tox_groups:leave gn=" + group_num + " id=" + group_identifier);
-                    tox_group_leave(group_num, "pruned");
+                    leave_group_with_notice(group_num, "pruned");
                     try
                     {
                         set_group_group_we_left(group_identifier);
@@ -1734,11 +1884,29 @@ public class HelperGroup
 
     static String get_group_display_name(final String group_identifier, final String raw_name)
     {
-        if (raw_name == null)
+        // KHANDAQ (0.2.57): Khandaq Community goes by its own name whatever its topic says.
+        return KhandaqCommunity.displayName(group_identifier, raw_name);
+    }
+
+    /**
+     * KHANDAQ (0.2.57): the stored name of Khandaq Community is its own (get_group_display_name), also on a row
+     * stored before (the founder's topic, an invitation's name) and on a row of it the person left, which toxcore
+     * no longer names again: the screens that read the stored name (notifications, the search) say it too. Run at
+     * the start, where the groups are loaded.
+     */
+    static void store_community_display_name()
+    {
+        try
         {
-            return "";
+            orma.updateGroupDB().
+                    group_identifierEq(KhandaqCommunity.CHAT_ID.toLowerCase(Locale.ROOT)).
+                    name(KhandaqCommunity.DISPLAY_NAME).
+                    execute();
         }
-        return raw_name;
+        catch (Exception e)
+        {
+            Log.w(TAG, "store_community_display_name:EE:" + e.getMessage());
+        }
     }
 
     static boolean should_show_group_system_messages(final String group_identifier)
@@ -1750,7 +1918,9 @@ public class HelperGroup
                                                      final long offline_count)
     {
         final long total = Math.max(0L, online_count) + Math.max(0L, offline_count);
-        return context.getString(R.string.group_header_member_count, total, Math.max(0L, online_count));
+        return context.getResources().getQuantityString(R.plurals.group_header_member_count,
+                                                        (int) Math.min(total, Integer.MAX_VALUE), total,
+                                                        Math.max(0L, online_count));
     }
 
     static String format_group_list_status_subtitle(final Context context, final String group_identifier)
@@ -1793,6 +1963,11 @@ public class HelperGroup
         {
             return new long[]{0L, 0L};
         }
+        final AirLiveOverride.Source standIn = AirLiveOverride.group(group_identifier);
+        if (standIn != null)
+        {
+            return standIn.groupCounts(group_identifier);
+        }
 
         final String key = group_identifier.toLowerCase(Locale.ROOT);
         final long now = System.currentTimeMillis();
@@ -1812,8 +1987,21 @@ public class HelperGroup
             final long group_num = tox_group_by_groupid__wrapper(group_identifier);
             if (group_num >= 0)
             {
-                final long online = Math.max(0L, tox_group_peer_count(group_num));
-                final long offline = Math.max(0L, tox_group_offline_peer_count(group_num));
+                // KHANDAQ (QA live, F11): a member that said it is leaving is out of the count at once; toxcore counts
+                // it online until its exit, which comes about a minute later on a relay. The peer list is read only
+                // while some member is leaving.
+                final java.util.Set<String> leaving = GroupPeerKeys.leavingKeys(group_identifier, now);
+                final long tox_online = Math.max(0L, tox_group_peer_count(group_num));
+                final long online = leaving.isEmpty()
+                                    ? tox_online
+                                    : GroupPeerKeys.onlineWithoutLeaving(tox_online,
+                                                                         collect_unique_live_group_pubkeys(group_num),
+                                                                         leaving);
+                // KHANDAQ (QA live, F11): toxcore's offline count is its saved peers, and those keep a member who
+                // left until the slot is wanted for another peer. "3 members" stayed after one of three left.
+                final long offline = group_offline_count_without_departed(group_identifier, group_num,
+                                                                          tox_group_offline_peer_count(group_num),
+                                                                          leaving);
                 if (online > 0 || offline > 0)
                 {
                     result = new long[]{online, offline};
@@ -2000,12 +2188,12 @@ public class HelperGroup
     private static final ConcurrentHashMap<String, Long> group_last_outgoing_file_sweep_ms =
             new ConcurrentHashMap<>();
 
-    static void record_group_peer_last_seen_on_exit(final long group_number, final long peer_id)
+    // KHANDAQ (QA live, F11): the key comes in from the exit callback (take_exiting_group_peer_pubkey). Looked up
+    // here by peer id it was always empty, toxcore having dropped the peer already, so a last sighting was never kept.
+    static void record_group_peer_last_seen_on_exit(final String group_identifier, final String pubkey)
     {
         try
         {
-            final String group_identifier = tox_group_by_groupnum__wrapper(group_number);
-            final String pubkey = tox_group_peer_get_public_key__wrapper(group_number, peer_id);
             if (TextUtils.isEmpty(group_identifier) || TextUtils.isEmpty(pubkey))
             {
                 return;
@@ -2060,8 +2248,12 @@ public class HelperGroup
                 message.tox_group_peer_pubkey);
         if (peer_id < 0)
         {
-            return tox_group_is_connected(group_num) ==
-                   TRIFAGlobals.TOX_GROUP_CONNECTION_STATUS.TOX_GROUP_CONNECTION_STATUS_CONNECTED.value;
+            // KHANDAQ (0.2.59, group files): a sender not in the group (it left, or timed out and comes back with a new
+            // join) is away, connected as the group may be: only the sender of a file sends its chunks. It counted as
+            // online, and the receive watchdog as silent: QA live of 0.2.59 saw a phone, back on another address, time
+            // its sender out and give the file up a second before the sender came back. Away, the silence starts
+            // again once the sender is back, and its return resumes the file (touch_group_peer_online).
+            return false;
         }
 
         final int conn = tox_group_peer_get_connection_status(group_num, peer_id);
@@ -2176,13 +2368,32 @@ public class HelperGroup
         {
             return;
         }
-        if (HelperFiletransfer.isGroupMessageMediaReady(message, null))
+        if (outgoing)
         {
-            return;
+            // KHANDAQ (0.2.56): our file is whole on this device, so isGroupMessageMediaReady said "ready" for every
+            // one of them and no outgoing file was ever sent again from here. What counts is whether it is still ours
+            // to send and nothing brings it (a file that waits for a member goes from the service's tick).
+            if (!NgcGroupFileTransfer.needsOutgoingResume(message.group_identifier, message.msg_id_hash))
+            {
+                return;
+            }
         }
-        if (!outgoing && !is_group_message_sender_online(message))
+        else
         {
-            return;
+            if (HelperFiletransfer.isGroupMessageMediaReady(message, null))
+            {
+                return;
+            }
+            if (!is_group_message_sender_online(message))
+            {
+                return;
+            }
+            // KHANDAQ (0.2.56): a file given up after a minute of silence asks no more by itself; its row offers to
+            // download it again (NgcFileNackBudget).
+            if (NgcGroupFileTransfer.hasGivenUpReceive(message.group_identifier, message.msg_id_hash))
+            {
+                return;
+            }
         }
 
         final String key = ngc_file_progress_key(message.group_identifier, message.msg_id_hash);
@@ -2276,7 +2487,9 @@ public class HelperGroup
 
             for (GroupMessage gm : outgoing)
             {
-                if (HelperFiletransfer.isGroupMessageMediaReady(gm, null))
+                // KHANDAQ (0.2.56): not isGroupMessageMediaReady, which is true for every file of ours (it is whole
+                // here) and so skipped them all: whether it is still ours to send and nothing brings it.
+                if (!NgcGroupFileTransfer.needsOutgoingResume(gm.group_identifier, gm.msg_id_hash))
                 {
                     continue;
                 }
@@ -2285,9 +2498,9 @@ public class HelperGroup
                 // KHANDAQ (audit3 #2): describing the guard as "skips user cancels" was wrong — the
                 // call below is is_ngc_send_cancelled(), which skips a row for THREE reasons:
                 //   1. the user cancelled it -> persisted tombstone, must stay cancelled forever;
-                //   2. it was superseded in this session by a newer send for the same group
-                //      (cancelStaleOutgoingChunkedSends -> ngc_cancelled_sends). That map is memory
-                //      only, so after a restart such a row is not skipped and does auto-resume here;
+                //   2. it is in ngc_cancelled_sends, the session-only cancel. KHANDAQ (0.2.56): a newer send
+                //      no longer supersedes a file (cancelStaleOutgoingChunkedSends is gone), so only a user
+                //      cancel puts a file there, together with its tombstone;
                 //   3. the tombstone row could not be read at all right now (audit3 #1 fails closed).
                 //      Nothing is cached in that case, so the row is simply reconsidered the next time
                 //      this runs (group reconnect / peer online) instead of being sent blind.
@@ -2489,6 +2702,15 @@ public class HelperGroup
 
             for (long group_num : groups)
             {
+                if (is_group_leave_pending(group_num))
+                {
+                    continue;
+                }
+                // KHANDAQ (tester 21.11, 8257): a group whose settings gave you a name of its own keeps it.
+                if (get_group_own_name(tox_group_by_groupnum__wrapper(group_num)) != null)
+                {
+                    continue;
+                }
                 try
                 {
                     tox_group_self_set_name(group_num, sanitized);
@@ -2513,7 +2735,9 @@ public class HelperGroup
         }
         try
         {
-            final String nick = resolve_group_self_raw_name(group_num);
+            // KHANDAQ (tester 21.11, 8257): the group's own name when it has one; the join may have taken another.
+            final String own = get_group_own_name(tox_group_by_groupnum__wrapper(group_num));
+            final String nick = (own != null) ? own : resolve_group_self_raw_name(group_num);
             if (!TextUtils.isEmpty(nick))
             {
                 tox_group_self_set_name(group_num, nick);
@@ -2522,6 +2746,77 @@ public class HelperGroup
         catch (Exception ignored)
         {
         }
+    }
+
+    // KHANDAQ (tester 21.11, 8257): your own name in each group (GroupOwnNames), read once per group and kept here; a
+    // group without one is kept as NO_GROUP_OWN_NAME. Written under the lock. A new tox session reads them again: it
+    // may be another profile's.
+    private static final ConcurrentHashMap<String, String> group_own_names = new ConcurrentHashMap<>();
+    private static final String NO_GROUP_OWN_NAME = "";
+    private static final Object group_own_names_lock = new Object();
+
+    /** The name the group's settings gave you in the group, or null when it goes by the profile name. */
+    @Nullable
+    static String get_group_own_name(@Nullable final String group_identifier)
+    {
+        final String row = GroupOwnNames.rowKey(group_identifier);
+        if (row == null)
+        {
+            return null;
+        }
+        final String known = group_own_names.get(row);
+        if (known != null)
+        {
+            return known.isEmpty() ? null : known;
+        }
+        if (orma == null)
+        {
+            return null;
+        }
+        final String read = GroupOwnNames.decode(HelperGeneric.get_g_opts(row));
+        group_own_names.putIfAbsent(row, (read == null) ? NO_GROUP_OWN_NAME : read);
+        return read;
+    }
+
+    /**
+     * Keeps the name the group's settings set in toxcore as the group's own; the profile name, or none, makes the
+     * group follow the profile name again.
+     */
+    static void set_group_own_name(@Nullable final String group_identifier, @Nullable final String name)
+    {
+        final String row = GroupOwnNames.rowKey(group_identifier);
+        if ((row == null) || (orma == null))
+        {
+            return;
+        }
+        final String keep = GroupOwnNames.nameToKeep(name, get_group_peer_join_name());
+        synchronized (group_own_names_lock)
+        {
+            if (keep == null)
+            {
+                HelperGeneric.del_g_opts(row);
+                group_own_names.put(row, NO_GROUP_OWN_NAME);
+            }
+            else
+            {
+                HelperGeneric.set_g_opts(row, keep);
+                group_own_names.put(row, keep);
+            }
+        }
+        HelperGeneric.logI(TAG, "group own name " + ((keep == null) ? "follows the profile" : "kept") + " id="
+                                + group_identifier_short(group_identifier, false));
+    }
+
+    /** At the start of a tox session: the names are read again, from the database of the profile now open. */
+    static void forget_group_own_names_read()
+    {
+        group_own_names.clear();
+    }
+
+    /** The name a join of this group takes: the group's own name when it has one, else the profile name. */
+    static String get_group_peer_join_name(@Nullable final String group_identifier)
+    {
+        return GroupOwnNames.joinName(get_group_own_name(group_identifier), get_group_peer_join_name());
     }
 
     static int compare_group_members(final boolean self1, final boolean online1, final String name1,
@@ -2665,6 +2960,12 @@ public class HelperGroup
     static List<GroupMemberDisplay> collect_group_members_for_display(final String group_identifier)
     {
         final List<GroupMemberDisplay> members = new ArrayList<>();
+        final AirLiveOverride.Source standIn = AirLiveOverride.group(group_identifier);
+        if (standIn != null)
+        {
+            members.addAll(standIn.groupMembers(group_identifier));
+            return members;
+        }
         try
         {
             long group_num = tox_group_by_groupid__wrapper(group_identifier);
@@ -2682,6 +2983,9 @@ public class HelperGroup
 
             final long self_peer_id = tox_group_self_get_peer_id(group_num);
             final String self_pubkey = resolve_group_self_pubkey(group_num);
+            // KHANDAQ (QA live, F11): members that said they are leaving, out of the list while toxcore still has them.
+            final java.util.Set<String> leaving = GroupPeerKeys.leavingKeys(group_identifier,
+                                                                            System.currentTimeMillis());
             final long num_peers = tox_group_peer_count(group_num);
             if (num_peers > 0)
             {
@@ -2705,6 +3009,11 @@ public class HelperGroup
                             seen_pubkeys.add(key);
                             final boolean is_self = (self_pubkey != null && self_pubkey.equalsIgnoreCase(pubkey))
                                     || (self_peer_id >= 0 && peer == self_peer_id);
+                            // Seen above, so that no row of the member can bring it back either.
+                            if (!is_self && leaving.contains(key))
+                            {
+                                continue;
+                            }
                             String raw_name = is_self
                                     ? resolve_group_self_raw_name(group_num)
                                     : tox_group_peer_get_name(group_num, peer);
@@ -3066,6 +3375,11 @@ public class HelperGroup
             // so doing it uncached froze the app (ANR). Use a short-TTL cache instead.
             final java.util.HashSet<String> tox_known_pubkeys =
                     get_saved_peer_roster_cached(group_identifier, group_num);
+            // KHANDAQ (QA live 2026-11-14): toxcore leaves out of the roster the members online when it is read, so
+            // a roster read while a member was online lacks them. At their exit the page, read at once, dropped them
+            // until the roster was read again (up to 8 s): a member who closed the app looked as if they had left.
+            // A member seen online after the roster was read is not judged by it.
+            final Long roster_read_ms = saved_peer_roster_cache_ts.get(group_identifier.toLowerCase(Locale.ENGLISH));
 
             final List<GroupPeerDB> db_peers = orma.selectFromGroupPeerDB().
                     group_identifierEq(group_identifier.toLowerCase()).
@@ -3088,7 +3402,9 @@ public class HelperGroup
                 }
                 // Skip stale DB rows that toxcore no longer tracks (keeps counts consistent across
                 // devices). Only applied when we actually have toxcore's roster (group loaded).
-                if (tox_known_pubkeys != null && !tox_known_pubkeys.contains(key))
+                if (tox_known_pubkeys != null && !tox_known_pubkeys.contains(key)
+                    && !AirGroupModel.seenSinceRosterRead(
+                        resolve_group_peer_last_seen_ms(group_identifier, pubkey, db_peer), roster_read_ms))
                 {
                     continue;
                 }
@@ -3201,17 +3517,45 @@ public class HelperGroup
                                     final int success_string_id, final int failure_string_id,
                                     final String system_message, @Nullable final String founder_password)
     {
+        return create_new_group_id(privacy_state, raw_group_name, success_string_id, failure_string_id,
+                                   system_message, founder_password) != null;
+    }
+
+    /**
+     * Creates the group and returns its ID, or null when it was not created (a toast said why).
+     * KHANDAQ (redesign, E15): "New group" invites and opens it right after; with {@code success_string_id}
+     * 0 no toast says it was created, the opened group shows it.
+     */
+    @Nullable
+    static String create_new_group_id(final int privacy_state, final String raw_group_name,
+                                      final int success_string_id, final int failure_string_id,
+                                      final String system_message, @Nullable final String founder_password)
+    {
+        return create_new_group_id(privacy_state, raw_group_name, success_string_id, failure_string_id,
+                                   system_message, founder_password, null);
+    }
+
+    /**
+     * KHANDAQ (redesign, E21): as above; {@code say_failure} takes the words when the group was not
+     * created, for the screen that asked to say them at its button. Without it they come as a toast.
+     */
+    @Nullable
+    static String create_new_group_id(final int privacy_state, final String raw_group_name,
+                                      final int success_string_id, final int failure_string_id,
+                                      final String system_message, @Nullable final String founder_password,
+                                      @Nullable final java.util.function.Consumer<String> say_failure)
+    {
         if (!HelperFriend.is_tox_profile_ready())
         {
-            display_toast(context_s.getString(R.string.add_group_failed_not_ready), false, 300);
-            return false;
+            say_failure_or_toast(context_s.getString(R.string.add_group_failed_not_ready), say_failure);
+            return null;
         }
 
         final String group_name = sanitize_group_title(raw_group_name);
         if (group_name.isEmpty())
         {
-            display_toast(context_s.getString(R.string.add_group_failed_empty_name), false, 300);
-            return false;
+            say_failure_or_toast(context_s.getString(R.string.add_group_failed_empty_name), say_failure);
+            return null;
         }
 
         final String peer_name = sanitize_group_peer_name(get_group_peer_join_name());
@@ -3222,8 +3566,8 @@ public class HelperGroup
 
         if ((new_group_num < 0) || (new_group_num >= UINT32_MAX_JAVA))
         {
-            display_toast(group_create_failure_message(new_group_num), false, 300);
-            return false;
+            say_failure_or_toast(group_create_failure_message(new_group_num), say_failure);
+            return null;
         }
 
         update_savedata_file_wrapper();
@@ -3232,8 +3576,8 @@ public class HelperGroup
         if (tox_group_get_chat_id(new_group_num, groupid_buf) != 0)
         {
             HelperGeneric.logI(TAG, "create_new_group:get_chat_id failed groupnum=" + new_group_num);
-            display_toast(context_s.getString(failure_string_id), false, 300);
-            return false;
+            say_failure_or_toast(context_s.getString(failure_string_id), say_failure);
+            return null;
         }
 
         final byte[] groupid_buffer = new byte[GROUP_ID_LENGTH];
@@ -3257,7 +3601,10 @@ public class HelperGroup
         }
 
         add_group_wrapper(0, new_group_num, group_identifier, resolved_privacy_state);
-        display_toast(context_s.getString(success_string_id), false, 300);
+        if (success_string_id != 0)
+        {
+            display_toast(context_s.getString(success_string_id), false, 300);
+        }
         add_system_message_to_group_chat(group_identifier, system_message);
         set_group_active(group_identifier);
         if (resolved_privacy_state == ToxVars.TOX_GROUP_PRIVACY_STATE.TOX_GROUP_PRIVACY_STATE_PUBLIC.value)
@@ -3300,7 +3647,47 @@ public class HelperGroup
             HelperGeneric.logI(TAG, "create_new_group:friendlist:EE:" + e.getMessage());
         }
 
-        return true;
+        return group_identifier;
+    }
+
+    /**
+     * KHANDAQ (redesign, E15): the invitations "New group" sends to the contacts chosen on it, without a
+     * toast for each. One that does not go at once (the contact flapped offline that instant) waits in the
+     * manual invitation queue, as from the dossier. Returns how many went at once.
+     */
+    static int invite_friends_to_new_group(@NonNull final String group_identifier,
+                                           @NonNull final List<String> friend_public_keys)
+    {
+        final long group_num = tox_group_by_groupid__wrapper(group_identifier);
+        if (group_num < 0)
+        {
+            return 0;
+        }
+        int sent = 0;
+        for (final String key : friend_public_keys)
+        {
+            final long friend_num = tox_friend_by_public_key__wrapper(key);
+            if ((friend_num < 0) || (friend_num >= UINT32_MAX_JAVA))
+            {
+                continue;
+            }
+            final int res = tox_group_invite_friend(group_num, friend_num);
+            HelperGeneric.logI(TAG, "invite_friends_to_new_group:group=" + group_identifier_short(group_identifier, false)
+                                    + " friend_num=" + friend_num + " res=" + res);
+            if (res == 1)
+            {
+                sent++;
+            }
+            else
+            {
+                queue_manual_group_invite(group_identifier, key);
+            }
+        }
+        if (sent > 0)
+        {
+            update_savedata_file_wrapper();
+        }
+        return sent;
     }
 
     static String get_effective_group_title(final long group_num, final String group_identifier)
@@ -3336,6 +3723,62 @@ public class HelperGroup
         }
 
         return get_group_display_name(group_identifier, "");
+    }
+
+    /**
+     * KHANDAQ (0.2.56): the name a group is listed under: the title toxcore has for it (get_effective_group_title),
+     * else the stored name, else the start of its ID. As the chat list and the group's dialogs name it.
+     */
+    static String group_list_title(@Nullable final String effective_title, @Nullable final String stored_name,
+                                   @Nullable final String group_identifier)
+    {
+        if (effective_title != null && !effective_title.trim().isEmpty())
+        {
+            return effective_title;
+        }
+        if (stored_name != null && !stored_name.trim().isEmpty())
+        {
+            return stored_name;
+        }
+        return group_identifier == null ? "" : group_identifier.substring(0, Math.min(8, group_identifier.length()));
+    }
+
+    /**
+     * KHANDAQ (0.2.56): stores the group's title as toxcore has it at the join, by the rule the start of the app
+     * applies (TrifaToxService, where the groups are loaded): its topic, else its name, and nothing while toxcore
+     * has neither, so a name the group has (the invitation's, MainActivity.join_invite) is not replaced by an
+     * empty one.
+     *
+     * <p>A group joined by its ID is stored before toxcore knows its name, and toxcore does not report the topic it
+     * gets with the join (handle_gc_topic calls back only once connected), so the stored name stayed empty until
+     * the app started again. The chat list asks toxcore and showed the name; the lists that read the stored one
+     * (sharing into a chat, the search) showed the start of the ID.
+     */
+    static void store_group_title_from_tox(final long group_num, final String group_identifier)
+    {
+        if (group_num < 0 || TextUtils.isEmpty(group_identifier))
+        {
+            return;
+        }
+        try
+        {
+            final String topic = tox_group_get_topic(group_num);
+            if (is_valid_group_title_string(topic))
+            {
+                update_group_in_db_name(group_identifier, topic);
+                update_group_in_db_topic(group_identifier, topic);
+                return;
+            }
+            final String name = tox_group_get_name(group_num);
+            if (is_valid_group_title_string(name))
+            {
+                update_group_in_db_name(group_identifier, name);
+            }
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "store_group_title_from_tox:EE:" + e.getMessage());
+        }
     }
 
     static boolean save_group_title_if_changed(final String group_identifier, final String raw_title)
@@ -3392,6 +3835,15 @@ public class HelperGroup
         {
             return;
         }
+        // KHANDAQ (QA live, F11): a member who left stays in toxcore's saved peers, and the import of those
+        // (sync_saved_group_peers_to_db) wrote the deleted row straight back. Only a new join brings such a key back
+        // (record_group_peer_on_join clears the mark first). A member that said it is leaving is out already, while
+        // toxcore still lists it until its exit.
+        if (is_group_peer_departed(group_identifier, peer_pubkey)
+            || GroupPeerKeys.isLeaving(group_identifier, peer_pubkey, System.currentTimeMillis()))
+        {
+            return;
+        }
 
         try
         {
@@ -3419,7 +3871,9 @@ public class HelperGroup
                 return;
             }
 
-            int role = ToxVars.Tox_Group_Role.TOX_GROUP_ROLE_USER.value;
+            // KHANDAQ (QA live 2026-11-14): a member recorded from toxcore's saved peers, offline, has no role toxcore
+            // reports; it was stored as a member, and an offline founder was shown as one. No role until one is known.
+            int role = AirGroupModel.ROLE_UNKNOWN;
             long peer_num = -1L;
             if (group_number >= 0)
             {
@@ -3428,11 +3882,9 @@ public class HelperGroup
                     peer_num = get_group_peernum_from_peer_pubkey(group_identifier, peer_pubkey);
                     if (peer_num >= 0)
                     {
-                        final int peer_role = tox_group_peer_get_role(group_number, peer_num);
-                        if (peer_role >= 0)
-                        {
-                            role = peer_role;
-                        }
+                        role = AirGroupModel.roleToStore(AirGroupModel.ROLE_UNKNOWN,
+                                                         tox_group_peer_get_role(group_number, peer_num),
+                                                         group_peer_role_is_known(group_number, peer_pubkey));
                     }
                 }
                 catch (Exception ignored)
@@ -3453,7 +3905,7 @@ public class HelperGroup
         {
             try
             {
-                int role = ToxVars.Tox_Group_Role.TOX_GROUP_ROLE_USER.value;
+                int role = AirGroupModel.ROLE_UNKNOWN;
                 long peer_num = -1L;
                 if (group_number >= 0)
                 {
@@ -3502,6 +3954,8 @@ public class HelperGroup
                             {
                                 continue;
                             }
+                            // KHANDAQ (QA live, F11): for this peer's exit, when toxcore no longer has the key.
+                            GroupPeerKeys.remember(group_identifier, peer, pubkey);
                             live_pubkeys.add(pubkey.toLowerCase(Locale.ENGLISH));
                             touch_group_peer_online(group_identifier, pubkey);
                             int role = tox_group_peer_get_role(group_number, peer);
@@ -3542,6 +3996,10 @@ public class HelperGroup
         }
         try
         {
+            // KHANDAQ (QA live, F11): the whole roster as read, for dropping the marks of members who left once
+            // toxcore no longer keeps their key; only after a read without failures.
+            final java.util.HashSet<String> saved = new java.util.HashSet<>();
+            boolean read_whole_roster = true;
             for (long slot = 0; slot < GC_MAX_SAVED_PEERS; slot++)
             {
                 try
@@ -3552,6 +4010,7 @@ public class HelperGroup
                         continue;
                     }
                     final String key = pubkey.toLowerCase(Locale.ENGLISH);
+                    saved.add(key);
                     if (live_pubkeys.contains(key))
                     {
                         continue;
@@ -3560,7 +4019,12 @@ public class HelperGroup
                 }
                 catch (Exception ignored)
                 {
+                    read_whole_roster = false;
                 }
+            }
+            if (read_whole_roster)
+            {
+                forget_group_departures_not_saved(group_identifier, saved);
             }
         }
         catch (Exception e)
@@ -3698,6 +4162,11 @@ public class HelperGroup
         {
             return;
         }
+        // KHANDAQ (QA live, F11): the key is remembered for this peer's exit, when toxcore no longer has it; and a
+        // key that left and joins again (a peer reconnecting keeps its key) is a member again.
+        GroupPeerKeys.remember(group_identifier, peer_id, group_peer_pubkey);
+        GroupPeerKeys.forgetLeaveNotice(group_identifier, group_peer_pubkey);
+        clear_group_peer_departed(group_identifier, group_peer_pubkey);
         dedupe_stale_pubkey_for_same_display_name(group_identifier, group_number, peer_id, group_peer_pubkey);
         ensure_group_peer_recorded(group_identifier, group_number, group_peer_pubkey, null);
         update_group_peer_in_db(group_number, group_identifier, peer_id, group_peer_pubkey, peer_role);
@@ -3761,34 +4230,443 @@ public class HelperGroup
     }
 
     /**
-     * Drop a peer from the members DB only when they intentionally left or were kicked.
-     * Disconnect/timeout peers stay in the roster as offline members.
+     * KHANDAQ (QA live, F11): a member said it is leaving (GroupPeerKeys.isLeaveNotice). Its key is taken now,
+     * while toxcore still has the peer; the exit that follows reads the notice (take_group_leave_notice).
+     *
+     * <p>The member is out of the group at once: its rows go, the member list and the counts leave it out, and
+     * the group says it left. toxcore keeps listing the peer, online, until its exit, which comes at once after
+     * the QUIT but about a minute later on a relay, where the QUIT is lost and the exit comes as a timeout (QA
+     * live 2026-11-14: 54 s). That exit adds nothing. A notice that no exit follows lapses
+     * (on_group_leave_notice_lapsed).
      */
-    static void remove_group_peer_from_db_on_exit(final long group_number, final long peer_id,
-                                                  final int exit_type)
+    static void on_group_leave_notice(final long group_number, final long peer_id)
     {
         try
         {
-            final boolean permanent_leave =
-                    exit_type == ToxVars.Tox_Group_Exit_Type.TOX_GROUP_EXIT_TYPE_QUIT.value
-                    || exit_type == ToxVars.Tox_Group_Exit_Type.TOX_GROUP_EXIT_TYPE_KICK.value;
-            if (!permanent_leave)
+            final String group_identifier = tox_group_by_groupnum__wrapper(group_number);
+            final String pubkey = tox_group_peer_get_public_key__wrapper(group_number, peer_id);
+            if (TextUtils.isEmpty(group_identifier) || !is_valid_group_peer_pubkey(pubkey))
             {
-                record_group_peer_last_seen_on_exit(group_number, peer_id);
+                HelperGeneric.logI(TAG, "on_group_leave_notice:no_key gn=" + group_number + " pid=" + peer_id);
+                return;
+            }
+            final long noticed_ms = System.currentTimeMillis();
+            if (!GroupPeerKeys.noteLeaveNotice(group_identifier, pubkey, noticed_ms))
+            {
+                HelperGeneric.logI(TAG, "on_group_leave_notice:again id=" + group_identifier_short(group_identifier,
+                        false) + " pid=" + peer_id + " pubkey=" + pubkey.substring(0, 6));
+                return;
+            }
+            HelperGeneric.logI(TAG, "on_group_leave_notice:id=" + group_identifier_short(group_identifier, false)
+                    + " pid=" + peer_id + " pubkey=" + pubkey.substring(0, 6));
+            // The name now, while toxcore still has the peer; its exit is told nothing more.
+            final String left_message = should_show_group_system_messages(group_identifier)
+                    ? formatGroupPeerLeftMessage(group_number, group_identifier, peer_id,
+                                                 ToxVars.Tox_Group_Exit_Type.TOX_GROUP_EXIT_TYPE_QUIT.value, pubkey)
+                    : null;
+            forget_group_member_for_good(group_identifier, pubkey);
+            on_group_members_changed(group_identifier);
+            update_group_in_friendlist(group_identifier);
+            update_group_in_groupmessagelist(group_identifier, true);
+            if (left_message != null)
+            {
+                add_system_message_to_group_chat(group_identifier, left_message);
+            }
+            schedule_group_leave_notice_lapse(group_identifier, pubkey, noticed_ms);
+        }
+        catch (Exception e)
+        {
+            Log.w(TAG, "on_group_leave_notice:EE:" + e.getMessage());
+        }
+    }
+
+    private static final java.util.concurrent.ScheduledExecutorService group_leave_notice_exec =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                final Thread t = new Thread(r, "ngc-leave-notice");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private static void schedule_group_leave_notice_lapse(final String group_identifier, final String pubkey,
+                                                          final long noticed_ms)
+    {
+        try
+        {
+            group_leave_notice_exec.schedule(() -> on_group_leave_notice_lapsed(group_identifier, pubkey, noticed_ms),
+                                             GroupPeerKeys.LEAVE_NOTICE_WINDOW_MS + 1_000L,
+                                             java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+        catch (Throwable t)
+        {
+            Log.w(TAG, "schedule_group_leave_notice_lapse:EE:" + t.getMessage());
+        }
+    }
+
+    /**
+     * KHANDAQ (QA live, F11): a member said it was leaving and no exit followed within the notice's window. If
+     * toxcore still has it, confirmed, it is in the group after all, and a member again; else it stays out.
+     */
+    private static void on_group_leave_notice_lapsed(final String group_identifier, final String pubkey,
+                                                     final long noticed_ms)
+    {
+        try
+        {
+            if (!GroupPeerKeys.dropLapsedLeaveNotice(group_identifier, pubkey, noticed_ms,
+                                                     System.currentTimeMillis()))
+            {
+                return;
+            }
+            final long group_number = tox_group_by_groupid__wrapper(group_identifier);
+            if (group_number < 0)
+            {
+                return;
+            }
+            final long peer_id = get_group_peernum_from_peer_pubkey(group_identifier, pubkey);
+            final boolean still_there = (peer_id >= 0) && group_peer_role_is_known(group_number, peer_id);
+            HelperGeneric.logI(TAG, "on_group_leave_notice_lapsed:id=" + group_identifier_short(group_identifier, false)
+                    + " pubkey=" + pubkey.substring(0, 6) + " still_there=" + still_there);
+            if (!still_there)
+            {
+                return;
+            }
+            clear_group_peer_departed(group_identifier, pubkey);
+            sync_group_peers_from_tox_to_db(group_number);
+            on_group_members_changed(group_identifier);
+            update_group_in_friendlist(group_identifier);
+            update_group_in_groupmessagelist(group_identifier, true);
+        }
+        catch (Throwable t)
+        {
+            Log.w(TAG, "on_group_leave_notice_lapsed:EE:" + t.getMessage());
+        }
+    }
+
+    static boolean take_group_leave_notice(final String group_identifier, final String pubkey)
+    {
+        return GroupPeerKeys.takeLeaveNotice(group_identifier, pubkey, System.currentTimeMillis());
+    }
+
+    /**
+     * KHANDAQ (QA live, F11): the user leaves the group (leave, delete, the app removing a group the user left).
+     * The other members hear it first (a leave notice), because toxcore's QUIT that follows is the same one an app
+     * sends when it closes. Not for a rejoin of a stuck instance: that member stays.
+     *
+     * <p>toxcore deletes a group on the next tox_iterate after tox_group_leave, before it could resend a notice
+     * lost on a relay. A notice toxcore queued for another member is therefore followed by the leave only
+     * {@link GroupPendingLeaves#LEAVE_DELAY_MS} later (run_pending_group_leaves); for the app the group is gone at
+     * once.
+     */
+    static void leave_group_with_notice(final long group_num, final String part_message)
+    {
+        if (group_num < 0 || is_group_leave_pending(group_num))
+        {
+            return;
+        }
+        // A friend's late answer to our join by ID is taken at once (group_invite_cb): it would bring the user back
+        // into the group they leave, as on the desktop and iOS.
+        clear_pending_friend_assisted_join(tox_group_by_groupnum__wrapper(group_num));
+        int sent = 0;
+        try
+        {
+            final byte[] notice = GroupPeerKeys.leaveNoticePacket();
+            sent = tox_group_send_custom_packet(group_num, 1, notice, notice.length);
+            HelperGeneric.logI(TAG, "leave_group_with_notice:gn=" + group_num + " notice=" + sent);
+        }
+        catch (Exception e)
+        {
+            Log.w(TAG, "leave_group_with_notice:EE:" + e.getMessage());
+        }
+        // KHANDAQ (0.2.69, group message wakes): the friends online learn a little later that we left (190/02 and
+        // 190/03 without the group), or their messages there would still wake us. The group is gone for the app from
+        // here on, also while toxcore keeps it for the leave notice (GroupPendingLeaves).
+        PushPreviewPeers.groupsChanged();
+        // KHANDAQ (0.2.59): with no notice to wait for (no other member, or its send failed) the group is left on the
+        // tox thread too, at its next pass, not here. toxcore deletes a group only in a tox_iterate and saves it with
+        // the profile until then, and this thread cannot tell which iterate follows its tox_group_leave: left here,
+        // the profile the leave or the delete saved at once still held the group, and an app killed before the next
+        // save had it back at the next start. The tox thread saves the profile after the iterate that deleted it
+        // (run_pending_group_leaves), and the persisted list leaves it at the next start until then.
+        final boolean notice_queued = GroupPendingLeaves.noticeWasQueued(sent, tox_group_peer_count(group_num));
+        if (record_pending_group_leave(group_num, part_message, notice_queued ? GroupPendingLeaves.LEAVE_DELAY_MS : 0L))
+        {
+            return;
+        }
+        tox_group_leave(group_num, part_message);
+    }
+
+    // KHANDAQ (QA live, F11): the chat ids of the groups being left (GroupPendingLeaves), so that a group the app
+    // was killed in the middle of leaving is left at the next start. One g_opts row (no schema change).
+    private static final String PENDING_GROUP_LEAVES_KEY = "kqngcpendingleaves";
+    private static final Object pending_group_leaves_store_lock = new Object();
+
+    /** KHANDAQ (QA live, F11): true while we leave this group: toxcore still has it, the app does not. */
+    static boolean is_group_leave_pending(final long group_number)
+    {
+        return GroupPendingLeaves.holdsGroupNumber(group_number);
+    }
+
+    private static boolean record_pending_group_leave(final long group_num, final String part_message,
+                                                      final long delay_ms)
+    {
+        final long now = System.currentTimeMillis();
+        final String group_identifier = tox_group_by_groupnum__wrapper(group_num);
+        if (!GroupPendingLeaves.record(group_num, group_identifier, part_message, now, delay_ms))
+        {
+            return false;
+        }
+        save_pending_group_leaves();
+        // The battery saving mode must not put the tox loop to sleep before the leave is due.
+        global_last_activity_for_battery_savings_ts = now;
+        HelperGeneric.logI(TAG, "pending_group_leave:recorded gn=" + group_num + " id="
+                + group_identifier_short(group_identifier, false) + " due_in_ms=" + delay_ms);
+        return true;
+    }
+
+    private static void save_pending_group_leaves()
+    {
+        synchronized (pending_group_leaves_store_lock)
+        {
+            final java.util.Set<String> chat_ids = GroupPendingLeaves.chatIds();
+            if (chat_ids.isEmpty())
+            {
+                HelperGeneric.del_g_opts(PENDING_GROUP_LEAVES_KEY);
+            }
+            else
+            {
+                HelperGeneric.set_g_opts(PENDING_GROUP_LEAVES_KEY, GroupPendingLeaves.encode(chat_ids));
+            }
+        }
+    }
+
+    private static final GroupPendingLeaves.Tox pending_group_leave_tox = new GroupPendingLeaves.Tox()
+    {
+        @Override
+        public String chatIdOf(final long group_number)
+        {
+            return tox_group_by_groupnum__wrapper(group_number);
+        }
+
+        @Override
+        public void leave(final long group_number, final String part_message)
+        {
+            tox_group_leave(group_number, part_message);
+        }
+    };
+
+    /** On the tox thread. True when toxcore left the group; false when its number holds another group or none. */
+    private static boolean leave_pending_group_now(final GroupPendingLeaves.Leave leave, final String event)
+    {
+        final boolean left = GroupPendingLeaves.leaveNow(leave, pending_group_leave_tox);
+        HelperGeneric.logI(TAG, "pending_group_leave:" + event + " gn=" + leave.groupNumber + " id="
+                + group_identifier_short(leave.chatId, false) + " left=" + left);
+        return left;
+    }
+
+    /**
+     * KHANDAQ (QA live, F11): on the tox thread, after each tox_iterate of its loop. That iterate deleted the groups
+     * left on the pass before; the leaves due now follow. The profile is saved once toxcore no longer has a group,
+     * and only then is it taken off the persisted list.
+     */
+    static void run_pending_group_leaves()
+    {
+        if (GroupPendingLeaves.isEmpty())
+        {
+            return;
+        }
+        try
+        {
+            boolean done = GroupPendingLeaves.dropLeft();
+            for (final GroupPendingLeaves.Leave leave : GroupPendingLeaves.takeDue(System.currentTimeMillis()))
+            {
+                if (!leave_pending_group_now(leave, leave.cancelled ? "left_for_rejoin" : "due"))
+                {
+                    done = true;
+                }
+            }
+            if (done)
+            {
+                update_savedata_file_wrapper();
+                save_pending_group_leaves();
+            }
+        }
+        catch (Throwable t)
+        {
+            Log.w(TAG, "run_pending_group_leaves:EE:" + t.getMessage());
+        }
+    }
+
+    /**
+     * KHANDAQ (QA live, F11): on the tox thread, when its loop has stopped and before tox is killed (quit, log out,
+     * profile switch or delete): every group being left is left now, and the profile is saved without it.
+     */
+    static void flush_pending_group_leaves()
+    {
+        if (GroupPendingLeaves.isEmpty())
+        {
+            return;
+        }
+        try
+        {
+            for (final GroupPendingLeaves.Leave leave : GroupPendingLeaves.takeAll())
+            {
+                leave_pending_group_now(leave, "flushed");
+            }
+            // toxcore deletes a group it left only in a tox_iterate, and saves it with the profile until then.
+            MainActivity.tox_iterate();
+            GroupPendingLeaves.dropLeft();
+            // The stop interrupts this thread, and an interrupted thread skips the save (semaphore_tox_savedata).
+            final boolean interrupted = Thread.interrupted();
+            try
+            {
+                update_savedata_file_wrapper();
+            }
+            finally
+            {
+                if (interrupted)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            save_pending_group_leaves();
+        }
+        catch (Throwable t)
+        {
+            Log.w(TAG, "flush_pending_group_leaves:EE:" + t.getMessage());
+        }
+    }
+
+    /**
+     * KHANDAQ (QA live, F11): on the tox thread, right after the tox instance is created from the saved profile and
+     * before its groups are read into the list and the database. A group the app was leaving when it was killed is
+     * left now, without a notice: it could not be delivered any more. toxcore deletes it in the first tox_iterate,
+     * and run_pending_group_leaves saves the profile then.
+     */
+    static void leave_groups_pending_at_last_stop()
+    {
+        try
+        {
+            GroupPendingLeaves.clear();
+            if (MainActivity.identity_load_blocked)
+            {
+                // Not the user's profile (#244): its groups say nothing about the list, which waits for the real one.
+                return;
+            }
+            final java.util.Set<String> stored = GroupPendingLeaves.decode(
+                    HelperGeneric.get_g_opts(PENDING_GROUP_LEAVES_KEY));
+            if (stored.isEmpty())
+            {
+                return;
+            }
+            for (final String group_identifier : stored)
+            {
+                final long group_num = tox_group_by_groupid__wrapper(group_identifier);
+                if (group_num >= 0)
+                {
+                    tox_group_leave(group_num, null);
+                    GroupPendingLeaves.noteLeft(group_num, group_identifier);
+                }
+                HelperGeneric.logI(TAG, "pending_group_leave:startup gn=" + group_num + " id="
+                        + group_identifier_short(group_identifier, false) + " left=" + (group_num >= 0));
+            }
+            // What toxcore no longer has is done; the rest waits for the first tox_iterate.
+            save_pending_group_leaves();
+        }
+        catch (Throwable t)
+        {
+            Log.w(TAG, "leave_groups_pending_at_last_stop:EE:" + t.getMessage());
+        }
+    }
+
+    static boolean on_tox_thread()
+    {
+        return Thread.currentThread() == TrifaToxService.ToxServiceThread;
+    }
+
+    /**
+     * KHANDAQ (QA live, F11): before a join (by ID or link, an invitation): is the group still being left? toxcore
+     * still has the old instance then; tox_group_join fails and tox_group_invite_accept makes a second one. The wait
+     * ends (GroupPendingLeaves.cancel) and the tox thread leaves the old instance on its next pass, without a new
+     * notice; the join runs once toxcore has deleted it. True when the join can run; false if the old instance is
+     * still there after the wait. The tox thread cannot wait for itself: there it is false at once, and the caller
+     * runs the join again from another thread.
+     */
+    static boolean finish_pending_group_leave_before_join(final String group_identifier)
+    {
+        if (!GroupPendingLeaves.holdsChatId(group_identifier))
+        {
+            return true;
+        }
+        final GroupPendingLeaves.Leave cancelled = GroupPendingLeaves.cancel(group_identifier,
+                                                                              System.currentTimeMillis());
+        HelperGeneric.logI(TAG, "pending_group_leave:cancelled_by_rejoin gn="
+                + ((cancelled != null) ? cancelled.groupNumber : -1L) + " id="
+                + group_identifier_short(group_identifier, false));
+        if (on_tox_thread())
+        {
+            return false;
+        }
+        final long deadline = System.currentTimeMillis() + PENDING_GROUP_LEAVE_REJOIN_WAIT_MS;
+        while (GroupPendingLeaves.holdsChatId(group_identifier) && System.currentTimeMillis() < deadline)
+        {
+            TrifaToxService.wakeup_tox_thread();
+            try
+            {
+                Thread.sleep(50L);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return !GroupPendingLeaves.holdsChatId(group_identifier);
+    }
+
+    // Two passes of the tox loop: the leave, then the tox_iterate that deletes the group. Ample also on a slow loop.
+    private static final long PENDING_GROUP_LEAVE_REJOIN_WAIT_MS = 3_000L;
+
+    /**
+     * KHANDAQ (QA live, F11): the key of a peer that is leaving. toxcore 0.2.19 drops the peer before it calls
+     * peer_exit (group_chats.c, peer_delete), so asked by peer id it has no key any more; the key is the one this
+     * device remembered while the peer was there (GroupPeerKeys). The remembered entry goes either way: toxcore
+     * gives the id to the next peer that joins.
+     */
+    static String take_exiting_group_peer_pubkey(final long group_number, final String group_identifier,
+                                                 final long peer_id)
+    {
+        final String remembered = GroupPeerKeys.take(group_identifier, peer_id);
+        final String live = tox_group_peer_get_public_key__wrapper(group_number, peer_id);
+        return is_valid_group_peer_pubkey(live) ? live : remembered;
+    }
+
+    /**
+     * Drop a peer from the members DB only when it left (it sent a leave notice first) or was kicked.
+     * A member whose app closed, timed out or lost its connection stays in the roster, offline.
+     */
+    static void remove_group_peer_from_db_on_exit(final long group_number, final String group_identifier,
+                                                  final String pubkey, final int exit_type,
+                                                  final boolean said_it_was_leaving)
+    {
+        try
+        {
+            if (!GroupPeerKeys.leftForGood(exit_type, said_it_was_leaving))
+            {
+                record_group_peer_last_seen_on_exit(group_identifier, pubkey);
                 return;
             }
 
-            final String group_identifier = tox_group_by_groupnum__wrapper(group_number);
-            final String pubkey = tox_group_peer_get_public_key__wrapper(group_number, peer_id);
             if (TextUtils.isEmpty(group_identifier) || TextUtils.isEmpty(pubkey))
+            {
+                HelperGeneric.logI(TAG, "remove_group_peer_from_db_on_exit:no_key exit_type=" + exit_type);
+                return;
+            }
+            // KHANDAQ (QA live, F11): a key that is in the group right now did not leave. That is a peer that came
+            // back under the same key before its old entry was dropped, or a stale remembered key.
+            if (get_group_peernum_from_peer_pubkey(group_identifier, pubkey) >= 0)
             {
                 return;
             }
-            orma.deleteFromGroupPeerDB().
-                    group_identifierEq(group_identifier.toLowerCase()).
-                    tox_group_peer_pubkeyEq(pubkey).
-                    execute();
-            group_peer_last_online_ms.remove(group_peer_seen_key(group_identifier, pubkey));
+            forget_group_member_for_good(group_identifier, pubkey);
             HelperGeneric.logI(TAG, "remove_group_peer_from_db_on_exit:id="
                     + group_identifier_short(group_identifier, false)
                     + " exit_type=" + exit_type + " pubkey=" + pubkey.substring(0, 6));
@@ -3796,6 +4674,188 @@ public class HelperGroup
         }
         catch (Exception ignored)
         {
+        }
+    }
+
+    /**
+     * KHANDAQ (QA live, F11): the member left the group (its leave notice, or its exit after one or a kick): the
+     * key is marked and its rows go.
+     */
+    private static void forget_group_member_for_good(final String group_identifier, final String pubkey)
+    {
+        // Marked before the row goes, so that nothing that finds the row missing can write it back. toxcore keeps
+        // the key in its saved peers, and the import of those (sync_saved_group_peers_to_db) re-created the row.
+        mark_group_peer_departed(group_identifier, pubkey);
+        // Rows carry the key in either case (see lookup_group_peer_by_pubkey).
+        final List<GroupPeerDB> rows = orma.selectFromGroupPeerDB().
+                group_identifierEq(group_identifier.toLowerCase()).toList();
+        for (final GroupPeerDB row : rows)
+        {
+            if ((row != null) && pubkey.equalsIgnoreCase(row.tox_group_peer_pubkey))
+            {
+                orma.deleteFromGroupPeerDB().
+                        group_identifierEq(group_identifier.toLowerCase()).
+                        tox_group_peer_pubkeyEq(row.tox_group_peer_pubkey).
+                        execute();
+            }
+        }
+        group_peer_last_online_ms.remove(group_peer_seen_key(group_identifier, pubkey));
+    }
+
+    // KHANDAQ (QA live, F11): the keys this device saw leave a group for good, kept for as long as toxcore's saved
+    // peers may still hold them. One g_opts row per group (no schema change), read once per group and then kept
+    // here; written under the lock.
+    private static final String GROUP_DEPARTED_PEERS_KEY_PREFIX = "kqngcdeparted_";
+    private static final ConcurrentHashMap<String, java.util.Set<String>> group_departed_peers =
+            new ConcurrentHashMap<>();
+    private static final Object group_departed_peers_lock = new Object();
+
+    /** The group's marked keys, lower case; null before the database is open (it is read again next time). */
+    @Nullable
+    private static java.util.Set<String> group_departed_peer_keys(final String group_identifier)
+    {
+        final String id = group_identifier.toLowerCase(Locale.ROOT);
+        final java.util.Set<String> known = group_departed_peers.get(id);
+        if ((known != null) || (orma == null))
+        {
+            return known;
+        }
+        final java.util.Set<String> read = GroupPeerKeys.decodeDepartures(
+                HelperGeneric.get_g_opts(GROUP_DEPARTED_PEERS_KEY_PREFIX + id));
+        final java.util.Set<String> earlier = group_departed_peers.putIfAbsent(id, read);
+        return (earlier != null) ? earlier : read;
+    }
+
+    static boolean is_group_peer_departed(final String group_identifier, final String pubkey)
+    {
+        if (TextUtils.isEmpty(group_identifier) || TextUtils.isEmpty(pubkey))
+        {
+            return false;
+        }
+        final java.util.Set<String> departed = group_departed_peer_keys(group_identifier);
+        return (departed != null) && departed.contains(pubkey.toLowerCase(Locale.ROOT));
+    }
+
+    private static void mark_group_peer_departed(final String group_identifier, final String pubkey)
+    {
+        synchronized (group_departed_peers_lock)
+        {
+            final java.util.Set<String> departed = group_departed_peer_keys(group_identifier);
+            if ((departed != null) && departed.add(pubkey.toLowerCase(Locale.ROOT)))
+            {
+                save_group_departed_peer_keys(group_identifier, departed);
+            }
+        }
+    }
+
+    /** A key that joins again is a member again. */
+    private static void clear_group_peer_departed(final String group_identifier, final String pubkey)
+    {
+        if (!is_group_peer_departed(group_identifier, pubkey))
+        {
+            return;
+        }
+        synchronized (group_departed_peers_lock)
+        {
+            final java.util.Set<String> departed = group_departed_peer_keys(group_identifier);
+            if ((departed != null) && departed.remove(pubkey.toLowerCase(Locale.ROOT)))
+            {
+                save_group_departed_peer_keys(group_identifier, departed);
+            }
+        }
+    }
+
+    /**
+     * Drops the marks of keys toxcore no longer keeps in its saved peers: such a key comes back only by joining
+     * again, and a join clears its mark anyway. {@code saved} is the whole saved roster, lower case.
+     */
+    private static void forget_group_departures_not_saved(final String group_identifier,
+                                                          final java.util.Set<String> saved)
+    {
+        final java.util.Set<String> marked = group_departed_peer_keys(group_identifier);
+        if ((marked == null) || marked.isEmpty())
+        {
+            return;
+        }
+        // KHANDAQ (QA live, F11): a member that said it is leaving is still online in toxcore, and toxcore leaves the
+        // members online out of its saved peers: its mark stays for when its exit comes.
+        final java.util.Set<String> leaving = GroupPeerKeys.leavingKeys(group_identifier, System.currentTimeMillis());
+        final java.util.Set<String> keep;
+        if (leaving.isEmpty())
+        {
+            keep = saved;
+        }
+        else
+        {
+            keep = new java.util.HashSet<>(saved);
+            keep.addAll(leaving);
+        }
+        synchronized (group_departed_peers_lock)
+        {
+            final java.util.Set<String> departed = group_departed_peer_keys(group_identifier);
+            if ((departed != null) && departed.retainAll(keep))
+            {
+                save_group_departed_peer_keys(group_identifier, departed);
+            }
+        }
+    }
+
+    /** toxcore's offline count without the members this device saw leave (GroupPeerKeys.offlineWithoutDeparted). */
+    private static long group_offline_count_without_departed(final String group_identifier, final long group_num,
+                                                             final long tox_offline,
+                                                             final java.util.Set<String> leaving)
+    {
+        final java.util.Set<String> departed = group_departed_peer_keys(group_identifier);
+        if ((departed == null) || departed.isEmpty())
+        {
+            return Math.max(0L, tox_offline);
+        }
+        return GroupPeerKeys.offlineWithoutDeparted(tox_offline, departed,
+                                                    get_saved_peer_roster_cached(group_identifier, group_num),
+                                                    leaving);
+    }
+
+    private static void save_group_departed_peer_keys(final String group_identifier, final java.util.Set<String> departed)
+    {
+        final String key = GROUP_DEPARTED_PEERS_KEY_PREFIX + group_identifier.toLowerCase(Locale.ROOT);
+        if (departed.isEmpty())
+        {
+            HelperGeneric.del_g_opts(key);
+        }
+        else
+        {
+            HelperGeneric.set_g_opts(key, GroupPeerKeys.encodeDepartures(departed));
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign, stage 5): a group joined from an invitation card goes by the invitation's name until
+     * toxcore has its own (its name and topic come with the connection), as iOS passes the invitation's name
+     * when it accepts. Before, the group stood under the first characters of its ID for as long as it took
+     * to connect. A name the group already has is never replaced.
+     */
+    static void name_group_from_invitation(final String group_identifier, final String invitation_name)
+    {
+        try
+        {
+            final String id = group_identifier.toLowerCase();
+            final List<GroupDB> rows = orma.selectFromGroupDB().group_identifierEq(id).toList();
+            if (rows.isEmpty())
+            {
+                return;
+            }
+            final String name = AirInviteStore.placeholderName(rows.get(0).name, invitation_name);
+            if (name.isEmpty())
+            {
+                return;
+            }
+            orma.updateGroupDB().group_identifierEq(id).name(get_group_display_name(id, name)).execute();
+            update_group_in_friendlist(id);
+            update_group_in_groupmessagelist(id);
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "name_group_from_invitation:EE:" + e.getClass().getSimpleName());
         }
     }
 
@@ -3908,6 +4968,13 @@ public class HelperGroup
             e.printStackTrace();
             HelperGeneric.logI(TAG, "delete_group:EE:" + e.getMessage());
         }
+        forget_manual_group_invites_for_group(group_identifier); // KHANDAQ (0.2.60)
+        // KHANDAQ (tester 21.11, 8257): deleted for good, the group's own name goes with it.
+        set_group_own_name(group_identifier, null);
+        // KHANDAQ (tester 21.11, 8256/8261): and what was deleted in it.
+        HelperMessageDelete.forgetGroupDeletes(group_identifier);
+        // KHANDAQ (inbox #10, 27.11): and what replies in it quoted.
+        HelperReply.forgetDeletedReplyTargets(ReplyTargetTombstones.group(group_identifier));
     }
 
     static void update_group_in_friendlist(final String group_identifier)
@@ -3945,6 +5012,13 @@ public class HelperGroup
                 return;
             }
 
+            final GroupPeerDB existing = lookup_group_peer_by_pubkey(group_identifier, group_peer_pubkey);
+            if (existing == null)
+            {
+                // Nothing to update.
+                return;
+            }
+
             String peer_name = null;
             // KHANDAQ: resolve the name by PUBKEY (the wrapper maps it to the peer's CURRENT peer_id
             // internally). NEVER resolve by the raw peer_id here — NGC reuses peer_ids on rejoin, so a
@@ -3961,11 +5035,7 @@ public class HelperGroup
 
             if (peer_name == null)
             {
-                final GroupPeerDB existing = lookup_group_peer_by_pubkey(group_identifier, group_peer_pubkey);
-                if (existing != null)
-                {
-                    peer_name = pick_non_hex_group_peer_name(existing.peer_name, group_peer_pubkey);
-                }
+                peer_name = pick_non_hex_group_peer_name(existing.peer_name, group_peer_pubkey);
             }
 
             if (peer_name == null)
@@ -3984,15 +5054,104 @@ public class HelperGroup
                 peer_name = HelperFriend.peer_pubkey_short_id(group_peer_pubkey);
             }
 
-            orma.updateGroupPeerDB().group_identifierEq(group_identifier).tox_group_peer_pubkeyEq(group_peer_pubkey).
+            // KHANDAQ (QA live 2026-11-14): an offline member is shown with the stored role; an offline founder was
+            // sometimes shown as a member. Only a role toxcore reports for a peer it has confirmed, in a connected
+            // group, is stored.
+            final int role = AirGroupModel.roleToStore(existing.Tox_Group_Role, aTox_Group_Role,
+                                                       group_peer_role_is_known(group_number, group_peer_pubkey));
+
+            // The row found above, by the group and the key exactly as it stores them: the lookup finds a key stored in
+            // either case, and an update by the key as toxcore spells it (upper case) would change nothing in a row
+            // stored in lower case.
+            orma.updateGroupPeerDB().group_identifierEq(existing.group_identifier).
+                    tox_group_peer_pubkeyEq(existing.tox_group_peer_pubkey).
                     peer_name(peer_name).
-                    Tox_Group_Role(aTox_Group_Role).
+                    Tox_Group_Role(role).
                     last_update_timestamp(System.currentTimeMillis()).
                     execute();
         }
         catch (Exception ignored)
         {
         }
+    }
+
+    /**
+     * KHANDAQ (QA live 2026-11-14): whether the role toxcore reports for this peer is the member's own: the group
+     * is connected and toxcore has confirmed the peer. After a member's exit toxcore keeps adding it back,
+     * unconfirmed, while it tries to reconnect, and reports a peer it has not confirmed as a plain member: the
+     * founder, offline, was shown as a member every other read of the group's page. A peer toxcore has not
+     * confirmed has no name yet: toxcore takes the name from the peer's info, the packet that confirms the peer.
+     */
+    static boolean group_peer_role_is_known(final long group_number, final long peer_id)
+    {
+        if (peer_id < 0 || !group_roles_are_known(group_number))
+        {
+            return false;
+        }
+        try
+        {
+            return !TextUtils.isEmpty(tox_group_peer_get_name(group_number, peer_id));
+        }
+        catch (Throwable e)
+        {
+            return false;
+        }
+    }
+
+    /** As above, for a member known by key: its peer id now, as toxcore has it. */
+    static boolean group_peer_role_is_known(final long group_number, final String peer_pubkey)
+    {
+        if (group_number < 0 || TextUtils.isEmpty(peer_pubkey))
+        {
+            return false;
+        }
+        try
+        {
+            return group_peer_role_is_known(group_number,
+                                            MainActivity.tox_group_peer_by_public_key(group_number, peer_pubkey));
+        }
+        catch (Throwable e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * Whether toxcore's roles for the group's other members can be trusted. They can once the group is
+     * connected; before it syncs, toxcore reports every member it has not confirmed as a plain member.
+     */
+    static boolean group_roles_are_known(final long group_number)
+    {
+        if (group_number < 0)
+        {
+            return false;
+        }
+        try
+        {
+            return tox_group_is_connected(group_number)
+                   == TRIFAGlobals.TOX_GROUP_CONNECTION_STATUS.TOX_GROUP_CONNECTION_STATUS_CONNECTED.value;
+        }
+        catch (Throwable e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * KHANDAQ (QA live 2026-11-14): a member joined or left the group. The member count is read again at once,
+     * not from its cache, and the group's page on screen reads the group now. Until its next read, up to 3 s
+     * later, it showed the count from before.
+     */
+    static void on_group_members_changed(final String group_identifier)
+    {
+        if (group_identifier == null)
+        {
+            return;
+        }
+        final String key = group_identifier.toLowerCase(Locale.ROOT);
+        ngc_member_count_cache_ts.remove(key);
+        ngc_member_count_cache.remove(key);
+        AirGroupDossierActivity.membersChanged(group_identifier);
     }
 
     static void group_notification_silent_peer_set(final String group_identifier, final String group_peer_pubkey, boolean silent)
@@ -4018,13 +5177,16 @@ public class HelperGroup
             }
 
             final long group_num = tox_group_by_groupid__wrapper(group_identifier);
-            int role = ToxVars.Tox_Group_Role.TOX_GROUP_ROLE_USER.value;
+            // As in ensure_group_peer_recorded: no role until toxcore reports one for a connected group.
+            int role = AirGroupModel.ROLE_UNKNOWN;
             try
             {
                 final long peer_num = get_group_peernum_from_peer_pubkey(group_identifier, group_peer_pubkey);
                 if ((group_num >= 0) && (peer_num >= 0))
                 {
-                    role = tox_group_peer_get_role(group_num, peer_num);
+                    role = AirGroupModel.roleToStore(AirGroupModel.ROLE_UNKNOWN,
+                                                     tox_group_peer_get_role(group_num, peer_num),
+                                                     group_peer_role_is_known(group_num, group_peer_pubkey));
                 }
             }
             catch (Exception ignored)
@@ -4225,7 +5387,8 @@ public class HelperGroup
         }
     }
 
-    static void notify_group_peer_exit(final long group_number, final long peer_id, final int exit_type)
+    static void notify_group_peer_exit(final long group_number, final long peer_id, final int exit_type,
+                                       final boolean said_it_was_leaving, final String exit_peer_pubkey)
     {
         try
         {
@@ -4235,10 +5398,16 @@ public class HelperGroup
                 return;
             }
 
-            if (exit_type == ToxVars.Tox_Group_Exit_Type.TOX_GROUP_EXIT_TYPE_TIMEOUT.value
-                    || exit_type == ToxVars.Tox_Group_Exit_Type.TOX_GROUP_EXIT_TYPE_DISCONNECTED.value)
+            // KHANDAQ (QA live, F11): only a member that said it was leaving, or was kicked, "left the group". A
+            // QUIT without a leave notice is an app that closed: no notice, as for a timeout.
+            if (!GroupPeerKeys.leftForGood(exit_type, said_it_was_leaving))
             {
                 markGroupPeerReconnectNoise(group_identifier, peer_id);
+                return;
+            }
+            // The group was told at the member's leave notice (on_group_leave_notice); its exit adds nothing.
+            if (!GroupPeerKeys.exitTellsTheLeave(exit_type, said_it_was_leaving))
+            {
                 return;
             }
 
@@ -4248,7 +5417,7 @@ public class HelperGroup
             }
 
             add_system_message_to_group_chat(group_identifier,
-                    formatGroupPeerLeftMessage(group_number, peer_id, exit_type));
+                    formatGroupPeerLeftMessage(group_number, group_identifier, peer_id, exit_type, exit_peer_pubkey));
         }
         catch (Exception e)
         {
@@ -4371,6 +5540,15 @@ public class HelperGroup
             return "";
         }
 
+        // KHANDAQ (testers' ideas, 0.2.67): a line stored in English with toxcore's names in it, in the app's words.
+        final int legacy = legacy_group_line_res(raw);
+        if (legacy != 0)
+        {
+            final long peer = legacy_role_line_peer(raw);
+            return peer < 0 ? context.getString(legacy)
+                            : context.getString(legacy, context.getString(R.string.group_sys_peer_number, peer));
+        }
+
         if (raw.startsWith("You joined the group"))
         {
             return context.getString(R.string.group_sys_you_joined);
@@ -4409,6 +5587,157 @@ public class HelperGroup
         return raw;
     }
 
+    // KHANDAQ (testers' ideas, 0.2.67): the service lines that were stored in English, some with toxcore's names in
+    // them ("privacy state changed to: TOX_GROUP_PRIVACY_STATE_PUBLIC"), are stored in the app's words now, in the
+    // language of the phone, as the lines of members joining and leaving are. Lines stored before keep their English
+    // and are said the same way when shown (formatSystemMessageForDisplay, legacy_group_line_res).
+    private static final String LEGACY_CREATED_OPEN = "You created the Group (as Public Group)";
+    private static final String LEGACY_CREATED_INVITE_ONLY = "You created the Group (as Private [invite only] Group)";
+    private static final String LEGACY_PRIVACY_PREFIX = "privacy state changed to:";
+    private static final Pattern LEGACY_ROLE_LINE = Pattern.compile(
+            "^peer (\\d{1,10}) changed role to (TOX_GROUP_MOD_EVENT_[A-Z]+)$");
+
+    /** "You joined the group". */
+    @Nullable
+    static String group_joined_line()
+    {
+        return group_line(R.string.group_sys_you_joined);
+    }
+
+    /** The first line of a group we made: open to anyone with its key, or by invitation only. */
+    @Nullable
+    static String group_created_line(final boolean invite_only)
+    {
+        return group_line(invite_only ? R.string.group_sys_you_created_invite_only : R.string.group_sys_you_created_open);
+    }
+
+    /** Who can join the group now; null for a state toxcore does not name, which then adds no line. */
+    @Nullable
+    static String group_privacy_line(final int privacy_state)
+    {
+        final int words = group_privacy_line_res(privacy_state);
+        return words == 0 ? null : group_line(words);
+    }
+
+    /** A member's new role, with their name; null for an event that sets no role (a kick), which adds no line. */
+    @Nullable
+    static String group_role_line(final long group_number, final long peer_id, final int mod_event)
+    {
+        final int words = group_role_line_res(mod_event);
+        if (words == 0)
+        {
+            return null;
+        }
+        try
+        {
+            return groupNotifyContext().getString(words, resolveGroupPeerLabel(group_number, peer_id));
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "group_role_line:EE:" + e.getMessage());
+            return null;
+        }
+    }
+
+    @StringRes
+    static int group_privacy_line_res(final int privacy_state)
+    {
+        if (privacy_state == ToxVars.TOX_GROUP_PRIVACY_STATE.TOX_GROUP_PRIVACY_STATE_PUBLIC.value)
+        {
+            return R.string.group_sys_privacy_open;
+        }
+        if (privacy_state == ToxVars.TOX_GROUP_PRIVACY_STATE.TOX_GROUP_PRIVACY_STATE_PRIVATE.value)
+        {
+            return R.string.group_sys_privacy_invite_only;
+        }
+        return 0;
+    }
+
+    @StringRes
+    static int group_role_line_res(final int mod_event)
+    {
+        if (mod_event == ToxVars.Tox_Group_Mod_Event.TOX_GROUP_MOD_EVENT_MODERATOR.value)
+        {
+            return R.string.group_sys_peer_now_moderator;
+        }
+        if (mod_event == ToxVars.Tox_Group_Mod_Event.TOX_GROUP_MOD_EVENT_USER.value)
+        {
+            return R.string.group_sys_peer_now_member;
+        }
+        if (mod_event == ToxVars.Tox_Group_Mod_Event.TOX_GROUP_MOD_EVENT_OBSERVER.value)
+        {
+            return R.string.group_sys_peer_now_observer;
+        }
+        return 0;
+    }
+
+    /** The words a line stored in English before 0.2.67 is said in now; 0 when it is none of those lines. */
+    @StringRes
+    static int legacy_group_line_res(@Nullable final String raw)
+    {
+        if (raw == null)
+        {
+            return 0;
+        }
+        if (raw.equals(LEGACY_CREATED_OPEN))
+        {
+            return R.string.group_sys_you_created_open;
+        }
+        if (raw.equals(LEGACY_CREATED_INVITE_ONLY))
+        {
+            return R.string.group_sys_you_created_invite_only;
+        }
+        if (raw.startsWith(LEGACY_PRIVACY_PREFIX))
+        {
+            final String state = raw.substring(LEGACY_PRIVACY_PREFIX.length()).trim();
+            for (final ToxVars.TOX_GROUP_PRIVACY_STATE known : ToxVars.TOX_GROUP_PRIVACY_STATE.values())
+            {
+                if (state.equals(ToxVars.TOX_GROUP_PRIVACY_STATE.value_str(known.value)))
+                {
+                    return group_privacy_line_res(known.value);
+                }
+            }
+            return 0;
+        }
+        final Matcher role = LEGACY_ROLE_LINE.matcher(raw);
+        if (role.matches())
+        {
+            for (final ToxVars.Tox_Group_Mod_Event event : ToxVars.Tox_Group_Mod_Event.values())
+            {
+                if (role.group(2).equals(ToxVars.Tox_Group_Mod_Event.value_str(event.value)))
+                {
+                    return group_role_line_res(event.value);
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** The peer number a role line stored in English names, which is all it kept of the member; -1 for other lines. */
+    static long legacy_role_line_peer(@Nullable final String raw)
+    {
+        if (raw == null)
+        {
+            return -1;
+        }
+        final Matcher role = LEGACY_ROLE_LINE.matcher(raw);
+        return role.matches() ? Long.parseLong(role.group(1)) : -1;
+    }
+
+    @Nullable
+    private static String group_line(@StringRes final int words)
+    {
+        try
+        {
+            return groupNotifyContext().getString(words);
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "group_line:EE:" + e.getMessage());
+            return null;
+        }
+    }
+
     private static String humanizeExitReason(final Context context, final String reason)
     {
         if (reason == null)
@@ -4442,11 +5771,29 @@ public class HelperGroup
         return ctx.getString(R.string.group_sys_peer_joined, resolveGroupPeerLabel(group_number, peer_id));
     }
 
-    private static String formatGroupPeerLeftMessage(final long group_number, final long peer_id, final int exit_type)
+    private static String formatGroupPeerLeftMessage(final long group_number, final String group_identifier,
+                                                     final long peer_id, final int exit_type,
+                                                     final String exit_peer_pubkey)
     {
         final Context ctx = groupNotifyContext();
-        return ctx.getString(R.string.group_sys_peer_left,
-                resolveGroupPeerLabel(group_number, peer_id),
+        // KHANDAQ (QA live, F11): toxcore has dropped the peer by now, so its name is found by the key it had.
+        String label = null;
+        if (is_valid_group_peer_pubkey(exit_peer_pubkey))
+        {
+            try
+            {
+                label = pick_non_hex_group_peer_name(
+                        tox_group_peer_get_name__wrapper(group_identifier, exit_peer_pubkey, peer_id), exit_peer_pubkey);
+            }
+            catch (Exception ignored)
+            {
+            }
+        }
+        if (label == null || label.isEmpty() || label.equals("-1"))
+        {
+            label = resolveGroupPeerLabel(group_number, peer_id);
+        }
+        return ctx.getString(R.string.group_sys_peer_left, label,
                 humanizeExitReason(ctx, ToxVars.Tox_Group_Exit_Type.value_str(exit_type)));
     }
 
@@ -4751,13 +6098,16 @@ public class HelperGroup
 
         if (group_id.compareTo("-1") == 0)
         {
-            display_toast(context_s.getString(R.string.group_incoming_message_error), true, 0);
+            AirComposerNotice.sayInGroup(group_id, context_s.getString(R.string.air_group_message_unreadable), true);
             return;
         }
 
-        if (group_temp.group_identifier.toLowerCase().compareTo(group_id.toLowerCase()) != 0)
+        // KHANDAQ (stage 5): no row for the group (left, deleted, or not written yet) is the same case as a
+        // row for another group; it threw a NullPointerException on the Tox thread before.
+        if (group_temp == null || group_temp.group_identifier == null
+            || group_temp.group_identifier.toLowerCase().compareTo(group_id.toLowerCase()) != 0)
         {
-            display_toast(context_s.getString(R.string.group_incoming_message_error), true, 0);
+            AirComposerNotice.sayInGroup(group_id, context_s.getString(R.string.air_group_message_unreadable), true);
             return;
         }
 
@@ -4775,7 +6125,10 @@ public class HelperGroup
             {
                 do_notification = false;
             }
-            if (GroupMentionHelper.isSelfMentioned(message_, group_id))
+            // KHANDAQ (0.2.57, SPEC-community): a mention breaks through the mute of a group, but not of Khandaq
+            // Community, where strangers write.
+            if (GroupMentionHelper.isSelfMentioned(message_, group_id)
+                && KhandaqCommunity.mentionBreaksMute(group_id, group_temp.notification_silent))
             {
                 do_notification = true;
             }
@@ -4796,8 +6149,10 @@ public class HelperGroup
             //      "noti_and_badge:002group:" + group_message_list_activity.get_current_group_id() + ":" + group_id);
             if (group_message_list_activity.get_current_group_id().equalsIgnoreCase(group_id))
             {
-                // no notifcation and no badge update
-                do_notification = false;
+                // KHANDAQ (2026-11-20, notification parity): no badge for the chat on screen, but no longer
+                // silence either. A message of a contact whose chat is open plays the short message sound and
+                // posts nothing (show_msg_notification); a group was quiet altogether. do_notification keeps
+                // what the mutes decided above, so a muted group stays quiet.
                 do_badge_update = false;
             }
         }
@@ -4851,6 +6206,14 @@ public class HelperGroup
         catch (Exception e)
         {
             e.printStackTrace();
+        }
+
+        // KHANDAQ (tester 21.11, 8256/8261): nor a message deleted here that comes again (GroupMessageTombstones).
+        if (!is_private_message
+            && HelperMessageDelete.isDeletedGroupText(m.group_identifier, m.tox_group_peer_pubkey, m.message_id_tox, m.text))
+        {
+            HelperGeneric.logI(TAG, "group_message_cb: deleted here, not stored again msg_id=" + m.message_id_tox);
+            return;
         }
 
         // KHANDAQ (#68): drop duplicate incoming group messages BEFORE insert. NGC re-delivers a message
@@ -4935,7 +6298,15 @@ public class HelperGroup
             {
                 notificationText = context_s.getString(R.string.group_mention_notification_prefix) + notificationText;
             }
-            change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname, notificationText);
+            // KHANDAQ (0.2.69, group message wakes): the event key a wake for this text carried, or what it says for
+            // a text that had to wait, so that the alert a push preview already gave is not given again. A private
+            // message wakes nobody.
+            final PushPreviewSeen.Event event = is_private_message ? null
+                                                : PushPreviewSeen.forGroupText(message_id, peer_pubkey,
+                                                                               PushPreviewSender.previewText(m.text),
+                                                                               m.text);
+            change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname, notificationText,
+                                    m.sent_timestamp, peer_pubkey, event);
         }
     }
 
@@ -5014,6 +6385,14 @@ public class HelperGroup
             return;
         }
 
+        // KHANDAQ (tester 21.11, 8256/8261): a message deleted here stays deleted when a member serves it again (the
+        // history of the group's members and the relay's both come here).
+        if (HelperMessageDelete.isDeletedGroupText(group_identifier, peer_pubkey, message_id, message))
+        {
+            HelperGeneric.logI(TAG, "group_message_add_from_sync: deleted here, not stored again msg_id=" + message_id);
+            return;
+        }
+
         // KHANDAQ (#89): if we already have this exact message (stable msg id + text) from ANY peer — e.g.
         // the live broadcast already delivered it from the real author — do NOT insert a synced copy. A
         // relaying peer can embed a wrong/stale author pubkey (NGC peer-id churn), which the sender-keyed
@@ -5025,6 +6404,14 @@ public class HelperGroup
         }
 
         long group_num_ = tox_group_by_groupid__wrapper(group_identifier);
+        // KHANDAQ (0.2.57): a record that names our own key in the group is dropped on every path that brings history
+        // here, the relay's (TRIFA_SYNC_TYPE_TOXPROXY) too, which comes without the key check of the group's own path.
+        if (NgcHistoryDowngradePolicy.claimsOwnKey(
+                (group_num_ >= 0) ? tox_group_self_get_public_key__wrapper(group_num_) : null, peer_pubkey))
+        {
+            HelperGeneric.logI(TAG, "group_message_add_from_sync: dropping a record that names our own key");
+            return;
+        }
         int res = -1;
         if (peer_number2 == -1)
         {
@@ -5215,10 +6602,20 @@ public class HelperGroup
         HelperFriend.refresh_chat_list_group_row_wrapper(group_identifier);
         HelperFriend.add_all_friends_clear_wrapper(0);
 
-        // KHANDAQ (audit2 #1, notification half): rate-limited rather than suppressed. A message that
-        // genuinely arrived while we were offline still deserves to notify; it just must not be able to
-        // notify a hundred times. Rows past the limit are still stored and still update the unread badge
-        // (do_badge_update above is untouched) — only the notification is dropped.
+        // KHANDAQ (0.2.65): the backlog of a reconnect does not notify, only a row about as fresh as a live
+        // message does. The row is stored and counted unread either way. Asked before the rate limit below, so
+        // the backlog does not spend the budget of what is fresh.
+        if (do_notification
+            && !NgcHistoryDowngradePolicy.isRecentEnoughToNotify(m.sent_timestamp, System.currentTimeMillis()))
+        {
+            HelperGeneric.logI(TAG, "group_message_add_from_sync: old row from history, storing without a notification");
+            do_notification = false;
+        }
+
+        // KHANDAQ (audit2 #1, notification half): rate-limited rather than suppressed. A fresh row from
+        // history still deserves to notify; it just must not be able to notify a hundred times. Rows past
+        // the limit are still stored and still update the unread badge (do_badge_update above is
+        // untouched) — only the notification is dropped.
         if (do_notification && !NgcHistorySyncBudget.allowNotification(sync_budget, System.currentTimeMillis()))
         {
             HelperGeneric.logI(TAG, "group_message_add_from_sync: notification rate limit hit, storing silently");
@@ -5251,7 +6648,12 @@ public class HelperGroup
 
         if (do_notification)
         {
-            change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname, m.text);
+            // KHANDAQ (0.2.69, group message wakes): a contact a wake brought online often gets the text by history
+            // sync while it is still fresh enough to notify (above): the push preview already alerted for it.
+            change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname, m.text,
+                                    m.sent_timestamp, m.tox_group_peer_pubkey,
+                                    PushPreviewSeen.forGroupText(m.message_id_tox, m.tox_group_peer_pubkey,
+                                                                 PushPreviewSender.previewText(m.text), m.text));
         }
     }
 
@@ -5285,7 +6687,9 @@ public class HelperGroup
         if ((data_length > TOX_MAX_NGC_FILE_AND_HEADER_SIZE) || (data_length < (header + 1)))
         {
             HelperGeneric.logI(TAG, "send_group_image: data length has wrong size: " + data_length);
-            display_toast(context_s.getString(R.string.group_file_send_failed), true, 100);
+            // KHANDAQ (0.2.56): said on its row too, which otherwise kept it as a file still to send.
+            mark_ngc_file_transfer_failed(g.group_identifier, g.msg_id_hash);
+            AirComposerNotice.say(context_s.getString(R.string.group_file_send_failed), true);
             return;
         }
 
@@ -5384,7 +6788,7 @@ public class HelperGroup
         {
             HelperGeneric.logI(TAG, "send_group_image: file read mismatch len=" + length_sum + " expected=" + g.filesize);
             mark_ngc_file_transfer_failed(g.group_identifier, g.msg_id_hash);
-            display_toast(context_s.getString(R.string.group_file_send_failed), true, 100);
+            AirComposerNotice.say(context_s.getString(R.string.group_file_send_failed), true);
             return;
         }
 
@@ -5393,16 +6797,20 @@ public class HelperGroup
         {
             HelperGeneric.logI(TAG, "send_group_image: group not found");
             mark_ngc_file_transfer_failed(g.group_identifier, g.msg_id_hash);
-            display_toast(context_s.getString(R.string.group_file_send_failed), true, 100);
+            AirComposerNotice.say(context_s.getString(R.string.group_file_send_failed), true);
             return;
         }
 
         TrifaToxService.wakeup_tox_thread();
         FileTransferDebug.logGroupConnection(groupNum);
-        if (!NgcGroupFileTransfer.waitForGroupConnected(groupNum, g, 45_000L))
+        // KHANDAQ (0.2.56): the file goes as one packet to the group, and toxcore takes a packet for nobody and says it
+        // went: with no member to send to, the file showed as sent and reached no one (as texts did, fixed in #128).
+        // It waits for a member now, and goes from the service's tick once the group has one. It waited 45 s for a
+        // connection before, and then for a retry that never came.
+        final long[] members = pickChunkedFileUnicastPeerIds(groupNum);
+        if (members.length == 0)
         {
-            HelperGeneric.logI(TAG, "send_group_image: group not connected — queue retry");
-            schedule_auto_retry_group_file_send(g);
+            NgcGroupFileTransfer.waitForMember(g, "small file, nobody to send to");
             return;
         }
 
@@ -5412,6 +6820,12 @@ public class HelperGroup
         byte[] data = new byte[(int)data_length];
         data_buf.rewind();
         data_buf.get(data);
+        // KHANDAQ (0.2.57): the packet goes to every member: at the pace of the relays too when one is over a relay.
+        final boolean overRelay = NgcGroupFileTransfer.overRelay(groupNum, members);
+        if (!NgcGroupFileTransfer.awaitPace(g, overRelay))
+        {
+            return;
+        }
         FileTransferDebug.logGroupCustomPacketSend(groupNum, (int) data_length);
         final int sendRes = tox_group_send_custom_packet(groupNum,
                                      1,
@@ -5422,19 +6836,44 @@ public class HelperGroup
         {
             HelperGeneric.logI(TAG, "send_group_image: packet failed res=" + sendRes
                     + " (" + HelperGroup.describe_ngc_custom_packet_error(sendRes) + ")");
+            if (sendRes == NGC_CUSTOM_PACKET_DISCONNECTED)
+            {
+                // KHANDAQ (0.2.56): the group lost its connection: the file waits for it, not "not sent".
+                NgcGroupFileTransfer.waitForMember(g, "small file, group disconnected");
+                return;
+            }
             mark_ngc_file_transfer_failed(g.group_identifier, g.msg_id_hash);
-            display_toast(context_s.getString(R.string.group_file_send_failed), true, 100);
+            AirComposerNotice.say(context_s.getString(R.string.group_file_send_failed), true);
             return;
         }
+        NgcGroupFileTransfer.spendPace(data_length, members.length, overRelay);
+        // KHANDAQ (0.2.69, group message wakes): the file's first offer went (here the whole file): the members away
+        // who are our contacts wake, once per file.
+        PushPreviewSender.wakeForGroupFile(g, groupNum);
 
         notify_group_file_send_progress_bytes(g.group_identifier, g.msg_id_hash, length_sum, length_sum);
-        HelperGeneric.logI(TAG, "send_group_image:done bytes=" + length_sum + " res=" + sendRes);
+        NgcGroupFileTransfer.outgoingSent(g);
+        HelperGeneric.logI(TAG, "send_group_image:done bytes=" + length_sum + " res=" + sendRes
+                + (overRelay ? " over a relay" : ""));
     }
+
+    /** tox_group_send_custom_packet's TOX_ERR_GROUP_SEND_CUSTOM_PACKET_DISCONNECTED (5), as the JNI returns it. */
+    static final int NGC_CUSTOM_PACKET_DISCONNECTED = -105;
 
     /** JNI returns {@code 1} on success, {@code 0} or negative on failure — never treat {@code 0} as ok. */
     static boolean is_ngc_custom_packet_send_ok(final int result)
     {
         return result > 0;
+    }
+
+    /**
+     * KHANDAQ (gc IPv6 MTU): whether a live media packet of a group (NGC video or audio) of this length goes lossy: up
+     * to ToxVars.MAX_GC_LOSSY_PACKET_SIZE, the largest group packet toxcore sends in one piece. A longer one goes
+     * lossless, which toxcore splits into chunks; sent lossy, toxcore would refuse it and the frame would be lost.
+     */
+    static boolean is_ngc_media_packet_lossy(final int length)
+    {
+        return length <= ToxVars.MAX_GC_LOSSY_PACKET_SIZE;
     }
 
     static String describe_ngc_custom_packet_error(final int result)
@@ -5473,45 +6912,6 @@ public class HelperGroup
         return "err_" + result;
     }
 
-    static void cancelStaleOutgoingChunkedSends(final String groupId, final String activeMsgIdHash)
-    {
-        if (groupId == null || activeMsgIdHash == null)
-        {
-            return;
-        }
-        try
-        {
-            final List<GroupMessage> pending = orma.selectFromGroupMessage().
-                    group_identifierEq(groupId.toLowerCase(Locale.ROOT)).
-                    directionEq(1).
-                    TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).
-                    toList();
-            for (final GroupMessage gm : pending)
-            {
-                if (gm == null || gm.msg_id_hash == null
-                        || activeMsgIdHash.equalsIgnoreCase(gm.msg_id_hash))
-                {
-                    continue;
-                }
-                if (!NgcGroupFileTransfer.shouldUseChunkedTransfer(gm.filesize))
-                {
-                    continue;
-                }
-                if (is_ngc_outgoing_send_complete(groupId, gm.msg_id_hash)
-                        || HelperFiletransfer.isGroupMessageMediaReady(gm, null))
-                {
-                    continue;
-                }
-                cancel_ngc_file_send(groupId, gm.msg_id_hash);
-                HelperGeneric.logI(TAG, "cancelStaleOutgoingChunkedSends:msg="
-                        + gm.msg_id_hash.substring(0, 8));
-            }
-        }
-        catch (Exception ignored)
-        {
-        }
-    }
-
     static void send_group_file(final GroupMessage g)
     {
         if (g == null)
@@ -5519,9 +6919,13 @@ public class HelperGroup
             return;
         }
 
+        // KHANDAQ (0.2.56): the file is ours to send until it went whole, across a restart too.
+        NgcGroupFileTransfer.markOutgoingPending(g.group_identifier, g.msg_id_hash);
         if (NgcGroupFileTransfer.shouldUseChunkedTransfer(g.filesize))
         {
-            cancelStaleOutgoingChunkedSends(g.group_identifier, g.msg_id_hash);
+            // KHANDAQ (0.2.56): a new file no longer stops the group's other unsent files (it called
+            // cancelStaleOutgoingChunkedSends here): such a file waits for a member now, and the files that go share
+            // the pace (NgcUploadPace) instead of holding a send thread. Stopped, a waiting file stayed unsent.
             NgcGroupFileTransfer.sendGroupFileChunked(g);
         }
         else
@@ -5709,7 +7113,9 @@ public class HelperGroup
     // download bypass the global attachment-download policy (Никогда / Wi-Fi-only) for that file only.
     private static final java.util.Set<String> ngc_manual_download_requested =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private static final ConcurrentHashMap<String, Runnable> ngc_outgoing_file_timeout_tasks = new ConcurrentHashMap<>();
+    // KHANDAQ (0.2.56): no outgoing watchdog any more (arm_ngc_outgoing_file_timeout). It never fired for a file of
+    // ours, which is whole on this device, and it would have said "not sent" of a file that waits for a member: the
+    // send says how its file stands now (NgcGroupFileTransfer).
     private static final ConcurrentHashMap<String, Runnable> ngc_incoming_file_timeout_tasks = new ConcurrentHashMap<>();
 
     private static final long NGC_INCOMING_FILE_TIMEOUT_MS = 30_000L;
@@ -5801,6 +7207,9 @@ public class HelperGroup
             }
         }
         cancel_ngc_file_send(groupId, msgIdHash);
+        // KHANDAQ (0.2.56): the user took the file back: it no longer waits for a member, and a restart does not
+        // bring it back. Its "Send again" (retry_group_file_send) makes it ours to send again.
+        NgcGroupFileTransfer.forgetOutgoing(groupId, msgIdHash);
     }
 
     /**
@@ -6213,6 +7622,17 @@ public class HelperGroup
                     && NgcGroupFileTransfer.shouldUseChunkedTransfer(m.filesize)
                     && is_group_message_sender_online(m))
             {
+                // KHANDAQ (0.2.56): a file with no new chunk for a minute in a row of its sender online is given up,
+                // as on iOS: it says it did not come and offers to download it again, and asks no more by itself. It
+                // was asked for every few seconds for as long as its sender was online (NgcFileNackBudget caps the
+                // requests as well).
+                if (NgcGroupFileTransfer.receiveSilentRound(groupId, msgIdHash))
+                {
+                    HelperGeneric.logI(TAG, "ngc_incoming:silent for a minute, given up msg="
+                            + msgIdHash.substring(0, Math.min(8, msgIdHash.length())));
+                    mark_ngc_file_transfer_failed(groupId, msgIdHash);
+                    return;
+                }
                 clear_ngc_file_transfer_failed(groupId, msgIdHash);
                 // Only re-ask when the transfer has actually stalled (no new chunk for a few seconds),
                 // so an in-progress download isn't flooded with redundant requests. Re-arm fast so a
@@ -6226,6 +7646,8 @@ public class HelperGroup
                 return;
             }
 
+            // KHANDAQ (0.2.56): its sender is away: the minute of silence starts again once it is back.
+            NgcGroupFileTransfer.receiveSenderAway(groupId, msgIdHash);
             // Sender offline / not a chunked transfer: keep polling cheaply and only give up (show the
             // manual "retry" affordance) once there's been no progress for the full stall window.
             if (is_ngc_transfer_stalled(groupId, msgIdHash))
@@ -6294,7 +7716,7 @@ public class HelperGroup
         }
         touch_ngc_transfer_progress(groupId, msgIdHash);
         ngc_file_transfer_progress.put(ngc_file_progress_key(groupId, msgIdHash), percent);
-        post_group_file_progress_refresh(groupId, msgIdHash);
+        post_group_file_progress_refresh(groupId, msgIdHash, percent < 100);
     }
 
     static void record_ngc_transfer_started(final String groupId, final String msgIdHash)
@@ -6321,6 +7743,9 @@ public class HelperGroup
             return;
         }
         ngc_manual_download_requested.add(ngc_file_progress_key(groupId, msgIdHash));
+        // KHANDAQ (0.2.56): and the file may ask its sender for its missing chunks again, all its requests
+        // (NgcFileNackBudget): the automatic retries never give those back.
+        NgcGroupFileTransfer.restartReceiveRequests(groupId, msgIdHash);
     }
 
     static void clear_ngc_manual_download_requested(final String groupId, final String msgIdHash)
@@ -6333,11 +7758,14 @@ public class HelperGroup
     }
 
     // KHANDAQ (#120): the single chokepoint deciding whether we may pull/save an incoming group file
-    // right now. True when the global policy permits auto-download (Всегда, or Wi-Fi-only on Wi-Fi),
+    // right now. True when the global policy permits auto-download (Always, or Wi-Fi only on Wi-Fi),
     // OR the user explicitly tapped download for this specific file.
+    // KHANDAQ (0.2.57, SPEC-community item 6): in Khandaq Community, where strangers write, a file of another
+    // member comes only on that tap, whatever the policy says: the pushed bytes are dropped as on "Never", and
+    // nothing of it reaches the device's storage, the chat or the gallery before the tap fetches it again.
     static boolean ngc_incoming_download_allowed(final String groupId, final String msgIdHash)
     {
-        return HelperFiletransfer.attachment_auto_download_allowed()
+        return KhandaqCommunity.fileComesByItself(groupId, HelperFiletransfer.attachment_auto_download_allowed())
                 || is_ngc_manual_download_requested(groupId, msgIdHash);
     }
 
@@ -6400,7 +7828,8 @@ public class HelperGroup
         {
             return;
         }
-        if (is_ngc_file_transfer_failed(message.group_identifier, message.msg_id_hash))
+        if (is_ngc_file_transfer_failed(message.group_identifier, message.msg_id_hash)
+            || NgcGroupFileTransfer.hasGivenUpReceive(message.group_identifier, message.msg_id_hash))
         {
             return;
         }
@@ -6447,50 +7876,6 @@ public class HelperGroup
         return ageMs >= NGC_TRANSFER_STALL_MS;
     }
 
-    static void arm_ngc_outgoing_file_timeout(final String groupId, final String msgIdHash)
-    {
-        if (main_handler_s == null || groupId == null || msgIdHash == null)
-        {
-            return;
-        }
-
-        disarm_ngc_outgoing_file_timeout(groupId, msgIdHash);
-
-        final String key = ngc_file_progress_key(groupId, msgIdHash);
-        final Runnable timeoutTask = () ->
-        {
-            ngc_outgoing_file_timeout_tasks.remove(key);
-            if (NgcGroupFileTransfer.isReceiveComplete(groupId, msgIdHash))
-            {
-                return;
-            }
-            final int pct = ngc_file_transfer_progress_percent(groupId, msgIdHash);
-            if (pct >= 100)
-            {
-                return;
-            }
-            mark_ngc_file_transfer_failed(groupId, msgIdHash);
-        };
-
-        ngc_outgoing_file_timeout_tasks.put(key, timeoutTask);
-        main_handler_s.postDelayed(timeoutTask, NGC_TRANSFER_STALL_MS);
-    }
-
-    static void disarm_ngc_outgoing_file_timeout(final String groupId, final String msgIdHash)
-    {
-        if (main_handler_s == null || groupId == null || msgIdHash == null)
-        {
-            return;
-        }
-
-        final String key = ngc_file_progress_key(groupId, msgIdHash);
-        final Runnable timeoutTask = ngc_outgoing_file_timeout_tasks.remove(key);
-        if (timeoutTask != null)
-        {
-            main_handler_s.removeCallbacks(timeoutTask);
-        }
-    }
-
     static void clear_ngc_file_transfer_progress(final String groupId, final String msgIdHash)
     {
         if (groupId == null || msgIdHash == null)
@@ -6504,15 +7889,45 @@ public class HelperGroup
 
     private static final ConcurrentHashMap<String, Long> ngc_progress_refresh_ts = new ConcurrentHashMap<>();
     private static final long PROGRESS_REFRESH_MIN_INTERVAL_MS = 300L;
+    /** Appended to the key of a file in ngc_progress_refresh_ts for its progress steps (post_group_file_progress_refresh). */
+    private static final String PROGRESS_STEP_KEY = "#step";
+
+    /**
+     * KHANDAQ (0.2.56): draws the row of a group file again now: its state changed (it waits for a member, or goes
+     * again). Past the per-chunk throttle, which would otherwise eat a one-off change.
+     */
+    static void refresh_group_file_row(final String groupId, final String msgIdHash)
+    {
+        if (groupId == null || msgIdHash == null)
+        {
+            return;
+        }
+        ngc_progress_refresh_ts.remove(ngc_file_progress_key(groupId, msgIdHash));
+        post_group_file_progress_refresh(groupId, msgIdHash);
+    }
 
     private static void post_group_file_progress_refresh(final String groupId, final String msgIdHash)
+    {
+        post_group_file_progress_refresh(groupId, msgIdHash, false);
+    }
+
+    /**
+     * KHANDAQ (beta 2026-11-20): progressOnly is a step of a transfer under way, which redraws the progress of
+     * the row alone (MessagelistAdapter.PAYLOAD_TRANSFER_PROGRESS), as a 1:1 transfer does since #181. Every step
+     * used to draw the whole row, and the whole row puts the picture of a photo or a video back: the preview of
+     * a video being sent went blank and came back about twice a second (Khandaq Testers, Android, 8240).
+     * Anything else (it went, it waits, it failed, it goes again) is drawn whole. The two are throttled apart,
+     * so that a step cannot eat the change of state that comes right after it.
+     */
+    private static void post_group_file_progress_refresh(final String groupId, final String msgIdHash,
+                                                         final boolean progressOnly)
     {
         if (main_handler_s == null)
         {
             return;
         }
         // Throttle per-chunk UI refreshes — rebinding the row on every chunk reloads the thumbnail and flickers.
-        final String refreshKey = ngc_file_progress_key(groupId, msgIdHash);
+        final String refreshKey = ngc_file_progress_key(groupId, msgIdHash) + (progressOnly ? PROGRESS_STEP_KEY : "");
         final long nowRefresh = System.currentTimeMillis();
         final Long lastRefresh = ngc_progress_refresh_ts.get(refreshKey);
         if (lastRefresh != null && (nowRefresh - lastRefresh) < PROGRESS_REFRESH_MIN_INTERVAL_MS)
@@ -6532,7 +7947,7 @@ public class HelperGroup
                 {
                     return;
                 }
-                MainActivity.group_message_list_fragment.refresh_file_progress_by_hash(msgIdHash);
+                MainActivity.group_message_list_fragment.refresh_file_progress_by_hash(msgIdHash, progressOnly);
             }
             catch (Exception ignored)
             {
@@ -6609,7 +8024,7 @@ public class HelperGroup
         {
             clear_ngc_file_transfer_progress(groupId, msgIdHash);
         }
-        post_group_file_progress_refresh(groupId, msgIdHash);
+        post_group_file_progress_refresh(groupId, msgIdHash, percent < 100);
     }
 
     static boolean group_incoming_file_exists(final String groupId, final String msgIdHash)
@@ -6652,12 +8067,8 @@ public class HelperGroup
     private static boolean should_notify_incoming_group_file(final String groupId, final String peerPubkey,
                                                              final GroupDB groupDb)
     {
-        if ((group_message_list_activity != null)
-            && group_message_list_activity.get_current_group_id().equalsIgnoreCase(groupId))
-        {
-            return false;
-        }
-
+        // KHANDAQ (2026-11-20, notification parity): the chat on screen is no longer asked here. Its message gets
+        // the short sound and nothing posted from show_msg_notification, as a file of a contact whose chat is open.
         try
         {
             if ((groupDb != null) && groupDb.notification_silent)
@@ -6722,6 +8133,12 @@ public class HelperGroup
                                                  final NgcGroupFileTransfer.IncomingAssembly asm)
     {
         final String msgIdHex = bytebuffer_to_hexstring(ByteBuffer.wrap(msgId), true);
+        // KHANDAQ (tester 21.11, 8256/8261): a file deleted here gets no row, and no notification, when it comes again.
+        if (HelperMessageDelete.isDeletedGroupFile(groupId, asm.senderPubkey, msgIdHex))
+        {
+            HelperGeneric.logI(TAG, "handle_incoming_group_file_begin: deleted here, no row");
+            return;
+        }
         set_ngc_file_transfer_progress(groupId, msgIdHex, 0);
         clear_ngc_file_transfer_failed(groupId, msgIdHex);
 
@@ -6790,10 +8207,64 @@ public class HelperGroup
             final boolean viewing = (group_message_list_activity != null)
                     && group_message_list_activity.get_current_group_id().equalsIgnoreCase(groupId);
             insert_into_group_message_db(m, viewing);
+            // KHANDAQ (2026-11-20, notification parity): a file of another member is told when its row appears, as
+            // a file of a contact is when it is offered (MainActivity). It was told when its last chunk was in: a
+            // video took minutes before anyone heard of it, and in Khandaq Community, where a file of another
+            // member waits for a tap (KhandaqCommunity.fileComesByItself), it was never told at all.
+            notify_incoming_group_file(groupId, m, displayName);
         }
         catch (Exception e)
         {
             HelperGeneric.logI(TAG, "handle_incoming_group_file_begin:EE:" + e.getMessage());
+        }
+    }
+
+    /** The notification of a file of another member, under the mutes of the group and of that member. */
+    private static void notify_incoming_group_file(final String groupId, final GroupMessage m, final String displayName)
+    {
+        GroupDB groupDb = null;
+        try
+        {
+            groupDb = (GroupDB) orma.selectFromGroupDB().
+                    group_identifierEq(groupId.toLowerCase(Locale.ROOT)).
+                    toList().get(0);
+        }
+        catch (Exception ignored)
+        {
+        }
+        if (!should_notify_incoming_group_file(groupId, m.tox_group_peer_pubkey, groupDb))
+        {
+            return;
+        }
+        // KHANDAQ (0.2.64): the file's kind in words, as for a file of one person (MainActivity).
+        // KHANDAQ (0.2.69, group message wakes): with the event key a wake for the file carried (gf:).
+        change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier,
+                                (groupDb != null) ? groupDb.name : null,
+                                HelperMsgNotification.media_label_for_filename(context_s, displayName),
+                                m.sent_timestamp, m.tox_group_peer_pubkey, PushPreviewSeen.forGroupFile(m.msg_id_hash));
+    }
+
+    /** The copy of a file put together for a row deleted while it came. */
+    private static void delete_received_group_file_copy(@Nullable final String out_path)
+    {
+        if (TextUtils.isEmpty(out_path))
+        {
+            return;
+        }
+        try
+        {
+            if (HelperFiletransfer.isIocipherVirtualPath(out_path))
+            {
+                new info.guardianproject.iocipher.File(out_path).delete();
+            }
+            else
+            {
+                new java.io.File(out_path).delete();
+            }
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "delete_received_group_file_copy:EE:" + e.getMessage());
         }
     }
 
@@ -6886,34 +8357,9 @@ public class HelperGroup
                     });
                 }
 
-                GroupDB groupDb = null;
-                try
-                {
-                    groupDb = (GroupDB) orma.selectFromGroupDB().
-                            group_identifierEq(group_id.toLowerCase()).
-                            toList().get(0);
-                }
-                catch (Exception ignored)
-                {
-                }
-
-                final String peer_pubkey = existing.tox_group_peer_pubkey;
-                if (should_notify_incoming_group_file(group_id, peer_pubkey, groupDb))
-                {
-                    String groupname = null;
-                    try
-                    {
-                        if (groupDb != null)
-                        {
-                            groupname = groupDb.name;
-                        }
-                    }
-                    catch (Exception ignored)
-                    {
-                    }
-                    change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, existing.group_identifier,
-                                            groupname, existing.text);
-                }
+                // KHANDAQ (2026-11-20, notification parity): no notification at the end of a file whose row was
+                // there already. The row told of it when it appeared (handle_incoming_group_file_begin); or the
+                // person tapped to fetch it; or it came from history, which decides on its own notification.
 
                 HelperFriend.refresh_chat_list_group_row_wrapper(group_id);
                 HelperFriend.add_all_friends_clear_wrapper(0);
@@ -6925,6 +8371,13 @@ public class HelperGroup
             final String peer_pubkey = (asm.senderPubkey != null && !asm.senderPubkey.isEmpty())
                     ? asm.senderPubkey
                     : tox_group_peer_get_public_key__wrapper(groupNumber, peerId);
+            // KHANDAQ (tester 21.11, 8256/8261): its row was deleted here while it came: the copy put together goes.
+            if (HelperMessageDelete.isDeletedGroupFile(group_id, peer_pubkey, msgIdHex))
+            {
+                HelperGeneric.logI(TAG, "handle_incoming_group_file_complete: deleted here, copy removed");
+                delete_received_group_file_copy(asm.outPath);
+                return;
+            }
             final GroupMessage m = new GroupMessage();
             m.is_new = true;
             m.tox_group_peer_pubkey = peer_pubkey;
@@ -7021,7 +8474,12 @@ public class HelperGroup
                 catch (Exception ignored)
                 {
                 }
-                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname, m.text);
+                // KHANDAQ (0.2.64): the file's kind in words, as for a file of one person (MainActivity).
+                // KHANDAQ (0.2.69, group message wakes): with the event key a wake for the file carried (gf:).
+                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname,
+                                        HelperMsgNotification.media_label_for_filename(context_s, displayName),
+                                        m.sent_timestamp, m.tox_group_peer_pubkey,
+                                        PushPreviewSeen.forGroupFile(m.msg_id_hash));
             }
 
             HelperFriend.refresh_chat_list_group_row_wrapper(group_id);
@@ -7386,7 +8844,7 @@ public class HelperGroup
 
             if (ff1.length() > TOX_MAX_NGC_FILESIZE)
             {
-                display_toast(context_s.getString(R.string.group_image_shrink_failed), true, 50);
+                AirComposerNotice.say(context_s.getString(R.string.group_image_shrink_failed), true);
             }
         }
         catch (Exception e)
@@ -7574,6 +9032,8 @@ public class HelperGroup
         apply_group_self_display_name(group_num);
         TrifaToxService.wakeup_tox_thread();
         sync_group_peers_from_tox_to_db(group_num);
+        // KHANDAQ (0.2.56): toxcore has the group's name and topic now; a group joined by its ID has none stored.
+        store_group_title_from_tox(group_num, group_identifier);
         update_group_in_friendlist(group_identifier);
 
         final int conn = tox_group_is_connected(group_num);
@@ -7789,7 +9249,10 @@ public class HelperGroup
             {
                 final long deadline = System.currentTimeMillis() + GROUP_POST_JOIN_DISCOVERY_MS;
                 int round = 0;
-                while (System.currentTimeMillis() < deadline && is_tox_started && !is_group_we_left(group_identifier))
+                // KHANDAQ (0.2.57, review): nor for Khandaq Community the app let go of while it is full: the friends
+                // this asks would invite us straight back.
+                while (System.currentTimeMillis() < deadline && is_tox_started && !is_group_we_left(group_identifier)
+                       && !CommunityAutoJoin.waitsForRoom(group_identifier))
                 {
                     final long peers = Math.max(0L, tox_group_peer_count(group_num));
                     final int conn = tox_group_is_connected(group_num);
@@ -7833,7 +9296,49 @@ public class HelperGroup
         t.start();
     }
 
-    private static final ConcurrentHashMap<String, Boolean> group_pending_flush_running = new ConcurrentHashMap<>();
+    /**
+     * KHANDAQ (0.2.56): one flush of a group's waiting messages at a time. The flush runs from the watchdog's tick
+     * and the connected callback (toxcore's thread), the thread a queued send starts, the post-join discovery, a
+     * member's join and Retry; two at once read the same PENDING rows and both sent them, so the members got a
+     * waiting message twice. A flush asked for while one runs is taken by that one as one more pass, and the caller
+     * does not wait.
+     */
+    private static final CoalescingGate pending_group_flush_gate = new CoalescingGate();
+
+    /**
+     * KHANDAQ (0.2.56): how long after a member joins the group's waiting messages go to it. toxcore reports the join
+     * once it has the member's info; the member has ours a moment later, and drops a broadcast from a peer it has no
+     * info for.
+     */
+    static final long GROUP_PEER_JOIN_FLUSH_DELAY_MS = 2_000L;
+
+    private static final java.util.concurrent.ScheduledExecutorService pending_group_flush_delay_exec =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                final Thread t = new Thread(r, "grp-pending-flush-delay");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /**
+     * {@link #schedule_pending_group_message_flush(String)}, {@code delay_ms} from now. The caller does not wait:
+     * the delay runs on a timer thread of its own, and the flush then goes through the gate like any other.
+     */
+    static void schedule_pending_group_message_flush(@Nullable final String group_identifier, final long delay_ms)
+    {
+        if (TextUtils.isEmpty(group_identifier))
+        {
+            return;
+        }
+        try
+        {
+            pending_group_flush_delay_exec.schedule(() -> schedule_pending_group_message_flush(group_identifier),
+                                                    delay_ms, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+        catch (Throwable e)
+        {
+            Log.w(TAG, "schedule_pending_group_message_flush:delay:EE:" + e.getMessage());
+        }
+    }
 
     static void schedule_pending_group_message_flush(@NonNull final String group_identifier)
     {
@@ -7842,26 +9347,38 @@ public class HelperGroup
             return;
         }
         final String key = group_identifier.toLowerCase(Locale.ENGLISH);
-        if (group_pending_flush_running.putIfAbsent(key, Boolean.TRUE) != null)
+        if (!pending_group_flush_gate.request(key))
         {
+            // The flush running for this group makes one more pass, which takes the message just queued.
             return;
         }
-        final Thread t = new Thread(() ->
-        {
-            try
-            {
-                flush_pending_group_messages(group_identifier);
-            }
-            finally
-            {
-                group_pending_flush_running.remove(key);
-            }
-        }, "grp-pending-flush-" + group_identifier_short(group_identifier, false));
+        final Thread t = new Thread(
+                () -> pending_group_flush_gate.runPasses(key, () -> flush_pending_group_messages_pass(group_identifier)),
+                "grp-pending-flush-" + group_identifier_short(group_identifier, false));
         t.setDaemon(true);
-        t.start();
+        try
+        {
+            t.start();
+        }
+        catch (Throwable e)
+        {
+            pending_group_flush_gate.abandon(key);
+            Log.w(TAG, "schedule_pending_group_message_flush:EE:" + e.getMessage());
+        }
     }
 
     static void flush_pending_group_messages(@NonNull final String group_identifier)
+    {
+        if (TextUtils.isEmpty(group_identifier))
+        {
+            return;
+        }
+        pending_group_flush_gate.run(group_identifier.toLowerCase(Locale.ENGLISH),
+                                     () -> flush_pending_group_messages_pass(group_identifier));
+    }
+
+    /** One pass over the group's waiting messages, oldest first; only through pending_group_flush_gate. */
+    private static void flush_pending_group_messages_pass(@NonNull final String group_identifier)
     {
         if (!is_tox_started || orma == null || TextUtils.isEmpty(group_identifier))
         {
@@ -7887,7 +9404,8 @@ public class HelperGroup
                 {
                     continue;
                 }
-                final long message_id = send_group_text_message_resilient(group_identifier, group_num, pending_msg.text);
+                final long message_id = send_group_text_message_resilient(group_identifier, group_num, pending_msg.text,
+                                                                          false);
                 if (HelperFriend.is_group_text_send_success(message_id))
                 {
                     orma.updateGroupMessage().idEq(pending_msg.id).
@@ -8320,7 +9838,9 @@ public class HelperGroup
                 }
                 last_invite_request_ms.put(rate_key, now);
                 final int res = MainActivity.tox_friend_send_lossless_packet(friend_number, packet, packet.length);
-                if (res == 0)
+                // KHANDAQ (join by ID): the JNI send returns 1 on success and a negative value on error.
+                // Testing for 0 logged "sent=0" for requests that arrived.
+                if (HelperFriend.is_friend_lossless_packet_send_ok(res))
                 {
                     sent++;
                 }
@@ -8390,6 +9910,40 @@ public class HelperGroup
         if (group_identifier != null)
         {
             pending_friend_assisted_joins.remove(group_identifier.toLowerCase(Locale.ENGLISH));
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign, E12): true while we wait for friends to invite us into this group, a join by ID
+     * we started. Such an invitation is taken at once; any other waits as a card until it is answered.
+     */
+    static boolean is_pending_friend_assisted_join(@Nullable final String group_identifier)
+    {
+        if (group_identifier == null)
+        {
+            return false;
+        }
+        final Long asked_ms = pending_friend_assisted_joins.get(group_identifier.toLowerCase(Locale.ENGLISH));
+        return asked_ms != null && System.currentTimeMillis() - asked_ms <= GROUP_INVITE_REQUEST_TTL_MS;
+    }
+
+    /**
+     * KHANDAQ (redesign, E12): true when we are in this group already, connected or not: toxcore holds it.
+     * A group we left is gone from toxcore, so a new invitation to it is a new choice.
+     */
+    static boolean is_member(@Nullable final String group_identifier)
+    {
+        if (group_identifier == null)
+        {
+            return false;
+        }
+        try
+        {
+            return tox_group_by_groupid__wrapper(group_identifier.toLowerCase(Locale.ENGLISH)) >= 0;
+        }
+        catch (Exception e)
+        {
+            return false;
         }
     }
 
@@ -8478,15 +10032,87 @@ public class HelperGroup
     // often races a momentary disconnect and the invite is silently lost — unlike text messages, which
     // are queued and retried on reconnect. We mirror that: queue (friend_pubkey -> set of group ids) and
     // re-fire on friend-online + a few timed retries until tox_group_invite_friend returns success.
-    private static final ConcurrentHashMap<String, java.util.Set<String>> pending_manual_group_invites =
-            new ConcurrentHashMap<>();
+    // KHANDAQ (0.2.60): the queue is GroupPendingInvites, kept with the profile's settings, so an invitation to a
+    // contact who is offline survives a restart of the app and waits for them up to 30 days.
+    private static final String PENDING_GROUP_INVITES_KEY = "kqngcpendinginvites";
+    private static final Object pending_group_invites_store_lock = new Object();
+
+    /**
+     * KHANDAQ (0.2.60): on the tox thread when a tox instance starts, next to leave_groups_pending_at_last_stop: the
+     * invitations this profile kept for contacts who were offline. Each goes when its contact comes online
+     * (schedule_manual_invite_resends).
+     */
+    static void load_pending_manual_group_invites()
+    {
+        synchronized (pending_group_invites_store_lock)
+        {
+            try
+            {
+                if (MainActivity.identity_load_blocked || orma == null)
+                {
+                    // Not the person's profile (#244), or no database: nothing is read, nothing is written over it.
+                    GroupPendingInvites.clear();
+                    return;
+                }
+                if (GroupPendingInvites.load(HelperGeneric.get_g_opts(PENDING_GROUP_INVITES_KEY),
+                                             System.currentTimeMillis()))
+                {
+                    save_pending_manual_group_invites();
+                }
+                HelperGeneric.logI(TAG, "load_pending_manual_group_invites:count=" + GroupPendingInvites.size());
+            }
+            catch (Throwable t)
+            {
+                Log.w(TAG, "load_pending_manual_group_invites:EE:" + t.getMessage());
+            }
+        }
+    }
+
+    /** The kept invitations to the database: only once they were read for this profile, never over another's. */
+    private static void save_pending_manual_group_invites()
+    {
+        synchronized (pending_group_invites_store_lock)
+        {
+            if (!GroupPendingInvites.isLoaded())
+            {
+                return;
+            }
+            final String stored = GroupPendingInvites.encode();
+            if (stored.isEmpty())
+            {
+                HelperGeneric.del_g_opts(PENDING_GROUP_INVITES_KEY);
+            }
+            else
+            {
+                HelperGeneric.set_g_opts(PENDING_GROUP_INVITES_KEY, stored);
+            }
+        }
+    }
+
+    /** KHANDAQ (0.2.60): the contact was removed: the invitations kept for them go too. */
+    static void forget_manual_group_invites_for_friend(final String friend_public_key)
+    {
+        if (GroupPendingInvites.forgetFriend(friend_public_key))
+        {
+            save_pending_manual_group_invites();
+        }
+    }
+
+    /** KHANDAQ (0.2.60): the group was left or deleted: the invitations kept for it go too. */
+    static void forget_manual_group_invites_for_group(final String group_identifier)
+    {
+        if (GroupPendingInvites.forgetGroup(group_identifier))
+        {
+            save_pending_manual_group_invites();
+        }
+    }
 
     private static void queue_manual_group_invite(final String group_identifier, final String friend_public_key)
     {
-        final String fk = friend_public_key.toLowerCase(Locale.ENGLISH);
-        pending_manual_group_invites
-                .computeIfAbsent(fk, k -> java.util.Collections.newSetFromMap(new ConcurrentHashMap<>()))
-                .add(group_identifier);
+        if (GroupPendingInvites.add(friend_public_key, group_identifier, System.currentTimeMillis()))
+        {
+            save_pending_manual_group_invites();
+        }
         HelperGeneric.logI(TAG, "queue_manual_group_invite:group=" + group_identifier + " friend=" + friend_public_key);
         // re-fire a few times in case the friend flaps back without a fresh connection-status callback
         for (final long delay_ms : new long[]{3_000L, 10_000L, 30_000L})
@@ -8509,37 +10135,44 @@ public class HelperGroup
         {
             return;
         }
-        final String fk = friend_public_key.toLowerCase(Locale.ENGLISH);
-        final java.util.Set<String> groups = pending_manual_group_invites.get(fk);
-        if (groups == null || groups.isEmpty())
+        // KHANDAQ (0.2.60): an invitation asked for more than 30 days ago goes unsent.
+        boolean changed = GroupPendingInvites.prune(System.currentTimeMillis());
+        final java.util.List<String> groups = GroupPendingInvites.groupsFor(friend_public_key);
+        final long friend_num = groups.isEmpty() ? -1 : tox_friend_by_public_key__wrapper(friend_public_key);
+        // friend not in tox right now — keep queued, try again later
+        if ((friend_num >= 0) && (friend_num < UINT32_MAX_JAVA))
         {
-            return;
-        }
-        final long friend_num = tox_friend_by_public_key__wrapper(friend_public_key);
-        if ((friend_num < 0) || (friend_num >= UINT32_MAX_JAVA))
-        {
-            return; // friend not in tox right now — keep queued, try again later
-        }
-        for (final String group_identifier : new java.util.ArrayList<>(groups))
-        {
-            final long group_num = ensure_group_in_tox(group_identifier);
-            if (group_num < 0)
+            for (final String group_identifier : groups)
             {
-                groups.remove(group_identifier); // group is gone — stop trying
-                continue;
-            }
-            final int res = tox_group_invite_friend(group_num, friend_num);
-            HelperGeneric.logI(TAG, "retry_pending_manual_group_invites:group=" + group_identifier +
-                                    " friend=" + friend_public_key + " res=" + res);
-            if (res == 1)
-            {
-                groups.remove(group_identifier);
-                update_savedata_file_wrapper();
+                if (is_group_we_left(group_identifier) || !group_db_row_exists(group_identifier))
+                {
+                    // group is gone — stop trying (and never join one the person left or deleted for it)
+                    changed |= GroupPendingInvites.remove(friend_public_key, group_identifier);
+                    continue;
+                }
+                final long group_num = ensure_group_in_tox(group_identifier);
+                if (group_num < 0)
+                {
+                    continue; // not in toxcore right now (starting, or a full Community): later
+                }
+                final int res = tox_group_invite_friend(group_num, friend_num);
+                HelperGeneric.logI(TAG, "retry_pending_manual_group_invites:group=" + group_identifier +
+                                        " friend=" + friend_public_key + " res=" + res);
+                // KHANDAQ (0.2.60): a failure of the link waits; a group or a contact toxcore lacks is refused.
+                final GroupPendingInvites.Outcome outcome = GroupPendingInvites.outcomeOf(res);
+                if (outcome == GroupPendingInvites.Outcome.SENT)
+                {
+                    update_savedata_file_wrapper();
+                }
+                if (outcome != GroupPendingInvites.Outcome.LATER)
+                {
+                    changed |= GroupPendingInvites.remove(friend_public_key, group_identifier);
+                }
             }
         }
-        if (groups.isEmpty())
+        if (changed)
         {
-            pending_manual_group_invites.remove(fk);
+            save_pending_manual_group_invites();
         }
     }
 
@@ -8551,13 +10184,7 @@ public class HelperGroup
      */
     static void schedule_manual_invite_resends(final String friend_public_key)
     {
-        if (friend_public_key == null)
-        {
-            return;
-        }
-        final java.util.Set<String> groups =
-                pending_manual_group_invites.get(friend_public_key.toLowerCase(Locale.ENGLISH));
-        if (groups == null || groups.isEmpty())
+        if (friend_public_key == null || !GroupPendingInvites.hasFor(friend_public_key))
         {
             return;
         }
@@ -9108,7 +10735,7 @@ public class HelperGroup
 
             for (long group_num : group_numbers)
             {
-                if (group_num < 0)
+                if (group_num < 0 || is_group_leave_pending(group_num))
                 {
                     continue;
                 }
@@ -9239,7 +10866,7 @@ public class HelperGroup
                 group_maintain_tick = 0;
                 for (long group_num : group_numbers)
                 {
-                    if (group_num < 0)
+                    if (group_num < 0 || is_group_leave_pending(group_num))
                     {
                         continue;
                     }
@@ -9494,6 +11121,13 @@ public class HelperGroup
         {
             return;
         }
+        // KHANDAQ (0.2.57, review): Khandaq Community, full, is not asked again at once (CommunityAutoJoin.waitForRoom).
+        if (KhandaqCommunity.waitsForRoom(group_identifier, fail_type))
+        {
+            CommunityAutoJoin.waitForRoom(group_number);
+            update_group_in_friendlist(group_identifier);
+            return;
+        }
         reconnect_group_if_disconnected(group_number, group_identifier, true);
         sync_group_peers_from_tox_to_db(group_number);
         update_group_in_friendlist(group_identifier);
@@ -9501,10 +11135,41 @@ public class HelperGroup
         schedule_group_join_fail_retry(group_identifier);
     }
 
+    /**
+     * KHANDAQ (0.2.57, review): toxcore lets go of a group the app keeps, with its row, its history and its marks:
+     * Khandaq Community while it is full (CommunityAutoJoin.waitForRoom), so that toxcore stops asking it. No leave
+     * notice: nobody let us in. A friend's late answer to our request to be invited would be taken at once and bring
+     * the group straight back, so the request is forgotten too.
+     */
+    static void let_go_of_group_instance(final long group_num)
+    {
+        if (group_num < 0 || is_group_leave_pending(group_num))
+        {
+            return;
+        }
+        clear_pending_friend_assisted_join(tox_group_by_groupnum__wrapper(group_num));
+        final int res = tox_group_leave(group_num, "");
+        HelperGeneric.logI(TAG, "let_go_of_group_instance:gn=" + group_num + " res=" + res);
+        // toxcore deletes the group on its next iterate. A save that still finds it only makes the next start ask once.
+        HelperGeneric.update_savedata_file_wrapper_async();
+    }
+
+    /**
+     * KHANDAQ (0.2.57, review): whether the retry of a refused join still has a group to bring back. The person may
+     * have deleted it meanwhile: its row is gone then, and its "we left" mark with it, and the next try made a new
+     * row, unmuted, and for Khandaq Community pinned, every ten seconds while the group refused us. Khandaq Community
+     * the person left is never joined by itself again, whatever its row says (its profile's mark).
+     */
+    private static boolean join_fail_retry_wanted(@NonNull final String group_identifier)
+    {
+        return group_db_row_exists(group_identifier) && !is_group_we_left(group_identifier)
+               && !CommunityAutoJoin.leftByThePerson(group_identifier);
+    }
+
     private static void schedule_group_join_fail_retry(@NonNull final String group_identifier)
     {
         final String key = group_identifier.toLowerCase(Locale.ENGLISH);
-        if (is_group_we_left(group_identifier))
+        if (!join_fail_retry_wanted(group_identifier))
         {
             return;
         }
@@ -9520,7 +11185,8 @@ public class HelperGroup
                 for (int attempt = 1; attempt <= 4; attempt++)
                 {
                     Thread.sleep(2500L * attempt);
-                    if (!is_tox_started || is_group_we_left(group_identifier))
+                    // Asked again after every pause, before either way on: both give the group its row back.
+                    if (!is_tox_started || !join_fail_retry_wanted(group_identifier))
                     {
                         return;
                     }
@@ -9534,7 +11200,9 @@ public class HelperGroup
                     }
                     HelperGeneric.logI(TAG, "group_join_fail_retry:attempt=" + attempt + " id="
                             + group_identifier_short(group_identifier, false));
-                    join_public_group_by_id(group_identifier, false);
+                    // And at every step of the join, which may wait: a delete in the middle of it stops it too.
+                    join_public_group_by_id(group_identifier, null, false, null,
+                                            () -> join_fail_retry_wanted(group_identifier));
                 }
             }
             catch (InterruptedException ignored)
@@ -9556,15 +11224,37 @@ public class HelperGroup
 
     static boolean join_public_group_by_id(final String group_id, @Nullable final String password, final boolean show_toast)
     {
+        return join_public_group_by_id(group_id, password, show_toast, null);
+    }
+
+    /**
+     * E21: with {@code failures}, a failed join hands its words to the screen that asked, to say at its
+     * Join button, instead of a toast; {@code show_toast} then decides only the confirmation of a join.
+     * The sink is called on this (worker) thread.
+     */
+    static boolean join_public_group_by_id(final String group_id, @Nullable final String password, final boolean show_toast,
+                                           @Nullable final java.util.function.Consumer<String> failures)
+    {
+        return join_public_group_by_id(group_id, password, show_toast, failures, null);
+    }
+
+    /**
+     * KHANDAQ (0.2.57, review): with {@code still_wanted}, a join the person did not ask for just now (Khandaq
+     * Community's by itself, the retry of a refused join) asks before each step that would bring the group into
+     * toxcore or give it a row, and stops once the answer is no: the person left the group or deleted it meanwhile,
+     * or another tox session began (a profile import, or a logout and login, start tox again in this process). An
+     * instance this join made by then is left again; one that was there before stays as it was.
+     */
+    static boolean join_public_group_by_id(final String group_id, @Nullable final String password, final boolean show_toast,
+                                           @Nullable final java.util.function.Consumer<String> failures,
+                                           @Nullable final java.util.function.BooleanSupplier still_wanted)
+    {
         try
         {
             final String normalized_group_id = normalize_public_group_chat_id(group_id);
             if (normalized_group_id == null)
             {
-                if (show_toast)
-                {
-                    display_toast(join_public_group_failure_message(-2L), false, 300);
-                }
+                say_join_failure(join_public_group_failure_message(-2L), show_toast, failures);
                 return false;
             }
 
@@ -9572,10 +11262,19 @@ public class HelperGroup
 
             if (!wait_for_tox_ready(12000L))
             {
-                if (show_toast)
-                {
-                    display_toast(join_public_group_failure_message(-1L), false, 300);
-                }
+                say_join_failure(join_public_group_failure_message(-1L), show_toast, failures);
+                return false;
+            }
+            if (!join_still_wanted(still_wanted))
+            {
+                HelperGeneric.logI(TAG, "join_group:no longer wanted, stopped once tox was ready");
+                return false;
+            }
+
+            // KHANDAQ (QA live, F11): a group we are still leaving: the old instance goes first.
+            if (!finish_pending_group_leave_before_join(normalized_group_id))
+            {
+                say_join_failure(join_public_group_failure_message(-1L), show_toast, failures);
                 return false;
             }
 
@@ -9583,7 +11282,7 @@ public class HelperGroup
             if (existing_group_num >= 0)
             {
                 HelperGeneric.logI(TAG, "join_group:already_in_tox gn=" + existing_group_num);
-                return finish_public_group_join(existing_group_num, normalized_group_id, show_toast);
+                return finish_join_if_wanted(existing_group_num, normalized_group_id, show_toast, still_wanted, false);
             }
 
             perform_khandaq_bootstrap_burst();
@@ -9616,13 +11315,19 @@ public class HelperGroup
                     if (existing_group_num >= 0)
                     {
                         HelperGeneric.logI(TAG, "join_group:appeared_in_tox attempt=" + attempt + " gn=" + existing_group_num);
-                        return finish_public_group_join(existing_group_num, normalized_group_id, show_toast);
+                        return finish_join_if_wanted(existing_group_num, normalized_group_id, show_toast, still_wanted,
+                                                     false);
                     }
                 }
 
+                if (!join_still_wanted(still_wanted))
+                {
+                    HelperGeneric.logI(TAG, "join_group:no longer wanted, stopped before attempt=" + attempt);
+                    return false;
+                }
                 join_chat_id_buffer.rewind();
                 new_group_num = MainActivity.tox_group_join(join_chat_id_buffer, TOX_GROUP_CHAT_ID_SIZE,
-                                                            get_group_peer_join_name(), password);
+                                                            get_group_peer_join_name(normalized_group_id), password);
                 last_join_result = new_group_num;
                 HelperGeneric.logI(TAG, "join_group:attempt=" + attempt + " groupnum=" + new_group_num);
                 if ((new_group_num >= 0) && (new_group_num < UINT32_MAX_JAVA))
@@ -9635,7 +11340,8 @@ public class HelperGroup
                 {
                     HelperGeneric.logI(TAG, "join_group:already_exists_after_fail gn=" + existing_group_num +
                             " err=" + new_group_num);
-                    return finish_public_group_join(existing_group_num, normalized_group_id, show_toast);
+                    return finish_join_if_wanted(existing_group_num, normalized_group_id, show_toast, still_wanted,
+                                                 false);
                 }
             }
 
@@ -9643,19 +11349,57 @@ public class HelperGroup
             if ((new_group_num >= 0) && (new_group_num < UINT32_MAX_JAVA))
             {
                 HelperGeneric.logI(TAG, "join_group:new groupnum:=" + new_group_num);
-                return finish_public_group_join(new_group_num, normalized_group_id, show_toast);
+                return finish_join_if_wanted(new_group_num, normalized_group_id, show_toast, still_wanted, true);
             }
 
-            if (show_toast)
-            {
-                display_toast(join_public_group_failure_message(last_join_result), false, 300);
-            }
+            say_join_failure(join_public_group_failure_message(last_join_result), show_toast, failures);
         }
         catch (Exception e)
         {
             e.printStackTrace();
             HelperGeneric.logI(TAG, "join_group:EE01:" + e.getMessage());
         }
+        return false;
+    }
+
+    private static void say_join_failure(final String words, final boolean show_toast,
+                                         @Nullable final java.util.function.Consumer<String> failures)
+    {
+        if (failures != null)
+        {
+            failures.accept(words);
+        }
+        else if (show_toast)
+        {
+            display_toast(words, false, 300);
+        }
+    }
+
+    /** KHANDAQ (0.2.57, review): whether a join goes on (join_public_group_by_id); a join without the question does. */
+    private static boolean join_still_wanted(@Nullable final java.util.function.BooleanSupplier still_wanted)
+    {
+        return (still_wanted == null) || still_wanted.getAsBoolean();
+    }
+
+    /**
+     * KHANDAQ (0.2.57, review): finish_public_group_join, which gives the group its row and clears its "we left" mark,
+     * while the join is still wanted. Otherwise the join ends here: toxcore leaves the instance this join made
+     * ({@code made_by_this_join}), which would go on looking for the group, and no row is made.
+     */
+    private static boolean finish_join_if_wanted(final long group_num, @NonNull final String group_identifier,
+                                                 final boolean show_toast,
+                                                 @Nullable final java.util.function.BooleanSupplier still_wanted,
+                                                 final boolean made_by_this_join)
+    {
+        if (join_still_wanted(still_wanted))
+        {
+            return finish_public_group_join(group_num, group_identifier, show_toast);
+        }
+        if (made_by_this_join)
+        {
+            tox_group_leave(group_num, "");
+        }
+        HelperGeneric.logI(TAG, "join_group:no longer wanted, stopped gn=" + group_num + " left=" + made_by_this_join);
         return false;
     }
 
@@ -9706,14 +11450,14 @@ public class HelperGroup
 
             if (group_id.compareTo("-1") == 0)
             {
-                display_toast(context_s.getString(R.string.group_incoming_file_error), true, 0);
+                AirComposerNotice.sayInGroup(group_id, context_s.getString(R.string.air_group_file_unreadable), true);
                 return;
             }
 
             if ((group_temp != null)
                 && (group_temp.group_identifier.toLowerCase().compareTo(group_id.toLowerCase()) != 0))
             {
-                display_toast(context_s.getString(R.string.group_incoming_file_error), true, 0);
+                AirComposerNotice.sayInGroup(group_id, context_s.getString(R.string.air_group_file_unreadable), true);
                 return;
             }
 
@@ -9747,8 +11491,8 @@ public class HelperGroup
                 //      "group_custom_packet_cb:noti_and_badge:002group:" + group_message_list_activity.get_current_group_id() + ":" + group_id);
                 if (group_message_list_activity.get_current_group_id().equalsIgnoreCase(group_id))
                 {
-                    // no notifcation and no badge update
-                    do_notification = false;
+                    // KHANDAQ (2026-11-20, notification parity): as for a text (the live callback above), the chat
+                    // on screen gets no badge and the short message sound from show_msg_notification.
                     do_badge_update = false;
                 }
             }
@@ -9821,6 +11565,12 @@ public class HelperGroup
                 HelperGeneric.logI(TAG, "group_custom_packet_cb:duplicate file msg_id_hash=" + m.msg_id_hash);
                 return;
             }
+            // KHANDAQ (tester 21.11, 8256/8261): nor a file deleted here, before anything is written.
+            if (HelperMessageDelete.isDeletedGroupFile(group_id, peer_pubkey, m.msg_id_hash))
+            {
+                HelperGeneric.logI(TAG, "group_custom_packet_cb:deleted here, not stored again");
+                return;
+            }
 
             try
             {
@@ -9869,7 +11619,12 @@ public class HelperGroup
 
             if (do_notification)
             {
-                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname, m.text);
+                // KHANDAQ (0.2.64): the file's kind in words, as for a file of one person (MainActivity).
+                // KHANDAQ (0.2.69, group message wakes): with the event key a wake for the file carried (gf:).
+                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname,
+                                        HelperMsgNotification.media_label_for_filename(context_s, filename_corrected),
+                                        m.sent_timestamp, m.tox_group_peer_pubkey,
+                                        PushPreviewSeen.forGroupFile(m.msg_id_hash));
             }
         }
         catch (Exception e)
@@ -9950,7 +11705,7 @@ public class HelperGroup
             data_buf.rewind();
             data_buf.get(data);
             final int result = tox_group_send_custom_private_packet(group_num, peer_id, 1, data, data_length);
-            return result == 0;
+            return is_ngc_custom_packet_send_ok(result);
         }
         catch (Exception e)
         {
@@ -10025,6 +11780,8 @@ public class HelperGroup
 
             final String message_id_tox = HelperGeneric.bytesToHex(data, 8, 4).toLowerCase(Locale.ENGLISH);
             final String acker_pubkey = tox_group_peer_get_public_key__wrapper(group_number, peer_id);
+            // KHANDAQ (0.2.56): a peer that confirmed our row is not served it again (NgcHistoryServeLedger).
+            NgcHistoryServeLedger.markHeld(group_identifier, acker_pubkey, message_id_tox);
             bump_outgoing_group_delivery_confirmation(group_identifier, message_id_tox, acker_pubkey);
             HelperGeneric.logI(TAG, "group_delivery_ack:recv gn=" + group_number + " peer=" + peer_id + " msg_id=" + message_id_tox);
         }
@@ -10224,6 +11981,12 @@ public class HelperGroup
 
                     // HelperGeneric.logI(TAG, "sync_group_message_history:i1:" + i1);
 
+                    // KHANDAQ (0.2.56): rows this peer is known to hold are left out (NgcHistoryServeLedger).
+                    // Every serve used to re-send the whole window, and the churn of one member served every
+                    // member again: 200-370 packets a minute for an hour after a 64-part text in QA.
+                    final NgcHistoryServeLedger.Serve ledger_serve =
+                            NgcHistoryServeLedger.beginServe(group_identifier, peer_pubkey, System.currentTimeMillis());
+
                     while (i1.hasNext())
                     {
                         try
@@ -10245,6 +12008,14 @@ public class HelperGroup
                             {
                                 continue;
                             }
+                            // KHANDAQ (0.2.56): our message that still waits to go out has no tox id yet, only
+                            // the PENDING placeholder. Served now (a member's join asks for history), the member
+                            // got it under the placeholder, then again under its real id from the flush that
+                            // follows the join, and kept both. Once sent, the send's own resync serves it.
+                            if (gm.direction == 1 && PENDING_GROUP_MESSAGE_ID_TOX.equals(gm.message_id_tox))
+                            {
+                                continue;
+                            }
                             if (!gm.tox_group_peer_pubkey.equalsIgnoreCase("-1"))
                             {
                                 //HelperGeneric.logI(TAG, "sync_group_message_history:sync:sent_ts="
@@ -10255,6 +12026,10 @@ public class HelperGroup
                                 {
                                     final long syncFileSize = gm.filesize > 0L ? gm.filesize : 0L;
                                     if (NgcGroupFileTransfer.shouldUseChunkedTransfer(syncFileSize))
+                                    {
+                                        continue;
+                                    }
+                                    if (!NgcHistoryServeLedger.shouldSend(ledger_serve, null, gm.tox_group_peer_pubkey))
                                     {
                                         continue;
                                     }
@@ -10279,8 +12054,28 @@ public class HelperGroup
                                     // already, and with the old order it arrived a few milliseconds
                                     // AFTER — measured on device — which would have made the receiver
                                     // reject every legitimately signed message in the group.
-                                    NgcSignedHistory.sendSignedTextTo(group_identifier, peer_pubkey, gm);
-                                    send_ngch_syncmsg(group_identifier, peer_pubkey, gm);
+                                    final String[] confirmed_by = gm.direction == 1
+                                            ? new String[]{gm.tox_group_peer_pubkey_syncer_01,
+                                                           gm.tox_group_peer_pubkey_syncer_02,
+                                                           gm.tox_group_peer_pubkey_syncer_03}
+                                            : null;
+                                    if (!NgcHistoryServeLedger.shouldSend(ledger_serve, gm.message_id_tox,
+                                                                          gm.tox_group_peer_pubkey, confirmed_by))
+                                    {
+                                        continue;
+                                    }
+                                    // KHANDAQ (0.2.56): a row whose signed copy did not go is sent again by the next
+                                    // serve (NgcHistoryServeLedger); a row without one (not ours) is queued as before.
+                                    final boolean signed_copy_not_sent =
+                                            NgcSignedHistory.sendSignedTextTo(group_identifier, peer_pubkey, gm)
+                                            == NgcSignedHistory.SIGNED_COPY_NOT_SENT;
+                                    if (send_ngch_syncmsg(group_identifier, peer_pubkey, gm))
+                                    {
+                                        // The monotonic clock: toxcore's peer timeout stops in deep sleep too.
+                                        NgcHistoryServeLedger.markQueued(ledger_serve, gm.message_id_tox,
+                                                                         SystemClock.uptimeMillis(),
+                                                                         !signed_copy_not_sent);
+                                    }
                                 }
                             }
                             else
@@ -10294,6 +12089,11 @@ public class HelperGroup
                         }
                     }
 
+                    HelperGeneric.logI(TAG, "sync_group_message_history:serve gid="
+                            + group_identifier_short(group_identifier, false) + " peer="
+                            + (peer_pubkey == null ? "null" : peer_pubkey.substring(0, Math.min(8, peer_pubkey.length())))
+                            + " " + ledger_serve.summary());
+
                     // HelperGeneric.logI(TAG, "sync_group_message_history:END");
                 }
                 catch(Exception e)
@@ -10305,7 +12105,8 @@ public class HelperGroup
         ngc_history_serve_exec.execute(serve_history);
     }
 
-    private static void send_ngch_syncmsg(final String group_identifier, final String peer_pubkey, final GroupMessage m)
+    /** @return true when the record went into toxcore's queue for the peer */
+    private static boolean send_ngch_syncmsg(final String group_identifier, final String peer_pubkey, final GroupMessage m)
     {
         try
         {
@@ -10321,7 +12122,7 @@ public class HelperGroup
             if (data_length < (header_length + 1) || (data_length > 40000))
             {
                 HelperGeneric.logI(TAG, "send_ngch_syncmsg: some error in calculating data length");
-                return;
+                return false;
             }
 
             ByteBuffer data_buf = ByteBuffer.allocateDirect(data_length);
@@ -10383,7 +12184,7 @@ public class HelperGroup
             byte[] fn = "peer".getBytes(StandardCharsets.UTF_8);
             try
             {
-                final String peer_name = tox_group_peer_get_name__wrapper(m.group_identifier, m.tox_group_peer_pubkey);
+                final String peer_name = history_sync_author_name(m);
                 if (peer_name.getBytes(StandardCharsets.UTF_8).length > TOX_NGC_HISTORY_SYNC_MAX_PEERNAME_BYTES)
                 {
                     fn = Arrays.copyOfRange(peer_name.getBytes(StandardCharsets.UTF_8),0,TOX_NGC_HISTORY_SYNC_MAX_PEERNAME_BYTES);
@@ -10418,11 +12219,13 @@ public class HelperGroup
             int result = tox_group_send_custom_private_packet(group_num, peer_num, 1, data, data_length);
             HelperGeneric.logI(TAG, "send_ngch_syncmsg:result=" + result + " gn=" + group_num + " peer_num=" + peer_num
                     + " gid=" + group_identifier_short(group_identifier, false));
+            return is_ngc_custom_packet_send_ok(result);
         }
         catch(Exception e)
         {
             e.printStackTrace();
             HelperGeneric.logI(TAG, "send_ngch_syncmsg:EE:" + e.getMessage());
+            return false;
         }
     }
 
@@ -10539,7 +12342,7 @@ public class HelperGroup
             byte[] fn = "peer".getBytes(StandardCharsets.UTF_8);
             try
             {
-                final String peer_name = tox_group_peer_get_name__wrapper(m.group_identifier, m.tox_group_peer_pubkey);
+                final String peer_name = history_sync_author_name(m);
                 if (peer_name.getBytes(StandardCharsets.UTF_8).length > TOX_NGC_HISTORY_SYNC_MAX_PEERNAME_BYTES)
                 {
                     fn = Arrays.copyOfRange(peer_name.getBytes(StandardCharsets.UTF_8),0,TOX_NGC_HISTORY_SYNC_MAX_PEERNAME_BYTES);
@@ -10686,6 +12489,10 @@ public class HelperGroup
             final String original_sender_peerpubkey = HelperGeneric.bytesToHex(hash_bytes.array(),hash_bytes.arrayOffset(),hash_bytes.limit()).toUpperCase();
             // HelperGeneric.logI(TAG, "handle_incoming_sync_group_message:peerpubkey hex=" + original_sender_peerpubkey);
 
+            // KHANDAQ (0.2.56): the peer that serves a row holds it, our own rows included, so our serves
+            // leave it out for that peer. Recorded before anything below drops the record.
+            NgcHistoryServeLedger.markHeld(group_identifier, syncer_pubkey, HelperGeneric.bytesToHex(data, 8, 4));
+
             // check for muted or kicked peers
             if (is_group_muted_or_kicked_peer(group_identifier, original_sender_peerpubkey))
             {
@@ -10693,7 +12500,8 @@ public class HelperGroup
             }
             // check for muted or kicked peers
 
-            if (tox_group_self_get_public_key(group_number).toUpperCase().equalsIgnoreCase(original_sender_peerpubkey))
+            if (NgcHistoryDowngradePolicy.claimsOwnKey(tox_group_self_get_public_key(group_number),
+                                                       original_sender_peerpubkey))
             {
                 // HINT: do not add our own messages, they are already in the DB!
                 // HelperGeneric.logI(TAG, "handle_incoming_sync_group_message:gn=" + group_number + " peerid=" + peer_id + " ignoring myself as original sender");
@@ -10973,7 +12781,8 @@ public class HelperGroup
             }
             // check for muted or kicked peers
 
-            if (tox_group_self_get_public_key(group_number).toUpperCase().equalsIgnoreCase(original_sender_peerpubkey))
+            if (NgcHistoryDowngradePolicy.claimsOwnKey(tox_group_self_get_public_key(group_number),
+                                                       original_sender_peerpubkey))
             {
                 // HINT: do not add our own files, they are already in the DB!
                 // HelperGeneric.logI(TAG, "handle_incoming_sync_group_file:gn=" + group_number + " peerid=" + peer_id + " ignoring myself as original sender");
@@ -11174,6 +12983,13 @@ public class HelperGroup
 
         global_last_activity_for_battery_savings_ts = System.currentTimeMillis();
 
+        // KHANDAQ (tester 21.11, 8256/8261): a file deleted here stays deleted when a member serves it again.
+        if (HelperMessageDelete.isDeletedGroupFile(group_identifier, original_sender_peerpubkey, message_id_hash))
+        {
+            HelperGeneric.logI(TAG, "group_file_add_from_sync: deleted here, not stored again");
+            return;
+        }
+
         // KHANDAQ (audit 2026-08-20): this path had NEITHER of the two controls that every
         // neighbouring file path has, and it is the one path where the bytes arrive unsolicited.
         //
@@ -11242,13 +13058,15 @@ public class HelperGroup
 
             if (group_id.compareTo("-1") == 0)
             {
-                display_toast(context_s.getString(R.string.group_incoming_file_error), true, 0);
+                AirComposerNotice.sayInGroup(group_id, context_s.getString(R.string.air_group_file_unreadable), true);
                 return;
             }
 
-            if (group_temp.group_identifier.toLowerCase().compareTo(group_id.toLowerCase()) != 0)
+            // KHANDAQ (stage 5): no row for the group is the same case as a row for another group.
+            if (group_temp == null || group_temp.group_identifier == null
+                || group_temp.group_identifier.toLowerCase().compareTo(group_id.toLowerCase()) != 0)
             {
-                display_toast(context_s.getString(R.string.group_incoming_file_error), true, 0);
+                AirComposerNotice.sayInGroup(group_id, context_s.getString(R.string.air_group_file_unreadable), true);
                 return;
             }
 
@@ -11353,9 +13171,18 @@ public class HelperGroup
             HelperFriend.refresh_chat_list_group_row_wrapper(group_id);
         HelperFriend.add_all_friends_clear_wrapper(0);
 
+            // KHANDAQ (0.2.65): as for synced text, the backlog of a reconnect does not notify, only a
+            // file about as fresh as a live message does; asked before the budget below.
+            if (do_notification
+                && !NgcHistoryDowngradePolicy.isRecentEnoughToNotify(m.sent_timestamp, System.currentTimeMillis()))
+            {
+                do_notification = false;
+                HelperGeneric.logI(TAG, "group_file_add_from_sync: old file from history, storing without a notification");
+            }
+
             // KHANDAQ (audit 2026-08-20): the same attention budget the synced-text path uses. A
-            // synced row is history, not a live message, so it may notify — but it may not notify a
-            // hundred times. The row is stored and still updates the unread badge either way.
+            // fresh synced row may notify — but it may not notify a hundred times. The row is stored
+            // and still updates the unread badge either way.
             if (do_notification && !NgcHistorySyncBudget.allowNotification(sync_budget, System.currentTimeMillis()))
             {
                 do_notification = false;
@@ -11364,7 +13191,14 @@ public class HelperGroup
 
             if (do_notification)
             {
-                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname, m.text);
+                // KHANDAQ (QA live, F8): the file's kind in words, as for a file of one person
+                // (MainActivity), not its stored text "[name]\n[N] bytes".
+                // KHANDAQ (0.2.69, group message wakes): with the event key a wake for the file carried (gf:), as for a
+                // synced text.
+                change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.group_identifier, groupname,
+                                        HelperMsgNotification.media_label_for_filename(context_s, filename_corrected),
+                                        m.sent_timestamp, m.tox_group_peer_pubkey,
+                                        PushPreviewSeen.forGroupFile(m.msg_id_hash));
             }
         }
         catch (Exception e)
@@ -11444,90 +13278,49 @@ public class HelperGroup
 
     static void ngc_set_video_call_icon(final int state)
     {
-        try
+        // KHANDAQ (redesign, stage 3): the design system's video glyph in the header, tinted by state: live
+        // while our video goes to the group, transit while a member's comes in, the icon button's otherwise.
+        final Runnable myRunnable = () ->
         {
-            if (state == NGC_VIDEO_ICON_STATE_ACTIVE)
+            try
             {
-                final Runnable myRunnable = new Runnable()
+                final android.widget.ImageButton icon = ml_video_icon;
+                if (icon == null)
                 {
-                    @Override
-                    public void run()
-                    {
-                        try
-                        {
-                            final Drawable d3 = new IconicsDrawable(context_s).
-                                    icon(FontAwesome.Icon.faw_video).color(context_s.getResources().
-                                    getColor(R.color.md_light_green_A700)).sizeDp(80);
-                            ml_video_icon.setImageDrawable(d3);
-                            ml_video_icon.setPadding((int) dp2px(0), (int) dp2px(0), (int) dp2px(0), (int) dp2px(0));
-                        }
-                        catch (Exception e)
-                        {
-                            e.printStackTrace();
-                        }
-                    }
-                };
-                if (main_handler_s != null)
-                {
-                    main_handler_s.post(myRunnable);
+                    return;
                 }
+                final Context context = icon.getContext();
+                final android.content.res.ColorStateList tint;
+                final int label;
+                if (state == NGC_VIDEO_ICON_STATE_ACTIVE)
+                {
+                    tint = android.content.res.ColorStateList.valueOf(
+                            androidx.core.content.ContextCompat.getColor(context, R.color.kq_live));
+                    label = R.string.group_live_video_toggle_active;
+                }
+                else if (state == NGC_VIDEO_ICON_STATE_INCOMING)
+                {
+                    tint = android.content.res.ColorStateList.valueOf(
+                            androidx.core.content.ContextCompat.getColor(context, R.color.kq_transit));
+                    label = R.string.group_live_video_toggle_incoming;
+                }
+                else
+                {
+                    tint = androidx.core.content.ContextCompat.getColorStateList(context,
+                                                                                 R.color.air_icon_button_tint);
+                    label = R.string.group_live_video_toggle;
+                }
+                androidx.core.widget.ImageViewCompat.setImageTintList(icon, tint);
+                icon.setContentDescription(context.getString(label));
             }
-            else if (state == NGC_VIDEO_ICON_STATE_INCOMING)
+            catch (Exception e)
             {
-                final Runnable myRunnable = new Runnable()
-                {
-                    @Override
-                    public void run()
-                    {
-                        try
-                        {
-                            final Drawable d3 = new IconicsDrawable(context_s).
-                                    icon(FontAwesome.Icon.faw_video).color(context_s.getResources().
-                                    getColor(R.color.md_amber_800)).sizeDp(80);
-                            ml_video_icon.setPadding((int) dp2px(7), (int) dp2px(7), (int) dp2px(7), (int) dp2px(7));
-                            ml_video_icon.setImageDrawable(d3);
-                        }
-                        catch (Exception e)
-                        {
-                            e.printStackTrace();
-                        }
-                    }
-                };
-                if (main_handler_s != null)
-                {
-                    main_handler_s.post(myRunnable);
-                }
+                e.printStackTrace();
             }
-            else // state == NGC_VIDEO_ICON_STATE_INACTIVE
-            {
-                final Runnable myRunnable = new Runnable()
-                {
-                    @Override
-                    public void run()
-                    {
-                        try
-                        {
-                            final Drawable d3 = new IconicsDrawable(context_s).
-                                    icon(FontAwesome.Icon.faw_video).color(context_s.getResources().
-                                    getColor(R.color.icon_colors)).sizeDp(80);
-                            ml_video_icon.setPadding((int) dp2px(7), (int) dp2px(7), (int) dp2px(7), (int) dp2px(7));
-                            ml_video_icon.setImageDrawable(d3);
-                        }
-                        catch (Exception e)
-                        {
-                            e.printStackTrace();
-                        }
-                    }
-                };
-                if (main_handler_s != null)
-                {
-                    main_handler_s.post(myRunnable);
-                }
-            }
-        }
-        catch (Exception e)
+        };
+        if (main_handler_s != null)
         {
-            e.printStackTrace();
+            main_handler_s.post(myRunnable);
         }
     }
 

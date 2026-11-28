@@ -21,6 +21,7 @@
 #include "settings.h"
 #include "src/core/core.h"
 #include "src/core/corefile.h"
+#include "src/model/air/airpreferences.h"
 #include "src/nexus.h"
 #include "src/persistence/profile.h"
 #include "src/persistence/profilelocker.h"
@@ -28,6 +29,7 @@
 #include "src/persistence/globalsettingsupgrader.h"
 #include "src/persistence/personalsettingsupgrader.h"
 #include "src/persistence/smileypack.h"
+#include "src/platform/interfacescale.h"
 #include "src/widget/style.h"
 #include "src/widget/tool/imessageboxmanager.h"
 #ifdef QTOX_PLATFORM_EXT
@@ -64,7 +66,37 @@ const QString Settings::globalSettingsFile = "khandaq.ini";
 CompatibleRecursiveMutex Settings::bigLock;
 QThread* Settings::settingsThread{nullptr};
 static constexpr int GLOBAL_SETTINGS_VERSION = 1;
+/** Set once the rule of Air::attachmentRuleAtUpdate was applied (0.2.57). */
+static const char autoDownloadAppliedKey[] = "autoDownloadDefaultV0257Applied";
+/**
+ * "Open the window on a new message" (Settings, Notifications). Until 0.2.79 it was kept as
+ * showWindow, on for everyone who had not turned it off: every message then brought a window
+ * hidden in the tray up, in front of the work at hand (inbox #30). Under this key it starts off
+ * for everyone, and the switch turns it on again. A Khandaq before 0.2.79 reads its own key and,
+ * finding none, opens the window as it did.
+ */
+static const char openWindowOnMessageKey[] = "openWindowOnMessage";
 static constexpr int PERSONAL_SETTINGS_VERSION = 1;
+
+namespace {
+Settings::ThemeMode themeModeFromValue(int value)
+{
+    switch (value) {
+    case static_cast<int>(Settings::ThemeMode::Light):
+        return Settings::ThemeMode::Light;
+    case static_cast<int>(Settings::ThemeMode::Dark):
+        return Settings::ThemeMode::Dark;
+    default:
+        return Settings::ThemeMode::System;
+    }
+}
+
+/** The old theme list (Style) put its five dark variants at indexes 5 to 9. */
+bool isDarkLegacyThemeColor(int themeColor)
+{
+    return themeColor >= 5 && themeColor <= 9;
+}
+} // namespace
 
 Settings::Settings(IMessageBoxManager& messageBoxManager_)
     : loaded(false)
@@ -134,6 +166,7 @@ void Settings::loadGlobal()
     s.beginGroup("Login");
     {
         autoLogin = s.value("autoLogin", false).toBool();
+        loggedOut = s.value("loggedOut", false).toBool();
     }
     s.endGroup();
 
@@ -149,18 +182,40 @@ void Settings::loadGlobal()
         }
         autoAwayTime = s.value("autoAwayTime", 10).toInt();
         checkUpdates = s.value("checkUpdates", true).toBool();
+        updateLastCheck = s.value("updateLastCheck", 0).toLongLong();
+        updateHighestSeenLegacy = s.value("updateHighestSeen", QString()).toString();
+        updateManifestSerial = s.value("updateManifestSerial", 0).toLongLong();
         // note: notifySound and busySound UI elements are now under UI settings
         // page, but kept under General in settings file to be backwards compatible
         notifySound = s.value("notifySound", true).toBool();
         notifyHide = s.value("notifyHide", false).toBool();
         busySound = s.value("busySound", false).toBool();
-        autoSaveEnabled = s.value("autoSaveEnabled", true).toBool();
+        autoSaveEnabled = s.value("autoSaveEnabled", Air::autoSaveDefault).toBool();
         globalAutoAcceptDir = s.value("globalAutoAcceptDir",
                                       QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))
                                   .toString();
-        autoAcceptMaxSize =
-            static_cast<size_t>(s.value("autoAcceptMaxSize", 0).toLongLong());
+        autoAcceptMaxSize = static_cast<size_t>(
+            s.value("autoAcceptMaxSize", Air::smallAttachmentDefault).toLongLong());
+        // KHANDAQ (0.2.57): files download by themselves by default now, and an installation that
+        // ran before gets that once (Air::attachmentRuleAtUpdate). saveGlobal writes the mark, so
+        // what the person chooses after this start is kept.
+        if (!s.value(autoDownloadAppliedKey, false).toBool()) {
+            const Air::AttachmentRule rule = Air::attachmentRuleAtUpdate(
+                autoSaveEnabled, static_cast<qint64>(autoAcceptMaxSize));
+            autoSaveEnabled = rule.autoSave;
+            autoAcceptMaxSize = static_cast<size_t>(rule.maxSize);
+        }
         stylePreference = static_cast<StyleType>(s.value("stylePreference", 1).toInt());
+    }
+    s.endGroup();
+
+    // KHANDAQ (0.2.66): the highest version a verified manifest has shown, for each platform.
+    s.beginGroup("UpdateHighestSeen");
+    {
+        updateHighestSeen.clear();
+        for (const QString& platform : s.childKeys()) {
+            updateHighestSeen.insert(platform, s.value(platform).toString());
+        }
     }
     s.endGroup();
 
@@ -183,7 +238,7 @@ void Settings::loadGlobal()
 
     s.beginGroup("GUI");
     {
-        showWindow = s.value("showWindow", true).toBool();
+        showWindow = s.value(openWindowOnMessageKey, false).toBool();
         notify = s.value("notify", true).toBool();
         desktopNotify = s.value("desktopNotify", true).toBool();
         groupAlwaysNotify = s.value("groupAlwaysNotify", true).toBool();
@@ -211,6 +266,13 @@ void Settings::loadGlobal()
         showGroupJoinLeaveMessages = s.value("showGroupJoinLeaveMessages", false).toBool();
         spellCheckingEnabled = s.value("spellCheckingEnabled", true).toBool();
         themeColor = s.value("themeColor", 0).toInt();
+        if (s.contains("themeMode")) {
+            themeMode = themeModeFromValue(s.value("themeMode").toInt());
+        } else {
+            // Before the theme mode existed, one list held the light and the dark themes. A dark
+            // one chosen by hand stays dark; everything else now follows the system.
+            themeMode = isDarkLegacyThemeColor(themeColor) ? ThemeMode::Dark : ThemeMode::System;
+        }
         style = s.value("style", "").toString();
         if (style == "") // Default to Fusion if available, otherwise no style
         {
@@ -220,6 +282,7 @@ void Settings::loadGlobal()
                 style = "None";
         }
         nameColors = s.value("nameColors", false).toBool();
+        interfaceScale = InterfaceScale::normalized(s.value("interfaceScale", 100).toInt());
     }
     s.endGroup();
 
@@ -507,6 +570,7 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
     ps.beginGroup("Privacy");
     {
         typingNotification = ps.value("typingNotification", true).toBool();
+        sendReadReceipts = ps.value("sendReadReceipts", true).toBool();
         enableLogging = ps.value("enableLogging", true).toBool();
         blackList = ps.value("blackList").toString().split('\n');
     }
@@ -559,8 +623,20 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
     ps.beginGroup("GUI");
     {
         compactLayout = ps.value("compactLayout", true).toBool();
+        // split() and removeAll() rather than Qt::SkipEmptyParts, which Qt 5.12 lacks.
+        favoriteChats = ps.value("favoriteChats", QString()).toString().split('\n');
+        favoriteChats.removeAll(QString());
+        airLocalStore = ps.value("airLocalStore", QString()).toString().toUtf8();
         sortingMode = static_cast<FriendListSortingMode>(
             ps.value("friendSortingMethod", static_cast<int>(FriendListSortingMode::Name)).toInt());
+    }
+    ps.endGroup();
+
+    ps.beginGroup("Groups");
+    {
+        pendingGroupLeaves = ps.value("pendingLeaves", QString()).toString();
+        unsyncedGroupJoins = ps.value("unsyncedJoins", QString()).toString();
+        groupSelfNames = ps.value("selfNames", QString()).toString();
     }
     ps.endGroup();
 
@@ -588,6 +664,21 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
         ps.endArray();
     }
     ps.endGroup();
+}
+
+/**
+ * @brief Forgets the profile whose personal settings were loaded, as it goes away.
+ *
+ * KHANDAQ (redesign E17): after Log out or deleting the profile the login screen has no profile, and
+ * quitting from it saved the personal settings of the deleted one through a dangling pointer, which
+ * crashed on exit. With none loaded, savePersonal() saves nothing until the next login loads one.
+ */
+void Settings::unloadPersonal(const Profile& profile)
+{
+    QMutexLocker locker{&bigLock};
+    if (loadedProfile == &profile) {
+        loadedProfile = nullptr;
+    }
 }
 
 void Settings::resetToDefault()
@@ -626,6 +717,7 @@ void Settings::saveGlobal()
     s.beginGroup("Login");
     {
         s.setValue("autoLogin", autoLogin);
+        s.setValue("loggedOut", loggedOut);
     }
     s.endGroup();
 
@@ -638,13 +730,27 @@ void Settings::saveGlobal()
         s.setValue("currentProfile", currentProfile);
         s.setValue("autoAwayTime", autoAwayTime);
         s.setValue("checkUpdates", checkUpdates);
+        s.setValue("updateLastCheck", updateLastCheck);
+        if (!updateHighestSeenLegacy.isEmpty()) {
+            s.setValue("updateHighestSeen", updateHighestSeenLegacy);
+        }
+        s.setValue("updateManifestSerial", updateManifestSerial);
         s.setValue("notifySound", notifySound);
         s.setValue("notifyHide", notifyHide);
         s.setValue("busySound", busySound);
         s.setValue("autoSaveEnabled", autoSaveEnabled);
         s.setValue("autoAcceptMaxSize", static_cast<qlonglong>(autoAcceptMaxSize));
+        s.setValue(autoDownloadAppliedKey, true);
         s.setValue("globalAutoAcceptDir", globalAutoAcceptDir);
         s.setValue("stylePreference", static_cast<int>(stylePreference));
+    }
+    s.endGroup();
+
+    s.beginGroup("UpdateHighestSeen");
+    {
+        for (auto seen = updateHighestSeen.constBegin(); seen != updateHighestSeen.constEnd(); ++seen) {
+            s.setValue(seen.key(), seen.value());
+        }
     }
     s.endGroup();
 
@@ -668,7 +774,7 @@ void Settings::saveGlobal()
 
     s.beginGroup("GUI");
     {
-        s.setValue("showWindow", showWindow);
+        s.setValue(openWindowOnMessageKey, showWindow);
         s.setValue("notify", notify);
         s.setValue("desktopNotify", desktopNotify);
         s.setValue("groupAlwaysNotify", groupAlwaysNotify);
@@ -688,6 +794,8 @@ void Settings::saveGlobal()
         s.setValue("lightTrayIcon", lightTrayIcon);
         s.setValue("useEmoticons", useEmoticons);
         s.setValue("themeColor", themeColor);
+        s.setValue("themeMode", static_cast<int>(themeMode));
+        s.setValue("interfaceScale", interfaceScale);
         s.setValue("style", style);
         s.setValue("nameColors", nameColors);
         s.setValue("statusChangeNotificationEnabled", statusChangeNotificationEnabled);
@@ -811,7 +919,17 @@ void Settings::savePersonal(QString profileName, const ToxEncrypt* passkey)
     ps.beginGroup("GUI");
     {
         ps.setValue("compactLayout", compactLayout);
+        ps.setValue("favoriteChats", favoriteChats.join('\n'));
+        ps.setValue("airLocalStore", QString::fromUtf8(airLocalStore));
         ps.setValue("friendSortingMethod", static_cast<int>(sortingMode));
+    }
+    ps.endGroup();
+
+    ps.beginGroup("Groups");
+    {
+        ps.setValue("pendingLeaves", pendingGroupLeaves);
+        ps.setValue("unsyncedJoins", unsyncedGroupJoins);
+        ps.setValue("selfNames", groupSelfNames);
     }
     ps.endGroup();
 
@@ -840,6 +958,7 @@ void Settings::savePersonal(QString profileName, const ToxEncrypt* passkey)
     ps.beginGroup("Privacy");
     {
         ps.setValue("typingNotification", typingNotification);
+        ps.setValue("sendReadReceipts", sendReadReceipts);
         ps.setValue("enableLogging", enableLogging);
         ps.setValue("blackList", blackList.join('\n'));
     }
@@ -1585,6 +1704,41 @@ void Settings::setCheckUpdates(bool newValue)
     }
 }
 
+qint64 Settings::getUpdateLastCheck() const
+{
+    QMutexLocker locker{&bigLock};
+    return updateLastCheck;
+}
+
+void Settings::setUpdateLastCheck(qint64 secondsSinceEpoch)
+{
+    setVal(updateLastCheck, secondsSinceEpoch);
+}
+
+QString Settings::getUpdateHighestSeen(const QString& platform) const
+{
+    QMutexLocker locker{&bigLock};
+    return updateHighestSeen.value(platform, updateHighestSeenLegacy);
+}
+
+void Settings::setUpdateHighestSeen(const QString& platform, const QString& version)
+{
+    QMutexLocker locker{&bigLock};
+    updateHighestSeen.insert(platform, version);
+    updateHighestSeenLegacy.clear();
+}
+
+qint64 Settings::getUpdateManifestSerial() const
+{
+    QMutexLocker locker{&bigLock};
+    return updateManifestSerial;
+}
+
+void Settings::setUpdateManifestSerial(qint64 serial)
+{
+    setVal(updateManifestSerial, serial);
+}
+
 bool Settings::getNotify() const
 {
     QMutexLocker locker{&bigLock};
@@ -1699,6 +1853,19 @@ void Settings::setTypingNotification(bool enabled)
 {
     if (setVal(typingNotification, enabled)) {
         emit typingNotificationChanged(enabled);
+    }
+}
+
+bool Settings::getSendReadReceipts() const
+{
+    QMutexLocker locker{&bigLock};
+    return sendReadReceipts;
+}
+
+void Settings::setSendReadReceipts(bool enabled)
+{
+    if (setVal(sendReadReceipts, enabled)) {
+        emit sendReadReceiptsChanged(enabled);
     }
 }
 
@@ -2168,6 +2335,104 @@ void Settings::setThemeColor(int value)
     }
 }
 
+Settings::ThemeMode Settings::getThemeMode() const
+{
+    QMutexLocker locker{&bigLock};
+    return themeMode;
+}
+
+void Settings::setThemeMode(ThemeMode mode)
+{
+    if (setVal(themeMode, mode)) {
+        emit themeModeChanged(static_cast<int>(mode));
+    }
+}
+
+int Settings::getInterfaceScale() const
+{
+    QMutexLocker locker{&bigLock};
+    return interfaceScale;
+}
+
+void Settings::setInterfaceScale(int percent)
+{
+    if (setVal(interfaceScale, InterfaceScale::normalized(percent))) {
+        emit interfaceScaleChanged(InterfaceScale::normalized(percent));
+    }
+}
+
+QStringList Settings::getFavoriteChats() const
+{
+    QMutexLocker locker{&bigLock};
+    return favoriteChats;
+}
+
+bool Settings::isFavoriteChat(const QString& chatId) const
+{
+    QMutexLocker locker{&bigLock};
+    return favoriteChats.contains(chatId);
+}
+
+void Settings::setFavoriteChat(const QString& chatId, bool favorite)
+{
+    QStringList next = getFavoriteChats();
+    if (favorite == next.contains(chatId)) {
+        return;
+    }
+    if (favorite) {
+        next.append(chatId);
+    } else {
+        next.removeAll(chatId);
+    }
+    if (setVal(favoriteChats, next)) {
+        emit favoriteChatsChanged(next);
+    }
+}
+
+QByteArray Settings::getAirLocalStore() const
+{
+    QMutexLocker locker{&bigLock};
+    return airLocalStore;
+}
+
+void Settings::setAirLocalStore(const QByteArray& data)
+{
+    setVal(airLocalStore, data);
+}
+
+QString Settings::getPendingGroupLeaves() const
+{
+    QMutexLocker locker{&bigLock};
+    return pendingGroupLeaves;
+}
+
+void Settings::setPendingGroupLeaves(const QString& stored)
+{
+    setVal(pendingGroupLeaves, stored);
+}
+
+QString Settings::getUnsyncedGroupJoins() const
+{
+    QMutexLocker locker{&bigLock};
+    return unsyncedGroupJoins;
+}
+
+void Settings::setUnsyncedGroupJoins(const QString& stored)
+{
+    setVal(unsyncedGroupJoins, stored);
+}
+
+QString Settings::getGroupSelfNames() const
+{
+    QMutexLocker locker{&bigLock};
+    return groupSelfNames;
+}
+
+void Settings::setGroupSelfNames(const QString& stored)
+{
+    setVal(groupSelfNames, stored);
+}
+
 bool Settings::getAutoLogin() const
 {
     QMutexLocker locker{&bigLock};
@@ -2179,6 +2444,21 @@ void Settings::setAutoLogin(bool state)
     if (setVal(autoLogin, state)) {
         emit autoLoginChanged(state);
     }
+}
+
+/**
+ * @brief Whether the last session ended with Log out: the next starts then open the login screen
+ * instead of logging in automatically, until a login there (khandaq-ios behaves the same).
+ */
+bool Settings::getLoggedOut() const
+{
+    QMutexLocker locker{&bigLock};
+    return loggedOut;
+}
+
+void Settings::setLoggedOut(bool state)
+{
+    setVal(loggedOut, state);
 }
 
 void Settings::setEnableGroupChatsColor(bool state)

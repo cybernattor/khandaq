@@ -36,7 +36,6 @@ import com.zoffcc.applications.sorm.GroupMessage;
 
 import java.util.List;
 
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -71,18 +70,31 @@ public class GroupMessageListFragment extends Fragment
     static boolean group_show_only_files = false;
     static int group_attachment_filter_kind = MessageListFragment.ATTACH_ALL;
     FloatingActionButton unread_messages_notice_button = null;
+    // KHANDAQ (testers' ideas, 0.2.67): "Unread messages" over the first message that came while the group was closed.
+    AirUnreadMark unread_mark = null;
 
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState)
     {
         // HelperGeneric.logI(TAG, "onCreateView");
         View view = inflater.inflate(R.layout.group_message_list_layout, container, false);
+        // KHANDAQ (Khandaq Testers 8251): the list dragged down takes the keyboard down with it. Over the emoji
+        // panel the keyboard only goes down, and the panel closes with it.
+        if (view instanceof ChatKeyboardPullLayout)
+        {
+            ((ChatKeyboardPullLayout) view).setFollowsFinger(() -> {
+                final android.app.Activity host = getActivity();
+                final com.vanniktech.emoji.EmojiPopup panel = (host instanceof GroupMessageListActivity)
+                                                              ? ((GroupMessageListActivity) host).emojiPopup : null;
+                return (panel == null) || !panel.isShowing();
+            });
+        }
 
         unread_messages_notice_button = view.findViewById(R.id.unread_messages_notice_button);
         unread_messages_notice_button.setAnimation(null);
         unread_messages_notice_button.setVisibility(View.INVISIBLE);
-        unread_messages_notice_button.setSupportBackgroundTintList(
-                (ContextCompat.getColorStateList(context_s, R.color.message_list_scroll_to_bottom_fab_bg_normal)));
+        // KHANDAQ (redesign, stage 3b): the raised ground of the layout (kq_raised), as in a conversation
+        // with one person; the old green tint is no longer set over it.
 
         GroupMessageListActivity mla = (GroupMessageListActivity) (getActivity());
         if (mla != null)
@@ -95,11 +107,21 @@ public class GroupMessageListFragment extends Fragment
         is_at_bottom = true;
         faded_in = false;
 
+        // KHANDAQ (testers' ideas, 0.2.67): the group opens at its first unread message, under "Unread messages"
+        // (AirUnreadMark); what was unread is read before the reset below clears it.
+        unread_mark = new AirUnreadMark(position -> {
+            final GroupMessagelistAdapter shown = adapter;
+            final GroupMessage m = (shown == null) ? null : shown.getMessageAtPosition(position);
+            return (m == null) ? AirUnreadMark.NONE : m.id;
+        });
+        unread_mark.restore(savedInstanceState, current_group_id);
+
         try
         {
             // reset "new" flags for messages -------
             if (orma != null)
             {
+                capture_unread();
                 orma.updateGroupMessage().
                         group_identifierEq(current_group_id.toLowerCase()).
                         is_new(false).execute();
@@ -135,7 +157,7 @@ public class GroupMessageListFragment extends Fragment
         scrollDateHeader = (TextView) view.findViewById(R.id.scroll_date_header);
         scrollDateHeader.setText("");
         scrollDateHeader.setVisibility(View.INVISIBLE);
-        ChatDateSeparatorHelper.applyTheme(scrollDateHeader);
+        AirTranscript.styleFloatingDay(scrollDateHeader);
         conversationDateHeader = new ConversationDateHeader(view.getContext(), scrollDateHeader);
 
         final LinearLayoutManager linearLayoutManager = new LinearLayoutManager(getActivity());
@@ -146,6 +168,7 @@ public class GroupMessageListFragment extends Fragment
         itemAnimator.setSupportsChangeAnimations(false);
         listingsView.setItemAnimator(itemAnimator);
         listingsView.setHasFixedSize(false);
+        listingsView.addItemDecoration(unread_mark);
 
         listingsView.setFastScrollListener(new FastScroller.FastScrollListener()
         {
@@ -255,9 +278,6 @@ public class GroupMessageListFragment extends Fragment
                         try
                         {
                             do_fade_anim_on_fab(unread_messages_notice_button, false, this.getClass().getName());
-                            unread_messages_notice_button.setSupportBackgroundTintList(
-                                    (ContextCompat.getColorStateList(context_s,
-                                                                     R.color.message_list_scroll_to_bottom_fab_bg_normal)));
                         }
                         catch (Exception ignored)
                         {
@@ -285,28 +305,31 @@ public class GroupMessageListFragment extends Fragment
 
         listingsView.addOnScrollListener(mScrollListener);
         listingsView.setAdapter(adapter);
+        // KHANDAQ (testers' ideas, 0.2.67): the log is loaded above; opened with unread messages, it opens at the first.
+        unread_mark.place(listingsView, null);
         // --------------
         // --------------
 
         // KHANDAQ (#209): swipe-to-reply on every group row type.
         final GroupMessagelistAdapter swipe_adapter = adapter;
-        new androidx.recyclerview.widget.ItemTouchHelper(new ReplySwipeCallback(getActivity(),
+        ReplySwipeCallback.attach(getActivity(), listingsView,
                 new ReplySwipeCallback.Trigger()
                 {
                     @Override
-                    public boolean isSwipeable(int position)
+                    public Object messageKeyAt(int position)
                     {
                         com.zoffcc.applications.sorm.GroupMessage m = swipe_adapter.getMessageAtPosition(position);
                         if (m == null)
                         {
-                            return false;
+                            return null;
                         }
                         // KHANDAQ (#T3): swipe-to-reply now goes through the RecyclerView-level ItemTouchHelper
                         // for EVERY row type, including incoming text. The old per-ViewHolder daimajia swipe on
                         // incoming-text rows was unreliable on first entry into a group (worked only after
                         // reopening the chat); the daimajia listener on those rows is disabled to avoid a double
                         // gesture. One consistent mechanism = reliable from the first open.
-                        return true;
+                        // KHANDAQ (0.2.56, QA 15.11): by its key a swipe keeps to the message while others arrive.
+                        return ReplySwipeCallback.messageKey(m.id, m);
                     }
 
                     @Override
@@ -318,7 +341,7 @@ public class GroupMessageListFragment extends Fragment
                             ChatReplyPreviewController.startReplyToGroupMessage(getActivity(), m);
                         }
                     }
-                })).attachToRecyclerView(listingsView);
+                });
 
 
         // a = new MessagelistArrayAdapter(context, data_values);
@@ -329,6 +352,30 @@ public class GroupMessageListFragment extends Fragment
         is_data_loaded = false;
 
         return view;
+    }
+
+    /**
+     * KHANDAQ (testers' ideas, 0.2.67): what is unread in this group, read before it is cleared, for the mark over
+     * the first of it. The plain log only: not the files of the group, not a search in it.
+     */
+    private void capture_unread()
+    {
+        if ((unread_mark != null) && !group_show_only_files
+            && ((group_search_messages_text == null) || group_search_messages_text.isEmpty()))
+        {
+            unread_mark.capture(AirUnreadMark.unreadOfGroup(current_group_id));
+        }
+    }
+
+    @Override
+    public void onSaveInstanceState(@androidx.annotation.NonNull Bundle outState)
+    {
+        super.onSaveInstanceState(outState);
+        // KHANDAQ (testers' ideas, 0.2.67): the mark stays when the screen is made again (a new theme or text size).
+        if (unread_mark != null)
+        {
+            unread_mark.save(outState, current_group_id);
+        }
     }
 
     @Override
@@ -377,6 +424,8 @@ public class GroupMessageListFragment extends Fragment
             // reset "new" flags for messages -------
             if (orma != null)
             {
+                // KHANDAQ (testers' ideas, 0.2.67): back in a group that has no mark yet, what came meanwhile.
+                capture_unread();
                 orma.updateGroupMessage().
                         group_identifierEq(current_group_id.toLowerCase()).
                         is_new(false).execute();
@@ -474,6 +523,12 @@ public class GroupMessageListFragment extends Fragment
 
     synchronized void refresh_file_progress_by_hash(final String msgIdHash)
     {
+        refresh_file_progress_by_hash(msgIdHash, false);
+    }
+
+    /** progressOnly: a step of a transfer under way, see HelperGroup.post_group_file_progress_refresh. */
+    synchronized void refresh_file_progress_by_hash(final String msgIdHash, final boolean progressOnly)
+    {
         Runnable myRunnable = new Runnable()
         {
             @Override
@@ -481,7 +536,7 @@ public class GroupMessageListFragment extends Fragment
             {
                 try
                 {
-                    adapter.refresh_file_progress_by_hash(msgIdHash);
+                    adapter.refresh_file_progress_by_hash(msgIdHash, progressOnly);
                 }
                 catch (Exception e)
                 {
@@ -510,19 +565,8 @@ public class GroupMessageListFragment extends Fragment
                     {
                         listingsView.scrollToPosition(adapter.getItemCount() - 1);
                     }
-                    else
-                    {
-                        try
-                        {
-                            // set color of FAB to "red"-ish color, to indicate that there are also new messages/FTs
-                            unread_messages_notice_button.setSupportBackgroundTintList(
-                                    (ContextCompat.getColorStateList(context_s,
-                                                                     R.color.message_list_scroll_to_bottom_fab_bg_new_message)));
-                        }
-                        catch (Exception ignored)
-                        {
-                        }
-                    }
+                    // KHANDAQ (redesign, stage 3b): the jump button keeps the raised ground of the conversation
+                    // with one person; it no longer turns red for a message that came while scrolled up.
                 }
                 catch (Exception e)
                 {
@@ -753,6 +797,11 @@ public class GroupMessageListFragment extends Fragment
                         {
                             // no early clear — shared list, see add_list_clear unchanged-skip
                             adapter.add_list_clear(loaded);
+                            // KHANDAQ (testers' ideas, 0.2.67): back with unread messages and no mark yet.
+                            if (unread_mark != null)
+                            {
+                                unread_mark.place(listingsView, null);
+                            }
                         }
                         catch (Exception e)
                         {

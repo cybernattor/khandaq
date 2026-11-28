@@ -18,14 +18,21 @@
 */
 
 #include "groupmessagedispatcher.h"
+#include "src/model/air/airmention.h"
+#include "src/model/air/airmessagemarks.h"
 #include "src/persistence/igroupsettings.h"
 
 #include <QtCore>
 
+#include <algorithm>
+
+constexpr int GroupMessageDispatcher::joinGraceMs;
+constexpr int GroupMessageDispatcher::joinGraceLimit;
+
 GroupMessageDispatcher::GroupMessageDispatcher(Group& g_, MessageProcessor processor_,
                                                ICoreIdHandler& idHandler_,
                                                ICoreGroupMessageSender& messageSender_,
-                                               const IGroupSettings& groupSettings_)
+                                               const IGroupSettings& groupSettings_, int graceMs)
     : group(g_)
     , processor(processor_)
     , idHandler(idHandler_)
@@ -33,6 +40,30 @@ GroupMessageDispatcher::GroupMessageDispatcher(Group& g_, MessageProcessor proce
     , groupSettings(groupSettings_)
 {
     processor.enableMentions();
+    graceTimer.setSingleShot(true);
+    graceTimer.setInterval(graceMs);
+    connect(&graceTimer, &QTimer::timeout, this, &GroupMessageDispatcher::sendWaiting);
+    // A member who joins, the group that connects: what waits may go now. The texts give the
+    // member the grace first, and each member who joins in it has it in full too, up to
+    // joinGraceLimit graces in all. The first member who comes into a group we were alone in has
+    // it from the texts written then too.
+    someoneElse = group.getPeersCount() > 1;
+    // Group::regeneratePeerList tells of the members who joined before it tells of the list.
+    connect(&group, &Group::userJoined, this, [this] {
+        // One who joins later than this would put the grace off past joinGraceLimit graces.
+        const int putOffForMs = graceTimer.interval() * (joinGraceLimit - 1);
+        if (graceTimer.isActive() && graceBegan.elapsed() < putOffForMs) {
+            graceTimer.start();
+        }
+    });
+    connect(&group, &Group::peerListRefreshed, this, [this] {
+        const bool came = !someoneElse && group.getPeersCount() > 1;
+        someoneElse = group.getPeersCount() > 1;
+        if ((came || !waiting.empty()) && !graceTimer.isActive()) {
+            graceTimer.start();
+            graceBegan.start();
+        }
+    });
 }
 
 std::pair<DispatchedMessageId, DispatchedMessageId>
@@ -41,28 +72,93 @@ GroupMessageDispatcher::sendMessage(bool isAction, QString const& content)
     const auto firstMessageId = nextMessageId;
     auto lastMessageId = firstMessageId;
 
-    for (auto const& message : processor.processOutgoingMessage(isAction, content, ExtensionSet())) {
+    // Nothing tells the texts that wait when toxcore takes them again but a change of the peer
+    // list, so a new text tries them first, unless a member who just joined has the grace.
+    if (!waiting.empty() && !graceTimer.isActive()) {
+        sendWaiting();
+    }
+
+    using SendResult = ICoreGroupMessageSender::SendResult;
+    for (auto message : processor.processOutgoingMessage(isAction, content, ExtensionSet())) {
         auto messageId = nextMessageId++;
         lastMessageId = messageId;
-        if (group.getPeersCount() != 1) {
-            if (message.isAction) {
-                messageSender.sendGroupAction(group.getId(), message.content);
-            } else {
-                messageSender.sendGroupMessage(group.getId(), message.content);
-            }
-        }
+        // Behind a text that waits, the next one waits too: they go in the order written, as
+        // the parts of a long text do. So does one written in the grace of a member who came.
+        const SendResult result =
+            waiting.empty() && !graceTimer.isActive() ? send(message) : SendResult::NotReady;
 
-        // Emit both signals since we do not have receipts for groups
+        // A group has no receipts: a text is complete once toxcore took it.
         //
         // NOTE: We could in theory keep track of our sent message and wait for
         // toxcore to send it back to us to indicate a completed message, but
         // this isn't necessarily the design of toxcore and associating the
         // received message back would be difficult.
         emit messageSent(messageId, message);
-        emit messageComplete(messageId);
+        switch (result) {
+        case SendResult::Sent:
+            emit messageComplete(messageId);
+            break;
+        case SendResult::NotReady:
+            waiting.push_back({messageId, message});
+            break;
+        case SendResult::Failed:
+            emit messageBroken(messageId, BrokenMessageReason::unknown);
+            break;
+        }
     }
 
     return std::make_pair(firstMessageId, lastMessageId);
+}
+
+ICoreGroupMessageSender::SendResult GroupMessageDispatcher::send(Message& message)
+{
+    const int groupId = static_cast<int>(group.getId());
+    uint32_t wireId = 0;
+    const ICoreGroupMessageSender::SendResult result =
+        message.isAction ? messageSender.sendGroupAction(groupId, message.content, wireId)
+                         : messageSender.sendGroupMessage(groupId, message.content, wireId);
+    // What the members' reactions to it will point at.
+    if (result == ICoreGroupMessageSender::SendResult::Sent && wireId != 0) {
+        message.wireId = Air::groupWireId(wireId);
+    }
+    return result;
+}
+
+void GroupMessageDispatcher::sendWaiting()
+{
+    using SendResult = ICoreGroupMessageSender::SendResult;
+    while (!waiting.empty()) {
+        WaitingText text = waiting.front();
+        const SendResult result = send(text.message);
+        if (result == SendResult::NotReady) {
+            return;
+        }
+        // Out of the queue before anyone hears of it.
+        waiting.pop_front();
+        if (result == SendResult::Failed) {
+            // It will not go as it is; the ones behind it do not wait for it.
+            emit messageBroken(text.id, BrokenMessageReason::unknown);
+            continue;
+        }
+        if (!text.message.wireId.isEmpty()) {
+            emit messageWireIdAssigned(text.id, text.message.wireId);
+        }
+        emit messageComplete(text.id);
+    }
+}
+
+void GroupMessageDispatcher::dropWaiting(bool broken)
+{
+    graceTimer.stop();
+    // Out of the queue before anyone hears of it.
+    std::deque<WaitingText> dropped;
+    dropped.swap(waiting);
+    if (!broken) {
+        return;
+    }
+    for (const WaitingText& text : dropped) {
+        emit messageBroken(text.id, BrokenMessageReason::unknown);
+    }
 }
 
 std::pair<DispatchedMessageId, DispatchedMessageId>
@@ -82,8 +178,11 @@ GroupMessageDispatcher::sendExtendedMessage(const QString& content, ExtensionSet
  * @param[in] sender
  * @param[in] isAction True if is action
  * @param[in] content Message content
+ * @param[in] wireId The id toxcore gave the message, which the edits, deletions and reactions of
+ * its author and of the others point at; 0 for none
  */
-void GroupMessageDispatcher::onMessageReceived(const ToxPk& sender, bool isAction, QString const& content)
+void GroupMessageDispatcher::onMessageReceived(const ToxPk& sender, bool isAction,
+                                               QString const& content, uint32_t wireId)
 {
     bool isSelf = sender == idHandler.getSelfPublicKey();
 
@@ -96,5 +195,51 @@ void GroupMessageDispatcher::onMessageReceived(const ToxPk& sender, bool isActio
         return;
     }
 
-    emit messageReceived(sender, processor.processIncomingCoreMessage(isAction, content));
+    Message message = processor.processIncomingCoreMessage(isAction, content);
+    markMentionOfUs(message);
+    if (wireId != 0) {
+        message.wireId = Air::groupWireId(wireId);
+        // Only a message that is shown here is confirmed: none from ourselves or a blocked peer.
+        messageSender.sendGroupDeliveryReceipt(static_cast<int>(group.getId()), sender, wireId);
+    }
+    emit messageReceived(sender, message);
+}
+
+void GroupMessageDispatcher::onSyncedMessageReceived(const ToxPk& author, const QString& content,
+                                                     uint32_t wireId, const QDateTime& sentAt)
+{
+    // Core drops a record that names us, or one without an id; as a live one, a blocked author's
+    // is not shown, nor confirmed.
+    if (author == idHandler.getSelfPublicKey() || wireId == 0 || !sentAt.isValid()) {
+        return;
+    }
+    if (groupSettings.getBlackList().contains(author.toString())) {
+        qDebug() << "onSyncedMessageReceived: Filtered:" << author.toString();
+        return;
+    }
+
+    Message message = processor.processIncomingCoreMessage(false, content);
+    markMentionOfUs(message);
+    message.timestamp = sentAt;
+    message.wireId = Air::groupWireId(wireId);
+    messageSender.sendGroupDeliveryReceipt(static_cast<int>(group.getId()), author, wireId);
+    emit messageSynced(author, message);
+}
+
+void GroupMessageDispatcher::markMentionOfUs(Message& message) const
+{
+    const bool named = std::any_of(message.metadata.cbegin(), message.metadata.cend(),
+                                   [](const MessageMetadata& metadata) {
+                                       return metadata.type == MessageMetadataType::selfMention;
+                                   });
+    if (named) {
+        return;
+    }
+    // KHANDAQ (26.11.2026): an @mention names us by the key the group knows us by, in the block
+    // before the words (Air::readMentions), whatever handle it shows.
+    const ToxPk self = messageSender.getGroupSelfPublicKey(static_cast<int>(group.getId()));
+    if (!self.isEmpty() && Air::mentionsKey(message.content, self.toString())) {
+        message.metadata.push_back(
+            {MessageMetadataType::selfMention, 0, static_cast<size_t>(message.content.size())});
+    }
 }

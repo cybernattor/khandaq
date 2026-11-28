@@ -1,6 +1,6 @@
 # Khandaq Messenger
 
-Open-source, decentralized messenger built on the Tox protocol. Khandaq adds branded clients, optional Khandaq-owned bootstrap nodes, and a privacy-preserving push wake relay — without replacing the public Tox network.
+Open-source, decentralized messenger built on the Tox protocol: no accounts, no phone numbers and no message servers. Khandaq builds its iOS, Android and desktop clients on open-source Tox clients and adds group chats, replies, edits, reactions, voice messages and a privacy-preserving push wake relay — without replacing the public Tox network.
 
 **Repository:** https://github.com/ummalife/khandaq  
 **Website:** https://khandaq.org  
@@ -28,18 +28,19 @@ Message content is **end-to-end encrypted** by Tox. Khandaq infrastructure provi
 
 ## Download pre-built clients
 
-All binaries are hosted on **[GitHub Releases](https://github.com/ummalife/khandaq/releases/tag/v0.2.12)** (not in git):
+All binaries are hosted on **[GitHub Releases](https://github.com/ummalife/khandaq/releases/tag/v0.2.79)** (not in git):
 
 | Platform | Download |
 |----------|----------|
 | Android | [Google Play](https://play.google.com/store/apps/details?id=com.khandaq.messenger) (not distributed as an APK here) |
-| Windows | [khandaq-windows-x86_64.zip](https://github.com/ummalife/khandaq/releases/download/v0.2.12/khandaq-windows-x86_64.zip) |
-| macOS | [khandaq-macos.zip](https://github.com/ummalife/khandaq/releases/download/v0.2.12/khandaq-macos.zip) |
-| Linux x86_64 (portable) | [khandaq-linux-x86_64-portable.tar.gz](https://github.com/ummalife/khandaq/releases/download/v0.2.12/khandaq-linux-x86_64-portable.tar.gz) |
-| Debian / Ubuntu (.deb) | [khandaq-messenger_amd64.deb](https://github.com/ummalife/khandaq/releases/download/v0.2.12/khandaq-messenger_amd64.deb) |
-| iOS | [TestFlight](https://testflight.apple.com/join/4ppS8ZN5) (build 142989; not distributed as IPA here) |
+| Windows 10 and 11 (x64), installer | [khandaq-windows-installer.exe](https://github.com/ummalife/khandaq/releases/download/v0.2.79/khandaq-windows-installer.exe) |
+| Windows 10 and 11 (x64), portable | [khandaq-windows-x86_64.zip](https://github.com/ummalife/khandaq/releases/download/v0.2.79/khandaq-windows-x86_64.zip) |
+| macOS 11 or later (Apple Silicon, tested on macOS 26) | [khandaq-macos.zip](https://github.com/ummalife/khandaq/releases/download/v0.2.79/khandaq-macos.zip) |
+| Linux x86_64 (portable, glibc 2.38 or newer) | [khandaq-linux-x86_64-portable.tar.gz](https://github.com/ummalife/khandaq/releases/download/v0.2.79/khandaq-linux-x86_64-portable.tar.gz) |
+| Debian 13 / Ubuntu 24.04 or newer (.deb) | [khandaq-messenger_amd64.deb](https://github.com/ummalife/khandaq/releases/download/v0.2.79/khandaq-messenger_amd64.deb) |
+| iOS | [TestFlight](https://testflight.apple.com/join/4ppS8ZN5) (build 143017; not distributed as IPA here) |
 
-Verify downloads with [SHA256SUMS.txt](https://github.com/ummalife/khandaq/releases/download/v0.2.12/SHA256SUMS.txt).
+Verify downloads with [SHA256SUMS.txt](https://github.com/ummalife/khandaq/releases/download/v0.2.79/SHA256SUMS.txt).
 
 ---
 
@@ -52,8 +53,9 @@ These URLs are embedded in client builds and configuration files:
 | Bootstrap | _public Tox DHT_ | Clients bootstrap from the public Tox DHT (nodes.tox.chat — tox.abilinski.com, mf-net.eu, tox.initramfs.io, …). The self-hosted `bootstrap*.khandaq.org` nodes have been retired. |
 | Push wake relay | https://push.khandaq.org/toxfcm/fcm.php | FCM/APNs wake only (no message body; see PUSH_RELAY.md) |
 | Main site | https://khandaq.org | Project website |
+| Desktop update | https://khandaq.org/downloads/khandaq-desktop-update.json | Desktop app only: the signed manifest of the latest release, fetched by an anonymous GET a few minutes after start and then daily; the download only on Update. Off in Settings, About (see docs/DESKTOP-SIGNING.md) |
 
-Source of truth: [`config/khandaq_bootstrap_nodes.json`](config/khandaq_bootstrap_nodes.json), [`config/khandaq_push.json`](config/khandaq_push.json).
+Source of truth: [`config/khandaq_bootstrap_nodes.json`](config/khandaq_bootstrap_nodes.json), [`config/khandaq_push.json`](config/khandaq_push.json), [`khandaq-desktop/src/net/updatemanifest.cpp`](khandaq-desktop/src/net/updatemanifest.cpp).
 
 See [docs/NETWORK.md](docs/NETWORK.md).
 
@@ -96,7 +98,7 @@ cd khandaq-ios && bundle install && bundle exec pod install
 
 ## Upstream projects
 
-Khandaq is a fork/rebrand. Core protocol and libraries:
+Khandaq's clients started from these open-source projects. Everything Khandaq adds on top — group chats, message edit/delete and reactions, voice messages, signed group history, the push wake relay and the new design — is developed in this repository. Core protocol and libraries:
 
 - **c-toxcore** — Tox protocol implementation
 - **qTox** — desktop base

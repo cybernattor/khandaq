@@ -121,6 +121,11 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
     ViewGroup layout_peer_name_container;
     TextView peer_name_text;
     ViewGroup layout_message_container;
+    /** The author over the file's entry (AirFileEntry draws it); null in a layout without one. */
+    TextView file_author;
+    /** KHANDAQ (tester 21.11, 8255): the member's tile beside the entry and the column of the file after it. */
+    AirTileView file_tile;
+    View file_body;
     boolean is_selected = false;
     boolean is_system_message = false;
     ImageView img_corner;
@@ -146,6 +151,9 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
         peer_name_text = (TextView) itemView.findViewById(R.id.peer_name_text);
         layout_message_container = (ViewGroup) itemView.findViewById(R.id.layout_message_container);
         img_corner = (ImageView) itemView.findViewById(R.id.img_corner);
+        file_author = (TextView) itemView.findViewById(R.id.air_file_author);
+        file_tile = itemView.findViewById(R.id.air_file_tile);
+        file_body = itemView.findViewById(R.id.air_file_body);
 
         ft_preview_container = (ViewGroup) itemView.findViewById(R.id.ft_preview_container);
         ft_preview_image = (ImageButton) itemView.findViewById(R.id.ft_preview_image);
@@ -169,6 +177,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
     public void bindMessageList(GroupMessage m)
     {
+        AirFileEntry.setCopyActions(itemView, null);
         // KHANDAQ (#192): reaction chips under the bubble
         final GroupMessage m_react = m;
         ChatReactionsUiHelper.bind_reactions_row(itemView, m_react.reactions,
@@ -307,6 +316,8 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
         textView.addAutoLinkMode(AutoLinkMode.MODE_URL, AutoLinkMode.MODE_EMAIL, AutoLinkMode.MODE_HASHTAG,
                                  AutoLinkMode.MODE_MENTION, AutoLinkMode.MODE_CUSTOM);
 
+        // KHANDAQ (tester 21.11, 8255): the name the member's tile takes its initials from; null for none.
+        String tile_name = null;
         try
         {
             String peer_name = tox_group_peer_get_name__wrapper(m.group_identifier, message__tox_peerpubkey);
@@ -326,6 +337,10 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
                 {
                     peer_name = "Unknown";
                 }
+                else
+                {
+                    tile_name = peer_name;
+                }
             }
             else
             {
@@ -338,7 +353,12 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
                     else
                     {
                         peer_name = message__tox_peername;
+                        tile_name = peer_name;
                     }
+                }
+                else
+                {
+                    tile_name = peer_name;
                 }
             }
 
@@ -523,6 +543,32 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
         }
 
+        // KHANDAQ (0.2.58): the entry shows the author in air_file_author (AirFileEntry), not in the views
+        // above, which it hides: the name it shows opens the member's profile, by the rule of a text.
+        final String author_pubkey = message__tox_peerpubkey;
+        final View.OnClickListener open_author =
+                GroupMessageListHolder_text_incoming_not_read.should_open_author_profile(is_system_message, m,
+                                                                                         author_pubkey) ? v -> {
+                    if (!is_selected)
+                    {
+                        GroupMessageListActivity.open_group_peer_info_activity(v.getContext(), author_pubkey,
+                                                                               m.group_identifier);
+                    }
+                } : null;
+        AirTranscript.bindAuthorTap(file_author, layout_message_container, open_author);
+
+        // KHANDAQ (tester 21.11, 8255): the member's tile beside the last entry of their run, as beside a text, in the
+        // tone the author takes over this entry (AirFileEntry.bindGroup). A file record never carries a signature, so
+        // one the history brought has the plain tile; AirFileEntry.bindGroup puts the tile again as neighbours change.
+        final boolean author_named = (tile_name != null) && !tile_name.trim().isEmpty() && !"-1".equals(tile_name);
+        final String tone_key = ((m.tox_group_peer_pubkey == null) || m.tox_group_peer_pubkey.isEmpty())
+                                ? tile_name : m.tox_group_peer_pubkey;
+        AirTranscript.bindAuthorTile(file_tile, file_body, layout_message_container, m, this.getAdapterPosition(),
+                                     is_system_message ? null : new AirTranscript.AuthorTile(
+                                             m.id, GroupMessageListHolder_text_incoming_not_read
+                                                     .should_show_plain_author_tile(m, false, author_named),
+                                             tile_name, AirModel.Tone.index(tone_key), open_author));
+
         // --------- peer name (show only if different from previous message) ---------
         // --------- peer name (show only if different from previous message) ---------
         // --------- peer name (show only if different from previous message) ---------
@@ -619,7 +665,8 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
         if (!previewAlreadyBuilt)
         {
             GlideApp.with(context).clear(ft_preview_image);
-            ft_preview_image.setImageResource(R.drawable.round_loading_animation);
+            // KHANDAQ (redesign, stage 3b): the still plate under the photo until its picture comes.
+            ft_preview_image.setImageDrawable(null);
             ft_preview_image.setTag(R.id.ft_preview_image, previewSig);
         }
 
@@ -787,43 +834,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
                     {
                         try
                         {
-                            new android.app.AlertDialog.Builder(v.getContext()).setIcon(R.mipmap.ic_launcher).setTitle(
-                                    "Сохранить файл?").setMessage(
-                                    "Фото — в Галерею (Pictures/Khandaq),\nвидео — в Фильмы (Movies/Khandaq),\nостальное — в Загрузки (Download/Khandaq).").
-                                    setCancelable(true).setNeutralButton("Сохранить", new DialogInterface.OnClickListener()
-                            {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which)
-                                {
-                                    try
-                                    {
-                                        final String export_dst_pathname =
-                                                SD_CARD_FILES_EXPORT_DIR + "/" + m.group_identifier + "/";
-                                        try
-                                        {
-                                            File dir = new File(export_dst_pathname);
-                                            dir.mkdirs();
-                                        }
-                                        catch(Exception e)
-                                        {
-                                        }
-
-                                        new MainActivity.save_selected_group_message_custom_asynchtask(v.getContext(),
-                                                                                                       m.path_name,
-                                                                                                       m.file_name,
-                                                                                                       export_dst_pathname,
-                                                                                                       v).execute();
-                                    }
-                                    catch (Exception e)
-                                    {
-                                    }
-                                }
-                            }).setNegativeButton("Отмена", new DialogInterface.OnClickListener()
-                            {
-                                public void onClick(DialogInterface dialog, int id)
-                                {
-                                }
-                            }).show();
+                            ask_export(v, m);
                         }
                         catch (Exception e)
                         {
@@ -837,6 +848,29 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
         {
 
         }
+
+        // KHANDAQ (redesign, stage 3b): the entry's "Save to the phone" does what the old export button did.
+        final GroupMessage copy_m = m;
+        AirFileEntry.setCopyActions(itemView, new AirFileEntry.CopyActions()
+        {
+            @Override
+            public void save(final View anchor)
+            {
+                ask_export(anchor, copy_m);
+            }
+
+            @Override
+            public boolean canShare()
+            {
+                return false;
+            }
+
+            @Override
+            public void share(final View anchor)
+            {
+                // Never offered: a group's file had no share button here (canShare() is false).
+            }
+        });
 
         ChatBubbleUiHelper.hide_delivery_indicator(imageView);
 
@@ -878,6 +912,35 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
     public void onClick(View v)
     {
         // Log.i(TAG, "onClick");
+    }
+
+    /**
+     * KHANDAQ (redesign, stage 3b): saving a copy outside the app asks from below first, in the app's
+     * language and with the verb on the button (the copy is not encrypted); then the old export runs.
+     */
+    void ask_export(final View v, final GroupMessage m)
+    {
+        AirFileEntry.askExport(v, () -> {
+            try
+            {
+                final String export_dst_pathname = SD_CARD_FILES_EXPORT_DIR + "/" + m.group_identifier + "/";
+                try
+                {
+                    File dir = new File(export_dst_pathname);
+                    dir.mkdirs();
+                }
+                catch (Exception e)
+                {
+                }
+
+                new MainActivity.save_selected_group_message_custom_asynchtask(v.getContext(), m.path_name,
+                                                                               m.file_name, export_dst_pathname,
+                                                                               v).execute();
+            }
+            catch (Exception e)
+            {
+            }
+        });
     }
 
     void DetachedFromWindow(boolean release)
@@ -1068,7 +1131,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
                                         if (string_is_in_list(peer_name_corrected, PREF__toxirc_muted_peers))
                                         {
-                                            ret.text = "** muted **";
+                                            ret.text = context.getString(R.string.air_irc_message_hidden);
                                         }
                                         else
                                         {
@@ -1117,7 +1180,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
                                         if (string_is_in_list(peer_name_corrected, PREF__toxirc_muted_peers))
                                         {
-                                            ret.text = "** muted **";
+                                            ret.text = context.getString(R.string.air_irc_message_hidden);
                                         }
                                         else
                                         {

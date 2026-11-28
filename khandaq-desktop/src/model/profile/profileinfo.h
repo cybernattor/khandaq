@@ -42,30 +42,43 @@ public:
     bool isEncrypted() const override;
 
     void copyId() const override;
+    ToxId getSelfId() const override;
+    void changeNospam() override;
 
+    QString getUsername() const override;
+    QString getStatusMessage() const override;
     void setUsername(const QString& name) override;
     void setStatusMessage(const QString& status) override;
 
     QString getProfileName() const override;
+    QString getProfileFolder() const override;
     RenameResult renameProfile(const QString& name) override;
     SaveResult exportProfile(const QString& path) const override;
-    QStringList removeProfile() override;
+    void removeProfile() override;
     void logout() override;
+    void logoutToImport(const QString& path) override;
 
     void copyQr(const QImage& image) const override;
     SaveResult saveQr(const QImage& image, const QString& path) const override;
 
     SetAvatarResult setAvatar(const QString& path) override;
     void removeAvatar() override;
+    /**
+     * KHANDAQ (beta ideas 2026-11-20): the picture at path made a profile photo as setAvatar makes
+     * it (a PNG, scaled to 256 px and down until Tox can send it), without setting it: the photo
+     * chosen at first launch is read before there is a profile to take it.
+     */
+    static SetAvatarResult readAvatar(const QString& path, QByteArray& avatar);
 
     SIGNAL_IMPL(ProfileInfo, idChanged, const ToxId& id)
     SIGNAL_IMPL(ProfileInfo, usernameChanged, const QString& name)
     SIGNAL_IMPL(ProfileInfo, statusMessageChanged, const QString& message)
 
 private:
-    IProfileInfo::SetAvatarResult createAvatarFromFile(QFile& file, QByteArray& avatar);
-    IProfileInfo::SetAvatarResult byteArrayToPng(QByteArray inData, QByteArray& outPng);
-    IProfileInfo::SetAvatarResult scalePngToAvatar(QByteArray& avatar);
+    void storePassword(const QString& password);
+    static IProfileInfo::SetAvatarResult createAvatarFromFile(QFile& file, QByteArray& avatar);
+    static IProfileInfo::SetAvatarResult byteArrayToPng(QByteArray inData, QByteArray& outPng);
+    static IProfileInfo::SetAvatarResult scalePngToAvatar(QByteArray& avatar);
     Profile* const profile;
     Core* const core;
     Settings& settings;

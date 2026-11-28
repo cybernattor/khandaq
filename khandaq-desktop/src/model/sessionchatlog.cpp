@@ -20,9 +20,14 @@
 #include "sessionchatlog.h"
 #include "src/friendlist.h"
 #include "src/grouplist.h"
+#include "src/model/air/airconversation.h"
+#include "src/model/air/airlocalstore.h"
+#include "src/model/air/airmodel.h"
 
 #include <QDebug>
 #include <QtGlobal>
+
+#include <algorithm>
 #include <mutex>
 
 namespace {
@@ -107,6 +112,18 @@ firstItemAfterDate(QDate date, const std::map<ChatLogIdx, ChatLogItem>& items)
                             });
 }
 
+/**
+ * KHANDAQ (0.2.57): one transfer, whatever toxcore numbers it now. One that waits for its friend,
+ * or is offered again, has a number of its own each time; its Tox file id stays.
+ */
+bool sameTransfer(const ToxFile& shown, const ToxFile& file)
+{
+    if (!shown.resumeFileId.isEmpty() && shown.resumeFileId == file.resumeFileId) {
+        return shown.direction == file.direction;
+    }
+    return shown == file;
+}
+
 QString resolveToxPk(FriendList& friendList, GroupList& groupList, const ToxPk& pk)
 {
     Friend* f = friendList.findFriend(pk);
@@ -180,13 +197,13 @@ SearchResult SessionChatLog::searchForward(SearchPos startPos, const QString& ph
         const auto& key = it->first;
         const auto& item = it->second;
 
-        if (item.getContentType() != ChatLogItem::ContentType::message) {
+        if (item.getContentType() != ChatLogItem::ContentType::message || hiddenItems.count(key) != 0) {
             continue;
         }
 
-        const auto& content = item.getContentAsMessage();
-
-        auto match = regexp.globalMatch(content.message.content, 0);
+        // The words the entry shows: a reply without its quote, a mention without its markup.
+        const QString shown = Air::entryWords(item.getContentAsMessage().message.content);
+        auto match = regexp.globalMatch(shown, 0);
 
         auto numMatches = 0;
         QRegularExpressionMatch lastMatch;
@@ -242,12 +259,12 @@ SearchResult SessionChatLog::searchBackward(SearchPos startPos, const QString& p
         const auto& key = it->first;
         const auto& item = it->second;
 
-        if (item.getContentType() != ChatLogItem::ContentType::message) {
+        if (item.getContentType() != ChatLogItem::ContentType::message || hiddenItems.count(key) != 0) {
             continue;
         }
 
-        const auto& content = item.getContentAsMessage();
-        auto match = regexp.globalMatch(content.message.content, 0);
+        const QString shown = Air::entryWords(item.getContentAsMessage().message.content);
+        auto match = regexp.globalMatch(shown, 0);
 
         auto totalMatches = 0;
         auto numMatchesBeforePos = 0;
@@ -325,6 +342,180 @@ std::vector<IChatLog::DateChatLogIdxPair> SessionChatLog::getDateIdxs(const QDat
     return ret;
 }
 
+/**
+ * @brief Takes an item out of the log for good: it keeps its index, so the indexes after it do
+ * not move, but it is neither shown nor found any more
+ * @param[in] idx index of an item of this log
+ */
+void SessionChatLog::hideItem(ChatLogIdx idx)
+{
+    if (items.find(idx) == items.end() || !hiddenItems.insert(idx).second) {
+        return;
+    }
+    emit itemUpdated(idx);
+}
+
+void SessionChatLog::markHidden(ChatLogIdx idx)
+{
+    hiddenItems.insert(idx);
+}
+
+SessionChatLog::EffectResult SessionChatLog::applyEffect(const ToxPk& sender,
+                                                         const Air::MessageEffect& effect,
+                                                         const ToxPk& selfKey)
+{
+    using Anchor = Air::MessageEffect::Anchor;
+    using Change = EffectResult::Change;
+    using Kind = Air::MessageEffect::Kind;
+
+    EffectResult result;
+    const ToxPk ownKey = coreIdHandler.getSelfPublicKey();
+    // One of ours coming back: this device made it, or nobody did. Only a text has words to edit,
+    // and a packet that names no message points at none of those that have no id here.
+    if (sender == ownKey || sender == selfKey || effect.anchorId.isEmpty()
+        || (effect.kind == Kind::Edit && effect.anchor != Anchor::Text)) {
+        return result;
+    }
+
+    for (auto it = items.rbegin(); it != items.rend(); ++it) {
+        if (hiddenItems.count(it->first) != 0) {
+            continue;
+        }
+        ChatLogItem& item = it->second;
+        const ToxPk author = item.getSender();
+        if (effect.kind != Kind::Reaction) {
+            // Only its author changes or deletes what they wrote.
+            if (author != sender) {
+                continue;
+            }
+        } else if (!effect.author.isEmpty()
+                   && effect.author != (author == ownKey ? selfKey : author).getByteArray()) {
+            // A reaction in a group names whose message it is.
+            continue;
+        }
+        if (effect.anchor == Anchor::Text) {
+            if (item.getContentType() != ChatLogItem::ContentType::message
+                || item.getContentAsMessage().message.wireId != effect.anchorId) {
+                continue;
+            }
+        } else if (item.getContentType() != ChatLogItem::ContentType::fileTransfer
+                   || item.getContentAsFile().file.resumeFileId != effect.anchorId) {
+            continue;
+        }
+
+        result.idx = it->first;
+        result.author = author;
+        result.timestamp = item.getTimestamp();
+        Air::EntryMarks* marks = nullptr;
+        if (effect.anchor == Anchor::Text) {
+            ChatLogMessage& message = item.getContentAsMessage();
+            result.before = message.message;
+            marks = &message.marks;
+        } else {
+            ChatLogFile& file = item.getContentAsFile();
+            result.file = file.file;
+            marks = &file.marks;
+        }
+
+        switch (effect.kind) {
+        case Kind::Edit: {
+            Message& message = item.getContentAsMessage().message;
+            if (!marks->acceptsEdit(effect.time, effect.text, message.content)) {
+                return result;
+            }
+            message.content = effect.text;
+            marks->edited = true;
+            marks->editedAt = effect.time;
+            result.change = Change::Edited;
+            break;
+        }
+        case Kind::Delete:
+            hiddenItems.insert(it->first);
+            result.change = Change::Deleted;
+            break;
+        case Kind::Reaction: {
+            const QString actor = Air::LocalStore::hashedKey(sender.toString());
+            const QString emojiBefore = marks->emojiOf(actor);
+            if (!marks->react(actor, effect.emoji, effect.add)) {
+                return result;
+            }
+            result.change = Change::Reacted;
+            // KHANDAQ (0.2.64): only an emoji that is the actor's now and was not before is news.
+            // The same one sent again still changes the marks when others reacted after it (it
+            // goes to the end of its row), and one that a full row leaves out only took the old
+            // one away.
+            result.reactedToOwn = effect.add && emojiBefore != effect.emoji
+                                  && marks->emojiOf(actor) == effect.emoji && !author.isEmpty()
+                                  && (author == ownKey || author == selfKey);
+            break;
+        }
+        }
+        result.marks = *marks;
+        emit itemUpdated(it->first);
+        return result;
+    }
+    return result;
+}
+
+bool SessionChatLog::isShown(ChatLogIdx idx) const
+{
+    return hiddenItems.count(idx) == 0;
+}
+
+bool SessionChatLog::isCancelled(ChatLogIdx idx) const
+{
+    return hiddenItems.count(idx) != 0;
+}
+
+bool SessionChatLog::toggleOwnReaction(ChatLogIdx idx, const QString& emoji, QString* ownAfter)
+{
+    // Our reaction never comes back through applyEffect, which drops what our keys did.
+    const auto it = items.find(idx);
+    if (it == items.end() || hiddenItems.count(idx) != 0 || emoji.isEmpty()) {
+        return false;
+    }
+    ChatLogItem& item = it->second;
+    Air::EntryMarks* marks = nullptr;
+    if (item.getContentType() == ChatLogItem::ContentType::message) {
+        marks = &item.getContentAsMessage().marks;
+    } else if (item.getContentType() == ChatLogItem::ContentType::fileTransfer) {
+        marks = &item.getContentAsFile().marks;
+    } else {
+        return false;
+    }
+    const QString own = Air::ownReactionActor();
+    if (!marks->react(own, emoji, marks->emojiOf(own) != emoji)) {
+        return false;
+    }
+    if (ownAfter) {
+        // What the entry keeps, which is what goes: a new emoji past EntryMarks::maxEmoji is not.
+        *ownAfter = marks->emojiOf(own);
+    }
+    emit itemUpdated(idx);
+    return true;
+}
+
+bool SessionChatLog::editOwnMessage(ChatLogIdx idx, bool isAction, const QString& content,
+                                    quint32 time)
+{
+    const auto it = items.find(idx);
+    if (it == items.end() || hiddenItems.count(idx) != 0
+        || it->second.getContentType() != ChatLogItem::ContentType::message
+        || it->second.getSender() != coreIdHandler.getSelfPublicKey()) {
+        return false;
+    }
+    ChatLogMessage& entry = it->second.getContentAsMessage();
+    if (entry.message.content == content && entry.message.isAction == isAction) {
+        return false;
+    }
+    entry.message.content = content;
+    entry.message.isAction = isAction;
+    entry.marks.edited = true;
+    entry.marks.editedAt = time;
+    emit itemUpdated(idx);
+    return true;
+}
+
 void SessionChatLog::addSystemMessage(const SystemMessage& message)
 {
     auto messageIdx = nextIdx++;
@@ -386,14 +577,39 @@ void SessionChatLog::insertSystemMessageAtIdx(ChatLogIdx idx, SystemMessage mess
  */
 void SessionChatLog::onMessageReceived(const ToxPk& sender, const Message& message)
 {
+    onRelayedMessageReceived(sender, resolveSenderNameFromSender(sender), message);
+}
+
+void SessionChatLog::onRelayedMessageReceived(const ToxPk& sender, const QString& senderName,
+                                              const Message& message)
+{
     auto messageIdx = nextIdx++;
 
     ChatLogMessage chatLogMessage;
     chatLogMessage.state = MessageState::complete;
     chatLogMessage.message = message;
-    items.emplace(messageIdx, ChatLogItem(sender, resolveSenderNameFromSender(sender), chatLogMessage));
+    items.emplace(messageIdx, ChatLogItem(sender, senderName, chatLogMessage));
 
     emit itemUpdated(messageIdx);
+}
+
+int SessionChatLog::nameAuthor(const ToxPk& sender, const QString& name)
+{
+    const QString key = sender.toString();
+    if (Air::authorUnnamed(name, key)) {
+        return 0;
+    }
+    int named = 0;
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        ChatLogItem& item = it->second;
+        if (item.getSender() != sender || !Air::authorUnnamed(item.getDisplayName(), key)) {
+            continue;
+        }
+        item.setDisplayName(name);
+        ++named;
+        emit itemUpdated(it->first);
+    }
+    return named;
 }
 
 /**
@@ -442,6 +658,23 @@ void SessionChatLog::onMessageComplete(DispatchedMessageId id)
     emit itemUpdated(messageIt->first);
 }
 
+const Message* SessionChatLog::onMessageWireIdAssigned(DispatchedMessageId id,
+                                                       const QByteArray& wireId)
+{
+    const auto chatLogIdxIt = outgoingMessages.find(id);
+    if (chatLogIdxIt == outgoingMessages.end()) {
+        return nullptr;
+    }
+    const auto messageIt = items.find(*chatLogIdxIt);
+    if (messageIt == items.end()
+        || messageIt->second.getContentType() != ChatLogItem::ContentType::message) {
+        return nullptr;
+    }
+    Message& message = messageIt->second.getContentAsMessage().message;
+    message.wireId = wireId;
+    return &message;
+}
+
 void SessionChatLog::onMessageBroken(DispatchedMessageId id, BrokenMessageReason reason)
 {
     std::ignore = reason;
@@ -466,6 +699,47 @@ void SessionChatLog::onMessageBroken(DispatchedMessageId id, BrokenMessageReason
     emit itemUpdated(messageIt->first);
 }
 
+bool SessionChatLog::isCurrentFile(const ToxFile& file) const
+{
+    return std::any_of(currentFileTransfers.begin(), currentFileTransfers.end(),
+                       [&](const CurrentFileTransfer& transfer) {
+                           return sameTransfer(transfer.file, file);
+                       });
+}
+
+bool SessionChatLog::findFileEntry(const QByteArray& fileId, ToxFile::FileDirection direction,
+                                   ToxFile* found) const
+{
+    ChatLogIdx idx;
+    if (!fileEntryIdx(fileId, direction, &idx)) {
+        return false;
+    }
+    if (found) {
+        *found = items.at(idx).getContentAsFile().file;
+    }
+    return true;
+}
+
+bool SessionChatLog::fileEntryIdx(const QByteArray& fileId, ToxFile::FileDirection direction,
+                                  ChatLogIdx* idx) const
+{
+    if (fileId.isEmpty()) {
+        return false;
+    }
+    for (auto it = items.rbegin(); it != items.rend(); ++it) {
+        if (it->second.getContentType() != ChatLogItem::ContentType::fileTransfer
+            || hiddenItems.count(it->first) != 0) {
+            continue;
+        }
+        const ToxFile& shown = it->second.getContentAsFile().file;
+        if (shown.resumeFileId == fileId && shown.direction == direction) {
+            *idx = it->first;
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
  * @brief Updates file state in the chatlog
  * @note The files need to be pre-filtered for the current chat since we do no validation
@@ -473,19 +747,29 @@ void SessionChatLog::onMessageBroken(DispatchedMessageId id, BrokenMessageReason
  */
 void SessionChatLog::onFileUpdated(const ToxPk& sender, const ToxFile& file)
 {
-    auto fileIt =
-        std::find_if(currentFileTransfers.begin(), currentFileTransfers.end(),
-                     [&](const CurrentFileTransfer& transfer) { return transfer.file == file; });
+    auto fileIt = std::find_if(currentFileTransfers.begin(), currentFileTransfers.end(),
+                               [&](const CurrentFileTransfer& transfer) {
+                                   return sameTransfer(transfer.file, file);
+                               });
 
     ChatLogIdx messageIdx;
-    if (fileIt == currentFileTransfers.end() && file.status == ToxFile::INITIALIZING) {
+    // KHANDAQ (0.2.57): a file that goes on in an entry of before, which ended, makes no new one:
+    // that entry moves again. ChatHistory keeps its history row for it the same way.
+    if (fileIt == currentFileTransfers.end() && file.status == ToxFile::INITIALIZING
+        && file.continued && fileEntryIdx(file.resumeFileId, file.direction, &messageIdx)) {
+        CurrentFileTransfer currentTransfer;
+        currentTransfer.file = file;
+        currentTransfer.idx = messageIdx;
+        currentFileTransfers.push_back(currentTransfer);
+        items.at(messageIdx).getContentAsFile().file = file;
+    } else if (fileIt == currentFileTransfers.end() && file.status == ToxFile::INITIALIZING) {
         assert(file.status == ToxFile::INITIALIZING);
         CurrentFileTransfer currentTransfer;
         currentTransfer.file = file;
         currentTransfer.idx = nextIdx++;
         currentFileTransfers.push_back(currentTransfer);
 
-        const auto chatLogFile = ChatLogFile{QDateTime::currentDateTime(), file};
+        const auto chatLogFile = ChatLogFile{QDateTime::currentDateTime(), file, {}};
         items.emplace(currentTransfer.idx, ChatLogItem(sender, resolveSenderNameFromSender(sender), chatLogFile));
         messageIdx = currentTransfer.idx;
     } else if (fileIt != currentFileTransfers.end()) {

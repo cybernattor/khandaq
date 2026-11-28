@@ -11,7 +11,6 @@ import AVFoundation
 
 private struct Constants {
     static let MessagesPortionSize = 50
-    static let MaxImageSizeToShowInline: OCTToxFileSize = 20 * 1024 * 1024
     static let MaxInlineImageSide: CGFloat = LoadingImageView.Constants.ImageButtonSize * UIScreen.main.scale
 }
 
@@ -32,13 +31,20 @@ class ChatGroupController: PortraitChatController {
     weak var submanagerGroups: OCTSubmanagerGroups!
     weak var submanagerObjects: OCTSubmanagerObjects!
     fileprivate weak var submanagerFriends: OCTSubmanagerFriends!
+    weak var submanagerUser: OCTSubmanagerUser!
     weak var submanagerChats: OCTSubmanagerChats!
 
     var messages: Results<OCTMessageAbstract>
+    /// KHANDAQ (inbox #10, 27.11): a reply to a message deleted here says so.
+    lazy var deletedReplyTargets = ChatDeletedReplyTargets(chat: chat, submanagerChats: submanagerChats)
     fileprivate var messagesToken: RLMNotificationToken?
     // KHANDAQ (#119): id of the newest own-outgoing message we already auto-scrolled to (so status-only
     // updates don't re-scroll the list).
     fileprivate var lastAutoScrolledOutgoingId: String?
+    /// KHANDAQ (ideas 1): the "Unread messages" band and the jump to it on open, as in the conversation with
+    /// one person (AirUnreadBand); taken in viewDidLoad, before viewWillAppear marks the group read. Read where the
+    /// transcript decides which entry closes a run (configureGroupEntry).
+    fileprivate(set) var unreadBand = AirUnreadBand.none
     var visibleMessages: Int
     fileprivate var showsSystemMessages: Bool
 
@@ -49,6 +55,7 @@ class ChatGroupController: PortraitChatController {
     // controller has no floating-date pill, so it owns its own formatter).
     fileprivate lazy var daySeparatorFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = AppLanguage.locale
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         formatter.doesRelativeDateFormatting = true
@@ -65,7 +72,6 @@ class ChatGroupController: PortraitChatController {
     // KHANDAQ (#93-task): floating "jump to latest" button, shown when scrolled up.
     fileprivate var scrollDownButton: UIButton!
     fileprivate var tableViewToChatInputConstraint: Constraint!
-    fileprivate var chatInputViewBottomConstraint: Constraint?
     fileprivate let imageCache = NSCache<AnyObject, AnyObject>()
     // KHANDAQ (#15): cached pixel dimensions (cheap header read) so the preview bubble is sized to the
     // media's aspect ratio synchronously at display time — avoids a height "jump" when the heavy
@@ -83,6 +89,53 @@ class ChatGroupController: PortraitChatController {
     fileprivate var incomingVideoPollTimer: Timer?
     fileprivate var incomingVideoActivityObserver: NSObjectProtocol?
     let replyController = ChatReplyController()
+    /// KHANDAQ (0.2.65): the flick toward the end edge that leaves the conversation from anywhere on it.
+    fileprivate var flickBack: ChatFlickBack?
+
+    // KHANDAQ (redesign stage 3, E13): the header with the group's name, the band under it with who gets
+    // a message now, the pinned strip, and the bar that takes the field's place when you may only read.
+    var groupTitleView: ChatPrivateTitleView!
+    /// KHANDAQ (0.2.57): above the group's band, the band of no network (AirNetworkNotice).
+    var networkBand: AirNetworkBandView!
+    var groupBand: AirGroupBandView!
+    var pinnedStrip: AirPinnedStripView!
+    var groupTopStack: UIStackView!
+    var readOnlyBar: AirGroupReadOnlyBar!
+    fileprivate var tableToReadOnlyConstraint: Constraint!
+    var groupSearchItem: UIBarButtonItem?
+    var groupVideoItem: UIBarButtonItem?
+    var groupAudioItem: UIBarButtonItem?
+    /// What the header, the band and the field were last drawn from.
+    var groupMembers: [AirGroupMember] = []
+    var groupComposeRight: AirGroupComposeRight = .write
+    var groupAirObservers: [NSObjectProtocol] = []
+    /// The mark each of our messages showed when last drawn, so a change cross-fades.
+    var groupStatusMemory: [String: AirEntryStatus] = [:]
+    /// KHANDAQ (26.11.2026): the members "@" offers above the field (AirMentionPicker.swift).
+    let mentionPicker = AirMentionPickerView()
+    /// KHANDAQ (0.2.58): the actions on the member whose name over an entry was tapped (openAuthor): the
+    /// sheet of the member's row in the dossier, its toasts above the field.
+    lazy var authorSheet: AirGroupMemberSheet = {
+        let sheet = AirGroupMemberSheet(host: self,
+                                        theme: theme,
+                                        chat: chat,
+                                        submanagerGroups: submanagerGroups,
+                                        submanagerObjects: submanagerObjects,
+                                        submanagerFriends: submanagerFriends)
+        sheet.onOpenFriend = { [weak self] friend in
+            guard let self = self else {
+                return
+            }
+            self.delegate?.chatGroupController(self, didRequestOpenFriend: friend)
+        }
+        sheet.onMembersChanged = { [weak self] in
+            self?.refreshGroupAir(animated: true)
+        }
+        sheet.toastAnchor = { [weak self] in
+            self?.groupToastAnchor
+        }
+        return sheet
+    }()
 
     private let membersDrawerWidth: CGFloat = 300
 
@@ -92,6 +145,7 @@ class ChatGroupController: PortraitChatController {
          submanagerObjects: OCTSubmanagerObjects,
          submanagerFriends: OCTSubmanagerFriends,
          submanagerChats: OCTSubmanagerChats,
+         submanagerUser: OCTSubmanagerUser,
          delegate: ChatGroupControllerDelegate) {
 
         self.theme = theme
@@ -100,6 +154,7 @@ class ChatGroupController: PortraitChatController {
         self.submanagerObjects = submanagerObjects
         self.submanagerFriends = submanagerFriends
         self.submanagerChats = submanagerChats
+        self.submanagerUser = submanagerUser
         self.delegate = delegate
 
         self.showsSystemMessages = UserDefaultsManager().groupShowSystemMessages
@@ -112,9 +167,8 @@ class ChatGroupController: PortraitChatController {
         edgesForExtendedLayout = UIRectEdge()
         hidesBottomBarWhenPushed = true
         // KHANDAQ (#46): prefer the owner-changeable TOPIC (NGC group name is immutable; a "rename"
-        // updates the topic), falling back to the immutable name.
-        title = (chat.groupTopic?.isEmpty == false ? chat.groupTopic : chat.groupName)
-            ?? String(localized: "group_chat_default_title")
+        // updates the topic), falling back to the immutable name; Khandaq Community by its own name.
+        title = ChatListContent.groupTitle(for: chat)
     }
 
     required convenience init?(coder aDecoder: NSCoder) {
@@ -135,15 +189,13 @@ class ChatGroupController: PortraitChatController {
         if let observer = signedHistoryVerdictObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        groupAirObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     override func loadView() {
-        loadViewWithBackgroundColor(theme.colorForType(.ChatBackground))
-
-        // KHANDAQ design (Figma): doodle wallpaper behind the (transparent) message cells.
-        let chatBackgroundView = ThemeChrome.makeChatDoodleBackgroundView()
-        view.addSubview(chatBackgroundView)
-        chatBackgroundView.snp.makeConstraints { $0.edges.equalTo(view) }
+        // KHANDAQ (redesign stage 3, E13): as the conversation with one person, the transcript sits on the
+        // plain surface: no wallpaper, no bubbles.
+        loadViewWithBackgroundColor(KQColor.surface)
 
         tableView = UITableView()
         tableView.estimatedRowHeight = 44.0
@@ -165,6 +217,7 @@ class ChatGroupController: PortraitChatController {
         tableView.scrollIndicatorInsets.top = 6.0
         tableView.register(ChatIncomingTextCell.self, forCellReuseIdentifier: ChatIncomingTextCell.staticReuseIdentifier)
         tableView.register(ChatOutgoingTextCell.self, forCellReuseIdentifier: ChatOutgoingTextCell.staticReuseIdentifier)
+        tableView.register(AirEntryTextCell.self, forCellReuseIdentifier: AirEntryTextCell.staticReuseIdentifier)
         tableView.register(ChatIncomingFileCell.self, forCellReuseIdentifier: ChatIncomingFileCell.staticReuseIdentifier)
         tableView.register(ChatOutgoingFileCell.self, forCellReuseIdentifier: ChatOutgoingFileCell.staticReuseIdentifier)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "groupSystemCell")
@@ -179,17 +232,20 @@ class ChatGroupController: PortraitChatController {
         tableView.addGestureRecognizer(longPressGR)
 
         chatInputView = ChatInputView(theme: theme)
+        // KHANDAQ (redesign stage 3, E13): the composer of the design system, with the line under the
+        // field saying who gets the message now and the length counter.
+        chatInputView.useAirStyle()
         view.addSubview(chatInputView)
         view.addSubview(ngcVideoOverlay)
 
         // KHANDAQ (#93-task): floating "jump to latest" button (mirrors the 1:1 chat).
         scrollDownButton = UIButton(type: .system)
-        scrollDownButton.setTitle("↓", for: .normal)
-        scrollDownButton.titleLabel?.font = UIFont.systemFont(ofSize: 20.0, weight: .semibold)
-        scrollDownButton.setTitleColor(theme.colorForType(.ConnectingText), for: .normal)
-        scrollDownButton.backgroundColor = theme.colorForType(.ConnectingBackground)
+        scrollDownButton.setImage(AirIcon.image("chevron-down"), for: .normal)
+        scrollDownButton.tintColor = KQColor.ink2
+        scrollDownButton.backgroundColor = KQColor.raised
         scrollDownButton.layer.cornerRadius = 20.0
         scrollDownButton.layer.masksToBounds = true
+        scrollDownButton.accessibilityLabel = String(localized: "air_chat_jump_latest")
         scrollDownButton.alpha = 0.0
         scrollDownButton.addTarget(self, action: #selector(ChatGroupController.scrollDownButtonPressed), for: .touchUpInside)
         view.addSubview(scrollDownButton)
@@ -200,25 +256,42 @@ class ChatGroupController: PortraitChatController {
         // yet — that crash fired when opening a (just-created) group chat. ChatPrivateController already
         // installs before constraining; this matches that order.
         replyController.install(in: view, above: chatInputView, theme: theme)
+        createAirGroupViews()
+
+        // Under the header the band and the pinned strip take only the height of their content; the log
+        // gets the rest. Weaker than any content hugging, so it only settles what nothing else decides.
+        let shrinkToContent = UILayoutPriority.defaultLow.rawValue - 1
+        groupTopStack.snp.makeConstraints {
+            $0.top.equalTo(view.safeAreaLayoutGuide.snp.top)
+            $0.leading.trailing.equalTo(view)
+            $0.height.equalTo(0).priority(shrinkToContent)
+        }
+        readOnlyBar.snp.makeConstraints {
+            $0.leading.trailing.equalTo(view)
+            $0.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom)
+            // At the largest text sizes the bar's text scrolls inside it past its share of the conversation.
+            $0.height.lessThanOrEqualTo(view).multipliedBy(AirGroupReadOnlyBar.screenShare)
+        }
 
         tableView.snp.makeConstraints {
-            $0.top.leading.trailing.equalTo(view)
+            $0.top.equalTo(groupTopStack.snp.bottom)
+            $0.leading.trailing.equalTo(view)
             tableViewToChatInputConstraint = $0.bottom.equalTo(replyController.previewView.snp.top).constraint
+            tableToReadOnlyConstraint = $0.bottom.equalTo(readOnlyBar.snp.top).constraint
         }
+        tableToReadOnlyConstraint.deactivate()
 
         chatInputView.snp.makeConstraints {
             $0.leading.trailing.equalTo(view)
-            chatInputViewBottomConstraint = $0.bottom.equalTo(view).constraint
-            if #available(iOS 11.0, *) {
-                let b = UIApplication.shared.keyWindow?.safeAreaInsets.bottom ?? 20
-                chatInputViewBottomConstraint?.update(offset: -b)
-            }
+            // KHANDAQ (beta 8251): on the keyboard layout guide, as in the conversation with one person: the
+            // field follows the keyboard while a drag of the log puts it away (ChatPrivateController).
+            $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top)
         }
 
         // KHANDAQ (#115): fill the home-indicator gap beneath the input bar with the bar's own
         // background (the bar is pushed up by the safe area, exposing the chat doodle otherwise).
         let inputBottomFiller = UIView()
-        inputBottomFiller.backgroundColor = theme.colorForType(.ChatInputBackground)
+        inputBottomFiller.backgroundColor = KQColor.surface
         inputBottomFiller.isUserInteractionEnabled = false
         view.insertSubview(inputBottomFiller, belowSubview: chatInputView)
         inputBottomFiller.snp.makeConstraints {
@@ -247,6 +320,14 @@ class ChatGroupController: PortraitChatController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        // KHANDAQ (ideas 1): the band, before viewWillAppear's updateLastReadDate marks the group read. When
+        // the newest message is ours it counts as scrolled to already: the first notification of the list
+        // would otherwise take the log from the band back down to it (scrollToNewestIfOwnOutgoing).
+        unreadBand = AirUnreadBand(messages: messages, lastRead: chat.lastReadDateInterval)
+        if unreadBand.jumpIndex != nil, let newest = messages.object(at: 0), newest.isOutgoing() {
+            lastAutoScrolledOutgoingId = newest.uniqueIdentifier
+        }
+
         replyController.restorePending(forChatId: chat.uniqueIdentifier, theme: theme)
         inputViewManager = ChatGroupInputViewManager(inputView: chatInputView,
                                                      chat: chat,
@@ -257,7 +338,8 @@ class ChatGroupController: PortraitChatController {
             guard let self = self else {
                 return text
             }
-            let composed = self.replyController.composeOutgoingText(text)
+            // KHANDAQ (26.11.2026): the members it mentions go in the block before the text, after a reply's header.
+            let composed = self.replyController.composeOutgoingText(self.textWithMentionBlock(text))
             // KHANDAQ (dup fix): purge the PERSISTED reply too — see ChatPrivateController
             self.replyController.savePending(forChatId: self.chat.uniqueIdentifier)
             return composed
@@ -273,9 +355,18 @@ class ChatGroupController: PortraitChatController {
             self.ngcVideoOverlay.setHighQuality(nextQuality)
         }
 
+        // KHANDAQ (redesign stage 3, E13): the members, the files and the settings are in the group dossier,
+        // opened from the header; search waits behind its button.
         updateGroupInfoBarButton()
-        updateMembersBarButton()
         installMessageToolsUI()
+        let flickBack = ChatFlickBack(controller: self, view: tableView)
+        flickBack.isCovered = { [weak self] in self?.reactionPopup.isVisible == true }
+        self.flickBack = flickBack
+        chatInputView.onTextChanged = { [weak self] _ in
+            self?.updateGroupComposeLimit()
+            self?.updateMentionPicker()
+        }
+        installMentionPicker()
 
         messagesToken = messages.addNotificationBlock { [weak self] _ in
             self?.handleMessagesChange()
@@ -293,6 +384,7 @@ class ChatGroupController: PortraitChatController {
 
             self.prepareGroupLiveMediaMonitoringIfNeeded()
             self.updateConnectionBanner()
+            self.refreshGroupAir(animated: true)
         }
 
         voicePlayerObserver = NotificationCenter.default.addObserver(
@@ -319,8 +411,10 @@ class ChatGroupController: PortraitChatController {
             }
             // Only the visible rows, and only their decoration: reloading the whole table here would
             // fight the scroll position every time a sync burst lands.
-            self.tableView.reloadRows(at: self.tableView.indexPathsForVisibleRows ?? [], with: .none)
+            self.tableView.reloadVisibleRowsKeepingSelection()
         }
+
+        startAirGroup()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -335,132 +429,102 @@ class ChatGroupController: PortraitChatController {
         submanagerGroups.refreshPeers(for: chat)
         updateLastReadDate()
         updateConnectionBanner()
-        updateGroupTitleView()
+        refreshGroupAir(animated: false)
+        // The screens pushed from here show only the chevron, and so does this one over the list: a long
+        // title would make UIKit fall back to the system "Back", which does not follow the in-app language.
+        navigationItem.backButtonDisplayMode = .minimal
+        let stack = navigationController?.viewControllers ?? []
+        if stack.count >= 2 {
+            stack[stack.count - 2].navigationItem.backButtonDisplayMode = .minimal
+        }
         delegate?.chatGroupControllerWillAppear(self)
-    }
-
-    /// KHANDAQ (Figma): group nav bar shows the name with a "N участников" subtitle underneath.
-    private func updateGroupTitleView() {
-        let name = (chat.groupTopic?.isEmpty == false ? chat.groupTopic : chat.groupName)
-            ?? String(localized: "group_chat_default_title")
-        let count = max(Int(submanagerGroups.peerCount(for: chat)), 1)
-
-        let titleLabel = UILabel()
-        titleLabel.text = name
-        titleLabel.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
-        titleLabel.textColor = theme.colorForType(.NormalText)
-        titleLabel.textAlignment = .center
-
-        let subtitleLabel = UILabel()
-        subtitleLabel.text = String(localized: "group_member_count_format", count)
-        subtitleLabel.font = UIFont.systemFont(ofSize: 12.0)
-        subtitleLabel.textColor = theme.colorForType(.FriendCellStatus)
-        subtitleLabel.textAlignment = .center
-
-        let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 0
-        navigationItem.titleView = stack
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         scrollToGlobalSearchTargetIfNeeded()
+        scrollToFirstUnreadIfNeeded()
         refreshPinnedBanner()   // KHANDAQ (#G5): restore the pinned-message banner if any.
     }
 
-    // KHANDAQ (#G5): pinned-message banner for group chats (mirrors ChatPrivateController).
-    private var pinnedBannerView: UIView? {
-        get { objc_getAssociatedObject(self, &ChatGroupController.pinBannerKey) as? UIView }
-        set { objc_setAssociatedObject(self, &ChatGroupController.pinBannerKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-    private var pinnedBannerLabel: UILabel? {
-        get { objc_getAssociatedObject(self, &ChatGroupController.pinLabelKey) as? UILabel }
-        set { objc_setAssociatedObject(self, &ChatGroupController.pinLabelKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
-    private static var pinBannerKey: UInt8 = 0
-    private static var pinLabelKey: UInt8 = 0
-    private static let pinnedBannerHeight: CGFloat = 46.0
+    /// KHANDAQ (ideas 1): on open, the log stands at the first unread message, the one under the band, as in
+    /// the conversation with one person. Once per screen; a jump to a search hit goes first and cancels it.
+    func scrollToFirstUnreadIfNeeded() {
+        guard let tableView = tableView, let index = unreadBand.takeJump() else {
+            return
+        }
 
+        if index >= visibleMessages {
+            visibleMessages = min(messages.count, index + Constants.MessagesPortionSize)
+            tableView.reloadData()
+        }
+        tableView.layoutIfNeeded()
+
+        // The index is a storage index: it is the row only while no search filters the log.
+        guard messageSearchQuery.isEmpty else {
+            return
+        }
+        // After the layout pass of viewDidAppear, as the search jump does (#126). A message that came in
+        // meanwhile moves the rows by one; the check keeps a list that shrank from a row it no longer has.
+        DispatchQueue.main.async {
+            guard index < tableView.numberOfRows(inSection: 0) else {
+                return
+            }
+            tableView.scrollToRow(at: IndexPath(row: index, section: 0), at: .middle, animated: false)
+        }
+    }
+
+    // KHANDAQ (#G5): the pinned message of the group (mirrors ChatPrivateController).
+    // KHANDAQ (redesign stage 3, E13): a quiet strip under the band, in the stack above the log, so the
+    // log no longer keeps room free under a floating card.
     func refreshPinnedBanner() {
         let pinnedId = ChatPinStore.pinnedMessageId(forChat: chat.uniqueIdentifier)
         var preview: String?
         if let pinnedId = pinnedId {
             for i in 0..<messages.count where messages[i].uniqueIdentifier == pinnedId {
-                let m = messages[i]
-                if let text = m.messageText?.text, !text.isEmpty {
-                    preview = MessageReplyHelper.plainBody(for: m) ?? text
-                } else if let file = m.messageFile {
-                    preview = "📎 " + (file.fileName ?? "")
-                } else {
-                    preview = "📌"
-                }
+                preview = ChatGroupController.pinnedPreview(for: messages[i])
                 break
             }
         }
         guard let text = preview else {
             if pinnedId != nil { ChatPinStore.clearPin(forChat: chat.uniqueIdentifier) }
-            pinnedBannerView?.isHidden = true
-            tableView?.contentInset.top = 0
-            tableView?.verticalScrollIndicatorInsets.top = 0
+            setPinnedStripVisible(false)
             return
         }
-        ensurePinnedBannerBuilt()
-        pinnedBannerLabel?.text = text
-        pinnedBannerView?.isHidden = false
-        if let banner = pinnedBannerView { view.bringSubview(toFront: banner) }
-        tableView?.contentInset.top = ChatGroupController.pinnedBannerHeight
-        tableView?.verticalScrollIndicatorInsets.top = ChatGroupController.pinnedBannerHeight
+        pinnedStrip.configure(text: text)
+        setPinnedStripVisible(true)
     }
 
-    private func ensurePinnedBannerBuilt() {
-        guard pinnedBannerView == nil else { return }
-        let banner = UIView()
-        banner.backgroundColor = theme.colorForType(.NormalBackground)
-        banner.isUserInteractionEnabled = true
-        banner.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pinnedBannerTapped)))
-
-        let accent = UIView()
-        accent.backgroundColor = theme.colorForType(.LinkText)
-
-        let title = UILabel()
-        title.text = String(localized: "chat_pin_action")
-        title.font = UIFont.systemFont(ofSize: 11.0, weight: .semibold)
-        title.textColor = theme.colorForType(.LinkText)
-
-        let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 14.0)
-        label.textColor = theme.colorForType(.NormalText)
-        label.lineBreakMode = .byTruncatingTail
-
-        let close = UIButton(type: .system)
-        if #available(iOS 13.0, *) { close.setImage(UIImage(systemName: "xmark"), for: .normal) } else { close.setTitle("✕", for: .normal) }
-        close.tintColor = theme.colorForType(.NormalText)
-        close.addTarget(self, action: #selector(pinnedBannerClosePressed), for: .touchUpInside)
-
-        let separator = UIView()
-        separator.backgroundColor = theme.colorForType(.SeparatorsAndBorders)
-
-        banner.addSubview(accent); banner.addSubview(title); banner.addSubview(label); banner.addSubview(close); banner.addSubview(separator)
-        view.addSubview(banner)
-
-        banner.snp.makeConstraints {
-            $0.top.equalTo(view.safeAreaLayoutGuide.snp.top)
-            $0.leading.trailing.equalTo(view)
-            $0.height.equalTo(ChatGroupController.pinnedBannerHeight)
+    private func setPinnedStripVisible(_ visible: Bool) {
+        guard pinnedStrip.isHidden == visible else {
+            return
         }
-        accent.snp.makeConstraints { $0.leading.equalTo(banner).offset(12.0); $0.top.equalTo(banner).offset(8.0); $0.bottom.equalTo(banner).offset(-8.0); $0.width.equalTo(3.0) }
-        close.snp.makeConstraints { $0.trailing.equalTo(banner).offset(-14.0); $0.centerY.equalTo(banner); $0.width.height.equalTo(24.0) }
-        title.snp.makeConstraints { $0.leading.equalTo(accent.snp.trailing).offset(10.0); $0.top.equalTo(banner).offset(6.0); $0.trailing.lessThanOrEqualTo(close.snp.leading).offset(-10.0) }
-        label.snp.makeConstraints { $0.leading.equalTo(accent.snp.trailing).offset(10.0); $0.top.equalTo(title.snp.bottom).offset(1.0); $0.trailing.lessThanOrEqualTo(close.snp.leading).offset(-10.0) }
-        separator.snp.makeConstraints { $0.leading.trailing.bottom.equalTo(banner); $0.height.equalTo(0.5) }
-
-        pinnedBannerView = banner
-        pinnedBannerLabel = label
+        let changes = {
+            self.pinnedStrip.isHidden = !visible
+            self.view.layoutIfNeeded()
+        }
+        if view.window != nil {
+            UIView.animate(withDuration: KQMotion.duration(KQMotion.layout), delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: changes, completion: nil)
+        }
+        else {
+            changes()
+        }
     }
 
-    @objc private func pinnedBannerTapped() {
+    private static func pinnedPreview(for message: OCTMessageAbstract) -> String {
+        if let text = message.messageText?.text, !text.isEmpty {
+            return MessageReplyHelper.plainBody(for: message) ?? GroupMentionHelper.parse(text).bodyText
+        }
+        if let file = message.messageFile {
+            if VoiceMessageHelper.isVoiceMessage(fileName: file.fileName, filePath: nil) {
+                return String(localized: "voice_message_label")
+            }
+            return file.fileName ?? String(localized: "chat_pinned_banner_title")
+        }
+        return String(localized: "chat_pinned_banner_title")
+    }
+
+    @objc func pinnedBannerTapped() {
         guard let id = ChatPinStore.pinnedMessageId(forChat: chat.uniqueIdentifier), let tableView = tableView else { return }
         var storageIndex: Int?
         for i in 0..<messages.count where messages[i].uniqueIdentifier == id { storageIndex = i; break }
@@ -477,7 +541,7 @@ class ChatGroupController: PortraitChatController {
         }
     }
 
-    @objc private func pinnedBannerClosePressed() {
+    @objc func pinnedBannerClosePressed() {
         ChatPinStore.clearPin(forChat: chat.uniqueIdentifier)
         refreshPinnedBanner()
     }
@@ -489,6 +553,9 @@ class ChatGroupController: PortraitChatController {
               let tableView = tableView else {
             return
         }
+
+        // KHANDAQ (ideas 1): the search jump takes priority over the first-unread jump.
+        unreadBand.takeJump()
 
         // KHANDAQ (#7): the target may be older than the loaded window — expand `visibleMessages` to
         // include its storage index before looking up the display row, otherwise the scroll no-ops.
@@ -523,7 +590,7 @@ class ChatGroupController: PortraitChatController {
                         return
                     }
                     UIView.animate(withDuration: 0.25, animations: {
-                        cell.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.25)
+                        cell.backgroundColor = KQColor.selected
                     }, completion: { _ in
                         UIView.animate(withDuration: 0.4) { cell.backgroundColor = .clear }
                     })
@@ -533,106 +600,58 @@ class ChatGroupController: PortraitChatController {
         }
     }
 
+    /// KHANDAQ (redesign stage 3, E13): the icon buttons of the design system, as in the conversation with
+    /// one person: live audio, live video and the search behind its button (rightBarButtonItems[0] is the
+    /// slot at the trailing edge). The members, the files and the settings are in the dossier, opened from
+    /// the header. The buttons are made once; the 2 second video poll only recolours them.
     func updateGroupInfoBarButton() {
-        let infoItem: UIBarButtonItem
-        if #available(iOS 13.0, *) {
-            infoItem = UIBarButtonItem(
-                    image: UIImage(named: "chat-header-info")?.withRenderingMode(.alwaysTemplate)
-                            ?? UIImage(systemName: "info"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.infoButtonPressed))
+        // While messages are being selected the right side holds their Cancel button; the 2-second
+        // video poll calls this too and used to swap it back for the header icons at once.
+        guard tableView?.isEditing != true else {
+            return
         }
-        else {
-            infoItem = UIBarButtonItem(
-                    title: String(localized: "group_info_button"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.infoButtonPressed))
-        }
-        infoItem.accessibilityLabel = String(localized: "group_info_title")
 
-        let liveAudioItem: UIBarButtonItem
-        if #available(iOS 13.0, *) {
-            liveAudioItem = UIBarButtonItem(
-                    // KHANDAQ (18.08): shared icon set — a bare Material mic, matching the 1:1 header's
-                    // bare paperclip/videocam/phone. The circled SF variants made the group header look
-                    // like a different app. Live state is shown by tint, not by a filled circle.
-                    image: UIImage(named: "chat-header-mic")?.withRenderingMode(.alwaysTemplate)
-                            ?? UIImage(systemName: submanagerGroups.isGroupLiveAudioActive() ? "mic.circle.fill" : "mic.circle"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.toggleLiveAudio))
+        if groupAudioItem == nil {
+            groupAudioItem = groupBarButton(icon: "mic", label: String(localized: "group_live_audio_toggle"),
+                                            identifier: "air.group.liveAudio", action: #selector(ChatGroupController.toggleLiveAudio))
+            groupVideoItem = groupBarButton(icon: "video", label: String(localized: "group_live_video_toggle"),
+                                            identifier: "air.group.liveVideo", action: #selector(ChatGroupController.toggleLiveVideo))
+            groupSearchItem = groupBarButton(icon: "search", label: String(localized: "air_chat_search"),
+                                             identifier: "air.group.search", action: #selector(ChatGroupController.groupSearchButtonPressed))
         }
-        else {
-            liveAudioItem = UIBarButtonItem(
-                    title: String(localized: "group_live_audio_toggle"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.toggleLiveAudio))
+        if let audio = groupAudioItem?.customView as? AirIconButton {
+            let active = submanagerGroups.isGroupLiveAudioActive()
+            audio.restingTint = active ? KQColor.live : KQColor.ink2
+            audio.accessibilityValue = active ? String(localized: "air_group_live_on") : nil
         }
-        liveAudioItem.accessibilityLabel = String(localized: "group_live_audio_toggle")
+        if let video = groupVideoItem?.customView as? AirIconButton {
+            let state = submanagerGroups.groupLiveVideoIconState(for: chat)
+            switch state {
+                case .active:
+                    video.restingTint = KQColor.live
+                case .incoming:
+                    video.restingTint = KQColor.transit
+                default:
+                    video.restingTint = KQColor.ink2
+            }
+            video.accessibilityLabel = liveVideoToolbarAccessibilityLabel(for: state)
+        }
 
-        let liveVideoItem: UIBarButtonItem
-        let videoIconState = submanagerGroups.groupLiveVideoIconState(for: chat)
-        if #available(iOS 13.0, *) {
-            liveVideoItem = UIBarButtonItem(
-                    image: liveVideoToolbarImage(for: videoIconState),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.toggleLiveVideo))
+        let items = [groupAudioItem, groupVideoItem, groupSearchItem].compactMap { $0 }
+        let current = navigationItem.rightBarButtonItems ?? []
+        if current.count != items.count || zip(current, items).contains(where: { $0 !== $1 }) {
+            navigationItem.rightBarButtonItems = items
+            installGroupTitleItem()
         }
-        else {
-            liveVideoItem = UIBarButtonItem(
-                    title: String(localized: "group_live_video_toggle"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.toggleLiveVideo))
-        }
-        liveVideoItem.accessibilityLabel = liveVideoToolbarAccessibilityLabel(for: videoIconState)
-
-        // KHANDAQ (user request 17.08): the group's files / audio / voice notes, same as a 1:1 chat.
-        let attachmentsItem: UIBarButtonItem
-        if #available(iOS 13.0, *) {
-            attachmentsItem = UIBarButtonItem(
-                    image: UIImage(named: "chat-header-attach")?.withRenderingMode(.alwaysTemplate)
-                            ?? UIImage(systemName: "paperclip"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.attachmentsButtonPressed))
-        }
-        else {
-            attachmentsItem = UIBarButtonItem(
-                    title: String(localized: "attachments_title"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.attachmentsButtonPressed))
-        }
-        attachmentsItem.accessibilityLabel = String(localized: "attachments_title")
-
-        navigationItem.rightBarButtonItems = [infoItem, attachmentsItem, liveVideoItem, liveAudioItem]
     }
 
-    @available(iOS 13.0, *)
-    private func liveVideoToolbarImage(for state: OCTGroupLiveVideoIconState) -> UIImage? {
-        // KHANDAQ (18.08): shared icon set — the bare Material videocam, like the 1:1 header. State is
-        // carried by tint alone; the circled SF variants were the last thing making this header look
-        // like a different app.
-        let symbolName = (state == .active) ? "video.circle.fill" : "video.circle"
-        guard let image = UIImage(named: "chat-header-video")?.withRenderingMode(.alwaysTemplate)
-                ?? UIImage(systemName: symbolName) else {
-            return nil
-        }
-
-        switch state {
-        case .active:
-            // KHANDAQ design: brand accent for the active live-video state (was Apple systemGreen).
-            return image.withTintColor(UIColor(red: 0.01, green: 0.61, blue: 0.49, alpha: 1.0), renderingMode: .alwaysOriginal)
-        case .incoming:
-            return image.withTintColor(.systemOrange, renderingMode: .alwaysOriginal)
-        default:
-            return image
-        }
+    private func groupBarButton(icon: String, label: String, identifier: String, action: Selector) -> UIBarButtonItem {
+        let button = AirIconButton(icon: icon, label: label)
+        button.accessibilityIdentifier = identifier
+        button.addTarget(self, action: action, for: .touchUpInside)
+        let item = UIBarButtonItem(customView: button)
+        item.accessibilityLabel = label
+        return item
     }
 
     private func liveVideoToolbarAccessibilityLabel(for state: OCTGroupLiveVideoIconState) -> String {
@@ -710,15 +729,11 @@ class ChatGroupController: PortraitChatController {
             return
         }
 
-        if let peerName = submanagerGroups.primaryRecentIncomingGroupLiveVideoPeerName(for: chat),
-           !peerName.isEmpty {
-            let format = String(localized: "group_live_video_streams_format")
-            ngcVideoOverlay.setStreamInfo(String(format: format, streamCount, peerName))
-        } else {
-            let unknownPeer = String(localized: "group_live_video_stream_unknown_peer")
-            let format = String(localized: "group_live_video_streams_format")
-            ngcVideoOverlay.setStreamInfo(String(format: format, streamCount, unknownPeer))
-        }
+        // String(localized:) formats by itself: the count and the name go to it once (formatting its
+        // result again had already lost both).
+        let peerName = submanagerGroups.primaryRecentIncomingGroupLiveVideoPeerName(for: chat) ?? ""
+        let shownName = peerName.isEmpty ? String(localized: "group_live_video_stream_unknown_peer") : peerName
+        ngcVideoOverlay.setStreamInfo(String(localized: "group_live_video_streams_format", UInt64(streamCount), shownName as NSString))
     }
 
     @objc func toggleLiveVideo() {
@@ -831,32 +846,6 @@ class ChatGroupController: PortraitChatController {
         return true
     }
 
-    func updateMembersBarButton() {
-        let membersItem: UIBarButtonItem
-        if #available(iOS 13.0, *) {
-            membersItem = UIBarButtonItem(
-                    image: UIImage(named: "chat-header-members")?.withRenderingMode(.alwaysTemplate)
-                            ?? UIImage(systemName: "person.2"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.membersButtonPressed))
-        }
-        else {
-            membersItem = UIBarButtonItem(
-                    title: String(localized: "group_member_list_title"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(ChatGroupController.membersButtonPressed))
-        }
-        membersItem.accessibilityLabel = String(localized: "group_member_list_title")
-        navigationItem.leftItemsSupplementBackButton = true
-        navigationItem.leftBarButtonItem = membersItem
-    }
-
-    @objc func membersButtonPressed() {
-        toggleMembersDrawer()
-    }
-
     @objc func attachmentsButtonPressed() {
         let attachments = ChatAttachmentsController(theme: theme, chat: chat,
                                                     submanagerObjects: submanagerObjects)
@@ -889,28 +878,45 @@ class ChatGroupController: PortraitChatController {
         delegate?.chatGroupControllerWillDisappear(self)
     }
 
-    override func keyboardWillShowAnimated(keyboardFrame frame: CGRect) {
-        super.keyboardWillShowAnimated(keyboardFrame: frame)
-        chatInputViewBottomConstraint?.update(offset: -frame.size.height)
-    }
-
-    override func keyboardWillHideAnimated(keyboardFrame frame: CGRect) {
-        super.keyboardWillHideAnimated(keyboardFrame: frame)
-        var offset: CGFloat = 0
-        if #available(iOS 11.0, *) {
-            offset = -(UIApplication.shared.keyWindow?.safeAreaInsets.bottom ?? 20)
-        }
-        chatInputViewBottomConstraint?.update(offset: offset)
-    }
-
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let maxHeight = view.bounds.height * 0.4
         chatInputView.maxHeight = maxHeight
+        updateGroupTitleWidth()
+
+        // KHANDAQ (beta 8251): the keyboard follows a drag of the log from the moment the finger leaves the
+        // log, not only once it reaches the keyboard under the reply preview and the field (ChatPrivateController).
+        if #available(iOS 17.0, *) {
+            let padding = max(0, chatInputView.frame.maxY - replyController.previewView.frame.minY)
+            if view.keyboardLayoutGuide.keyboardDismissPadding != padding {
+                view.keyboardLayoutGuide.keyboardDismissPadding = padding
+            }
+        }
 
         if isMembersDrawerOpen {
             membersDrawerLeadingConstraint?.update(offset: 0)
         }
+    }
+
+    /// KHANDAQ (redesign stage 3, E13): when you may only read, the bar that says so takes the place of the
+    /// field, the reply preview and the keyboard; the log reaches down to it.
+    func setGroupReadOnly(_ readOnly: Bool) {
+        guard readOnlyBar.isHidden == readOnly else {
+            return
+        }
+        if readOnly {
+            _ = chatInputView.resignFirstResponder()
+            replyController.clear()
+            tableViewToChatInputConstraint.deactivate()
+            tableToReadOnlyConstraint.activate()
+        }
+        else {
+            tableToReadOnlyConstraint.deactivate()
+            tableViewToChatInputConstraint.activate()
+        }
+        chatInputView.isHidden = readOnly
+        readOnlyBar.isHidden = !readOnly
+        view.setNeedsLayout()
     }
 
     func toggleMembersDrawer() {
@@ -1029,14 +1035,15 @@ extension ChatGroupController: UITableViewDataSource {
         }
 
         if message.groupSystemMessage {
+            // KHANDAQ (redesign stage 3, E13): a quiet line of the log, centred, in the third ink.
             let cell = tableView.dequeueReusableCell(withIdentifier: "groupSystemCell", for: indexPath)
-            // Transparent so the doodle chat background shows through (matches the message cells).
             cell.backgroundColor = .clear
             cell.contentView.backgroundColor = .clear
             cell.selectionStyle = .none
             cell.textLabel?.numberOfLines = 0
-            cell.textLabel?.font = UIFont.italicSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize)
-            cell.textLabel?.textColor = theme.colorForType(.FriendCellStatus)
+            cell.textLabel?.font = KQFont.font(.caption)
+            cell.textLabel?.adjustsFontForContentSizeCategory = true
+            cell.textLabel?.textColor = KQColor.ink3
             cell.textLabel?.textAlignment = .center
             cell.textLabel?.text = message.messageText?.text ?? ""
             return cell
@@ -1048,82 +1055,82 @@ extension ChatGroupController: UITableViewDataSource {
             return cell
         }
 
-        if message.isOutgoing() {
-            let cell = tableView.dequeueReusableCell(withIdentifier: ChatOutgoingTextCell.staticReuseIdentifier, for: indexPath) as! ChatOutgoingTextCell
-            let model = ChatOutgoingTextCellModel()
-            let parsed = GroupMentionHelper.parse(message.messageText?.text)
-            // KHANDAQ (#iOS forward): clean stacked/legacy "↪ Переслано от (null)" at display (no-op otherwise).
-            model.message = MessageReplyHelper.normalizeForwardedHeader(parsed.bodyText)
-            // KHANDAQ: render shared location as a map bubble in groups too (parity with 1:1 +
-            // Android — both use the "khandaq-location:lat,lon" wire format).
-            if let location = LocationMessage.parse(parsed.bodyText) {
-                model.locationLatitude = location.latitude
-                model.locationLongitude = location.longitude
-            }
-            model.mentionHandles = parsed.mentions.map { $0.handle }
-            model.replyMeta = parsed.reply
-            attachReplyQuoteHandler(to: model, messages: messages)
-            model.searchHighlight = highlight
-            model.dateString = dateText
-            model.delivered = (message.messageText?.isDelivered ?? false) || (message.messageText?.groupSyncConfirmations ?? 0) > 0
-            model.dateSeparator = daySeparatorString(forDisplayIndex: indexPath.row)
-            model.reactionsDisplay = ChatReactionsFormat.display(from: message.reactionsJSON)
-            // KHANDAQ (#208): own group text with a shared message_id is editable (not replies/location).
-            let editIdOK = (message.messageText?.messageId ?? 0) != 0
-            model.canEdit = editIdOK && model.replyMeta == nil && !model.hasLocation
-            // KHANDAQ (#H2): «изменено» rendered as a small dim suffix by the cell, not appended text.
-            model.edited = message.edited
-            cell.delegate = self
-            cell.replySwipeDelegate = self
-            cell.setupWithTheme(theme, model: model)
-            return cell
-        }
-
-        let cell = tableView.dequeueReusableCell(withIdentifier: ChatIncomingTextCell.staticReuseIdentifier, for: indexPath) as! ChatIncomingTextCell
-        let model = ChatBaseTextCellModel()
+        // KHANDAQ (redesign stage 3, E13): a transcript entry (AirEntryTextCell) as in the conversation
+        // with one person: the time column, the author over the first entry of a run in the tone of that
+        // member, the mark of our own messages, and the row tinted where someone named you.
+        let cell = tableView.dequeueReusableCell(withIdentifier: AirEntryTextCell.staticReuseIdentifier, for: indexPath) as! AirEntryTextCell
+        let model = AirEntryTextCellModel()
         let parsed = GroupMentionHelper.parse(message.messageText?.text)
         let body = parsed.bodyText
         model.mentionHandles = parsed.mentions.map { $0.handle }
+        model.mentions = parsed.mentions
+        let mentions = parsed.mentions
+        model.onMentionTap = { [weak self] key, source in
+            self?.openMentioned(key: key, mentions: mentions, from: source)
+        }
+        model.privateNote = message.groupPrivateMessage ? privateNote(for: message) : nil
         if let location = LocationMessage.parse(body) {
-            // Map bubble (the cell shows the map + coords; the per-peer header isn't shown inline for
-            // location, same as 1:1). Cross-platform: matches the Android "khandaq-location:" format.
+            // Cross-platform: matches the Android "khandaq-location:" format.
             model.locationLatitude = location.latitude
             model.locationLongitude = location.longitude
-        }
-        else if let header = peerHeader(for: message) {
-            // KHANDAQ (re-review 2026-08-22, KQ-03): a relayed row naming an author whose signing key
-            // has gone stale is kept but not attributed. Any other member could have produced it, and
-            // a "sender not verified" marker beside a familiar name is easy to overlook — so the name
-            // is replaced rather than annotated. The bubble keeps its unverified marker as well.
-            let attributable = submanagerGroups.isGroupMessageAttributable(message, in: chat)
-            let shownHeader = attributable ? header : String(localized: "group_msg_relayed_unattributed")
-            model.message = "\(shownHeader)\n\(MessageReplyHelper.normalizeForwardedHeader(body))"
-            // KHANDAQ (Figma): per-peer colored sender header, keyed by the frozen display name.
-            model.senderHeaderLength = shownHeader.count
-            model.senderColor = attributable
-                ? GroupPeerColors.color(forName: peerName(for: message) ?? header)
-                : nil
+            model.message = String(format: "%.5f, %.5f", location.latitude, location.longitude)
         }
         else {
+            // KHANDAQ (#iOS forward): clean stacked/legacy forward headers at display (no-op otherwise).
             model.message = MessageReplyHelper.normalizeForwardedHeader(body)
         }
-        model.replyMeta = parsed.reply
+        model.replyMeta = deletedReplyTargets.marked(parsed.reply, of: message, in: messages)
         attachReplyQuoteHandler(to: model, messages: messages)
         model.searchHighlight = highlight
         model.dateString = dateText
         model.dateSeparator = daySeparatorString(forDisplayIndex: indexPath.row)
-        model.reactionsDisplay = ChatReactionsFormat.display(from: message.reactionsJSON)
-        // KHANDAQ (#208/#H2): peer can edit their own group message → cell shows a small dim «изменено».
+        model.transcriptMarks = true
+        // KHANDAQ (ideas 1): the "Unread messages" band over the first unread message.
+        model.unreadSeparator = unreadBand.marks(message.uniqueIdentifier)
+        model.reactionChips = ChatReactionsFormat.chips(from: message.reactionsJSON)
+        // KHANDAQ (#208/#H2): «edited» is a small dim suffix drawn by the cell, not appended text.
         model.edited = message.edited
-        // KHANDAQ (audit#2 finding 1): a history-synced row names an author the transport never
-        // authenticated — only the peer that RELAYED it. Say so on the bubble unless a signature over
-        // this exact message says otherwise. Live rows are unaffected: they arrive authenticated.
-        model.senderUnverified = message.groupHistorySync
-            && !message.groupSystemMessage
-            && !submanagerGroups.isGroupMessageAuthorVerified(message, in: chat)
+        model.timeText = dateText
+
+        if message.isOutgoing() {
+            model.isOutgoing = true
+            // KHANDAQ (#208): own group text with a shared message_id is editable (not replies/location).
+            let editIdOK = (message.messageText?.messageId ?? 0) != 0
+            model.canEdit = editIdOK && model.replyMeta == nil && !model.hasLocation
+            model.status = AirGroupTranscript.status(pending: message.groupPendingSend,
+                                                     delivered: message.messageText?.isDelivered ?? false,
+                                                     confirmations: message.messageText?.groupSyncConfirmations ?? 0)
+            if let id = message.uniqueIdentifier {
+                model.previousStatus = groupStatusMemory[id]
+                groupStatusMemory[id] = model.status
+            }
+        }
+        else {
+            // KHANDAQ (audit#2 finding 1): a history-synced row names an author the transport never
+            // authenticated, only the peer that RELAYED it. Say so unless a signature over this exact
+            // message says otherwise. Live rows are unaffected: they arrive authenticated.
+            model.senderUnverified = message.groupHistorySync
+                && !message.groupSystemMessage
+                && !submanagerGroups.isGroupMessageAuthorVerified(message, in: chat)
+        }
+        configureGroupEntry(model, message: message, row: indexPath.row)
+
         cell.delegate = self
         cell.replySwipeDelegate = self
         cell.setupWithTheme(theme, model: model)
+        // After the setup: it clears the content colour of every reused row.
+        if message.groupPrivateMessage {
+            // KHANDAQ (26.11.2026): a private message has a ground of its own, whatever it names.
+            cell.contentView.backgroundColor = KQColor.privateSoft
+            cell.accessibilityHint = nil
+        }
+        else if !message.isOutgoing(), groupMessageMentionsMe(parsed.mentions) {
+            cell.contentView.backgroundColor = KQColor.selected
+            cell.accessibilityHint = String(localized: "air_group_mentions_you")
+        }
+        else {
+            cell.accessibilityHint = nil
+        }
         return cell
     }
 }
@@ -1150,6 +1157,8 @@ extension ChatGroupController: UITableViewDelegate {
 
     // KHANDAQ (#119): reload + jump to the newest message when WE just sent it (Telegram-style).
     func handleMessagesChange() {
+        // KHANDAQ (inbox #10, 27.11): a removal among them may be quoted by a reply on screen.
+        deletedReplyTargets.reset()
         tableView?.reloadData()
         scrollToNewestIfOwnOutgoing()
     }
@@ -1222,39 +1231,26 @@ extension ChatGroupController: UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
         let entry = messageEntry(atDisplayIndex: indexPath.row)
-        let message = entry.message
-
         if messageSearchQuery.isEmpty, isMergedCaptionRow(storageIndex: entry.storageIndex) {
             return 0.0
         }
 
+        // KHANDAQ (redesign stage 3, E8): a photo or video entry sizes itself like every other row; its
+        // preview box has its size from the file before the image loads (prepareGroupFileCell).
+        return UITableViewAutomaticDimension
+    }
+
+    /// The size of the preview of a photo or a video that can be shown inline: ours, or theirs once it
+    /// is here. Of any size (0.2.61): the preview reads one frame or a downsampled photo, never the whole
+    /// file, and a video of 20 MB or more had been a bare file row instead.
+    func inlinePreviewSize(for message: OCTMessageAbstract) -> CGSize? {
         guard let messageFile = message.messageFile,
               message.isOutgoing() || messageFile.fileType == .ready,
-              let file = messageFile.filePath(),
-              messageFile.fileSize < Constants.MaxImageSizeToShowInline else {
-            return UITableViewAutomaticDimension
+              KhandaqCommunity.fileHold(of: message, in: chat) == .none,
+              let file = messageFile.filePath() else {
+            return nil
         }
-
-        guard let size = inlineMediaSize(forFileAt: file, messageFile: messageFile) else {
-            return UITableViewAutomaticDimension
-        }
-        let box = LoadingImageView.previewBox(for: size)
-        var height = box.height + 16.0
-        if messageSearchQuery.isEmpty,
-           let captionMsg = captionMessage(forFileAtStorageIndex: entry.storageIndex),
-           let caption = MessageReplyHelper.plainBody(for: captionMsg), !caption.isEmpty {
-            // KHANDAQ (#52): height must match the stripped (markup-free) caption text.
-            height += ChatGenericFileCell.captionHeight(for: caption, width: box.width)
-        }
-        // KHANDAQ (18 Aug): reserve the reaction chips line too (parity with 1:1) — without it the
-        // chips are clipped by the explicit row height and a reaction on media looks like a no-op.
-        height += ChatGenericFileCell.reactionsHeight(
-                for: ChatReactionsFormat.display(from: message.reactionsJSON))
-        // KHANDAQ (#99): media rows have an explicit height; add the separator band on a day boundary.
-        if daySeparatorString(forDisplayIndex: indexPath.row) != nil {
-            height += ChatMovableDateCell.daySeparatorReservedHeight
-        }
-        return height
+        return inlineMediaSize(forFileAt: file, messageFile: messageFile)
     }
 
     /// Pixel size of an inline photo/video, or nil if the file isn't displayable media. Falls back to a
@@ -1304,6 +1300,8 @@ extension ChatGroupController: UITableViewDelegate {
         }
         guard caption.messageFile == nil,
               !caption.groupSystemMessage,
+              // KHANDAQ (26.11.2026): a private message is never the caption of a file sent to the group.
+              !caption.groupPrivateMessage,
               let text = caption.messageText?.text, !text.isEmpty,
               caption.isOutgoing() == file.isOutgoing(),
               caption.groupSenderPeerId == file.groupSenderPeerId,
@@ -1315,14 +1313,14 @@ extension ChatGroupController: UITableViewDelegate {
     }
 
     /// KHANDAQ (#122): true only if the file message is actually rendered inline (downloaded/ready,
-    /// recognized media, within the inline size limit) — mirrors the heightForRowAt gate. A caption is
+    /// recognized media) — mirrors the heightForRowAt gate. A caption is
     /// merged into its file ONLY when this holds; otherwise it would vanish behind a failed/generic-file
     /// bubble.
     func isFileDisplayedInline(_ fileMessage: OCTMessageAbstract) -> Bool {
         guard let messageFile = fileMessage.messageFile,
               fileMessage.isOutgoing() || messageFile.fileType == .ready,
+              KhandaqCommunity.fileHold(of: fileMessage, in: chat) == .none,
               let path = messageFile.filePath(),
-              messageFile.fileSize < Constants.MaxImageSizeToShowInline,
               inlineMediaSize(forFileAt: path, messageFile: messageFile) != nil else {
             return false
         }
@@ -1460,27 +1458,26 @@ private extension ChatGroupController {
         // KHANDAQ (#209): swipe-to-reply on group media/voice bubbles (delegate was text-only).
         cell.replySwipeDelegate = self
 
-        if incoming, let peerName = peerName(for: message), !model.isVoiceMessage {
-            // KHANDAQ (re-review 2026-08-22, KQ-03): the same rule the text bubble applies, and the
-            // case that matters more. A file record can never carry a signature — the 0x03 packet has
-            // no signed form — so a stale-key author's file row is the cheapest thing in the protocol
-            // to put somebody else's name on.
-            let shownName = submanagerGroups.isGroupMessageAttributable(message, in: chat)
-                ? peerName
-                : String(localized: "group_msg_relayed_unattributed")
-            model.fileName = "\(shownName)\n\(messageFile.fileName ?? "")"
-        }
-
+        // KHANDAQ (redesign stage 3, E8): the author goes over the entry as over a text, by the same
+        // rule (KQ-03): a file record never carries a signature, so a stale-key author's file is named
+        // as unconfirmed, never as somebody.
         model.dateString = dateText
+        model.timeText = dateText
         model.dateSeparator = daySeparatorString(forDisplayIndex: indexPath.row)
+        model.transcriptMarks = true
+        model.unreadSeparator = unreadBand.marks(message.uniqueIdentifier)
+        configureGroupEntry(model, message: message, row: indexPath.row)
 
         cell.setupWithTheme(theme, model: model)
 
-        if messageFile.fileType == .loading && messageFile.groupTransferProgress > 0 {
+        // KHANDAQ (0.2.57, SPEC-community item 6): a file that waits for Accept has no bar.
+        let waits = KhandaqCommunity.fileHold(of: message, in: chat) != .none
+
+        if !waits && messageFile.fileType == .loading && messageFile.groupTransferProgress > 0 {
             cell.updateProgress(CGFloat(messageFile.groupTransferProgress))
         }
 
-        if messageFile.fileType == .loading {
+        if !waits && messageFile.fileType == .loading {
             let bridge = ChatGroupProgressBridge()
             cell.progressObject = bridge
             bridge.observe(message)
@@ -1497,12 +1494,20 @@ private extension ChatGroupController {
         guard let messageFile = message.messageFile else {
             return
         }
+        // KHANDAQ (0.2.57, SPEC-community item 6): a file of someone else in Khandaq Community that waits for
+        // Accept is not opened by any parser before the tap, the player that reads a voice's length included.
+        let hold = KhandaqCommunity.fileHold(of: message, in: chat)
 
         model.fileName = messageFile.fileName
         model.fileSizeBytes = messageFile.fileSize
-        model.fileSize = ByteCountFormatter.string(fromByteCount: messageFile.fileSize, countStyle: .file)
+        // KHANDAQ (redesign stage 3, E8): in the language chosen in the app, which ByteCountFormatter ignores.
+        model.fileSize = AirByteSize.text(messageFile.fileSize)
         model.fileUTI = inferredFileUTI(for: messageFile)
-        model.reactionsDisplay = ChatReactionsFormat.display(from: message.reactionsJSON)
+        model.reactionChips = ChatReactionsFormat.chips(from: message.reactionsJSON)
+        // KHANDAQ (redesign stage 3, E8): the preview box takes its size before the image loads, so the
+        // row sizes itself once; the bar starts where the transfer is.
+        model.previewSize = inlinePreviewSize(for: message)
+        model.transferProgress = messageFile.groupTransferProgress
 
         // Telegram-style merged caption (the text message sent right after this file).
         if messageSearchQuery.isEmpty {
@@ -1524,9 +1529,15 @@ private extension ChatGroupController {
 
         if isVoice {
             model.fileName = VoiceMessageHelper.displayFileName(for: messageFile.fileName)
-            if messageFile.fileType == .ready, let path = messageFile.filePath() {
+            if hold == .none, messageFile.fileType == .ready, let path = messageFile.filePath() {
                 model.voiceDuration = VoiceMessageHelper.audioDuration(at: path)
             }
+        }
+        // KHANDAQ (tester 8263): an audio file that is here plays in its entry, as in a chat with a person.
+        model.isAudioFile = hold == .none && messageFile.fileType == .ready
+            && VoiceMessageHelper.isInlineAudioFile(fileName: messageFile.fileName, filePath: messageFile.filePath())
+        if model.isAudioFile, let path = messageFile.filePath() {
+            model.voiceDuration = VoiceMessageHelper.cachedAudioDuration(at: path)
         }
 
         switch messageFile.fileType {
@@ -1575,6 +1586,32 @@ private extension ChatGroupController {
             self?.presentFilePreview(for: message)
         }
 
+        if model.isAudioFile {
+            // KHANDAQ (tester 8263): the play button of an audio file plays it here; one the player does not
+            // read opens as before, in QuickLook.
+            model.voicePlayToggleHandle = { [weak self] in
+                guard let self = self,
+                      let path = message.messageFile?.filePath(),
+                      message.messageFile?.fileType == .ready else {
+                    return
+                }
+                if ChatVoiceMessagePlayer.shared.togglePlayback(messageId: message.uniqueIdentifier, filePath: path, atOwnSpeed: true) {
+                    self.refreshVisibleVoiceCells(for: message.uniqueIdentifier)
+                }
+                else {
+                    self.presentFilePreview(for: message)
+                }
+            }
+            model.voiceSeekHandle = { fraction in
+                guard let path = message.messageFile?.filePath(),
+                      message.messageFile?.fileType == .ready else {
+                    return
+                }
+                ChatVoiceMessagePlayer.shared.seek(
+                    messageId: message.uniqueIdentifier, filePath: path, fraction: fraction)
+            }
+        }
+
         if isVoice {
             model.voicePlayToggleHandle = { [weak self] in
                 guard let self = self,
@@ -1596,10 +1633,27 @@ private extension ChatGroupController {
                     messageId: message.uniqueIdentifier, filePath: path, fraction: fraction)
             }
         }
+
+        // KHANDAQ (0.2.57, SPEC-community item 6): in Khandaq Community a file of someone else waits for
+        // Accept: its name and size, nothing to see or play until the tap.
+        KhandaqCommunity.shapeEntry(model, hold: hold) { [weak self] in
+            self?.takeCommunityFile(message)
+        }
+    }
+
+    /// Accept on a file of Khandaq Community that waited: from now on it is a file like any other, with its
+    /// picture, its caption and its bar.
+    func takeCommunityFile(_ message: OCTMessageAbstract) {
+        guard !message.isInvalidated else {
+            return
+        }
+        KhandaqCommunity.take(message)
+        tableView.reloadVisibleRowsKeepingSelection()
     }
 
     func presentFilePreview(for message: OCTMessageAbstract) {
         guard let messageFile = message.messageFile,
+              KhandaqCommunity.fileHold(of: message, in: chat) == .none,
               !VoiceMessageHelper.isVoiceMessage(fileName: messageFile.fileName, filePath: messageFile.filePath()) else {
             return
         }
@@ -1609,7 +1663,10 @@ private extension ChatGroupController {
             return
         }
 
-        let qlDataSource = FilePreviewControllerDataSource(chat: chat, submanagerObjects: submanagerObjects)
+        // KHANDAQ (0.2.57, SPEC-community item 6): the gallery and QuickLook pass over files that wait.
+        let qlDataSource = FilePreviewControllerDataSource(chat: chat,
+                                                          submanagerObjects: submanagerObjects,
+                                                          excludingMessageIds: KhandaqCommunity.heldMessageIds(in: chat, objects: submanagerObjects))
         guard let index = qlDataSource.indexOfMessage(message), index >= 0 else {
             return
         }
@@ -1628,7 +1685,7 @@ private extension ChatGroupController {
         preview.dataSource = qlDataSource
         preview.dataSourceStorage = qlDataSource
         preview.currentPreviewItemIndex = index
-        present(preview, animated: true, completion: nil)
+        QuickLookPreviewController.present(preview, from: self)
     }
 
     func handleVoicePlayerStateChange(_ notification: Notification) {
@@ -1660,56 +1717,21 @@ private extension ChatGroupController {
             fileCell.refreshVoicePlaybackState(theme: theme)
         }
     }
+}
 
-    func peerHeader(for message: OCTMessageAbstract) -> String? {
-        guard message.groupSenderPeerId > 0 else {
-            // KHANDAQ (audit F-6): a history-synced row whose author isn't in our roster right now has
-            // peer id 0, so there is no role to look up — show the name frozen on the row rather than
-            // an anonymous bubble.
-            if message.groupHistorySync, let frozen = peerName(for: message), !frozen.isEmpty {
-                return frozen
-            }
-
-            return nil
-        }
-
-        let name = peerName(for: message) ?? String(localized: "group_peer_fallback_format", message.groupSenderPeerId)
-        let role = submanagerGroups.peerRole(withId: UInt32(message.groupSenderPeerId), in: chat)
-        return "\(name) · \(role.localizedName)"
-    }
-
+// Internal: the transcript entries in ChatGroupController+Air.swift name authors with it too.
+extension ChatGroupController {
     func peerName(for message: OCTMessageAbstract) -> String? {
         // KHANDAQ (#42): prefer the name FROZEN on the message at receipt (resolved then by the STABLE
-        // sender pubkey). The live peerId lookup below is unreliable after an app restart (the group
-        // roster has not re-synced yet → generic "Участник N") and whenever the volatile peerId has
+        // sender pubkey). The live peerId lookup after it is unreliable after an app restart (the group
+        // roster has not re-synced yet → the generic "Member N" fallback) and whenever the volatile peerId has
         // since been reused by another peer. That made stored messages change sender/name on relaunch.
-        if let stored = message.messageText?.groupPeerName, !stored.isEmpty {
-            return stored
-        }
         // KHANDAQ (#82): FILE messages freeze their sender name separately (OCTMessageFile.groupPeerName).
-        if let storedFile = message.messageFile?.groupPeerName, !storedFile.isEmpty {
-            return storedFile
-        }
-
-        guard message.groupSenderPeerId > 0 else {
-            return nil
-        }
-
-        if let peers = submanagerGroups.peers(for: chat) {
-            for i in 0..<peers.count {
-                guard let peer = peers[UInt(i)] as? OCTGroupPeer else {
-                    continue
-                }
-
-                if peer.peerId == message.groupSenderPeerId, let name = peer.peerName, !name.isEmpty {
-                    return name
-                }
-            }
-        }
-
-        return String(localized: "group_peer_fallback_format", message.groupSenderPeerId)
+        return AirGroupTranscript.peerName(of: message, in: chat, groups: submanagerGroups)
     }
+}
 
+private extension ChatGroupController {
     func updateLastReadDate() {
         submanagerObjects.change(chat, lastReadDateInterval: Date().timeIntervalSince1970)
         // KHANDAQ (#54): opening the group also clears the separate in-group private-message unread
@@ -1755,22 +1777,21 @@ private extension ChatGroupController {
             bannerText = String(localized: "group_disconnected_banner")
         }
 
-        // KHANDAQ (#iOS group-connecting note): a subtle centered rounded chip (same surface as the 1:1
-        // offline note / ChatFauxOfflineHeaderView) instead of raw red text that clipped its 2nd line.
-        // Dark translucent pill + light 12pt text, measured at a capped width so the long
-        // "…отправятся после соединения." wraps instead of being cut off.
+        // KHANDAQ (#iOS group-connecting note): a subtle centered rounded chip, measured at a capped width
+        // so a long note wraps instead of being cut off.
+        // KHANDAQ (redesign stage 3, E13): in the tokens of the design system, sunken with the second ink.
         let maxLabelWidth: CGFloat = 290
-        let hInset: CGFloat = 12, vInset: CGFloat = 6, sideMargin: CGFloat = 16, topGap: CGFloat = 10
+        let hInset: CGFloat = KQSpace.x12, vInset: CGFloat = KQSpace.x6, sideMargin: CGFloat = KQSpace.x16, topGap: CGFloat = KQSpace.x10
 
         let container = UIView()
         let chip = UIView()
-        chip.backgroundColor = UIColor(white: 0.0, alpha: 0.28)
-        chip.layer.cornerRadius = 13
+        chip.backgroundColor = KQColor.sunken
+        chip.layer.cornerRadius = KQRadius.card
         chip.layer.masksToBounds = true
 
         let label = UILabel()
-        label.font = UIFont.khandaqFontWithSize(12.0, weight: .light)
-        label.textColor = UIColor(white: 1.0, alpha: 0.9)
+        label.font = KQFont.font(.caption)
+        label.textColor = KQColor.ink2
         label.textAlignment = .center
         label.numberOfLines = 0
         label.preferredMaxLayoutWidth = maxLabelWidth
@@ -1814,11 +1835,12 @@ private extension ChatGroupController {
             return
         }
 
-        guard let file = messageFile.filePath() else {
+        // KHANDAQ (0.2.57, SPEC-community item 6): nothing of a file that waits for Accept is decoded.
+        guard KhandaqCommunity.fileHold(of: message, in: chat) == .none else {
             return
         }
 
-        if messageFile.fileSize >= Constants.MaxImageSizeToShowInline {
+        guard let file = messageFile.filePath() else {
             return
         }
 
@@ -1874,11 +1896,8 @@ private extension ChatGroupController {
                 result = CGSize(width: abs(transformed.width), height: abs(transformed.height))
             }
         }
-        else if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
-                let height = props[kCGImagePropertyPixelHeight] as? CGFloat {
-            result = CGSize(width: width, height: height)
+        else if let size = ChatFileMediaLoader.imagePixelSize(at: path) {
+            result = size
         }
 
         // Only cache a real measurement; a transient failure (e.g. file still downloading) must not
@@ -1927,50 +1946,15 @@ private extension ChatGroupController {
     }
 
     func inferredFileUTI(for messageFile: OCTMessageFile) -> String? {
-        if let uti = messageFile.fileUTI, !uti.isEmpty {
-            return uti
-        }
-
-        guard let fileName = messageFile.fileName else {
-            return nil
-        }
-
-        let ext = (fileName as NSString).pathExtension
-        guard !ext.isEmpty else {
-            return nil
-        }
-
-        guard !ext.isEmpty,
-              let uti = UTTypeCreatePreferredIdentifierForTag(
-                kUTTagClassFilenameExtension,
-                ext as CFString,
-                nil
-              )?.takeRetainedValue() as String? else {
-            return nil
-        }
-
-        return uti
+        return ChatFileMediaLoader.inferredUTI(for: messageFile)
     }
 
     func loadImageForCellAtIndexPath(_ indexPath: IndexPath, fromFile: String) {
         DispatchQueue.global(qos: .default).async { [weak self] in
-            guard var image = UIImage(contentsOfFile: fromFile) else {
+            guard let image = ChatFileMediaLoader.downsampledImage(at: fromFile,
+                                                                   maxPixelSide: Constants.MaxInlineImageSide) else {
                 return
             }
-
-            var size = image.size
-            guard size.width > 0 || size.height > 0 else {
-                return
-            }
-
-            let delta = (size.width > size.height)
-                ? (Constants.MaxInlineImageSide / size.width)
-                : (Constants.MaxInlineImageSide / size.height)
-
-            size.width *= delta
-            size.height *= delta
-
-            image = image.scaleToSize(size)
             self?.imageCache.setObject(image, forKey: fromFile as AnyObject)
 
             DispatchQueue.main.async {
@@ -1989,20 +1973,18 @@ private extension ChatGroupController {
     static func makeMessagesResults(for chat: OCTChat,
                                     submanagerObjects: OCTSubmanagerObjects,
                                     showSystemMessages: Bool) -> Results<OCTMessageAbstract> {
+        // KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): a private message stands in the feed too, in
+        // its place among the others, for the two who have it: toxcore gives it to nobody else.
         let predicateFormat = showSystemMessages
-            ? "chatUniqueIdentifier == %@ AND groupPrivateMessage == NO"
-            : "chatUniqueIdentifier == %@ AND groupPrivateMessage == NO AND groupSystemMessage == NO"
+            ? "chatUniqueIdentifier == %@"
+            : "chatUniqueIdentifier == %@ AND groupSystemMessage == NO"
         let predicate = NSPredicate(format: predicateFormat, chat.uniqueIdentifier)
         // KHANDAQ (#H5): sort by sortTimestamp (group live == arrival, sync == clamped original) for a
         // stable order that matches displayed times. (Group LIVE cross-device order still depends on
         // per-device arrival — no sender wire ts on the NGC live path — but 1:1 + sync are now stable.)
-        return submanagerObjects.messages(predicate: predicate).sortedResultsUsingProperty("sortTimestamp", ascending: false)
-    }
-}
-
-private extension OCTToxGroupRole {
-    var localizedName: String {
-        return groupLocalizedName
+        // KHANDAQ (0.2.56): then by arrival: synced rows carry whole seconds.
+        return submanagerObjects.messages(predicate: predicate)
+            .sortedResultsUsingDescriptors(OCTMessageAbstract.chatOrderSortDescriptors(ascending: false))
     }
 }
 

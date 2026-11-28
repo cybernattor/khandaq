@@ -52,6 +52,20 @@ class ChatMovableDateCell: BaseCell {
     // KHANDAQ (#208): gates the "Изменить" menu item; set for own outgoing text messages only
     var canBeEdited = false
 
+    /// KHANDAQ (redesign stage 2): false for a transcript entry, which shows its time in its own column,
+    /// so the pan that reveals the time and the permanent shift of "time on every message" do nothing.
+    /// Set it in createViews of the subclass, before the constraints are installed.
+    var revealsTime = true
+
+    /// KHANDAQ (0.2.56): views of the row that take a sideways drag themselves, which the swipe to reply
+    /// leaves to them: the wave of a voice note scrubs (ChatGenericFileCell).
+    var replySwipeExcludedViews: [UIView] {
+        return []
+    }
+
+    /// KHANDAQ (0.2.56): the swipe toward the start edge that answers this message.
+    fileprivate var replySwipe: ChatReplySwipe!
+
     /**
         Superview for content that should move while panning table to the left.
      */
@@ -59,6 +73,9 @@ class ChatMovableDateCell: BaseCell {
 
     var movableOffset: CGFloat = 0 {
         didSet {
+            guard revealsTime else {
+                return
+            }
             var offset = movableOffset
 
             if (UserDefaultsManager().DateonmessageMode == true) {
@@ -103,6 +120,29 @@ class ChatMovableDateCell: BaseCell {
     fileprivate var unreadSeparatorContainer: UIView!
     fileprivate var unreadSeparatorLabel: UILabel!
     fileprivate var unreadSeparatorTopConstraint: Constraint!
+    // KHANDAQ (redesign stage 2): the transcript marks, created on first use.
+    fileprivate var transcriptDayLabel: UILabel?
+    fileprivate var transcriptUnreadLabel: UILabel?
+    fileprivate var transcriptUnreadTopConstraint: Constraint?
+    fileprivate var transcriptLeadingConstraints: [Constraint] = []
+
+    /// Room above the entry for the transcript day mark: 10 above the words, 4 below, as .kq-day.
+    static func transcriptDayReservedHeight() -> CGFloat {
+        return 14.0 + ceil(KQFont.lineHeight(.caption))
+    }
+
+    /// Room above the entry for the transcript unread mark.
+    static func transcriptUnreadReservedHeight() -> CGFloat {
+        return 12.0 + ceil(KQFont.lineHeight(.caption))
+    }
+
+    /// The room a row needs above its content for the marks it carries.
+    static func reservedMarksHeight(day: Bool, unread: Bool, transcript: Bool) -> CGFloat {
+        if transcript {
+            return (day ? transcriptDayReservedHeight() : 0) + (unread ? transcriptUnreadReservedHeight() : 0)
+        }
+        return (day ? daySeparatorReservedHeight : 0) + (unread ? unreadSeparatorReservedHeight : 0)
+    }
 
     fileprivate var isShowingMenu: Bool = false
     fileprivate static var setupOnceToken: Int = 0
@@ -131,6 +171,14 @@ class ChatMovableDateCell: BaseCell {
         dateLabel.text = movableModel.dateString
         dateLabel.numberOfLines = 0 // --> multiline label
         dateLabel.textColor = theme.colorForType(.ChatListCellMessage)
+        dateLabel.isHidden = !revealsTime
+
+        if movableModel.transcriptMarks {
+            setupTranscriptMarks(movableModel)
+            return
+        }
+        transcriptDayLabel?.isHidden = true
+        transcriptUnreadLabel?.isHidden = true
 
         // KHANDAQ (#99): show/hide the day separator and reserve top space only when present. The
         // reserved offset is reset on every reuse, so a recycled separator cell lays out cleanly.
@@ -198,9 +246,26 @@ class ChatMovableDateCell: BaseCell {
         unreadSeparatorLabel.textAlignment = .center
         unreadSeparatorContainer.addSubview(unreadSeparatorLabel)
 
-        let swipeReply = UISwipeGestureRecognizer(target: self, action: #selector(handleReplySwipe))
-        swipeReply.direction = .right
-        movableContentView.addGestureRecognizer(swipeReply)
+        // KHANDAQ (redesign stage 2): the transcript marks, hidden until a model asks for them.
+        let dayLabel = UILabel()
+        dayLabel.font = KQFont.font(.caption, weight: 500)
+        dayLabel.adjustsFontForContentSizeCategory = true
+        dayLabel.isHidden = true
+        dayLabel.isAccessibilityElement = false
+        contentView.addSubview(dayLabel)
+        transcriptDayLabel = dayLabel
+
+        let unreadLabel = UILabel()
+        unreadLabel.font = KQFont.font(.caption, weight: 600)
+        unreadLabel.adjustsFontForContentSizeCategory = true
+        unreadLabel.isHidden = true
+        unreadLabel.isAccessibilityElement = false
+        contentView.addSubview(unreadLabel)
+        transcriptUnreadLabel = unreadLabel
+
+        // KHANDAQ (0.2.56): swipe toward the start edge to answer, as in Telegram. It replaces the swipe to
+        // the right that answered from the other edge, so no drag answers twice.
+        replySwipe = ChatReplySwipe(cell: self)
 
         // Using empty view for multiple selection background.
         multipleSelectionBackgroundView = UIView()
@@ -213,7 +278,7 @@ class ChatMovableDateCell: BaseCell {
             // KHANDAQ (#99): split the old `size.equalTo(contentView)` into width + bottom so the TOP can
             // be pushed down by the day-separator's reserved height (0 by default → identical layout).
             movableContentViewTopConstraint = $0.top.equalTo(contentView).constraint
-            if (UserDefaultsManager().DateonmessageMode == true) {
+            if revealsTime && UserDefaultsManager().DateonmessageMode == true {
                 movableContentViewLeftConstraint = $0.leading.equalTo(contentView).constraint.update(offset: -39)
             } else {
                 movableContentViewLeftConstraint = $0.leading.equalTo(contentView).constraint
@@ -248,6 +313,65 @@ class ChatMovableDateCell: BaseCell {
         unreadSeparatorLabel.snp.makeConstraints {
             $0.edges.equalTo(unreadSeparatorContainer)
         }
+
+        if let dayLabel = transcriptDayLabel, let unreadLabel = transcriptUnreadLabel {
+            dayLabel.snp.makeConstraints {
+                $0.top.equalTo(contentView).offset(10.0)
+                transcriptLeadingConstraints.append($0.leading.equalTo(contentView).constraint)
+                $0.trailing.lessThanOrEqualTo(contentView).offset(-KQSpace.x16)
+            }
+            unreadLabel.snp.makeConstraints {
+                transcriptUnreadTopConstraint = $0.top.equalTo(contentView).offset(8.0).constraint
+                transcriptLeadingConstraints.append($0.leading.equalTo(contentView).constraint)
+                $0.trailing.lessThanOrEqualTo(contentView).offset(-KQSpace.x16)
+            }
+        }
+    }
+
+    /// The day ("Today", "Yesterday", "12 March") heads its messages where their text starts, in grey
+    /// words without a plate or rules; the unread mark sits the same way, in ink.
+    fileprivate func setupTranscriptMarks(_ model: ChatMovableDateCellModel) {
+        daySeparatorContainer.isHidden = true
+        unreadSeparatorContainer.isHidden = true
+
+        let textStart = AirEntryMetrics.textStart()
+        transcriptLeadingConstraints.forEach { $0.update(offset: textStart) }
+
+        let dayVisible: Bool
+        if let separator = model.dateSeparator, !separator.isEmpty {
+            transcriptDayLabel?.text = separator
+            transcriptDayLabel?.textColor = KQColor.ink3
+            transcriptDayLabel?.isHidden = false
+            dayVisible = true
+        }
+        else {
+            transcriptDayLabel?.isHidden = true
+            dayVisible = false
+        }
+
+        if model.unreadSeparator {
+            transcriptUnreadLabel?.text = String(localized: "unread_messages_separator")
+            transcriptUnreadLabel?.textColor = KQColor.ink
+            transcriptUnreadLabel?.isHidden = false
+        }
+        else {
+            transcriptUnreadLabel?.isHidden = true
+        }
+
+        let dayHeight = dayVisible ? ChatMovableDateCell.transcriptDayReservedHeight() : 0.0
+        transcriptUnreadTopConstraint?.update(offset: dayHeight + 8.0)
+        movableContentViewTopConstraint.update(offset: ChatMovableDateCell.reservedMarksHeight(day: dayVisible,
+                                                                                            unread: model.unreadSeparator,
+                                                                                            transcript: true))
+    }
+
+    /// What the marks above the entry say, for VoiceOver.
+    var transcriptMarksSpoken: String? {
+        let parts = [transcriptDayLabel, transcriptUnreadLabel]
+            .compactMap { $0 }
+            .filter { !$0.isHidden }
+            .compactMap { $0.text }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     override func setSelected(_ selected: Bool, animated: Bool) {
@@ -257,6 +381,19 @@ class ChatMovableDateCell: BaseCell {
         }
 
         super.setSelected(selected, animated: animated)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        // A swipe under way belongs to the message the row showed, not to the one it shows next.
+        replySwipe.reset()
+    }
+
+    /// The day and unread marks above the message, which stay where they are while the swipe to reply
+    /// moves the row.
+    fileprivate var replySwipeStillViews: [UIView] {
+        let marks: [UIView?] = [daySeparatorContainer, unreadSeparatorContainer, transcriptDayLabel, transcriptUnreadLabel]
+        return marks.compactMap { $0 }
     }
 
     override func layoutSubviews() {
@@ -375,9 +512,214 @@ extension ChatMovableDateCell {
     @objc func pinAction() {
         delegate?.chatMovableDateCellPinPressed(self)
     }
+}
 
-    @objc func handleReplySwipe() {
-        replySwipeDelegate?.chatCellDidRequestReply(self)
+/// KHANDAQ (0.2.56, owner decision 3): swipe a message toward the start edge to answer it, as in Telegram
+/// and as ReplySwipeCallback does on Android: left, or right in a right-to-left layout; the other way does
+/// nothing. The row follows the finger up to ChatReplySwipeGeometry.maxOffset while a reply badge in the
+/// colours of the day pill grows in the strip it leaves; past the reply point the finger feels one light
+/// tick and a release answers. The row springs back either way; the day and unread marks above the message
+/// stay where they are.
+///
+/// Which sideways drag is which: a drag toward the start edge that starts on a message that can be
+/// answered (ChatReplySwipeDelegate.chatCellCanReply) is this swipe; a drag on a view that takes drags
+/// itself (replySwipeExcludedViews, the wave of a voice note) stays that view's; any other drag goes on to
+/// the table. In the conversation with one person the table has a pan of its own that slides the rows
+/// aside to show their time: it begins only on a row that still hides its time, which no message that
+/// can be answered does (ChatPrivateController.gestureRecognizerShouldBegin), so the two never meet.
+///
+/// The row is moved by a transform on each view of its content rather than on the content view, whose
+/// frame the cell sets on every layout and whose transform the arrival of an entry animates
+/// (AirEntryTextCell): Auto Layout keeps a transform it did not set, so the row stays with the finger
+/// through a layout pass.
+fileprivate final class ChatReplySwipe: NSObject, UIGestureRecognizerDelegate {
+    private weak var cell: ChatMovableDateCell?
+    private let pan = UIPanGestureRecognizer()
+    private let badge = UIView()
+    private var feedback: UIImpactFeedbackGenerator?
+    private var isRightToLeft = false
+    private var isPastTrigger = false
+    private var isSpringingBack = false
+    /// Where the finger came down on the row, in the cell. The recognizer's own translation is still zero
+    /// when it asks whether to begin (it starts counting there), so the drag is measured from here.
+    private var touchDown: CGPoint?
+
+    init(cell: ChatMovableDateCell) {
+        self.cell = cell
+        super.init()
+
+        pan.addTarget(self, action: #selector(panned(_:)))
+        pan.delegate = self
+        pan.maximumNumberOfTouches = 1
+        cell.contentView.addGestureRecognizer(pan)
+
+        let diameter = ChatReplySwipeGeometry.badgeDiameter
+        let iconSize = ChatReplySwipeGeometry.iconSize
+        badge.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+        badge.layer.cornerRadius = diameter / 2
+        // The colours of the day pill: the theme's chat-incoming-bubble and chat-list-cell-message are
+        // these tokens, which follow the light and the dark theme by themselves.
+        badge.backgroundColor = KQColor.sunken
+        badge.isUserInteractionEnabled = false
+        badge.isAccessibilityElement = false
+        badge.alpha = 0
+        badge.isHidden = true
+
+        // The reply arrow of the message menu, the glyph Android draws too.
+        let icon = UIImageView(image: ChatReactionPopup.sharedGlyph(for: "arrowshape.turn.up.left")
+                                      ?? UIImage(systemName: "arrowshape.turn.up.left.fill")?.withRenderingMode(.alwaysTemplate))
+        icon.tintColor = KQColor.ink2
+        icon.contentMode = .scaleAspectFit
+        icon.frame = CGRect(x: (diameter - iconSize) / 2, y: (diameter - iconSize) / 2, width: iconSize, height: iconSize)
+        badge.addSubview(icon)
+        cell.contentView.addSubview(badge)
+    }
+
+    /// Puts the row back at rest at once and ends a swipe under way without answering.
+    func reset() {
+        if pan.state == .began || pan.state == .changed {
+            pan.isEnabled = false
+            pan.isEnabled = true
+        }
+        stopSpringBack()
+        feedback = nil
+        isPastTrigger = false
+        touchDown = nil
+        apply(offset: 0)
+        badge.isHidden = true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let cell = cell else {
+            return false
+        }
+        if let view = touch.view, cell.replySwipeExcludedViews.contains(where: { view.isDescendant(of: $0) }) {
+            return false
+        }
+        // The day and unread marks above the message are not the message.
+        guard cell.movableContentView.bounds.contains(touch.location(in: cell.movableContentView)) else {
+            return false
+        }
+        if pan.numberOfTouches == 0 {
+            touchDown = touch.location(in: cell)
+        }
+        return true
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let cell = cell, !cell.isEditing, let delegate = cell.replySwipeDelegate, let touchDown = touchDown else {
+            return false
+        }
+        let location = pan.location(in: cell)
+        let movement = CGPoint(x: location.x - touchDown.x, y: location.y - touchDown.y)
+        let isRightToLeft = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        guard ChatReplySwipeGeometry.beginsSwipe(translation: movement, isRightToLeft: isRightToLeft) else {
+            return false
+        }
+        return delegate.chatCellCanReply(cell)
+    }
+
+    @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+        guard let cell = cell else {
+            return
+        }
+
+        switch recognizer.state {
+            case .began:
+                // Caught again while it springs back: it follows the finger from rest at once.
+                stopSpringBack()
+                isRightToLeft = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                isPastTrigger = false
+                badge.isHidden = false
+                feedback = UIImpactFeedbackGenerator(style: .light)
+                feedback?.prepare()
+                follow(recognizer, in: cell)
+            case .changed:
+                follow(recognizer, in: cell)
+            case .ended:
+                // What the finger felt decides, as on Android; the row must still be one to answer.
+                let answers = isPastTrigger && cell.replySwipeDelegate?.chatCellCanReply(cell) == true
+                springBack()
+                if answers {
+                    cell.replySwipeDelegate?.chatCellDidRequestReply(cell)
+                }
+            default:
+                // Cancelled or failed: back to rest without answering.
+                springBack()
+        }
+    }
+
+    private func follow(_ recognizer: UIPanGestureRecognizer, in cell: ChatMovableDateCell) {
+        let offset = ChatReplySwipeGeometry.offset(forTranslation: recognizer.translation(in: cell).x,
+                                                    isRightToLeft: isRightToLeft)
+        apply(offset: offset)
+        let past = ChatReplySwipeGeometry.isPastTrigger(offset)
+        if past && !isPastTrigger {
+            // One light tick each time the finger goes past the reply point.
+            feedback?.impactOccurred()
+            feedback?.prepare()
+        }
+        isPastTrigger = past
+    }
+
+    /// The views of the row's content: all of the content view but the marks above the message and the badge.
+    private func movingViews(of cell: ChatMovableDateCell) -> [UIView] {
+        let still = cell.replySwipeStillViews + [badge]
+        return cell.contentView.subviews.filter { view in !still.contains(where: { $0 === view }) }
+    }
+
+    private func apply(offset: CGFloat) {
+        guard let cell = cell else {
+            return
+        }
+
+        let moved = offset == 0 ? CGAffineTransform.identity : CGAffineTransform(translationX: offset, y: 0)
+        movingViews(of: cell).forEach { $0.transform = moved }
+
+        let progress = ChatReplySwipeGeometry.badgeProgress(forOffset: offset)
+        let scale = max(progress, 0.01)
+        badge.alpha = progress
+        // Mirrored in a right-to-left layout, where the arrow points the other way.
+        badge.transform = CGAffineTransform(scaleX: isRightToLeft ? -scale : scale, y: scale)
+        // Level with the message, below the marks; the centre is the same whatever the transform.
+        badge.center = CGPoint(x: ChatReplySwipeGeometry.badgeCenterX(rowWidth: cell.contentView.bounds.width,
+                                                                      offset: offset,
+                                                                      isRightToLeft: isRightToLeft),
+                               y: cell.movableContentView.center.y)
+    }
+
+    private func stopSpringBack() {
+        guard isSpringingBack, let cell = cell else {
+            return
+        }
+        isSpringingBack = false
+        (movingViews(of: cell) + [badge]).forEach { $0.layer.removeAllAnimations() }
+    }
+
+    private func springBack() {
+        feedback = nil
+        isPastTrigger = false
+        isSpringingBack = true
+        let back = {
+            self.apply(offset: 0)
+        }
+        let done: (Bool) -> Void = { [weak self] finished in
+            guard let self = self, finished, self.isSpringingBack else {
+                return
+            }
+            self.isSpringingBack = false
+            self.badge.isHidden = true
+        }
+        if UIAccessibilityIsReduceMotionEnabled() {
+            UIView.animate(withDuration: KQMotion.duration(KQMotion.state), delay: 0,
+                           options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState],
+                           animations: back, completion: done)
+        }
+        else {
+            UIView.animate(withDuration: KQMotion.layout, delay: 0, usingSpringWithDamping: 0.8,
+                           initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState],
+                           animations: back, completion: done)
+        }
     }
 }
 
@@ -398,7 +740,7 @@ enum MessageForwarder {
             return String(localized: "saved_messages_title")
         }
         if chat.isGroup {
-            let name = chat.groupName ?? ""
+            let name = KhandaqCommunity.displayName(for: chat) ?? chat.groupName ?? ""
             return name.isEmpty ? "—" : name
         }
         if let friend = chat.friends.lastObject() as? OCTFriend {
@@ -494,6 +836,14 @@ enum MessageForwarder {
     }
 
     private static func forward(_ message: OCTMessageAbstract, to chat: OCTChat, manager: OCTManager) {
+        // KHANDAQ (0.2.57, SPEC-community item 6): a file of Khandaq Community that waits for Accept stays
+        // where it is, in a selection too.
+        if message.messageFile != nil,
+           let source = manager.objects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat,
+           KhandaqCommunity.fileHold(of: message, in: source) != .none {
+            return
+        }
+
         if chat.isSavedMessages {
             saveLocally(message, to: chat, manager: manager)
             return
@@ -507,14 +857,19 @@ enum MessageForwarder {
             // stack headers (and don't carry a stale "(null)" from a cross-platform/legacy sender).
             let body = MessageReplyHelper.stripForwardedHeader(MessageReplyHelper.plainBody(for: message) ?? raw)
             // KHANDAQ (#39): Telegram-style "Forwarded from <name>" attribution line above the body.
-            let header = String(format: String(localized: "chat_forwarded_from_format"),
-                                forwardSourceName(for: message, manager: manager))
-            let text = header + "\n" + body
+            // String(localized:) formats by itself; formatting its result again sent "(null)" for the name.
+            let header = MessageReplyHelper.forwardMark + String(localized: "chat_forwarded_from_format",
+                                                                 forwardSourceName(for: message, manager: manager) as NSString)
+            let maxBytes = chat.isGroup ? AirGroupComposeLimit.bytes : AirComposeLimit.bytes
+            let parts = forwardTextParts(header: header, body: body, maxBytes: maxBytes)
             if chat.isGroup {
-                manager.groups.sendMessage(to: chat, text: text, type: .normal, successBlock: { _ in }, failureBlock: { _ in })
+                // One after another, in order, as a shared text goes to a group.
+                for part in parts {
+                    manager.groups.sendMessage(to: chat, text: part, type: .normal, successBlock: { _ in }, failureBlock: { _ in })
+                }
             }
             else {
-                manager.chats.sendMessage(to: chat, text: text, type: .normal, successBlock: nil, failureBlock: nil)
+                manager.chats.sendMessageParts(to: chat, parts: parts, type: .normal, successBlock: nil, failureBlock: nil)
             }
             return
         }
@@ -526,7 +881,7 @@ enum MessageForwarder {
         }
 
         // Copy to a temp path so sendFile(moveToUploads:) doesn't move the source message's file away.
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent((path as NSString).lastPathComponent)
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(forwardFileName(for: file, diskPath: path))
         try? FileManager.default.removeItem(at: tempURL)
         guard (try? FileManager.default.copyItem(atPath: path, toPath: tempURL.path)) != nil else {
             return
@@ -538,6 +893,30 @@ enum MessageForwarder {
         else {
             manager.files.sendFile(atPath: tempURL.path, moveToUploads: true, to: chat) { _ in }
         }
+    }
+
+    /// The messages a forwarded text goes as: the header line, then the body, in parts that each fit one
+    /// message of `maxBytes`, the header riding on the first. KHANDAQ (review 0.2.56): it went as one, and
+    /// the forward of a part of a long text, with the header added, no longer fit: a group refused it, a
+    /// chat with a person cut its end off.
+    static func forwardTextParts(header: String, body: String, maxBytes: Int) -> [String] {
+        let text = header + "\n" + body
+        guard text.utf8.count > maxBytes else {
+            return [text]
+        }
+        return AirComposeLimit.parts(of: body, head: header + "\n", maxBytes: maxBytes)
+    }
+
+    /// The name a forwarded file goes out under: the one it was sent or received with, not the on-disk
+    /// one. The file store appends " 2" to keep disk names unique, so a voice note stored as
+    /// "voice.file 2.m4a" lost its ".file.m4a" marker and arrived as a plain file. That name came from
+    /// a peer, so one that could step out of the temp directory falls back to the disk name.
+    static func forwardFileName(for file: OCTMessageFile, diskPath: String) -> String {
+        guard let name = file.fileName, !name.isEmpty, name != ".",
+              !name.contains("/"), !name.contains("\\"), !name.contains("..") else {
+            return (diskPath as NSString).lastPathComponent
+        }
+        return name
     }
 
     /// Persistent directory for files stored in Saved Messages (Tox never transfers these).

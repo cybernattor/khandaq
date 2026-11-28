@@ -53,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,6 +74,7 @@ import static com.zoffcc.applications.trifa.HelperFiletransfer.start_outgoing_ft
 import static com.zoffcc.applications.trifa.HelperFriend.add_friend_real_norequest;
 import static com.zoffcc.applications.trifa.HelperFriend.remove_legacy_echobot_contact_if_present;
 import static com.zoffcc.applications.trifa.HelperFriend.friend_call_push_url;
+import static com.zoffcc.applications.trifa.HelperFriend.friend_call_push_url_for_due_messages;
 import static com.zoffcc.applications.trifa.HelperFriend.get_friend_msgv3_capability;
 import static com.zoffcc.applications.trifa.HelperFriend.is_friend_online;
 import static com.zoffcc.applications.trifa.HelperFriend.is_friend_online_real;
@@ -223,6 +225,10 @@ public class TrifaToxService extends Service
     // polled by the import + logout worker threads ("wait until tox is really down", "did the restart
     // take?"). Without it those polls may spin on a cached value and time out for no reason.
     static volatile boolean is_tox_started = false;
+    // KHANDAQ (0.2.57, review): the tox sessions of this process, counted. A new one begins with every start of tox,
+    // also after a profile import or a logout and login, which start tox again in the same process. Work that waits
+    // across a start (the join of Khandaq Community) keeps the number it began in and stops once it changed.
+    static final AtomicInteger tox_session_number = new AtomicInteger(0);
     static boolean manually_logged_out = false;
     static boolean global_toxid_text_set = false;
     static volatile boolean TOX_SERVICE_STARTED = false;
@@ -823,6 +829,7 @@ public class TrifaToxService extends Service
 
         remove_legacy_public_community_group();
         prune_stale_tox_groups();
+        HelperGroup.store_community_display_name();
 
         long num_groups = tox_group_get_number_groups();
         HelperGeneric.logI(TAG, "load groups at startup: num=" + num_groups);
@@ -836,6 +843,11 @@ public class TrifaToxService extends Service
         int conf_ = 0;
         for (conf_ = 0; conf_ < safe_num_groups; conf_++)
         {
+            // KHANDAQ (QA live, F11): a group we are leaving is not ours any more, toxcore only keeps it a little.
+            if (HelperGroup.is_group_leave_pending(group_numbers[conf_]))
+            {
+                continue;
+            }
             groupid_buf3.clear();
 
             if (tox_group_get_chat_id(group_numbers[conf_], groupid_buf3) == 0)
@@ -861,8 +873,10 @@ public class TrifaToxService extends Service
                     update_group_in_db_name(group_identifier, group_topic);
                     update_group_in_db_topic(group_identifier, group_topic);
                 }
-                else
+                else if (group_name.length() > 0)
                 {
+                    // KHANDAQ (redesign, stage 5): an empty name from toxcore never replaces the one the
+                    // group has, such as the invitation's (MainActivity.join_invite).
                     update_group_in_db_name(group_identifier, group_name);
                 }
 
@@ -960,6 +974,13 @@ public class TrifaToxService extends Service
                         else if (current_savedata.exists())
                         {
                             HelperGeneric.logI(TAG, "tox_thread_start_fg:KEEPING savedata (identity anchor present)");
+                            if (MainActivity.savedata_not_opened)
+                            {
+                                // KHANDAQ (stage 5): no key on this phone opens the save, so every start
+                                // ended on this toast. The next start stops on the sign-in page, which
+                                // says why and offers Delete and create new; the save stays as it is.
+                                CheckPasswordActivity.noteProfileNotOpened(context_s);
+                            }
                         }
                     }
                     catch (Exception e)
@@ -967,13 +988,20 @@ public class TrifaToxService extends Service
                         e.printStackTrace();
                     }
 
+                    // E21: this exit is fatal and comes before any screen can stand, so it stays a toast.
+                    // Its words now say what happened to the file: set aside (no identity loaded here
+                    // before), or kept as it is (the old words claimed a rename in both cases).
+                    final boolean savedata_parked =
+                            !new File(MainActivity.app_files_directory, "savedata.tox").exists();
                     if (main_handler_s != null)
                     {
                         main_handler_s.post(() ->
                         {
                             try
                             {
-                                Toast.makeText(context_s, R.string.tox_profile_load_failed,
+                                Toast.makeText(context_s, savedata_parked
+                                                          ? R.string.air_profile_load_failed_parked
+                                                          : R.string.air_profile_load_failed_kept,
                                                Toast.LENGTH_LONG).show();
                             }
                             catch (Exception ignored)
@@ -1000,6 +1028,22 @@ public class TrifaToxService extends Service
                 HelperGeneric.logI(TAG, "is_tox_started=" + is_tox_started);
                 HelperGeneric.logI(TAG, "is_tox_started:==============================");
 
+                // KHANDAQ (QA live, F11): groups the app was leaving when it stopped go before anything can read the
+                // groups of this tox instance into the list or the database.
+                HelperGroup.leave_groups_pending_at_last_stop();
+                // KHANDAQ (0.2.60): the group invitations this profile kept for contacts who were offline.
+                HelperGroup.load_pending_manual_group_invites();
+
+                // KHANDAQ (0.2.56): a new session, also after a profile switch or a service restart in this
+                // process: what the last one queued to group peers went with it (NgcHistoryServeLedger).
+                NgcHistoryServeLedger.reset();
+                // KHANDAQ (tester 21.11, 8257): the groups' own names are read again, from this profile's database.
+                HelperGroup.forget_group_own_names_read();
+                // KHANDAQ (tester 21.11, 8256/8261): and what was deleted in its groups.
+                HelperMessageDelete.forgetGroupDeletesRead();
+                // KHANDAQ (inbox #10, 27.11): and what was deleted in its chats that replies quote.
+                HelperReply.REPLY_TARGETS.forgetRead();
+                tox_session_number.incrementAndGet();
                 is_tox_started = true;
                 // KHANDAQ (logout crash fix): tox is up again, so we are no longer "logged out". Clearing
                 // here (cold start AND same-process re-login) re-enables the reloadProfileFromTox guard
@@ -1035,6 +1079,8 @@ public class TrifaToxService extends Service
                     set_all_friends_offline();
                     set_all_conferences_inactive();
                     set_all_filetransfers_inactive();
+                    // KHANDAQ (0.2.56): copies for sending that the end of the last run cut short.
+                    HelperFiletransfer.discard_unfinished_outgoing_copies();
                     MainActivity.init_tox_callbacks();
                     HelperGeneric.update_savedata_file_wrapper();
                 }
@@ -1244,6 +1290,11 @@ public class TrifaToxService extends Service
                     onb_prefs.edit().remove(CreateProfileActivity.PREF_ONBOARDING_DISPLAY_NAME).apply();
                     HelperGeneric.logI(TAG, "AAA:005");
                 }
+                // KHANDAQ (redesign stage 4, E20): the sign-in page shows this name before the profile is open.
+                DbSecretKeyStorage.rememberProfileName(context_s, global_my_name);
+                // KHANDAQ (testers' ideas, 0.2.67): the photo picked with the name on the first launch becomes ours
+                // now that the profile is open; it waits for the next start when it could not (AirFirstPhoto).
+                AirFirstPhoto.applySoon(context_s);
 
                 if (tox_self_get_status_message_size() > 0)
                 {
@@ -1553,6 +1604,7 @@ public class TrifaToxService extends Service
                     try
                     {
                         MainActivity.tox_iterate();
+                        HelperGroup.run_pending_group_leaves();
                         HelperGroup.maintain_all_groups();
                     }
                     catch (Throwable t)
@@ -1636,6 +1688,9 @@ public class TrifaToxService extends Service
                 {
                     e.printStackTrace();
                 }
+
+                // KHANDAQ (QA live, F11): groups still being left are left now, and saved without them.
+                HelperGroup.flush_pending_group_leaves();
 
                 try
                 {
@@ -1841,6 +1896,10 @@ public class TrifaToxService extends Service
             last_delivery_watchdog_ms = System.currentTimeMillis();
             MessageDeliveryWatchdog.tick();
         }
+
+        // KHANDAQ (redesign, stage 2): the hours each contact is online, for the chat's day strip. Throttled
+        // inside to one pass every five minutes.
+        AirContactMarks.tick();
     }
 
     private void start_queued_filetransfers()
@@ -1852,11 +1911,14 @@ public class TrifaToxService extends Service
 
             try
             {
+                // KHANDAQ (0.2.56): a file whose copy for sending is still being written is no transfer yet, however
+                // long ago it was sent: its copy queues it once complete (OutgoingFilePreparation).
                 List<com.zoffcc.applications.sorm.Message> pending_ft = orma.selectFromMessage().
                         directionEq(1).
                         TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).
                         ft_outgoing_startedEq(false).
                         ft_outgoing_queuedEq(false).
+                        ft_outgoing_preparingEq(false).
                         stateEq(TOX_FILE_CONTROL_PAUSE.value).
                         sent_timestampLt(System.currentTimeMillis() - 1500).
                         orderBySent_timestampAsc().
@@ -1876,6 +1938,7 @@ public class TrifaToxService extends Service
                         directionEq(1).
                         TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).
                         ft_outgoing_queuedEq(true).
+                        ft_outgoing_preparingEq(false).
                         stateNotEq(TOX_FILE_CONTROL_CANCEL.value).
                         orderBySent_timestampAsc().
                         toList();
@@ -1918,6 +1981,17 @@ public class TrifaToxService extends Service
             }
             catch (Exception ignored)
             {
+            }
+
+            // KHANDAQ (0.2.56): our group files that wait for a member go once their group has one. Nothing else
+            // brought them back: a member's arrival and the group's connection only ever retried incoming files.
+            try
+            {
+                NgcGroupFileTransfer.resumeWaitingSends();
+            }
+            catch (Exception e)
+            {
+                HelperGeneric.logI(TAG, "resumeWaitingSends:EE:" + e.getMessage());
             }
         }
     }
@@ -2050,7 +2124,6 @@ public class TrifaToxService extends Service
     private static final String[][] KHANDAQ_BURST_TCP = {
         {"172.104.215.182",    "443",   "DA2BD927E01CD05EBCC2574EBE5BEBB10FF59AE0B2105A7D1E2B40E49BB20239"},
         {"188.245.84.166",     "443",   "96B66D300BA2B59B98FC42DB1325E7092388F0379593E680ABDBEA03B9C9CE03"},
-        {"tox.hidemybits.com", "443",   "5D57B95EE4A7F37BA031DAD0CBD9510A9C96FFE09C1CE24A9C33746F39817D6E"},
         {"tox.initramfs.io",   "33445", "3F0A45A268367C1BEA652F258C85F4A66DA76BCAA667A49E770BCC4917AB6A25"},
     };
 
@@ -2336,10 +2409,10 @@ public class TrifaToxService extends Service
     // time keeps getting occasional FCM wakes instead of giving up after 12 min. Stops immediately on the
     // read/delivery receipt (readEq(false) filter). Duplicate wakes are harmless (relay coalesces; a wake
     // only wakes, never resends the message).
-    static final long[] PUSH_WAKE_BACKOFF_MS = {
-            10_000L, 45_000L, 120_000L, 300_000L, 720_000L,        // 10s, 45s, 2m, 5m, 12m
-            1_800_000L, 3_600_000L, 7_200_000L, 14_400_000L, 21_600_000L // 30m, 1h, 2h, 4h, 6h
-    };
+    // KHANDAQ (0.2.56): the schedule and the rule that picks a slot live in PushBackoffPolicy (slotToSend): a
+    // message goes for the last slot that has passed, never for the ones it missed, and a friend gets one wake a
+    // pass for all of their due messages.
+    static final long[] PUSH_WAKE_BACKOFF_MS = PushBackoffPolicy.WAKE_SLOTS_MS;
     static final int PUSH_WAKE_MAX_ATTEMPTS = PUSH_WAKE_BACKOFF_MS.length; // 10
 
     static void resend_push_for_v3_messages()
@@ -2365,20 +2438,24 @@ public class TrifaToxService extends Service
 
             if ((m_push != null) && (m_push.size() > 0))
             {
+                // KHANDAQ (0.2.56): push was off from 0.2.7 on, and with it back every old undelivered message had
+                // all its slots overdue. Each pass then used one slot per message, so every such message sent all
+                // ten wakes within a minute, and a friend with thirty of them was called thirty times a pass. Now a
+                // message is due for the last slot it has reached, and a friend gets one wake for all of theirs.
+                final PushBackoffPolicy.DueWakes due = new PushBackoffPolicy.DueWakes();
                 Iterator<com.zoffcc.applications.sorm.Message> ii = m_push.iterator();
                 while (ii.hasNext())
                 {
                     Message m_resend_push = (Message) ii.next();
                     if ((m_resend_push.msg_idv3_hash != null) && (m_resend_push.msg_idv3_hash.length() > 3))
                     {
-                        // attempt N is due only once (sent_time + backoff[N]) has passed; sent_push is
-                        // incremented on each successful push (update_message_in_db_sent_push_set).
-                        final int attempt = Math.max(0, Math.min(m_resend_push.sent_push, PUSH_WAKE_BACKOFF_MS.length - 1));
-                        if (now >= (m_resend_push.sent_timestamp + PUSH_WAKE_BACKOFF_MS[attempt]))
-                        {
-                            friend_call_push_url(m_resend_push.tox_friendpubkey, m_resend_push.sent_timestamp);
-                        }
+                        due.add(m_resend_push.tox_friendpubkey, m_resend_push.id, m_resend_push.sent_timestamp,
+                                m_resend_push.sent_push, now);
                     }
+                }
+                for (Map.Entry<String, List<PushBackoffPolicy.DueWake>> friend_due : due.byFriend().entrySet())
+                {
+                    friend_call_push_url_for_due_messages(friend_due.getKey(), friend_due.getValue());
                 }
             }
 
@@ -2704,8 +2781,26 @@ public class TrifaToxService extends Service
                 return;
             }
 
+            if (split_waiting_texts_that_cannot_go_whole(unsent))
+            {
+                unsent = orma.selectFromMessage().
+                        directionEq(1).
+                        TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_TYPE_TEXT.value).
+                        message_idEq(-1).
+                        readEq(false).
+                        orderBySent_timestampAsc().
+                        toList();
+                if ((unsent == null) || (unsent.isEmpty()))
+                {
+                    return;
+                }
+            }
+
             int sent_this_round = 0;
             final int max_per_round = 10;
+            // KHANDAQ (0.2.56): the friends woken in this round. The relay counts every wake (120 a minute
+            // from one address), and the parts of a long text that waits here would each ask at once.
+            final java.util.Set<String> woken_this_round = new java.util.HashSet<>();
             Iterator<com.zoffcc.applications.sorm.Message> ii = unsent.iterator();
 
             while (ii.hasNext())
@@ -2714,62 +2809,90 @@ public class TrifaToxService extends Service
 
                 if (is_friend_online_real(tox_friend_by_public_key__wrapper(m_unsent.tox_friendpubkey)) == 0)
                 {
-                    if (m_unsent.sent_push < 1)
+                    // KHANDAQ (redesign, stage 2): messages now queue while our own node is offline too.
+                    // The one push per message waits until we are online, or it is spent on a dead link.
+                    // KHANDAQ (0.2.56): one wake a round wakes the friend for every row that waits for them.
+                    if ((m_unsent.sent_push < 1) && HelperFriend.is_self_tox_connected_to_dht())
                     {
-                        friend_call_push_url(m_unsent.tox_friendpubkey, m_unsent.sent_timestamp);
+                        if (woken_this_round.add(m_unsent.tox_friendpubkey))
+                        {
+                            friend_call_push_url(m_unsent.tox_friendpubkey, m_unsent.sent_timestamp);
+                        }
                         orma.updateMessage().idEq(m_unsent.id).sent_push(1).execute();
                     }
                     continue;
                 }
 
-                MainActivity.send_message_result result = tox_friend_send_message_wrapper(
-                        m_unsent.tox_friendpubkey, 0, m_unsent.text, (m_unsent.sent_timestamp / 1000));
-
-                if (result == null)
+                // KHANDAQ (redesign, stage 2): the chat's tray can edit or cancel a queued text until it
+                // leaves. Under the tray's lock, read the row again and send what it holds now (nothing if
+                // it was cancelled or already left), and write the result before the lock is released.
+                synchronized (AirChatPanel.UNSENT_LOCK)
                 {
-                    continue;
-                }
+                    final List<com.zoffcc.applications.sorm.Message> fresh = orma.selectFromMessage().
+                            idEq(m_unsent.id).
+                            message_idEq(-1).
+                            readEq(false).
+                            toList();
+                    if ((fresh == null) || fresh.isEmpty())
+                    {
+                        continue;
+                    }
+                    m_unsent = fresh.get(0);
 
-                long res = result.msg_num;
-                if (HelperFriend.is_dm_message_send_success(res))
-                {
-                    m_unsent.resend_count = 1;
-                    m_unsent.message_id = res;
-                }
-                else
-                {
-                    m_unsent.resend_count = 0;
-                    m_unsent.message_id = -1;
-                }
+                    MainActivity.send_message_result result = tox_friend_send_message_wrapper(
+                            m_unsent.tox_friendpubkey, 0, m_unsent.text, (m_unsent.sent_timestamp / 1000));
 
-                if (result.msg_v2)
-                {
-                    m_unsent.msg_version = 1;
-                }
+                    if (result == null)
+                    {
+                        continue;
+                    }
 
-                if ((result.msg_hash_hex != null) && (!result.msg_hash_hex.isEmpty()))
-                {
-                    m_unsent.msg_id_hash = result.msg_hash_hex;
-                }
+                    long res = result.msg_num;
+                    if (HelperFriend.is_dm_message_send_success(res))
+                    {
+                        m_unsent.resend_count = 1;
+                        m_unsent.message_id = res;
+                    }
+                    else
+                    {
+                        m_unsent.resend_count = 0;
+                        m_unsent.message_id = -1;
+                    }
 
-                if ((result.msg_hash_v3_hex != null) && (!result.msg_hash_v3_hex.isEmpty()))
-                {
-                    m_unsent.msg_idv3_hash = result.msg_hash_v3_hex;
-                }
+                    if (result.msg_v2)
+                    {
+                        m_unsent.msg_version = 1;
+                    }
 
-                if ((result.raw_message_buf_hex != null) && (!result.raw_message_buf_hex.isEmpty()))
-                {
-                    m_unsent.raw_msgv2_bytes = result.raw_message_buf_hex;
-                }
+                    if ((result.msg_hash_hex != null) && (!result.msg_hash_hex.isEmpty()))
+                    {
+                        m_unsent.msg_id_hash = result.msg_hash_hex;
+                    }
 
-                update_message_in_db_messageid(m_unsent);
-                // KHANDAQ (#193): PERSIST the msgv3 hash the resend just minted. It was only kept
-                // in memory, so a later delete-for-both / edit / reaction re-read the row from the
-                // DB, found an empty anchor and silently skipped sending the wire packet — the
-                // peer never saw the delete. (The recipient stored THIS hash, so it must match.)
-                update_message_in_db_msg_idv3_hash(m_unsent);
-                update_message_in_db_resend_count(m_unsent);
-                update_message_in_db_no_read_recvedts(m_unsent);
+                    if ((result.msg_hash_v3_hex != null) && (!result.msg_hash_v3_hex.isEmpty()))
+                    {
+                        m_unsent.msg_idv3_hash = result.msg_hash_v3_hex;
+                    }
+
+                    if ((result.raw_message_buf_hex != null) && (!result.raw_message_buf_hex.isEmpty()))
+                    {
+                        m_unsent.raw_msgv2_bytes = result.raw_message_buf_hex;
+                    }
+
+                    update_message_in_db_messageid(m_unsent);
+                    // KHANDAQ (#193): PERSIST the msgv3 hash the resend just minted. It was only kept
+                    // in memory, so a later delete-for-both / edit / reaction re-read the row from the
+                    // DB, found an empty anchor and silently skipped sending the wire packet: the
+                    // peer never saw the delete. (The recipient stored THIS hash, so it must match.)
+                    update_message_in_db_msg_idv3_hash(m_unsent);
+                    update_message_in_db_resend_count(m_unsent);
+                    HelperMessage.update_message_in_db_no_read_recvedts_now(m_unsent);
+                    if (HelperFriend.is_dm_message_send_success(res))
+                    {
+                        // KHANDAQ (redesign, stage 2): the open chat turns its clock into the "sent" check.
+                        HelperMessage.update_single_message(m_unsent, true);
+                    }
+                }
 
                 sent_this_round++;
                 if (sent_this_round >= max_per_round)
@@ -2782,6 +2905,83 @@ public class TrifaToxService extends Service
         {
             HelperGeneric.logI(TAG, "resend_unsent_text_messages:EE:" + e.getMessage());
         }
+    }
+
+    /**
+     * KHANDAQ (0.2.56): a waiting text that one message cannot carry left, once its friend was online, as
+     * one message cut at TOX_MSGV3_MAX_MESSAGE_LENGTH whenever chunks could not carry it right then (the
+     * friend's app does not put them together, its keepalive has not said so yet since it came online, or
+     * the text is over what chunks carry): the end was lost without a word. Such a row now becomes the
+     * parts it goes as, each a waiting row of its own in order, as a long text to such a friend is split
+     * when it is new (MessageSplitter, QA live F13). A friend who is offline may still take it whole later.
+     * The new rows are written before the row is cut, and taken back when one cannot be written, so no part
+     * is lost or sent twice. Returns whether a row was split.
+     */
+    static boolean split_waiting_texts_that_cannot_go_whole(final List<com.zoffcc.applications.sorm.Message> unsent)
+    {
+        boolean split = false;
+        for (final com.zoffcc.applications.sorm.Message candidate : unsent)
+        {
+            if (!MessageChunker.needsChunks(candidate.text))
+            {
+                continue;
+            }
+            final long friendnum = tox_friend_by_public_key__wrapper(candidate.tox_friendpubkey);
+            if ((friendnum < 0) || (is_friend_online_real(friendnum) == 0)
+                || (MessageChunker.canReassemble(friendnum) && MessageChunker.canCarry(candidate.text)))
+            {
+                continue;
+            }
+            synchronized (AirChatPanel.UNSENT_LOCK)
+            {
+                final List<com.zoffcc.applications.sorm.Message> fresh = orma.selectFromMessage().
+                        idEq(candidate.id).
+                        message_idEq(-1).
+                        readEq(false).
+                        toList();
+                if ((fresh == null) || fresh.isEmpty())
+                {
+                    continue;
+                }
+                final com.zoffcc.applications.sorm.Message m = fresh.get(0);
+                final List<String> parts = MessageSplitter.splitWaitingText(m.text);
+                if (parts.size() < 2)
+                {
+                    continue;
+                }
+                final List<Long> added = new ArrayList<>(parts.size() - 1);
+                for (int i = 1; i < parts.size(); i++)
+                {
+                    final long row_id = AirChatPanel.queueUnsentText(m.tox_friendpubkey, parts.get(i),
+                                                                     MessageSplitter.partSentTimestamp(
+                                                                             m.sent_timestamp, i));
+                    if (row_id <= 0)
+                    {
+                        break;
+                    }
+                    added.add(row_id);
+                }
+                if (added.size() != parts.size() - 1)
+                {
+                    for (final long row_id : added)
+                    {
+                        orma.deleteFromMessage().idEq(row_id).execute();
+                    }
+                    HelperGeneric.logI(TAG, "split_waiting_texts:keep_whole id=" + m.id + " parts=" + parts.size());
+                    continue;
+                }
+                orma.updateMessage().idEq(m.id).text(parts.get(0)).execute();
+                m.text = parts.get(0);
+                // KHANDAQ (0.2.56): the parts are a second apart (MessageSplitter.PART_GAP_MS), and may run ahead of
+                // the clock: a text written next goes after the last one (DirectTextStamps).
+                DirectTextStamps.OUTGOING.sentAt(m.tox_friendpubkey,
+                                                 MessageSplitter.partSentTimestamp(m.sent_timestamp, parts.size() - 1));
+                HelperMessage.update_single_message(m, true);
+                HelperGeneric.logI(TAG, "split_waiting_texts:id=" + m.id + " parts=" + parts.size());
+                split = true;
+            }
+        }
+        return split;
     }
 
     private static volatile long last_wakeup_ms = 0L;

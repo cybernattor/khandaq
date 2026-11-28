@@ -159,6 +159,97 @@ const std::vector<DbUtility::SqliteMasterEntry> DbUtility::schema11{
      "FOREIGN KEY (id, message_type) REFERENCES history(id, message_type))"},
     {"chat_id_idx", "CREATE INDEX chat_id_idx on history (chat_id)"}};
 
+namespace {
+std::vector<DbUtility::SqliteMasterEntry>
+withOutboxAndNotes(std::vector<DbUtility::SqliteMasterEntry> schema)
+{
+    schema.push_back(
+        {"outbox",
+         "CREATE TABLE outbox (id INTEGER PRIMARY KEY, chat_uuid BLOB NOT NULL, timestamp "
+         "INTEGER NOT NULL, message BLOB NOT NULL, required_extensions INTEGER NOT NULL "
+         "DEFAULT 0, history_id INTEGER UNIQUE, state INTEGER NOT NULL DEFAULT 0, FOREIGN "
+         "KEY (history_id) REFERENCES history(id) ON DELETE SET NULL)"});
+    schema.push_back({"outbox_chat_idx", "CREATE INDEX outbox_chat_idx on outbox (chat_uuid)"});
+    schema.push_back({"notes", "CREATE TABLE notes (id INTEGER PRIMARY KEY, timestamp INTEGER NOT "
+                               "NULL, message BLOB NOT NULL)"});
+    return schema;
+}
+} // namespace
+
+const std::vector<DbUtility::SqliteMasterEntry> DbUtility::schema12 =
+    withOutboxAndNotes(DbUtility::schema11);
+
+namespace {
+/**
+ * KHANDAQ (0.2.57): the msgV3 ids of schema 13, as ALTER TABLE ADD COLUMN writes them into the SQL
+ * of a table: after its last column, before its constraints.
+ */
+std::vector<DbUtility::SqliteMasterEntry> withMsgV3Ids(std::vector<DbUtility::SqliteMasterEntry> schema)
+{
+    for (auto& entry : schema) {
+        if (entry.name == QStringLiteral("text_messages")) {
+            entry.sql = QStringLiteral(
+                "CREATE TABLE text_messages (id INTEGER PRIMARY KEY, message_type CHAR(1) NOT NULL "
+                "CHECK (message_type = 'T'), sender_alias INTEGER NOT NULL, message BLOB NOT NULL, "
+                "msgv3_id BLOB, FOREIGN KEY (id, message_type) REFERENCES history(id, "
+                "message_type), FOREIGN KEY (sender_alias) REFERENCES aliases(id))");
+        } else if (entry.name == QStringLiteral("outbox")) {
+            entry.sql = QStringLiteral(
+                "CREATE TABLE outbox (id INTEGER PRIMARY KEY, chat_uuid BLOB NOT NULL, timestamp "
+                "INTEGER NOT NULL, message BLOB NOT NULL, required_extensions INTEGER NOT NULL "
+                "DEFAULT 0, history_id INTEGER UNIQUE, state INTEGER NOT NULL DEFAULT 0, msgv3_id "
+                "BLOB, FOREIGN KEY (history_id) REFERENCES history(id) ON DELETE SET NULL)");
+        }
+    }
+    schema.push_back({"text_messages_msgv3_idx",
+                      "CREATE INDEX text_messages_msgv3_idx ON text_messages (msgv3_id) WHERE "
+                      "msgv3_id IS NOT NULL"});
+    return schema;
+}
+} // namespace
+
+const std::vector<DbUtility::SqliteMasterEntry> DbUtility::schema13 =
+    withMsgV3Ids(DbUtility::schema12);
+
+namespace {
+/** KHANDAQ (beta feedback 2026-11-22): the deletions of groups kept by schema 14. */
+std::vector<DbUtility::SqliteMasterEntry>
+withDeletedMessages(std::vector<DbUtility::SqliteMasterEntry> schema)
+{
+    schema.push_back(
+        {"deleted_messages",
+         "CREATE TABLE deleted_messages (id INTEGER PRIMARY KEY, chat_uuid BLOB NOT NULL, author "
+         "BLOB NOT NULL, anchor INTEGER NOT NULL, anchor_id BLOB NOT NULL, deleted_at INTEGER NOT "
+         "NULL, UNIQUE (chat_uuid, anchor, anchor_id, author))"});
+    return schema;
+}
+} // namespace
+
+const std::vector<DbUtility::SqliteMasterEntry> DbUtility::schema14 =
+    withDeletedMessages(DbUtility::schema13);
+
+namespace {
+/**
+ * KHANDAQ (beta feedback 2026-11-22): when a saved message was edited, kept by schema 15, as ALTER
+ * TABLE ADD COLUMN writes it into the SQL of the table.
+ */
+std::vector<DbUtility::SqliteMasterEntry>
+withNotesEdited(std::vector<DbUtility::SqliteMasterEntry> schema)
+{
+    for (auto& entry : schema) {
+        if (entry.name == QStringLiteral("notes")) {
+            entry.sql =
+                QStringLiteral("CREATE TABLE notes (id INTEGER PRIMARY KEY, timestamp "
+                               "INTEGER NOT NULL, message BLOB NOT NULL, edited_at INTEGER)");
+        }
+    }
+    return schema;
+}
+} // namespace
+
+const std::vector<DbUtility::SqliteMasterEntry> DbUtility::schema15 =
+    withNotesEdited(DbUtility::schema14);
+
 void DbUtility::createSchemaAtVersion(std::shared_ptr<RawDatabase> db, const std::vector<DbUtility::SqliteMasterEntry>& schema)
 {
     QVector<RawDatabase::Query> queries;

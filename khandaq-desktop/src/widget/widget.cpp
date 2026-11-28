@@ -19,30 +19,56 @@
 
 #include "widget.h"
 
+#include <algorithm>
 #include <cassert>
 
+#include <QApplication>
 #include <QClipboard>
-#include <QCryptographicHash>
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
+#include <QScreen>
 #include <QSet>
 #include <QShortcut>
 #include <QStandardPaths>
 #include <QString>
 #include <QSvgRenderer>
 #include <QTime>
-#include <QUuid>
+#include <QTimer>
+#include <QVBoxLayout>
 #include <QWindow>
 #ifdef Q_OS_MAC
 #include <QMenuBar>
 #include <QWindow>
+#endif
+#ifdef KHANDAQ_SCREENSHOT_HOOK
+#include "src/chatlog/chatwidget.h"
+#include "src/chatlog/content/text.h"
+#include "src/platform/mediaaccess.h"
+#include "src/widget/air/airaccessible.h"
+#include "src/widget/tool/chatquotepreview.h"
+
+#include <QAbstractButton>
+#include <QElapsedTimer>
+#include <QApplication>
+#include <QGraphicsProxyWidget>
+#include <QGraphicsScene>
+#include <QGraphicsView>
+#include <QKeyEvent>
+#include <QKeySequence>
+#include <QScrollArea>
+#include <QTextEdit>
+
+#include "tool/chattextedit.h"
 #endif
 
 #include "audio/audio.h"
@@ -67,22 +93,54 @@
 #include "src/model/chatroom/groupchatroom.h"
 #include "src/model/friend.h"
 #include "src/model/group.h"
+#include "src/model/air/aircommunity.h"
+#include "src/model/air/airgroupcontact.h"
+#include "src/model/air/airgroupfilerepair.h"
+#include "src/model/air/airhistorysync.h"
+#include "src/model/air/airmedia.h"
+#include "src/model/air/airmessagemarks.h"
+#include "src/model/air/airpreferences.h"
+#include "src/model/air/airseenreceipts.h"
 #include "src/model/groupinvite.h"
+#include "src/model/notes.h"
+#include "src/model/sessionchatlog.h"
 #include "src/model/profile/profileinfo.h"
 #include "src/model/status.h"
 #include "src/net/updatecheck.h"
+#include "src/net/updateinstaller.h"
 #include "src/nexus.h"
 #include "src/persistence/offlinemsgengine.h"
 #include "src/persistence/profile.h"
 #include "src/persistence/settings.h"
+#include "src/platform/apprestart.h"
+#include "src/platform/interfacescale.h"
 #include "src/platform/timer.h"
+#include "src/widget/air/airband.h"
+#include "src/widget/air/airchatparts.h"
+#include "src/widget/air/aircontroller.h"
+#include "src/widget/air/airlistview.h"
+#include "src/widget/air/airlocal.h"
+#include "src/widget/air/airmediaparts.h"
+#include "src/widget/air/airnetworkband.h"
+#include "src/widget/air/airnewcontact.h"
+#include "src/widget/air/airnewgroup.h"
+#include "src/widget/air/airoverlay.h"
+#include "src/widget/air/airsettingspage.h"
+#include "src/widget/air/airsource.h"
+#include "src/widget/air/airupdateband.h"
+#include "src/widget/air/airstrings.h"
+#include "src/widget/air/airstyle.h"
+#include "src/widget/air/airtokens.h"
+#include "src/widget/air/airvoicerecorder.h"
+#include "src/widget/air/airwalk.h"
+#include "src/widget/air/airyou.h"
 #include "src/widget/contentdialogmanager.h"
 #include "src/widget/form/addfriendform.h"
 #include "src/widget/form/chatform.h"
 #include "src/widget/form/filesform.h"
 #include "src/widget/form/groupinviteform.h"
-#include "src/widget/form/profileform.h"
-#include "src/widget/form/settingswidget.h"
+#include "src/widget/form/notesform.h"
+#include "src/widget/form/settings/avform.h"
 #include "src/widget/style.h"
 #include "src/widget/translator.h"
 #include "src/widget/tool/messageboxmanager.h"
@@ -92,6 +150,17 @@
 #include "src/ipc.h"
 
 namespace {
+
+/** A contact as the invitation lists and Core::inviteToGroup take it. */
+Air::InviteCandidate inviteCandidateOf(const Friend& frnd)
+{
+    Air::InviteCandidate candidate;
+    candidate.friendId = static_cast<int>(frnd.getId());
+    candidate.publicKey = frnd.getPublicKey().toString();
+    candidate.name = frnd.getDisplayedName();
+    candidate.online = Status::isOnline(frnd.getStatus());
+    return candidate;
+}
 
 /**
  * @brief Dangerous way to find out if a path is writable.
@@ -106,8 +175,130 @@ bool tryRemoveFile(const QString& filepath)
     return writable;
 }
 
+/**
+ * The least width of the window with the list and a conversation side by side, as the old window
+ * had it (mainwindow.ui): the list column and room for a conversation beside it.
+ */
+constexpr int leastSideBySideWidth = 775;
+
+/**
+ * The least height of the window with the list and a conversation side by side: the Air band over
+ * the sections of Settings (eight rows under their heading), or over a conversation with its
+ * header, a row not sent, the tray and the composer, none of them squeezed.
+ */
+constexpr int leastSideBySideHeight = 480;
+
+/**
+ * The least height of the list alone, as the old window had it (mainwindow.ui), and of a window
+ * that holds Settings or You on its own, where the sections of Settings take 413 px.
+ */
+constexpr int leastSingleHeight = 420;
+
+/** The least width of a conversation in a window of its own, as the old window had it. */
+constexpr int leastSeparateWidth = 720;
+
+/**
+ * How long a group the user joined still opens by itself when it comes into the list
+ * (Widget::openJoinedGroup): the join of a group being left runs after the next tox_iterate, well
+ * within this even on a busy core.
+ */
+constexpr int joinedGroupOpenWaitMs = 10000;
+
+/**
+ * KHANDAQ (0.2.60): how often the invitations kept for offline contacts are tried for those online
+ * (a group disconnected when the contact came online), and how long after a contact comes online
+ * theirs go: the link settles first.
+ */
+constexpr int outgoingInviteRetryMs = 60 * 1000;
+constexpr int outgoingInviteAfterOnlineMs = 3000;
+
+/** KHANDAQ (0.2.66): how long after the start what an earlier update left goes; the first update
+ * check comes a minute later at the soonest. */
+constexpr int updateCleanUpDelayMs = 10 * 1000;
+
 const QString activateHandlerKey("activate");
 const QString saveHandlerKey("save");
+/** The event another instance posts with a tox: link it was started with (AppManager::run). */
+const QString uriHandlerKey("uri");
+
+/**
+ * The window of the app in front, which news comes over as the band (E22): the main window or a
+ * window of chats. Null while another app is in front or the window is minimized, where the system
+ * notification says it, and while Notify about new messages is off, where nothing says it.
+ */
+QWidget* bandWindow(QWidget* mainWindow, bool notify)
+{
+    if (!notify) {
+        return nullptr;
+    }
+    QWidget* const active = QApplication::activeWindow();
+    if (!active || !active->isVisible() || active->isMinimized()) {
+        return nullptr;
+    }
+    if (active == mainWindow || qobject_cast<ContentDialog*>(active) != nullptr) {
+        return active;
+    }
+    return nullptr;
+}
+
+/**
+ * The main window comes to the top for what a band opens there. The band is up in a window of the
+ * app in front, so this is no forceShow, which hides and shows the window to get it out of the Dock.
+ */
+void bringForward(QWidget* mainWindow)
+{
+    if (mainWindow->isMinimized()) {
+        mainWindow->showNormal();
+    }
+    mainWindow->raise();
+    mainWindow->activateWindow();
+}
+
+/**
+ * KHANDAQ (0.2.64): what the alert of a reaction to a message of ours says
+ * (AirStrings::reactionWords), of the text of the entry it found or of its file by name.
+ */
+QString reactionWords(const Air::MessageEffect& effect, const SessionChatLog::EffectResult& result)
+{
+    const bool isFile = effect.anchor == Air::MessageEffect::Anchor::File;
+    return AirStrings::reactionWords(effect.emoji, effect.anchor,
+                                     isFile ? result.file.fileName : result.before.content);
+}
+
+/**
+ * KHANDAQ (0.2.57): an offer of a file of the person whose entry the chat shows, ended, under the
+ * same Tox file id: from before an interruption that outlasted the wait, a restart of either side,
+ * or Send again (Air::fileResume). An entry that still moves is not one: CoreFile goes on with it.
+ * @param shown Takes the file of that entry.
+ */
+Air::FileResume knownOffer(const ChatHistory* chatLog, const ToxFile& offer, ToxFile* shown)
+{
+    if (!chatLog || !chatLog->findFileEntry(offer.resumeFileId, ToxFile::RECEIVING, shown)) {
+        return {};
+    }
+    const bool ended = shown->status == ToxFile::BROKEN || shown->status == ToxFile::CANCELED
+                       || shown->status == ToxFile::FINISHED;
+    if (!ended) {
+        return {};
+    }
+    Air::FileHere here;
+    here.id = shown->resumeFileId;
+    here.size = static_cast<qint64>(shown->progress.getFileSize());
+    here.status = shown->status;
+    // Only an interruption goes on by itself. One the person cancelled or declined waits for
+    // their tap, also once an offer of it again ended unanswered; one its sender or a failure
+    // stopped waits for it or for the downloads rule, as a new offer does.
+    here.refused = shown->refusedHere;
+    here.accepted = shown->status == ToxFile::BROKEN && !shown->filePath.isEmpty();
+    // It goes on in its path only when that is still the part it left there, and no file that
+    // came later goes there too; otherwise from the start under a free name beside it.
+    const ToxFile::Stamp partial = Air::fileStampAt(shown->filePath);
+    here.bytes = here.accepted ? qMax<qint64>(0, partial.bytes) : 0;
+    here.ownPart = here.accepted && Air::isOwnPart(shown->stamp, partial)
+                   && !chatLog->laterFileGoesTo(*shown);
+    return Air::fileResume(offer.resumeFileId, static_cast<qint64>(offer.progress.getFileSize()),
+                           here);
+}
 
 } // namespace
 
@@ -120,25 +311,24 @@ bool Widget::toxActivateEventHandler(const QByteArray& data, void* userData)
     return true;
 }
 
+bool Widget::toxUriEventHandler(const QByteArray& data, void* userData)
+{
+    return static_cast<Widget*>(userData)->handleToxUri(QString::fromUtf8(data));
+}
+
 void Widget::acceptFileTransfer(const ToxFile& file, const QString& path)
 {
-    QString filepath;
-    int number = 0;
-
-    QString suffix = QFileInfo(file.fileName).completeSuffix();
-    QString base = QFileInfo(file.fileName).baseName();
-
-    do {
-        filepath = QString("%1/%2%3.%4")
-                       .arg(path, base,
-                            number > 0 ? QString(" (%1)").arg(QString::number(number)) : QString(),
-                            suffix);
-        ++number;
-    } while (QFileInfo(filepath).exists());
+    // KHANDAQ (0.2.57): the first name where neither a file nor the part of one is: what comes is
+    // written to its part (Air::partFilePath) until it is whole.
+    const QString filepath =
+        Air::freeFilePath(path, file.fileName, [](const QString& candidate) {
+            return QFileInfo::exists(candidate)
+                   || QFileInfo::exists(Air::partFilePath(candidate));
+        });
 
     // Do not automatically accept the file-transfer if the path is not writable.
     // The user can still accept it manually.
-    if (tryRemoveFile(filepath)) {
+    if (!filepath.isEmpty() && tryRemoveFile(Air::partFilePath(filepath))) {
         CoreFile* coreFile = core->getCoreFile();
         coreFile->acceptFileRecvRequest(file.friendId, file.fileNum, filepath);
     } else {
@@ -148,8 +338,8 @@ void Widget::acceptFileTransfer(const ToxFile& file, const QString& path)
 
 Widget* Widget::instance{nullptr};
 
-Widget::Widget(Profile &profile_, IAudioControl& audio_, CameraSource& cameraSource_,
-    Settings& settings_, Style& style_, IPC& ipc_, Nexus& nexus_, QWidget* parent)
+Widget::Widget(Profile& profile_, IAudioControl& audio_, CameraSource& cameraSource_,
+               Settings& settings_, Style& style_, IPC& ipc_, Nexus& nexus_, QWidget* parent)
     : QMainWindow(parent)
     , profile{profile_}
     , trayMenu{nullptr}
@@ -159,9 +349,7 @@ Widget::Widget(Profile &profile_, IAudioControl& audio_, CameraSource& cameraSou
     , eventIcon(false)
     , audio(audio_)
     , settings(settings_)
-#if DESKTOP_NOTIFICATIONS
     , notifier{settings}
-#endif
     , smileyPack(new SmileyPack(settings))
     , documentCache(new DocumentCache(*smileyPack, settings))
     , cameraSource{cameraSource_}
@@ -171,7 +359,7 @@ Widget::Widget(Profile &profile_, IAudioControl& audio_, CameraSource& cameraSou
     , groupList(new GroupList())
     , contentDialogManager(new ContentDialogManager(*friendList))
     , ipc{ipc_}
-    , toxSave(new ToxSave{settings, ipc, this})
+    , toxSave(new ToxSave{ipc, *this})
     , nexus{nexus_}
 {
     installEventFilter(this);
@@ -182,6 +370,9 @@ Widget::Widget(Profile &profile_, IAudioControl& audio_, CameraSource& cameraSou
 void Widget::init()
 {
     ui->setupUi(this);
+    // Voice notes play through the output of calls, and are recorded from their microphone.
+    AirVoicePlayer::instance().setAudio(&audio);
+    AirVoiceRecorder::instance().setAudio(&audio);
 
 #ifndef Q_OS_MAC
     // macOS Dock uses CFBundle icns; setWindowIcon() with tray SVGs causes a white frame.
@@ -280,6 +471,9 @@ void Widget::init()
     auto coreExt = core->getExt();
 
     sharedMessageProcessorParams.reset(new MessageProcessor::SharedParams(core->getMaxMessageSize(), coreExt->getMaxExtendedMessageSize()));
+    groupMessageProcessorParams.reset(
+        new MessageProcessor::SharedParams(Core::getMaxGroupMessageSize(),
+                                           coreExt->getMaxExtendedMessageSize()));
 
     chatListWidget = new FriendListWidget(*core, this, settings, style,
         *messageBoxManager, *friendList, *groupList, profile, settings.getGroupchatPosition());
@@ -314,32 +508,59 @@ void Widget::init()
     addFriendForm = new AddFriendForm(core->getSelfId(), settings, style,
         *messageBoxManager, *core);
     groupInviteForm = new GroupInviteForm(settings, *core);
-
 #if UPDATE_CHECK_ENABLED
+    // Before the Air screen, which puts the band of a new version under the band of no network.
     updateCheck = std::unique_ptr<UpdateCheck>(new UpdateCheck(settings));
     connect(updateCheck.get(), &UpdateCheck::updateAvailable, this, &Widget::onUpdateAvailable);
+    {
+        UpdateInstaller::Setup installSetup;
+        installSetup.manifest = updateCheck->manifestUrl();
+        installSetup.layout = updateCheck->layout();
+        installSetup.running = updateCheck->runningVersion();
+        installSetup.portable = settings.getPaths().isPortable();
+        installSetup.downloads = UpdateInstaller::downloadsFolder(installSetup.portable);
+        installSetup.noteIntro = AirStrings::text(AirStrings::Text::UpdateNoteIntro);
+        installSetup.noteAction = AirStrings::text(AirStrings::Text::UpdateNoteAction);
+        updateInstaller =
+            std::unique_ptr<UpdateInstaller>(new UpdateInstaller(settings, installSetup));
+        connect(updateInstaller.get(), &UpdateInstaller::quitRequested, this,
+                &Widget::quitForUpdate);
+    }
 #endif
-    settingsWidget = new SettingsWidget(updateCheck.get(), audio, core, *smileyPack,
-        cameraSource, settings, style, *messageBoxManager, profile, this);
-#if UPDATE_CHECK_ENABLED
-    updateCheck->checkForUpdate();
-#endif
-
+    setupAir();
     profileInfo = new ProfileInfo(core, &profile, settings, nexus);
-    profileForm = new ProfileForm(profileInfo, settings, style, *messageBoxManager);
+    youPage = new AirYouPage(*profileInfo);
+    // Your photo as the "you" block has it: your initials on the ink tile while you have none.
+    youPage->setPhoto(airSource->selfAvatar());
+    connect(airSource, &AirSource::selfAvatarChanged, youPage,
+            [this] { youPage->setPhoto(airSource->selfAvatar()); });
 
-#if DESKTOP_NOTIFICATIONS
+    // Made before the check runs, so that an update it finds reaches About.
+    settingsScreen();
+#if UPDATE_CHECK_ENABLED
+    updateCheck->start();
+    // What an earlier update left behind goes once the window is up, before any download can start.
+    QTimer::singleShot(updateCleanUpDelayMs, updateInstaller.get(), &UpdateInstaller::cleanUp);
+#endif
+
     notificationGenerator.reset(new NotificationGenerator(settings, &profile));
-    connect(&notifier, &DesktopNotify::notificationClosed, notificationGenerator.get(), &NotificationGenerator::onNotificationActivated);
+#if DESKTOP_NOTIFICATIONS
+    connect(&notifier, &DesktopNotify::notificationClosed, notificationGenerator.get(),
+            &NotificationGenerator::onNotificationActivated);
+#else
+    connect(&notifier, &TrayNotify::notificationClosed, notificationGenerator.get(),
+            &NotificationGenerator::onNotificationActivated);
+    // A click on the notification brings the window forward, as a click on the icon does.
+    connect(&notifier, &TrayNotify::activated, this, &Widget::forceShow);
 #endif
 
     // connect logout tray menu action
-    connect(actionLogout, &QAction::triggered, profileForm, &ProfileForm::onLogoutClicked);
+    connect(actionLogout, &QAction::triggered, this, &Widget::askLogout);
 
-    connect(&profile, &Profile::selfAvatarChanged, profileForm, &ProfileForm::onSelfAvatarLoaded);
 
-    connect(coreFile, &CoreFile::fileReceiveRequested, this, &Widget::onFileReceiveRequested);
-    connect(ui->addButton, &QPushButton::clicked, this, &Widget::onAddClicked);
+    // KHANDAQ (0.2.57): the alert of a file offered is in dispatchFile, which knows whether the
+    // offer is a new file or goes on in its entry.
+    connect(ui->addButton, &QPushButton::clicked, this, [this] { openNewContact(QString()); });
     connect(ui->groupButton, &QPushButton::clicked, this, &Widget::onGroupClicked);
     connect(ui->transferButton, &QPushButton::clicked, this, &Widget::onTransferClicked);
     connect(ui->settingsButton, &QPushButton::clicked, this, &Widget::onShowSettings);
@@ -355,7 +576,7 @@ void Widget::init()
     connect(ui->statusLabel, &CroppingLabel::editFinished, this, &Widget::onStatusMessageChanged);
     connect(ui->mainSplitter, &QSplitter::splitterMoved, this, &Widget::onSplitterMoved);
     connect(addFriendForm, &AddFriendForm::friendRequested, this, &Widget::friendRequested);
-    connect(groupInviteForm, &GroupInviteForm::groupCreate, this, [this]() { core->createGroup(); });
+    connect(groupInviteForm, &GroupInviteForm::groupCreate, this, [this]() { openNewGroup(); });
     connect(timer, &QTimer::timeout, this, &Widget::onUserAwayCheck);
     connect(timer, &QTimer::timeout, this, &Widget::onEventIconTick);
     connect(timer, &QTimer::timeout, this, &Widget::onTryCreateTrayIcon);
@@ -429,19 +650,18 @@ void Widget::init()
 
     fileMenu->menu()->addSeparator();
     logoutAction = fileMenu->menu()->addAction(QString());
-    connect(logoutAction, &QAction::triggered, [this]() { nexus.showLogin(); });
+    connect(logoutAction, &QAction::triggered, this, &Widget::askLogout);
 
     editMenu = globalMenu->insertMenu(viewMenu, new QMenu(this));
     editMenu->menu()->addSeparator();
 
-    viewMenu->menu()->insertMenu(nexus.fullscreenAction, filterMenu);
-
-    viewMenu->menu()->insertSeparator(nexus.fullscreenAction);
+    // qTox's Filter submenu stays out of View: it sorted and filtered the old list, which the
+    // window no longer shows, so its "Friends" and "By Activity" changed nothing anyone sees.
 
     contactMenu = globalMenu->insertMenu(windowMenu, new QMenu(this));
 
     addContactAction = contactMenu->menu()->addAction(QString());
-    connect(addContactAction, &QAction::triggered, this, &Widget::onAddClicked);
+    connect(addContactAction, &QAction::triggered, this, [this] { openNewContact(QString()); });
 
     nextConversationAction = new QAction(this);
     nexus.windowMenu->insertAction(frontAction, nextConversationAction);
@@ -473,7 +693,7 @@ void Widget::init()
     aboutAction->setMenuRole(QAction::AboutRole);
     connect(aboutAction, &QAction::triggered, [this]() {
         onShowSettings();
-        settingsWidget->showAbout();
+        settingsScreen().showSection(AirSettingsPage::Section::About);
     });
 
     QMenu* dockChangeStatusMenu = new QMenu(tr("Status"), this);
@@ -496,14 +716,16 @@ void Widget::init()
     ui->settingsButton->setCheckable(true);
 
     if (contentLayout) {
-        onAddClicked();
+        showNoChat();
     }
 
     // restore window state
-    restoreGeometry(settings.getWindowGeometry());
+    geometryRestored = restoreGeometry(settings.getWindowGeometry());
     restoreState(settings.getWindowState());
     SplitterRestorer restorer(ui->mainSplitter);
     restorer.restore(settings.getSplitterState(), size());
+    // The saved state and the restorer bring back the style's handle width; Air draws a hairline.
+    ui->mainSplitter->setHandleWidth(static_cast<int>(AirTokens::Stroke::hairline));
 
     friendRequestsButton = nullptr;
     groupInvitesButton = nullptr;
@@ -533,7 +755,8 @@ void Widget::init()
     retranslateUi();
     Translator::registerHandler(std::bind(&Widget::retranslateUi, this), this);
 
-    if (!settings.getShowSystemTray()) {
+    // Behind the start window the window waits for it to give way (showFromStart).
+    if (!settings.getShowSystemTray() && !heldByStart) {
         show();
     }
 
@@ -562,6 +785,23 @@ bool Widget::eventFilter(QObject* obj, QEvent* event)
 #ifdef Q_OS_MAC
         emit windowStateChanged(windowState());
 #endif
+        break;
+    case QEvent::LayoutRequest:
+        // A pill came or went in the Air band, or its words changed language.
+        if (obj == airBand) {
+            refreshLeastSize();
+        }
+        break;
+    case QEvent::Show:
+        // KHANDAQ (0.2.57): a conversation between two people came into view, in this window or
+        // in another (read receipts). It counts once its window has settled.
+        for (auto it = chatForms.cbegin(); it != chatForms.cend(); ++it) {
+            if (it.value() == obj) {
+                const ToxPk shownPk = it.key();
+                QTimer::singleShot(0, this, [this, shownPk] { reportSeen(shownPk); });
+                break;
+            }
+        }
         break;
     default:
         break;
@@ -636,7 +876,12 @@ void Widget::updateIcons()
 
 Widget::~Widget()
 {
+    // The output belongs to the session: a note that plays stops with it, one recorded goes.
+    AirVoicePlayer::instance().setAudio(nullptr);
+    AirVoiceRecorder::instance().setAudio(nullptr);
     ipc.unregisterEventHandler(activateHandlerKey);
+    // No window, no New contact: while logged out a link stays with the instance it was given to.
+    ipc.unregisterEventHandler(uriHandlerKey);
 
     QWidgetList windowList = QApplication::topLevelWidgets();
 
@@ -662,15 +907,22 @@ Widget::~Widget()
     for (auto form : chatForms) {
         delete form;
     }
+    delete notesForm;
+    notesForm = nullptr;
 
-    delete profileForm;
+    delete youPage;
+    // The page holds profileInfo, so it goes first.
+    delete settingsPage.data();
+    // The band holds the update check and the installer, which go with the members.
+    delete updateBand.data();
     delete profileInfo;
     delete addFriendForm;
     delete groupInviteForm;
     delete filesForm;
     delete timer;
     delete contentLayout;
-    delete settingsWidget;
+    // Out of the content column by now, like the forms above.
+    delete noChatView.data();
 
     friendList->clear();
     groupList->clear();
@@ -685,7 +937,7 @@ Widget::~Widget()
 void Widget::showUpdateDownloadProgress()
 {
     onShowSettings();
-    settingsWidget->showAbout();
+    settingsScreen().showSection(AirSettingsPage::Section::About);
 }
 
 void Widget::moveEvent(QMoveEvent* event)
@@ -759,14 +1011,31 @@ void Widget::onCoreChanged(Core& core_)
     connect(core, &Core::receiptRecieved, this, &Widget::onReceiptReceived);
     connect(core, &Core::groupInviteReceived, this, &Widget::onGroupInviteReceived);
     connect(core, &Core::groupMessageReceived, this, &Widget::onGroupMessageReceived);
+    connect(core, &Core::groupSyncedMessageReceived, this, &Widget::onGroupSyncedMessageReceived);
+    connect(core, &Core::friendMessageEffect, this, &Widget::onFriendMessageEffect);
+    connect(core, &Core::friendSeenReceived, this, &Widget::onFriendSeenReceived);
+    connect(core, &Core::groupMessageEffect, this, &Widget::onGroupMessageEffect);
     connect(core, &Core::groupFileReceived, this, &Widget::onGroupFileReceived);
     connect(core, &Core::groupFileSent, this, &Widget::onGroupFileSent);
+    connect(core, &Core::groupFileSendStarted, this, &Widget::onGroupFileSendStarted);
+    connect(core, &Core::sentGroupFileWanted, this, &Widget::onSentGroupFileWanted);
+    connect(core, &Core::groupFileSendProgress, this, &Widget::onGroupFileSendProgress);
+    connect(core, &Core::groupFileSendWaiting, this, &Widget::onGroupFileSendWaiting);
+    connect(core, &Core::groupFileSendFailed, this, &Widget::onGroupFileSendFailed);
+    connect(core, &Core::groupFileArrivalStarted, this, &Widget::onGroupFileArrivalStarted);
+    connect(core, &Core::groupFileArrivalProgress, this, &Widget::onGroupFileArrivalProgress);
+    connect(core, &Core::groupFileArrivalFailed, this, &Widget::onGroupFileArrivalFailed);
     connect(core, &Core::groupPeerlistChanged, this, &Widget::onGroupPeerlistChanged);
     connect(core, &Core::groupPeerNameChanged, this, &Widget::onGroupPeerNameChanged);
     connect(core, &Core::groupTitleChanged, this, &Widget::onGroupTitleChanged);
+    connect(core, &Core::groupTitleChangeFailed, this, &Widget::onGroupTitleChangeFailed);
     connect(core, &Core::groupPeerAudioPlaying, this, &Widget::onGroupPeerAudioPlaying);
     connect(core, &Core::emptyGroupCreated, this, &Widget::onEmptyGroupCreated);
     connect(core, &Core::groupJoined, this, &Widget::onGroupJoined);
+    connect(core, &Core::groupInviteAcceptFailed, this, &Widget::onGroupInviteAcceptFailed);
+    connect(core, &Core::groupRejoinFailed, this, &Widget::onGroupRejoinFailed);
+    connect(core, &Core::groupPrivateMessageReceived, this, &Widget::onGroupPrivateMessageReceived);
+    connect(core, &Core::groupContactPacketReceived, this, &Widget::onGroupContactPacket);
     connect(core, &Core::friendTypingChanged, this, &Widget::onFriendTypingChanged);
     connect(core, &Core::groupSentFailed, this, &Widget::onGroupSendFailed);
     connect(core, &Core::usernameSet, this, &Widget::refreshPeerListsLocal);
@@ -783,41 +1052,42 @@ void Widget::onCoreChanged(Core& core_)
     connect(this, &Widget::changeGroupTitle, core, &Core::changeGroupTitle);
 
     sharedMessageProcessorParams->setPublicKey(core->getSelfPublicKey().toString());
+    groupMessageProcessorParams->setPublicKey(core->getSelfPublicKey().toString());
 }
 
 void Widget::onConnected()
 {
     ui->statusButton->setEnabled(true);
     emit core->statusSet(core->getStatus());
+    joinCommunity();
+}
+
+void Widget::joinCommunity()
+{
+    // KHANDAQ (0.2.57): Khandaq Community, once per profile (Air::Community). Asked at every
+    // connection, the first after a start too, until toxcore takes the join. The groups of the save
+    // are in the list by now: Core::loadGroups gave them before the node could connect.
+    if (!airLocal) {
+        return;
+    }
+    const QByteArray chatId = Air::Community::chatId();
+    const bool alreadyInGroup = groupList->findGroup(GroupId(chatId)) != nullptr;
+    const bool joined = airLocal->autoJoinCommunity(true, alreadyInGroup, [this, &chatId] {
+        // The group comes into the list during the join (Core::groupJoined, createGroup), unasked
+        // for: it does not bring the window forward, which on Windows flashes the button of an app
+        // in the background.
+        const QScopedValueRollback<bool> unasked(groupComesByItself, true);
+        return core->joinGroupByChatId(chatId) != std::numeric_limits<uint32_t>::max();
+    });
+    if (joined) {
+        qDebug() << "Khandaq Community joined by itself";
+    }
 }
 
 void Widget::onDisconnected()
 {
     ui->statusButton->setEnabled(false);
     emit core->statusSet(Status::Status::Offline);
-}
-
-void Widget::onFailedToStartCore()
-{
-    QMessageBox critical(this);
-    critical.setText(tr(
-        "Toxcore failed to start, the application will terminate after you close this message."));
-    critical.setIcon(QMessageBox::Critical);
-    critical.exec();
-    qApp->exit(EXIT_FAILURE);
-}
-
-void Widget::onBadProxyCore()
-{
-    settings.setProxyType(Settings::ProxyType::ptNone);
-    QMessageBox critical(this);
-    critical.setText(tr("Toxcore failed to start with your proxy settings. "
-                        "Khandaq cannot run; please modify your "
-                        "settings and restart.",
-                        "popup text"));
-    critical.setIcon(QMessageBox::Critical);
-    critical.exec();
-    onShowSettings();
 }
 
 void Widget::onStatusSet(Status::Status status)
@@ -849,10 +1119,13 @@ void Widget::onSeparateWindowChanged(bool separate, bool clicked)
         contentLayout = new ContentLayout(settings, style, contentWidget);
         ui->mainSplitter->addWidget(contentWidget);
 
-        setMinimumWidth(775);
+        // The list column has the width of the design; the conversation takes the rest.
+        ui->statusPanel->setFixedWidth(AirTokens::Size::listColumn);
+        refreshLeastSize();
 
         SplitterRestorer restorer(ui->mainSplitter);
         restorer.restore(settings.getSplitterState(), size());
+        ui->mainSplitter->setHandleWidth(static_cast<int>(AirTokens::Stroke::hairline));
 
         onShowSettings();
     } else {
@@ -874,19 +1147,20 @@ void Widget::onSeparateWindowChanged(bool separate, bool clicked)
             contentLayout = nullptr;
         }
 
-        setMinimumWidth(ui->tooliconsZone->sizeHint().width());
+        // Only the list is left in this window: it takes all of it.
+        ui->statusPanel->setMinimumWidth(AirTokens::Size::listColumn);
+        ui->statusPanel->setMaximumWidth(QWIDGETSIZE_MAX);
+        refreshLeastSize();
 
         if (clicked) {
             showNormal();
             resize(width, height());
 
-            if (settingsWidget) {
-                ContentLayout* contentLayout_ = createContentDialog((DialogType::SettingDialog));
-                contentLayout_->parentWidget()->resize(size);
-                contentLayout_->parentWidget()->move(pos);
-                settingsWidget->show(contentLayout_);
-                setActiveToolMenuButton(ActiveToolMenuButton::None);
-            }
+            ContentLayout* contentLayout_ = createContentDialog((DialogType::SettingDialog));
+            contentLayout_->parentWidget()->resize(size);
+            contentLayout_->parentWidget()->move(pos);
+            settingsScreen().showIn(contentLayout_);
+            setActiveToolMenuButton(ActiveToolMenuButton::None);
         }
 
         setWindowTitle(QString());
@@ -908,9 +1182,88 @@ void Widget::setWindowTitle(const QString& title)
 
 void Widget::forceShow()
 {
+    if (heldByStart) {
+        // The start window is in front and this one comes after it: the start window comes up.
+        if (QWidget* const modal = QApplication::activeModalWidget()) {
+            modal->raise();
+            modal->activateWindow();
+        }
+        return;
+    }
     hide(); // Workaround to force minimized window to be restored
     show();
     activateWindow();
+}
+
+void Widget::holdForStart()
+{
+    heldByStart = true;
+}
+
+QRect Widget::frameForStart(const QRect& startWindow) const
+{
+    const QScreen* screen = QGuiApplication::screenAt(startWindow.center());
+    if (!screen) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    const QRect available = screen ? screen->availableGeometry() : startWindow;
+    if (isFullScreen() && screen) {
+        return screen->geometry();
+    }
+    if (isMaximized()) {
+        return available;
+    }
+    // As the window was left, restored in init(), on the screen it was left on and within it: a frame saved at
+    // another scale of the screen can be larger than the screen now (inbox #27). The title bar is not there yet.
+    if (geometryRestored) {
+        const QScreen* const own = QGuiApplication::screenAt(geometry().center());
+        return InterfaceScale::windowWithin(geometry(), own ? own->availableGeometry() : available,
+                                            AirTokens::Space::s32);
+    }
+    // The first time: room for the list and a conversation at its measure, nearly as tall as the
+    // screen, in its middle.
+    const QSize least = minimumSize().expandedTo(minimumSizeHint());
+    const int width =
+        qMax(least.width(),
+             qMin(AirTokens::Size::listColumn + AirTokens::Size::textMeasure + AirTokens::Space::s64,
+                  available.width() - 2 * AirTokens::Space::s32));
+    const int height = qMax(least.height(), available.height() - 2 * AirTokens::Space::s64);
+    QRect frame(0, 0, width, height);
+    frame.moveCenter(available.center());
+    return frame;
+}
+
+void Widget::showFromStart(const QRect& frame, bool addFirstPerson)
+{
+    heldByStart = false;
+    openedFromStart = true;
+    if (!isMaximized() && !isFullScreen()) {
+        setGeometry(frame);
+    }
+    show();
+    raise();
+    // The start window is still modal for this turn of the loop: the window is made active, and
+    // New contact takes the keyboard, once it has gone. The timer goes with the window.
+    QTimer::singleShot(0, this, [this, addFirstPerson] {
+        raise();
+        activateWindow();
+        if (addFirstPerson) {
+            openNewContact(QString());
+        }
+#ifdef KHANDAQ_SCREENSHOT_HOOK
+        if (!heldShotScript.isEmpty()) {
+            const QString script = heldShotScript;
+            heldShotScript.clear();
+            runShotScript(script);
+        }
+#endif
+    });
+}
+
+bool Widget::askImportProfile(const QString& path)
+{
+    forceShow();
+    return AirSettingsPage::moveProfileIn(this, *profileInfo, path, false);
 }
 
 void Widget::onAddClicked()
@@ -963,6 +1316,10 @@ void Widget::onTransferClicked()
 
 void Widget::onIconClick(QSystemTrayIcon::ActivationReason reason)
 {
+    if (heldByStart) {
+        forceShow();
+        return;
+    }
     if (reason == QSystemTrayIcon::Trigger) {
         if (isHidden() || isMinimized()) {
             if (wasMaximized) {
@@ -987,34 +1344,80 @@ void Widget::onIconClick(QSystemTrayIcon::ActivationReason reason)
 
 void Widget::onShowSettings()
 {
+    AirSettingsPage& page = settingsScreen();
     if (settings.getSeparateWindow()) {
-        if (!settingsWidget->isShown()) {
-            settingsWidget->show(createContentDialog(DialogType::SettingDialog));
+        if (!page.isShown()) {
+            page.showIn(createContentDialog(DialogType::SettingDialog));
         }
 
         setActiveToolMenuButton(ActiveToolMenuButton::None);
     } else {
         hideMainForms(nullptr);
-        settingsWidget->show(contentLayout);
+        page.showIn(contentLayout);
         setWindowTitle(fromDialogType(DialogType::SettingDialog));
         setActiveToolMenuButton(ActiveToolMenuButton::SettingButton);
     }
 }
 
+AirSettingsPage& Widget::settingsScreen()
+{
+    if (!settingsPage) {
+        // The call devices keep the form of the old Audio and video tab, under Calls.
+        auto* const callsForm =
+            new AVForm(audio, core->getAv(), cameraSource, &settings, &settings, style);
+        settingsPage = new AirSettingsPage(settings, profile, *profileInfo, *airLocal, callsForm,
+                                           updateCheck.get());
+        connect(settingsPage, &AirSettingsPage::trayIconChanged, this, &Widget::updateIcons);
+        connect(settingsPage, &AirSettingsPage::restartRequested, this,
+                &Widget::restartApplication);
+#if UPDATE_CHECK_ENABLED
+        connect(settingsPage, &AirSettingsPage::updateCheckRequested, this, [this] {
+            if (updateBand) {
+                updateBand->reopen();
+            }
+        });
+        connect(settingsPage, &AirSettingsPage::updateInstallRequested, this, [this] {
+            if (updateBand) {
+                updateBand->reopen();
+            }
+            if (updateCheck->hasOffer()) {
+                updateInstaller->install(updateCheck->offer());
+            }
+        });
+#endif
+        // Connect again goes to the thread the node runs on.
+        const QPointer<Core> node(core);
+        settingsPage->setNode(airSource, [node] {
+            if (node) {
+                QMetaObject::invokeMethod(node.data(), &Core::reconnect, Qt::QueuedConnection);
+            }
+        });
+    }
+    return *settingsPage;
+}
+
 void Widget::showProfile() // onAvatarClicked, onUsernameClicked
 {
     if (settings.getSeparateWindow()) {
-        if (!profileForm->isShown()) {
-            profileForm->show(createContentDialog(DialogType::ProfileDialog));
+        if (!youPage->isShown()) {
+            youPage->showIn(createContentDialog(DialogType::ProfileDialog));
         }
 
         setActiveToolMenuButton(ActiveToolMenuButton::None);
     } else {
         hideMainForms(nullptr);
-        profileForm->show(contentLayout);
+        youPage->showIn(contentLayout);
         setWindowTitle(fromDialogType(DialogType::ProfileDialog));
         setActiveToolMenuButton(ActiveToolMenuButton::None);
     }
+}
+
+void Widget::askLogout()
+{
+    // The question belongs over the window, which the tray may have hidden.
+    forceShow();
+    showProfile();
+    QTimer::singleShot(0, youPage, [this] { youPage->askLogout(); });
 }
 
 void Widget::hideMainForms(GenericChatroomWidget* chatroomWidget)
@@ -1030,6 +1433,9 @@ void Widget::hideMainForms(GenericChatroomWidget* chatroomWidget)
     }
 
     activeChatroomWidget = chatroomWidget;
+    if (airController) {
+        airController->setOpenChat(airEntryIdOf(chatroomWidget));
+    }
 }
 
 void Widget::setUsername(const QString& username)
@@ -1044,6 +1450,10 @@ void Widget::setUsername(const QString& username)
     }
 
     sharedMessageProcessorParams->onUserNameSet(username);
+    groupMessageProcessorParams->onUserNameSet(username);
+    if (airController) {
+        airController->setSelfName(username);
+    }
 }
 
 void Widget::onStatusMessageChanged(const QString& newStatusMessage)
@@ -1135,27 +1545,82 @@ void Widget::dispatchFile(ToxFile file)
 
     auto pk = f->getPublicKey();
 
-    if (file.status == ToxFile::INITIALIZING && file.direction == ToxFile::RECEIVING) {
-        QString autoAcceptDir = settings.getAutoAcceptDir(f->getPublicKey());
-
-        if (autoAcceptDir.isEmpty()) {
-            autoAcceptDir = settings.getGlobalAutoAcceptDir();
+    // KHANDAQ (0.2.57): one that waits for its sender is no offer: no alert, sound or unread mark,
+    // and no download, each time the sender goes offline.
+    const bool offered = Air::isOffer(file);
+    // KHANDAQ (0.2.57): an offer of a file the chat has an entry of goes on in it, with no alert.
+    // CoreFile took one that waited for its sender already (continued); one that ended is looked
+    // up here.
+    Air::FileResume resume;
+    if (offered && file.continued) {
+        resume.step = file.refusedHere ? Air::FileResume::Step::AskAgain
+                                       : Air::FileResume::Step::WaitInEntry;
+    } else if (offered) {
+        ToxFile shown;
+        resume = knownOffer(friendChatLogs.value(pk).get(), file, &shown);
+        CoreFile* const coreFile = core->getCoreFile();
+        switch (resume.step) {
+        case Air::FileResume::Step::EndQuietly:
+            // All of it is here: its entry, its notification and the file stay as they are.
+            coreFile->finishFileRecvQuietly(file.friendId, file.fileNum,
+                                            static_cast<uint64_t>(resume.offset));
+            return;
+        case Air::FileResume::Step::GoOn: {
+            file.continued = true;
+            QString path = shown.filePath;
+            if (resume.newPath) {
+                const auto taken = [](const QString& name) { return QFileInfo::exists(name); };
+                path = Air::freePartPath(shown.filePath, taken);
+            }
+            coreFile->resumeFileRecv(file.friendId, file.fileNum, path,
+                                     static_cast<uint64_t>(resume.offset));
+            break;
         }
-        if (autoAcceptDir.isEmpty()) {
-            autoAcceptDir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        case Air::FileResume::Step::WaitInEntry:
+            file.continued = true;
+            break;
+        case Air::FileResume::Step::AskAgain:
+            file.continued = true;
+            file.refusedHere = true;
+            coreFile->markFileRecvRefused(file.friendId, file.resumeFileId);
+            break;
+        case Air::FileResume::Step::NewEntry:
+            onFileReceiveRequested(file);
+            break;
         }
+    }
 
-        const auto maxAutoAcceptSize = settings.getMaxAutoAcceptSize();
-        const bool autoAcceptSizeCheckPassed =
-            maxAutoAcceptSize == 0 || maxAutoAcceptSize >= file.progress.getFileSize();
-
-        if (!autoAcceptDir.isEmpty() && autoAcceptSizeCheckPassed) {
-            acceptFileTransfer(file, autoAcceptDir);
+    // KHANDAQ (0.2.57): a file the person cancelled or declined comes only by their tap.
+    if (offered && Air::downloadsRuleApplies(resume.step)) {
+        // Download attachments (Settings, Network): Never leaves every file waiting for Accept,
+        // except where a folder was chosen for this contact; Small files takes them up to the limit.
+        const QString autoAcceptDir =
+            Air::autoAcceptFolder(settings.getAutoAcceptDir(f->getPublicKey()),
+                                  settings.getAutoSaveEnabled(), settings.getGlobalAutoAcceptDir(),
+                                  QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+                                  static_cast<qint64>(settings.getMaxAutoAcceptSize()),
+                                  static_cast<qint64>(file.progress.getFileSize()));
+        if (!autoAcceptDir.isEmpty()) {
+            // KHANDAQ (0.2.57): files come by themselves by default now. A voice note keeps its
+            // own place, the folder of the app where Listen takes it too, not the downloads.
+            if (!Air::isVoiceNote(file.fileName)) {
+                acceptFileTransfer(file, autoAcceptDir);
+            } else {
+                const QString voiceFolder =
+                    Air::voiceNoteFolder(settings.getPaths().getAppDataDirPath());
+                if (QDir().mkpath(voiceFolder)) {
+                    acceptFileTransfer(file, voiceFolder);
+                }
+            }
         }
     }
 
     const auto senderPk = (file.direction == ToxFile::SENDING) ? core->getSelfPublicKey() : pk;
     friendChatLogs[pk]->onFileUpdated(senderPk, file);
+    // KHANDAQ (0.2.57): a file that comes while the person reads the chat is seen at once.
+    if (offered && !file.continued) {
+        reportSeen(pk);
+    }
 
     filesForm->onFileUpdated(file);
 }
@@ -1189,9 +1654,20 @@ void Widget::addFriend(uint32_t friendId, const ToxPk& friendPk)
 {
     assert(core != nullptr);
     settings.updateFriendAddress(friendPk.toString());
+    // Whichever way they became a contact, a request from them is answered now.
+    // KHANDAQ (QA 2026-11-14, F2): and the contact keeps the time it came. Until they first
+    // connect toxcore has no last-online time for them, which the list read as our own request
+    // waiting for a reply; that they asked is known only here.
+    if (airLocal) {
+        airLocal->acceptRequest(friendPk);
+    }
+    if (airSource) {
+        airSource->setRequestHidden(friendPk.toString(), false);
+    }
 
     Friend* newfriend = friendList->addFriend(friendId, friendPk, settings);
-    auto rawChatroom = new FriendChatroom(newfriend, contentDialogManager.get(), *core, settings, *groupList);
+    auto rawChatroom =
+        new FriendChatroom(newfriend, contentDialogManager.get(), settings, *groupList);
     std::shared_ptr<FriendChatroom> chatroom(rawChatroom);
     const auto compact = settings.getCompactLayout();
     auto widget = new FriendWidget(chatroom, compact, settings, style, *messageBoxManager, profile);
@@ -1206,19 +1682,30 @@ void Widget::addFriend(uint32_t friendId, const ToxPk& friendPk)
     // ChatHistory hooks them up in a very specific order
     auto chatHistory =
         std::make_shared<ChatHistory>(*newfriend, history, *core, settings,
-                                      *friendMessageDispatcher, *friendList,
-                                      *groupList);
+                                      *friendMessageDispatcher, *friendList, *groupList, airLocal);
     auto friendForm = new ChatForm(profile, newfriend, *chatHistory,
         *friendMessageDispatcher, *documentCache, *smileyPack, cameraSource,
         settings, style, *messageBoxManager, *contentDialogManager, *friendList,
         *groupList);
     connect(friendForm, &ChatForm::updateFriendActivity, this, &Widget::updateFriendActivity);
+    // KHANDAQ (0.2.57): the form coming into view may start the reading (eventFilter).
+    friendForm->installEventFilter(this);
 
     friendMessageDispatchers[friendPk] = friendMessageDispatcher;
     friendChatLogs[friendPk] = chatHistory;
     friendChatrooms[friendPk] = chatroom;
     friendWidgets[friendPk] = widget;
     chatForms[friendPk] = friendForm;
+    airSource->watchFriend(*newfriend, chatHistory);
+    airLocal->watchFriend(*newfriend);
+    friendForm->setAir(airSource, airLocal);
+    // Queued: the dossier that asks lives in the form that the removal deletes.
+    connect(
+        friendForm, &ChatForm::removeFriendRequested, this,
+        [this](const ToxPk& friendPk_) { removeConfirmedFriend(friendPk_); }, Qt::QueuedConnection);
+    connect(
+        friendForm, &ChatForm::blockFriendRequested, this,
+        [this](const ToxPk& friendPk_) { blockFriend(friendPk_); }, Qt::QueuedConnection);
 
     const auto activityTime = settings.getFriendActivity(friendPk);
     const auto chatTime = friendForm->getLatestTime();
@@ -1231,7 +1718,9 @@ void Widget::addFriend(uint32_t friendId, const ToxPk& friendPk)
 
     auto notifyReceivedCallback = [this, friendPk](const ToxPk& author, const Message& message) {
         std::ignore = author;
-        newFriendMessageAlert(friendPk, message.content);
+        // The words the transcript shows: a reply without its markup, a form this version cannot
+        // read in a sentence.
+        newFriendMessageAlert(friendPk, AirStrings::messageWords(message.content));
     };
 
     auto notifyReceivedConnection =
@@ -1239,6 +1728,16 @@ void Widget::addFriend(uint32_t friendId, const ToxPk& friendPk)
                 notifyReceivedCallback);
 
     friendAlertConnections.insert(friendPk, notifyReceivedConnection);
+    // KHANDAQ (0.2.57): a message that comes while the person reads the chat is seen at once
+    // (after ChatHistory took it, which it hooked up first), and the read receipt owed them goes
+    // when they come online.
+    connect(friendMessageDispatcher.get(), &IMessageDispatcher::messageReceived, this,
+            [this, friendPk] { reportSeen(friendPk); });
+    connect(newfriend, &Friend::onlineOfflineChanged, this, [this](const ToxPk& onlinePk, bool online) {
+        if (online && seenReceipts) {
+            seenReceipts->friendOnline(onlinePk);
+        }
+    });
     connect(newfriend, &Friend::aliasChanged, this, &Widget::onFriendAliasChanged);
     connect(newfriend, &Friend::displayedNameChanged, this, &Widget::onFriendDisplayedNameChanged);
     connect(newfriend, &Friend::statusChanged, this, &Widget::onFriendStatusChanged);
@@ -1254,6 +1753,15 @@ void Widget::addFriend(uint32_t friendId, const ToxPk& friendPk)
     connect(widget, &FriendWidget::chatroomWidgetClicked, friendForm, &ChatForm::focusInput);
     connect(widget, &FriendWidget::friendHistoryRemoved, friendForm, &ChatForm::clearChatArea);
     connect(widget, &FriendWidget::copyFriendIdToClipboard, this, &Widget::copyFriendIdToClipboard);
+    connect(widget, &FriendWidget::newGroupRequested, this,
+            [this](const ToxPk& contactPk) { openNewGroup(contactPk.toString()); });
+    connect(widget, &FriendWidget::groupInviteRequested, this,
+            [this, newfriend](Group* group) { inviteToGroup(*group, *newfriend); });
+    connect(widget, &FriendWidget::renameRequested, friendForm, [friendForm](FriendWidget* row) {
+        // The chat opens, its input taking the focus, and then the name takes it for the edit.
+        emit row->chatroomWidgetClicked(row);
+        friendForm->beginRename();
+    });
     connect(widget, &FriendWidget::contextMenuCalled, widget, &FriendWidget::onContextMenuCalled);
     connect(widget, SIGNAL(removeFriend(const ToxPk&)), this, SLOT(removeFriend(const ToxPk&)));
 
@@ -1270,18 +1778,35 @@ void Widget::addFriend(uint32_t friendId, const ToxPk& friendPk)
     const QString username = core->getFriendUsername(friendId);
     if (!username.isEmpty()) {
         onFriendUsernameChanged(friendId, username);
+    } else if (airLocal) {
+        // KHANDAQ (26.11.2026): a member of a group who became a contact goes by their name in the
+        // group until their own name comes.
+        const QString memberName = airLocal->memberOfContact(friendPk).memberName.trimmed();
+        if (!memberName.isEmpty()) {
+            newfriend->setName(memberName);
+        }
     }
 }
 
 void Widget::addFriendFailed(const ToxPk& userId, const QString& errorInfo)
 {
-    std::ignore = userId;
-    QString info = QString(tr("Couldn't send friend request"));
-    if (!errorInfo.isEmpty()) {
-        info = info + QStringLiteral(": ") + errorInfo;
+    // A request from New contact is answered there, in its words (E21).
+    if (newContact && newContact->awaitedKey() == userId.toString()) {
+        newContact->requestFailed(userId.toString());
+        return;
     }
-
-    QMessageBox::critical(nullptr, "Error", info);
+    using AirStrings::Text;
+    // Accept on a request card: the card comes back and the window says it did not work.
+    if (airLocal && airLocal->hasRequest(userId)) {
+        airSource->setRequestHidden(userId.toString(), false);
+        AirDialog::notice(this, AirStrings::text(Text::ErrorAddContactTitle),
+                          AirStrings::text(Text::RequestAcceptFailed));
+        return;
+    }
+    // A request from elsewhere (a tox: link, a member of a group, a list of IDs) is answered over
+    // the window, the operation as the title and Tox's reason under it.
+    AirDialog::notice(this, AirStrings::text(Text::ErrorAddContactTitle),
+                      errorInfo.isEmpty() ? AirStrings::text(Text::TryAgain) : errorInfo);
 }
 
 void Widget::onCoreFriendStatusChanged(int friendId, Status::Status status)
@@ -1327,6 +1852,42 @@ void Widget::onFriendStatusChanged(const ToxPk& friendPk, Status::Status status)
     }
 
     contentDialogManager->updateFriendStatus(friendPk);
+    // New group says who is online now.
+    if (newGroup) {
+        newGroup->refreshCandidates();
+    }
+    if (Status::isOnline(status)) {
+        QTimer::singleShot(outgoingInviteAfterOnlineMs, this, &Widget::sendOutgoingInvites);
+    }
+}
+
+void Widget::sendOutgoingInvites()
+{
+    if (!airLocal || !core) {
+        return;
+    }
+    airLocal->pruneOutgoingInvites();
+    for (const Air::LocalStore::OutgoingInvite& invite : airLocal->outgoingInvites()) {
+        const Friend* const frnd = friendList->findFriend(ToxPk(invite.friendKey));
+        const Group* const group =
+            groupList->findGroup(GroupId(QByteArray::fromHex(invite.groupKey.toLatin1())));
+        // A contact removed or a group left takes its invitations along (AirLocal::forget,
+        // forgetGroup); one not in the lists yet, or offline, waits.
+        if (!frnd || !group || !Status::isOnline(frnd->getStatus())) {
+            continue;
+        }
+        switch (core->inviteToGroup(frnd->getId(), static_cast<int>(group->getId()))) {
+        case Core::GroupInviteResult::Sent:
+            qInfo() << "A group invitation kept for an offline contact went";
+            airLocal->dropOutgoingInvite(invite.friendKey, invite.groupKey);
+            break;
+        case Core::GroupInviteResult::Later:
+            break;
+        case Core::GroupInviteResult::Refused:
+            airLocal->dropOutgoingInvite(invite.friendKey, invite.groupKey);
+            break;
+        }
+    }
 }
 
 void Widget::onFriendStatusMessageChanged(int friendId, const QString& message)
@@ -1356,8 +1917,9 @@ void Widget::onFriendDisplayedNameChanged(const QString& displayed)
     }
 
     FriendWidget* friendWidget = friendWidgets[f->getPublicKey()];
+    // setWindowTitle adds the name of the app; adding it here too gave "X - Khandaq - Khandaq".
     if (friendWidget->isActive()) {
-        formatWindowTitle(displayed);
+        setWindowTitle(displayed);
     }
 
     chatListWidget->itemsChanged();
@@ -1373,6 +1935,10 @@ void Widget::onFriendUsernameChanged(int friendId, const QString& username)
 
     QString str = username;
     str.replace('\n', ' ').remove('\r').remove(QChar('\0'));
+    // KHANDAQ (26.11.2026): no name of their own yet: a member of a group keeps their name there.
+    if (str.trimmed().isEmpty() && airLocal) {
+        str = airLocal->memberOfContact(friendPk).memberName.trimmed();
+    }
     f->setName(str);
 }
 
@@ -1394,24 +1960,45 @@ void Widget::openNewDialog(GenericChatroomWidget* widget)
 
 void Widget::openDialog(GenericChatroomWidget* widget, bool newWindow)
 {
+    const Friend* frnd = widget->getFriend();
+    const Group* group = widget->getGroup();
+    // KHANDAQ (beta ideas 2026-11-20): what came while the conversation was not in front, taken
+    // before its flag goes down: it opens on the first of that, under "Unread messages".
+    int unread = 0;
+    QDateTime unreadSince;
+    if (airSource) {
+        const QString entryId = frnd ? AirSource::friendEntryId(frnd->getPublicKey())
+                                     : AirSource::groupEntryId(group->getPersistentId());
+        unread = airSource->takeUnread(entryId, widget->getChat()->getEventFlag(), &unreadSince);
+    }
     widget->resetEventFlags();
     widget->updateStatusLight();
 
     GenericChatForm* form;
-    const Friend* frnd = widget->getFriend();
-    const Group* group = widget->getGroup();
     bool chatFormIsSet;
+    bool wasShown;
     if (frnd) {
         form = chatForms[frnd->getPublicKey()];
+        wasShown = form->isVisible();
         contentDialogManager->focusChat(frnd->getPersistentId());
         chatFormIsSet = contentDialogManager->chatWidgetExists(frnd->getPersistentId());
     } else {
         form = groupChatForms[group->getPersistentId()].data();
+        // A group's form lives as long as the group. The check keeps GCC's -Wnull-dereference, an
+        // error in the Windows build, from seeing QPointer::data() give null right before the read.
+        if (!form) {
+            return;
+        }
+        wasShown = form->isVisible();
         contentDialogManager->focusChat(group->getPersistentId());
         chatFormIsSet = contentDialogManager->chatWidgetExists(group->getPersistentId());
     }
 
     if ((chatFormIsSet || form->isVisible()) && !newWindow) {
+        // Its window brought it to the front.
+        if (!wasShown) {
+            form->markUnread(unread, unreadSince);
+        }
         return;
     }
 
@@ -1446,9 +2033,13 @@ void Widget::openDialog(GenericChatroomWidget* widget, bool newWindow)
         widget->setAsActiveChatroom();
         setWindowTitle(widget->getTitle());
     }
+    if (!wasShown) {
+        form->markUnread(unread, unreadSince);
+    }
 }
 
-void Widget::onFriendMessageReceived(uint32_t friendnumber, const QString& message, bool isAction)
+void Widget::onFriendMessageReceived(uint32_t friendnumber, const QString& message, bool isAction,
+                                     const QByteArray& msgV3Id)
 {
     const auto& friendId = friendList->id2Key(friendnumber);
     Friend* f = friendList->findFriend(friendId);
@@ -1457,9 +2048,18 @@ void Widget::onFriendMessageReceived(uint32_t friendnumber, const QString& messa
     }
 
     const auto dispatcher = friendMessageDispatchers.value(f->getPublicKey());
-    if (dispatcher) {
-        dispatcher->onMessageReceived(isAction, message);
+    if (!dispatcher) {
+        return;
     }
+    // KHANDAQ (0.2.57): a phone sends a msgV3 text again until our receipt of it comes
+    // (Core::onFriendMessage), so one whose receipt was lost on the way comes twice. The core
+    // confirmed it again; the conversation shows it once.
+    const auto chatLog = friendChatLogs.value(f->getPublicKey());
+    if (chatLog && chatLog->hasIncomingText(f->getPublicKey(), msgV3Id)) {
+        qDebug() << "Widget: a msgV3 text came again from friend" << friendnumber;
+        return;
+    }
+    dispatcher->onMessageReceived(isAction, message, msgV3Id);
 }
 
 void Widget::onReceiptReceived(int friendId, ReceiptNum receipt)
@@ -1513,7 +2113,7 @@ void Widget::addFriendDialog(const Friend* frnd, ContentDialog* dialog)
     FriendWidget* widget = friendWidgets[friendPk];
     bool isCurrent = activeChatroomWidget == widget;
     if (!contentDialog && !isSeparate && isCurrent) {
-        onAddClicked();
+        showNoChat();
     }
 
     auto form = chatForms[friendPk];
@@ -1569,7 +2169,7 @@ void Widget::addGroupDialog(const Group* group, ContentDialog* dialog)
     GroupWidget* widget = groupWidgets[groupId];
     bool isCurrentWindow = activeChatroomWidget == widget;
     if (!groupDialog && !separated && isCurrentWindow) {
-        onAddClicked();
+        showNoChat();
     }
 
     auto chatForm = groupChatForms[groupId].data();
@@ -1588,6 +2188,8 @@ void Widget::addGroupDialog(const Group* group, ContentDialog* dialog)
             [=]() { dialog->removeGroup(groupId); });
     connect(groupWidget, &GroupWidget::chatroomWidgetClicked, chatForm, &ChatForm::focusInput);
     connect(groupWidget, &GroupWidget::newWindowOpened, this, &Widget::openNewDialog);
+    // A contact dropped on the row in the chat window is invited as on the row it stands for.
+    connect(groupWidget, &GroupWidget::inviteRequested, widget, &GroupWidget::inviteRequested);
 
     // Signal transmission from the created `groupWidget` (which shown in
     // ContentDialog) to the `widget` (which shown in main widget)
@@ -1637,20 +2239,26 @@ bool Widget::newFriendMessageAlert(const ToxPk& friendId, const QString& text, b
         }
     }
 
-    if (newMessageAlert(currentWindow, hasActive, sound)) {
+    // "Mute" in the dossier: the message still counts as unread, without a sound or an alert.
+    const bool muted = airLocal && airLocal->isMuted(friendId);
+    if (newMessageAlert(currentWindow, hasActive, sound, !muted)) {
         FriendWidget* widget = friendWidgets[friendId];
         f->setEventFlag(true);
+        airSource->noteUnread(AirSource::friendEntryId(friendId));
         widget->updateStatusLight();
         ui->friendList->trackWidget(settings, style, widget);
-#if DESKTOP_NOTIFICATIONS
-        auto notificationData = filename.isEmpty() ? notificationGenerator->friendMessageNotification(f, text)
-                                                   : notificationGenerator->fileTransferNotification(f, filename, filesize);
-        notifier.notifyMessage(notificationData);
-#else
-        std::ignore = text;
-        std::ignore = filename;
-        std::ignore = filesize;
-#endif
+        if (!muted) {
+            // With the app in front the band says it in the window; behind, the system does.
+            if (QWidget* const front = bandWindow(this, settings.getNotify())) {
+                showFriendBand(front, *f, text, filename);
+            } else {
+                auto notificationData =
+                    filename.isEmpty()
+                        ? notificationGenerator->friendMessageNotification(f, text)
+                        : notificationGenerator->fileTransferNotification(f, filename, filesize);
+                notifier.notifyMessage(notificationData);
+            }
+        }
 
         if (contentDialog == nullptr) {
             if (hasActive) {
@@ -1683,19 +2291,28 @@ bool Widget::newGroupMessageAlert(const GroupId& groupId, const ToxPk& authorPk,
         hasActive = widget == activeChatroomWidget;
     }
 
-    if (!newMessageAlert(currentWindow, hasActive, true, notify)) {
+    // "Mute" in the group dossier, or on the author's row there: the message still counts as
+    // unread, without a sound, an alert or a notification.
+    const bool muted =
+        airLocal && (airLocal->isMuted(ToxPk(groupId.getByteArray())) || airLocal->isMuted(authorPk));
+    if (!newMessageAlert(currentWindow, hasActive, !muted, notify && !muted)) {
         return false;
     }
 
     g->setEventFlag(true);
+    airSource->noteUnread(AirSource::groupEntryId(groupId));
     widget->updateStatusLight();
-#if DESKTOP_NOTIFICATIONS
-    auto notificationData = notificationGenerator->groupMessageNotification(g, authorPk, message);
-    notifier.notifyMessage(notificationData);
-#else
-    std::ignore = authorPk;
-    std::ignore = message;
-#endif
+    // A message that only counts (no mention while Only when someone mentions you is on) makes no
+    // notification either, as it makes no sound.
+    if (notify && !muted) {
+        if (QWidget* const front = bandWindow(this, settings.getNotify())) {
+            showGroupBand(front, *g, authorPk, message);
+        } else {
+            auto notificationData =
+                notificationGenerator->groupMessageNotification(g, authorPk, message);
+            notifier.notifyMessage(notificationData);
+        }
+    }
 
     if (contentDialog == nullptr) {
         if (hasActive) {
@@ -1708,19 +2325,162 @@ bool Widget::newGroupMessageAlert(const GroupId& groupId, const ToxPk& authorPk,
     return true;
 }
 
+bool Widget::friendReactionAlert(const ToxPk& friendPk, const QString& words)
+{
+    Friend* const f = friendList->findFriend(friendPk);
+    // "Mute" in the dossier keeps a reaction as quiet as a message.
+    if (f == nullptr || (airLocal && airLocal->isMuted(friendPk))) {
+        return false;
+    }
+    // KHANDAQ (0.2.64): where the chat is shown, as newFriendMessageAlert tells it, but no window
+    // of chats is made for a reaction, as none is for a message of a group: the window that shows
+    // the chat alerts, else the main window.
+    ContentDialog* const contentDialog = contentDialogManager->getFriendDialog(friendPk);
+    const FriendWidget* const widget = friendWidgets.value(friendPk);
+    QWidget* const currentWindow = contentDialog != nullptr ? contentDialog->window() : window();
+    const bool hasActive = contentDialog != nullptr
+                               ? contentDialogManager->isChatActive(friendPk)
+                               : widget != nullptr && widget == activeChatroomWidget;
+    if (!newMessageAlert(currentWindow, hasActive)) {
+        return false;
+    }
+    if (QWidget* const front = bandWindow(this, settings.getNotify())) {
+        showFriendBand(front, *f, words, QString(), true);
+    } else {
+        notifier.notifyMessage(notificationGenerator->friendReactionNotification(f, words));
+    }
+    return true;
+}
+
+bool Widget::groupReactionAlert(const GroupId& groupId, const ToxPk& reactor, const QString& words)
+{
+    Group* const g = groupList->findGroup(groupId);
+    // "Mute" in the group dossier, or on the row of the member who reacted, as for a message.
+    if (g == nullptr
+        || (airLocal
+            && (airLocal->isMuted(ToxPk(groupId.getByteArray())) || airLocal->isMuted(reactor)))) {
+        return false;
+    }
+    // KHANDAQ (0.2.64): a reaction to a message of ours is meant for us as a mention is, so Only
+    // when someone mentions you lets it through as it lets a mention.
+    ContentDialog* const contentDialog = contentDialogManager->getGroupDialog(groupId);
+    const GroupWidget* const widget = groupWidgets.value(groupId);
+    QWidget* const currentWindow = contentDialog != nullptr ? contentDialog->window() : window();
+    const bool hasActive = contentDialog != nullptr
+                               ? contentDialogManager->isChatActive(groupId)
+                               : widget != nullptr && widget == activeChatroomWidget;
+    if (!newMessageAlert(currentWindow, hasActive)) {
+        return false;
+    }
+    if (QWidget* const front = bandWindow(this, settings.getNotify())) {
+        showGroupBand(front, *g, reactor, words, true);
+    } else {
+        notifier.notifyMessage(notificationGenerator->groupReactionNotification(g, reactor, words));
+    }
+    return true;
+}
+
+void Widget::showFriendBand(QWidget* front, const Friend& f, const QString& text,
+                            const QString& filename, bool reaction)
+{
+    using AirStrings::Text;
+    const ToxPk key = f.getPublicKey();
+    // The sender, then what they wrote or sent; with message text off only that something came.
+    const bool shown = !settings.getNotifyHide();
+    AirBanner::Content band;
+    band.title = f.getDisplayedName();
+    if (filename.isEmpty()) {
+        band.body = shown ? text
+                          : AirStrings::text(reaction ? Text::NotifyNewReaction
+                                                      : Text::NotifyNewMessage);
+    } else {
+        // KHANDAQ (0.2.64): a voice note, a video or a photo by its kind, any other file by name.
+        const QString kind = AirStrings::fileKindWords(filename);
+        band.body = shown ? (kind.isEmpty() ? AirStrings::fileWords(filename) : kind)
+                          : AirStrings::text(Text::NotifyIncomingFile);
+    }
+    band.tile = AirBanner::Tile::Person;
+    band.tileName = f.getDisplayedName();
+    band.tone = Air::toneIndex(key.toString());
+    band.photo = airSource->avatar(key.toString());
+    band.hint = AirStrings::text(Text::BandOpensChat);
+    AirBanner::post(front, band, [this, key] { openAirEntry(AirSource::friendEntryId(key)); });
+}
+
+void Widget::showGroupBand(QWidget* front, const Group& g, const ToxPk& author,
+                           const QString& message, bool reaction)
+{
+    using AirStrings::Text;
+    const GroupId groupId = g.getPersistentId();
+    AirBanner::Content band;
+    band.title = g.getDisplayedName();
+    if (settings.getNotifyHide()) {
+        band.body = AirStrings::text(reaction ? Text::NotifyNewReaction : Text::NotifyNewMessage);
+    } else {
+        // Who wrote, then the words, as the notification of a group says it.
+        const QString name = g.resolveToxPk(author);
+        band.body = name.isEmpty() ? message : name + QStringLiteral(": ") + message;
+    }
+    band.tile = Air::Community::isCommunity(groupId.getByteArray()) ? AirBanner::Tile::Community
+                                                                    : AirBanner::Tile::Group;
+    band.tileName = g.getDisplayedName();
+    band.tone = Air::toneIndex(groupId.toString());
+    band.hint = AirStrings::text(Text::BandOpensChat);
+    AirBanner::post(front, band, [this, groupId] { openAirEntry(AirSource::groupEntryId(groupId)); });
+}
+
+void Widget::showRequestBand(QWidget* front, const QString& message)
+{
+    using AirStrings::Text;
+    // "Incoming request" and its words under the dashed tile; the key says nothing to a person.
+    AirBanner::Content band;
+    band.title = AirStrings::text(Text::RequestTag);
+    band.body = message;
+    band.tile = AirBanner::Tile::Request;
+    band.hint = AirStrings::text(Text::BandOpensRequest);
+    AirBanner::post(front, band, [this] {
+        bringForward(this);
+        airController->revealRequests();
+    });
+}
+
+void Widget::showInviteBand(QWidget* front, const Friend& inviter, const QString& groupName)
+{
+    using AirStrings::Text;
+    // Who invites, then to what. The tap opens Requests rather than the card alone: the
+    // invitation may have been answered while the band was up.
+    const ToxPk key = inviter.getPublicKey();
+    AirBanner::Content band;
+    band.title = inviter.getDisplayedName();
+    band.body = groupName.isEmpty() ? AirStrings::text(Text::NotifyInvite)
+                                    : AirStrings::text(Text::NotifyInviteTo).arg(groupName);
+    band.tile = AirBanner::Tile::Person;
+    band.tileName = inviter.getDisplayedName();
+    band.tone = Air::toneIndex(key.toString());
+    band.photo = airSource->avatar(key.toString());
+    band.hint = AirStrings::text(Text::BandOpensInvite);
+    AirBanner::post(front, band, [this] {
+        bringForward(this);
+        airController->revealRequests();
+    });
+}
+
 QString Widget::fromDialogType(DialogType type)
 {
     switch (type) {
     case DialogType::AddDialog:
-        return tr("Add friend", "title of the window");
+        // The form only imports a file of IDs now; one ID goes through New contact.
+        return AirStrings::text(AirStrings::Text::NcImport);
     case DialogType::GroupDialog:
         return tr("Group invites", "title of the window");
     case DialogType::TransferDialog:
         return tr("File transfers", "title of the window");
     case DialogType::SettingDialog:
-        return tr("Settings", "title of the window");
+        return AirStrings::text(AirStrings::Text::Settings);
     case DialogType::ProfileDialog:
-        return tr("My profile", "title of the window");
+        return AirStrings::text(AirStrings::Text::You);
+    case DialogType::NotesDialog:
+        return AirStrings::text(AirStrings::Text::SavedTitle);
     }
 
     assert(false);
@@ -1742,13 +2502,10 @@ bool Widget::newMessageAlert(QWidget* currentWindow, bool isActive, bool sound, 
 
         if (settings.getNotify()) {
             if (inactiveWindow) {
-#if DESKTOP_NOTIFICATIONS
-                if (!settings.getDesktopNotify()) {
+                // A system notification says it already; without one the window asks for attention.
+                if (!systemNotificationShows()) {
                     QApplication::alert(currentWindow);
                 }
-#else
-                QApplication::alert(currentWindow);
-#endif
                 eventFlag = true;
             }
             bool isBusy = core->getStatus() == Status::Status::Busy;
@@ -1764,10 +2521,101 @@ bool Widget::newMessageAlert(QWidget* currentWindow, bool isActive, bool sound, 
     return true;
 }
 
+bool Widget::systemNotificationShows() const
+{
+#if DESKTOP_NOTIFICATIONS
+    return settings.getDesktopNotify();
+#else
+    return TrayNotify::wanted(settings.getNotify(), settings.getDesktopNotify(), notifier.canShow());
+#endif
+}
+
+bool Widget::isFriendChatInFront(const ToxPk& friendPk) const
+{
+    const ChatForm* const form = chatForms.value(friendPk);
+    if (form == nullptr || friendList->findFriend(friendPk) == nullptr) {
+        return false;
+    }
+    // Where the chat is shown, as newFriendMessageAlert tells whether it is active.
+    const bool inDialog = contentDialogManager->getFriendDialog(friendPk) != nullptr;
+    const bool active = inDialog ? contentDialogManager->isChatActive(friendPk)
+                                 : friendWidgets.value(friendPk) == activeChatroomWidget;
+    const QWidget* const front = form->window();
+    const QWindow* const handle = front->windowHandle();
+
+    Air::ReadingFacts facts;
+    facts.appActive = QGuiApplication::applicationState() == Qt::ApplicationActive;
+    facts.windowShown = front->isVisible();
+    facts.windowMinimized = front->isMinimized();
+    facts.windowActive = front->isActiveWindow();
+    facts.windowExposed = handle != nullptr && handle->isExposed();
+    facts.chatShown = active && form->isVisible();
+    return Air::isReadingNow(facts);
+}
+
+void Widget::reportSeen(const ToxPk& friendPk)
+{
+    if (seenReceipts == nullptr || !isFriendChatInFront(friendPk)) {
+        return;
+    }
+    const std::shared_ptr<ChatHistory> chatLog = friendChatLogs.value(friendPk);
+    if (chatLog) {
+        seenReceipts->seen(friendPk, chatLog->newestIncomingAnchor());
+    }
+}
+
+void Widget::reportSeenInFront()
+{
+    const QList<ToxPk> keys = chatForms.keys();
+    for (const ToxPk& key : keys) {
+        reportSeen(key);
+    }
+}
+
 void Widget::onFriendRequestReceived(const ToxPk& friendPk, const QString& message)
 {
-    Q_UNUSED(friendPk);
-    Q_UNUSED(message);
+    if (!airLocal) {
+        return;
+    }
+    // KHANDAQ (26.11.2026): a member who accepted our offer over a group asks with its nonce: the
+    // offer is taken in one step and they become a contact without asking (the accept over the
+    // group, should it come too, finds nothing). The second answer to an offer answered already
+    // finds the contact there and changes nothing; a nonce of no offer of ours makes an ordinary
+    // request, shown without its marker.
+    QByteArray nonce;
+    QString words;
+    const bool marked = Air::readContactRequestMarker(message, &nonce, &words);
+    if (marked) {
+        const Air::LocalStore::ContactOffer offer = airLocal->takeContactOffer(nonce);
+        if (!offer.isNull()) {
+            finishContactOffer(offer.groupKey, offer.memberKey, offer.memberName, friendPk,
+                               QString());
+            return;
+        }
+        if (!airLocal->memberOfContact(friendPk).isNull()) {
+            return;
+        }
+    }
+    const QString shown = marked ? words : message;
+    // A request from a blocked key is dropped as it lands, the way Decline drops one: no card, no
+    // badge, no notification, and nothing goes back.
+    if (airLocal->isBlocked(friendPk)) {
+        return;
+    }
+    // Nothing is accepted without the person (E12): the request waits as a card, with its words,
+    // until Accept or Decline. The same request again (toxcore asks anew after a restart) is not
+    // news.
+    if (!airLocal->addRequest(friendPk, shown)) {
+        return;
+    }
+    newMessageAlert(window(), isActiveWindow(), true, true);
+    // A notification of its own kind, as the card is a row of its own (E22).
+    if (QWidget* const front = bandWindow(this, settings.getNotify())) {
+        showRequestBand(front, shown);
+        return;
+    }
+    auto notificationData = notificationGenerator->friendRequestNotification(friendPk, shown);
+    notifier.notifyMessage(notificationData);
 }
 
 void Widget::onFileReceiveRequested(const ToxFile& file)
@@ -1785,6 +2633,7 @@ void Widget::updateFriendActivity(const Friend& frnd)
     FriendWidget* widget = friendWidgets[frnd.getPublicKey()];
     chatListWidget->moveWidget(widget, frnd.getStatus());
     chatListWidget->updateActivityTime(oldTime); // update old category widget
+    airController->refresh();
 }
 
 void Widget::removeFriend(Friend* f, bool fake)
@@ -1797,18 +2646,69 @@ void Widget::removeFriend(Friend* f, bool fake)
         if (!ask.accepted()) {
             return;
         }
+        forgetFriend(*f, ask.removeHistory());
+    }
+    dropFriend(f, fake);
+}
 
-        if (ask.removeHistory()) {
-            profile.getHistory()->removeChatHistory(f->getPersistentId());
-        }
+/**
+ * @brief What removing a contact clears on this device besides the contact: the history when asked,
+ * the queue and the marks.
+ */
+void Widget::forgetFriend(const Friend& f, bool removeHistory)
+{
+    History* const history = profile.getHistory();
+    if (removeHistory && history) {
+        history->removeChatHistory(f.getPersistentId());
     }
 
+    // Nobody is left to send the queue to. Pending rows of a kept history join the queue again
+    // if the person is added back, as they did before the queue was kept apart.
+    if (Outbox* const outbox = history ? history->getOutbox() : nullptr) {
+        outbox->removeChat(f.getPersistentId());
+    }
+    // Nothing this computer noted about them (online hours, mute, verification) stays either, nor
+    // their place among the favorites.
+    if (airLocal) {
+        airLocal->forget(f.getPublicKey());
+    }
+    const QString entryId = AirSource::friendEntryId(f.getPublicKey());
+    if (settings.isFavoriteChat(entryId)) {
+        settings.setFavoriteChat(entryId, false);
+        settings.savePersonal();
+    }
+}
+
+/**
+ * @brief Block from the dossier, already confirmed there: the key goes on the block list first,
+ * then the contact and the conversation go the way Remove takes them, without a second question.
+ */
+void Widget::blockFriend(const ToxPk& friendPk)
+{
+    if (airLocal) {
+        airLocal->block(friendPk);
+    }
+    removeConfirmedFriend(friendPk);
+}
+
+void Widget::removeConfirmedFriend(const ToxPk& friendPk)
+{
+    Friend* const f = friendList->findFriend(friendPk);
+    if (!f) {
+        return;
+    }
+    forgetFriend(*f, true);
+    dropFriend(f, false);
+}
+
+void Widget::dropFriend(Friend* f, bool fake)
+{
     const ToxPk friendPk = f->getPublicKey();
     auto widget = friendWidgets[friendPk];
     widget->setAsInactiveChatroom();
     if (widget == activeChatroomWidget) {
         activeChatroomWidget = nullptr;
-        onAddClicked();
+        showNoChat();
     }
 
     friendAlertConnections.remove(friendPk);
@@ -1839,7 +2739,7 @@ void Widget::removeFriend(Friend* f, bool fake)
 
     delete f;
     if (contentLayout && contentLayout->mainHead->layout()->isEmpty()) {
-        onAddClicked();
+        showNoChat();
     }
 }
 
@@ -1852,6 +2752,10 @@ void Widget::onDialogShown(GenericChatroomWidget* widget)
 {
     widget->resetEventFlags();
     widget->updateStatusLight();
+    if (airController) {
+        // The conversation's row loses its unread mark with the flag.
+        airController->refresh();
+    }
 
     ui->friendList->updateTracking(widget);
     resetIcon();
@@ -1859,7 +2763,10 @@ void Widget::onDialogShown(GenericChatroomWidget* widget)
 
 void Widget::onFriendDialogShown(const Friend* f)
 {
-    onDialogShown(friendWidgets[f->getPublicKey()]);
+    const ToxPk friendPk = f->getPublicKey();
+    onDialogShown(friendWidgets[friendPk]);
+    // KHANDAQ (0.2.57): the window of the chat became the active one (read receipts).
+    QTimer::singleShot(0, this, [this, friendPk] { reportSeen(friendPk); });
 }
 
 void Widget::onGroupDialogShown(Group* g)
@@ -1993,7 +2900,7 @@ ContentLayout* Widget::createContentDialog(DialogType type) const
     dialog->setLayout(contentLayoutDialog);
     dialog->layout()->setMargin(0);
     dialog->layout()->setSpacing(0);
-    dialog->setMinimumSize(720, 400);
+    dialog->setMinimumSize(leastSeparateWidth, leastSingleHeight);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->show();
 
@@ -2023,37 +2930,102 @@ void Widget::onGroupInviteReceived(const GroupInvite& inviteInfo)
     const uint32_t friendId = inviteInfo.getFriendId();
     const ToxPk& friendPk = friendList->id2Key(friendId);
     const Friend* f = friendList->findFriend(friendPk);
+    if (!f) {
+        return;
+    }
     updateFriendActivity(*f);
 
     if (settings.getAutoGroupInvite(f->getPublicKey())) {
         onGroupInviteAccepted(inviteInfo);
-    } else {
-        if (!groupInviteForm->addGroupInvite(inviteInfo)) {
-            return;
-        }
-
-        ++unreadGroupInvites;
-        groupInvitesUpdate();
-        newMessageAlert(window(), isActiveWindow(), true, true);
-#if DESKTOP_NOTIFICATIONS
-        auto notificationData = notificationGenerator->groupInvitationNotification(f);
-        notifier.notifyMessage(notificationData);
-#endif
+        return;
     }
+    // The invitation waits as a card above the list until Join or Decline (E12); toxcore hands it
+    // over only once, so it is kept with the profile until then.
+    if (!airLocal
+        || airLocal->addInvite(friendPk, inviteInfo.getGroupName(), inviteInfo.getInvite()).isEmpty()) {
+        return;
+    }
+    newMessageAlert(window(), isActiveWindow(), true, true);
+    if (QWidget* const front = bandWindow(this, settings.getNotify())) {
+        showInviteBand(front, *f, inviteInfo.getGroupName());
+        return;
+    }
+    auto notificationData =
+        notificationGenerator->groupInvitationNotification(f, inviteInfo.getGroupName());
+    notifier.notifyMessage(notificationData);
 }
 
 void Widget::onGroupInviteAccepted(const GroupInvite& inviteInfo)
 {
-    const uint32_t groupId = core->joinGroupchat(inviteInfo);
-    if (groupId == std::numeric_limits<uint32_t>::max()) {
+    if (!acceptGroupInvite(inviteInfo, QString())) {
         qWarning() << "onGroupInviteAccepted: Unable to accept group invite";
-        QMessageBox::warning(this, tr("Group invite"), tr("Could not join the group."));
+        AirDialog::notice(this, AirStrings::text(AirStrings::Text::ErrorJoinGroupTitle),
+                          AirStrings::text(AirStrings::Text::TryAgain));
     }
+}
+
+bool Widget::acceptGroupInvite(const GroupInvite& inviteInfo, const QString& inviteId)
+{
+    // toxcore's invitation starts with the chat id.
+    const QByteArray& invite = inviteInfo.getInvite();
+    if (invite.size() < GroupId::size) {
+        return core->joinGroupchat(inviteInfo) != std::numeric_limits<uint32_t>::max();
+    }
+    const GroupId groupId(invite.left(GroupId::size));
+    if (invitesJoining.contains(groupId)) {
+        // Its group is being joined already; a second accept would replace what the first joins.
+        return true;
+    }
+    // Before the accept: the group joined at once is said within it (onGroupJoined).
+    invitesJoining.insert(groupId, inviteId);
+    if (core->joinGroupchat(inviteInfo) != std::numeric_limits<uint32_t>::max()) {
+        return true;
+    }
+    invitesJoining.remove(groupId);
+    return false;
+}
+
+void Widget::onGroupInviteAcceptFailed(const QByteArray& chatId)
+{
+    if (chatId.size() != GroupId::size) {
+        return;
+    }
+    const GroupId groupId(chatId);
+    // A group joined by its ID that went for the invitation keeps its row: the core joins it by
+    // its ID again, and groupJoined binds the row to the new instance (createGroup).
+    if (groupToOpenWhenJoined == groupId) {
+        groupToOpenWhenJoined = GroupId();
+    }
+    if (invitesJoining.remove(groupId) == 0) {
+        // Not one the user accepted: one asked of friends is joined without a word.
+        return;
+    }
+    // As for an invitation refused at once: its card, if it has one, stays for another try.
+    AirDialog::notice(this, AirStrings::text(AirStrings::Text::ErrorJoinGroupTitle),
+                      AirStrings::text(AirStrings::Text::TryAgain));
+}
+
+void Widget::onGroupRejoinFailed(const QByteArray& chatId, uint32_t groupNumber)
+{
+    if (chatId.size() != GroupId::size) {
+        return;
+    }
+    Group* const g = groupList->findGroup(GroupId(chatId));
+    // Bound to another instance meanwhile (createGroup), the row keeps it.
+    if (!g || g->getId() != groupNumber) {
+        return;
+    }
+    // toxcore holds no instance of the group, and may give its number to another one: the row
+    // goes, with nothing to leave (fake), and the texts that wait stay pending. The next start
+    // joins the group by its ID again, and they go then.
+    discardGroup(g, true);
 }
 
 void Widget::onGroupJoinFailed(const QString& reason)
 {
-    QMessageBox::warning(this, tr("Join group"), reason);
+    // The operation is the title; toxcore's reason, when it gives one, is what to do.
+    AirDialog::notice(this, AirStrings::text(AirStrings::Text::ErrorJoinGroupTitle),
+                      reason.isEmpty() ? AirStrings::text(AirStrings::Text::TryAgain) : reason);
 }
 
 void Widget::onGroupJoinSucceeded()
@@ -2063,35 +3035,419 @@ void Widget::onGroupJoinSucceeded()
 
 void Widget::onGroupJoinByIdPrompt()
 {
-    bool ok = false;
-    const QString id = QInputDialog::getMultiLineText(this, tr("Join group by ID"),
-                                                      tr("Enter the 64-character Group ID (hex):"), QString(), &ok);
-    if (!ok || id.trimmed().isEmpty()) {
+    // Joining by key is the second page of New group: the key field checks what is typed.
+    openJoinGroup();
+}
+
+void Widget::onGroupMessageReceived(int groupnumber, const ToxPk& author, const QString& message,
+                                    bool isAction, uint32_t messageId)
+{
+    const GroupId& groupId = groupList->id2Key(groupnumber);
+    // A message queued before the group went has nobody to tell (discardGroup).
+    const auto dispatcher = groupMessageDispatchers.value(groupId);
+    if (!dispatcher) {
+        return;
+    }
+    // KHANDAQ (beta feedback 2026-11-22): a text its author deleted before it came is neither
+    // shown nor alerted.
+    if (messageId != 0
+        && deletedInGroup(groupId, author, Air::MessageEffect::Anchor::Text,
+                          Air::groupWireId(messageId))) {
+        qDebug() << "onGroupMessageReceived: a text its author deleted came; dropped";
         return;
     }
 
-    const uint32_t groupNum = core->joinGroupByChatIdHex(id);
-    if (groupNum == std::numeric_limits<uint32_t>::max()) {
-        QMessageBox::warning(this, tr("Join group"), tr("Could not join group. Check the Group ID and try again."));
+    dispatcher->onMessageReceived(author, isAction, message, messageId);
+}
+
+void Widget::onGroupSyncedMessageReceived(int groupnumber, const ToxPk& author,
+                                          const QString& message, uint32_t messageId,
+                                          const QDateTime& sentAt)
+{
+    const GroupId& groupId = groupList->id2Key(groupnumber);
+    const auto dispatcher = groupMessageDispatchers.value(groupId);
+    if (!dispatcher) {
+        return;
+    }
+
+    dispatcher->onSyncedMessageReceived(author, message, messageId, sentAt);
+}
+
+void Widget::onFriendMessageEffect(uint32_t friendnumber, const QByteArray& packet)
+{
+    Air::MessageEffect effect;
+    if (!Air::readFriendPacket(packet, &effect)) {
+        // DESIGN.md "Unknown markup": another version, length or kind is dropped, never shown.
+        qDebug() << "Dropped a lossless packet"
+                 << static_cast<int>(static_cast<uint8_t>(packet.at(0))) << "of" << packet.size()
+                 << "bytes that is no edit, deletion or reaction";
+        return;
+    }
+    const ToxPk friendPk = friendList->id2Key(friendnumber);
+    const std::shared_ptr<ChatHistory> chatLog = friendChatLogs.value(friendPk);
+    if (!chatLog) {
+        return;
+    }
+    using Change = SessionChatLog::EffectResult::Change;
+    const SessionChatLog::EffectResult result =
+        chatLog->applyEffect(friendPk, effect, core->getSelfPublicKey());
+    if (result.change == Change::None) {
+        // A text between two people is known by its msgV3 hash: one kept before 0.2.57 has none,
+        // and only the entries loaded are searched.
+        qDebug() << "An edit, deletion or reaction from a friend points at nothing shown here";
+        return;
+    }
+    // A file deleted while it still comes or waits for Accept: the transfer stops as well.
+    const ToxFile& file = result.file;
+    const bool live = file.status == ToxFile::INITIALIZING || file.status == ToxFile::PAUSED
+                      || file.status == ToxFile::TRANSMITTING;
+    if (result.change == Change::Deleted && effect.anchor == Air::MessageEffect::Anchor::File
+        && file.direction == ToxFile::RECEIVING && live) {
+        core->getCoreFile()->cancelFileRecv(friendnumber, file.fileNum);
+    }
+    // KHANDAQ (0.2.64): a reaction of theirs to a message of ours alerts as a message would.
+    // Reactions come only live, from the packet of the friend; what the history loads takes its
+    // marks without applyEffect (ChatHistory::loadHistoryIntoSessionChatLog), so nothing from
+    // before alerts, and the same one sent again is no news (EffectResult::reactedToOwn).
+    if (result.reactedToOwn) {
+        friendReactionAlert(friendPk, reactionWords(effect, result));
     }
 }
 
-void Widget::onGroupMessageReceived(int groupnumber, int peernumber, const QString& message,
-                                    bool isAction)
+void Widget::onFriendSeenReceived(uint32_t friendnumber, const QByteArray& packet)
 {
-    const GroupId& groupId = groupList->id2Key(groupnumber);
-    assert(groupList->findGroup(groupId));
+    Air::SeenReceipt receipt;
+    if (!Air::readSeenPacket(packet, &receipt)) {
+        // Another length, magic, version or kind of anchor: dropped, never shown.
+        qDebug() << "Dropped a read receipt of" << packet.size() << "bytes from friend" << friendnumber;
+        return;
+    }
+    const ToxPk friendPk = friendList->id2Key(friendnumber);
+    const std::shared_ptr<ChatHistory> chatLog = friendChatLogs.value(friendPk);
+    if (!chatLog || airLocal == nullptr || friendList->findFriend(friendPk) == nullptr) {
+        return;
+    }
+    Air::SeenAnchor anchor;
+    anchor.anchor = receipt.anchor;
+    anchor.id = receipt.anchorId;
+    const qint64 sentMs = chatLog->ownItemTime(anchor);
+    if (sentMs < 0) {
+        qDebug() << "A read receipt from friend" << friendnumber
+                 << "points at no message of ours in the chat";
+        return;
+    }
+    // What we sent up to that message, and the message itself, shows seen.
+    airLocal->raiseSeenUpTo(friendPk, sentMs);
+    qDebug() << "A read receipt from friend" << friendnumber << "marks what we sent up to" << sentMs
+             << "as seen";
+}
 
-    ToxPk author = core->getGroupPeerPk(groupnumber, peernumber);
+void Widget::onGroupMessageEffect(int groupnumber, const ToxPk& sender, const QByteArray& packet)
+{
+    Air::MessageEffect effect;
+    if (!Air::readGroupPacket(packet, &effect)) {
+        qDebug() << "Dropped a group packet of" << packet.size()
+                 << "bytes that is no edit, deletion or reaction";
+        return;
+    }
+    const GroupId groupId = groupList->id2Key(static_cast<uint32_t>(groupnumber));
+    const auto chatLog = groupChatLogs.find(groupId);
+    // A member whose messages are hidden on this device changes nothing here either.
+    if (chatLog == groupChatLogs.end() || settings.getBlackList().contains(sender.toString())) {
+        return;
+    }
+    const auto result = std::static_pointer_cast<ChatHistory>(chatLog.value())
+                            ->applyEffect(sender, effect, core->getGroupSelfPublicKey(groupnumber));
+    if (result.change == SessionChatLog::EffectResult::Change::None) {
+        qDebug() << "An edit, deletion or reaction in a group points at nothing shown here";
+    }
+    // KHANDAQ (0.2.64): as between two people. A reaction comes only live, from the packet of the
+    // member, whom toxcore vouches for; the history a member relays carries texts and files and
+    // never a reaction, and none of ours either (Core drops a record that names us).
+    if (result.reactedToOwn) {
+        groupReactionAlert(groupId, sender, reactionWords(effect, result));
+    }
+}
 
-    groupMessageDispatchers[groupId]->onMessageReceived(author, isAction, message);
+void Widget::onGroupPrivateMessageReceived(int groupnumber, const ToxPk& peerPk,
+                                           const QString& message, bool isAction)
+{
+    const GroupId groupId = groupList->id2Key(static_cast<uint32_t>(groupnumber));
+    Group* const group = groupList->findGroup(groupId);
+    // A member whose messages are hidden on this device is not heard privately either.
+    if (!group || !airLocal || settings.getBlackList().contains(peerPk.toString())) {
+        return;
+    }
+    const QString text = isAction ? ChatForm::ACTION_PREFIX + message : message;
+    airLocal->addPrivateLine(groupId.toString(), peerPk.toString(), false, text);
+    // KHANDAQ (26.11.2026): it stands in the feed of the group too, private to us.
+    Air::PrivateEntry entry;
+    entry.peerKey = peerPk.toString();
+    entry.peerName = group->resolveToxPk(peerPk);
+    addPrivateFeedEntry(groupId, peerPk, text, entry);
+
+    const QSharedPointer<GroupChatForm> form = groupChatForms.value(groupId);
+    if (form && form->isVisible() && form->isPrivateOpen(peerPk.toString())) {
+        // Read where it lands.
+        return;
+    }
+    if (airLocal->isMuted(ToxPk(groupId.getByteArray())) || airLocal->isMuted(peerPk)) {
+        return;
+    }
+    const QString name = group->resolveToxPk(peerPk);
+    const QString key = peerPk.toString();
+    if (!newMessageAlert(window(), false, true, true)) {
+        return;
+    }
+    QWidget* const front = bandWindow(this, settings.getNotify());
+    const QString words = AirStrings::messageWords(text);
+    if (!front) {
+        notifier.notifyMessage(notificationGenerator->groupMessageNotification(group, peerPk, words));
+        return;
+    }
+    // The band names who wrote, under the group's tile; a click opens the private messages.
+    using AirStrings::Text;
+    AirBanner::Content band;
+    band.title = AirStrings::text(Text::PrivateReceived).arg(name);
+    band.body = settings.getNotifyHide() ? QString() : words;
+    band.tile = Air::Community::isCommunity(groupId.getByteArray()) ? AirBanner::Tile::Community
+                                                                    : AirBanner::Tile::Group;
+    band.tileName = group->getDisplayedName();
+    band.tone = Air::toneIndex(groupId.toString());
+    band.hint = AirStrings::text(Text::BandOpensChat);
+    AirBanner::post(front, band, [this, groupId, key] {
+        openAirEntry(AirSource::groupEntryId(groupId));
+        const QSharedPointer<GroupChatForm> shown = groupChatForms.value(groupId);
+        if (shown) {
+            shown->openPrivate(key);
+        }
+    });
+}
+
+void Widget::addPrivateFeedEntry(const GroupId& groupId, const ToxPk& author, const QString& text,
+                                 const Air::PrivateEntry& entry)
+{
+    // Every log of a group is a ChatHistory (createGroup), as the files of a group find it too.
+    const auto chatLog = groupChatLogs.find(groupId);
+    if (chatLog == groupChatLogs.end() || !chatLog.value()) {
+        return;
+    }
+    std::static_pointer_cast<ChatHistory>(chatLog.value())
+        ->addPrivateEntry(author, text, QDateTime::currentDateTime(), entry);
+}
+
+void Widget::onGroupContactPacket(int groupnumber, const ToxPk& member, bool accept,
+                                  const QByteArray& address, const QByteArray& nonce)
+{
+    const GroupId groupId = groupList->id2Key(static_cast<uint32_t>(groupnumber));
+    Group* const group = groupList->findGroup(groupId);
+    const QString memberKey = member.toString();
+    // A member whose messages are hidden on this device is not heard over the group either.
+    if (!group || !airLocal || !core || settings.getBlackList().contains(memberKey)) {
+        return;
+    }
+    const ToxId contactId(address);
+    const ToxPk contactPk = contactId.getPublicKey();
+    const QString groupKey = groupId.toString();
+    const QString memberName = group->resolveToxPk(member);
+    if (accept) {
+        // It counts only from the member our offer with this nonce went to, in this group, and it
+        // takes the offer in one step: the request with the nonce, should it come too, finds
+        // nothing and adds nothing.
+        const Air::LocalStore::ContactOffer offer =
+            airLocal->takeContactOffer(nonce, groupKey, memberKey);
+        if (!offer.isNull()) {
+            finishContactOffer(offer.groupKey, offer.memberKey, offer.memberName, contactPk,
+                               contactId.toString());
+            return;
+        }
+        // Their request came first and made them a contact: the whole ID fills what is kept.
+        const Air::LocalStore::MemberContact known = airLocal->memberContact(groupKey, memberKey);
+        if (!known.isNull() && known.contactKey == contactPk.toString()
+            && known.address.isEmpty()) {
+            Air::LocalStore::MemberContact filled = known;
+            filled.address = contactId.toString();
+            airLocal->keepMemberContact(filled);
+        }
+        return;
+    }
+
+    // An offer: from a blocked person it goes the way their requests go.
+    if (airLocal->isBlocked(contactPk)) {
+        return;
+    }
+    if (friendList->findFriend(contactPk)) {
+        // A contact already: the accept goes back at once, and nothing is asked.
+        Air::LocalStore::MemberContact contact;
+        contact.groupKey = groupKey;
+        contact.memberKey = memberKey;
+        contact.contactKey = contactPk.toString();
+        contact.address = contactId.toString();
+        contact.memberName = memberName;
+        airLocal->keepMemberContact(contact);
+        if (core->sendGroupContactPacket(groupnumber, member, true, nonce)
+            != Core::ContactPacketResult::Sent) {
+            qDebug() << "The accept of an offer of a contact did not go to group" << groupnumber;
+        }
+        return;
+    }
+    Air::LocalStore::WaitingRequest offer;
+    offer.publicKey = contactPk.toString();
+    offer.address = contactId.toString();
+    offer.groupKey = groupKey;
+    offer.groupName = group->getDisplayedName();
+    offer.memberKey = memberKey;
+    offer.memberName = memberName;
+    offer.nonce = nonce;
+    if (!airLocal->addGroupRequest(offer)) {
+        return;
+    }
+    // As a request: a card of its own kind, which says who they are in which group.
+    newMessageAlert(window(), isActiveWindow(), true, true);
+    const QString words =
+        AirStrings::text(AirStrings::Text::GroupContactBand)
+            .arg(memberName.trimmed().isEmpty() ? Air::unnamedAuthorName(memberKey) : memberName,
+                 offer.groupName);
+    if (QWidget* const front = bandWindow(this, settings.getNotify())) {
+        showRequestBand(front, words);
+        return;
+    }
+    notifier.notifyMessage(notificationGenerator->friendRequestNotification(contactPk, words));
+}
+
+bool Widget::offerGroupContact(const GroupId& groupId, const ToxPk& member, QWidget* anchor)
+{
+    Group* const group = groupList->findGroup(groupId);
+    if (!group || !airLocal || !core || member.isEmpty()) {
+        return false;
+    }
+    using AirStrings::Text;
+    const QString memberKey = member.toString();
+    QString name = group->resolveToxPk(member).trimmed();
+    if (name.isEmpty()) {
+        name = Air::unnamedAuthorName(memberKey);
+    }
+    // A member who is a contact already: their conversation.
+    const Air::LocalStore::MemberContact known =
+        airLocal->memberContact(groupId.toString(), memberKey);
+    if (!known.isNull() && friendList->findFriend(ToxPk(known.contactKey))) {
+        openAirEntry(AirSource::friendEntryId(ToxPk(known.contactKey)));
+        return true;
+    }
+    const QByteArray nonce = Air::newContactOfferNonce();
+    switch (core->sendGroupContactPacket(static_cast<int>(group->getId()), member, false, nonce)) {
+    case Core::ContactPacketResult::Offline:
+        AirToast::post(anchor, AirStrings::text(Text::GroupContactOffline).arg(name));
+        return false;
+    case Core::ContactPacketResult::Failed:
+        AirToast::post(anchor, AirStrings::text(Text::GroupContactFailed));
+        return false;
+    case Core::ContactPacketResult::Sent:
+        break;
+    }
+    // Their answer comes through this thread after this, so the offer waits for it already.
+    Air::LocalStore::ContactOffer offer;
+    offer.groupKey = groupId.toString();
+    offer.memberKey = memberKey;
+    offer.memberName = name;
+    offer.nonce = nonce;
+    offer.date = QDateTime::currentMSecsSinceEpoch();
+    airLocal->keepContactOffer(offer);
+    AirToast::post(anchor, AirStrings::text(Text::GroupContactSent).arg(name));
+    return true;
+}
+
+void Widget::acceptGroupOffer(const ToxPk& contactPk)
+{
+    const Air::LocalStore::WaitingRequest offer = airLocal->request(contactPk);
+    if (!offer.fromGroup()) {
+        return;
+    }
+    // Who they are in the group is kept before Core adds them, so the new contact takes their name
+    // there until their own comes (addFriend).
+    Air::LocalStore::MemberContact contact;
+    contact.groupKey = offer.groupKey;
+    contact.memberKey = offer.memberKey;
+    contact.contactKey = offer.publicKey;
+    contact.address = offer.address;
+    contact.memberName = offer.memberName;
+    airLocal->keepMemberContact(contact);
+    // The request reaches them wherever they are; the accept over the group reaches them at once
+    // while they are there. Either one makes us their contact.
+    const QString words =
+        AirStrings::text(AirStrings::Text::GroupContactWords).arg(offer.groupName);
+    emit friendRequested(ToxId(offer.address), Air::contactRequestMessage(offer.nonce, words));
+    const Group* const group =
+        groupList->findGroup(GroupId(QByteArray::fromHex(offer.groupKey.toLatin1())));
+    if (group
+        && core->sendGroupContactPacket(static_cast<int>(group->getId()), ToxPk(offer.memberKey),
+                                        true, offer.nonce)
+               != Core::ContactPacketResult::Sent) {
+        qDebug() << "The member who offered a contact is not in the group now: the request goes";
+    }
+}
+
+void Widget::finishContactOffer(const QString& groupKey, const QString& memberKey,
+                                const QString& memberName, const ToxPk& contactPk,
+                                const QString& address)
+{
+    Air::LocalStore::MemberContact contact;
+    contact.groupKey = groupKey;
+    contact.memberKey = memberKey;
+    contact.contactKey = contactPk.toString();
+    contact.address = address;
+    contact.memberName = memberName;
+    airLocal->keepMemberContact(contact);
+    // We asked them: that lifts a block of their key, as sending a request does.
+    if (airLocal->isBlocked(contactPk)) {
+        airLocal->unblock(contactPk.toString());
+    }
+    if (!friendList->findFriend(contactPk)) {
+        emit friendRequestAccepted(contactPk);
+    }
+    AirToast::post(airList, AirStrings::text(AirStrings::Text::GroupContactAdded)
+                                .arg(memberName.trimmed().isEmpty()
+                                         ? Air::unnamedAuthorName(memberKey)
+                                         : memberName));
+}
+
+AirMemberMatch Widget::groupMemberWithKey(const QString& key) const
+{
+    if (key.size() != Air::toxKeyHexLength || !core) {
+        return AirMemberMatch();
+    }
+    const ToxPk memberPk(key);
+    if (memberPk.isEmpty()) {
+        return AirMemberMatch();
+    }
+    for (Group* const group : groupList->getAllGroups()) {
+        const QMap<ToxPk, QString>& peers = group->getPeerList();
+        const auto peer = peers.constFind(memberPk);
+        // The key the group knows us by is nobody to ask.
+        if (peer == peers.constEnd()
+            || core->getGroupSelfPublicKey(static_cast<int>(group->getId())) == memberPk) {
+            continue;
+        }
+        AirMemberMatch match;
+        match.groupKey = group->getPersistentId().toString();
+        match.groupName = group->getDisplayedName();
+        match.memberKey = memberPk.toString();
+        match.memberName = peer.value().trimmed().isEmpty() ? Air::unnamedAuthorName(match.memberKey)
+                                                            : peer.value();
+        return match;
+    }
+    return AirMemberMatch();
 }
 
 void Widget::onGroupPeerlistChanged(uint32_t groupnumber)
 {
     const GroupId& groupId = groupList->id2Key(groupnumber);
     Group* g = groupList->findGroup(groupId);
-    assert(g);
+    if (!g) {
+        // A late signal for a group that is gone from the list: nothing to update.
+        qWarning() << "onGroupPeerlistChanged: no group for number" << groupnumber;
+        return;
+    }
     g->regeneratePeerList();
 }
 
@@ -2104,6 +3460,30 @@ QString sanitizeGroupFileName(const QString& fileName)
         name = QStringLiteral("file.bin");
     }
     return name;
+}
+
+/**
+ * KHANDAQ (0.2.64): what the alert of a file of a group says after who sent it: a voice note, a
+ * video or a photo by its kind (Air::fileKindOf), any other file by its name, as before.
+ */
+QString groupFileWords(const QString& fileName)
+{
+    const QString kind = AirStrings::fileKindWords(fileName);
+    return kind.isEmpty() ? fileName : kind;
+}
+
+// The number of a file we send into a group, as ToxFile wants one.
+uint32_t nextSentGroupFileNumber()
+{
+    static uint32_t groupFileNum = 800000;
+    return ++groupFileNum;
+}
+
+// The number of a file that comes into a group, from its BEGIN or once it is here.
+uint32_t nextReceivedGroupFileNumber()
+{
+    static uint32_t groupFileNum = 700000;
+    return ++groupFileNum;
 }
 
 QString uniqueFilePath(const QDir& dir, const QString& fileName)
@@ -2146,28 +3526,112 @@ QDir Widget::groupDownloadDir(const Group* g) const
 void Widget::dispatchGroupFileToChatLog(const GroupId& groupId, const ToxPk& sender,
                                         ToxFile file)
 {
+    // INITIALIZING creates the history record, FINISHED marks it complete and
+    // makes the widget render the final state (preview + open buttons).
+    file.status = ToxFile::INITIALIZING;
+    updateGroupFileInChatLog(groupId, sender, file);
+    file.status = ToxFile::FINISHED;
+    updateGroupFileInChatLog(groupId, sender, file);
+}
+
+bool Widget::deletedInGroup(const GroupId& groupId, const ToxPk& author,
+                            Air::MessageEffect::Anchor anchor, const QByteArray& anchorId) const
+{
+    const auto chatLog = groupChatLogs.constFind(groupId);
+    if (chatLog == groupChatLogs.constEnd()) {
+        return false;
+    }
+    const auto chatHistory = std::static_pointer_cast<ChatHistory>(chatLog.value());
+    return chatHistory->isDeleted(author, anchor, anchorId);
+}
+
+void Widget::updateGroupFileInChatLog(const GroupId& groupId, const ToxPk& sender,
+                                      const ToxFile& file)
+{
     auto chatLogIt = groupChatLogs.find(groupId);
     if (chatLogIt == groupChatLogs.end()) {
         return;
     }
-    auto chatHistory = std::static_pointer_cast<ChatHistory>(chatLogIt.value());
-
-    // INITIALIZING creates the history record, FINISHED marks it complete and
-    // makes the widget render the final state (preview + open buttons).
-    file.status = ToxFile::INITIALIZING;
-    chatHistory->onFileUpdated(sender, file);
-    file.status = ToxFile::FINISHED;
-    chatHistory->onFileUpdated(sender, file);
+    std::static_pointer_cast<ChatHistory>(chatLogIt.value())->onFileUpdated(sender, file);
 }
 
 void Widget::onGroupFileReceived(int groupnumber, const ToxPk& sender, const QString& fileName,
                                  const QByteArray& fileData, const QDateTime& timestamp,
-                                 bool wasSynced)
+                                 bool wasSynced, const QByteArray& fileId)
 {
     std::ignore = timestamp;
     const GroupId& groupId = groupList->id2Key(groupnumber);
+    // 0.2.57: the entry its BEGIN made goes on as this file's; where no entry of the file is made
+    // below, it ends as not come (stopGroupFileArrival).
+    const auto arrival = groupFileArrivals.constFind(fileId);
+    const bool arrived = arrival != groupFileArrivals.constEnd() && arrival->groupId == groupId
+                         && arrival->sender == sender;
+    const uint32_t fileNum = arrived ? arrival->file.fileNum : nextReceivedGroupFileNumber();
     Group* g = groupList->findGroup(groupId);
     if (g == nullptr) {
+        stopGroupFileArrival(fileId);
+        return;
+    }
+    // KHANDAQ (0.2.57, review): a member whose messages are hidden on this device sends no file
+    // here either, as GroupMessageDispatcher drops their messages: no entry, no Accept, no unread
+    // count, nothing held in Khandaq Community to push the files of others out.
+    if (settings.getBlackList().contains(sender.toString())) {
+        qDebug() << "onGroupFileReceived: a file of a member whose messages are hidden; dropped";
+        stopGroupFileArrival(fileId);
+        return;
+    }
+    // KHANDAQ (beta feedback 2026-11-22): a file its sender deleted, relayed again by a member who
+    // missed the deletion, or still coming when it came, is neither written nor shown.
+    if (deletedInGroup(groupId, sender, Air::MessageEffect::Anchor::File, fileId)) {
+        qDebug() << "onGroupFileReceived: a file its sender deleted; dropped";
+        stopGroupFileArrival(fileId);
+        return;
+    }
+    // KHANDAQ (0.2.57, review): once the entry of a relayed file is made, the local store marks
+    // it, so a Report on it names nobody in a later launch too (GroupChatForm::prepareReport). A
+    // file that makes no entry, as one dropped below, marks nothing: its id may be another's.
+    const auto keepRelayed = [this, &groupId, &fileId, wasSynced] {
+        if (wasSynced && airLocal && !fileId.isEmpty()) {
+            airLocal->markRelayed(Air::fileEntryKey(groupId.toString(), fileId));
+        }
+    };
+
+    // KHANDAQ (0.2.57): in Khandaq Community the files of others wait for Accept, whatever the
+    // download setting says (Air::Community::HeldFiles). The bytes are here already: the entry
+    // shows the name and the size, and nothing is written or shown as a picture until then. A
+    // relayed file (history sync) is never ours, whatever key it names (savesFileAtOnce).
+    const bool fromSelf = sender == core->getSelfPublicKey()
+                          || sender == core->getGroupSelfPublicKey(groupnumber);
+    if (!Air::Community::savesFileAtOnce(groupId.getByteArray(), fromSelf, wasSynced)) {
+        if (heldGroupFiles.known(groupId.getByteArray(), fileId)) {
+            qDebug() << "onGroupFileReceived: a file of Khandaq Community came again under the id"
+                     << "of an earlier one; dropped";
+            stopGroupFileArrival(fileId);
+            return;
+        }
+        if (!arrived) {
+            stopGroupFileArrival(fileId);
+        }
+        groupFileArrivals.remove(fileId);
+        ToxFile entry(fileNum, static_cast<uint32_t>(groupnumber),
+                      sanitizeGroupFileName(fileName), QString(),
+                      static_cast<uint64_t>(fileData.size()), ToxFile::RECEIVING);
+        entry.resumeFileId = fileId;
+        entry.relayed = wasSynced;
+        entry.status = ToxFile::INITIALIZING;
+        updateGroupFileInChatLog(groupId, sender, entry);
+        keepRelayed();
+        stopHeldGroupFiles(
+            heldGroupFiles.hold({groupId.getByteArray(), sender, entry, fileData}));
+        qDebug() << "onGroupFileReceived: a file of Khandaq Community waits for Accept,"
+                 << fileData.size() << "bytes;" << heldGroupFiles.count() << "held,"
+                 << heldGroupFiles.bytes() << "bytes";
+        // As below: a synced row alerts nobody and counts nothing, and a file whose BEGIN made its
+        // entry alerted then, not again for Accept.
+        if (!arrived && !wasSynced) {
+            newGroupMessageAlert(groupId, sender, groupFileWords(fileName),
+                                 settings.getGroupAlwaysNotify());
+        }
         return;
     }
 
@@ -2193,6 +3657,7 @@ void Widget::onGroupFileReceived(int groupnumber, const ToxPk& sender, const QSt
             qWarning() << "onGroupFileReceived: group auto-save cap reached for" << g->getName()
                        << "- further files from this group will not be written this session";
         }
+        stopGroupFileArrival(fileId);
         return;
     }
 
@@ -2203,6 +3668,7 @@ void Widget::onGroupFileReceived(int groupnumber, const ToxPk& sender, const QSt
     QFile out(filePath);
     if (!out.open(QIODevice::WriteOnly)) {
         qWarning() << "onGroupFileReceived: cannot write" << filePath;
+        stopGroupFileArrival(fileId);
         return;
     }
     out.write(fileData);
@@ -2210,13 +3676,20 @@ void Widget::onGroupFileReceived(int groupnumber, const ToxPk& sender, const QSt
     // Booked after the write actually happened, so a failed open above costs nothing.
     savedForGroup += static_cast<quint64>(fileData.size());
 
-    static uint32_t groupFileNum = 700000;
-    ToxFile file(++groupFileNum, static_cast<uint32_t>(groupnumber), safeName, filePath,
+    if (!arrived) {
+        stopGroupFileArrival(fileId);
+    }
+    groupFileArrivals.remove(fileId);
+    ToxFile file(fileNum, static_cast<uint32_t>(groupnumber), safeName, filePath,
                  static_cast<uint64_t>(fileData.size()), ToxFile::RECEIVING);
     file.progress.addSample(file.progress.getFileSize(), QTime::currentTime());
-    file.resumeFileId = QCryptographicHash::hash(fileData, QCryptographicHash::Sha256);
+    // The id of the file in its packets, which its sender's deletion and the reactions point at.
+    file.resumeFileId = fileId;
+    // KHANDAQ (0.2.57): who sent a relayed file is what the member who relayed it says (Report).
+    file.relayed = wasSynced;
 
     dispatchGroupFileToChatLog(groupId, sender, file);
+    keepRelayed();
 
     // KHANDAQ (external audit 2026-08-21, K-01) — the desktop clause: "renders unverified legacy
     // rows visibly and suppresses notifications for them".
@@ -2230,36 +3703,287 @@ void Widget::onGroupFileReceived(int groupnumber, const ToxPk& sender, const QSt
     // stands behind.
     //
     // Live rows are unaffected: toxcore authenticates their sender.
-    if (!wasSynced) {
-        newGroupMessageAlert(groupId, sender, fileName, settings.getGroupAlwaysNotify());
-    } else {
+    //
+    // KHANDAQ (group notify parity, 2026-11-20): a file whose BEGIN made its entry alerted then
+    // (onGroupFileArrivalStarted), and not again. A synced file, unlike a relayed text, does not
+    // count as unread either: the ids of the files that came are kept in memory only
+    // (ngcFileMsgIdSeen), so after a restart the history sync can bring a small file of the last
+    // hours again, and each such copy would count once more.
+    if (wasSynced) {
         qDebug() << "onGroupFileReceived: synced row, storing without a notification"
                  << "(attribution to" << sender.toString().left(8) << "is unauthenticated)";
+    } else if (!arrived) {
+        newGroupMessageAlert(groupId, sender, groupFileWords(fileName),
+                             settings.getGroupAlwaysNotify());
+    }
+}
+
+void Widget::saveHeldGroupFile(const GroupId& groupId, const ToxFile& entry)
+{
+    Air::Community::HeldFiles::File held;
+    // KHANDAQ (0.2.57, review): only a file written leaves the hold (take, below): one that could
+    // not be written stays there for Accept again.
+    if (!heldGroupFiles.find(entry.fileNum, held)) {
+        // It went to make room for newer files, and its entry says so already.
+        return;
+    }
+    Group* const g = groupList->findGroup(groupId);
+    if (g == nullptr) {
+        return;
+    }
+    ToxFile file = held.entry;
+    const QString filePath = uniqueFilePath(groupDownloadDir(g), file.fileName);
+    QFile out(filePath);
+    // NewOnly: a file already there, another entry's, is never written over.
+    const bool opened = out.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+    if (!opened || out.write(held.data) != held.data.size()) {
+        qWarning() << "saveHeldGroupFile: cannot write" << filePath << out.errorString();
+        out.close();
+        if (opened) {
+            out.remove();
+        }
+        // The disk is full, the volume went, or every name is taken: the entry waits as it was,
+        // for Accept once there is room again.
+        AirDialog::notice(this, AirStrings::text(AirStrings::Text::FileAcceptFailedTitle),
+                          AirStrings::text(AirStrings::Text::TryAgain));
+        return;
+    }
+    out.close();
+    heldGroupFiles.take(entry.fileNum, held);
+    file.setFilePath(filePath);
+    file.progress.addSample(file.progress.getFileSize(), QTime::currentTime());
+    file.status = ToxFile::FINISHED;
+    updateGroupFileInChatLog(groupId, held.sender, file);
+}
+
+void Widget::stopHeldGroupFiles(const QVector<Air::Community::HeldFiles::File>& files)
+{
+    for (const Air::Community::HeldFiles::File& gone : files) {
+        qDebug() << "A held file of Khandaq Community goes to make room:" << gone.data.size()
+                 << "bytes";
+        ToxFile file = gone.entry;
+        file.status = ToxFile::BROKEN;
+        updateGroupFileInChatLog(GroupId(gone.groupChatId), gone.sender, file);
     }
 }
 
 void Widget::onGroupFileSent(int groupnumber, const QString& fileName, const QString& localPath,
-                             qint64 fileSize)
+                             qint64 fileSize, const QByteArray& fileId)
+{
+    // A file whose chunks went: its entry is there since the first of them.
+    const auto sending = groupFileSends.find(fileId);
+    if (sending != groupFileSends.end()) {
+        const GroupId sentTo = sending->groupId;
+        ToxFile file = sending->file;
+        groupFileSends.erase(sending);
+        file.progress.addSample(file.progress.getFileSize(), QTime::currentTime());
+        file.status = ToxFile::FINISHED;
+        updateGroupFileInChatLog(sentTo, core->getSelfPublicKey(), file);
+        return;
+    }
+
+    const GroupId& groupId = groupList->id2Key(groupnumber);
+    if (!groupList->findGroup(groupId)) {
+        return;
+    }
+
+    ToxFile file(nextSentGroupFileNumber(), static_cast<uint32_t>(groupnumber),
+                 sanitizeGroupFileName(fileName), localPath, static_cast<uint64_t>(fileSize),
+                 ToxFile::SENDING);
+    file.progress.addSample(file.progress.getFileSize(), QTime::currentTime());
+    file.resumeFileId = fileId;
+
+    dispatchGroupFileToChatLog(groupId, core->getSelfPublicKey(), file);
+}
+
+void Widget::onSentGroupFileWanted(int groupnumber, const QByteArray& chatId,
+                                   const QByteArray& fileId)
+{
+    History* const history = profile.getHistory();
+    if (history != nullptr && chatId.size() == GroupId::size) {
+        const History::SentFile sent = history->sentFile(GroupId(chatId), fileId);
+        const QFileInfo file(sent.filePath);
+        if (!sent.filePath.isEmpty()
+            && Air::sentFileServable(file.isFile(), file.size(),
+                                     file.lastModified().toMSecsSinceEpoch(), sent.size,
+                                     sent.sentMs)) {
+            core->restoreSentGroupFile(groupnumber, chatId, fileId, sent.fileName, sent.filePath,
+                                       sent.size);
+            return;
+        }
+        if (!sent.filePath.isEmpty()) {
+            qDebug() << "A member asks for" << sent.fileName
+                     << "again, which is ours but no longer as it went";
+        }
+    }
+    core->sentGroupFileUnknown(fileId);
+}
+
+void Widget::onGroupFileSendStarted(int groupnumber, const QString& fileName,
+                                    const QString& localPath, qint64 fileSize,
+                                    const QByteArray& fileId)
 {
     const GroupId& groupId = groupList->id2Key(groupnumber);
     if (!groupList->findGroup(groupId)) {
         return;
     }
 
-    static uint32_t groupFileNum = 800000;
-    ToxFile file(++groupFileNum, static_cast<uint32_t>(groupnumber), sanitizeGroupFileName(fileName),
-                 localPath, static_cast<uint64_t>(fileSize), ToxFile::SENDING);
-    file.progress.addSample(file.progress.getFileSize(), QTime::currentTime());
-    file.resumeFileId = QUuid::createUuid().toRfc4122();
+    ToxFile file(nextSentGroupFileNumber(), static_cast<uint32_t>(groupnumber),
+                 sanitizeGroupFileName(fileName), localPath, static_cast<uint64_t>(fileSize),
+                 ToxFile::SENDING);
+    file.resumeFileId = fileId;
+    // INITIALIZING creates the history record; TRANSMITTING shows the bar, which the chunks move.
+    file.status = ToxFile::INITIALIZING;
+    updateGroupFileInChatLog(groupId, core->getSelfPublicKey(), file);
+    file.status = ToxFile::TRANSMITTING;
+    file.progress.addSample(0, QTime::currentTime());
+    updateGroupFileInChatLog(groupId, core->getSelfPublicKey(), file);
+    groupFileSends.insert(fileId, GroupFileSend{groupId, file});
+}
 
-    dispatchGroupFileToChatLog(groupId, core->getSelfPublicKey(), file);
+void Widget::onGroupFileSendProgress(const QByteArray& fileId, qint64 bytesSent)
+{
+    const auto sending = groupFileSends.find(fileId);
+    if (sending == groupFileSends.end()) {
+        return;
+    }
+    sending->file.progress.addSample(static_cast<uint64_t>(bytesSent), QTime::currentTime());
+    updateGroupFileInChatLog(sending->groupId, core->getSelfPublicKey(), sending->file);
+}
+
+void Widget::onGroupFileSendWaiting(const QByteArray& fileId, bool waiting)
+{
+    const auto sending = groupFileSends.find(fileId);
+    if (sending == groupFileSends.end()) {
+        return;
+    }
+    ToxFile& file = sending->file;
+    if (waiting) {
+        // Nobody in the group to send it to: the entry says it waits for someone.
+        file.status = ToxFile::PAUSED;
+    } else {
+        // It goes again from its start (Air::GroupFileQueue::setMembers), and the bar with it.
+        file.status = ToxFile::TRANSMITTING;
+        file.progress = ToxFileProgress(file.progress.getFileSize());
+        file.progress.addSample(0, QTime::currentTime());
+    }
+    updateGroupFileInChatLog(sending->groupId, core->getSelfPublicKey(), file);
+}
+
+void Widget::onGroupFileSendFailed(const QByteArray& fileId)
+{
+    const auto sending = groupFileSends.find(fileId);
+    if (sending == groupFileSends.end()) {
+        return;
+    }
+    const GroupId sentTo = sending->groupId;
+    ToxFile file = sending->file;
+    groupFileSends.erase(sending);
+    // The history keeps it as not sent; the entry says so.
+    file.status = ToxFile::BROKEN;
+    updateGroupFileInChatLog(sentTo, core->getSelfPublicKey(), file);
+}
+
+void Widget::onGroupFileArrivalStarted(int groupnumber, const ToxPk& sender,
+                                       const QString& fileName, qint64 fileSize,
+                                       const QByteArray& fileId)
+{
+    const GroupId& groupId = groupList->id2Key(groupnumber);
+    const auto known = groupFileArrivals.find(fileId);
+    if (known != groupFileArrivals.end()) {
+        if (known->groupId == groupId && (sender.isEmpty() || known->sender == sender)) {
+            // Its BEGIN again, from a sender that starts it over: the bar starts over with it.
+            ToxFile& file = known->file;
+            file.progress = ToxFileProgress(static_cast<uint64_t>(fileSize));
+            file.progress.addSample(0, QTime::currentTime());
+            updateGroupFileInChatLog(known->groupId, known->sender, file);
+            return;
+        }
+        // Another member declares it now: the entry of the first ends, and this one is new.
+        stopGroupFileArrival(fileId);
+        stoppedGroupFileArrivals.remove(fileId);
+    }
+    // No entry for a file whose sender toxcore cannot name yet, nor one of a member whose
+    // messages are hidden, nor one its sender deleted: onGroupFileReceived makes its entry, or
+    // drops it, once it is here.
+    if (fileId.isEmpty() || sender.isEmpty() || !groupList->findGroup(groupId)
+        || settings.getBlackList().contains(sender.toString())
+        || deletedInGroup(groupId, sender, Air::MessageEffect::Anchor::File, fileId)) {
+        return;
+    }
+    // A file of Khandaq Community held already keeps its entry with Accept, which this one would
+    // take the place of: the copy is dropped once it is here.
+    if (heldGroupFiles.known(groupId.getByteArray(), fileId)) {
+        return;
+    }
+    ToxFile file(nextReceivedGroupFileNumber(), static_cast<uint32_t>(groupnumber),
+                 sanitizeGroupFileName(fileName), QString(), static_cast<uint64_t>(fileSize),
+                 ToxFile::RECEIVING);
+    file.resumeFileId = fileId;
+    // One that stopped coming before has its entry of then back.
+    const bool entryOfBefore = stoppedGroupFileArrivals.remove(fileId);
+    file.continued = entryOfBefore;
+    // INITIALIZING creates the history record; TRANSMITTING shows the bar, which the chunks move.
+    file.status = ToxFile::INITIALIZING;
+    updateGroupFileInChatLog(groupId, sender, file);
+    file.continued = false;
+    file.status = ToxFile::TRANSMITTING;
+    file.progress.addSample(0, QTime::currentTime());
+    updateGroupFileInChatLog(groupId, sender, file);
+    groupFileArrivals.insert(fileId, GroupFileArrival{groupId, sender, file});
+    // KHANDAQ (group notify parity, 2026-11-20): a file of a member alerts once, as its entry
+    // shows, as a file of a person does once it is offered (onFileReceiveRequested), not when the
+    // last of its chunks came, minutes later for a large one: onGroupFileReceived says nothing of
+    // a file whose entry its BEGIN made. One that goes on in its entry of before is no news, as
+    // between two people. Chunks come only live, from the member toxcore vouches for.
+    if (!entryOfBefore) {
+        newGroupMessageAlert(groupId, sender, groupFileWords(fileName),
+                             settings.getGroupAlwaysNotify());
+    }
+}
+
+void Widget::onGroupFileArrivalProgress(const QByteArray& fileId, qint64 bytesReceived)
+{
+    const auto arrival = groupFileArrivals.find(fileId);
+    if (arrival == groupFileArrivals.end()) {
+        return;
+    }
+    arrival->file.progress.addSample(static_cast<uint64_t>(bytesReceived), QTime::currentTime());
+    updateGroupFileInChatLog(arrival->groupId, arrival->sender, arrival->file);
+}
+
+void Widget::onGroupFileArrivalFailed(const QByteArray& fileId)
+{
+    stopGroupFileArrival(fileId);
+}
+
+/**
+ * @brief 0.2.57: the entry of a file that came in part ends: the history keeps it as not come,
+ * and the entry says the download stopped. A file that comes again later has that entry back.
+ */
+void Widget::stopGroupFileArrival(const QByteArray& fileId)
+{
+    const auto arrival = groupFileArrivals.find(fileId);
+    if (arrival == groupFileArrivals.end()) {
+        return;
+    }
+    const GroupFileArrival stopped = arrival.value();
+    groupFileArrivals.erase(arrival);
+    ToxFile file = stopped.file;
+    file.status = ToxFile::BROKEN;
+    updateGroupFileInChatLog(stopped.groupId, stopped.sender, file);
+    stoppedGroupFileArrivals.insert(fileId);
 }
 
 void Widget::onGroupPeerNameChanged(uint32_t groupnumber, const ToxPk& peerPk, const QString& newName)
 {
     const GroupId& groupId = groupList->id2Key(groupnumber);
     Group* g = groupList->findGroup(groupId);
-    assert(g);
+    if (!g) {
+        // A late signal for a group that is gone from the list: nothing to update.
+        qWarning() << "onGroupPeerNameChanged: no group for number" << groupnumber;
+        return;
+    }
 
     const QString setName = friendList->decideNickname(peerPk, newName);
     g->updateUsername(peerPk, newName);
@@ -2269,11 +3993,15 @@ void Widget::onGroupTitleChanged(uint32_t groupnumber, const QString& author, co
 {
     const GroupId& groupId = groupList->id2Key(groupnumber);
     Group* g = groupList->findGroup(groupId);
-    assert(g);
+    if (!g) {
+        // A late signal for a group that is gone from the list: nothing to update.
+        qWarning() << "onGroupTitleChanged: no group for number" << groupnumber;
+        return;
+    }
 
     GroupWidget* widget = groupWidgets[groupId];
     if (widget->isActive()) {
-        formatWindowTitle(title);
+        setWindowTitle(Air::Community::groupTitle(groupId.getByteArray(), title));
     }
 
     g->setTitle(author, title);
@@ -2287,18 +4015,37 @@ void Widget::titleChangedByUser(const QString& title)
     emit changeGroupTitle(group->getId(), title);
 }
 
+void Widget::onGroupTitleChangeFailed(uint32_t groupnumber)
+{
+    const auto& groupId = groupList->id2Key(groupnumber);
+    // A failure queued before the group went has nowhere to show (discardGroup).
+    const QSharedPointer<GroupChatForm> form = groupChatForms.value(groupId);
+    if (!form) {
+        return;
+    }
+    // KHANDAQ (inbox #13, 27.11): the group kept its title (Group::setName), and the error says
+    // why, over its conversation while that shows, as its other changes refused do.
+    QWidget* const anchor = form->isVisible() ? static_cast<QWidget*>(form.data()) : this;
+    AirDialog::notice(anchor, AirStrings::text(AirStrings::Text::ErrorGroupRenameTitle),
+                      AirStrings::text(AirStrings::Text::GroupChangeFailed));
+}
+
 void Widget::onGroupPeerAudioPlaying(int groupnumber, ToxPk peerPk)
 {
     const GroupId& groupId = groupList->id2Key(groupnumber);
-    assert(groupList->findGroup(groupId));
+    // Audio queued before the group went has nobody to show it (discardGroup).
+    const QSharedPointer<GroupChatForm> form = groupChatForms.value(groupId);
+    if (!form) {
+        return;
+    }
 
-    auto form = groupChatForms[groupId].data();
     form->peerAudioPlaying(peerPk);
 }
 
 void Widget::removeGroup(Group* g, bool fake)
 {
     assert(g);
+    bool historyRemoved = false;
     if (!fake) {
         RemoveChatDialog ask(this, *g);
         ask.exec();
@@ -2309,21 +4056,48 @@ void Widget::removeGroup(Group* g, bool fake)
 
         if (ask.removeHistory()) {
             profile.getHistory()->removeChatHistory(g->getPersistentId());
+            historyRemoved = true;
         }
     }
+    discardGroup(g, fake, historyRemoved);
+}
 
-    const auto& groupId = g->getPersistentId();
+void Widget::leaveGroup(const GroupId& groupId)
+{
+    Group* const g = groupList->findGroup(groupId);
+    if (!g) {
+        return;
+    }
+    // Asked in the dossier, whose note says that the history leaves this device with the group.
+    if (History* const history = profile.getHistory()) {
+        history->removeChatHistory(groupId);
+    }
+    discardGroup(g, false, true);
+}
+
+void Widget::discardGroup(Group* g, bool fake, bool historyRemoved)
+{
+    assert(g);
+    // A copy: the group, and the id it holds, are deleted on the way.
+    const GroupId groupId = g->getPersistentId();
     const auto groupnumber = g->getId();
     auto groupWidgetIt = groupWidgets.find(groupId);
     if (groupWidgetIt == groupWidgets.end()) {
         qWarning() << "Tried to remove group" << groupnumber << "but GroupWidget doesn't exist";
         return;
     }
+    // 0.2.56: the texts that wait for the group go no more, nor at the end of a grace that runs.
+    // A group left or deleted takes them along: they fail, so that no later start or join of it
+    // sends them. Not once its history went with their rows: the mark refers to its row
+    // (broken_messages), and one that fails keeps the database inside its transaction.
+    if (const auto dispatcher = groupMessageDispatchers.value(groupId)) {
+        dispatcher->dropWaiting(!fake && !historyRemoved);
+    }
     auto widget = groupWidgetIt.value();
     widget->setAsInactiveChatroom();
     if (static_cast<GenericChatroomWidget*>(widget) == activeChatroomWidget) {
         activeChatroomWidget = nullptr;
-        onAddClicked();
+        showNoChat();
     }
 
     groupList->removeGroup(groupId, fake);
@@ -2334,6 +4108,17 @@ void Widget::removeGroup(Group* g, bool fake)
 
     if (!fake) {
         core->removeGroup(groupnumber);
+        // Its mute and the private messages with its members leave with it.
+        if (airLocal) {
+            airLocal->forgetGroup(groupId.toString());
+            // KHANDAQ (0.2.57): Khandaq Community, left, is never joined by itself again.
+            airLocal->noteGroupLeft(groupId.getByteArray());
+        }
+    }
+    // KHANDAQ (0.2.57): the files it held for a tap go with its conversation, and those that came.
+    heldGroupFiles.forgetGroup(groupId.getByteArray());
+    for (auto it = groupFileArrivals.begin(); it != groupFileArrivals.end();) {
+        it = it->groupId == groupId ? groupFileArrivals.erase(it) : std::next(it);
     }
     chatListWidget->removeGroupWidget(widget); // deletes widget
 
@@ -2345,12 +4130,18 @@ void Widget::removeGroup(Group* g, bool fake)
     }
     groupChatForms.erase(groupChatFormIt);
     groupAlertConnections.remove(groupId);
+    // The chat log holds the dispatcher, and both the group. The callbacks of the texts it put in
+    // the history run on the database thread and use it: the ones still queued run first.
+    if (History* const history = profile.getHistory()) {
+        history->sync();
+    }
+    groupChatLogs.remove(groupId);
+    groupMessageDispatchers.remove(groupId);
 
     delete g;
     if (contentLayout && contentLayout->mainHead->layout()->isEmpty()) {
-        onAddClicked();
+        showNoChat();
     }
-
 }
 
 void Widget::removeGroup(const GroupId& groupId)
@@ -2361,6 +4152,10 @@ void Widget::removeGroup(const GroupId& groupId)
 Group* Widget::createGroup(uint32_t groupnumber, const GroupId& groupId)
 {
     assert(core != nullptr);
+    // KHANDAQ (0.2.57): Khandaq Community here, however it came, is never joined by itself again.
+    if (airLocal && airLocal->noteGroupHere(groupId.getByteArray())) {
+        qDebug() << "Khandaq Community is here: it is never joined by itself again";
+    }
 
     Group* g = groupList->findGroup(groupId);
     if (g) {
@@ -2375,16 +4170,21 @@ Group* Widget::createGroup(uint32_t groupnumber, const GroupId& groupId)
         return g;
     }
 
-    // prefer the real NGC group name; "Groupchat #N" is only a fallback until
-    // the shared state arrives
+    // prefer the real NGC group name; "Group" with the start of its key is only a fallback until
+    // the shared state arrives, the same one Core gives a group that has no name
     QString groupName = core->getGroupName(static_cast<int>(groupnumber));
     if (groupName.isEmpty()) {
-        groupName = tr("Groupchat #%1").arg(groupnumber);
+        //: Name of a group until its own name arrives; %1 is the start of the group key
+        groupName = tr("Group %1").arg(groupId.toString().left(8));
     }
     const bool enabled = core->getGroupAvEnabled(groupnumber);
-    Group* newgroup =
-        groupList->addGroup(*core, groupnumber, groupId, groupName, enabled, core->getUsername(),
-            *friendList);
+    // KHANDAQ (beta feedback 2026-11-22): our name in this group, which may be its own.
+    const auto selfNameIn = [this](uint32_t number) {
+        const QString name = core->getGroupSelfName(static_cast<int>(number));
+        return name.isEmpty() ? core->getUsername() : name;
+    };
+    Group* newgroup = groupList->addGroup(*core, groupnumber, groupId, groupName, enabled,
+                                          selfNameIn(groupnumber), *friendList);
     assert(newgroup);
 
     if (enabled) {
@@ -2394,13 +4194,12 @@ Group* Widget::createGroup(uint32_t groupnumber, const GroupId& groupId)
             av->invalidateGroupCallPeerSource(*newgroup, user);
         });
     }
-    auto rawChatroom = new GroupChatroom(newgroup, contentDialogManager.get(), *core,
-        *friendList);
+    auto rawChatroom = new GroupChatroom(newgroup, contentDialogManager.get(), *friendList);
     std::shared_ptr<GroupChatroom> chatroom(rawChatroom);
 
     const auto compact = settings.getCompactLayout();
     auto widget = new GroupWidget(chatroom, compact, settings, style);
-    auto messageProcessor = MessageProcessor(*sharedMessageProcessorParams);
+    auto messageProcessor = MessageProcessor(*groupMessageProcessorParams);
     auto messageDispatcher =
         std::make_shared<GroupMessageDispatcher>(*newgroup, std::move(messageProcessor), *core,
                                                  *core, settings);
@@ -2409,35 +4208,84 @@ Group* Widget::createGroup(uint32_t groupnumber, const GroupId& groupId)
     // Note: We do not have to connect the message dispatcher signals since
     // ChatHistory hooks them up in a very specific order
     auto chatHistory =
-        std::make_shared<ChatHistory>(*newgroup, history, *core, settings,
-                                      *messageDispatcher, *friendList, *groupList);
+        std::make_shared<ChatHistory>(*newgroup, history, *core, settings, *messageDispatcher,
+                                      *friendList, *groupList, airLocal);
 
-    auto notifyReceivedCallback = [this, groupId](const ToxPk& author, const Message& message) {
+    // KHANDAQ (group notify parity, 2026-11-20): a text a member relayed from the history of the
+    // group (synced) was written while this computer slept or was offline. It counts as unread,
+    // and a mention of us marks the row, as a live text does, muted group or not; but it makes no
+    // sound, notification or blink (Air::groupEntryNotifies). The history tells only of one it did
+    // not keep already (ChatHistory::syncedMessageAdded), so what was read before counts nothing.
+    const auto alertGroupText = [this, groupId](const ToxPk& author, const Message& message,
+                                                bool synced) {
         auto isTargeted = std::any_of(message.metadata.begin(), message.metadata.end(),
                                       [](MessageMetadata metadata) {
                                           return metadata.type == MessageMetadataType::selfMention;
                                       });
-        newGroupMessageAlert(groupId, author, message.content,
-                             isTargeted || settings.getGroupAlwaysNotify());
+        const bool alerted =
+            newGroupMessageAlert(groupId, author, AirStrings::messageWords(message.content),
+                                 Air::groupEntryNotifies(synced, isTargeted,
+                                                         settings.getGroupAlwaysNotify()));
+        // The row carries an @ until the group is opened (GroupChatroom::resetEventFlags).
+        if (alerted && isTargeted) {
+            if (Group* group = groupList->findGroup(groupId)) {
+                group->setMentionedFlag(true);
+            }
+        }
+    };
+    auto notifyReceivedCallback = [alertGroupText](const ToxPk& author, const Message& message) {
+        alertGroupText(author, message, false);
     };
 
     auto notifyReceivedConnection =
         connect(messageDispatcher.get(), &IMessageDispatcher::messageReceived, notifyReceivedCallback);
     groupAlertConnections.insert(groupId, notifyReceivedConnection);
+    connect(chatHistory.get(), &ChatHistory::syncedMessageAdded, this,
+            [alertGroupText](const ToxPk& author, const Message& message) {
+                alertGroupText(author, message, true);
+            });
 
     auto form = new GroupChatForm(*core, newgroup, *chatHistory, *messageDispatcher,
         settings, *documentCache, *smileyPack, style, *messageBoxManager, *friendList, *groupList);
     connect(&settings, &Settings::nameColorsChanged, form, &GenericChatForm::setColorizedNames);
     form->setColorizedNames(settings.getEnableGroupChatsColor());
+    form->setAir(airLocal, airSource);
+    // The form goes with the group, so leaving waits until the dossier's click is over.
+    connect(form, &GroupChatForm::leaveRequested, this, &Widget::leaveGroup, Qt::QueuedConnection);
+    // KHANDAQ (inbox #13, 27.11): the list's menu offers Rename as the dossier does.
+    const QPointer<GroupChatForm> renamesForm(form);
+    widget->setRenameOffered([renamesForm] { return renamesForm && renamesForm->offersRename(); });
+    connect(form, &GroupChatForm::heldFileAccepted, this, &Widget::saveHeldGroupFile);
+    // KHANDAQ (26.11.2026): a member to contacts, and our private messages in the feed.
+    connect(form, &GroupChatForm::contactOfferRequested, this,
+            [this, form](const GroupId& offerGroup, const ToxPk& member) {
+                offerGroupContact(offerGroup, member, form);
+            });
+    connect(form, &GroupChatForm::contactConversationRequested, this,
+            [this](const ToxPk& contactKey) {
+                openAirEntry(AirSource::friendEntryId(contactKey));
+            });
+    connect(form, &GroupChatForm::privateMessageSent, this,
+            [this](const GroupId& sentGroup, const QString& peerKey, const QString& peerName,
+                   const QString& text) {
+                Air::PrivateEntry entry;
+                entry.peerKey = peerKey;
+                entry.peerName = peerName;
+                entry.ours = true;
+                addPrivateFeedEntry(sentGroup, core->getSelfPublicKey(), text, entry);
+            });
     groupMessageDispatchers[groupId] = messageDispatcher;
     groupChatLogs[groupId] = chatHistory;
     groupWidgets[groupId] = widget;
     groupChatrooms[groupId] = chatroom;
     groupChatForms[groupId] = QSharedPointer<GroupChatForm>(form);
+    airSource->watchGroup(*newgroup, chatHistory);
 
     chatListWidget->addGroupWidget(widget);
     widget->updateStatusLight();
-    chatListWidget->activateWindow();
+    if (!groupComesByItself) {
+        chatListWidget->activateWindow();
+    }
 
     connect(widget, &GroupWidget::chatroomWidgetClicked, this, &Widget::onChatroomWidgetClicked);
     connect(widget, &GroupWidget::newWindowOpened, this, &Widget::openNewDialog);
@@ -2448,9 +4296,17 @@ Group* Widget::createGroup(uint32_t groupnumber, const GroupId& groupId)
 #endif
     connect(widget, &GroupWidget::removeGroup, this, widgetRemoveGroup);
     connect(widget, &GroupWidget::middleMouseClicked, this, [=]() { removeGroup(groupId); });
+    connect(widget, &GroupWidget::inviteRequested, this, [this, newgroup](const ToxPk& friendPk) {
+        if (const Friend* frnd = friendList->findFriend(friendPk)) {
+            inviteToGroup(*newgroup, *frnd);
+        }
+    });
     connect(widget, &GroupWidget::chatroomWidgetClicked, form, &ChatForm::focusInput);
     connect(newgroup, &Group::titleChangedByUser, this, &Widget::titleChangedByUser);
-    connect(core, &Core::usernameSet, newgroup, &Group::setSelfName);
+    // A rename of the profile passes to the group unless it has a name of our own
+    // (Core::setUsername).
+    connect(core, &Core::usernameSet, newgroup,
+            [newgroup, selfNameIn] { newgroup->setSelfName(selfNameIn(newgroup->getId())); });
 
     return newgroup;
 }
@@ -2474,6 +4330,19 @@ void Widget::onEmptyGroupCreated(uint32_t groupnumber, const GroupId& groupId, c
 void Widget::onGroupJoined(int groupNum, const GroupId& groupId)
 {
     createGroup(groupNum, groupId);
+    // An invitation into it that the user accepted is done (acceptGroupInvite): its card goes.
+    const auto joining = invitesJoining.find(groupId);
+    if (joining != invitesJoining.end()) {
+        const QString inviteId = joining.value();
+        invitesJoining.erase(joining);
+        if (airLocal && !inviteId.isEmpty()) {
+            airLocal->removeInvite(inviteId);
+        }
+    }
+    if (!groupToOpenWhenJoined.isEmpty() && groupId == groupToOpenWhenJoined) {
+        groupToOpenWhenJoined = GroupId();
+        openAirEntry(AirSource::groupEntryId(groupId));
+    }
 }
 
 /**
@@ -2501,11 +4370,21 @@ bool Widget::event(QEvent* e)
             activeChatroomWidget->resetEventFlags();
             activeChatroomWidget->updateStatusLight();
             setWindowTitle(activeChatroomWidget->getTitle());
+            if (airController) {
+                // The open conversation's row loses its unread mark with the flag.
+                airController->refresh();
+            }
         }
 
         if (eventFlag) {
             resetIcon();
         }
+        // Back at the window, the person has seen what the notifications counted.
+        if (notificationGenerator) {
+            notificationGenerator->onNotificationActivated();
+        }
+        // KHANDAQ (0.2.57): and the chat in front, once the window is the active one.
+        QTimer::singleShot(0, this, &Widget::reportSeenInFront);
 
         focusChatInput();
 
@@ -2557,6 +4436,10 @@ void Widget::onTryCreateTrayIcon()
     if (!icon && tries--) {
         if (QSystemTrayIcon::isSystemTrayAvailable()) {
             icon = std::unique_ptr<QSystemTrayIcon>(new QSystemTrayIcon);
+#if !DESKTOP_NOTIFICATIONS
+            // The icon carries the system notifications of this build.
+            notifier.setTrayIcon(icon.get());
+#endif
             updateIcons();
             trayMenu = new QMenu(this);
 
@@ -2575,22 +4458,28 @@ void Widget::onTryCreateTrayIcon()
 
             if (settings.getShowSystemTray()) {
                 icon->show();
-                setHidden(settings.getAutostartInTray());
-            } else {
+                // Started in the tray, the window stays there; not once a person opened it from
+                // the start window, and not while that window is up.
+                if (!heldByStart && !openedFromStart) {
+                    setHidden(settings.getAutostartInTray());
+                }
+            } else if (!heldByStart) {
                 show();
             }
 
 #ifdef Q_OS_MAC
             nexus.dockMenu->setAsDockMenu();
 #endif
-        } else if (!isVisible()) {
+        } else if (!isVisible() && !heldByStart) {
             show();
         }
     } else {
         disconnect(timer, &QTimer::timeout, this, &Widget::onTryCreateTrayIcon);
         if (!icon) {
             qWarning() << "No system tray detected!";
-            show();
+            if (!heldByStart) {
+                show();
+            }
         }
     }
 }
@@ -2625,10 +4514,13 @@ void Widget::setStatusBusy()
 void Widget::onGroupSendFailed(uint32_t groupnumber)
 {
     const auto& groupId = groupList->id2Key(groupnumber);
-    assert(groupList->findGroup(groupId));
+    // A failure queued before the group went has nowhere to show (discardGroup).
+    const QSharedPointer<GroupChatForm> form = groupChatForms.value(groupId);
+    if (!form) {
+        return;
+    }
 
     const auto curTime = QDateTime::currentDateTime();
-    auto form = groupChatForms[groupId].data();
     form->addSystemInfoMessage(curTime, SystemMessageType::messageSendFailed, {});
 }
 
@@ -2641,6 +4533,7 @@ void Widget::onFriendTypingChanged(uint32_t friendnumber, bool isTyping)
     }
 
     chatForms[f->getPublicKey()]->setFriendTyping(isTyping);
+    airSource->setTyping(f->getPublicKey(), isTyping);
 }
 
 void Widget::onSetShowSystemTray(bool newValue)
@@ -2660,6 +4553,23 @@ void Widget::saveWindowGeometry()
     settings.setWindowState(saveState());
 }
 
+void Widget::quitForUpdate()
+{
+    // The installer or the helper waits for this process to end, then starts the new version.
+    saveWindowGeometry();
+    saveSplitterGeometry();
+    qApp->quit();
+}
+
+void Widget::restartApplication()
+{
+    saveWindowGeometry();
+    saveSplitterGeometry();
+    // The same profile again: one without a password, or with its password kept, opens by itself;
+    // another stops at the sign-in with this profile chosen.
+    AppRestart::request({QStringLiteral("-p"), profile.getName()});
+}
+
 void Widget::saveSplitterGeometry()
 {
     if (!settings.getSeparateWindow()) {
@@ -2676,7 +4586,11 @@ void Widget::onSplitterMoved(int pos, int index)
 
 void Widget::cycleChats(bool forward)
 {
-    chatListWidget->cycleChats(activeChatroomWidget, forward);
+    // The old list is hidden: Ctrl+Tab walks the rows as the Air list shows them.
+    const QString next = airController->chatNextTo(forward);
+    if (!next.isEmpty()) {
+        openAirEntry(next);
+    }
 }
 
 bool Widget::filterGroups(FilterCriteria index)
@@ -2712,14 +4626,6 @@ bool Widget::filterOnline(FilterCriteria index)
     }
 }
 
-void Widget::clearAllReceipts()
-{
-    QList<Friend*> frnds = friendList->getAllFriends();
-    for (Friend* f : frnds) {
-        friendMessageDispatchers[f->getPublicKey()]->clearOutgoingMessages();
-    }
-}
-
 void Widget::reloadTheme()
 {
     setStyleSheet("");
@@ -2737,6 +4643,9 @@ void Widget::reloadTheme()
     ui->statusButton->setStyleSheet(style.getStylesheet("statusButton/statusButton.css", settings));
 
     profilePicture->setStyleSheet(style.getStylesheet("window/profile.css", settings));
+
+    // The loop above cleared the Air widgets' own sheets too.
+    AirStyle::instance().refresh();
 }
 
 void Widget::nextChat()
@@ -2856,9 +4765,9 @@ void Widget::friendListContextMenu(const QPoint& pos)
     if (chosenAction == addCircleAction) {
         chatListWidget->addCircleWidget();
     } else if (chosenAction == createGroupAction) {
-        core->createGroup();
+        openNewGroup();
     } else if (chosenAction == joinGroupAction) {
-        onGroupJoinByIdPrompt();
+        openJoinGroup();
     }
 }
 
@@ -2923,12 +4832,15 @@ void Widget::retranslateUi()
     statusOnline->setText(tr("Online", "Button to set your status to 'Online'"));
     statusAway->setText(tr("Away", "Button to set your status to 'Away'"));
     statusBusy->setText(tr("Busy", "Button to set your status to 'Busy'"));
-    actionLogout->setText(tr("Logout", "Tray action menu to logout user"));
+    actionLogout->setText(AirStrings::text(AirStrings::Text::YouLogout));
     actionQuit->setText(tr("Exit", "Tray action menu to exit Tox"));
     actionShow->setText(tr("Show", "Tray action menu to show Khandaq window"));
 
-    if (!settings.getSeparateWindow() && (settingsWidget && settingsWidget->isShown())) {
+    if (!settings.getSeparateWindow() && settingsPage && settingsPage->isVisible()) {
         setWindowTitle(fromDialogType(DialogType::SettingDialog));
+    }
+    if (!settings.getSeparateWindow() && youPage && youPage->isVisible()) {
+        setWindowTitle(fromDialogType(DialogType::ProfileDialog));
     }
 
     friendRequestsUpdate();
@@ -2944,8 +4856,9 @@ void Widget::retranslateUi()
     editMenu->setText(tr("Edit"));
     contactMenu->setText(tr("Contacts"));
     changeStatusMenu->menuAction()->setText(tr("Change status"));
-    editProfileAction->setText(tr("Edit profile"));
-    logoutAction->setText(tr("Logout"));
+    // Named as the page it opens is named.
+    editProfileAction->setText(AirStrings::text(AirStrings::Text::You));
+    logoutAction->setText(AirStrings::text(AirStrings::Text::YouLogout));
     addContactAction->setText(tr("Add contact..."));
     nextConversationAction->setText(tr("Next conversation"));
     previousConversationAction->setText(tr("Previous conversation"));
@@ -2980,28 +4893,1293 @@ void Widget::connectFriendWidget(FriendWidget& friendWidget)
     connect(&friendWidget, &FriendWidget::updateFriendActivity, this, &Widget::updateFriendActivity);
 }
 
-/**
- * @brief Change the title of the main window.
- * @param title Title to set.
- *
- * This is usually always visible to the user.
- */
-void Widget::formatWindowTitle(const QString& content)
-{
-    if (content.isEmpty()) {
-        setWindowTitle("Khandaq");
-    } else {
-        setWindowTitle(content + " - Khandaq");
-    }
-}
-
 void Widget::registerIpcHandlers()
 {
     ipc.registerEventHandler(activateHandlerKey, &toxActivateEventHandler, this);
     ipc.registerEventHandler(saveHandlerKey, &ToxSave::toxSaveEventHandler, toxSave.get());
+    ipc.registerEventHandler(uriHandlerKey, &toxUriEventHandler, this);
 }
 
 bool Widget::handleToxSave(const QString& path)
 {
     return toxSave->handleToxSave(path);
 }
+
+bool Widget::handleToxUri(const QString& uri)
+{
+    if (!uri.startsWith(QStringLiteral("tox:"), Qt::CaseInsensitive)) {
+        return false;
+    }
+    // qTox asked in a window of its own, with no parent and its own words for the ID and the
+    // request; New contact checks the ID as it is pasted and says what is wrong next to it.
+    forceShow();
+    openNewContact(uri);
+    return true;
+}
+
+void Widget::setupAir()
+{
+    AirStyle::instance().follow(settings, style, this);
+
+    airBand = new AirBand(ui->centralwidget);
+    // KHANDAQ (0.2.57): the band of no network hangs right under the Air band, with no gap between
+    // the two whatever the spacing of the style; their holder stands where the Air band stood.
+    auto* const top = new QWidget(ui->centralwidget);
+    auto* const topLayout = new QVBoxLayout(top);
+    topLayout->setContentsMargins(0, 0, 0, 0);
+    topLayout->setSpacing(0);
+    topLayout->addWidget(airBand);
+    ui->verticalLayout_4->insertWidget(0, top);
+    // The window keeps the band's width as its least, as the band's pills come and go.
+    airBand->installEventFilter(this);
+
+    // The Air list takes the place of the old head, search field, tabs, list and tool bar. They
+    // stay in the window, hidden, so everything that still talks to them keeps working.
+    ui->statusHead->hide();
+    ui->searchContactsContainer->hide();
+    ui->chatTabsContainer->hide();
+    ui->friendList->hide();
+    ui->tooliconsZone->hide();
+    airList = new AirListView(ui->statusPanel);
+    ui->statusLayout->addWidget(airList, 1);
+
+    airSource = new AirSource(*core, profile, settings, *friendList, *groupList, this);
+    // KHANDAQ (0.2.57): over the list and the conversation, which it pushes down.
+    topLayout->addWidget(new AirNetworkBand(*airSource, top));
+#if UPDATE_CHECK_ENABLED
+    // KHANDAQ (0.2.66): and under it, the band of a new version.
+    updateBand = new AirUpdateBand(*updateCheck, *updateInstaller, top);
+    topLayout->addWidget(updateBand);
+#endif
+    airController = new AirController(*airSource, *airBand, *airList, settings, this);
+    airLocal = new AirLocal(settings, this);
+    // Requests and invitations wait in the local store until they are answered (E12).
+    airSource->setLocal(airLocal);
+    // KHANDAQ (0.2.60): and ours for contacts who were offline, until they are online.
+    outgoingInviteTimer = new QTimer(this);
+    outgoingInviteTimer->setInterval(outgoingInviteRetryMs);
+    connect(outgoingInviteTimer, &QTimer::timeout, this, &Widget::sendOutgoingInvites);
+    outgoingInviteTimer->start();
+    // KHANDAQ (0.2.57): the read receipts we send; those still owed stay in the local store.
+    seenReceipts = new Air::SeenReceipts(
+        *airLocal,
+        [this](const ToxPk& toPk, const QByteArray& packet) {
+            const Friend* const f = friendList->findFriend(toPk);
+            return f != nullptr && core->sendSeenReceipt(f->getId(), packet);
+        },
+        [this](const ToxPk& toPk) {
+            const Friend* const f = friendList->findFriend(toPk);
+            return f != nullptr && Status::isOnline(f->getStatus());
+        },
+        Air::SeenReceipts::defaultGapMs, this);
+    // KHANDAQ (beta ideas 2026-11-20): unless the person turned them off in Settings, Privacy.
+    seenReceipts->setEnabled(settings.getSendReadReceipts());
+    connect(&settings, &Settings::sendReadReceiptsChanged, seenReceipts,
+            &Air::SeenReceipts::setEnabled);
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive) {
+            QTimer::singleShot(0, this, &Widget::reportSeenInFront);
+        }
+    });
+
+    // New contact (E11): a panel that drops over the list column, under the band.
+    AirNewContact::Lookup lookup;
+    lookup.ownAddress = [this] { return core->getSelfId().toString(); };
+    lookup.isContact = [this](const QString& key) {
+        return friendList->findFriend(ToxPk(key)) != nullptr;
+    };
+    lookup.hasRequest = [this](const QString& key) {
+        const QVector<Air::Request> requests = airSource->requests();
+        return std::any_of(requests.cbegin(), requests.cend(),
+                           [&key](const Air::Request& request) { return request.publicKey == key; });
+    };
+    lookup.isBlocked = [this](const QString& key) { return airLocal->isBlocked(ToxPk(key)); };
+    lookup.contactName = [this](const QString& key) {
+        const Friend* const frnd = friendList->findFriend(ToxPk(key));
+        return frnd ? frnd->getDisplayedName() : QString();
+    };
+    lookup.memberOf = [this](const QString& key) { return groupMemberWithKey(key); };
+    newContact = new AirNewContact(std::move(lookup), ui->statusPanel, ui->centralwidget);
+    // KHANDAQ (26.11.2026): the whole key of a member of one of our groups: a request over it.
+    connect(newContact, &AirNewContact::memberOfferRequested, this,
+            [this](const QString& groupKey, const QString& memberKey) {
+                offerGroupContact(GroupId(QByteArray::fromHex(groupKey.toLatin1())),
+                                  ToxPk(memberKey), newContact);
+            });
+    connect(newContact, &AirNewContact::sendRequested, this,
+            [this](const QString& address, const QString& message) {
+                emit friendRequested(ToxId(address), message);
+            });
+    connect(newContact, &AirNewContact::openChatRequested, this,
+            [this](const QString& key) { openAirEntry(AirSource::friendEntryId(ToxPk(key))); });
+    connect(newContact, &AirNewContact::openRequestsRequested, this,
+            [this] { airController->setFilter(Air::Filter::Requests); });
+    connect(newContact, &AirNewContact::importRequested, this, &Widget::openImportContacts);
+    connect(newContact, &AirNewContact::openChanged, this, [this](bool open) {
+        // Folded away, the panel hands the keyboard back to the command line it came from.
+        if (!open) {
+            airBand->focusCommandLine();
+        }
+    });
+    connect(core, &Core::requestSent, this, &Widget::onRequestSent);
+    connect(airSource, &AirSource::changed, this, &Widget::followNewContact);
+
+    // New group (E15): the same kind of panel, which also joins a group by its key.
+    AirNewGroup::Lookup groupLookup;
+    groupLookup.candidates = [this] { return inviteCandidates(); };
+    groupLookup.hasGroup = [this](const QString& key) {
+        return groupList->findGroup(GroupId(QByteArray::fromHex(key.toLatin1()))) != nullptr;
+    };
+    newGroup = new AirNewGroup(std::move(groupLookup), ui->statusPanel, ui->centralwidget);
+    connect(newGroup, &AirNewGroup::createRequested, this, &Widget::createAirGroup);
+    connect(newGroup, &AirNewGroup::joinRequested, this, &Widget::joinAirGroup);
+    connect(newGroup, &AirNewGroup::openGroupRequested, this, [this](const QString& key) {
+        newGroup->close();
+        openAirEntry(AirSource::groupEntryId(GroupId(QByteArray::fromHex(key.toLatin1()))));
+    });
+    connect(newGroup, &AirNewGroup::openChanged, this, [this](bool open) {
+        if (!open) {
+            airBand->focusCommandLine();
+        }
+    });
+
+    // The start of an ID in the command line (E3): a row over the list offers New contact, and a
+    // whole group key one more that joins the group, or opens it once it is in the list.
+    commandIdRow = new AirCommandIdRow(ui->statusPanel);
+    commandIdRow->hide();
+    ui->statusLayout->insertWidget(ui->statusLayout->indexOf(airList), commandIdRow);
+    commandGroupRow = new AirCommandIdRow(ui->statusPanel);
+    commandGroupRow->setObjectName(QStringLiteral("commandGroup"));
+    commandGroupRow->hide();
+    ui->statusLayout->insertWidget(ui->statusLayout->indexOf(airList), commandGroupRow);
+    connect(airBand, &AirBand::idStartChanged, this, &Widget::showCommandIdStart);
+    connect(commandIdRow, &AirCommandIdRow::clicked, this, [this] {
+        const AirMemberMatch member = commandIdRow->member();
+        if (!member.isNull()) {
+            // The line keeps the key while nothing went, to ask again.
+            if (offerGroupContact(GroupId(QByteArray::fromHex(member.groupKey.toLatin1())),
+                                  ToxPk(member.memberKey), airList)) {
+                airBand->commandLine()->clear();
+            }
+            return;
+        }
+        const QString idStart = commandIdRow->idStart();
+        airBand->commandLine()->clear();
+        openNewContact(idStart);
+    });
+    connect(commandGroupRow, &AirCommandIdRow::clicked, this, [this] {
+        const QString groupKey = commandGroupRow->groupKey();
+        airBand->commandLine()->clear();
+        openGroupByKey(groupKey);
+    });
+    connect(airBand, &AirBand::groupKeyEntered, this, &Widget::openGroupByKey);
+
+    // Saved Messages: kept in the profile database whether the history is on or off.
+    History* const history = profile.getHistory();
+    SavedNotes* const savedNotes = history ? history->getSavedNotes() : nullptr;
+    notesChat.reset(new NotesChat());
+    notesChat->setName(AirStrings::text(AirStrings::Text::SavedTitle));
+    notesDispatcher.reset(new NotesDispatcher(savedNotes));
+    notesLog = makeNotesLog(savedNotes, *notesDispatcher, *core, *friendList, *groupList);
+    notesForm =
+        new NotesForm(*core, *notesChat, *notesLog, *notesDispatcher, *documentCache, *smileyPack,
+                      settings, style, *messageBoxManager, *friendList, *groupList);
+    airSource->watchNotes(*notesLog);
+
+    connect(airController, &AirController::chatRequested, this, &Widget::openAirEntry);
+    connect(airController, &AirController::newContactRequested, this,
+            [this](const QString& address) {
+                // Enter takes what the rows over the list offer: the key of a group in the list
+                // opens that group, as its row alone says.
+                const Air::CommandOffer offer = commandOffer(address);
+                if (offer.groupListed) {
+                    openGroupByKey(offer.groupKey);
+                    return;
+                }
+                // KHANDAQ (26.11.2026): so does the key of a member of one of our groups.
+                const AirMemberMatch member = groupMemberWithKey(offer.contactId);
+                if (!member.isNull()) {
+                    if (offerGroupContact(GroupId(QByteArray::fromHex(member.groupKey.toLatin1())),
+                                          ToxPk(member.memberKey), airList)) {
+                        airBand->commandLine()->clear();
+                    }
+                    return;
+                }
+                openNewContact(address);
+            });
+    connect(airController, &AirController::favoriteToggled, this,
+            [this](const QString& entryId, bool favorite) {
+                settings.setFavoriteChat(entryId, favorite);
+                settings.savePersonal();
+            });
+    connect(airController, &AirController::entryMenuRequested, this, &Widget::showAirEntryMenu);
+    connect(airController, &AirController::requestAccepted, this, &Widget::acceptAirRequest);
+    connect(airController, &AirController::requestDeclined, this, &Widget::declineAirRequest);
+    connect(airController, &AirController::backgroundMenuRequested, this,
+            &Widget::showAirBackgroundMenu);
+    connect(airBand, &AirBand::profileRequested, this, &Widget::showProfile);
+    // The line under your name opens the state of the network, in Settings.
+    connect(airBand, &AirBand::networkRequested, this, [this] {
+        onShowSettings();
+        settingsScreen().showSection(AirSettingsPage::Section::Network);
+    });
+    connect(airBand, &AirBand::statusMenuRequested, this, &Widget::showStatusMenu);
+    connect(airBand, &AirBand::groupsRequested, this, [this] { openNewGroup(); });
+    connect(airBand, &AirBand::transfersRequested, this, &Widget::onTransferClicked);
+    connect(airBand, &AirBand::settingsRequested, this, &Widget::onShowSettings);
+    connect(&AirStyle::instance(), &AirStyle::changed, this, &Widget::restyleAir);
+
+    // "/" reaches the command line from anywhere but a text field: fields take the key for
+    // themselves (ShortcutOverride), so a slash typed in a message stays a slash.
+    auto* const commandShortcut = new QShortcut(QKeySequence(Qt::Key_Slash), this);
+    connect(commandShortcut, &QShortcut::activated, airBand, &AirBand::focusCommandLine);
+
+    airController->setSelfName(core->getUsername());
+    restyleAir();
+
+#ifdef KHANDAQ_SCREENSHOT_HOOK
+    const QString shotScript = qEnvironmentVariable("KHANDAQ_SHOT_SCRIPT");
+    if (!shotScript.isEmpty()) {
+        // Behind the start window, the script waits for the window to show (showFromStart).
+        if (heldByStart) {
+            heldShotScript = shotScript;
+        } else {
+            runShotScript(shotScript);
+        }
+    }
+#endif
+}
+
+void Widget::restyleAir()
+{
+    // The hairline between the list and the conversation; the legacy sheet paints the handle white.
+    const QColor line = AirStyle::instance().color(AirTokens::Color::Line);
+    ui->mainSplitter->setStyleSheet(
+        QStringLiteral("QSplitter::handle { background: %1; }").arg(line.name(QColor::HexArgb)));
+}
+
+int Widget::airMinimumWidth() const
+{
+    return airBand ? airBand->minimumSizeHint().width() : 0;
+}
+
+void Widget::refreshLeastSize()
+{
+    // The list and the conversation side by side take what the old window took; the list alone,
+    // with conversations in windows of their own, its tool bar. Either way the Air band fits whole,
+    // with the pills it shows now: the window grows when one comes in, rather than cutting it.
+    const int floor = contentLayout ? leastSideBySideWidth : ui->tooliconsZone->sizeHint().width();
+    setMinimumSize(std::max(floor, airMinimumWidth()),
+                   contentLayout ? leastSideBySideHeight : leastSingleHeight);
+}
+
+QString Widget::airEntryIdOf(const GenericChatroomWidget* widget) const
+{
+    if (!widget) {
+        return QString();
+    }
+    if (const Friend* frnd = widget->getFriend()) {
+        return AirSource::friendEntryId(frnd->getPublicKey());
+    }
+    if (const Group* group = widget->getGroup()) {
+        return AirSource::groupEntryId(group->getPersistentId());
+    }
+    return QString();
+}
+
+GenericChatroomWidget* Widget::chatroomWidgetOf(const QString& entryId) const
+{
+    const QString key = entryId.mid(2);
+    if (entryId.startsWith(QStringLiteral("f:"))) {
+        return friendWidgets.value(ToxPk(key), nullptr);
+    }
+    if (entryId.startsWith(QStringLiteral("c:"))) {
+        return groupWidgets.value(GroupId(QByteArray::fromHex(key.toLatin1())), nullptr);
+    }
+    return nullptr;
+}
+
+void Widget::openAirEntry(const QString& entryId)
+{
+    if (entryId == AirSource::savedEntryId()) {
+        openNotes();
+        return;
+    }
+    GenericChatroomWidget* widget = chatroomWidgetOf(entryId);
+    if (widget) {
+        // The same path as a click on the old list: it opens the chat and focuses its input.
+        emit widget->chatroomWidgetClicked(widget);
+    }
+}
+
+void Widget::openNotes()
+{
+    if (!notesForm) {
+        return;
+    }
+    if (settings.getSeparateWindow()) {
+        if (notesForm->isVisible()) {
+            notesForm->window()->activateWindow();
+        } else {
+            notesForm->show(createContentDialog(DialogType::NotesDialog));
+        }
+        notesForm->focusInput();
+        return;
+    }
+    hideMainForms(nullptr);
+    notesForm->show(contentLayout);
+    setWindowTitle(AirStrings::text(AirStrings::Text::SavedTitle));
+    if (airController) {
+        airController->setOpenChat(AirSource::savedEntryId());
+    }
+    notesForm->focusInput();
+}
+
+void Widget::openNewContact(const QString& address)
+{
+    if (newGroup) {
+        newGroup->close();
+    }
+    if (newContact) {
+        newContact->open(address);
+    }
+}
+
+void Widget::openNewGroup(const QString& inviteKey)
+{
+    if (newContact) {
+        newContact->close();
+    }
+    if (newGroup) {
+        newGroup->openCreate(inviteKey);
+    }
+}
+
+void Widget::openJoinGroup(const QString& text)
+{
+    if (newContact) {
+        newContact->close();
+    }
+    if (newGroup) {
+        newGroup->openJoin(text);
+    }
+}
+
+QVector<Air::InviteCandidate> Widget::inviteCandidates() const
+{
+    QVector<Air::InviteCandidate> candidates;
+    for (Friend* const frnd : friendList->getAllFriends()) {
+        candidates.append(inviteCandidateOf(*frnd));
+    }
+    return candidates;
+}
+
+void Widget::createAirGroup(const QString& name, Air::GroupPrivacy privacy,
+                            const QVector<Air::InviteCandidate>& invited)
+{
+    // By invitation only is a private group in NGC; Open is a public one, found by its key.
+    const int groupNumber = core->createGroup(name, privacy == Air::GroupPrivacy::InviteOnly
+                                                        ? TOX_GROUP_PRIVACY_STATE_PRIVATE
+                                                        : TOX_GROUP_PRIVACY_STATE_PUBLIC);
+    if (groupNumber < 0) {
+        newGroup->createFailed();
+        return;
+    }
+    // Core::emptyGroupCreated has put the group in the list already.
+    const GroupId groupId = core->getGroupPersistentId(static_cast<uint32_t>(groupNumber));
+    const Air::InviteTally tally = GroupChatForm::sendInvites(
+        *core, airLocal, static_cast<uint32_t>(groupNumber), groupId, invited);
+    newGroup->close();
+    openAirEntry(AirSource::groupEntryId(groupId));
+    if (!invited.isEmpty()) {
+        GroupChatForm::tellInvites(airList, this, tally);
+    }
+}
+
+void Widget::inviteToGroup(const Group& group, const Friend& frnd)
+{
+    const Air::InviteTally tally = GroupChatForm::sendInvites(
+        *core, airLocal, group.getId(), group.getPersistentId(), {inviteCandidateOf(frnd)});
+    GroupChatForm::tellInvites(airList, this, tally);
+}
+
+void Widget::joinAirGroup(const QString& groupKey)
+{
+    const uint32_t groupNumber = core->joinGroupByChatIdHex(groupKey);
+    if (groupNumber == std::numeric_limits<uint32_t>::max()) {
+        newGroup->joinFailed();
+        return;
+    }
+    newGroup->close();
+    // It opens, waiting for the members.
+    openJoinedGroup(GroupId(QByteArray::fromHex(groupKey.toLatin1())));
+}
+
+void Widget::openJoinedGroup(const GroupId& groupId)
+{
+    if (groupList->findGroup(groupId)) {
+        // Core::groupJoined has put it in the list already.
+        groupToOpenWhenJoined = GroupId();
+        openAirEntry(AirSource::groupEntryId(groupId));
+        return;
+    }
+    // QA live F11: a group the user was still leaving joins after the next tox_iterate. Should
+    // the join not happen, the group does not open by itself on a later one.
+    groupToOpenWhenJoined = groupId;
+    QTimer::singleShot(joinedGroupOpenWaitMs, this, [this, groupId] {
+        if (groupToOpenWhenJoined == groupId) {
+            groupToOpenWhenJoined = GroupId();
+        }
+    });
+}
+
+void Widget::openImportContacts()
+{
+    addFriendForm->setMode(AddFriendForm::ImportContacts);
+    onAddClicked();
+}
+
+void Widget::showNoChat()
+{
+    if (!contentLayout) {
+        return;
+    }
+    hideMainForms(nullptr);
+    if (!noChatView) {
+        noChatView = new AirNoChat();
+    }
+    contentLayout->setFlush(true);
+    contentLayout->mainContent->layout()->addWidget(noChatView);
+    noChatView->show();
+    setWindowTitle(QString());
+}
+
+void Widget::showCommandIdStart(const QString& hex)
+{
+    if (!commandIdRow || !commandGroupRow || !newContact) {
+        return;
+    }
+    // hex is the start of an ID only: the line itself also tells a group's link and its key.
+    const Air::CommandOffer offer = hex.isEmpty() ? commandOffer(airBand->commandLine()->text())
+                                                  : commandOffer(hex);
+    if (offer.contactId.isEmpty()) {
+        commandIdRow->hide();
+    } else {
+        commandIdRow->setIdStart(offer.contactId, newContact->commandVerdict(offer.contactId));
+        // KHANDAQ (26.11.2026): the whole key of a member of one of our groups asks them over it.
+        const AirMemberMatch member = groupMemberWithKey(offer.contactId);
+        if (!member.isNull()) {
+            commandIdRow->setMember(member);
+        }
+        commandIdRow->show();
+    }
+    if (offer.groupKey.isEmpty()) {
+        commandGroupRow->hide();
+        return;
+    }
+    const Group* const group =
+        groupList->findGroup(GroupId(QByteArray::fromHex(offer.groupKey.toLatin1())));
+    commandGroupRow->setGroup(offer.groupKey, offer.groupListed,
+                              group ? group->getDisplayedName() : QString());
+    commandGroupRow->show();
+}
+
+Air::CommandOffer Widget::commandOffer(const QString& text) const
+{
+    const auto isGroup = [this](const QString& key) {
+        return groupList->findGroup(GroupId(QByteArray::fromHex(key.toLatin1()))) != nullptr;
+    };
+    // A key that is a contact's, a request's or your own is no group to join; nor is the key of a
+    // member of one of our groups (KHANDAQ 26.11.2026).
+    const auto isContact = [this](const QString& key) {
+        if (friendList->findFriend(ToxPk(key)) || core->getSelfPublicKey().toString() == key
+            || !groupMemberWithKey(key).isNull()) {
+            return true;
+        }
+        const QVector<Air::Request> requests = airSource->requests();
+        return std::any_of(requests.cbegin(), requests.cend(), [&key](const Air::Request& request) {
+            return request.publicKey == key;
+        });
+    };
+    return Air::CommandOffer::of(text, isGroup, isContact);
+}
+
+void Widget::openGroupByKey(const QString& groupKey)
+{
+    const GroupId groupId(QByteArray::fromHex(groupKey.toLatin1()));
+    if (groupList->findGroup(groupId)) {
+        if (newGroup) {
+            newGroup->close();
+        }
+        openAirEntry(AirSource::groupEntryId(groupId));
+        return;
+    }
+    openJoinGroup(groupKey);
+}
+
+void Widget::onRequestSent(const ToxPk& friendPk, const QString& message)
+{
+    std::ignore = message;
+    // Sending a request lifts the block of the key (DESIGN.md, "Block, on every client").
+    if (airLocal && airLocal->isBlocked(friendPk)) {
+        airLocal->unblock(friendPk.toString());
+    }
+    if (newContact) {
+        newContact->requestSent(friendPk.toString());
+    }
+}
+
+void Widget::acceptAirRequest(const QString& requestId)
+{
+    if (requestId.startsWith(Air::Request::invitationId(QString()))) {
+        joinAirInvite(requestId.mid(Air::Request::invitationId(QString()).size()));
+        return;
+    }
+    const ToxPk friendPk(requestId);
+    if (!airLocal || !airLocal->hasRequest(friendPk)) {
+        return;
+    }
+    // The card leaves at once; the person's row comes when Core has added them (addFriend), and
+    // the card comes back if it could not (addFriendFailed).
+    airSource->setRequestHidden(requestId, true);
+    // KHANDAQ (26.11.2026): the offer of a member of a group is answered with our own request.
+    if (airLocal->request(friendPk).fromGroup()) {
+        acceptGroupOffer(friendPk);
+        return;
+    }
+    emit friendRequestAccepted(friendPk);
+}
+
+void Widget::declineAirRequest(const QString& requestId)
+{
+    const QString prefix = Air::Request::invitationId(QString());
+    const bool invitation = requestId.startsWith(prefix);
+    const QString inviteId = invitation ? requestId.mid(prefix.size()) : QString();
+    if (!airLocal
+        || (invitation ? airLocal->invite(inviteId).isNull()
+                       : !airLocal->hasRequest(ToxPk(requestId)))) {
+        return;
+    }
+    // Decline asks nothing: the card leaves, and only a toast gone without Undo removes the request
+    // for good. Tox has no refusal, so nothing goes back to the person; closing the window in those
+    // seconds keeps the request for the next start.
+    airSource->setRequestHidden(requestId, true);
+    using AirStrings::Text;
+    QPointer<AirSource> source = airSource;
+    QPointer<AirLocal> local = airLocal;
+    AirToast::post(
+        airList, AirStrings::text(invitation ? Text::InviteDeclined : Text::RequestDeclined),
+        AirStrings::text(Text::Undo),
+        [source, requestId] {
+            if (source) {
+                source->setRequestHidden(requestId, false);
+            }
+        },
+        [source, local, requestId, invitation, inviteId] {
+            if (local) {
+                if (invitation) {
+                    local->removeInvite(inviteId);
+                } else {
+                    local->removeRequest(ToxPk(requestId));
+                }
+            }
+            if (source) {
+                source->setRequestHidden(requestId, false);
+            }
+        });
+}
+
+void Widget::joinAirInvite(const QString& inviteId)
+{
+    const Air::LocalStore::WaitingInvite invite = airLocal->invite(inviteId);
+    if (invite.isNull()) {
+        return;
+    }
+    Friend* const inviter = friendList->findFriend(ToxPk(invite.inviterKey));
+    if (!inviter) {
+        // The inviter is gone, and Join went through them.
+        airLocal->removeInvite(inviteId);
+        return;
+    }
+    using AirStrings::Text;
+    // toxcore joins through the inviter, which fails while they are away: the card stays where it
+    // is, and it lights up with the words on it that say so, next to Join (E21).
+    if (!airSource->reachOf(*inviter).isLive()) {
+        airController->lightRequest(Air::Request::invitationId(inviteId));
+        return;
+    }
+    if (!acceptGroupInvite(GroupInvite(inviter->getId(), invite.data, invite.groupName),
+                           inviteId)) {
+        AirDialog::notice(this, AirStrings::text(Text::ErrorJoinGroupTitle),
+                          AirStrings::text(Text::TryAgain));
+        return;
+    }
+    // It opens, as a joined conversation does. toxcore's invitation starts with the chat id.
+    if (invite.data.size() >= GroupId::size) {
+        openJoinedGroup(GroupId(invite.data.left(GroupId::size)));
+    } else {
+        airLocal->removeInvite(inviteId);
+    }
+}
+
+void Widget::followNewContact()
+{
+    const QString key = newContact ? newContact->awaitedKey() : QString();
+    const Friend* const frnd = key.isEmpty() ? nullptr : friendList->findFriend(ToxPk(key));
+    if (!frnd) {
+        return;
+    }
+    const Air::Reach reach = airSource->reachOf(*frnd);
+    if (!reach.isLive()) {
+        return;
+    }
+    // Until their own name comes, the list calls them by the end of their key: not a name yet.
+    QString name = frnd->getDisplayedName();
+    if (name == key.right(6)) {
+        name.clear();
+    }
+    newContact->personAccepted(name, Air::linkState(reach));
+}
+
+void Widget::showAirEntryMenu(const QString& entryId, const QPoint& globalPos)
+{
+    GenericChatroomWidget* widget = chatroomWidgetOf(entryId);
+    if (!widget) {
+        return;
+    }
+    using AirStrings::Text;
+    const bool favorite = settings.isFavoriteChat(entryId);
+    QAction favoriteAction(AirStrings::text(favorite ? Text::RemoveFavorite : Text::AddFavorite));
+    connect(&favoriteAction, &QAction::triggered, this, [this, entryId, favorite] {
+        settings.setFavoriteChat(entryId, !favorite);
+        settings.savePersonal();
+    });
+    // The chat's own menu, as on the old list, with the favourite first.
+    if (auto* friendWidget = qobject_cast<FriendWidget*>(widget)) {
+        friendWidget->showContextMenu(globalPos, {&favoriteAction});
+    } else if (auto* groupWidget = qobject_cast<GroupWidget*>(widget)) {
+        // A group by invitation only shares no key, as its dossier shows none.
+        const int groupNumber = static_cast<int>(groupWidget->getGroup()->getId());
+        const bool sharesKey =
+            core->getGroupPrivacyState(groupNumber) != TOX_GROUP_PRIVACY_STATE_PRIVATE;
+        groupWidget->showContextMenu(globalPos, {&favoriteAction}, sharesKey);
+    }
+}
+
+void Widget::showAirBackgroundMenu(const QPoint& globalPos)
+{
+    // Creating and joining a group are found in one place: New group, whose panel also joins.
+    QMenu menu(this);
+    QAction* const newContactAction = menu.addAction(AirStrings::text(AirStrings::Text::NewContact));
+    QAction* const newGroupAction = menu.addAction(AirStrings::text(AirStrings::Text::NewGroupTitle));
+    QAction* const chosenAction = menu.exec(globalPos);
+    if (chosenAction == newContactAction) {
+        openNewContact(QString());
+    } else if (chosenAction == newGroupAction) {
+        openNewGroup();
+    }
+}
+
+void Widget::showStatusMenu(const QPoint& globalPos)
+{
+    QMenu menu(this);
+    menu.addAction(statusOnline);
+    menu.addAction(statusAway);
+    menu.addAction(statusBusy);
+    menu.exec(globalPos);
+}
+
+#ifdef KHANDAQ_SCREENSHOT_HOOK
+/**
+ * Test builds only (cmake -DKHANDAQ_SCREENSHOT_HOOK=ON): plays a script of window states and saves
+ * the window to PNG files, for the redesign review pages. One command per line:
+ * wait <ms> | size <w> <h> | theme system|light|dark | lang <code> | filter <name> |
+ * query <text> | open <title> | send <title>|<text> | favorite|unfavorite <title> |
+ * compact on|off | settings [section] | reveal <object name> | add | click <object name> |
+ * press <name> | type <text> | hours <title>|<hours ago,...> | notedelete|noteedit <text> |
+ * newcontact [text] | toxlink <tox:...> | fill <object name>|<text> | key <key> | focuslist |
+ * card accept|decline <words> | newgroup [contact] | joingroup [text] | private <member> |
+ * groupask <member>|moderator|member|observer|remove | sendfile <title>|<path> |
+ * access microphone|camera granted|undecided|denied | voicefile <path>|off |
+ * network offline|online|report <path> |
+ * waitband <words>|<ms> | band hold|leave|open | minimize | restore | link <address> | clear |
+ * quote <text> | spoken list|log | grab <file.png> | grabpopup <file.png> |
+ * frames <count> <ms> <path prefix> | audit <label> | idle <ms> <label> |
+ * least <name> <depth> <label> | quit
+ * The title "saved" names the saved messages; the group commands act on the open group. access
+ * sets what the system answers before a call, without asking it; voicefile records the voice
+ * notes from a file of raw 16-bit samples at 48 kHz instead of the microphone. A click lands once
+ * the line is done, so a menu it opens does not hold the script; grabpopup saves that menu, and key
+ * goes to it.
+ * waitband holds the script until news that comes over the network is up as the band. spoken writes
+ * what a screen reader is offered in the list or the open transcript into the log, one line each.
+ * frames, audit and idle are the ones of AirWalk: the window saved while a motion runs, the focus
+ * order, names and room of its controls, and what it paints while nothing happens.
+ */
+void Widget::runShotScript(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        qWarning() << "Screenshot script not readable:" << path;
+        return;
+    }
+    auto lines = std::make_shared<QStringList>(QString::fromUtf8(file.readAll()).split('\n'));
+    const auto entryByTitle = [this](const QString& title) {
+        if (title == QStringLiteral("saved")) {
+            return AirSource::savedEntryId();
+        }
+        for (Friend* frnd : friendList->getAllFriends()) {
+            if (frnd->getDisplayedName() == title) {
+                return AirSource::friendEntryId(frnd->getPublicKey());
+            }
+        }
+        for (Group* group : groupList->getAllGroups()) {
+            if (group->getDisplayedName() == title) {
+                return AirSource::groupEntryId(group->getPersistentId());
+            }
+        }
+        return QString();
+    };
+    const auto openGroupForm = [this]() -> QSharedPointer<GroupChatForm> {
+        const Group* const group = activeChatroomWidget ? activeChatroomWidget->getGroup() : nullptr;
+        return group ? groupChatForms.value(group->getPersistentId())
+                     : QSharedPointer<GroupChatForm>();
+    };
+    auto* const runner = new QTimer(this);
+    runner->setSingleShot(true);
+    // How long waitband has held the script so far.
+    auto waited = std::make_shared<QElapsedTimer>();
+    connect(runner, &QTimer::timeout, this, [this, lines, runner, entryByTitle, openGroupForm, waited] {
+        int delay = 150;
+        while (!lines->isEmpty()) {
+            const QString line = lines->takeFirst().trimmed();
+            if (line.isEmpty() || line.startsWith('#')) {
+                continue;
+            }
+            const QString command = line.section(' ', 0, 0);
+            const QString rest = line.section(' ', 1);
+            qDebug() << "Screenshot script:" << line;
+            if (command == QStringLiteral("wait")) {
+                delay = rest.toInt();
+            } else if (command == QStringLiteral("size")) {
+                showNormal();
+                resize(rest.section(' ', 0, 0).toInt(), rest.section(' ', 1, 1).toInt());
+            } else if (command == QStringLiteral("theme")) {
+                settings.setThemeMode(rest == QStringLiteral("dark")    ? Settings::ThemeMode::Dark
+                                      : rest == QStringLiteral("light") ? Settings::ThemeMode::Light
+                                                                        : Settings::ThemeMode::System);
+                delay = 600;
+            } else if (command == QStringLiteral("lang")) {
+                settings.setTranslation(rest);
+                Translator::translate(rest);
+                delay = 600;
+            } else if (command == QStringLiteral("filter")) {
+                airController->setFilter(Air::filterFromName(rest));
+            } else if (command == QStringLiteral("query")) {
+                airBand->commandLine()->setText(rest);
+            } else if (command == QStringLiteral("open")) {
+                openAirEntry(entryByTitle(rest));
+            } else if (command == QStringLiteral("send")) {
+                // send <title>|<text>: titles may hold spaces.
+                const QString entryId = entryByTitle(rest.section('|', 0, 0).trimmed());
+                const QString text = rest.section('|', 1);
+                if (entryId == AirSource::savedEntryId()) {
+                    notesDispatcher->sendMessage(false, text);
+                } else if (entryId.startsWith(QStringLiteral("f:"))) {
+                    const auto dispatcher = friendMessageDispatchers.value(ToxPk(entryId.mid(2)));
+                    if (dispatcher) {
+                        dispatcher->sendMessage(false, text);
+                    }
+                } else if (entryId.startsWith(QStringLiteral("c:"))) {
+                    const auto dispatcher = groupMessageDispatchers.value(
+                        GroupId(QByteArray::fromHex(entryId.mid(2).toLatin1())));
+                    if (dispatcher) {
+                        dispatcher->sendMessage(false, text);
+                    }
+                }
+            } else if (command == QStringLiteral("notedelete")
+                       || command == QStringLiteral("noteedit")) {
+                // notedelete <text>: asks to delete the newest saved message with this text;
+                // noteedit <text>: puts it into the field to be edited, as its menu does.
+                bool found = false;
+                for (auto idx = notesLog->getNextIdx(); idx > notesLog->getFirstIdx() && !found;) {
+                    idx = idx - 1;
+                    const ChatLogItem& item = notesLog->at(idx);
+                    if (notesLog->isShown(idx) && item.getContentType() == ChatLogItem::ContentType::message
+                        && item.getContentAsMessage().message.content == rest) {
+                        if (command == QStringLiteral("notedelete")) {
+                            notesForm->askToDelete(idx);
+                        } else {
+                            notesForm->startEdit(idx);
+                        }
+                        found = true;
+                    }
+                }
+                if (!found) {
+                    qWarning() << "No saved message to"
+                               << (command == QStringLiteral("notedelete") ? "delete:" : "edit:")
+                               << rest;
+                }
+            } else if (command == QStringLiteral("favorite")
+                       || command == QStringLiteral("unfavorite")) {
+                settings.setFavoriteChat(entryByTitle(rest), command == QStringLiteral("favorite"));
+            } else if (command == QStringLiteral("network")) {
+                // network offline: the node reads this computer's network as gone, as without one.
+                // network online: as it is again. The band of no network follows both.
+                // network report <path>: the network part of the log for support, into a file.
+                if (rest == QStringLiteral("offline") || rest == QStringLiteral("online")) {
+                    airSource->setNetworkForWalk(rest == QStringLiteral("online"));
+                    // The next step comes at once, so a grab after a short wait catches the
+                    // change halfway through its cross-fade.
+                    delay = 0;
+                } else if (rest.startsWith(QStringLiteral("report "))) {
+                    QFile report(rest.mid(7));
+                    if (!report.open(QIODevice::WriteOnly | QIODevice::Truncate)
+                        || report.write(airSource->networkReport().toUtf8()) < 0) {
+                        qWarning() << "Network report not saved:" << report.fileName();
+                    }
+                } else {
+                    qWarning() << "No network state named" << rest;
+                }
+            } else if (command == QStringLiteral("compact")) {
+                settings.setCompactLayout(rest == QStringLiteral("on"));
+            } else if (command == QStringLiteral("settings")) {
+                // settings [section]: the settings page, at a section named as its object names
+                // say it (appearance, notifications, privacy, transfer, network, window, about).
+                onShowSettings();
+                AirSettingsPage::Section section = AirSettingsPage::Section::Appearance;
+                if (!rest.isEmpty() && !AirSettingsPage::sectionNamed(rest, &section)) {
+                    qWarning() << "No settings section named" << rest;
+                }
+                settingsScreen().showSection(section);
+            } else if (command == QStringLiteral("reveal")) {
+                // reveal <object name>: scrolls the content column to a widget, a settings group.
+                QWidget* const target =
+                    contentLayout ? contentLayout->mainContent->findChild<QWidget*>(rest) : nullptr;
+                QScrollArea* scroller = nullptr;
+                for (QWidget* parent = target ? target->parentWidget() : nullptr;
+                     parent && !scroller; parent = parent->parentWidget()) {
+                    scroller = qobject_cast<QScrollArea*>(parent);
+                }
+                if (scroller) {
+                    scroller->ensureWidgetVisible(target);
+                } else {
+                    qWarning() << "Nothing to reveal:" << rest;
+                }
+            } else if (command == QStringLiteral("add")) {
+                onAddClicked();
+            } else if (command == QStringLiteral("newcontact")) {
+                // newcontact [text]: New contact, with text in its ID field as if pasted.
+                openNewContact(rest);
+            } else if (command == QStringLiteral("toxlink")) {
+                // toxlink <tox:...>: a tox: link as another instance hands it over.
+                if (!handleToxUri(rest)) {
+                    qWarning() << "Not a tox: link:" << rest;
+                }
+            } else if (command == QStringLiteral("toxsave")) {
+                // toxsave <path>: a profile file opened with the app while a profile is open.
+                askImportProfile(rest);
+            } else if (command == QStringLiteral("newgroup")) {
+                // newgroup [contact]: New group, with that contact chosen for the invitations.
+                const QString entryId = rest.isEmpty() ? QString() : entryByTitle(rest);
+                openNewGroup(entryId.startsWith(QStringLiteral("f:")) ? entryId.mid(2) : QString());
+            } else if (command == QStringLiteral("joingroup")) {
+                // joingroup [text]: New group on joining by key, with text in the key field.
+                openJoinGroup(rest);
+            } else if (command == QStringLiteral("private")) {
+                // private <member>: the private messages with that member of the open group.
+                const QSharedPointer<GroupChatForm> form = openGroupForm();
+                const Group* const group =
+                    activeChatroomWidget ? activeChatroomWidget->getGroup() : nullptr;
+                QString key;
+                if (group) {
+                    const int number = static_cast<int>(group->getId());
+                    for (const uint32_t peerId : core->getGroupPeerList(number)) {
+                        if (core->getGroupPeerName(number, static_cast<int>(peerId)) == rest) {
+                            key = core->getGroupPeerPk(number, static_cast<int>(peerId)).toString();
+                        }
+                    }
+                }
+                if (form && !key.isEmpty()) {
+                    form->openPrivate(key);
+                } else {
+                    qWarning() << "No member to write to:" << rest;
+                }
+            } else if (command == QStringLiteral("groupask")) {
+                // groupask <member>|<action>: the question before an action on that member.
+                const QSharedPointer<GroupChatForm> form = openGroupForm();
+                const QString verb = rest.section('|', 1).trimmed();
+                const Air::MemberAction action =
+                    verb == QStringLiteral("moderator")  ? Air::MemberAction::MakeModerator
+                    : verb == QStringLiteral("member")   ? Air::MemberAction::MakeMember
+                    : verb == QStringLiteral("observer") ? Air::MemberAction::MakeObserver
+                                                         : Air::MemberAction::Remove;
+                if (form) {
+                    form->askMemberActionForShots(rest.section('|', 0, 0).trimmed(), action);
+                }
+            } else if (command == QStringLiteral("fill")) {
+                // fill <object name>|<text>: types text into a field of New contact, as a person.
+                AirTextField* field = nullptr;
+                for (AirTextField* candidate :
+                     findChildren<AirTextField*>(rest.section('|', 0, 0).trimmed())) {
+                    if (candidate->isVisible()) {
+                        field = candidate;
+                        break;
+                    }
+                }
+                if (field) {
+                    field->edit()->setFocus();
+                    field->edit()->selectAll();
+                    field->edit()->insertPlainText(rest.section('|', 1));
+                } else {
+                    qWarning() << "No field to fill:" << rest;
+                }
+            } else if (command == QStringLiteral("key")) {
+                // key <key>: one press of a key, such as Return, Esc, Backspace or /, for the
+                // widget with the focus; it goes through the shortcuts first, as a real one does,
+                // which needs the window to be the active one.
+                activateWindow();
+                const QKeySequence sequence = QKeySequence::fromString(rest);
+                // A menu that is open takes the key, else the widget with the focus.
+                const auto keyTarget = [this]() -> QWidget* {
+                    if (QWidget* const popup = QApplication::activePopupWidget()) {
+                        return popup;
+                    }
+                    QWidget* const focus = QApplication::focusWidget();
+                    return focus ? focus : this;
+                };
+                QWidget* const target = keyTarget();
+                if (sequence.isEmpty()) {
+                    qWarning() << "Unknown key:" << rest;
+                } else {
+                    const int code = sequence[0];
+                    const auto key = static_cast<Qt::Key>(code & ~Qt::KeyboardModifierMask);
+                    const auto modifiers =
+                        static_cast<Qt::KeyboardModifiers>(code & Qt::KeyboardModifierMask);
+                    QString text;
+                    if (key >= Qt::Key_Space && key <= Qt::Key_AsciiTilde) {
+                        text = QString(QChar(key)).toLower();
+                    } else if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                        text = QStringLiteral("\r");
+                    } else if (key == Qt::Key_Escape) {
+                        text = QString(QChar(0x1b));
+                    } else if (key == Qt::Key_Backspace) {
+                        text = QStringLiteral("\b");
+                    } else if (key == Qt::Key_Tab) {
+                        text = QStringLiteral("\t");
+                    }
+                    QKeyEvent press(QEvent::KeyPress, key, modifiers, text);
+                    QCoreApplication::sendEvent(target, &press);
+                    QKeyEvent release(QEvent::KeyRelease, key, modifiers, text);
+                    QCoreApplication::sendEvent(keyTarget(), &release);
+                }
+            } else if (command == QStringLiteral("click")) {
+                // click <object name>: a button of the window, the chat title for the dossier, say.
+                QAbstractButton* button = nullptr;
+                for (QAbstractButton* candidate : findChildren<QAbstractButton*>(rest)) {
+                    if (candidate->isVisible()) {
+                        button = candidate;
+                        break;
+                    }
+                }
+                // The entries of a transcript live in its scene, so their buttons are no children
+                // of the window: the one in the transcript that shows is taken.
+                const QWidgetList everyWidget = QApplication::allWidgets();
+                for (QWidget* const candidate : everyWidget) {
+                    auto* const embedded = qobject_cast<QAbstractButton*>(candidate);
+                    if (button || !embedded || embedded->objectName() != rest
+                        || !embedded->isVisible()) {
+                        continue;
+                    }
+                    QGraphicsProxyWidget* const proxy = embedded->window()->graphicsProxyWidget();
+                    const QList<QGraphicsView*> views =
+                        proxy && proxy->scene() ? proxy->scene()->views() : QList<QGraphicsView*>();
+                    for (QGraphicsView* const view : views) {
+                        if (view->isVisible()) {
+                            button = embedded;
+                        }
+                    }
+                }
+                if (button) {
+                    // After this line: a menu the click opens runs its own loop, which the next
+                    // lines of the script then run in.
+                    QTimer::singleShot(0, button, &QAbstractButton::click);
+                } else {
+                    qWarning() << "Nothing to click:" << rest;
+                }
+            } else if (command == QStringLiteral("press")) {
+                // press <name>: the button on screen that is named so or says so, for the switches,
+                // menu fields and choices of the settings, which have no object names.
+                QAbstractButton* button = nullptr;
+                for (QAbstractButton* const candidate : findChildren<QAbstractButton*>()) {
+                    if (candidate->isVisible()
+                        && (candidate->accessibleName() == rest || candidate->text() == rest)) {
+                        button = candidate;
+                        break;
+                    }
+                }
+                if (button) {
+                    QTimer::singleShot(0, button, &QAbstractButton::click);
+                } else {
+                    qWarning() << "Nothing to press:" << rest;
+                }
+            } else if (command == QStringLiteral("type")) {
+                // type <text>: the message field of the open conversation; \n starts a new line.
+                auto* const field =
+                    contentLayout ? contentLayout->mainContent->findChild<ChatTextEdit*>() : nullptr;
+                if (field) {
+                    field->setFocus();
+                    field->setPlainText(
+                        QString(rest).replace(QStringLiteral("\\n"), QStringLiteral("\n")));
+                    field->moveCursor(QTextCursor::End);
+                } else {
+                    qWarning() << "No message field to type into";
+                }
+            } else if (command == QStringLiteral("focuslist")) {
+                // focuslist: the list takes the keyboard as Tab gives it, cursor and all.
+                activateWindow();
+                airList->setFocus(Qt::TabFocusReason);
+            } else if (command == QStringLiteral("card")) {
+                // card accept|decline <words>: answers the request or invitation card whose
+                // message, group name or key starts with the words, as its button does.
+                const QString verb = rest.section(' ', 0, 0);
+                const QString words = rest.section(' ', 1).trimmed();
+                QString requestId;
+                for (const Air::Request& request : airSource->requests()) {
+                    if (!words.isEmpty()
+                        && (request.message.startsWith(words) || request.groupName.startsWith(words)
+                            || request.publicKey.startsWith(words, Qt::CaseInsensitive))) {
+                        requestId = request.id;
+                        break;
+                    }
+                }
+                if (requestId.isEmpty()) {
+                    qWarning() << "No card:" << rest;
+                } else if (verb == QStringLiteral("accept")) {
+                    acceptAirRequest(requestId);
+                } else {
+                    declineAirRequest(requestId);
+                }
+            } else if (command == QStringLiteral("sendfile")) {
+                // sendfile <title>|<path>: a file from this computer to a person, through the
+                // checks of the paperclip, so a refusal is said as it is to a person.
+                const QString entryId = entryByTitle(rest.section('|', 0, 0).trimmed());
+                const QString path = rest.section('|', 1).trimmed();
+                ChatForm* const form = entryId.startsWith(QStringLiteral("f:"))
+                                           ? chatForms.value(ToxPk(entryId.mid(2)))
+                                           : nullptr;
+                if (!form || path.isEmpty()
+                    || !QMetaObject::invokeMethod(form, "sendLocalFiles", Qt::DirectConnection,
+                                                  Q_ARG(QStringList, QStringList{path}))) {
+                    qWarning() << "Nothing to send:" << rest;
+                }
+            } else if (command == QStringLiteral("access")) {
+                // access microphone|camera granted|undecided|denied
+                const QString what = rest.section(' ', 1, 1);
+                MediaAccess::setStateForShots(rest.section(' ', 0, 0) == QStringLiteral("camera")
+                                                  ? MediaAccess::Device::Camera
+                                                  : MediaAccess::Device::Microphone,
+                                              what == QStringLiteral("denied") ? MediaAccess::State::Denied
+                                              : what == QStringLiteral("undecided")
+                                                  ? MediaAccess::State::Undecided
+                                                  : MediaAccess::State::Granted);
+            } else if (command == QStringLiteral("voicefile")) {
+                // voicefile <path>|off: the sound of a voice note from a file, not the microphone.
+                if (rest == QStringLiteral("off")) {
+                    AirVoiceRecorder::instance().setTestMicrophone(nullptr);
+                } else {
+                    const QString soundPath = rest;
+                    AirVoiceRecorder::instance().setTestMicrophone(
+                        [soundPath] { return AirWalk::fileMicrophone(soundPath); });
+                }
+            } else if (command == QStringLiteral("hours")) {
+                // hours <title>|<hours ago,...>: online marks for the day strip of a person.
+                const QString entryId = entryByTitle(rest.section('|', 0, 0).trimmed());
+                if (entryId.startsWith(QStringLiteral("f:"))) {
+                    const ToxPk publicKey(entryId.mid(2));
+                    const QDateTime now = QDateTime::currentDateTime();
+                    for (const QString& ago : rest.section('|', 1).split(',')) {
+                        if (!ago.isEmpty()) {
+                            airLocal->markOnlineForShots(publicKey, now.addSecs(-3600 * ago.toInt()));
+                        }
+                    }
+                }
+            } else if (command == QStringLiteral("waitband")) {
+                // waitband <words>|<ms>: holds the script until the band that is up says the words
+                // in its title or text, ms at most; news from the network comes when it comes.
+                const QString words = rest.section('|', 0, 0).trimmed();
+                const qint64 most = rest.section('|', 1).trimmed().toLongLong();
+                const AirBanner* const band = AirBanner::current(this);
+                const bool found = band && !words.isEmpty()
+                                   && (band->content().title.contains(words)
+                                       || band->content().body.contains(words));
+                if (!waited->isValid()) {
+                    waited->start();
+                }
+                if (!found && waited->elapsed() < most) {
+                    lines->prepend(line);
+                    delay = 100;
+                } else {
+                    if (!found) {
+                        qWarning() << "No band came:" << words;
+                    }
+                    waited->invalidate();
+                }
+            } else if (command == QStringLiteral("band")) {
+                // band hold|leave|open: the pointer comes over the band that is up, goes off it,
+                // or clicks it, as the mouse gives it.
+                AirBanner* const band = AirBanner::current(this);
+                if (!band) {
+                    qWarning() << "No band to" << rest;
+                } else if (rest == QStringLiteral("hold") || rest == QStringLiteral("leave")) {
+                    QEvent crossing(rest == QStringLiteral("hold") ? QEvent::Enter : QEvent::Leave);
+                    QCoreApplication::sendEvent(band, &crossing);
+                } else if (rest == QStringLiteral("open")) {
+                    const QPoint at = band->rect().center();
+                    QMouseEvent press(QEvent::MouseButtonPress, at, band->mapToGlobal(at),
+                                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QCoreApplication::sendEvent(band, &press);
+                    QMouseEvent release(QEvent::MouseButtonRelease, at, band->mapToGlobal(at),
+                                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                    QCoreApplication::sendEvent(band, &release);
+                } else {
+                    qWarning() << "No band action" << rest;
+                }
+            } else if (command == QStringLiteral("minimize")) {
+                // minimize: the window goes to the Dock, so news is the system's to say.
+                showMinimized();
+            } else if (command == QStringLiteral("restore")) {
+                showNormal();
+                raise();
+                activateWindow();
+            } else if (command == QStringLiteral("link")) {
+                // link <address>: a click on the message that is this link alone, in the transcript
+                // on screen, given to its view as the mouse gives it.
+                bool clicked = false;
+                const QList<ChatWidget*> views =
+                    contentLayout ? contentLayout->mainContent->findChildren<ChatWidget*>()
+                                  : QList<ChatWidget*>();
+                for (ChatWidget* const view : views) {
+                    // ChatWidget keeps a scene of its own under the same name as the view's.
+                    QGraphicsScene* const scene = static_cast<QGraphicsView*>(view)->scene();
+                    if (clicked || !view->isVisible() || !scene) {
+                        continue;
+                    }
+                    const QList<QGraphicsItem*> items = scene->items();
+                    for (QGraphicsItem* const item : items) {
+                        if (item->type() != ChatLineContent::ChatLineContentType) {
+                            continue;
+                        }
+                        const Text* const text =
+                            qobject_cast<const Text*>(static_cast<ChatLineContent*>(item));
+                        if (!text || !text->isVisible() || text->getText() != rest) {
+                            continue;
+                        }
+                        // The link starts the first line, at the start edge of the interface:
+                        // right to left, a line stands at the right.
+                        const QRectF box = text->sceneBoundingRect();
+                        const qreal start = view->isRightToLeft()
+                                                ? box.right() - AirTokens::Space::s8
+                                                : box.left() + AirTokens::Space::s8;
+                        const QPoint at = view->mapFromScene(QPointF(start, box.center().y()));
+                        if (!view->viewport()->rect().contains(at)) {
+                            continue;
+                        }
+                        const QPoint global = view->viewport()->mapToGlobal(at);
+                        QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::LeftButton,
+                                          Qt::LeftButton, Qt::NoModifier);
+                        QCoreApplication::sendEvent(view->viewport(), &press);
+                        QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton,
+                                            Qt::NoButton, Qt::NoModifier);
+                        QCoreApplication::sendEvent(view->viewport(), &release);
+                        clicked = true;
+                        break;
+                    }
+                }
+                if (!clicked) {
+                    qWarning() << "No link to click:" << rest;
+                }
+            } else if (command == QStringLiteral("clear")) {
+                // clear: Clear displayed messages of the open group or of the saved messages, which
+                // asks first, as its menu item does.
+                QWidget* form = nullptr;
+                if (const QSharedPointer<GroupChatForm> group = openGroupForm()) {
+                    form = group.data();
+                } else if (notesForm && notesForm->isVisible()) {
+                    form = notesForm;
+                }
+                if (!form
+                    || !QMetaObject::invokeMethod(form, "clearChatArea", Qt::DirectConnection,
+                                                  Q_ARG(bool, true), Q_ARG(bool, true))) {
+                    qWarning() << "Nothing to clear";
+                }
+            } else if (command == QStringLiteral("quote")) {
+                // quote <text>: the open conversation quotes text, as Quote does with a selection.
+                bool quoted = false;
+                for (ChatQuotePreview* const preview : findChildren<ChatQuotePreview*>()) {
+                    if (preview->parentWidget() && preview->parentWidget()->isVisible()) {
+                        preview->setQuoteText(rest);
+                        quoted = true;
+                        break;
+                    }
+                }
+                if (!quoted) {
+                    qWarning() << "No conversation to quote in";
+                }
+            } else if (command == QStringLiteral("spoken")) {
+                QWidget* target = nullptr;
+                if (rest == QStringLiteral("list")) {
+                    target = findChild<AirListView*>();
+                } else {
+                    for (ChatWidget* const log : findChildren<ChatWidget*>()) {
+                        if (log->isVisible()) {
+                            target = log;
+                            break;
+                        }
+                    }
+                }
+                if (!target) {
+                    qWarning() << "Nothing to speak in" << rest;
+                } else {
+                    for (const QString& said : AirAccessible::spokenTree(target)) {
+                        qDebug().noquote() << "Spoken:" << said;
+                    }
+                }
+            } else if (command == QStringLiteral("grab")) {
+                if (!grab().save(rest)) {
+                    qWarning() << "Screenshot not saved:" << rest;
+                }
+            } else if (command == QStringLiteral("frames")) {
+                AirWalk::frames(this, rest.section(' ', 0, 0).toInt(),
+                                rest.section(' ', 1, 1).toInt(), rest.section(' ', 2));
+            } else if (command == QStringLiteral("audit")) {
+                AirWalk::audit(this, rest);
+            } else if (command == QStringLiteral("idle")) {
+                AirWalk::idle(this, rest.section(' ', 0, 0).toInt(), rest.section(' ', 1));
+            } else if (command == QStringLiteral("least")) {
+                // least <object name or "window"> <depth> <label>
+                const QString name = rest.section(' ', 0, 0);
+                QWidget* const root = name == QStringLiteral("window") ? static_cast<QWidget*>(this)
+                                                                       : findChild<QWidget*>(name);
+                AirWalk::least(root, rest.section(' ', 1, 1).toInt(), rest.section(' ', 2));
+            } else if (command == QStringLiteral("grabpopup")) {
+                // grabpopup <file.png>: the menu that is open, on its own.
+                QWidget* const popup = QApplication::activePopupWidget();
+                if (!popup || !popup->grab().save(rest)) {
+                    qWarning() << "No menu to save:" << rest;
+                }
+            } else if (command == QStringLiteral("quit")) {
+                qApp->quit();
+                return;
+            } else {
+                qWarning() << "Unknown screenshot command:" << line;
+            }
+            break;
+        }
+        if (!lines->isEmpty()) {
+            runner->start(delay);
+        }
+    });
+    runner->start(0);
+}
+#endif

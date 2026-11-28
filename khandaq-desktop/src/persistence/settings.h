@@ -28,6 +28,7 @@
 #include "src/persistence/ifriendsettings.h"
 #include "src/persistence/igroupsettings.h"
 #include "src/persistence/inotificationsettings.h"
+#include "src/persistence/iupdatesettings.h"
 #include "src/persistence/ismileysettings.h"
 #include "src/video/ivideosettings.h"
 
@@ -37,6 +38,7 @@
 #include <QFlags>
 #include <QFont>
 #include <QHash>
+#include <QMap>
 #include <QMutex>
 #include <QNetworkProxy>
 #include <QObject>
@@ -57,7 +59,8 @@ class Settings : public QObject,
                  public IAudioSettings,
                  public IVideoSettings,
                  public INotificationSettings,
-                 public ISmileySettings
+                 public ISmileySettings,
+                 public IUpdateSettings
 {
     Q_OBJECT
 
@@ -110,6 +113,8 @@ class Settings : public QObject,
     // Privacy
     Q_PROPERTY(bool typingNotification READ getTypingNotification WRITE setTypingNotification NOTIFY
                    typingNotificationChanged FINAL)
+    Q_PROPERTY(bool sendReadReceipts READ getSendReadReceipts WRITE setSendReadReceipts NOTIFY
+                   sendReadReceiptsChanged FINAL)
     Q_PROPERTY(QStringList blackList READ getBlackList WRITE setBlackList NOTIFY blackListChanged FINAL)
 
     // Audio
@@ -141,6 +146,14 @@ public:
         WITHOUT_CHARS = 2
     };
 
+    /** The colour theme: follow the system, or always light, or always dark. */
+    enum class ThemeMode
+    {
+        System = 0,
+        Light = 1,
+        Dark = 2
+    };
+
     enum class FriendListSortingMode
     {
         Name,
@@ -161,6 +174,7 @@ public:
 
     void loadGlobal();
     void loadPersonal(const Profile& profile, bool newProfile);
+    void unloadPersonal(const Profile& profile);
 
     void resetToDefault();
 
@@ -172,7 +186,7 @@ public:
     };
 
 public slots:
-    void saveGlobal();
+    void saveGlobal() override;
     void sync();
     void setAutoLogin(bool state);
     void updateProfileData(Profile* profile, const QCommandLineParser* parser, bool newProfile);
@@ -216,6 +230,9 @@ signals:
     void dialogSettingsGeometryChanged(const QByteArray& rect);
     void styleChanged(const QString& style);
     void themeColorChanged(int color);
+    void themeModeChanged(int mode);
+    void interfaceScaleChanged(int percent);
+    void favoriteChatsChanged(const QStringList& chatIds);
     void compactLayoutChanged(bool enabled);
     void sortingModeChanged(FriendListSortingMode mode);
     void showIdenticonsChanged(bool enabled);
@@ -234,6 +251,7 @@ signals:
 
     // Privacy
     void typingNotificationChanged(bool enabled);
+    void sendReadReceiptsChanged(bool enabled);
     void dbSyncTypeChanged(Db::syncType type);
 
 public:
@@ -314,8 +332,14 @@ public:
     int getAutoAwayTime() const;
     void setAutoAwayTime(int newValue);
 
-    bool getCheckUpdates() const;
+    bool getCheckUpdates() const override;
     void setCheckUpdates(bool newValue);
+    qint64 getUpdateLastCheck() const override;
+    void setUpdateLastCheck(qint64 secondsSinceEpoch) override;
+    QString getUpdateHighestSeen(const QString& platform) const override;
+    void setUpdateHighestSeen(const QString& platform, const QString& version) override;
+    qint64 getUpdateManifestSerial() const override;
+    void setUpdateManifestSerial(qint64 serial) override;
 
     bool getNotify() const override;
     void setNotify(bool newValue) override;
@@ -416,13 +440,55 @@ public:
     int getThemeColor() const;
     void setThemeColor(int value);
 
+    ThemeMode getThemeMode() const;
+    void setThemeMode(ThemeMode mode);
+
+    /**
+     * KHANDAQ (0.2.60): the size of the interface in percent (InterfaceScale::percents), global
+     * because it is read before any profile, and in force from the next start of Khandaq.
+     */
+    int getInterfaceScale() const;
+    void setInterfaceScale(int percent);
+
+    /** Chats starred for the Favorites filter, by Air entry id ("f:" + key, "c:" + group id). */
+    QStringList getFavoriteChats() const;
+    bool isFavoriteChat(const QString& chatId) const;
+    void setFavoriteChat(const QString& chatId, bool favorite);
+
+    /**
+     * What the conversation screens remember about contacts on this device (Air::LocalStore): the
+     * hours they were seen online, "mute" and "key verified". Kept with the profile, so it is
+     * encrypted together with it.
+     */
+    QByteArray getAirLocalStore() const;
+    void setAirLocalStore(const QByteArray& data);
+
+    /**
+     * QA live F11: the chat ids of the groups whose leave is not done and saved yet (Core), so that
+     * a leave that the app closing or a crash cut short is finished at the next start.
+     */
+    QString getPendingGroupLeaves() const;
+    void setPendingGroupLeaves(const QString& stored);
+    /**
+     * 0.2.56: the chat ids of the groups joined by their ID that toxcore has not synced yet
+     * (Core), which it does not save: they are joined again at the next start.
+     */
+    QString getUnsyncedGroupJoins() const;
+    void setUnsyncedGroupJoins(const QString& stored);
+    /**
+     * KHANDAQ (beta feedback 2026-11-22): the groups with a name of our own (Core), which a rename
+     * of the profile leaves as they are and a join gives back to them (Air::GroupSelfNames).
+     */
+    QString getGroupSelfNames() const;
+    void setGroupSelfNames(const QString& stored);
+
     StyleType getStylePreference() const;
     void setStylePreference(StyleType newValue);
 
     bool isCurstomEmojiFont() const;
     void setCurstomEmojiFont(bool value);
 
-    int getEmojiFontPointSize() const;
+    int getEmojiFontPointSize() const override;
     void setEmojiFontPointSize(int value);
 
     QString getContactNote(const ToxPk& id) const override;
@@ -465,6 +531,12 @@ public:
     // Privacy
     bool getTypingNotification() const;
     void setTypingNotification(bool enabled);
+    /**
+     * KHANDAQ (beta ideas 2026-11-20): whether the read receipts of conversations between two
+     * people go to the other person (Air::SeenReceipts). On unless the person turns them off.
+     */
+    bool getSendReadReceipts() const;
+    void setSendReadReceipts(bool enabled);
 
     QStringList getBlackList() const override;
     void setBlackList(const QStringList& blist) override;
@@ -532,6 +604,8 @@ public:
     void setShowIdenticons(bool value);
 
     bool getAutoLogin() const;
+    bool getLoggedOut() const;
+    void setLoggedOut(bool state);
     void setEnableGroupChatsColor(bool state);
     bool getEnableGroupChatsColor() const;
 
@@ -590,6 +664,7 @@ private:
     bool dontShowDhtDialog;
 
     bool autoLogin;
+    bool loggedOut = false;
     bool compactLayout;
     FriendListSortingMode sortingMode;
     bool groupchatPosition;
@@ -604,6 +679,13 @@ private:
     bool lightTrayIcon;
     bool useEmoticons;
     bool checkUpdates;
+    qint64 updateLastCheck = 0;
+    /** By the platform key of the manifest. */
+    QMap<QString, QString> updateHighestSeen;
+    /** General/updateHighestSeen, the one version 0.2.65 builds before the review kept for every
+     * platform: it goes to the first platform a check concludes for. */
+    QString updateHighestSeenLegacy;
+    qint64 updateManifestSerial = 0;
     bool notify;
     bool desktopNotify;
     bool showWindow;
@@ -661,6 +743,7 @@ private:
 
     // Privacy
     bool typingNotification;
+    bool sendReadReceipts = true;
     Db::syncType dbSyncType;
     QStringList blackList;
 
@@ -709,6 +792,13 @@ private:
     QVector<circleProp> circleLst;
 
     int themeColor;
+    ThemeMode themeMode = ThemeMode::System;
+    int interfaceScale = 100;
+    QStringList favoriteChats;
+    QByteArray airLocalStore;
+    QString pendingGroupLeaves;
+    QString unsyncedGroupJoins;
+    QString groupSelfNames;
 
     static CompatibleRecursiveMutex bigLock;
     static const QString globalSettingsFile;
