@@ -1,0 +1,158 @@
+{
+  "enabled": true,
+  "platforms": {
+    "android": {
+      "channels": {
+        "direct": {
+          "build": 11020,
+          "kind": "regular",
+          "minOs": 26,
+          "notes": {
+            "ar": "جديد في الإعدادات، الخصوصية: «من يرى أنني متصل»، مع «الجميع» أو «جهات اتصالي» أو «لا أحد». في الوقت الحالي يعمل ذلك بين تطبيقات Khandaq لـ Android فقط، وهو متبادل. لم تعد قائمة المحادثات تقفز عندما يتصل الأشخاص. يمكنك تشغيل الفيديو قبل إرساله، والفيديو الذي يبدأ بإطار فارغ يعرض صورته. لم يعد الضغط على صورة أو فيديو لم يصل بعد يلغيه. لم يعد رمز PIN المكتوب بلوحة مفاتيح يفقد رقمه الأول. لم يعد توصيل الشاحن يُظهر رسالة.",
+            "en": "New in Settings, Privacy: Who sees that I'm online, with Everyone, My contacts or Nobody. For now it works between Khandaq for Android apps only, and it is mutual. The chat list no longer jumps as people come online. You can play a video before sending it, and a video that starts on a blank frame shows its picture. A tap on a photo or a video still coming no longer cancels it. A PIN typed on a keyboard no longer loses its first digit. Plugging in the charger no longer shows a message.",
+            "ru": "Новое в «Настройки», «Приватность»: «Кто видит, что я в сети», с вариантами «Все», «Мои контакты» или «Никто». Пока это работает только между Khandaq для Android, и это взаимно. Список чатов больше не прыгает, когда люди появляются в сети. Видео можно посмотреть перед отправкой, а у видео с пустым первым кадром есть картинка. Касание фото или видео, которое ещё загружается, больше его не отменяет. PIN-код с клавиатуры больше не теряет первую цифру. При подключении зарядки больше нет сообщения.",
+            "zh-Hans": "“设置”“隐私”中新增“谁可以看到我在线”，可选“所有人”“我的联系人”或“没有人”。目前仅在 Android 版 Khandaq 应用之间有效，而且是相互的。有人上线时，聊天列表不再跳动。发送前可以播放视频；以空白画面开头的视频也会显示画面。点按仍在接收的照片或视频不会再取消它。用键盘输入 PIN 码时不再丢失第一位数字。连接充电器时不再显示提示。"
+          },
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-22",
+          "remindHours": 72,
+          "rollout": 100,
+          "version": "0.2.119"
+        },
+        "play": {
+          "build": 11020,
+          "kind": "regular",
+          "minOs": 26,
+          "notes": {
+            "ar": "جديد في الإعدادات، الخصوصية: «من يرى أنني متصل»، مع «الجميع» أو «جهات اتصالي» أو «لا أحد». في الوقت الحالي يعمل ذلك بين تطبيقات Khandaq لـ Android فقط، وهو متبادل. لم تعد قائمة المحادثات تقفز عندما يتصل الأشخاص. يمكنك تشغيل الفيديو قبل إرساله، والفيديو الذي يبدأ بإطار فارغ يعرض صورته. لم يعد الضغط على صورة أو فيديو لم يصل بعد يلغيه. لم يعد رمز PIN المكتوب بلوحة مفاتيح يفقد رقمه الأول. لم يعد توصيل الشاحن يُظهر رسالة.",
+            "en": "New in Settings, Privacy: Who sees that I'm online, with Everyone, My contacts or Nobody. For now it works between Khandaq for Android apps only, and it is mutual. The chat list no longer jumps as people come online. You can play a video before sending it, and a video that starts on a blank frame shows its picture. A tap on a photo or a video still coming no longer cancels it. A PIN typed on a keyboard no longer loses its first digit. Plugging in the charger no longer shows a message.",
+            "ru": "Новое в «Настройки», «Приватность»: «Кто видит, что я в сети», с вариантами «Все», «Мои контакты» или «Никто». Пока это работает только между Khandaq для Android, и это взаимно. Список чатов больше не прыгает, когда люди появляются в сети. Видео можно посмотреть перед отправкой, а у видео с пустым первым кадром есть картинка. Касание фото или видео, которое ещё загружается, больше его не отменяет. PIN-код с клавиатуры больше не теряет первую цифру. При подключении зарядки больше нет сообщения.",
+            "zh-Hans": "“设置”“隐私”中新增“谁可以看到我在线”，可选“所有人”“我的联系人”或“没有人”。目前仅在 Android 版 Khandaq 应用之间有效，而且是相互的。有人上线时，聊天列表不再跳动。发送前可以播放视频；以空白画面开头的视频也会显示画面。点按仍在接收的照片或视频不会再取消它。用键盘输入 PIN 码时不再丢失第一位数字。连接充电器时不再显示提示。"
+          },
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-22",
+          "remindHours": 72,
+          "rollout": 100,
+          "version": "0.2.119"
+        }
+      },
+      "enabled": true
+    },
+    "ios": {
+      "channels": {
+        "appstore": {
+          "build": 143045,
+          "kind": "regular",
+          "minOs": "15.0",
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-22",
+          "remindHours": 72,
+          "rollout": 100,
+          "version": "1.4.43"
+        },
+        "testflight": {
+          "build": 143041,
+          "kind": "regular",
+          "minOs": "15.0",
+          "notes": {
+            "en": "- Video messages (circles) stand as the phone is held. Record circles with the front camera and with the back camera, with the phone upright, on its left side, on its right side and upside down. On the other phone every circle stands with the head up and is not mirrored: a text held up to the camera reads normally. While you record with the front camera the live circle is mirrored, as a mirror is; the circle that goes is not.",
+            "ru": "- Видеосообщения (кружки) стоят так, как держат телефон. Запишите кружки фронтальной и задней камерой, держа телефон вертикально, на левом боку, на правом боку и вверх ногами. На другом телефоне каждый кружок стоит головой вверх и не зеркальный: надпись, поднесённая к камере, читается как обычно. Во время записи фронтальной камерой живой кружок зеркальный, как зеркало; отправленный кружок нет.\n- «Сменить камеру» во время закреплённой записи: после смены кружок так же стоит ровно."
+          },
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-14",
+          "remindHours": 72,
+          "rollout": 100,
+          "version": "1.4.41"
+        }
+      },
+      "enabled": true
+    },
+    "linux": {
+      "channels": {
+        "deb": {
+          "file": "khandaq-messenger_amd64.deb",
+          "kind": "regular",
+          "notes": {
+            "en": "- Clearer rings and borders with Black background in the dark theme\n- Desktop: a reply stays with its message"
+          },
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-21",
+          "remindHours": 72,
+          "rollout": 100,
+          "sha256": "69300c393bae1853a34f649c5c5d5d62ea4d0cb7eb8ad8e867bd4aa21769be86",
+          "size": 43285144,
+          "version": "0.2.116"
+        },
+        "portable": {
+          "file": "khandaq-linux-x86_64-portable.tar.gz",
+          "kind": "regular",
+          "notes": {
+            "en": "- Clearer rings and borders with Black background in the dark theme\n- Desktop: a reply stays with its message"
+          },
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-21",
+          "remindHours": 72,
+          "rollout": 100,
+          "sha256": "61163483394654ecb3791843f84bf98623e8174c12f792c42500b772fa22becb",
+          "size": 54709166,
+          "version": "0.2.116"
+        }
+      },
+      "enabled": true
+    },
+    "macos": {
+      "channels": {
+        "zip": {
+          "file": "khandaq-macos.zip",
+          "kind": "regular",
+          "notes": {
+            "en": "- Clearer rings and borders with Black background in the dark theme\n- Desktop: a reply stays with its message"
+          },
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-21",
+          "remindHours": 72,
+          "rollout": 100,
+          "sha256": "3911cc54a6e241646219f2a6e473576d526d94b83a580b0c6ee9491fab1aae5f",
+          "size": 34180703,
+          "version": "0.2.116"
+        }
+      },
+      "enabled": true
+    },
+    "windows": {
+      "channels": {
+        "installer": {
+          "file": "khandaq-windows-installer.exe",
+          "kind": "regular",
+          "notes": {
+            "en": "- Clearer rings and borders with Black background in the dark theme\n- Desktop: a reply stays with its message"
+          },
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-21",
+          "remindHours": 72,
+          "rollout": 100,
+          "sha256": "3e86939177bc544958da1b23023969b7d07eeee183cf97490540c2296a00848b",
+          "size": 21937636,
+          "version": "0.2.116"
+        },
+        "zip": {
+          "file": "khandaq-windows-x86_64.zip",
+          "kind": "regular",
+          "notes": {
+            "en": "- Clearer rings and borders with Black background in the dark theme\n- Desktop: a reply stays with its message"
+          },
+          "notesUrl": "https://khandaq.org/changelog",
+          "released": "2026-12-21",
+          "remindHours": 72,
+          "rollout": 100,
+          "sha256": "e875b1bc12e8c5709b9a264f44dc09427e3baee7fbc9faa2ff15334b4680ac6e",
+          "size": 30499433,
+          "version": "0.2.116"
+        }
+      },
+      "enabled": true
+    }
+  },
+  "schema": "khandaq-update/2",
+  "serial": 1797957360
+}

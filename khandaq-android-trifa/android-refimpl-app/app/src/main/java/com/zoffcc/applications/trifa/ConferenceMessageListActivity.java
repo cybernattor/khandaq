@@ -41,14 +41,10 @@ import android.widget.TextView;
 import com.mikepenz.fontawesome_typeface_library.FontAwesome;
 import com.mikepenz.google_material_typeface_library.GoogleMaterial;
 import com.mikepenz.iconics.IconicsDrawable;
-import com.mikepenz.materialdrawer.AccountHeader;
-import com.mikepenz.materialdrawer.AccountHeaderBuilder;
 import com.mikepenz.materialdrawer.Drawer;
 import com.mikepenz.materialdrawer.DrawerBuilder;
 import com.mikepenz.materialdrawer.holder.BadgeStyle;
-import com.mikepenz.materialdrawer.model.ProfileDrawerItem;
 import com.mikepenz.materialdrawer.model.interfaces.IDrawerItem;
-import com.mikepenz.materialdrawer.model.interfaces.IProfile;
 import com.vanniktech.emoji.EmojiPopup;
 import com.vanniktech.emoji.listeners.OnEmojiBackspaceClickListener;
 import com.vanniktech.emoji.listeners.OnEmojiPopupDismissListener;
@@ -56,16 +52,12 @@ import com.vanniktech.emoji.listeners.OnEmojiPopupShownListener;
 import com.vanniktech.emoji.listeners.OnSoftKeyboardCloseListener;
 import com.vanniktech.emoji.listeners.OnSoftKeyboardOpenListener;
 import com.zoffcc.applications.sorm.ConferenceMessage;
-import com.zoffcc.applications.sorm.FriendList;
 
 import androidx.annotation.Px;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.view.ActionMode;
 import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
-import androidx.core.content.ContextCompat;
 
-import static com.zoffcc.applications.trifa.CallingActivity.initializeScreenshotSecurity;
 import static com.zoffcc.applications.trifa.ConferenceMessageListFragment.conf_search_messages_text;
 import static com.zoffcc.applications.trifa.HelperConference.insert_into_conference_message_db;
 import static com.zoffcc.applications.trifa.HelperConference.is_conference_active;
@@ -73,14 +65,11 @@ import static com.zoffcc.applications.trifa.HelperConference.tox_conference_by_c
 import static com.zoffcc.applications.trifa.HelperFriend.resolve_name_for_pubkey;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
 import static com.zoffcc.applications.trifa.HelperGeneric.do_fade_anim_on_fab;
-import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
 import static com.zoffcc.applications.trifa.HelperMsgNotification.change_msg_notification;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__X_battery_saving_mode;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__messageview_paging;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__use_incognito_keyboard;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__window_security;
 import static com.zoffcc.applications.trifa.MainActivity.SelectFriendSingleActivity_ID;
-import static com.zoffcc.applications.trifa.MainActivity.context_s;
 import static com.zoffcc.applications.trifa.MainActivity.lookup_peer_listnum_pubkey;
 import static com.zoffcc.applications.trifa.MainActivity.main_handler_s;
 import static com.zoffcc.applications.trifa.MainActivity.selected_conference_messages;
@@ -103,7 +92,7 @@ import static com.zoffcc.applications.trifa.ToxVars.TOX_PUBLIC_KEY_SIZE;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
 import static com.zoffcc.applications.trifa.TrifaToxService.wakeup_tox_thread;
 
-public class ConferenceMessageListActivity extends AppCompatActivity
+public class ConferenceMessageListActivity extends KqActivity
 {
     private static final String TAG = "trifa.CnfMsgLstActivity";
     String conf_id = "-1";
@@ -117,7 +106,6 @@ public class ConferenceMessageListActivity extends AppCompatActivity
     //
     ImageView ml_icon = null;
     ImageView ml_status_icon = null;
-    ImageButton ml_phone_icon = null;
     ImageButton ml_button_01 = null;
     ImageButton ml_button_recaudio = null;
     static ActionMode amode = null;
@@ -127,8 +115,6 @@ public class ConferenceMessageListActivity extends AppCompatActivity
 
     // main drawer ----------
     Drawer conference_message_drawer = null;
-    AccountHeader conference_message_drawer_header = null;
-    ProfileDrawerItem conference_message_profile_item = null;
     // long peers_in_list_next_num = 0;
     // main drawer ----------
 
@@ -173,30 +159,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         setSupportActionBar(toolbar);
         HelperToolbar.enableUpNavigation(this, toolbar);
 
-        final Drawable drawer_header_icon = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_group).
-                color(getResources().getColor(R.color.md_dark_primary_text)).sizeDp(100);
-
-        conference_message_profile_item = new ProfileDrawerItem().
-                withName("Userlist").
-                withIcon(drawer_header_icon);
-
-        // Create the AccountHeader
-        conference_message_drawer_header = new AccountHeaderBuilder().
-                withActivity(this).
-                withSelectionListEnabledForSingleProfile(false).
-                withTextColor(getResources().getColor(R.color.md_dark_primary_text)).
-                withHeaderBackground(R.color.colorHeader).
-                withCompactStyle(true).
-                addProfiles(conference_message_profile_item).
-                withOnAccountHeaderListener(new AccountHeader.OnAccountHeaderListener()
-                {
-                    @Override
-                    public boolean onProfileChanged(View view, IProfile profile, boolean currentProfile)
-                    {
-                        return false;
-                    }
-                }).build();
-
+        // KHANDAQ (task 19A, APP-09): no header in the member drawer: its one row, the list's title, did nothing.
         //        PrimaryDrawerItem item1 = new PrimaryDrawerItem().withIdentifier(1).
         //                withIdentifier(1L).
         //                withName("User1").
@@ -209,7 +172,6 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         // create the drawer and remember the `Drawer` result object
         conference_message_drawer = new DrawerBuilder().
                 withActivity(this).
-                withAccountHeader(conference_message_drawer_header).
                 withInnerShadow(false).
                 withRootView(R.id.drawer_container).
                 withShowDrawerOnFirstLaunch(false).
@@ -222,18 +184,8 @@ public class ConferenceMessageListActivity extends AppCompatActivity
                     @Override
                     public boolean onItemClick(View view, int position, IDrawerItem drawerItem)
                     {
+                        // A member's row opens their profile itself; the drawer stays open behind it.
                         Log.i(TAG, "drawer:item=" + position);
-                        if (position == 1)
-                        {
-                            // profile
-                            try
-                            {
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                            }
-                        }
                         return true;
                     }
                 }).build();
@@ -278,13 +230,11 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         ml_maintext = (TextView) findViewById(R.id.ml_maintext);
         ml_icon = (ImageView) findViewById(R.id.ml_icon);
         ml_status_icon = (ImageView) findViewById(R.id.ml_status_icon);
-        ml_phone_icon = (ImageButton) findViewById(R.id.ml_phone_icon);
         ml_button_01 = (ImageButton) findViewById(R.id.ml_button_01);
         ml_button_01.setVisibility(View.GONE);
         ml_button_recaudio = (ImageButton) findViewById(R.id.ml_button_recaudio);
         ml_button_recaudio.setBackgroundColor(Color.TRANSPARENT);
 
-        ml_phone_icon.setVisibility(View.GONE);
         ml_status_icon.setVisibility(View.INVISIBLE);
 
         ml_icon.setImageResource(R.drawable.circle_red);
@@ -372,8 +322,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
 
         final Drawable d1 = new IconicsDrawable(getBaseContext()).
                 icon(GoogleMaterial.Icon.gmd_sentiment_satisfied).
-                color(getResources().
-                        getColor(R.color.icon_colors)).
+                color(AirUi.color(ConferenceMessageListActivity.this, R.color.kq_ink_2)).
                 sizeDp(80);
 
         insert_emoji.setImageDrawable(d1);
@@ -388,13 +337,9 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         });
 
         // final Drawable add_attachement_icon = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_attachment).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(80);
+        // KHANDAQ (task 16, APP-01): the composer's glyphs in the second ink of the palette in force.
         final Drawable send_message_icon = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_send).color(
-                getResources().getColor(R.color.icon_colors)).sizeDp(80);
-        final Drawable mic_icon = getResources().getDrawable(R.drawable.baseline_keyboard_voice_24);
-
-        final Drawable d2 = new IconicsDrawable(this).icon(FontAwesome.Icon.faw_phone).color(
-                getResources().getColor(R.color.icon_colors)).sizeDp(80);
-        ml_phone_icon.setImageDrawable(d2);
+                AirUi.color(this, R.color.kq_ink_2)).sizeDp(80);
 
         if (PREF__use_incognito_keyboard)
         {
@@ -406,24 +351,30 @@ public class ConferenceMessageListActivity extends AppCompatActivity
             ml_new_conf_message.setImeOptions(EditorInfo.IME_ACTION_SEND);
         }
 
-        if (PREF__window_security)
+        // KHANDAQ (task 19A, APP-09): this old screen records no voice message; its microphone only said "long press to
+        // record" and nothing recorded. The button is Send alone, there while the field holds something to send.
+        ml_button_recaudio.setImageDrawable(send_message_icon);
+        ml_button_recaudio.setContentDescription(getString(R.string.air_compose_send));
+        show_send_button(ml_new_conf_message.getText());
+        ml_new_conf_message.addTextChangedListener(new android.text.TextWatcher()
         {
-            // prevent screenshots and also dont show the window content in recent activity screen
-            initializeScreenshotSecurity(this);
-        }
-
-        ChatInputBarHelper.bindMicSendTextWatcher(ml_new_conf_message, ml_button_recaudio, mic_icon, send_message_icon);
-
-        ml_button_recaudio.setOnClickListener(v -> {
-            if (ChatInputBarHelper.isSendMode((ImageButton) v))
+            @Override
+            public void beforeTextChanged(final CharSequence text, final int start, final int count, final int after)
             {
-                send_message_onclick(null);
             }
-            else
+
+            @Override
+            public void onTextChanged(final CharSequence text, final int start, final int before, final int count)
             {
-                display_toast(getString(R.string.MessageListActivity_longpress_to_record_audiomsg), false, 0);
+            }
+
+            @Override
+            public void afterTextChanged(final android.text.Editable text)
+            {
+                show_send_button(text);
             }
         });
+        ml_button_recaudio.setOnClickListener(v -> send_message_onclick(null));
 
         set_peer_count_header();
         set_peer_names_and_avatars();
@@ -557,12 +508,6 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         Log.i(TAG, "onPause");
         super.onPause();
 
-        if (ml_button_recaudio != null)
-        {
-            ChatInputBarHelper.resetMicSendIcon(ml_button_recaudio,
-                    getResources().getDrawable(R.drawable.baseline_keyboard_voice_24));
-        }
-
         MainActivity.conference_message_list_fragment = null;
         MainActivity.conference_message_list_activity = null;
         // Log.i(TAG, "onPause:001:conf_id=" + conf_id);
@@ -620,8 +565,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
             {
                 final Drawable d1 = new IconicsDrawable(getBaseContext()).
                         icon(FontAwesome.Icon.faw_keyboard).
-                        color(getResources().
-                                getColor(R.color.icon_colors)).
+                        color(AirUi.color(ConferenceMessageListActivity.this, R.color.kq_ink_2)).
                         sizeDp(80);
 
                 insert_emoji.setImageDrawable(d1);
@@ -641,8 +585,7 @@ public class ConferenceMessageListActivity extends AppCompatActivity
             {
                 final Drawable d1 = new IconicsDrawable(getBaseContext()).
                         icon(GoogleMaterial.Icon.gmd_sentiment_satisfied).
-                        color(getResources().
-                                getColor(R.color.icon_colors)).
+                        color(AirUi.color(ConferenceMessageListActivity.this, R.color.kq_ink_2)).
                         sizeDp(80);
 
                 insert_emoji.setImageDrawable(d1);
@@ -697,9 +640,10 @@ public class ConferenceMessageListActivity extends AppCompatActivity
     @Override
     public boolean dispatchKeyEvent(KeyEvent event)
     {
-        // Only a physical keyboard's Enter (or the IME's explicit send action) sends; the soft
-        // keyboard's Enter falls through to the multi-line field as a line break.
-        if (ChatInputBarHelper.isSendKeyEvent(event))
+        // Only a physical keyboard's Enter (or the IME's explicit send action) sends, and only from the field; the
+        // soft keyboard's Enter falls through to the multi-line field as a line break. On any other view of the chat
+        // Enter presses that view (accessibility A-09).
+        if (ChatInputBarHelper.sendsFromField(event, getCurrentFocus(), ml_new_conf_message))
         {
             send_message_onclick(null);
             return true;
@@ -742,6 +686,11 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         {
             conferences_handler_s.post(myRunnable);
         }
+    }
+
+    private void show_send_button(final CharSequence text)
+    {
+        ml_button_recaudio.setVisibility(HelperGeneric.has_sendable_chat_text(text) ? View.VISIBLE : View.GONE);
     }
 
     synchronized public void send_message_onclick(View view)
@@ -788,6 +737,8 @@ public class ConferenceMessageListActivity extends AppCompatActivity
                     if (res > -1)
                     {
                         // message was sent OK
+                        // KHANDAQ (sounds, 29.11): message_out.
+                        KhandaqSounds.messageSent();
                         insert_into_conference_message_db(m, true);
                         HelperGeneric.clear_chat_input_field(ml_new_conf_message);
                         if (emojiPopup != null)
@@ -808,18 +759,33 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         }
     }
 
+    /**
+     * KHANDAQ (01.12.2026, #102): a chosen message has the selected fill of its bubble, and its row no ground.
+     * {@code message} is the layout_message_container of its row.
+     */
+    static void show_chosen(final View message, final boolean chosen)
+    {
+        final View theirs = message.findViewById(R.id.m_container);
+        final View bubble = (theirs != null) ? theirs : message.findViewById(R.id.text_block_group);
+        if (bubble != null)
+        {
+            // A state its ground shows (conference_bubble_other, conference_bubble_own) and a screen reader does not say.
+            bubble.setActivated(chosen);
+        }
+    }
+
     static boolean onClick_message_helper(final View v, boolean is_selected, final ConferenceMessage message_)
     {
         try
         {
             if (is_selected)
             {
-                v.setBackgroundColor(Color.TRANSPARENT);
+                show_chosen(v, false);
                 is_selected = false;
                 selected_conference_messages.remove(message_.id);
                 if (selected_conference_messages.size() == 1)
                 {
-                    amode_info_menu_item.setVisible(true);
+                    amode_info_menu_item.setVisible(ToolbarActionMode.MESSAGE_INFO);
                 }
                 else
                 {
@@ -843,13 +809,13 @@ public class ConferenceMessageListActivity extends AppCompatActivity
             {
                 if (!selected_conference_messages.isEmpty())
                 {
-                    v.setBackgroundResource(R.drawable.bg_message_selection); // KHANDAQ (#4): translucent teal selection (was opaque gray)
+                    show_chosen(v, true);
                     is_selected = true;
                     selected_conference_messages.add(message_.id);
 
                     if (selected_conference_messages.size() == 1)
                     {
-                        amode_info_menu_item.setVisible(true);
+                        amode_info_menu_item.setVisible(ToolbarActionMode.MESSAGE_INFO);
                     }
                     else
                     {
@@ -895,13 +861,13 @@ public class ConferenceMessageListActivity extends AppCompatActivity
                         amode = MainActivity.conference_message_list_activity.startSupportActionMode(
                                 new ToolbarActionMode(context));
                         amode_info_menu_item = amode.getMenu().findItem(R.id.action_info);
-                        v.setBackgroundResource(R.drawable.bg_message_selection); // KHANDAQ (#4): translucent teal selection (was opaque gray)
+                        show_chosen(v, true);
                         ret.is_selected = true;
                         selected_conference_messages.add(message_.id);
 
                         if (selected_conference_messages.size() == 1)
                         {
-                            amode_info_menu_item.setVisible(true);
+                            amode_info_menu_item.setVisible(ToolbarActionMode.MESSAGE_INFO);
                         }
                         else
                         {
@@ -1133,59 +1099,25 @@ public class ConferenceMessageListActivity extends AppCompatActivity
                                     try
                                     {
                                         ConferenceCustomDrawerPeerItem new_item = null;
-                                        FriendList fl_temp = null;
-                                        boolean have_avatar_for_pubkey = false;
+                                        // KHANDAQ (ANR, 16.12.2026): no friend row and no stat of their photo here, on the
+                                        // main thread, for each member who comes: the item never read what they
+                                        // gave (have_avatar_for_pubkey); its row looks its photo up off the main
+                                        // thread itself (fill_drawer_peer_icon).
 
                                         try
                                         {
-                                            fl_temp = (FriendList) orma.selectFromFriendList().
-                                                    tox_public_key_stringEq(peer_pubkey).toList().get(0);
+                                            // KHANDAQ (task 16, APP-01): online in live, offline in danger, of the
+                                            // palette in force.
+                                            final int badge_color = AirUi.color(ConferenceMessageListActivity.this,
+                                                                                offline ? R.color.kq_danger_fill
+                                                                                        : R.color.kq_live_fill);
 
-                                            if ((fl_temp.avatar_filename != null) && (fl_temp.avatar_pathname != null))
-                                            {
-                                                info.guardianproject.iocipher.File f1 = null;
-                                                try
-                                                {
-                                                    f1 = new info.guardianproject.iocipher.File(
-                                                            fl_temp.avatar_pathname + "/" + fl_temp.avatar_filename);
-                                                    if (f1.length() > 0)
-                                                    {
-                                                        have_avatar_for_pubkey = true;
-                                                    }
-                                                }
-                                                catch (Exception e)
-                                                {
-                                                    e.printStackTrace();
-                                                }
-                                            }
-                                            else
-                                            {
-                                                have_avatar_for_pubkey = false;
-                                                fl_temp = null;
-                                            }
-                                        }
-                                        catch (Exception e)
-                                        {
-                                            // e.printStackTrace();
-                                            have_avatar_for_pubkey = false;
-                                            // Log.i(TAG, "have_avatar_for_pubkey:00a04:" + have_avatar_for_pubkey);
-                                            fl_temp = null;
-                                        }
-
-                                        try
-                                        {
-                                            int badge_color = R.color.md_green_700;
-                                            if (offline)
-                                            {
-                                                badge_color = R.color.md_red_700;
-                                            }
-
-                                            new_item = new ConferenceCustomDrawerPeerItem(have_avatar_for_pubkey,
+                                            new_item = new ConferenceCustomDrawerPeerItem(false,
                                                                                           peer_pubkey).
                                                     withIdentifier(peernum).
                                                     withName(name3).
                                                     withBadge("" + peernum).withBadgeStyle(
-                                                    new BadgeStyle().withTextColor(Color.WHITE).withColorRes(
+                                                    new BadgeStyle().withTextColor(Color.WHITE).withColor(
                                                             badge_color)).
                                                     withOnDrawerItemClickListener(new Drawer.OnDrawerItemClickListener()
                                                     {
@@ -1308,6 +1240,9 @@ public class ConferenceMessageListActivity extends AppCompatActivity
                                     {
                                         Log.d(TAG,
                                               "onActivityResult:info:tox_conference_invite:ERR:" + res_conf_invite);
+                                        // KHANDAQ (PRS-02): the list offers somebody whose presence shows
+                                        // approximately whether they are connected or not (read_rows).
+                                        AirComposerNotice.say(getString(R.string.group_invite_friend_fail_send), true);
                                     }
                                 }
                             }
@@ -1339,8 +1274,8 @@ public class ConferenceMessageListActivity extends AppCompatActivity
         {
             do_fade_anim_on_fab(MainActivity.conference_message_list_fragment.unread_messages_notice_button, false,
                                 this.getClass().getName());
-            MainActivity.conference_message_list_fragment.unread_messages_notice_button.setSupportBackgroundTintList(
-                    (ContextCompat.getColorStateList(context_s, R.color.message_list_scroll_to_bottom_fab_bg_normal)));
+            // KHANDAQ (task 16, APP-01): quiet again, in the palette in force (ConferenceMessageListFragment).
+            MainActivity.conference_message_list_fragment.tint_jump_button(false);
         }
         catch (Exception ignored)
         {

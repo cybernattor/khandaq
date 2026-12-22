@@ -24,7 +24,6 @@ import org.khandaq.messenger.BuildConfig;
 import org.khandaq.messenger.R;
 
 
-import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Notification;
@@ -109,6 +108,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -117,11 +117,11 @@ import java.util.Random;
 import java.util.concurrent.Semaphore;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.content.ContextCompat;
@@ -135,11 +135,8 @@ import android.renderscript.ScriptIntrinsicYuvToRGB;
 import android.renderscript.Type;
 import info.guardianproject.iocipher.FileInputStream;
 import info.guardianproject.iocipher.FileOutputStream;
-import info.guardianproject.iocipher.VirtualFileSystem;
 import info.guardianproject.netcipher.proxy.OrbotHelper;
 import info.guardianproject.netcipher.proxy.StatusCallback;
-import permissions.dispatcher.NeedsPermission;
-import permissions.dispatcher.RuntimePermissions;
 
 import static com.zoffcc.applications.nativeaudio.NativeAudio.n_audio_in_buffer_max_count;
 import static com.zoffcc.applications.nativeaudio.NativeAudio.na_set_audio_play_volume_percent;
@@ -152,7 +149,6 @@ import static com.zoffcc.applications.sorm.OrmaDatabase.set_schema_upgrade_callb
 import static com.zoffcc.applications.trifa.AudioReceiver.channels_;
 import static com.zoffcc.applications.trifa.AudioReceiver.sampling_rate_;
 import static com.zoffcc.applications.trifa.AudioRecording.audio_engine_starting;
-import static com.zoffcc.applications.trifa.CallingActivity.initializeScreenshotSecurity;
 import static com.zoffcc.applications.trifa.CallingActivity.on_call_started_actions;
 import static com.zoffcc.applications.trifa.CallingActivity.set_debug_text;
 import static com.zoffcc.applications.trifa.CallingActivity.toggle_osd_view_including_cam_preview;
@@ -177,7 +173,6 @@ import static com.zoffcc.applications.trifa.HelperFriend.get_friend_name_from_pu
 import static com.zoffcc.applications.trifa.HelperFriend.main_get_friend;
 import static com.zoffcc.applications.trifa.HelperFriend.send_friend_msg_receipt_v2_wrapper;
 import static com.zoffcc.applications.trifa.HelperFriend.send_pushurl_to_all_friends;
-import static com.zoffcc.applications.trifa.HelperFriend.send_pushurl_to_friend;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_get_public_key__wrapper;
 import static com.zoffcc.applications.trifa.HelperFriend.update_friend_in_db_capabilities;
@@ -232,16 +227,12 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.CONFERENCE_ID_LENGTH;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.CONNECTION_STATUS_MANUAL_LOGOUT;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.CONTROL_PROXY_MESSAGE_TYPE.CONTROL_PROXY_MESSAGE_TYPE_PROXY_PUBKEY_FOR_FRIEND;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.CONTROL_PROXY_MESSAGE_TYPE.CONTROL_PROXY_MESSAGE_TYPE_PUSH_URL_FOR_FRIEND;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.DELETE_SQL_AND_VFS_ON_ERROR;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FRIEND_AVATAR_FILENAME;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_AUDIO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_INIT_PLAY_DELAY;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_MIN_AUDIO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_MIN_VIDEO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_VIDEO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GROUP_ID_LENGTH;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.HIGHER_GLOBAL_AUDIO_BITRATE;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.LOWER_GLOBAL_AUDIO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.LOWER_GLOBAL_VIDEO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.LOWER_NGC_VIDEO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.LOWER_NGC_VIDEO_QUANTIZER;
@@ -249,10 +240,7 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.MAX_ALLOWED_INCOMING_FI
 import static com.zoffcc.applications.trifa.TRIFAGlobals.MESSAGE_GROUP_SYNC_DOUBLE_INTERVAL_SECS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.MESSAGE_SYNC_DOUBLE_INTERVAL_SECS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.NGC_AUDIO_BITRATE;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.NORMAL_GLOBAL_AUDIO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.NOTIFICATION_EDIT_ACTION.NOTIFICATION_EDIT_ACTION_ADD;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.NOTIFICATION_TOKEN_DB_KEY;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.NOTIFICATION_TOKEN_DB_KEY_NEED_ACK;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.ORBOT_PROXY_HOST;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.ORBOT_PROXY_PORT;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.PREF__DB_secrect_key__user_hash;
@@ -326,12 +314,8 @@ import static com.zoffcc.applications.trifa.ToxVars.TOX_PUBLIC_KEY_SIZE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_USER_STATUS.TOX_USER_STATUS_AWAY;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_USER_STATUS.TOX_USER_STATUS_BUSY;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_USER_STATUS.TOX_USER_STATUS_NONE;
-import static com.zoffcc.applications.trifa.TrifaToxService.TOX_SERVICE_STARTED;
 import static com.zoffcc.applications.trifa.TrifaToxService.is_tox_started;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
-import static com.zoffcc.applications.trifa.TrifaToxService.resend_old_messages;
-import static com.zoffcc.applications.trifa.TrifaToxService.resend_v3_messages;
-import static com.zoffcc.applications.trifa.TrifaToxService.vfs;
 
 /*
 
@@ -344,8 +328,7 @@ fn=1 res=1 msg=🍔👍😜👍😜 @%\4äö ubnc Ovid n JB von in BK ni ubvzv8 
 
 @SuppressWarnings({"UnusedReturnValue", "deprecation", "JniMissingFunction", "unused", "RedundantSuppression", "unchecked", "ConstantConditions", "RedundantCast", "Convert2Lambda", "EmptyCatchBlock", "PointlessBooleanExpression", "SimplifiableIfStatement", "ResultOfMethodCallIgnored"})
 @SuppressLint({"StaticFieldLeak", "SimpleDateFormat", "SetTextI18n"})
-@RuntimePermissions
-public class MainActivity extends AppCompatActivity
+public class MainActivity extends KqActivity
 {
     private static final String TAG = "trifa.MainActivity";
     // --------- global config ---------
@@ -355,7 +338,7 @@ public class MainActivity extends AppCompatActivity
     final static boolean NDK_STDOUT_LOGGING = false; // set "false" for release builds
     final static boolean DEBUG_BATTERY_OPTIMIZATION_LOGGING = false;  // set "false" for release builds
     final static boolean INSANE_TRACE_LOGGING = false; // set "false" for release builds
-    final static int ORMA_CURRENT_DB_SCHEMA_VERSION = 10246; // increase for database schema changes
+    final static int ORMA_CURRENT_DB_SCHEMA_VERSION = 10259; // increase for database schema changes
     final static boolean DB_ENCRYPT = true; // set "true" always!
     final static boolean VFS_ENCRYPT = true; // set "true" always!
     final static boolean AEC_DEBUG_DUMP = false; // set "false" for release builds
@@ -486,7 +469,9 @@ public class MainActivity extends AppCompatActivity
     static boolean PREF__UV_reversed = true; // TODO: on older phones this needs to be "false"
     static boolean PREF__notification_sound = true;
     static boolean PREF__notification_vibrate = false;
-    static boolean PREF__notification_show_content = true; // KHANDAQ #200: show sender+preview by default
+    // KHANDAQ (task 18, A6): Notification content, a level of NotifyLevel (NotificationPreference.level); Normal, as
+    // Show message text was on by default (#200).
+    static int PREF__notification_level = NotifyLevel.NORMAL;
     // KHANDAQ (user request, 17 Aug): hide emoji depicting living beings (faces, people, animals)
     // from the picker. OFF by default on purpose — that is most of the standard set, so turning it
     // on for everyone would empty the emoji keyboard for users who never asked for it.
@@ -503,10 +488,17 @@ public class MainActivity extends AppCompatActivity
     static int PREF__higher_audio_quality = 2;
     static int PREF__video_call_quality = 2;
     static int PREF__X_audio_play_buffer_custom = 0;
-    static int PREF__udp_enabled = 0; // 0 -> Tox TCP mode, 1 -> Tox UDP mode
+    static int PREF__udp_enabled = 1; // 0 -> Tox TCP mode, 1 -> Tox UDP mode (NET-03: Use UDP, on by default)
     static int PREF__audiosource = 2; // 1 -> VOICE_COMMUNICATION, 2 -> VOICE_RECOGNITION
     static boolean PREF__orbot_enabled = false;
-    static boolean PREF__local_discovery_enabled = false;
+    /** KHANDAQ (RU 2026-11, C7): the user's own SOCKS5 proxy this run of Tox talks through, or null. */
+    static SocksProxy PREF__own_proxy = null;
+    /**
+     * KHANDAQ (NET-02, docs/NETWORK.md rule 47): the user's own proxy is switched on, but its address or port as stored
+     * cannot be used: the next start of Tox holds its network (NetworkHold), never direct and never through Orbot.
+     */
+    static SocksProxy.Fault PREF__own_proxy_fault = null;
+    static boolean PREF__local_discovery_enabled = true;
     static boolean PREF__ipv6_enabled = true;
     static boolean PREF__audiorec_asynctask = true;
     static boolean PREF__cam_recording_hint = false; // careful with this paramter!! it can break camerapreview buffer size!!
@@ -522,6 +514,8 @@ public class MainActivity extends AppCompatActivity
     static boolean PREF__use_native_audio_play = true;
     static boolean PREF__tox_set_do_not_sync_av = false;
     static boolean PREF__use_audio_rec_effects = false;
+    // KHANDAQ (task 18, A12): ScreenshotGuard reads Block screenshots itself; the field stays for the instrumented
+    // tests that set it.
     static boolean PREF__window_security = false;
     static boolean PREF__send_read_receipts = true;
     public static int PREF__X_eac_delay_ms = 80;
@@ -532,9 +526,12 @@ public class MainActivity extends AppCompatActivity
     public static boolean PREF__mic_gain_factor_toggle = false;
     // from toxav/toxav.h -> valid values: 2.5, 5, 10, 20, 40 or 60 millseconds
     // 120 is also valid!!
-    static int FRAME_SIZE_FIXED = 40; // this is only for recording audio!
+    // KHANDAQ (calls, AU1 of docs/DESIGN-call-quality.md): the recorder sends 20 ms frames, as iOS and the desktop.
+    // A 40 ms frame waited 20 ms longer before it went, every call long, and each lost one was 40 ms made up.
+    static int FRAME_SIZE_FIXED = 20; // this is only for recording audio!
     static int PREF__X_audio_recording_frame_size = FRAME_SIZE_FIXED; // !! 120 seems to work also !!
     static boolean PREF__X_zoom_incoming_video = false;
+    /** KHANDAQ (calls, CALL-05): Settings > Calls, Echo cancellation ("aec_active"), read when a call starts. */
     static boolean PREF__use_software_aec = true;
     static boolean PREF__allow_screen_off_in_audio_call = true;
     static boolean PREF__use_H264_hw_encoding = false;
@@ -545,10 +542,6 @@ public class MainActivity extends AppCompatActivity
     static int PREF__video_play_delay_ms = GLOBAL_INIT_PLAY_DELAY;
     static int GLOBAL_AV_BUFFER_MS = 120;
     static int PREF__audio_group_play_volume_percent = 100;
-    // KHANDAQ (0.2.57): on by default, see AutoDownloadPreference.
-    static boolean PREF__auto_accept_image = AutoDownloadPreference.DEFAULT;
-    static boolean PREF__auto_accept_video = AutoDownloadPreference.DEFAULT;
-    static boolean PREF__auto_accept_all_upto = AutoDownloadPreference.DEFAULT;
     // KHANDAQ (Figma "Загрузка вложений"): global attachment auto-download policy. 0=Никогда, 1=Только Wi-Fi, 2=Всегда (default = current behavior)
     static int PREF__attachment_download_mode = 2;
     static int PREF__video_cam_resolution = 0;
@@ -560,12 +553,9 @@ public class MainActivity extends AppCompatActivity
     static boolean PREF__compact_chatlist = true;
     // KHANDAQ (0.2.56): on by default, see PushServicePreference.
     static boolean PREF__use_push_service = PushServicePreference.DEFAULT;
-    static String[] PREF__toxirc_muted_peers = {};
     static boolean PREF__hide_setup_push_tip = true;
     static boolean PREF__show_friendnumber_on_friendlist = false;
     static int PREF__dark_mode_pref = 0;
-    static boolean PREF__allow_push_server_ntfy = false;
-    static boolean PREF__allow_push_server_sunup = false;
     static boolean PREF__messageview_paging = true;
     static int PREF__message_paging_num_msgs_per_page = 50;
     static int PREF__ngc_video_bitrate = LOWER_NGC_VIDEO_BITRATE; // ~600 kbits/s -> ~60 kbytes/s
@@ -575,7 +565,7 @@ public class MainActivity extends AppCompatActivity
     static int PREF__ngc_audio_samplerate = 48000;
     static int PREF__ngc_audio_channels = 1;
     static boolean PREF__gainprocessing_active = true;
-    static boolean PREF__rnnoise_active = false;
+    static boolean PREF__rnnoise_active = true;
     static boolean PREF__trust_all_webcerts = false; // HINT: !!be careful with this option!!
 
     static String versionName = "";
@@ -596,6 +586,8 @@ public class MainActivity extends AppCompatActivity
     private ClipData clip;
     static List<Long> selected_messages = new ArrayList<Long>();
     static List<Long> selected_messages_text_only = new ArrayList<Long>();
+    // KHANDAQ (task 14, 03.12.2026): the files of a selection that Save takes, ours and theirs (no voice note); the
+    // name is of the time it held theirs only.
     static List<Long> selected_messages_incoming_file = new ArrayList<Long>();
     static List<Long> selected_conference_messages = new ArrayList<Long>();
     static List<Long> selected_group_messages = new ArrayList<Long>();
@@ -655,6 +647,26 @@ public class MainActivity extends AppCompatActivity
     // fragments: they still receive every toxcore change, and each change tells Air to refresh.
     private AirFragment airFragment = null;
     private int currentMainTab = R.id.main_screen_air;
+    /**
+     * KHANDAQ (redesign v2, W7): the tab My profile was opened from, where its Back and up arrow go back to
+     * (AirTabs.backFromProfile); null for none. It went to Chats from Settings too.
+     */
+    @Nullable
+    private AirTabs.Tab profileOpenedFrom = null;
+    /** The name the tab My profile was opened from is kept by across a rebuild of the activity. */
+    static final String STATE_PROFILE_FROM = "air_profile_from";
+    /**
+     * KHANDAQ (redesign v2, the owner's decision of 16.12.2026): the bottom tabs, the page of each tab that has one
+     * (AirTabs.create; Chats is Air, Settings the Settings fragment), and the page last told it is on screen, so each
+     * page hears AirTabPage.onTabShown and onTabHidden in turn.
+     */
+    private AirTabBar airTabBar = null;
+    private final EnumMap<AirTabs.Tab, androidx.fragment.app.Fragment> tabPages = new EnumMap<>(AirTabs.Tab.class);
+    @Nullable
+    private AirTabPage pageOnScreen = null;
+    /** Whether the keyboard is up: the tab bar steps out of its way. */
+    private boolean keyboardShown = false;
+    static final String STATE_MAIN_TAB = "air_main_tab";
     /**
      * KHANDAQ (0.2.56): Back on the main screen. Android 16 does not call onBackPressed for an app that
      * targets it, so Back goes through the dispatcher; this is on only while there is something to step
@@ -725,8 +737,9 @@ public class MainActivity extends AppCompatActivity
             e.printStackTrace();
         }
 
-        resources = this.getResources();
-        metrics = resources.getDisplayMetrics();
+        // KHANDAQ (docs/DESIGN-start-without-screen.md, commit 3): what a running Tox needs is made by ToxStart from a
+        // context; the main screen gives its own, where it made each of them before.
+        ToxStart.takeMetrics(this);
         global_showing_messageview = false;
         global_showing_anygroupview = false;
 
@@ -742,6 +755,8 @@ public class MainActivity extends AppCompatActivity
 
         HelperGeneric.logI(TAG, "M:STARTUP:setContentView start");
         setContentView(R.layout.activity_main);
+        // Before the snapshot of a theme's switch, which is laid over the window after it.
+        coverWholeWindow(this);
         ThemeTransitionHelper.scheduleCrossfadeAfterCreate(this);
         HelperGeneric.logI(TAG, "M:STARTUP:setContentView end");
 
@@ -801,14 +816,16 @@ public class MainActivity extends AppCompatActivity
         // The provider fixes its category list at install time, and the settings below are read after
         // this point — so the preference has to be loaded here or the filter stays off until the user
         // toggles the switch again (it looked like the setting had been forgotten across a restart).
-        PREF__hide_living_being_emoji = PreferenceManager.getDefaultSharedPreferences(this)
-                .getBoolean("hide_living_being_emoji", false);
+        AppSettings.loadHideLivingBeings(PreferenceManager.getDefaultSharedPreferences(this));
         EmojiManager.install(new KhandaqGoogleEmojiProvider());
         // EmojiManager.install(new com.vanniktech.emoji.twitter.TwitterEmojiProvider());
 
 
         SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(this);
-        PREF__DB_secrect_key = DbSecretKeyStorage.resolveDbSecretKey(this);
+        // KHANDAQ (task 16, stage 2): the sign-in opened the profile's database and read its mode (ProfileStore): its key
+        // is taken with it, not resolved again, and the database is not opened again.
+        final String handedOver = ProfileStore.takeHandedOver();
+        PREF__DB_secrect_key = handedOver != null ? handedOver : DbSecretKeyStorage.resolveDbSecretKey(this);
 
         if (DB_ENCRYPT && TextUtils.isEmpty(PREF__DB_secrect_key))
         {
@@ -818,14 +835,13 @@ public class MainActivity extends AppCompatActivity
             return;
         }
 
-        main_handler = new Handler(getMainLooper());
-        main_handler_s = main_handler;
-        context_s = this.getBaseContext();
+        ToxStart.takeContext(this.getBaseContext());
+        main_handler = main_handler_s;
         main_activity_s = this;
         TRIFAGlobals.CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX = (int) HelperGeneric.dp2px(10);
         TRIFAGlobals.CONFERENCE_CHAT_DRAWER_ICON_CORNER_RADIUS_IN_PX = (int) HelperGeneric.dp2px(20);
 
-        if ((!TOX_SERVICE_STARTED) || (orma == null))
+        if (ProfileStore.mustOpen(handedOver, ToxStart.started(), orma != null))
         {
             HelperGeneric.logI(TAG, "M:STARTUP:init DB (background)");
 
@@ -834,26 +850,16 @@ public class MainActivity extends AppCompatActivity
             // thread, which triggered an ANR ("приложение не отвечает") that looked like a crash.
             // onCreate now returns immediately; the rest of startup runs in onCreateContinue() once
             // the database is ready.
+            // KHANDAQ (SYS-03): the file store opens with it, as a person's start (ProfileStore.open).
             new Thread(new Runnable()
             {
                 @Override
                 public void run()
                 {
+                    final ProfileStore.Opened opened;
                     try
                     {
-                        String dbs_path = getDir("dbs", MODE_PRIVATE).getAbsolutePath() + "/" + MAIN_DB_NAME;
-                        File database_dir = new File(new File(dbs_path).getParent());
-                        database_dir.mkdirs();
-
-                        if (DB_ENCRYPT)
-                        {
-                            orma = OrmaDatabase_wrapper(dbs_path, PREF__DB_secrect_key, PREF__DB_wal_mode);
-                            DbSecretKeyStorage.persistLastWorkingDbSecretKey(MainActivity.this, PREF__DB_secrect_key);
-                        }
-                        else
-                        {
-                            orma = OrmaDatabase_wrapper(dbs_path, null, PREF__DB_wal_mode);
-                        }
+                        opened = ProfileStore.open(MainActivity.this, PREF__DB_secrect_key, true);
                     }
                     catch (Exception e)
                     {
@@ -883,6 +889,14 @@ public class MainActivity extends AppCompatActivity
                                 HelperGeneric.logI(TAG, "M:STARTUP:onCreateContinue skipped (activity gone)");
                                 return;
                             }
+                            // KHANDAQ (task 16, stage 2): the profile's mode before anything starts. When it draws
+                            // this window the other way, AppCompat makes the activity again and the new one takes the
+                            // database (a start the system made after the process died, a new profile after Log out).
+                            if (ProfileStore.applyRecreates(MainActivity.this, opened))
+                            {
+                                HelperGeneric.logI(TAG, "M:STARTUP:made again in the profile's mode");
+                                return;
+                            }
                             onCreateContinue(savedInstanceState);
                         }
                     });
@@ -905,12 +919,6 @@ public class MainActivity extends AppCompatActivity
         FavoritesChatHelper.ensureInitialized(this);
         // KHANDAQ (0.2.56): the database is open now; store the FCM token that came before it was.
         HelperRelay.apply_notification_token_waiting_for_db();
-
-        if (PREF__window_security)
-        {
-            // prevent screenshots and also dont show the window content in recent activity screen
-            initializeScreenshotSecurity(this);
-        }
 
         //        try
         //        {
@@ -955,16 +963,8 @@ public class MainActivity extends AppCompatActivity
         waiting_view.setVisibility(View.GONE);
         waiting_image.setVisibility(View.GONE);
         normal_container.setVisibility(View.VISIBLE);
-        SD_CARD_TMP_DIR = getExternalFilesDir(null).getAbsolutePath() + "/tmpdir/";
-        SD_CARD_STATIC_DIR = getExternalFilesDir(null).getAbsolutePath() + "/_staticdir/";
-        SD_CARD_FILES_EXPORT_DIR = getExternalFilesDir(null).getAbsolutePath() + "/vfs_export/";
-        SD_CARD_FILES_DEBUG_DIR = getExternalFilesDir(null).getAbsolutePath() + "/debug/";
-        SD_CARD_FILES_OUTGOING_WRAPPER_DIR = getExternalFilesDir(null).getAbsolutePath() + "/outgoing/";
-        // HelperGeneric.logI(TAG, "SD_CARD_FILES_EXPORT_DIR:" + SD_CARD_FILES_EXPORT_DIR);
-        SD_CARD_TMP_DUMMYFILE = HelperGeneric.make_some_static_dummy_file(this.getBaseContext());
-        audio_manager_s = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        ToxStart.makeFoldersAudioAndChannels(this);
         HelperGeneric.logI(TAG, "java.library.path:" + System.getProperty("java.library.path"));
-        nmn3 = (NotificationManager) context_s.getSystemService(NOTIFICATION_SERVICE);
 
         try
         {
@@ -975,138 +975,17 @@ public class MainActivity extends AppCompatActivity
             ee.printStackTrace();
         }
 
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
-        {
-            HelperGeneric.logI(TAG, "M:STARTUP:notification channels");
-            HelperMsgNotification.ensure_notification_channels(this, nmn3);
-            String channelName;
-            HelperToxNotification.ensureChannel(this);
-            channelId_toxservice = HelperToxNotification.CHANNEL_ID_TOX_SERVICE;
-            channelName = getString(R.string.notification_channel_toxservice);
-            int importance = NotificationManager.IMPORTANCE_MIN;
-            notification_channel_toxservice = new NotificationChannel(channelId_toxservice, channelName, importance);
-            // KHANDAQ (testers' ideas, 0.2.67): the description HelperToxNotification gives the channel; this second
-            // creation of it overwrote that with the channel's id.
-            notification_channel_toxservice.setDescription(getString(R.string.notification_channel_toxservice_desc));
-            notification_channel_toxservice.setSound(null, null);
-            notification_channel_toxservice.enableVibration(false);
-            nmn3.createNotificationChannel(notification_channel_toxservice);
-        }
-
         // prefs ----------
-        PREF__UV_reversed = settings.getBoolean("video_uv_reversed", true);
-        PREF__notification_sound = settings.getBoolean("notifications_new_message_sound", true);
-        PREF__notification_vibrate = settings.getBoolean("notifications_new_message_vibrate", false);
-        PREF__notification_show_content = settings.getBoolean("notification_show_content", true);
-        PREF__hide_living_being_emoji = settings.getBoolean("hide_living_being_emoji", false);
-        PREF__notification = settings.getBoolean("notifications_new_message", true);
-        PREF__software_echo_cancel = settings.getBoolean("software_echo_cancel", false);
-        PREF__fps_half = settings.getBoolean("fps_half", false);
-        PREF__h264_encoder_use_intra_refresh = settings.getBoolean("h264_encoder_use_intra_refresh", true);
-        PREF__U_keep_nospam = settings.getBoolean("U_keep_nospam", false);
-        PREF__set_fps = settings.getBoolean("set_fps", false);
-        PREF__conference_show_system_messages = settings.getBoolean("conference_show_system_messages", false);
-        PREF__X_battery_saving_mode = settings.getBoolean("X_battery_saving_mode", false);
-        PREF__X_misc_button_enabled = settings.getBoolean("X_misc_button_enabled", false);
-        PREF__local_discovery_enabled = settings.getBoolean("local_discovery_enabled", true);
-        PREF__force_udp_only = settings.getBoolean("force_udp_only", false);
-        PREF__use_incognito_keyboard = settings.getBoolean("use_incognito_keyboard", true);
-        PREF__speakerphone_tweak = settings.getBoolean("speakerphone_tweak", false);
-        PREF__mic_gain_factor_toggle = settings.getBoolean("mic_gain_factor_toggle", false);
-        PREF__window_security = settings.getBoolean("window_security", false);
-        PREF__send_read_receipts = settings.getBoolean("pref_send_read_receipts", true);
-        PREF__use_native_audio_play = settings.getBoolean("X_use_native_audio_play", true);
-        PREF__use_H264_hw_encoding = settings.getBoolean("use_H264_hw_encoding", false);
-
-        try
-        {
-            if (settings.getString("X_battery_saving_timeout", "15").compareTo("15") == 0)
-            {
-                PREF__X_battery_saving_timeout = 15;
-            }
-            else
-            {
-                PREF__X_battery_saving_timeout = Integer.parseInt(settings.getString("X_battery_saving_timeout", "15"));
-                HelperGeneric.logI(TAG, "PREF__X_battery_saving_timeout:1:=" + PREF__X_battery_saving_timeout);
-            }
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__X_battery_saving_timeout = 15;
-        }
-
-        // NOTE (Khandaq): this migration sets PREF__udp_enabled=false ("TCP mode"), but it is
-        // currently a NO-OP at the transport level: the native layer in create_tox()
-        // (jni-c-toxcore.c, "options.udp_enabled = true;") unconditionally re-enables UDP, ignoring
-        // this flag. So the shipped libjni-c-toxcore.so ALWAYS runs UDP-enabled regardless of what we
-        // set here. That is actually acceptable today: NGC public-group discovery (the onion DHT
-        // announce-lookup a chat-id join depends on) needs UDP, and pure-TCP discovery is an unsolved
-        // toxcore-level gap. The real consequence is for joiners on UDP-blocked networks (mobile
-        // carriers / some regions): their chat-id join cannot complete (see HelperGroup
-        // .maybe_hint_udp_blocked) — the working bypass is a friend-assisted invite. The pref is kept
-        // so a future rebuilt .so that honors it can flip transport without another migration.
-        // Do NOT trust this flag to mean "TCP-only" until jni-c-toxcore.c:699 is rebuilt and shipped.
-        if (!settings.getBoolean("khandaq_ngc_udp_tcp_v3", false))
-        {
-            settings.edit().putBoolean("udp_enabled", false).
-                    putBoolean("khandaq_ngc_udp_tcp_v3", true).apply();
-        }
-
-        boolean tmp1 = settings.getBoolean("udp_enabled", false);
-
-        if (tmp1)
-        {
-            PREF__udp_enabled = 1;
-        }
-        else
-        {
-            PREF__udp_enabled = 0;
-        }
-
-        try
-        {
-            // KHANDAQ: best-out-of-the-box default — HIGH video-call quality (was Med). Not exposed in the
-            // UI, so this is effectively the default for everyone. The network layer still caps the bitrate
-            // per connection (Wi-Fi/cellular/3G), so this only raises quality where the link can carry it.
-            PREF__video_call_quality = Integer.parseInt(settings.getString("video_call_quality", "2"));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__video_call_quality = 2;
-        }
-
-
-        try
-        {
-            // KHANDAQ: best-out-of-the-box default — HIGHEST voice-call audio quality (Opus 64 kbps, was
-            // ~20). Tiny bandwidth cost, clearly better call clarity.
-            PREF__higher_audio_quality = Integer.parseInt(settings.getString("higher_audio_quality", "2"));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__higher_audio_quality = 2;
-        }
-
-        if (PREF__higher_audio_quality == 2)
-        {
-            GLOBAL_AUDIO_BITRATE = HIGHER_GLOBAL_AUDIO_BITRATE;
-        }
-        else if (PREF__higher_audio_quality == 1)
-        {
-            GLOBAL_AUDIO_BITRATE = NORMAL_GLOBAL_AUDIO_BITRATE;
-        }
-        else
-        {
-            GLOBAL_AUDIO_BITRATE = LOWER_GLOBAL_AUDIO_BITRATE;
-        }
+        // KHANDAQ (docs/DESIGN-start-without-screen.md, commit 2): the settings, read in one place (AppSettings), as
+        // onResume reads them again.
+        AppSettings.load(this, settings);
 
         // ------- access the clipboard -------
         clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         // ------- access the clipboard -------
-        PREF__orbot_enabled = settings.getBoolean("orbot_enabled", false);
+        // KHANDAQ (RU 2026-11, C7): the proxy this run of Tox talks through, as the settings are now: MainApplication
+        // read them when the process started.
+        SocksProxy.load(settings);
 
         if (PREF__orbot_enabled)
         {
@@ -1235,231 +1114,14 @@ public class MainActivity extends AppCompatActivity
             HelperGeneric.waiting_for_orbot_info(false);
         }
 
+        // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P6): the space's route id, refreshed when old, asked for when missing.
+        // Only here: its request to the relay takes the proxy from the three fields read above (KhandaqPushCapability),
+        // so it goes the way Tox will.
+        PushRoutes.started();
+
         HelperGeneric.logI(TAG, "PREF__UV_reversed:2=" + PREF__UV_reversed);
         HelperGeneric.logI(TAG, "PREF__notification_sound:2=" + PREF__notification_sound);
         HelperGeneric.logI(TAG, "PREF__notification_vibrate:2=" + PREF__notification_vibrate);
-
-        try
-        {
-            if (settings.getString("min_audio_samplingrate_out", "8000").compareTo("Auto") == 0)
-            {
-                PREF__min_audio_samplingrate_out = 8000;
-            }
-            else
-            {
-                PREF__min_audio_samplingrate_out = Integer.parseInt(
-                        settings.getString("min_audio_samplingrate_out", "" + MIN_AUDIO_SAMPLINGRATE_OUT));
-            }
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__min_audio_samplingrate_out = MIN_AUDIO_SAMPLINGRATE_OUT;
-        }
-
-        // ------- FIXED -------
-        PREF__min_audio_samplingrate_out = SAMPLE_RATE_FIXED;
-        // ------- FIXED -------
-
-        try
-        {
-            PREF__allow_screen_off_in_audio_call = settings.getBoolean("allow_screen_off_in_audio_call", true);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_screen_off_in_audio_call = true;
-        }
-
-        try
-        {
-            // KHANDAQ (0.2.57): files download by themselves by default, see AutoDownloadPreference.
-            AutoDownloadPreference.applyDefaultOnce(settings);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-        }
-
-        try
-        {
-            PREF__auto_accept_image = settings.getBoolean(AutoDownloadPreference.KEY_PICTURES,
-                                                          AutoDownloadPreference.DEFAULT);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__auto_accept_image = AutoDownloadPreference.DEFAULT;
-        }
-
-        try
-        {
-            PREF__auto_accept_video = settings.getBoolean(AutoDownloadPreference.KEY_VIDEOS,
-                                                          AutoDownloadPreference.DEFAULT);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__auto_accept_video = AutoDownloadPreference.DEFAULT;
-        }
-
-        try
-        {
-            PREF__auto_accept_all_upto = settings.getBoolean(AutoDownloadPreference.KEY_ALL_FILES,
-                                                             AutoDownloadPreference.DEFAULT);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__auto_accept_all_upto = AutoDownloadPreference.DEFAULT;
-        }
-
-        try
-        {
-            PREF__attachment_download_mode = settings.getInt("attachment_download_mode", 2);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__attachment_download_mode = 2;
-        }
-
-        try
-        {
-            PREF__X_zoom_incoming_video = settings.getBoolean("X_zoom_incoming_video", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__X_zoom_incoming_video = false;
-        }
-
-        try
-        {
-            PREF__X_audio_recording_frame_size = Integer.parseInt(
-                    settings.getString("X_audio_recording_frame_size", "" + 40));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__X_audio_recording_frame_size = 40;
-        }
-
-        // ------- FIXED -------
-        PREF__X_audio_recording_frame_size = FRAME_SIZE_FIXED;
-        // ------- FIXED -------
-
-        try
-        {
-            PREF__video_cam_resolution = Integer.parseInt(settings.getString("video_cam_resolution", "" + 1));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__video_cam_resolution = 1;
-        }
-
-        HelperGeneric.applyGlobalVideoBitrateFromPrefs(this);
-
-        try
-        {
-            PREF__global_font_size = Integer.parseInt(
-                    settings.getString("global_font_size", "" + PREF_GLOBAL_FONT_SIZE_DEFAULT));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__global_font_size = PREF_GLOBAL_FONT_SIZE_DEFAULT;
-        }
-
-        PREF__camera_get_preview_format = settings.getString("camera_get_preview_format", "YV12");
-
-
-        try
-        {
-            PREF__compact_friendlist = settings.getBoolean("compact_friendlist", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__compact_friendlist = false;
-        }
-
-        try
-        {
-            PREF__allow_file_sharing_to_trifa_via_intent = settings.getBoolean("allow_file_sharing_to_trifa_via_intent",
-                                                                               true);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_file_sharing_to_trifa_via_intent = true;
-        }
-
-        try
-        {
-            PREF__allow_open_encrypted_file_via_intent = settings.getBoolean("allow_open_encrypted_file_via_intent",
-                                                                             false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_open_encrypted_file_via_intent = false;
-        }
-
-        PREF__compact_chatlist = true;
-
-        try
-        {
-            PREF__allow_push_server_ntfy = settings.getBoolean("allow_push_server_ntfy", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_push_server_ntfy = false;
-        }
-
-        try
-        {
-            PREF__allow_push_server_sunup = settings.getBoolean("allow_push_server_sunup", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_push_server_sunup = false;
-        }
-
-        try
-        {
-            PREF__use_push_service = PushServicePreference.load(settings);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__use_push_service = PushServicePreference.DEFAULT;
-        }
-
-        try
-        {
-            PREF__gainprocessing_active = settings.getBoolean("gainprocessing_active", true);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__gainprocessing_active = true;
-        }
-
-        try
-        {
-            PREF__rnnoise_active = settings.getBoolean("rnnoise_active", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__rnnoise_active = false;
-        }
-
-        //    PREF__use_camera_x = false;
 
         // prefs ----------
 
@@ -1568,7 +1230,16 @@ public class MainActivity extends AppCompatActivity
         // --------- status spinner ---------
         // get permission ----------
         HelperGeneric.logI(TAG, "M:STARTUP:permissions");
-        MainActivityPermissionsDispatcher.dummyForPermissions001WithPermissionCheck(this);
+        if (Build.VERSION.SDK_INT >= NotificationPermission.FROM_SDK)
+        {
+            // KHANDAQ (10.12.2026): the notifications of Android 13 and later, asked once on this device, never again
+            // after a refusal, however often this screen is made again; the way back is Settings > Notifications.
+            // The storage permissions grant nothing from 33 on (the manifest bounds them at 28 and 32).
+            NotificationPermission.askAtStart(this);
+        }
+        // KHANDAQ (19.12.2026): below Android 13 the storage permissions are no longer asked for at the start (they
+        // were at every start, so a new profile met the question right after "Your ID is ready"): a save asks for
+        // them on Android 8 and 9 when the person saves (StoragePermission), the attachment sheet when it opens.
         // get permission ----------
         setupBottomNavigation(savedInstanceState);
         apply_main_header_icon_tint(toolbar);
@@ -1597,108 +1268,12 @@ public class MainActivity extends AppCompatActivity
         HelperGeneric.logI(TAG, "loaded:jni-c-toxcore:v" + jnictoxcore_version());
         HelperGeneric.logI(TAG, "loaded:libavutil:v" + libavutil_version());
 
-        if ((!TOX_SERVICE_STARTED) || (vfs == null))
-        {
-            HelperGeneric.logI(TAG, "M:STARTUP:init VFS");
-
-            if (VFS_ENCRYPT)
-            {
-                try
-                {
-                    String dbFile = getDir("vfs", MODE_PRIVATE).getAbsolutePath() + "/" + MAIN_VFS_NAME;
-                    File database_dir = new File(new File(dbFile).getParent());
-                    database_dir.mkdirs();
-                    // HelperGeneric.logI(TAG, "vfs:path=" + dbFile);
-                    vfs = VirtualFileSystem.get();
-
-                    try
-                    {
-                        if (!vfs.isMounted())
-                        {
-                            HelperGeneric.logI(TAG, "VFS:mount:[1]:start:" + Thread.currentThread().getId() + ":" +
-                                       Thread.currentThread().getName());
-                            vfs.mount(dbFile, PREF__DB_secrect_key);
-                            HelperGeneric.logI(TAG, "VFS:mount:[1]:end");
-                        }
-                    }
-                    catch (Exception ee)
-                    {
-                        HelperGeneric.logI(TAG, "vfs:EE1:" + ee.getMessage());
-                        ee.printStackTrace();
-                        HelperGeneric.logI(TAG, "VFS:mount:[2]:start:" + Thread.currentThread().getId() + ":" +
-                                   Thread.currentThread().getName());
-                        vfs.mount(dbFile, PREF__DB_secrect_key);
-                        HelperGeneric.logI(TAG, "VFS:mount:[2]:end");
-                    }
-
-                    // HelperGeneric.logI(TAG, "vfs:open(1)=OK:path=" + dbFile);
-                }
-                catch (Exception e)
-                {
-                    e.printStackTrace();
-                    HelperGeneric.logI(TAG, "vfs:EE2:" + e.getMessage());
-                    String dbFile = getDir("vfs", MODE_PRIVATE).getAbsolutePath() + "/" + MAIN_VFS_NAME;
-
-                    if (DELETE_SQL_AND_VFS_ON_ERROR)
-                    {
-                        try
-                        {
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**--------:" + dbFile);
-                            new File(dbFile).delete();
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**--------:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                            HelperGeneric.logI(TAG, "vfs:**deleting database**:" + dbFile);
-                        }
-                        catch (Exception e3)
-                        {
-                            e3.printStackTrace();
-                            HelperGeneric.logI(TAG, "vfs:EE3:" + e3.getMessage());
-                        }
-                    }
-
-                    try
-                    {
-                        // HelperGeneric.logI(TAG, "vfs:path=" + dbFile);
-                        vfs = VirtualFileSystem.get();
-                        vfs.createNewContainer(dbFile, PREF__DB_secrect_key);
-                        HelperGeneric.logI(TAG, "VFS:mount:[3]:start:" + Thread.currentThread().getId() + ":" +
-                                   Thread.currentThread().getName());
-                        vfs.mount(PREF__DB_secrect_key);
-                        HelperGeneric.logI(TAG, "VFS:mount:[3]:end");
-                        // HelperGeneric.logI(TAG, "vfs:open(2)=OK:path=" + dbFile);
-                    }
-                    catch (Exception e2)
-                    {
-                        e2.printStackTrace();
-                        HelperGeneric.logI(TAG, "vfs:EE4:" + e2.getMessage());
-                        show_profile_not_opened();
-                        return;
-                    }
-                }
-
-                // HelperGeneric.logI(TAG, "vfs:encrypted:(1)prefix=" + VFS_PREFIX);
-            }
-            else
-            {
-                // VFS not encrypted -------------
-                VFS_PREFIX = getExternalFilesDir(null).getAbsolutePath() + "/vfs/";
-                // HelperGeneric.logI(TAG, "vfs:not_encrypted:(2)prefix=" + VFS_PREFIX);
-                // VFS not encrypted -------------
-            }
-        }
+        // KHANDAQ (SYS-03): the file store opened with the database, off the main thread (ProfileStore.openFiles).
 
         update_main_profile_bar();
 
         // cleanup temp dirs --------
-        if (!TOX_SERVICE_STARTED)
+        if (!ToxStart.started())
         {
             HelperGeneric.logI(TAG, "M:STARTUP:cleanup_temp_dirs (background)");
             HelperGeneric.cleanup_temp_dirs();
@@ -1718,24 +1293,24 @@ public class MainActivity extends AppCompatActivity
         //        // ---------- DEBUG, just a test ----------
         //        // ---------- DEBUG, just a test ----------
         //        // ---------- DEBUG, just a test ----------
-        app_files_directory = getFilesDir().getAbsolutePath();
+        ToxStart.takeSaveFolder(this);
         // --- forground service ---
         // --- forground service ---
         // --- forground service ---
         Intent i = new Intent(this, TrifaToxService.class);
 
-        if (!TOX_SERVICE_STARTED)
+        // KHANDAQ (SYS-03, docs/DESIGN-start-without-screen.md, section 6, commit 6): one start at a time. The first
+        // start takes it and starts the service and the thread of the start; the main screen made again, or a second
+        // one, starts nothing, while the first is in its init too. The service no longer counts as the start: one the
+        // system made by itself, with no Tox, kept every screen of that process from starting Tox.
+        if (ToxStart.claim())
         {
             HelperGeneric.logI(TAG, "M:STARTUP:start ToxService");
             HelperGeneric.logI(TAG, "set_all_conferences_inactive:005");
             HelperConference.set_all_conferences_inactive();
             startService(i);
-        }
-
-        if (!TOX_SERVICE_STARTED)
-        {
             HelperGeneric.logI(TAG, "M:STARTUP:start ToxThread");
-            tox_thread_start();
+            tox_thread_start(this, this);
         }
 
         // --- forground service ---
@@ -1758,6 +1333,11 @@ public class MainActivity extends AppCompatActivity
         // --
         MainActivity.set_av_call_status(Callstate.state);
 
+        // KHANDAQ (links, task 11): on a cold start onResume ran before the database, so a waiting link opens now;
+        // and the Play install referrer is read, once ever (docs/LINKS.md §8, §9.1).
+        LinkRouter.deliverPending(this);
+        InstallReferrerOnce.readIfDue(this);
+
         /*
         ////// WATCHDOG //////
         ////// WATCHDOG //////
@@ -1776,7 +1356,7 @@ public class MainActivity extends AppCompatActivity
         HelperGeneric.logI(TAG, "M:STARTUP:-- DONE --");
     }
 
-    void upgrade_db_schema_do(int old_version, int new_version)
+    static void upgrade_db_schema_do(int old_version, int new_version)
     {
         if (new_version == 10015) {
             run_multi_sql("CREATE TABLE `BootstrapNodeEntryDB` (`num` INTEGER NOT NULL, `udp_node` BOOLEAN NOT NULL, `ip` TEXT NOT NULL, `port` INTEGER NOT NULL, `key_hex` TEXT NOT NULL, `id` INTEGER PRIMARY KEY AUTOINCREMENT)");
@@ -2866,9 +2446,100 @@ public class MainActivity extends AppCompatActivity
             run_multi_sql("ALTER TABLE Message ADD COLUMN ft_outgoing_preparing BOOLEAN NOT NULL DEFAULT false");
             run_multi_sql("CREATE INDEX `index_ft_outgoing_preparing_on_Message` ON `Message` (`ft_outgoing_preparing`)");
         }
+
+        // KHANDAQ (inbox #36): a file of theirs whose sender cancelled it before it was whole here. Rows from
+        // before do not know why their download stopped, hence false: they keep saying "The download stopped".
+        if (new_version == 10247) {
+            run_multi_sql("ALTER TABLE Message ADD COLUMN ft_cancelled_there BOOLEAN NOT NULL DEFAULT false");
+        }
+        // KHANDAQ (owner, 28.11): the reply a file was sent with (HelperFileReply), on both tables. Files from before
+        // were sent without one, hence null.
+        if (new_version == 10248) {
+            run_multi_sql("ALTER TABLE Message ADD COLUMN reply_header TEXT");
+            run_multi_sql("ALTER TABLE GroupMessage ADD COLUMN reply_header TEXT");
+        }
+        // KHANDAQ (sounds v2, 30.11): a chat muted for a time (docs/SOUNDS.md, rule 11): muted_until, a Unix time in
+        // seconds, 0 for not muted and 2147483647 (ChatMute.FOREVER) for good. The old switch muted for good, so it
+        // turns into FOREVER here, once; notification_silent stays and is written beside it from now on.
+        if (new_version == 10249) {
+            run_multi_sql("ALTER TABLE FriendList ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0");
+            run_multi_sql("ALTER TABLE GroupDB ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0");
+            run_multi_sql("ALTER TABLE ConferenceDB ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0");
+            run_multi_sql("UPDATE FriendList SET muted_until = 2147483647 WHERE notification_silent IN (1, 'true')");
+            run_multi_sql("UPDATE GroupDB SET muted_until = 2147483647 WHERE notification_silent IN (1, 'true')");
+            run_multi_sql("UPDATE ConferenceDB SET muted_until = 2147483647 WHERE notification_silent IN (1, 'true')");
+        }
+        // KHANDAQ (sounds v2, 30.11): a chat's own sound (docs/SOUNDS.md, rule 10), on this device only: "" Default,
+        // a set id, "none" No sound or "vibrate" Vibrate only.
+        if (new_version == 10250) {
+            run_multi_sql("ALTER TABLE FriendList ADD COLUMN chat_sound TEXT NOT NULL DEFAULT ''");
+            run_multi_sql("ALTER TABLE GroupDB ADD COLUMN chat_sound TEXT NOT NULL DEFAULT ''");
+            run_multi_sql("ALTER TABLE ConferenceDB ADD COLUMN chat_sound TEXT NOT NULL DEFAULT ''");
+        }
+        // KHANDAQ (task 19 B, 03.12.2026): the marks of the chat list, new reactions to our messages and unread
+        // mentions of us (docs/DESIGN-chatlist-badges.md, ChatBadgeBook). The table starts empty: what messages held
+        // before this version is not new.
+        if (new_version == 10251) {
+            run_multi_sql(ChatBadgeBook.SCHEMA_SQL);
+        }
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md): the ends of messages under an auto-delete timer (AutoDeleteBook).
+        // The table starts empty: no message from before has an end.
+        if (new_version == 10252) {
+            run_multi_sql(AutoDeleteBook.SCHEMA_SQL);
+        }
+        // KHANDAQ (MSG-35, docs/MESSAGE-TIME-AND-EDITS.md section 2.5): when a member's text that waited was written, as
+        // its author's packet 02 69 says (GroupWrittenTime). Rows from before said no such time, hence 0.
+        if (new_version == 10253) {
+            run_multi_sql("ALTER TABLE GroupMessage ADD COLUMN written_timestamp INTEGER NOT NULL DEFAULT 0");
+        }
+        // KHANDAQ (MSG-24, DESIGN-forward-multi.md section 3): the name a member's file came with, which a forward
+        // sends it under (GroupMessage.file_name_came). A file from before kept only the name it is kept under,
+        // hence null: a forward sends it under that one, as before.
+        if (new_version == 10254) {
+            run_multi_sql("ALTER TABLE GroupMessage ADD COLUMN file_name_came TEXT");
+        }
+        // KHANDAQ (16.12.2026): a row of a member's file kept no role, so it held 0, the founder's, and its author was
+        // said to be the founder while away (HelperGroup.member_role_for_row). Such a row has none now; a founder's
+        // file says so again once the founder is in the group, as the live role is asked first.
+        if (new_version == 10255) {
+            run_multi_sql("UPDATE GroupMessage SET tox_group_peer_role = -1 WHERE TRIFA_MESSAGE_TYPE = 1 AND direction = 0 AND tox_group_peer_role = 0");
+        }
+        // KHANDAQ (ANR, 16.12.2026; Play: "Input dispatching timed out" behind the database's lock): our messages in
+        // transit, read at every build of the chat list and at a chat's open (AirRepository.transitTexts and the two of
+        // files), walked nearly all of Message by index_TRIFA_MESSAGE_TYPE_on_Message or index_ft_accepted_on_Message.
+        // Its first column is "direction + 0", which only those queries write: no other query's plan changes with it.
+        // Built on ProfileStore's thread, as every step: 33 ms for 50k rows, 128 ms for 200k on a Mac.
+        if (new_version == 10256) {
+            run_multi_sql("CREATE INDEX IF NOT EXISTS `index_transit_on_Message` ON `Message` (direction + 0, `TRIFA_MESSAGE_TYPE`, `read`, `tox_friendpubkey`)");
+        }
+        // KHANDAQ (docs/GROUP-PHOTO.md section 7): the photo of each group, its state (GroupPhotoBook); the JPEG is in
+        // the encrypted file store. The table starts empty: no group had a photo before.
+        if (new_version == 10257) {
+            run_multi_sql(GroupPhotoBook.SCHEMA_SQL);
+        }
+        // KHANDAQ (inbox #185, design/DESIGN.md "The history of an edit"): the words each edit of a message replaced,
+        // kept on this device (EditHistoryBook). The table starts empty: no edit before this version kept its words.
+        // Its triggers delete the versions of a message with its row; each start sets them again where missing.
+        if (new_version == 10258) {
+            run_multi_sql(EditHistoryBook.SCHEMA_SQL);
+            EditHistoryBook.setTriggers();
+        }
+        // KHANDAQ (task 40, DESIGN-ngc-signed-history-sync.md section 11): the signature a member's text came with (its
+        // author's 02 51, GroupLiveSignature), which a serve of the row sends as the author's 02 02. Rows from before
+        // came with none, hence 0 and null.
+        if (new_version == 10259) {
+            run_multi_sql("ALTER TABLE GroupMessage ADD COLUMN author_sig_ts INTEGER NOT NULL DEFAULT 0");
+            run_multi_sql("ALTER TABLE GroupMessage ADD COLUMN author_sig TEXT");
+        }
     }
 
-    private OrmaDatabase OrmaDatabase_wrapper(String dbs_path, String pref__db_secrect_key, boolean pref__db_wal_mode)
+    /** KHANDAQ (task 16, stage 2): the profile's database into orma (ProfileStore.open, on its thread). */
+    static void open_profile_database(final String dbs_path, final String pref__db_secrect_key)
+    {
+        orma = OrmaDatabase_wrapper(dbs_path, pref__db_secrect_key, PREF__DB_wal_mode);
+    }
+
+    private static OrmaDatabase OrmaDatabase_wrapper(String dbs_path, String pref__db_secrect_key, boolean pref__db_wal_mode)
     {
         set_schema_upgrade_callback(new OrmaDatabase.schema_upgrade_callback()
         {
@@ -2899,13 +2570,15 @@ public class MainActivity extends AppCompatActivity
         // Fragment onResume / UI callback racing the async tox teardown sees it and skips native
         // tox_self_get_*() calls on the half-killed tox.
         TrifaToxService.manually_logged_out = true;
+        // KHANDAQ (task 16, stage 2): nothing reads the closing profile's mode any more; the night mode in force stays,
+        // so no screen of this session is drawn again, and the sign-in follows the system by itself.
+        ProfileAppearance.close();
         global_stop_tox();
-        // KHANDAQ: do NOT reset TOX_SERVICE_STARTED here. Doing so made MainActivity.onCreate's
-        // "if (!TOX_SERVICE_STARTED) tox_thread_start()" guard fire during logout and start a SECOND
-        // iterate thread on the tox that stop_tox_fg is simultaneously killing → tox_iterate() on a
-        // freed/NULL tox → native SIGSEGV/SIGABRT crash (reproduced on logout). The Service stays
-        // "started" across logout (known-good); a proper race-free same-process re-login is a separate
-        // fix. Crash-avoidance takes priority.
+        // KHANDAQ: do NOT give the start back here (ToxStart.stopped; TOX_SERVICE_STARTED before commit 6). Doing so
+        // made MainActivity.onCreate's "if (!TOX_SERVICE_STARTED) tox_thread_start()" guard fire during logout and
+        // start a SECOND iterate thread on the tox that stop_tox_fg is simultaneously killing → tox_iterate() on a
+        // freed/NULL tox → native SIGSEGV/SIGABRT crash (reproduced on logout). The start stays taken across
+        // logout (known-good) until performLogout gives it back once tox is down. Crash-avoidance takes priority.
         try
         {
             final Thread t = new Thread()
@@ -2976,16 +2649,12 @@ public class MainActivity extends AppCompatActivity
 
     private void apply_main_header_icon_tint(final Toolbar toolbar)
     {
-        final int iconTint = ContextCompat.getColor(this, R.color.kq_ink);
+        // KHANDAQ (task 16, APP-01): the ink of the palette in force, not the resource's Air. KHANDAQ (redesign v2,
+        // C02): the kit's bar, as every page's (AirScreenActivity): its way back the kit's arrow in the second ink,
+        // the title where the kit puts it with the arrow and without it.
         if (toolbar != null)
         {
-            final Drawable nav = toolbar.getNavigationIcon();
-            if (nav != null)
-            {
-                final Drawable tinted = DrawableCompat.wrap(nav.mutate());
-                DrawableCompat.setTint(tinted, iconTint);
-                toolbar.setNavigationIcon(tinted);
-            }
+            AirScreenKit.kitBar(toolbar, getSupportActionBar());
         }
     }
 
@@ -2995,7 +2664,9 @@ public class MainActivity extends AppCompatActivity
         {
             return;
         }
-        final int iconTint = ContextCompat.getColor(this, R.color.tg_chat_title);
+        // KHANDAQ (redesign v2, C02): an action of the kit's bar is a bare icon button in the second ink (More over
+        // My profile), as its way back and the actions of every page (Widget.KQ.Air.IconButton); in the palette in force.
+        final int iconTint = AirUi.color(this, R.color.kq_ink_2);
         for (int i = 0; i < menu.size(); i++)
         {
             final MenuItem item = menu.getItem(i);
@@ -3026,7 +2697,13 @@ public class MainActivity extends AppCompatActivity
         {
             case android.R.id.home:
                 // KHANDAQ (redesign, Air): the up arrow over settings and the profile goes back to Air.
-                switchMainTab(R.id.main_screen_air);
+                // KHANDAQ (task 19C, G-28): over a section of Settings, back to the list of sections, as Back.
+                if (currentMainTab == R.id.bottom_nav_settings && settingsFragment != null
+                    && settingsFragment.handleBackPress())
+                {
+                    break;
+                }
+                switchMainTab(upFrom(currentMainTab));
                 break;
             case R.id.item_addfriend:
                 open_add_friend(null);
@@ -3095,18 +2772,13 @@ public class MainActivity extends AppCompatActivity
     // ------- for runtime permissions -------
     // ------- for runtime permissions -------
     // ------- for runtime permissions -------
-    @NeedsPermission({Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE})
-    void dummyForPermissions001()
-    {
-    }
-
     @SuppressLint("NeedOnRequestPermissionsResult")
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults)
     {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        // NOTE: delegate the permission handling to generated method
-        MainActivityPermissionsDispatcher.onRequestPermissionsResult(this, requestCode, grantResults);
+        // KHANDAQ (10.12.2026): the dialog of notifications was answered; the return it brings asks nothing else.
+        NotificationPermission.onResult(requestCode);
     }
     // ------- for runtime permissions -------
     // ------- for runtime permissions -------
@@ -3136,7 +2808,10 @@ public class MainActivity extends AppCompatActivity
         return SecureRandomString.next(sizeOfRandomString);
     }
 
-    void tox_thread_start()
+    // KHANDAQ (SYS-03, docs/DESIGN-start-without-screen.md, commit 5): the start takes a context, not an activity.
+    // The settings and the keys come from the context; natives is only the instance of the two native methods of an
+    // instance the start calls, init and the registrar of packets, whose C code takes only the class from it (Q8).
+    static void tox_thread_start(final Context context, final MainActivity natives)
     {
         try
         {
@@ -3173,8 +2848,18 @@ public class MainActivity extends AppCompatActivity
                         if (!is_tox_started)
                         {
                             int PREF__orbot_enabled_to_int = 0;
+                            // KHANDAQ (RU 2026-11, C7): the proxy Tox talks through, the user's own or Orbot's.
+                            String proxy_host = ORBOT_PROXY_HOST;
+                            long proxy_port = ORBOT_PROXY_PORT;
 
-                            if (PREF__orbot_enabled)
+                            if (PREF__own_proxy != null)
+                            {
+                                // Passed as Tor's is, with nothing to wait for.
+                                PREF__orbot_enabled_to_int = 1;
+                                proxy_host = PREF__own_proxy.host;
+                                proxy_port = PREF__own_proxy.port;
+                            }
+                            else if (PREF__orbot_enabled)
                             {
                                 PREF__orbot_enabled_to_int = 1;
                                 // need to wait for Orbot to be active ...
@@ -3232,16 +2917,22 @@ public class MainActivity extends AppCompatActivity
                             }
 
                             int PREF__force_udp_only_to_int = 0;
-                            if (PREF__force_udp_only)
+                            // KHANDAQ (RU 2026-11): not through a proxy, which carries relay connections only.
+                            if (TrifaToxService.direct_connections_only())
                             {
                                 PREF__force_udp_only_to_int = 1;
                             }
 
-                            init_tox_with_heal(PREF__udp_enabled, PREF__local_discovery_enabled_to_int,
-                                 PREF__orbot_enabled_to_int, ORBOT_PROXY_HOST, ORBOT_PROXY_PORT,
+                            // KHANDAQ (NET-02, docs/NETWORK.md rule 48): an own proxy that cannot be used holds the
+                            // network: no proxy, no UDP, no local network, and this run of Tox sends nothing.
+                            final NetworkHold.Start start = NetworkHold.begin(PREF__own_proxy_fault,
+                                 PREF__orbot_enabled_to_int, proxy_host, proxy_port, PREF__udp_enabled,
+                                 PREF__local_discovery_enabled_to_int);
+                            init_tox_with_heal(start.udp, start.lan, start.proxy, start.host, start.port,
                                  PREF__ipv6_enabled_to_int, PREF__force_udp_only_to_int, PREF__ngc_video_bitrate,
                                  PREF__ngc_video_max_quantizer,
-                                 PREF__ngc_audio_bitrate, PREF__ngc_audio_samplerate, PREF__ngc_audio_channels);
+                                 PREF__ngc_audio_bitrate, PREF__ngc_audio_samplerate, PREF__ngc_audio_channels, context,
+                                 natives);
                         }
 
                         HelperGeneric.logI(TAG, "set_all_conferences_inactive:002");
@@ -3274,15 +2965,21 @@ public class MainActivity extends AppCompatActivity
     //  * If the live profile is gone but a parked ".broken" exists, restore it once (guarded by a
     //    pref so a truly unloadable file can't loop) so a fresh ID isn't minted over a
     //    recoverable identity.
-    private boolean init_tox_with_heal(int udp, int localdisc, int orbot, String orbot_host,
+    private static boolean init_tox_with_heal(int udp, int localdisc, int orbot, String orbot_host,
                                        long orbot_port, int ipv6, int force_udp, int ngc_video_bitrate,
                                        int ngc_video_max_quantizer, int ngc_audio_bitrate,
-                                       int ngc_audio_samplerate, int ngc_audio_channels)
+                                       int ngc_audio_samplerate, int ngc_audio_channels,
+                                       final Context context, final MainActivity natives)
     {
+        // KHANDAQ (NET-03, NET-04): the switches as create_tox takes them; never the proxy's address.
+        final boolean udp_in_effect = NetworkDefaults.udp(udp == 1, orbot == 1);
+        HelperGeneric.logI(TAG, "init_tox_with_heal:udp=" + udp_in_effect + " ipv6=" + (ipv6 == 1) + " lan="
+                                + NetworkDefaults.lan(localdisc == 1, udp_in_effect) + " proxy=" + (orbot == 1)
+                                + " direct_only=" + NetworkDefaults.directOnly(force_udp == 1, udp_in_effect));
         final java.io.File sd = new java.io.File(app_files_directory, "savedata.tox");
         final java.io.File broken = new java.io.File(app_files_directory, "savedata.tox.broken");
         android.content.SharedPreferences prefs = null;
-        try { prefs = PreferenceManager.getDefaultSharedPreferences(this); } catch (Exception ignored) {}
+        try { prefs = PreferenceManager.getDefaultSharedPreferences(context); } catch (Exception ignored) {}
 
         // KHANDAQ (#244): the identity anchor — the own public key of the profile that last loaded
         // successfully. Its ONLY job is to make "we already had an identity" a hard, checkable fact,
@@ -3346,14 +3043,14 @@ public class MainActivity extends AppCompatActivity
 
         final boolean sd_existed = sd_usable;
         final String primary_pass = savedata_passphrase_for(PREF__DB_secrect_key);
-        init(app_files_directory, udp, localdisc, orbot, orbot_host, orbot_port, primary_pass, ipv6,
+        natives.init(app_files_directory, udp, localdisc, orbot, orbot_host, orbot_port, primary_pass, ipv6,
              force_udp, ngc_video_bitrate, ngc_video_max_quantizer, ngc_audio_bitrate,
              ngc_audio_samplerate, ngc_audio_channels);
 
         if (get_my_toxid() != null)
         {
             if (!accept_loaded_identity(prefs, anchor)) { return false; }
-            register_khandaq_lossless_pktids();
+            register_khandaq_lossless_pktids(natives);
             return true;
         }
 
@@ -3363,19 +3060,19 @@ public class MainActivity extends AppCompatActivity
         {
             try
             {
-                for (final String cand : DbSecretKeyStorage.candidateDbSecretKeys(this))
+                for (final String cand : DbSecretKeyStorage.candidateDbSecretKeys(context))
                 {
                     if (TextUtils.isEmpty(cand)) { continue; }
                     final String pass = savedata_passphrase_for(cand);
                     if (pass.equals(primary_pass)) { continue; }
-                    init(app_files_directory, udp, localdisc, orbot, orbot_host, orbot_port, pass, ipv6,
+                    natives.init(app_files_directory, udp, localdisc, orbot, orbot_host, orbot_port, pass, ipv6,
                          force_udp, ngc_video_bitrate, ngc_video_max_quantizer, ngc_audio_bitrate,
                          ngc_audio_samplerate, ngc_audio_channels);
                     if (get_my_toxid() != null)
                     {
                         if (!accept_loaded_identity(prefs, anchor)) { return false; }
                         try { update_savedata_file(primary_pass); } catch (Exception ignored) {}
-                        register_khandaq_lossless_pktids();
+                        register_khandaq_lossless_pktids(natives);
                         HelperGeneric.logI(TAG, "init_tox_with_heal: recovered identity via candidate key + re-synced savedata");
                         return true;
                     }
@@ -3426,7 +3123,7 @@ public class MainActivity extends AppCompatActivity
 
     /** The newest parked profile copy that still holds real bytes: "savedata.tox.broken" plus any
      *  timestamped "savedata.tox.broken.<ts>" written by later failures. */
-    private java.io.File newest_usable_parked_savedata(final java.io.File legacy_broken)
+    private static java.io.File newest_usable_parked_savedata(final java.io.File legacy_broken)
     {
         java.io.File best = is_usable_savedata(legacy_broken) ? legacy_broken : null;
         try
@@ -3471,7 +3168,7 @@ public class MainActivity extends AppCompatActivity
         }
     }
 
-    private String own_pubkey_anchor(final android.content.SharedPreferences prefs)
+    private static String own_pubkey_anchor(final android.content.SharedPreferences prefs)
     {
         try { return (prefs == null) ? "" : prefs.getString("kq_own_tox_pubkey", ""); }
         catch (Exception e) { return ""; }
@@ -3496,7 +3193,7 @@ public class MainActivity extends AppCompatActivity
     /** Gate between "Tox came up" and "this session may run". Stores the anchor on first success;
      *  on a mismatch the loaded profile is a freshly minted one standing in for the real identity,
      *  so the session is blocked instead of being persisted over the old profile. */
-    private boolean accept_loaded_identity(final android.content.SharedPreferences prefs, final String anchor)
+    private static boolean accept_loaded_identity(final android.content.SharedPreferences prefs, final String anchor)
     {
         String pub = null;
         try
@@ -3558,19 +3255,36 @@ public class MainActivity extends AppCompatActivity
     // delete-for-both / edit / reactions never apply on an Android peer (iOS registered them, which
     // is why Android->iOS worked but iOS/Android->Android did not). The JNI registrar already exists.
     // KHANDAQ (0.2.57): and seen (189, HelperMessageSeen), which 0.2.56 and older leave to toxcore to drop.
-    private void register_khandaq_lossless_pktids()
+    private static void register_khandaq_lossless_pktids(final MainActivity natives)
     {
         try
         {
             int last_res = -1000;
             for (int pktid = 184; pktid <= HelperMessageSeen.PKT_MSG_SEEN; pktid++)
             {
-                last_res = tox_callback_friend_lossless_packet_per_pktid(pktid);
+                last_res = natives.tox_callback_friend_lossless_packet_per_pktid(pktid);
             }
             // KHANDAQ (0.2.64): and the push preview keys and group presence (190, PushPreviewPeers).
-            last_res = tox_callback_friend_lossless_packet_per_pktid(PushPreviewCrypto.PKT_PUSH_PREVIEW);
+            last_res = natives.tox_callback_friend_lossless_packet_per_pktid(PushPreviewCrypto.PKT_PUSH_PREVIEW);
+            // KHANDAQ (owner, 28.11): and the reply of a file (191, HelperFileReply).
+            last_res = natives.tox_callback_friend_lossless_packet_per_pktid(HelperFileReply.PKT_FILE_REPLY);
+            // KHANDAQ (29.11.2026): and a contact's whole ID (161, ContactIds, DESIGN-contact-ids.md).
+            last_res = natives.tox_callback_friend_lossless_packet_per_pktid(ContactIds.PKT_CONTACT_ID);
+            // KHANDAQ (29.11.2026, inbox #70): and which member of a group a contact we invited is (162,
+            // GroupInviteMembers, DESIGN-group-invite-members.md).
+            last_res = natives.tox_callback_friend_lossless_packet_per_pktid(GroupInviteMembers.PKT_INVITE_MEMBER);
+            // KHANDAQ (task 31, docs/AUTO-DELETE.md): the auto-delete timer of the chat (165) and the end of a
+            // message (166), AutoDeleteFriend.
+            last_res = natives.tox_callback_friend_lossless_packet_per_pktid(AutoDelete.PKT_TIMER);
+            last_res = natives.tox_callback_friend_lossless_packet_per_pktid(AutoDelete.PKT_END);
+            // KHANDAQ (MED-18, 17.12.2026): and the ask for a file of ours again (164, HelperFileReoffer,
+            // docs/LARGE-FILES.md section 10). Not registered, toxcore dropped it here: an Android sender never
+            // answered Download again, from any client, and the entry there said it was not sent again (walk 9).
+            last_res = natives.tox_callback_friend_lossless_packet_per_pktid(FileReoffer.PKT_REOFFER);
+            // KHANDAQ (PRS-02): and whether a contact asks not to be shown online (163, OnlineSeenBy).
+            last_res = natives.tox_callback_friend_lossless_packet_per_pktid(OnlineSeenBy.PKT_CONTACT);
             // plain android Log on purpose: this runs very early, before the app logger is up
-            android.util.Log.i("trifa.KQREG", "registered lossless pktids 184-190, last_res=" + last_res);
+            android.util.Log.i("trifa.KQREG", "registered lossless pktids 161-166, 184-191, last_res=" + last_res);
         }
         catch (Throwable e)
         {
@@ -3675,8 +3389,17 @@ public class MainActivity extends AppCompatActivity
             if (!is_tox_started)
             {
                 int PREF__orbot_enabled_to_int = 0;
+                // KHANDAQ (RU 2026-11, C7): the proxy Tox talks through, the user's own or Orbot's.
+                String proxy_host = ORBOT_PROXY_HOST;
+                long proxy_port = ORBOT_PROXY_PORT;
 
-                if (PREF__orbot_enabled)
+                if (PREF__own_proxy != null)
+                {
+                    PREF__orbot_enabled_to_int = 1;
+                    proxy_host = PREF__own_proxy.host;
+                    proxy_port = PREF__own_proxy.port;
+                }
+                else if (PREF__orbot_enabled)
                 {
                     PREF__orbot_enabled_to_int = 1;
                 }
@@ -3695,15 +3418,18 @@ public class MainActivity extends AppCompatActivity
                 }
 
                 int PREF__force_udp_only_to_int = 0;
-                if (PREF__force_udp_only)
+                // KHANDAQ (RU 2026-11): not through a proxy, which carries relay connections only.
+                if (TrifaToxService.direct_connections_only())
                 {
                     PREF__force_udp_only_to_int = 1;
                 }
 
-                init_tox_with_heal(PREF__udp_enabled, PREF__local_discovery_enabled_to_int,
-                     PREF__orbot_enabled_to_int, ORBOT_PROXY_HOST, ORBOT_PROXY_PORT, PREF__ipv6_enabled_to_int,
+                // KHANDAQ (NET-02, docs/NETWORK.md rule 48): as at the first start.
+                final NetworkHold.Start start = NetworkHold.begin(PREF__own_proxy_fault, PREF__orbot_enabled_to_int,
+                     proxy_host, proxy_port, PREF__udp_enabled, PREF__local_discovery_enabled_to_int);
+                init_tox_with_heal(start.udp, start.lan, start.proxy, start.host, start.port, PREF__ipv6_enabled_to_int,
                      PREF__force_udp_only_to_int, PREF__ngc_video_bitrate, PREF__ngc_video_max_quantizer,
-                     PREF__ngc_audio_bitrate, PREF__ngc_audio_samplerate, PREF__ngc_audio_channels);
+                     PREF__ngc_audio_bitrate, PREF__ngc_audio_samplerate, PREF__ngc_audio_channels, this, this);
 
                 HelperGeneric.logI(TAG, "set_all_conferences_inactive:001");
                 HelperConference.set_all_conferences_inactive();
@@ -3766,6 +3492,8 @@ public class MainActivity extends AppCompatActivity
     {
         HelperGeneric.logI(TAG, "onPause");
         main_activity_resumed = false;
+        // KHANDAQ (redesign v2): the page on screen hears the host left the foreground.
+        tellTabPages();
         super.onPause();
     }
 
@@ -3788,9 +3516,14 @@ public class MainActivity extends AppCompatActivity
         main_activity_resumed = true;
         main_activity_resumed_ts = System.currentTimeMillis();
         super.onResume();
+        // KHANDAQ (task 16, stage 2): the launch screen follows the system; a theme it was told before is taken back.
+        // KHANDAQ (task 18): with the lock on, the lock's ground instead (LaunchTheme.forLock).
+        LaunchTheme.forLock(this, AppLockHelper.isEnabled(this) && AppLockHelper.hasPin(this));
         refreshFriendListFragmentReferences();
         // A filter Air restored with its state did not pass through applyFilter.
         updateMainBackCallback();
+        // KHANDAQ (redesign v2): the page on screen hears the host is in the foreground again.
+        tellTabPages();
         ProfileTabConnectionIndicator.updateAsync();
         MainHeaderBrandingHelper.update(this);
         // Read before Air resumes and takes it: Add the first person puts the command line in focus.
@@ -3806,14 +3539,22 @@ public class MainActivity extends AppCompatActivity
                     HelperMsgNotification.consume_pending_open_chat(MainActivity.this);
                     // KHANDAQ (redesign stage 4, E19): the third step of first launch, once, over Air.
                     final boolean idPageNext = AirIdReadyActivity.openIfPending(MainActivity.this);
-                    // KHANDAQ (testers' ideas, 0.2.67): New contact with the ID of a tox: link that came before the
-                    // unlock; after the ID page of a first launch, when Air resumes again.
-                    if (!idPageNext)
-                    {
-                        ToxLink.openPending(MainActivity.this);
-                    }
+                    // KHANDAQ (links, task 11): the card of a link that came before the profile or the unlock
+                    // (docs/LINKS.md §8); after the ID page of a first launch, when Air resumes again.
+                    final boolean linkCard = !idPageNext && LinkRouter.deliverPending(MainActivity.this);
+                    // KHANDAQ (10.12.2026): one question a visit. The system's dialog of notifications is due at
+                    // this start, or came with this visit (its closing brings this return): the others wait.
+                    final boolean notificationDialog = NotificationPermission.holdsOthersAtReturn(MainActivity.this);
                     // KHANDAQ (redesign stage 5): the battery question, once, never over the first launch.
-                    AirBatteryQuestion.askOnceIfDue(MainActivity.this, idPageNext, commandWanted);
+                    AirBatteryQuestion.askOnceIfDue(MainActivity.this, idPageNext || linkCard || notificationDialog,
+                                                    commandWanted);
+                    // KHANDAQ (PRF-02, 14.12.2026): the groups a restore of 0.2.109 or 0.2.110 left, said once.
+                    RestoredGroupsHint.showOnceIfDue(MainActivity.this, idPageNext || linkCard || notificationDialog
+                                                                        || AirBatteryQuestion.showing());
+                    // KHANDAQ (task 15): the window of a new version, never over any of these.
+                    UpdateFlow.mainReady(MainActivity.this, idPageNext || linkCard || notificationDialog
+                                                            || AirBatteryQuestion.showing()
+                                                            || RestoredGroupsHint.showing());
                     if (is_tox_started)
                     {
                         resume_stalled_incoming_filetransfers();
@@ -3835,138 +3576,19 @@ public class MainActivity extends AppCompatActivity
 
         // prefs ----------
         SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(this);
-        PREF__UV_reversed = settings.getBoolean("video_uv_reversed", true);
-        PREF__notification_sound = settings.getBoolean("notifications_new_message_sound", true);
-        PREF__notification_vibrate = settings.getBoolean("notifications_new_message_vibrate", true);
-        PREF__notification_show_content = settings.getBoolean("notification_show_content", true);
-        PREF__hide_living_being_emoji = settings.getBoolean("hide_living_being_emoji", false);
-        PREF__notification = settings.getBoolean("notifications_new_message", true);
+        // KHANDAQ (docs/DESIGN-start-without-screen.md, commit 2): the settings as onCreateContinue reads them, and
+        // those only this return reads.
+        AppSettings.load(this, settings);
+        AppSettings.loadOnResume(settings);
         if ((nmn3 != null) && (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O))
         {
             HelperMsgNotification.ensure_notification_channels(this, nmn3);
         }
-        PREF__software_echo_cancel = settings.getBoolean("software_echo_cancel", false);
-        PREF__fps_half = settings.getBoolean("fps_half", false);
-        PREF__h264_encoder_use_intra_refresh = settings.getBoolean("h264_encoder_use_intra_refresh", true);
-        PREF__U_keep_nospam = settings.getBoolean("U_keep_nospam", false);
-        PREF__set_fps = settings.getBoolean("set_fps", false);
-        PREF__conference_show_system_messages = settings.getBoolean("conference_show_system_messages", false);
-        PREF__X_battery_saving_mode = settings.getBoolean("X_battery_saving_mode", false);
-        PREF__X_misc_button_enabled = settings.getBoolean("X_misc_button_enabled", false);
-        PREF__local_discovery_enabled = settings.getBoolean("local_discovery_enabled", true);
-        PREF__force_udp_only = settings.getBoolean("force_udp_only", false);
-        PREF__use_incognito_keyboard = settings.getBoolean("use_incognito_keyboard", true);
-        PREF__speakerphone_tweak = settings.getBoolean("speakerphone_tweak", false);
-        PREF__mic_gain_factor_toggle = settings.getBoolean("mic_gain_factor_toggle", false);
-        PREF__window_security = settings.getBoolean("window_security", false);
-        PREF__send_read_receipts = settings.getBoolean("pref_send_read_receipts", true);
-        PREF__use_native_audio_play = settings.getBoolean("X_use_native_audio_play", true);
-        PREF__tox_set_do_not_sync_av = settings.getBoolean("X_tox_set_do_not_sync_av", false);
-        PREF__use_H264_hw_encoding = settings.getBoolean("use_H264_hw_encoding", false);
 
         // reset trigger for throttled saving
         update_savedata_file_wrapper_throttled_last_trigger_ts = 0;
 
         remove_all_progressDialogs();
-
-        try
-        {
-            if (settings.getString("X_battery_saving_timeout", "15").compareTo("15") == 0)
-            {
-                PREF__X_battery_saving_timeout = 15;
-            }
-            else
-            {
-                PREF__X_battery_saving_timeout = Integer.parseInt(settings.getString("X_battery_saving_timeout", "15"));
-                HelperGeneric.logI(TAG, "PREF__X_battery_saving_timeout:2:=" + PREF__X_battery_saving_timeout);
-            }
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__X_battery_saving_timeout = 15;
-        }
-
-        try
-        {
-            PREF__X_eac_delay_ms = Integer.parseInt(settings.getString("X_eac_delay_ms_2", "80"));
-        }
-        catch (Exception e)
-        {
-            PREF__X_eac_delay_ms = 80;
-            e.printStackTrace();
-        }
-
-        try
-        {
-            int temp = Integer.parseInt(settings.getString("message_paging_num_msgs_per_page", "50"));
-
-            // HINT: sanity check pref value
-            if ((temp < 0) || (temp > 999))
-            {
-                temp = 50;
-            }
-
-            PREF__message_paging_num_msgs_per_page = temp;
-
-            if (PREF__message_paging_num_msgs_per_page == 0)
-            {
-                PREF__messageview_paging = false;
-            }
-            else
-            {
-                PREF__messageview_paging = true;
-            }
-        }
-        catch (Exception e)
-        {
-            PREF__message_paging_num_msgs_per_page = 50;
-            PREF__messageview_paging = true;
-            e.printStackTrace();
-        }
-
-        // HINT: disable paging for now!!!!!!!!!!!!
-        // HINT: disable paging for now!!!!!!!!!!!!
-        // HINT: disable paging for now!!!!!!!!!!!!
-        PREF__message_paging_num_msgs_per_page = 0;
-        PREF__messageview_paging = false;
-        // HINT: disable paging for now!!!!!!!!!!!!
-        // HINT: disable paging for now!!!!!!!!!!!!
-        // HINT: disable paging for now!!!!!!!!!!!!
-
-        try
-        {
-            PREF__X_audio_play_buffer_custom = Integer.parseInt(settings.getString("X_audio_play_buffer_custom", "0"));
-        }
-        catch (Exception e)
-        {
-            PREF__X_audio_play_buffer_custom = 0;
-            e.printStackTrace();
-        }
-
-
-        try
-        {
-            PREF_mic_gain_factor = (float) (settings.getInt("mic_gain_factor", 1));
-            HelperGeneric.logI(TAG, "PREF_mic_gain_factor:1=" + PREF_mic_gain_factor);
-            // PREF_mic_gain_factor = PREF_mic_gain_factor + 1.0f;
-
-            if (PREF_mic_gain_factor < 1.0f)
-            {
-                PREF_mic_gain_factor = 1.0f;
-            }
-            else if (PREF_mic_gain_factor > 30.0f)
-            {
-                PREF_mic_gain_factor = 30.0f;
-            }
-            HelperGeneric.logI(TAG, "PREF_mic_gain_factor:2=" + PREF_mic_gain_factor);
-        }
-        catch (Exception e)
-        {
-            PREF_mic_gain_factor = 1.0f;
-            HelperGeneric.logI(TAG, "PREF_mic_gain_factor:E=" + PREF_mic_gain_factor);
-            e.printStackTrace();
-        }
 
         if ((PREF__U_keep_nospam == true) && (top_imageview2 != null))
         {
@@ -4007,7 +3629,7 @@ public class MainActivity extends AppCompatActivity
             {
                 try
                 {
-                    AlertDialog ad = new AlertDialog.Builder(view.getContext()).setNegativeButton(
+                    AlertDialog ad = new ScreenshotGuard.DialogBuilder(view.getContext()).setNegativeButton(
                             R.string.MainActivity_no_button, new DialogInterface.OnClickListener()
                             {
                                 public void onClick(DialogInterface dialog, int id)
@@ -4070,209 +3692,25 @@ public class MainActivity extends AppCompatActivity
         {
         }
 
-
-        // NOTE (Khandaq): this migration sets PREF__udp_enabled=false ("TCP mode"), but it is
-        // currently a NO-OP at the transport level: the native layer in create_tox()
-        // (jni-c-toxcore.c, "options.udp_enabled = true;") unconditionally re-enables UDP, ignoring
-        // this flag. So the shipped libjni-c-toxcore.so ALWAYS runs UDP-enabled regardless of what we
-        // set here. That is actually acceptable today: NGC public-group discovery (the onion DHT
-        // announce-lookup a chat-id join depends on) needs UDP, and pure-TCP discovery is an unsolved
-        // toxcore-level gap. The real consequence is for joiners on UDP-blocked networks (mobile
-        // carriers / some regions): their chat-id join cannot complete (see HelperGroup
-        // .maybe_hint_udp_blocked) — the working bypass is a friend-assisted invite. The pref is kept
-        // so a future rebuilt .so that honors it can flip transport without another migration.
-        // Do NOT trust this flag to mean "TCP-only" until jni-c-toxcore.c:699 is rebuilt and shipped.
-        if (!settings.getBoolean("khandaq_ngc_udp_tcp_v3", false))
-        {
-            settings.edit().putBoolean("udp_enabled", false).
-                    putBoolean("khandaq_ngc_udp_tcp_v3", true).apply();
-        }
-
-        boolean tmp1 = settings.getBoolean("udp_enabled", false);
-
-        if (tmp1)
-        {
-            PREF__udp_enabled = 1;
-        }
-        else
-        {
-            PREF__udp_enabled = 0;
-        }
-
-        try
-        {
-            // KHANDAQ: best-out-of-the-box default — HIGH video-call quality (was Med). Not exposed in the
-            // UI, so this is effectively the default for everyone. The network layer still caps the bitrate
-            // per connection (Wi-Fi/cellular/3G), so this only raises quality where the link can carry it.
-            PREF__video_call_quality = Integer.parseInt(settings.getString("video_call_quality", "2"));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__video_call_quality = 2;
-        }
-
-        try
-        {
-            // KHANDAQ: best-out-of-the-box default — HIGHEST voice-call audio quality (Opus 64 kbps, was
-            // ~20). Tiny bandwidth cost, clearly better call clarity.
-            PREF__higher_audio_quality = Integer.parseInt(settings.getString("higher_audio_quality", "2"));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__higher_audio_quality = 2;
-        }
-
-        if (PREF__higher_audio_quality == 2)
-        {
-            GLOBAL_AUDIO_BITRATE = HIGHER_GLOBAL_AUDIO_BITRATE;
-        }
-        else if (PREF__higher_audio_quality == 1)
-        {
-            GLOBAL_AUDIO_BITRATE = NORMAL_GLOBAL_AUDIO_BITRATE;
-        }
-        else
-        {
-            GLOBAL_AUDIO_BITRATE = LOWER_GLOBAL_AUDIO_BITRATE;
-        }
-
-        try
-        {
-            if (settings.getString("min_audio_samplingrate_out", "8000").compareTo("Auto") == 0)
-            {
-                PREF__min_audio_samplingrate_out = 8000;
-            }
-            else
-            {
-                PREF__min_audio_samplingrate_out = Integer.parseInt(
-                        settings.getString("min_audio_samplingrate_out", "" + MIN_AUDIO_SAMPLINGRATE_OUT));
-            }
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__min_audio_samplingrate_out = MIN_AUDIO_SAMPLINGRATE_OUT;
-        }
-
-        // ------- FIXED -------
-        PREF__min_audio_samplingrate_out = SAMPLE_RATE_FIXED;
-        // ------- FIXED -------
-
-
         HelperGeneric.logI(TAG, "PREF__UV_reversed:2=" + PREF__UV_reversed);
         HelperGeneric.logI(TAG, "PREF__min_audio_samplingrate_out:2=" + PREF__min_audio_samplingrate_out);
 
+        // KHANDAQ (task 16, stage 2): the mode of the open profile (ProfileAppearance), not the shared preferences. Before
+        // the profile opens it is left as it is: the profile's own comes in with its database.
+        final String themeChoice = ProfileAppearance.choice();
         try
         {
-            PREF__allow_screen_off_in_audio_call = settings.getBoolean("allow_screen_off_in_audio_call", true);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_screen_off_in_audio_call = true;
-        }
-
-        try
-        {
-            // KHANDAQ (0.2.57): files download by themselves by default, see AutoDownloadPreference.
-            AutoDownloadPreference.applyDefaultOnce(settings);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-        }
-
-        try
-        {
-            PREF__auto_accept_image = settings.getBoolean(AutoDownloadPreference.KEY_PICTURES,
-                                                          AutoDownloadPreference.DEFAULT);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__auto_accept_image = AutoDownloadPreference.DEFAULT;
-        }
-
-        try
-        {
-            PREF__auto_accept_video = settings.getBoolean(AutoDownloadPreference.KEY_VIDEOS,
-                                                          AutoDownloadPreference.DEFAULT);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__auto_accept_video = AutoDownloadPreference.DEFAULT;
-        }
-
-        try
-        {
-            PREF__auto_accept_all_upto = settings.getBoolean(AutoDownloadPreference.KEY_ALL_FILES,
-                                                             AutoDownloadPreference.DEFAULT);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__auto_accept_all_upto = AutoDownloadPreference.DEFAULT;
-        }
-
-        try
-        {
-            PREF__attachment_download_mode = settings.getInt("attachment_download_mode", 2);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__attachment_download_mode = 2;
-        }
-
-        try
-        {
-            PREF__X_zoom_incoming_video = settings.getBoolean("X_zoom_incoming_video", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__X_zoom_incoming_video = false;
-        }
-
-        try
-        {
-            PREF__X_audio_recording_frame_size = Integer.parseInt(
-                    settings.getString("X_audio_recording_frame_size", "" + 40));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__X_audio_recording_frame_size = 40;
-        }
-
-        // ------- FIXED -------
-        PREF__X_audio_recording_frame_size = FRAME_SIZE_FIXED;
-        // ------- FIXED -------
-
-        try
-        {
-            PREF__video_cam_resolution = Integer.parseInt(settings.getString("video_cam_resolution", "" + 1));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__video_cam_resolution = 1;
-        }
-
-        HelperGeneric.applyGlobalVideoBitrateFromPrefs(this);
-
-        try
-        {
-            PREF__dark_mode_pref = Integer.parseInt(settings.getString("dark_mode_pref", "" + 0));
+            PREF__dark_mode_pref = Integer.parseInt(themeChoice);
         }
         catch (Exception e)
         {
             PREF__dark_mode_pref = 0;
         }
 
-        MainApplication.applyDarkModeFromPref(settings.getString("dark_mode_pref", "0"));
+        if (ProfileAppearance.isOpen())
+        {
+            MainApplication.applyDarkModeFromPref(themeChoice);
+        }
 
         if (PREF__dark_mode_pref == 0)
         {
@@ -4292,92 +3730,6 @@ public class MainActivity extends AppCompatActivity
             }
         }
 
-        try
-        {
-            PREF__global_font_size = Integer.parseInt(
-                    settings.getString("global_font_size", "" + PREF_GLOBAL_FONT_SIZE_DEFAULT));
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__global_font_size = PREF_GLOBAL_FONT_SIZE_DEFAULT;
-        }
-
-        PREF__camera_get_preview_format = settings.getString("camera_get_preview_format", "YV12");
-
-        try
-        {
-            PREF__compact_friendlist = settings.getBoolean("compact_friendlist", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__compact_friendlist = false;
-        }
-
-        try
-        {
-            PREF__allow_file_sharing_to_trifa_via_intent = settings.getBoolean("allow_file_sharing_to_trifa_via_intent",
-                                                                               true);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_file_sharing_to_trifa_via_intent = true;
-        }
-
-        try
-        {
-            PREF__allow_open_encrypted_file_via_intent = settings.getBoolean("allow_open_encrypted_file_via_intent",
-                                                                             false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_open_encrypted_file_via_intent = false;
-        }
-
-        PREF__compact_chatlist = true;
-
-        try
-        {
-            PREF__allow_push_server_ntfy = settings.getBoolean("allow_push_server_ntfy", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_push_server_ntfy = false;
-        }
-
-        try
-        {
-            PREF__allow_push_server_sunup = settings.getBoolean("allow_push_server_sunup", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__allow_push_server_sunup = false;
-        }
-
-        try
-        {
-            PREF__use_push_service = PushServicePreference.load(settings);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__use_push_service = PushServicePreference.DEFAULT;
-        }
-
-        try
-        {
-            PREF__gainprocessing_active = settings.getBoolean("gainprocessing_active", true);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__gainprocessing_active = true;
-        }
         if (PREF__gainprocessing_active)
         {
             set_gainprocessing_active(1);
@@ -4385,16 +3737,6 @@ public class MainActivity extends AppCompatActivity
         else
         {
             set_gainprocessing_active(0);
-        }
-
-        try
-        {
-            PREF__rnnoise_active = settings.getBoolean("rnnoise_active", false);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            PREF__rnnoise_active = false;
         }
         if (PREF__rnnoise_active)
         {
@@ -4406,58 +3748,6 @@ public class MainActivity extends AppCompatActivity
         }
 
         //    PREF__use_camera_x = false;
-
-        try
-        {
-            final String muted_peers_01 = settings.getString("toxirc_muted_peers_01", "");
-            final String muted_peers_02 = settings.getString("toxirc_muted_peers_02", "");
-            final String muted_peers_03 = settings.getString("toxirc_muted_peers_03", "");
-
-            int count_muted = 0;
-            if (muted_peers_01.length() > 0)
-            {
-                count_muted++;
-            }
-            if (muted_peers_02.length() > 0)
-            {
-                count_muted++;
-            }
-            if (muted_peers_03.length() > 0)
-            {
-                count_muted++;
-            }
-
-            if (count_muted > 0)
-            {
-                PREF__toxirc_muted_peers = new String[count_muted];
-                int i = 0;
-                if (muted_peers_01.length() > 0)
-                {
-                    PREF__toxirc_muted_peers[i] = muted_peers_01;
-                    i++;
-                }
-
-                if (muted_peers_02.length() > 0)
-                {
-                    PREF__toxirc_muted_peers[i] = muted_peers_02;
-                    i++;
-                }
-
-                if (muted_peers_03.length() > 0)
-                {
-                    PREF__toxirc_muted_peers[i] = muted_peers_03;
-                    i++;
-                }
-            }
-            else
-            {
-                PREF__toxirc_muted_peers = new String[]{};
-            }
-        }
-        catch (Exception e)
-        {
-            PREF__toxirc_muted_peers = new String[]{};
-        }
 
         // prefs ----------
 
@@ -4473,20 +3763,9 @@ public class MainActivity extends AppCompatActivity
         // KHANDAQ (0.2.56): the app is open, so the notification of a wake has done its work.
         WakePush.cancelWaiting(this);
 
-        // Pending FCM token from legacy NEED_ACK row (auto-apply, no dialog)
-        try
-        {
-            // KHANDAQ (0.2.56): and one that came before the database was open (kept again while it is not).
-            HelperRelay.apply_notification_token_waiting_for_db();
-            if (get_g_opts(NOTIFICATION_TOKEN_DB_KEY_NEED_ACK) != null)
-            {
-                HelperRelay.apply_notification_token_auto(get_g_opts(NOTIFICATION_TOKEN_DB_KEY_NEED_ACK));
-            }
-        }
-        catch (Exception ee2)
-        {
-            HelperGeneric.logI(TAG, "NOTIFICATION_TOKEN_DB_KEY_NEED_ACK:EE03:" + ee2.getMessage());
-        }
+        // Pending FCM token from legacy NEED_ACK row (auto-apply, no dialog), and one that came before the database
+        // was open. KHANDAQ (ANR, 16.12.2026): on the token's thread, not here.
+        HelperRelay.apply_pending_tokens_later();
     }
 
     @Override
@@ -4520,18 +3799,30 @@ public class MainActivity extends AppCompatActivity
     /** True when Back was used here (see mainBackCallback). */
     private boolean handleMainBack()
     {
-        if (currentMainTab == R.id.bottom_nav_settings && settingsFragment != null && settingsFragment.handleBackPress())
+        // KHANDAQ (redesign v2): the page of the tab on screen steps back first (a section of Settings to its list,
+        // a search to close: AirTabPage.onTabBack).
+        final AirTabPage page = currentMainTab == R.id.main_screen_air ? null : tabPage(currentMainTab);
+        if (page != null && page.onTabBack())
         {
             return true;
         }
-        // KHANDAQ (redesign, Air): Back from settings or the profile returns to Air; on Air it first
-        // ends a search or a filter, the way Cancel does.
+        // KHANDAQ (redesign, Air): Back from another tab returns to Air; on Air it first ends a search or a filter, the
+        // way Cancel does. KHANDAQ (redesign v2, W7): Back from My profile returns to the tab it was opened from.
         if (airFragment != null && currentMainTab != R.id.main_screen_air)
         {
-            switchMainTab(R.id.main_screen_air);
+            switchMainTab(upFrom(currentMainTab));
             return true;
         }
         return airFragment != null && airFragment.isVisible() && airFragment.handleBackPress();
+    }
+
+    /**
+     * KHANDAQ (redesign v2, W7): where Back and the up arrow go from {@code tabId}: from My profile the tab it was opened
+     * from (AirTabs.backFromProfile), from any other tab Air.
+     */
+    private int upFrom(final int tabId)
+    {
+        return tabId == R.id.bottom_nav_profile ? AirTabs.backFromProfile(profileOpenedFrom) : R.id.main_screen_air;
     }
 
     /** On whenever handleMainBack has something to do; called when the tab or Air's search or filter changes. */
@@ -4742,11 +4033,67 @@ public class MainActivity extends AppCompatActivity
     public static native int khandaq_ed25519_sign(byte[] message, int messageLength, byte[] secretKey,
                                                   byte[] signatureOut);
 
+    /**
+     * KHANDAQ (task 18, A1): Argon2id v1.3 of libsodium, for the lock vault ({@link LockCrypto} wraps it).
+     *
+     * @param password       the normalized PIN or password; copied into native memory that is wiped once used
+     * @param passwordLength how many of its bytes are significant; must not exceed the array
+     * @param salt           16 bytes
+     * @param passes         Argon2id t, at least 1
+     * @param memoryKib      Argon2id m in KiB, 8 to 1048576
+     * @param out            16 to 64 bytes, filled on success and zeroed on failure
+     * @return 0 on success, -1 on a malformed argument or when the memory cannot be had
+     */
+    public static native int khandaq_argon2id(byte[] password, int passwordLength, byte[] salt, int passes, int memoryKib,
+                                              byte[] out);
+
+    /**
+     * KHANDAQ (task 18, A1): XChaCha20-Poly1305 (IETF) of libsodium, sealing.
+     *
+     * @param key        32 bytes
+     * @param nonce      24 bytes
+     * @param sealedOut  plainLength + 16 bytes: the ciphertext and its tag; zeroed on failure
+     * @return 0 on success, -1 on a malformed argument
+     */
+    public static native int khandaq_xchacha_seal(byte[] key, byte[] nonce, byte[] plain, int plainLength,
+                                                  byte[] associated, int associatedLength, byte[] sealedOut);
+
+    /**
+     * KHANDAQ (task 18, A1): XChaCha20-Poly1305 (IETF) of libsodium, opening.
+     *
+     * @param plainOut sealedLength - 16 bytes; zeroed when the tag does not hold
+     * @return 0 when the tag holds, -1 when it does not or an argument is malformed
+     */
+    public static native int khandaq_xchacha_open(byte[] key, byte[] nonce, byte[] sealed, int sealedLength,
+                                                  byte[] associated, int associatedLength, byte[] plainOut);
+
     public static native String get_my_toxid();
 
     public static native String tox_get_all_tcp_relays();
 
     public static native String tox_get_all_udp_connections();
+
+    /**
+     * KHANDAQ (wave 2, C2; docs/NETWORK.md rule 16): drops each TCP relay of the messenger that stalled
+     * 2 times within 600 s and through which no friend is online, and gives each free onion slot to a
+     * connected relay that never stalled. Called only through TcpRelayStalls
+     * (TrifaToxService.tcp_relay_stalls), by an offline pass on the tox thread (rule 20), after its
+     * load check: a library without this symbol turns C2 off at the first call instead of throwing
+     * UnsatisfiedLinkError into the pass.
+     *
+     * @param droppedKeys a direct ByteBuffer with room for whole 32-byte keys, or null: the keys of the
+     *                    first capacity / 32 dropped relays are written from its start
+     * @return how many relays were dropped, also more than the buffer holds; -1 without a Tox
+     */
+    public static native long tox_khandaq_drop_stalled_tcp_relays(ByteBuffer droppedKeys);
+
+    /**
+     * KHANDAQ (wave 2, C2; docs/NETWORK.md rule 19): every stall count goes to 0, no stall counts for
+     * the next 60 s, and every connected relay is pinged at the next tox_iterate. Called only through
+     * TcpRelayStalls, each time the passes start over, on the tox thread (rule 20), after the same load
+     * check.
+     */
+    public static native void tox_khandaq_forget_tcp_relay_stalls();
 
     // *UNUSED* public static native void bootstrap();
 
@@ -4990,7 +4337,14 @@ public class MainActivity extends AppCompatActivity
      * @param my_peer_name   The name of the peer joining the group.
      * @return group_number on success, UINT32_MAX on failure.
      */
-    public static native long tox_group_join(@NonNull ByteBuffer chat_id_buffer, long chat_id_length, @NonNull String my_peer_name, String password);
+    // KHANDAQ (batch 0.2.111): the text goes to the native layer as the UTF-8 bytes GroupTextBytes makes, never as a
+    // String it would read with GetStringUTFChars (modified UTF-8 by the JNI contract); the String forms convert.
+    public static native long tox_group_join(@NonNull ByteBuffer chat_id_buffer, long chat_id_length, @NonNull String my_peer_name, @Nullable byte[] password);
+
+    public static long tox_group_join(@NonNull ByteBuffer chat_id_buffer, long chat_id_length, @NonNull String my_peer_name, @Nullable String password)
+    {
+        return tox_group_join(chat_id_buffer, chat_id_length, my_peer_name, GroupTextBytes.of(password));
+    }
 
     public static native int tox_group_leave(long group_number, String part_message);
 
@@ -5040,7 +4394,28 @@ public class MainActivity extends AppCompatActivity
 
     public static native int tox_group_founder_set_peer_limit(long group_number, int max_peers);
 
-    public static native int tox_group_founder_set_password(long group_number, @Nullable String password);
+    // KHANDAQ (batch 0.2.111): the text goes to the native layer as the UTF-8 bytes GroupTextBytes makes, never as a
+    // String it would read with GetStringUTFChars (modified UTF-8 by the JNI contract); the String forms convert.
+    public static native int tox_group_founder_set_password(long group_number, @Nullable byte[] password);
+
+    public static int tox_group_founder_set_password(long group_number, @Nullable String password)
+    {
+        return tox_group_founder_set_password(group_number, GroupTextBytes.of(password));
+    }
+
+    /**
+     * KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6): the length in bytes of the group's password as toxcore holds
+     * it, 0 for none; negative when toxcore cannot say (AirGroupSettingsModel.passwordHeld).
+     */
+    public static native long tox_group_get_password_size(long group_number);
+
+    /**
+     * KHANDAQ (GRP-05, section 6, rules 1 and 5): the group's password, for the founder who opened its place: its
+     * UTF-8 bytes, empty for none, null when toxcore cannot say. Read when asked, kept nowhere
+     * (AirGroupSettingsModel.passwordText).
+     */
+    @Nullable
+    public static native byte[] tox_group_get_password(long group_number);
 
     public static native int tox_group_founder_set_topic_lock(long group_number, int topic_lock);
 
@@ -5106,7 +4481,14 @@ public class MainActivity extends AppCompatActivity
      *                           containing the message text.
      * @return message_id on success. return < 0 on error.
      */
-    public static native long tox_group_send_message(long group_number, int a_TOX_MESSAGE_TYPE, @NonNull String message);
+    // KHANDAQ (batch 0.2.111): the text goes to the native layer as the UTF-8 bytes GroupTextBytes makes, never as a
+    // String it would read with GetStringUTFChars (modified UTF-8 by the JNI contract); the String forms convert.
+    public static native long tox_group_send_message(long group_number, int a_TOX_MESSAGE_TYPE, @NonNull byte[] message);
+
+    public static long tox_group_send_message(long group_number, int a_TOX_MESSAGE_TYPE, @NonNull String message)
+    {
+        return tox_group_send_message(group_number, a_TOX_MESSAGE_TYPE, GroupTextBytes.of(message));
+    }
 
     /**
      * Send a text chat message to the specified peer in the specified group.
@@ -5124,7 +4506,14 @@ public class MainActivity extends AppCompatActivity
      *                     containing the message text.
      * @return 0 on success. return < 0 on error.
      */
-    public static native int tox_group_send_private_message(long group_number, long peer_id, int a_TOX_MESSAGE_TYPE, @NonNull String message);
+    // KHANDAQ (batch 0.2.111): the text goes to the native layer as the UTF-8 bytes GroupTextBytes makes, never as a
+    // String it would read with GetStringUTFChars (modified UTF-8 by the JNI contract); the String forms convert.
+    public static native int tox_group_send_private_message(long group_number, long peer_id, int a_TOX_MESSAGE_TYPE, @NonNull byte[] message);
+
+    public static int tox_group_send_private_message(long group_number, long peer_id, int a_TOX_MESSAGE_TYPE, @NonNull String message)
+    {
+        return tox_group_send_private_message(group_number, peer_id, a_TOX_MESSAGE_TYPE, GroupTextBytes.of(message));
+    }
 
     /**
      * Send a text chat message to the specified peer in the specified group.
@@ -5143,7 +4532,14 @@ public class MainActivity extends AppCompatActivity
      *                               containing the message text.
      * @return 0 on success. return < 0 on error.
      */
-    public static native int tox_group_send_private_message_by_peerpubkey(long group_number, @NonNull String peer_public_key_string, int a_TOX_MESSAGE_TYPE, @NonNull String message);
+    // KHANDAQ (batch 0.2.111): the text goes to the native layer as the UTF-8 bytes GroupTextBytes makes, never as a
+    // String it would read with GetStringUTFChars (modified UTF-8 by the JNI contract); the String forms convert.
+    public static native int tox_group_send_private_message_by_peerpubkey(long group_number, @NonNull String peer_public_key_string, int a_TOX_MESSAGE_TYPE, @NonNull byte[] message);
+
+    public static int tox_group_send_private_message_by_peerpubkey(long group_number, @NonNull String peer_public_key_string, int a_TOX_MESSAGE_TYPE, @NonNull String message)
+    {
+        return tox_group_send_private_message_by_peerpubkey(group_number, peer_public_key_string, a_TOX_MESSAGE_TYPE, GroupTextBytes.of(message));
+    }
 
     /**
      * Accept an invite to a group chat that the client previously received from a friend. The invite
@@ -5154,7 +4550,14 @@ public class MainActivity extends AppCompatActivity
      * @param password           The password required to join the group. Set to NULL if no password is required.
      * @return the group_number on success, UINT32_MAX on failure.
      */
-    public static native long tox_group_invite_accept(long friend_number, @NonNull ByteBuffer invite_data_buffer, long invite_data_length, @NonNull String my_peer_name, String password);
+    // KHANDAQ (batch 0.2.111): the text goes to the native layer as the UTF-8 bytes GroupTextBytes makes, never as a
+    // String it would read with GetStringUTFChars (modified UTF-8 by the JNI contract); the String forms convert.
+    public static native long tox_group_invite_accept(long friend_number, @NonNull ByteBuffer invite_data_buffer, long invite_data_length, @NonNull String my_peer_name, @Nullable byte[] password);
+
+    public static long tox_group_invite_accept(long friend_number, @NonNull ByteBuffer invite_data_buffer, long invite_data_length, @NonNull String my_peer_name, @Nullable String password)
+    {
+        return tox_group_invite_accept(friend_number, invite_data_buffer, invite_data_length, my_peer_name, GroupTextBytes.of(password));
+    }
 
     public static native int toxav_ngc_video_encode(int vbitrate, int max_quantizer, int width, int height, byte[] y, int y_bytes, byte[] u, int u_bytes, byte[] v, int v_bytes, byte[] encoded_frame_bytes);
 
@@ -5300,6 +4703,13 @@ public class MainActivity extends AppCompatActivity
         catch (Exception ignored)
         {
         }
+        if (!SpaceCalls.rings(context_s))
+        {
+            // KHANDAQ (task 18; docs/DESIGN-spaces.md 9.4): the second space at Off: no ring, no screen, no
+            // notification; the call is written to the space's log as missed when the caller gives up.
+            HelperGeneric.logI(TAG, "CALL:incoming:not rung (level Off)");
+            return;
+        }
 
         Intent intent = new Intent(context_s, CallingActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -5337,7 +4747,11 @@ public class MainActivity extends AppCompatActivity
 
         if (!inForeground || !activityLaunched)
         {
-            org.khandaq.messenger.HelperCallNotification.show(context_s, Callstate.friend_alias_name, videoCall);
+            // KHANDAQ (task 18; 9.4): the second space at No sender name tells nobody's name.
+            final String caller = SpaceCalls.hidesCaller(context_s)
+                                  ? context_s.getString(R.string.notification_incoming_call_title)
+                                  : Callstate.friend_alias_name;
+            org.khandaq.messenger.HelperCallNotification.show(context_s, caller, videoCall);
         }
     }
 
@@ -5348,6 +4762,7 @@ public class MainActivity extends AppCompatActivity
             // don't accept a new call if we already are in a call
             return;
         }
+        PowerSignals.wake(IteratePacer.Wake.CALL); // KHANDAQ (power, task 10, P1): the call state is set on the UI thread
 
         HelperGeneric.logI(TAG, "toxav_call:from=" + friend_number + " audio=" + audio_enabled + " video=" + video_enabled);
         final long fn = friend_number;
@@ -5419,7 +4834,10 @@ public class MainActivity extends AppCompatActivity
                         Callstate.friend_pubkey = HelperFriend.tox_friend_get_public_key__wrapper(fn);
                         Callstate.friend_alias_name = get_friend_name_from_pubkey(Callstate.friend_pubkey);
                         Callstate.other_audio_enabled = f_audio_enabled;
-                        Callstate.other_video_enabled = f_video_enabled;
+                        // KHANDAQ (task 33): the screen takes their video whenever it comes; an audio call of theirs
+                        // used to start with it shut (f_video_enabled), so the camera they turned on never showed.
+                        // Only the proximity sensor shuts it (CallingActivity.turnOffScreen).
+                        Callstate.other_video_enabled = 1;
                         Callstate.call_init_timestamp = System.currentTimeMillis();
                         // KHANDAQ (redesign, E9): the entry is written as the call ends.
                         HelperCall.callBegins(Callstate.friend_pubkey, true);
@@ -5475,19 +4893,13 @@ public class MainActivity extends AppCompatActivity
     {
         final long incoming_video_frame_ts = System.currentTimeMillis();
 
-        if (Callstate.other_video_enabled == 0)
+        // KHANDAQ (task 33): their frame shows whatever the call began as, an audio call or a video call answered with
+        // Answer included (AirCallStage.showsTheirFrame); it was dropped while our side went with sound alone. Not
+        // while the proximity sensor has the screen off (other_video_enabled), not once a state said they stopped their
+        // video (their_video_on: a frame decoded after the stop put their picture back), never another person's.
+        if (!AirCallStage.showsTheirFrame(tox_friend_by_public_key__wrapper(Callstate.friend_pubkey) == friend_number,
+                                          Callstate.other_video_enabled != 0, Callstate.their_video_on))
         {
-            return;
-        }
-
-        if (Callstate.audio_call)
-        {
-            return;
-        }
-
-        if (tox_friend_by_public_key__wrapper(Callstate.friend_pubkey) != friend_number)
-        {
-            // not the friend we are in call with now
             return;
         }
 
@@ -5732,9 +5144,26 @@ public class MainActivity extends AppCompatActivity
             int old_value = Callstate.tox_call_state;
             Callstate.tox_call_state = a_TOXAV_FRIEND_CALL_STATE;
 
-            if ((a_TOXAV_FRIEND_CALL_STATE &
-                 (TOXAV_FRIEND_CALL_STATE_SENDING_A.value + TOXAV_FRIEND_CALL_STATE_SENDING_V.value +
-                  TOXAV_FRIEND_CALL_STATE_ACCEPTING_A.value + TOXAV_FRIEND_CALL_STATE_ACCEPTING_V.value)) > 0)
+            // KHANDAQ (task 33): a state of a call that goes on says whether they send video; when they stopped, their
+            // picture comes off the stage instead of staying frozen on it, and the frames are dropped until they send
+            // again (AirCallStage.theySendVideo).
+            if (AirCallStage.callGoesOn(a_TOXAV_FRIEND_CALL_STATE))
+            {
+                final boolean their_video = AirCallStage.theySendVideo(a_TOXAV_FRIEND_CALL_STATE);
+                if (!their_video && Callstate.their_video_on)
+                {
+                    CallingActivity.clear_their_picture();
+                }
+                Callstate.their_video_on = their_video;
+            }
+
+            // KHANDAQ (task 33): the start of a call is its first state with media, once (call_start_timestamp, set by an
+            // answer of ours too). Every later state of the call, as when the other side turns its video on or off,
+            // restarted the call's timer and played its connected tone again.
+            if (((a_TOXAV_FRIEND_CALL_STATE &
+                  (TOXAV_FRIEND_CALL_STATE_SENDING_A.value + TOXAV_FRIEND_CALL_STATE_SENDING_V.value +
+                   TOXAV_FRIEND_CALL_STATE_ACCEPTING_A.value + TOXAV_FRIEND_CALL_STATE_ACCEPTING_V.value)) > 0)
+                && (Callstate.call_start_timestamp <= 0))
             {
                 HelperGeneric.logI(TAG, "toxav_call_state:from=" + friend_number + " call starting");
                 // KHANDAQ (ringtone fix): the call is now live -> kill the incoming-call notification so
@@ -6012,6 +5441,12 @@ public class MainActivity extends AppCompatActivity
 
     static void android_toxav_callback_audio_receive_frame_cb_method(long friend_number, long sample_count, int channels, long sampling_rate)
     {
+        if (sample_count > 0)
+        {
+            // KHANDAQ (calls, 30.11): a piece read out of the JNI ring; the call's pump reads on while this moves.
+            CallAudioPump.handedOn();
+        }
+
         // HelperGeneric.logI(TAG,
         //      "audio_play:android_toxav_callback_audio_receive_frame_cb_method:" + friend_number + " " + sample_count +
         //      " " + channels + " " + sampling_rate);
@@ -6151,84 +5586,13 @@ public class MainActivity extends AppCompatActivity
                     NativeAudio.restartNativeAudioPlayEngine((int) sampling_rate_, channels_);
                 }
 
-                audio_buffer_2.position(0);
+                // KHANDAQ (calls, 30.11): every piece the pump reads goes straight into the native playout, which the
+                // speaker pulls from. Gathered into a whole player buffer first and enqueued from here, playback
+                // followed the timing of this thread: late, the speaker's queue ran empty; early, a full queue
+                // refused the buffer.
                 int incoming_bytes = (int) ((sample_count * channels) * 2);
-
-                if (NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf] < NativeAudio.n_buf_size_in_bytes)
-                {
-                    int remain_bytes = incoming_bytes - (NativeAudio.n_buf_size_in_bytes -
-                                                         NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf]);
-                    int remain_start_pos = (incoming_bytes - remain_bytes);
-                    NativeAudio.n_audio_buffer[NativeAudio.n_cur_buf].position(
-                            NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf]);
-                    NativeAudio.n_audio_buffer[NativeAudio.n_cur_buf].put(audio_buffer_2.array(),
-                                                                          audio_buffer_2.arrayOffset(),
-                                                                          Math.min(incoming_bytes,
-                                                                                   NativeAudio.n_buf_size_in_bytes -
-                                                                                   NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf]));
-
-                    //HelperGeneric.logI(TAG,
-                    //      "audio_play:play_buffers:003:n_audio_in_buffer_max_count=" + n_audio_in_buffer_max_count +
-                    //      " n_cur_buf=" + NativeAudio.n_cur_buf + " n_bytes_in_buffer=" +
-                    //      NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf]);
-
-                    if (remain_bytes > 0)
-                    {
-                        //audio_buffer_2.position(remain_start_pos);
-                        debug__audio_frame_played++;
-                        audio_buffer_2.position(0);
-                        int res = NativeAudio.PlayPCM16(NativeAudio.n_cur_buf);
-
-                        NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf] = 0;
-
-                        if (NativeAudio.n_cur_buf + 1 >= n_audio_in_buffer_max_count)
-                        {
-                            NativeAudio.n_cur_buf = 0;
-                        }
-                        else
-                        {
-                            NativeAudio.n_cur_buf++;
-                        }
-
-                        NativeAudio.n_audio_buffer[NativeAudio.n_cur_buf].position(0);
-                        NativeAudio.n_audio_buffer[NativeAudio.n_cur_buf].put(audio_buffer_2.array(), remain_start_pos,
-                                                                              remain_bytes);
-                        NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf] = remain_bytes;
-                    }
-                    else if (remain_bytes == 0)
-                    {
-                        debug__audio_frame_played++;
-                        NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf] = 0;
-                        int res = NativeAudio.PlayPCM16(NativeAudio.n_cur_buf);
-
-                        if (NativeAudio.n_cur_buf + 1 >= n_audio_in_buffer_max_count)
-                        {
-                            NativeAudio.n_cur_buf = 0;
-                        }
-                        else
-                        {
-                            NativeAudio.n_cur_buf++;
-                        }
-                    }
-                    else
-                    {
-                        NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf] =
-                                NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf] + incoming_bytes;
-                    }
-                }
-                else
-                {
-                    NativeAudio.n_bytes_in_buffer[NativeAudio.n_cur_buf] = 0;
-
-                    if (NativeAudio.n_cur_buf + 1 >= n_audio_in_buffer_max_count)
-                    {
-                        NativeAudio.n_cur_buf = 0;
-                    }
-                    else
-                    {
-                        NativeAudio.n_cur_buf++;
-                    }
-                }
+                debug__audio_frame_played++;
+                NativeAudio.PushPCM16(audio_buffer_2, incoming_bytes);
             } // PREF__use_native_audio_play -----
         }
         catch (Exception e)
@@ -6451,7 +5815,13 @@ public class MainActivity extends AppCompatActivity
         final int connection_status_prev = global_self_connection_status;
         HelperGeneric.logI(TAG, "self_connection_status:" + a_TOX_CONNECTION);
         global_self_connection_status = a_TOX_CONNECTION;
+        // KHANDAQ (NOT-03, docs/WAKE.md W2): no wake while our node is offline; a check once it is online.
+        WakeService.get().poke();
         TrifaToxService.write_debug_file("CB_SELF_CONN_STATUS__cstatus:" + a_TOX_CONNECTION + "_b:" + bootstrapping);
+        // KHANDAQ (UX-1, NET-01): what waits for a group goes once our node is back and the group's peers have confirmed
+        // again (GroupResendSettle): it sees our node as it was, then as it is.
+        HelperGroup.observe_own_node(connection_status_prev);
+        HelperGroup.observe_own_node();
 
         if ((connection_status_prev == TOX_CONNECTION_NONE.value) && (a_TOX_CONNECTION != TOX_CONNECTION_NONE.value))
         {
@@ -6462,6 +5832,8 @@ public class MainActivity extends AppCompatActivity
         {
             // we just went OFFLINE
             append_logger_msg(TAG + "::" + "went OFFLINE:self connection status=" + a_TOX_CONNECTION);
+            // KHANDAQ (RU 2026-11, C10): since when, for "Copy diagnostics" (reconnect attempts move the offline timer).
+            NetworkDiagnosticsReport.wentOffline(System.currentTimeMillis());
         }
 
         if (a_TOX_CONNECTION != 0)
@@ -6479,6 +5851,9 @@ public class MainActivity extends AppCompatActivity
             // KHANDAQ (0.2.57, SPEC-community item 1): Khandaq Community, joined once by itself; after a start and
             // after every reconnect, until a join took.
             CommunityAutoJoin.onNodeConnected();
+            // KHANDAQ (14.12.2026, docs/GROUP-SETTINGS.md section 2, rule 7): the groups joined by their ID that toxcore
+            // did not save, as they had not synced, are joined again, once a start.
+            GroupRejoinAtStart.onNodeConnected();
         }
 
         if (bootstrapping)
@@ -6594,6 +5969,10 @@ public class MainActivity extends AppCompatActivity
 
     static void android_tox_callback_friend_connection_status_cb_method(long friend_number, int a_TOX_CONNECTION)
     {
+        // KHANDAQ (task 28): a link that ends ends the person's typing, in the list and in the title of their chat.
+        AirRepository.onFriendConnection(friend_number, a_TOX_CONNECTION);
+        // KHANDAQ (NOT-03, docs/WAKE.md W2 and W6): online, their wakes end; offline, what waits may wake them.
+        WakeService.get().poke();
         FriendList f = main_get_friend(friend_number);
         // HelperGeneric.logI(TAG, "friend_connection_status:pubkey=" + f.tox_public_key_string + " friend:" +
         //           get_friend_name_from_pubkey(f.tox_public_key_string) + " connection status:" + a_TOX_CONNECTION);
@@ -6601,11 +5980,11 @@ public class MainActivity extends AppCompatActivity
         if (f != null)
         {
             ConnectionHealthMonitor.onFriendConnectionChanged(friend_number, a_TOX_CONNECTION);
-            // KHANDAQ (redesign, stage 2): the hours this contact is online, for the chat's day strip.
-            if (!is_any_relay(f.tox_public_key_string))
+            // KHANDAQ (task 31, docs/AUTO-DELETE.md section 11, rule 3): our change of the timer that went less than a
+            // minute before they went offline waits for their next connection.
+            if (a_TOX_CONNECTION == TOX_CONNECTION_NONE.value && f.TOX_CONNECTION_real != TOX_CONNECTION_NONE.value)
             {
-                AirContactMarks.onConnectionChanged(f.tox_public_key_string,
-                                                    a_TOX_CONNECTION != TOX_CONNECTION_NONE.value);
+                AutoDeleteFriend.onFriendOffline(f.tox_public_key_string);
             }
 
             if (f.TOX_CONNECTION_real != a_TOX_CONNECTION)
@@ -6613,6 +5992,13 @@ public class MainActivity extends AppCompatActivity
                 if (f.TOX_CONNECTION_real == TOX_CONNECTION_NONE.value)
                 {
                     // ******** friend just came online ********
+                    // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P2): 190/04 first of the packets of the connection, this
+                    // phone wakes a route address; what the friend says picks the address it is given (PushRoutes).
+                    PushRoutes.friendOnline(friend_number, f.tox_public_key_string);
+                    // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.1): and that we ask not to be shown online, or
+                    // no longer do: until it comes, their app shows what it had.
+                    OnlineAskSender.onConnectionChanged(friend_number, f.tox_public_key_string,
+                                                        f.TOX_CONNECTION_real, a_TOX_CONNECTION);
                     // update and save this friends TOX CAPABILITIES
                     long friend_capabilities = tox_friend_get_capabilities(friend_number);
                     // HelperGeneric.logI(TAG, "" + get_friend_name_from_num(friend_number) + " friend_capabilities: " + friend_capabilities + " decoded:" + TOX_CAPABILITY_DECODE_TO_STRING(TOX_CAPABILITY_DECODE(friend_capabilities)) + " " + (1L << 63L));
@@ -6642,6 +6028,10 @@ public class MainActivity extends AppCompatActivity
                     HelperMessageReaction.flushPendingReactionsForFriend(friend_number);
                     // KHANDAQ (0.2.57): the seen anchor that waits for this friend, of this run or an earlier one
                     HelperMessageSeen.onFriendOnline(friend_number);
+                    // KHANDAQ (inbox #106, task 14): the asks for their files again that wait for them
+                    HelperFileReoffer.onFriendOnline(f.tox_public_key_string);
+                    // KHANDAQ (task 31): the auto-delete timer this device holds for the chat
+                    AutoDeleteFriend.onFriendOnline(friend_number, f.tox_public_key_string);
                 }
             }
 
@@ -6717,19 +6107,12 @@ public class MainActivity extends AppCompatActivity
                 if (f.TOX_CONNECTION_real == TOX_CONNECTION_NONE.value)
                 {
                     // ******** friend just came online ********
-                    // resend latest msgV3 message that was not "read"
+                    // KHANDAQ (fix/android-refused-resend, 20.12.2026): our texts without a receipt go again in the
+                    // one pass of the delivery watchdog this return gives (rearm_unacked_direct_messages_on_reconnect
+                    // below), oldest first, with a new budget. resend_v3_messages and resend_old_messages sent them
+                    // here as well, a second pass on this thread, and spent their attempts.
                     try
                     {
-                        if (get_friend_msgv3_capability(friend_number) == 1)
-                        {
-                            resend_v3_messages(f.tox_public_key_string);
-                        }
-                        else
-                        {
-                            // HelperGeneric.logI(TAG, "friend_connection_status:resend_old_messages" +
-                            //            get_friend_name_from_pubkey(f.tox_public_key_string));
-                            resend_old_messages(f.tox_public_key_string);
-                        }
                         HelperFiletransfer.retry_pending_incoming_files_for_friend(f.tox_public_key_string);
                     }
                     catch (Exception e)
@@ -6763,20 +6146,28 @@ public class MainActivity extends AppCompatActivity
                 if (f.TOX_CONNECTION_real == TOX_CONNECTION_NONE.value)
                 {
                     // ******** friend just came online ********
-                    if (PREF__use_push_service)
-                    {
-                        if (!is_any_relay(f.tox_public_key_string))
-                        {
-                            send_pushurl_to_friend(f.tox_public_key_string);
-                        }
-                    }
+                    // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P5): the push address goes by PushRoutes.friendOnline
+                    // above, at once to a friend that wakes routes, else once its 10 s to say so passed.
                 }
             }
+
+            // KHANDAQ (29.11.2026): our whole ID to the contact, once per connection: from none to TCP or UDP, not on a
+            // change between the two, and never to a relay (161, DESIGN-contact-ids.md).
+            ContactIds.onConnectionChanged(friend_number, f.tox_public_key_string, f.TOX_CONNECTION_real,
+                                           a_TOX_CONNECTION);
+            // KHANDAQ (SEC-08, docs/DESIGN-group-member-proof.md section 4): the claims of members to be this contact
+            // are asked about, once a connection.
+            GroupMemberProof.onConnectionChanged(f.tox_public_key_string, f.TOX_CONNECTION_real, a_TOX_CONNECTION);
 
             if (f.TOX_CONNECTION_real != a_TOX_CONNECTION)
             {
                 if (a_TOX_CONNECTION == 0)
                 {
+                    // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P3): its 10 s to send 190/04 end with the link.
+                    PushRoutes.friendOffline(f.tox_public_key_string);
+                    // KHANDAQ (PRS-02): a packet of ours toxcore refused until now goes at their next connection.
+                    OnlineAskSender.onConnectionChanged(friend_number, f.tox_public_key_string,
+                                                        f.TOX_CONNECTION_real, a_TOX_CONNECTION);
                     // HelperGeneric.logI(TAG, "friend_connection_status:friend:" + friend_number + ":went offline");
                     // TODO: stop any active calls to/from this friend
                     try
@@ -6806,7 +6197,11 @@ public class MainActivity extends AppCompatActivity
                     HelperFiletransfer.on_friend_connection_available(f.tox_public_key_string, came_back);
                     // KHANDAQ: friend just came online — re-arm unacked outgoing messages so they are
                     // resent and re-acknowledged (re-syncs delivery status, clears stale "failed").
-                    HelperMessage.rearm_unacked_direct_messages_on_reconnect(f.tox_public_key_string);
+                    // KHANDAQ (fix/android-refused-resend): on a return only, not on a change between TCP and UDP.
+                    if (came_back)
+                    {
+                        HelperMessage.rearm_unacked_direct_messages_on_reconnect(f.tox_public_key_string);
+                    }
                     // KHANDAQ (#pending-delivery): flush NEVER-SENT messages (message_id == -1) that were
                     // typed while this contact had not accepted the friend request yet. Tox can't deliver a
                     // message before the friend connection exists, so they sit on a clock forever; the three
@@ -6853,6 +6248,9 @@ public class MainActivity extends AppCompatActivity
             }
 
             HelperGeneric.update_friend_connection_status_helper(a_TOX_CONNECTION, f, false);
+            // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rules 2 and 6): while they are connected they alone
+            // decide how the members they stand behind are shown: the groups open now read it again.
+            AirMemberPresence.contactLinkChanged(f.tox_public_key_string);
 
             // update connection status bar color on calling activity
             if (friend_number == tox_friend_by_public_key__wrapper(Callstate.friend_pubkey))
@@ -7134,6 +6532,8 @@ public class MainActivity extends AppCompatActivity
             HelperGeneric.logI(TAG, "global_last_activity_for_battery_savings_ts:005:*PING*");
         }
         global_last_activity_for_battery_savings_ts = System.currentTimeMillis();
+        // KHANDAQ (PWR-01): as in android_tox_callback_friend_message_cb_method
+        PowerSignals.wake(IteratePacer.Wake.MESSAGE);
         HelperGeneric.receive_incoming_message(1, 0, friend_number, friend_message, raw_message, raw_message_length,
                                                null, null, 0);
     }
@@ -7193,28 +6593,50 @@ public class MainActivity extends AppCompatActivity
                 // KHANDAQ (0.2.64): the friend's push preview key (190/01) or group presence (190/02)
                 PushPreviewPeers.onPacket(friend_number, data, (int) length);
             }
+            else if (data[0] == (byte) HelperFileReply.PKT_FILE_REPLY)
+            {
+                // KHANDAQ (owner, 28.11): the reply a file of the friend's was sent with
+                HelperFileReply.handleIncomingFriendPacket(friend_number, data, (int) length);
+            }
+            else if (data[0] == (byte) FileReoffer.PKT_REOFFER)
+            {
+                // KHANDAQ (inbox #106, task 14): the friend asks for a file of ours again (docs/LARGE-FILES.md
+                // section 10)
+                HelperFileReoffer.onAsked(friend_number, data, length);
+            }
+            else if (data[0] == (byte) ContactIds.PKT_CONTACT_ID)
+            {
+                // KHANDAQ (29.11.2026): the friend's whole ID, what Copy on them puts (DESIGN-contact-ids.md)
+                ContactIds.onPacket(friend_number, data, length);
+            }
+            else if (data[0] == (byte) OnlineSeenBy.PKT_CONTACT)
+            {
+                // KHANDAQ (PRS-02): the friend asks not to be shown online, or no longer does
+                // (docs/DESIGN-online-badge.md 12.1)
+                OnlineAsks.onPacket(friend_number, data, length);
+            }
+            else if (data[0] == (byte) AutoDelete.PKT_TIMER)
+            {
+                // KHANDAQ (task 31): the auto-delete timer of the chat (docs/AUTO-DELETE.md section 5.1)
+                AutoDeleteFriend.onTimerPacket(friend_number, data, (int) length);
+            }
+            else if (data[0] == (byte) AutoDelete.PKT_END)
+            {
+                // KHANDAQ (task 31): the end of a message of theirs (docs/AUTO-DELETE.md section 6)
+                AutoDeleteFriend.onEndPacket(friend_number, data, (int) length);
+            }
+            else if (data[0] == (byte) GroupInviteMembers.PKT_INVITE_MEMBER)
+            {
+                // KHANDAQ (29.11.2026, inbox #70): the friend we invited says which member of the group they are
+                // (DESIGN-group-invite-members.md)
+                GroupInviteMembers.onPacket(friend_number, data, length);
+            }
             else if (data[0] == (byte) CONTROL_PROXY_MESSAGE_TYPE_PUSH_URL_FOR_FRIEND.value)
             {
-                //HelperGeneric.logI(TAG,
-                //      "android_tox_callback_friend_lossless_packet_cb_method:CONTROL_PROXY_MESSAGE_TYPE_PUSH_URL_FOR_FRIEND:len=" +
-                //      length);
-                if (length > ("https://".length() + 1))
-                {
-                    final String pushurl = new String(Arrays.copyOfRange(data, 1, data.length), StandardCharsets.UTF_8);
-                    //HelperGeneric.logI(TAG,
-                    //      "android_tox_callback_friend_lossless_packet_cb_method:CONTROL_PROXY_MESSAGE_TYPE_PUSH_URL_FOR_FRIEND:pushurl=" +
-                    //      pushurl);
-                    HelperFriend.add_pushurl_for_friend(pushurl,
-                                                        HelperFriend.tox_friend_get_public_key__wrapper(friend_number));
-                }
-                else
-                {
-                    if (length == 0)
-                    {
-                        HelperFriend.remove_pushurl_for_friend(
-                                HelperFriend.tox_friend_get_public_key__wrapper(friend_number));
-                    }
-                }
+                // KHANDAQ (NOT-03, docs/WAKE.md A1 to A8): only an address of our relay is kept; anything else leaves
+                // the one kept as it was.
+                HelperFriend.read_wake_address_packet(HelperFriend.tox_friend_get_public_key__wrapper(friend_number),
+                                                      data, length);
             }
         }
     }
@@ -7535,6 +6957,9 @@ public class MainActivity extends AppCompatActivity
             HelperGeneric.logI(TAG, "global_last_activity_for_battery_savings_ts:007:*PING*");
         }
         global_last_activity_for_battery_savings_ts = System.currentTimeMillis();
+        // KHANDAQ (PWR-01, inbox #87): a text from a friend holds the tox loop at full speed from this tick, so that
+        // its receipt goes out at the next one and not after a sleep of the economy pace (IteratePacer.Wake.MESSAGE)
+        PowerSignals.wake(IteratePacer.Wake.MESSAGE);
 
         final long fn = friend_number;
         final int mt = message_type;
@@ -7657,8 +7082,21 @@ public class MainActivity extends AppCompatActivity
         {
             try
             {
-                long ft_id = HelperFiletransfer.get_filetransfer_id_from_friendnum_and_filenum(friend_number,
-                                                                                               file_number);
+                // KHANDAQ (task 14): as Resume above, our transfer of this number first, then theirs, and none is no
+                // transfer: the message of transfer -1 is the newest of theirs without one, a file that came or went
+                // whole or a text, and it was set to PAUSE.
+                long ft_id = HelperFiletransfer.get_outgoing_filetransfer_id_from_friendnum_and_filenum(friend_number,
+                                                                                                          file_number);
+                if (ft_id < 0)
+                {
+                    ft_id = HelperFiletransfer.get_filetransfer_id_from_friendnum_and_filenum(friend_number,
+                                                                                              file_number);
+                }
+                if (ft_id < 0)
+                {
+                    HelperGeneric.logI(TAG, "file_recv_control:TOX_FILE_CONTROL_PAUSE:unknown ft fn=" + file_number);
+                    return;
+                }
                 long msg_id = HelperMessage.get_message_id_from_filetransfer_id_and_friendnum(ft_id, friend_number);
                 HelperFiletransfer.set_filetransfer_state_from_id(ft_id, TOX_FILE_CONTROL_PAUSE.value);
                 HelperMessage.set_message_state_from_id(msg_id, TOX_FILE_CONTROL_PAUSE.value);
@@ -7692,6 +7130,8 @@ public class MainActivity extends AppCompatActivity
         //}
         global_last_activity_for_battery_savings_ts = System.currentTimeMillis();
         global_last_activity_outgoung_ft_ts = System.currentTimeMillis();
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 5): the phone stays awake while the file goes.
+        TransferWakeLock.moved();
 
         // HelperGeneric.logI(TAG, "file_chunk_request:" + friend_number + ":" + file_number + ":" + position + ":" + length);
 
@@ -8095,7 +7535,8 @@ public class MainActivity extends AppCompatActivity
         FileTransferDebug.logFileRecv(friend_number, file_number, file_size, filename);
         // HINT: ~~IOCipher can only handle files up to 2GBytes in size~~
         //         ^^^ this is no longer true!!
-        if (file_size >= MAX_ALLOWED_INCOMING_FILESIZE_BYTES)
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): a file of exactly the cap comes, as it goes; it was >=.
+        if (file_size > MAX_ALLOWED_INCOMING_FILESIZE_BYTES)
         {
             try
             {
@@ -8114,7 +7555,8 @@ public class MainActivity extends AppCompatActivity
                                             context_s.getString(R.string.air_incoming_file_over_limit_format,
                                                                 AirByteSize.text(context_s, file_size),
                                                                 AirByteSize.text(context_s,
-                                                                                 MAX_ALLOWED_INCOMING_FILESIZE_BYTES)),
+                                                                                 OutgoingFileLimit.shownBytes(
+                                                                                         MAX_ALLOWED_INCOMING_FILESIZE_BYTES))),
                                             false);
             }
             catch (Exception e)
@@ -8330,23 +7772,13 @@ public class MainActivity extends AppCompatActivity
                 // HelperFriend.update_single_friend_in_friendlist_view(f2);
                 HelperFriend.add_all_friends_clear_wrapper(0);
 
-                if (f2.notification_silent)
+                if (ChatMute.isMutedNow(f2.muted_until))
                 {
                     do_notification = false;
                 }
 
-                if (f2.alias_name == null)
-                {
-                    friendname = f2.name;
-                }
-                else if (f2.alias_name.length() < 1)
-                {
-                    friendname = f2.name;
-                }
-                else
-                {
-                    friendname = f2.alias_name;
-                }
+                // KHANDAQ (docs/NAMES.md §5): alias, else name, cleaned.
+                friendname = HelperFriend.friend_shown_name(f2);
             }
             catch (Exception e)
             {
@@ -8357,6 +7789,12 @@ public class MainActivity extends AppCompatActivity
             // --- notification ---
             // --- notification ---
             // --- notification ---
+            // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 4): a file of theirs that came after its end is no
+            // notification; the sweep takes it at once.
+            if (AutoDeleteFriend.hidden(m))
+            {
+                do_notification = false;
+            }
             if (do_notification)
             {
                 // KHANDAQ (0.2.64): with the event, so that a file a push preview already told of does not sound again.
@@ -8490,23 +7928,13 @@ public class MainActivity extends AppCompatActivity
                 // HelperFriend.update_single_friend_in_friendlist_view(f2);
                 HelperFriend.add_all_friends_clear_wrapper(0);
 
-                if (f2.notification_silent)
+                if (ChatMute.isMutedNow(f2.muted_until))
                 {
                     do_notification = false;
                 }
 
-                if (f2.alias_name == null)
-                {
-                    friendname = f2.name;
-                }
-                else if (f2.alias_name.length() < 1)
-                {
-                    friendname = f2.name;
-                }
-                else
-                {
-                    friendname = f2.alias_name;
-                }
+                // KHANDAQ (docs/NAMES.md §5): alias, else name, cleaned.
+                friendname = HelperFriend.friend_shown_name(f2);
             }
             catch (Exception e)
             {
@@ -8517,6 +7945,12 @@ public class MainActivity extends AppCompatActivity
             // --- notification ---
             // --- notification ---
             // --- notification ---
+            // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 4): a file of theirs that came after its end is no
+            // notification; the sweep takes it at once.
+            if (AutoDeleteFriend.hidden(m))
+            {
+                do_notification = false;
+            }
             if (do_notification)
             {
                 // KHANDAQ (0.2.64): with the event, so that a file a push preview already told of does not sound again.
@@ -8542,6 +7976,8 @@ public class MainActivity extends AppCompatActivity
         //}
         global_last_activity_for_battery_savings_ts = System.currentTimeMillis();
         global_last_activity_incoming_ft_ts = System.currentTimeMillis();
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 5): the phone stays awake while the file comes.
+        TransferWakeLock.moved();
 
         //HelperGeneric.logI(TAG, "file_recv_chunk:" + friend_number + ":fn==" + file_number + ":position=" + position + ":length=" + length + ":data len=" + data.length + ":data=" + data);
         //HelperGeneric.logI(TAG, "file_recv_chunk:--START--");
@@ -8946,6 +8382,7 @@ public class MainActivity extends AppCompatActivity
 
         boolean do_notification = true;
         boolean do_badge_update = true;
+        boolean sound_on_screen = false;
         String conf_id = "-1";
         ConferenceDB conf_temp = null;
 
@@ -8964,11 +8401,11 @@ public class MainActivity extends AppCompatActivity
         String conferencename = null;
         try
         {
-            if (conf_temp.notification_silent)
+            if (ChatMute.isMutedNow(conf_temp.muted_until))
             {
                 do_notification = false;
             }
-            conferencename = conf_temp.name;
+            conferencename = NameRules.sanitizeDisplayText(conf_temp.name); // docs/NAMES.md §8
         }
         catch (Exception e)
         {
@@ -8985,6 +8422,8 @@ public class MainActivity extends AppCompatActivity
             {
                 // HelperGeneric.logI(TAG, "noti_and_badge:003:");
                 // no notifcation and no badge update
+                // KHANDAQ (sounds, 29.11): the conference on screen plays message_in instead, unless it is muted.
+                sound_on_screen = do_notification;
                 do_notification = false;
                 do_badge_update = false;
             }
@@ -9052,6 +8491,10 @@ public class MainActivity extends AppCompatActivity
         if (do_notification)
         {
             change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.conference_identifier, conferencename, m.text);
+        }
+        else if (sound_on_screen)
+        {
+            KhandaqSounds.messageArrived(0L, false, true, false, ChatMuteStore.readSound(m.conference_identifier));
         }
     }
 
@@ -9392,6 +8835,20 @@ public class MainActivity extends AppCompatActivity
         update_savedata_file_wrapper();
     }
 
+    /**
+     * KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6): the founder changed the group's password; toxcore tells its
+     * length alone. The settings that show the group read Set or None again.
+     */
+    static void android_tox_callback_group_password_cb_method(long group_number, long length)
+    {
+        if (HelperGroup.is_group_leave_pending(group_number))
+        {
+            return;
+        }
+        HelperGeneric.logI(TAG, "group_password_cb:group_number=" + group_number + " set=" + (length > 0));
+        GroupInfoActivity.passwordChanged(tox_group_by_groupnum__wrapper(group_number));
+    }
+
     static void android_tox_callback_group_invite_cb_method(long friend_number, final byte[] invite_data, final long invite_data_length, String group_name)
     {
         HelperGeneric.logI(TAG,
@@ -9412,11 +8869,27 @@ public class MainActivity extends AppCompatActivity
         {
             Log.w(TAG, "group_invite_cb:no chat id:EE:" + e.getMessage());
         }
+        // KHANDAQ (GRP-10, docs/GROUP-SETTINGS.md section 4, rule 9.5): the answer a join of the group by its ID after
+        // Enter password waits for, however long after it comes: taken by itself with the password kept, once.
+        if (incoming_id != null && GroupPasswordJoin.waitsFor(incoming_id))
+        {
+            final GroupPasswordJoin.Step step = GroupPasswordJoin.invitedTo(
+                    incoming_id, HelperFriend.tox_friend_get_public_key__wrapper(friend_number));
+            GroupRefusals.askedAgain(incoming_id);
+            HelperGeneric.logI(TAG, "group_invite_cb:taken by itself for the join after Enter password");
+            join_group_invite(friend_number, invite_data, invite_data_length, false, step.password);
+            return;
+        }
         if (incoming_id == null || !HelperGroup.is_pending_friend_assisted_join(incoming_id))
         {
-            if (incoming_id != null && HelperGroup.is_member(incoming_id))
+            // KHANDAQ (GRP-10): an instance this device never synced is no membership: one the members refused for its
+            // password waits for a new invitation, a card again (case i16 of the vectors).
+            if (incoming_id != null && HelperGroup.is_member(incoming_id) && HelperGroup.group_synced(incoming_id))
             {
                 HelperGeneric.logI(TAG, "group_invite_cb:already a member of this group, ignoring invite");
+                // KHANDAQ (29.11.2026, inbox #70): the invitation stays dropped, and the inviter learns which member
+                // we are there, so their invite list stops offering us (GroupInviteMembers, why 02).
+                GroupInviteMembers.alreadyIn(friend_number, incoming_id);
                 return;
             }
             final String inviter_key = HelperFriend.tox_friend_get_public_key__wrapper(friend_number);
@@ -9426,6 +8899,8 @@ public class MainActivity extends AppCompatActivity
                                                                                 data);
             final AirInviteStore.Invite invite = AirInviteStore.add(AirInviteStore.Kind.GROUP, inviter_key, group_name,
                                                                     data, 0, System.currentTimeMillis());
+            // KHANDAQ (GRP-10, 9.1): the invitation waits as a card, whose Join takes it with the password kept.
+            GroupPasswordJoin.invitedTo(incoming_id, inviter_key);
             if (invite == null)
             {
                 HelperGeneric.logI(TAG, "group_invite_cb:an invitation without a contact key or chat id, dropped");
@@ -9436,15 +8911,17 @@ public class MainActivity extends AppCompatActivity
             }
             return;
         }
-        join_group_invite(friend_number, invite_data, invite_data_length, false);
+        // KHANDAQ (GRP-10, rule 8): the invitation a join by its ID asked for, with the password of that join.
+        join_group_invite(friend_number, invite_data, invite_data_length, false, GroupPasswordJoin.heldFor(incoming_id));
     }
 
     /**
      * Accepts an invitation to a group: from the card (E12), or at once when it answers our own join by
-     * ID. Returns the group's ID, or null when toxcore refused it.
+     * ID. Returns the group's ID, or null when toxcore refused it. KHANDAQ (GRP-10): toxcore sends {@code password}
+     * in our request to join (none when null or empty); a member refuses a wrong one, or none, for a group with one.
      */
     static String join_group_invite(long friend_number, final byte[] invite_data, final long invite_data_length,
-                                    final boolean from_card)
+                                    final boolean from_card, @Nullable final String password)
     {
         // friend-assisted join: if we already created a stuck (peerless) instance of
         // this group via tox_group_join, drop it first — tox_group_invite_accept
@@ -9470,8 +8947,8 @@ public class MainActivity extends AppCompatActivity
                 {
                     final byte[] retry_data = Arrays.copyOf(invite_data, (int) Math.min(invite_data_length,
                                                                                           invite_data.length));
-                    new Thread(() -> join_group_invite(friend_number, retry_data, retry_data.length, from_card),
-                               "ngc-join-after-leave").start();
+                    new Thread(() -> join_group_invite(friend_number, retry_data, retry_data.length, from_card,
+                                                       password), "ngc-join-after-leave").start();
                 }
                 return null;
             }
@@ -9506,7 +8983,7 @@ public class MainActivity extends AppCompatActivity
                                                 : null;
         long new_group_num = tox_group_invite_accept(friend_number, invite_data_buf_wrapped, invite_data_length,
                                                      HelperGroup.get_group_peer_join_name(invited_group_identifier),
-                                                     null);
+                                                     (password == null || password.isEmpty()) ? null : password);
 
         HelperGeneric.logI(TAG, "group_invite_cb:fn=" + friend_number + " got invited to group num=" + new_group_num);
         update_savedata_file_wrapper();
@@ -9521,18 +8998,32 @@ public class MainActivity extends AppCompatActivity
 
             // The group's ID is the first GROUP_ID_LENGTH bytes of the invite data.
             String group_identifier = bytes_to_hex(Arrays.copyOfRange(invite_data, 0, GROUP_ID_LENGTH));
+            // KHANDAQ (inbox #137): a group this device did not hold makes it a new member (rule 8).
+            final boolean new_member = !NewMemberHistoryClient.heldHere(group_identifier);
             // KHANDAQ (redesign, E12): joining again a group we left ends its "left" mark. The mark stayed,
             // so the next start left the group again (prune_stale_tox_groups) and the inviter's next
             // invitation came back as a card.
             HelperGroup.clear_group_group_we_left(group_identifier);
             HelperGroup.set_group_active(group_identifier);
             HelperGroup.clear_pending_friend_assisted_join(group_identifier);
+            // KHANDAQ (parity GRP-05): an invitation to it was taken: a refusal from before is said again.
+            GroupRefusals.askedAgain(group_identifier);
             GroupInviteAcceptPolicy.noteAccepted(group_identifier, System.currentTimeMillis());
             HelperGroup.add_group_wrapper(friend_number, new_group_num, group_identifier, 0);
+            NewMemberHistoryClient.onJoined(group_identifier, new_member);
+            // KHANDAQ (29.11.2026, inbox #70): the contact whose invitation we took learns which member we are in the
+            // group, so their invite list stops offering us (GroupInviteMembers, why 01). toxcore made our key in the
+            // group before tox_group_invite_accept returned.
+            GroupInviteMembers.joined(friend_number, group_identifier);
             final int new_privacy_state = tox_group_get_privacy_state(new_group_num);
             HelperGeneric.logI(TAG, "group_invite_cb:fn=" + friend_number + " got invited to group num=" + new_group_num +
                        " new_privacy_state=" + new_privacy_state);
-            update_group_in_db_privacy_state(group_identifier, new_privacy_state);
+            // KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6, rule 6): an invitation just taken has no shared state
+            // yet, and toxcore's privacy is its default (public) then: the row keeps it once the group synced (self join).
+            if (HelperGroup.group_synced(new_group_num))
+            {
+                update_group_in_db_privacy_state(group_identifier, new_privacy_state);
+            }
             update_group_in_friendlist(group_identifier);
             update_group_in_groupmessagelist(group_identifier);
             HelperGroup.reconnect_group_if_disconnected(new_group_num, group_identifier);
@@ -9549,6 +9040,17 @@ public class MainActivity extends AppCompatActivity
 
     /** Join from an invitation card, off the main thread: the group's or conference's ID, or null. */
     static String join_invite(final AirInviteStore.Invite invite)
+    {
+        return join_invite(invite, null);
+    }
+
+    /**
+     * KHANDAQ (GRP-10, docs/GROUP-SETTINGS.md section 4, rules 8 and 9.1): Join ({@code typed} null) or Join with a
+     * password from an invitation card, off the main thread. A group's invitation is taken with what was typed, its
+     * white space around taken off, else with the password kept for the group, else none; past 32 bytes nothing is
+     * taken (null).
+     */
+    static String join_invite(final AirInviteStore.Invite invite, @Nullable final String typed)
     {
         if (invite == null)
         {
@@ -9567,7 +9069,14 @@ public class MainActivity extends AppCompatActivity
             {
                 return join_conference_invite(friend_number, invite.conferenceType, data, data.length);
             }
-            final String group_identifier = join_group_invite(friend_number, data, data.length, true);
+            final String chat_id = data.length >= GROUP_ID_LENGTH
+                                   ? bytes_to_hex(Arrays.copyOfRange(data, 0, GROUP_ID_LENGTH)) : null;
+            final GroupPasswordJoin.Step step = GroupPasswordJoin.joinCard(chat_id, invite.inviterKey, typed);
+            if (!step.has(GroupPasswordJoin.TAKE))
+            {
+                return null;
+            }
+            final String group_identifier = join_group_invite(friend_number, data, data.length, true, step.password);
             if (group_identifier != null)
             {
                 HelperGroup.name_group_from_invitation(group_identifier, invite.groupName);
@@ -9587,6 +9096,9 @@ public class MainActivity extends AppCompatActivity
         {
             return;
         }
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.2, rule 2): before anything else of the join: until it comes,
+        // the member's app shows us online.
+        OnlineAskSender.memberJoined(group_number, peer_id);
         HelperGeneric.logI(TAG, "group_peer_join_cb:group_number=" + group_number + " peer_id=" + peer_id
                 + " id=" + tox_group_by_groupnum__wrapper(group_number));
 
@@ -9605,22 +9117,35 @@ public class MainActivity extends AppCompatActivity
         {
             peer_role = ToxVars.Tox_Group_Role.TOX_GROUP_ROLE_OBSERVER.value;
         }
+        // KHANDAQ (PRS-02): asked before the join is written: the row of the member tells whether they were known here.
+        final boolean tells_presence = HelperGroup.join_tells_presence(temp_group_identifier, group_peer_pubkey);
         update_group_messages_peer_role(temp_group_identifier, group_peer_pubkey, peer_role);
         HelperGroup.record_group_peer_on_join(group_number, temp_group_identifier, peer_id, group_peer_pubkey, peer_role);
         HelperGroup.on_group_members_changed(temp_group_identifier);
-        HelperGroup.notify_group_peer_joined(group_number, peer_id);
+        if (!tells_presence)
+        {
+            HelperGroup.notify_group_peer_joined(group_number, peer_id);
+        }
+        // KHANDAQ (inbox #137): the founder tells a member that joins its setting; a new member's attempt asks.
+        NewMemberHistorySetting.onPeerJoined(group_number, peer_id);
+        NewMemberHistoryClient.onPeersChanged(group_number);
+        // KHANDAQ (docs/GROUP-PHOTO.md rule 20): a founder or moderator tells it the group's photo.
+        GroupPhotos.onPeerJoined(group_number, peer_id);
         update_group_in_friendlist(temp_group_identifier);
         update_group_in_groupmessagelist(temp_group_identifier, true);
         // KHANDAQ (0.2.56): history queued to this member just before it came back may be lost; it is
         // served again (NgcHistoryServeLedger). Before the serves below.
         NgcHistoryServeLedger.onPeerJoined(temp_group_identifier, group_peer_pubkey, System.currentTimeMillis(),
                                            SystemClock.uptimeMillis());
-        int privacy_state = tox_group_get_privacy_state(group_number);
-        if (privacy_state == ToxVars.TOX_GROUP_PRIVACY_STATE.TOX_GROUP_PRIVACY_STATE_PUBLIC.value)
+        // KHANDAQ (12.12.2026, docs/DESIGN-history-new-members.md rule 38): a public group whose shared state this
+        // device has; toxcore's public before the state came is its default (NgcHistoryPrivacy).
+        if (NgcHistoryPrivacy.servesRecent(group_number))
         {
             send_ngch_request(temp_group_identifier, tox_group_peer_get_public_key__wrapper(group_number, peer_id));
             sync_group_message_history(group_number, peer_id);
-            HelperGroup.sync_group_message_history_to_all_peers(group_number);
+            // KHANDAQ (task 19A, PWR-02): the member who came is served above; the others by the group's resync, 0.5 s
+            // on, one at a time for all the joins that come meanwhile. Each join served every member online at once
+            // as well, a walk over toxcore's whole list for each member who came.
             HelperGroup.schedule_group_message_resync(group_number);
         }
         // KHANDAQ (0.2.56): messages written while nobody else was in the group wait on this device
@@ -9632,6 +9157,8 @@ public class MainActivity extends AppCompatActivity
         // KHANDAQ (tester 21.11, 8256/8261): a member that was away when we deleted a message of ours for everyone
         // gets the delete now, before it serves the message on.
         HelperMessageDelete.onGroupPeerJoined(temp_group_identifier, group_peer_pubkey);
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 2): and the ends of our own messages, a few seconds on.
+        AutoDeleteGroup.onPeerJoined(temp_group_identifier, group_peer_pubkey);
         // update_savedata_file_wrapper_throttled();
         update_savedata_file_wrapper();
     }
@@ -9653,6 +9180,8 @@ public class MainActivity extends AppCompatActivity
         // KHANDAQ (0.2.56): toxcore drops what was still queued to this peer (NgcHistoryServeLedger).
         NgcHistoryServeLedger.onPeerExited(temp_group_identifier, exit_peer_pubkey, System.currentTimeMillis(),
                                            SystemClock.uptimeMillis());
+        // KHANDAQ (inbox #137): a new member's attempt goes on without a member that left.
+        NewMemberHistoryClient.onPeerLeft(group_number, exit_peer_pubkey);
         // KHANDAQ (QA live, F11): toxcore sends the same QUIT when a member leaves and when its app closes. The
         // member that leaves sends a leave notice first; without one, the exit is an app that closed.
         final boolean said_it_was_leaving = HelperGroup.take_group_leave_notice(temp_group_identifier,
@@ -9667,7 +9196,9 @@ public class MainActivity extends AppCompatActivity
         // a leave (with its notice) or a kick -> not a member anymore, drop from members DB
         HelperGroup.remove_group_peer_from_db_on_exit(group_number, temp_group_identifier, exit_peer_pubkey,
                                                       a_Tox_Group_Exit_Type, said_it_was_leaving);
-        HelperGroup.sync_group_peers_from_tox_to_db(group_number);
+        // KHANDAQ (task 19A, PWR-02): the member who went is written above, and no one else: the exit read toxcore's
+        // whole list of peers into the database again, about 3 600 calls into toxcore with 500 online. The maintenance
+        // reads the whole list every 30 s.
         HelperGroup.on_group_members_changed(temp_group_identifier);
         update_group_in_friendlist(temp_group_identifier);
         update_group_in_groupmessagelist(temp_group_identifier, true);
@@ -9699,9 +9230,13 @@ public class MainActivity extends AppCompatActivity
         {
             peer_role = ToxVars.Tox_Group_Role.TOX_GROUP_ROLE_OBSERVER.value;
         }
+        // KHANDAQ (inbox #138): the name the group kept, read before the row takes the new one, tells a rename from
+        // the same name sent again.
+        final String kept_name = HelperGroup.group_peer_kept_raw_name(temp_group_identifier, group_peer_pubkey);
         update_group_peer_in_db(group_number, temp_group_identifier, peer_id, group_peer_pubkey, peer_role);
         update_group_in_groupmessagelist(temp_group_identifier);
-        HelperGroup.notify_group_peer_name_changed(group_number, peer_id);
+        AirGroupDossierActivity.groupChanged(temp_group_identifier);
+        HelperGroup.notify_group_peer_name_changed(group_number, peer_id, kept_name);
         update_savedata_file_wrapper();
     }
 
@@ -9726,6 +9261,15 @@ public class MainActivity extends AppCompatActivity
         final String group_identifier = tox_group_by_groupnum__wrapper(group_number);
 
         set_group_active(group_identifier);
+        // KHANDAQ (GRP-05, GRP-10): in, with the group's state: nothing of a refusal or an invitation is kept now.
+        HelperGroup.on_group_let_us_in(group_identifier);
+        // KHANDAQ (GRP-05, section 6, rule 6): the group's state came: its own privacy, which no callback says when it is
+        // toxcore's default (public) too.
+        update_group_in_db_privacy_state(group_identifier, tox_group_get_privacy_state(group_number));
+        AirGroupDossierActivity.privacyChanged(group_identifier);
+        GroupInfoActivity.privacyChanged(group_identifier);
+        // KHANDAQ (inbox #137): connected now, a new member's attempt may ask.
+        NewMemberHistoryClient.onPeersChanged(group_number);
         // KHANDAQ (testers' ideas, 0.2.67): in the four languages, as the lines of other members joining are.
         add_system_message_to_group_chat(group_identifier, HelperGroup.group_joined_line());
         update_savedata_file_wrapper();
@@ -9804,9 +9348,16 @@ public class MainActivity extends AppCompatActivity
                 // line said "peer 3 changed role to" and toxcore's name of the event.
                 add_system_message_to_group_chat(group_identifier,
                         HelperGroup.group_role_line(group_number, target_peer_id, a_Tox_Group_Mod_Event));
+                // KHANDAQ (MSG-07): made an observer, our reactions that never went are taken off; toxcore sends none.
+                if ((target_role == ToxVars.Tox_Group_Role.TOX_GROUP_ROLE_OBSERVER.value)
+                    && (target_peer_id == tox_group_self_get_peer_id(group_number)))
+                {
+                    HelperMessageReaction.dropOwnUnsentGroupReactionsLater(group_identifier);
+                }
             }
 
             update_group_in_groupmessagelist(group_identifier);
+            AirGroupDossierActivity.groupChanged(group_identifier);
             update_savedata_file_wrapper();
         }
         catch(Exception e)
@@ -9839,21 +9390,8 @@ public class MainActivity extends AppCompatActivity
         {
             HelperGroup.schedule_group_auto_reconnect(group_number, conn_group_identifier);
             update_group_in_groupmessagelist(conn_group_identifier, true);
-        }
-
-        try
-        {
-            if (group_message_list_activity != null)
-            {
-                if (group_message_list_activity.get_current_group_id().equals(tox_group_by_groupnum__wrapper(group_number)))
-                {
-                    group_message_list_activity.set_group_connection_status_icon();
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
+            // KHANDAQ (inbox #81): the open conversation with a contact online only in this group says so no more.
+            AirRepository.requestChatRefresh();
         }
 
         update_savedata_file_wrapper();
@@ -9878,10 +9416,14 @@ public class MainActivity extends AppCompatActivity
         }
         update_group_in_friendlist(group_identifier);
         update_group_in_groupmessagelist(group_identifier);
+        AirGroupDossierActivity.groupChanged(group_identifier);
         update_savedata_file_wrapper();
     }
 
-    /** Routes chunked NGC file transfer packets (0x12 begin / 0x13 chunk / 0x14 request). */
+    /**
+     * Routes chunked NGC file transfer packets (0x12 begin / 0x13 chunk / 0x14 request). KHANDAQ (task 14,
+     * docs/LARGE-FILES.md section 3): of version 0x01, and of version 0x02 for a file over 200 MiB.
+     */
     private static boolean routeNgcChunkedFileTransferPacket(final long group_number, final long peer_id,
                                                              final byte[] data, final long length)
     {
@@ -9892,7 +9434,7 @@ public class MainActivity extends AppCompatActivity
         }
         if (data[0] != (byte) 0x66 || data[1] != (byte) 0x77 || data[2] != (byte) 0x88
                 || data[3] != (byte) 0x11 || data[4] != (byte) 0x34 || data[5] != (byte) 0x35
-                || data[6] != (byte) 0x1)
+                || (data[6] != NgcGroupFileTransfer.VERSION_V1 && data[6] != NgcGroupFileTransfer.VERSION_V2))
         {
             return false;
         }
@@ -9941,12 +9483,56 @@ public class MainActivity extends AppCompatActivity
             return;
         }
 
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.2, rule 5): a member asks not to be shown online, or no
+        // longer
+        // does. Before the mute check: a member muted or hidden here stays in the member list with their presence.
+        if (OnlineAsks.onMemberPacket(group_number, peer_id, data, length))
+        {
+            return;
+        }
+
+        // KHANDAQ (inbox #137): the founder's setting History for new members, said to the whole group (02 66).
+        if (NewMemberHistory.is(data, length, NewMemberHistory.PKT_SETTING))
+        {
+            NewMemberHistorySetting.onPacket(group_number, peer_id, data, length);
+            return;
+        }
+
+        // KHANDAQ (docs/GROUP-PHOTO.md): the group's photo, 02 6A to 02 6C, before the mute check: the photo is the
+        // group's, as its topic is (rule 14).
+        if (GroupPhotos.isOurs(data, length))
+        {
+            GroupPhotos.onPacket(group_number, peer_id, data, length);
+            return;
+        }
+
         // check for muted or kicked peers
         if (is_group_muted_or_kicked_peer(group_number, peer_id))
         {
             return;
         }
         // check for muted or kicked peers
+
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6): the end of a member's message, from its author.
+        if (AutoDeleteGroup.isEnd(data, length))
+        {
+            AutoDeleteGroup.onEndPacket(group_number, peer_id, data, length, false);
+            return;
+        }
+
+        // KHANDAQ (MSG-35, docs/MESSAGE-TIME-AND-EDITS.md section 2.5): when a member's text that waited was written.
+        if (GroupWrittenTime.isWritten(data, length))
+        {
+            GroupWrittenTime.onPacket(group_number, peer_id, data, length);
+            return;
+        }
+
+        // KHANDAQ (task 40, DESIGN-ngc-signed-history-sync.md section 11): a member's signature of a text it sent.
+        if (GroupLiveSignature.isLiveSignature(data, length))
+        {
+            GroupLiveSignature.onPacket(group_number, peer_id, data, length);
+            return;
+        }
 
         // KHANDAQ (audit #2 finding 1, step 3): history-signing-key announcement, protocol version
         // 0x02. Checked before everything else because it is an exact-length packet (112 bytes) and
@@ -9990,6 +9576,14 @@ public class MainActivity extends AppCompatActivity
                 (data[6] == (byte) 0x1) && (data[7] == HelperMessageReaction.NGC_PKT_MSG_REACTION))
             {
                 HelperMessageReaction.handleIncomingGroupReaction(group_number, peer_id, data, (int) length);
+                return;
+            }
+            // KHANDAQ (owner, 28.11): the reply a member's file was sent with (same NGC header family)
+            if ((data[0] == (byte) 0x66) && (data[1] == (byte) 0x77) && (data[2] == (byte) 0x88) &&
+                (data[3] == (byte) 0x11) && (data[4] == (byte) 0x34) && (data[5] == (byte) 0x35) &&
+                (data[6] == (byte) 0x1) && (data[7] == HelperFileReply.NGC_PKT_FILE_REPLY))
+            {
+                HelperFileReply.handleIncomingGroupPacket(group_number, peer_id, data, (int) length);
                 return;
             }
         }
@@ -10141,12 +9735,43 @@ public class MainActivity extends AppCompatActivity
         {
         }
 
+        // KHANDAQ (PRS-02): what the member asks of who sees them online, as toxcore says we joined to them, or they to
+        // us: it may come before that. Before the mute check, as above.
+        if (OnlineAsks.onMemberPacket(group_number, peer_id, data, length))
+        {
+            return;
+        }
+
+        // KHANDAQ (docs/GROUP-PHOTO.md): the group's photo, 02 6A to 02 6C, before the mute check (rule 14), and
+        // before the size check below: a photo is up to 36,741 bytes.
+        if (GroupPhotos.isOurs(data, length))
+        {
+            GroupPhotos.onPacket(group_number, peer_id, data, length);
+            return;
+        }
+
         // check for muted or kicked peers
         if (is_group_muted_or_kicked_peer(group_number, peer_id))
         {
             return;
         }
         // check for muted or kicked peers
+
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md sections 6 and 8): the end of a message, from its author again after
+        // we joined, or relayed before a row of the history a member serves us.
+        if (AutoDeleteGroup.isEnd(data, length))
+        {
+            AutoDeleteGroup.onEndPacket(group_number, peer_id, data, length, true);
+            return;
+        }
+
+        // KHANDAQ (inbox #137): the history for new members, 02 60 to 02 66 (docs/DESIGN-history-new-members.md),
+        // before the size check below: a preview (02 62) is up to 37,077 bytes.
+        if (NewMemberHistory.isOurs(data, length))
+        {
+            NewMemberHistoryClient.route(group_number, peer_id, data, length);
+            return;
+        }
 
         if (routeNgcChunkedFileTransferPacket(group_number, peer_id, data, length))
         {
@@ -10194,15 +9819,30 @@ public class MainActivity extends AppCompatActivity
             // (GroupContactExchange, packets 01 61 and 01 62). Exactly 54 bytes; anything else is dropped there.
             if (GroupContactPackets.isContactPacket(data, length))
             {
-                GroupContactExchange.onPacket(group_number, peer_id, data, length);
+                // KHANDAQ (parity GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 7): an offer of a member hidden
+                // here is not taken, as one of a blocked key; their accept of an offer we made is.
+                if (GroupHiddenMembers.takesContactPacket(
+                        HelperGroup.tox_group_by_groupnum__wrapper(group_number),
+                        HelperGroup.tox_group_peer_get_public_key__wrapper(group_number, peer_id), data, length))
+                {
+                    GroupContactExchange.onPacket(group_number, peer_id, data, length);
+                }
+                return;
+            }
+
+            // KHANDAQ (owner, 28.11): the reply a member's file was sent with, to us alone after its BEGIN.
+            if ((data[6] == (byte) 0x1) && (data[7] == HelperFileReply.NGC_PKT_FILE_REPLY))
+            {
+                HelperFileReply.handleIncomingGroupPacket(group_number, peer_id, data, (int) length);
                 return;
             }
 
             if ((data[6] == (byte)0x1) && (data[7] == (byte)0x1))
             {
                 // HelperGeneric.logI(TAG, "group_custom_private_packet_cb: got ngch_request");
-                int privacy_state = tox_group_get_privacy_state(group_number);
-                if (privacy_state == ToxVars.TOX_GROUP_PRIVACY_STATE.TOX_GROUP_PRIVACY_STATE_PUBLIC.value)
+                // KHANDAQ (12.12.2026, rule 38): a member's 01 01 may come as soon as it shook hands with us, before
+                // the group's shared state: only a public group whose state this device has answers it.
+                if (NgcHistoryPrivacy.servesRecent(group_number))
                 {
                     // KHANDAQ (0.2.56): the member asked; its next serve is full unless it had one a few minutes
                     // ago (NgcHistoryServeLedger). Noted before the serve, which the request cooldown may drop.
@@ -10380,11 +10020,6 @@ public class MainActivity extends AppCompatActivity
         AirNewGroupActivity.open(this, false);
     }
 
-    void open_settings_screen()
-    {
-        switchMainTab(R.id.bottom_nav_settings);
-    }
-
     /** KHANDAQ (redesign, E15): New group, with "By invitation only" chosen. */
     public void show_create_private_group(@Nullable View view)
     {
@@ -10400,12 +10035,31 @@ public class MainActivity extends AppCompatActivity
                 return;
             }
 
+            // KHANDAQ (redesign v2, W7): Back comes back to the tab it is opened from.
+            if (currentMainTab != R.id.bottom_nav_profile)
+            {
+                profileOpenedFrom = AirTabs.Tab.ofId(currentMainTab);
+            }
             switchMainTab(R.id.bottom_nav_profile);
         }
         catch (Exception e)
         {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): Settings on Privacy, where "Who sees that I'm online" stands:
+     * the button of the empty filter Online while Nobody is chosen there.
+     */
+    void openPrivacySettings()
+    {
+        if (settingsFragment != null)
+        {
+            // Before the switch, which takes the title and the up arrow of the bar from the open section.
+            settingsFragment.openSection(SettingsSection.PRIVACY);
+        }
+        switchMainTab(R.id.bottom_nav_settings);
     }
 
     void exit_application_from_menu()
@@ -10469,7 +10123,7 @@ public class MainActivity extends AppCompatActivity
             profileFragment = new ProfileTabFragment();
             airFragment = new AirFragment();
 
-            getSupportFragmentManager().beginTransaction()
+            final FragmentTransaction screens = getSupportFragmentManager().beginTransaction()
                     .add(R.id.main_fragment_container, contactsFragment, "tab_contacts")
                     .add(R.id.main_fragment_container, chatsFragment, "tab_chats")
                     .add(R.id.main_fragment_container, settingsFragment, "tab_settings")
@@ -10478,12 +10132,13 @@ public class MainActivity extends AppCompatActivity
                     .hide(contactsFragment)
                     .hide(chatsFragment)
                     .hide(settingsFragment)
-                    .hide(profileFragment)
-                    // KHANDAQ: onCreateContinue() may run from the async DB-init callback AFTER the
-                    // activity already saved its state (e.g. screen locked during startup), where a
-                    // plain commit() throws "Can not perform this action after onSaveInstanceState".
-                    // This is the initial tab setup (no back stack), so allowing state loss is safe.
-                    .commitAllowingStateLoss();
+                    .hide(profileFragment);
+            addTabPages(screens, false);
+            // KHANDAQ: onCreateContinue() may run from the async DB-init callback AFTER the
+            // activity already saved its state (e.g. screen locked during startup), where a
+            // plain commit() throws "Can not perform this action after onSaveInstanceState".
+            // This is the initial tab setup (no back stack), so allowing state loss is safe.
+            screens.commitAllowingStateLoss();
             bindChatFilterPagerListener();
         }
         else
@@ -10493,14 +10148,20 @@ public class MainActivity extends AppCompatActivity
             settingsFragment = (SettingsTabFragment) getSupportFragmentManager().findFragmentByTag("tab_settings");
             profileFragment = (ProfileTabFragment) getSupportFragmentManager().findFragmentByTag("tab_profile");
             airFragment = (AirFragment) getSupportFragmentManager().findFragmentByTag("tab_air");
+            final FragmentTransaction screens = getSupportFragmentManager().beginTransaction();
             if (airFragment == null)
             {
                 airFragment = new AirFragment();
-                getSupportFragmentManager().beginTransaction()
-                        .add(R.id.main_fragment_container, airFragment, "tab_air")
-                        .commitAllowingStateLoss();
+                screens.add(R.id.main_fragment_container, airFragment, "tab_air");
             }
-            currentMainTab = savedInstanceState.getInt("current_main_tab", R.id.main_screen_air);
+            addTabPages(screens, true);
+            screens.commitAllowingStateLoss();
+            // KHANDAQ (redesign v2): the tab kept by its name; a state without one (My profile, an older build) by
+            // the screen's id, as before.
+            final AirTabs.Tab kept = AirTabs.Tab.named(savedInstanceState.getString(STATE_MAIN_TAB));
+            currentMainTab = kept != null ? kept.id
+                                          : savedInstanceState.getInt("current_main_tab", R.id.main_screen_air);
+            profileOpenedFrom = AirTabs.Tab.named(savedInstanceState.getString(STATE_PROFILE_FROM));
             bindChatFilterPagerListener();
         }
 
@@ -10508,9 +10169,9 @@ public class MainActivity extends AppCompatActivity
             switchMainTab(item.getItemId());
             return true;
         });
-        // KHANDAQ (redesign, Air): no tab bar. Air is the main screen; settings and the profile open from
-        // its header and come back with the up arrow or Back.
+        // KHANDAQ (redesign, Air): the old tab bar stays gone; the bottom tabs of the redesign v2 are AirTabBar's.
         bottomNavigationView.setVisibility(View.GONE);
+        setUpTabBar();
 
         if (savedInstanceState == null && getIntent() != null
             && getIntent().getBooleanExtra(EXTRA_OPEN_SETTINGS, false))
@@ -10524,6 +10185,50 @@ public class MainActivity extends AppCompatActivity
         ProfileTabConnectionIndicator.updateAsync();
         MainHeaderBrandingHelper.update(this);
         ProfileTabAvatarHelper.updateAsync();
+        // KHANDAQ (inbox #220): the start's waiting picture goes once the screen is set up, after the transaction of
+        // the tabs above (posted before this), so the next frame is the main screen itself.
+        final View startCover = findViewById(R.id.main_start_cover);
+        if (startCover != null)
+        {
+            startCover.post(() -> hideStartCover(startCover));
+        }
+    }
+
+    /**
+     * KHANDAQ (19.12.2026): the start's waiting picture over the whole window, its tile in the middle of the window where
+     * the launch screens and the sign-in's launch cover have it (splash_bg). In the layout it stood inside the root's
+     * insets (fitsSystemWindows), under the status bar: its tile came 12dp lower than theirs, and jumped as it came.
+     */
+    static void coverWholeWindow(@NonNull final Activity activity)
+    {
+        final View cover = activity.findViewById(R.id.main_start_cover);
+        if ((cover == null) || !(cover.getParent() instanceof ViewGroup))
+        {
+            return;
+        }
+        ((ViewGroup) cover.getParent()).removeView(cover);
+        ((ViewGroup) activity.getWindow().getDecorView()).addView(cover, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /**
+     * KHANDAQ (launch, 18.12.2026, the owner's "so the app opens smoothly"): the waiting picture fades over the main
+     * screen, which takes touches at once and waits for nothing; with the system's animations off it simply goes.
+     */
+    static void hideStartCover(@NonNull final View startCover)
+    {
+        startCover.setClickable(false);
+        if (AirUi.reducedMotion())
+        {
+            startCover.setVisibility(View.GONE);
+            return;
+        }
+        startCover.animate()
+                  .alpha(0f)
+                  .setDuration(AirUi.duration(startCover.getContext(), R.integer.kq_dur_layout))
+                  .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                  .withEndAction(() -> startCover.setVisibility(View.GONE))
+                  .start();
     }
 
     private void setupChatFilterTabs()
@@ -10692,10 +10397,12 @@ public class MainActivity extends AppCompatActivity
             return;
         }
 
-        // KHANDAQ (redesign, Air): chats and contacts are one list now. Settings and the profile are the only
-        // other screens; anything else (the old tabs, a state saved by an older build) lands on Air.
-        final int tabId = (requestedTabId == R.id.bottom_nav_settings || requestedTabId == R.id.bottom_nav_profile)
-                          ? requestedTabId : R.id.main_screen_air;
+        // KHANDAQ (redesign, Air): chats and contacts are one list now. The tabs whose page is there (AirTabs) and
+        // the profile are the other screens; anything else (the old tabs, a tab whose page this build has not, a
+        // state saved by an older build) lands on Air.
+        final AirTabs.Tab asked = AirTabs.Tab.ofId(requestedTabId);
+        final int tabId = requestedTabId == R.id.bottom_nav_profile
+                          || (asked != null && tabPages.get(asked) != null) ? requestedTabId : R.id.main_screen_air;
         currentMainTab = tabId;
         final FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
         transaction.hide(contactsFragment);
@@ -10703,10 +10410,21 @@ public class MainActivity extends AppCompatActivity
         transaction.hide(settingsFragment);
         transaction.hide(profileFragment);
         transaction.hide(airFragment);
+        for (final Map.Entry<AirTabs.Tab, androidx.fragment.app.Fragment> page : tabPages.entrySet())
+        {
+            if (page.getValue() != airFragment && page.getValue() != settingsFragment)
+            {
+                transaction.hide(page.getValue());
+            }
+        }
 
         if (tabId == R.id.main_screen_air)
         {
             transaction.show(airFragment);
+        }
+        else if (tabId == R.id.air_tab_contacts || tabId == R.id.air_tab_calls)
+        {
+            transaction.show(tabPages.get(asked));
         }
         else if (tabId == R.id.bottom_nav_contacts)
         {
@@ -10727,6 +10445,8 @@ public class MainActivity extends AppCompatActivity
             transaction.show(profileFragment);
         }
 
+        // KHANDAQ (redesign v2): the pages hear the switch once it is done, their views shown or hidden.
+        transaction.runOnCommit(this::tellTabPages);
         // KHANDAQ: tab switches (incl. the initial one during async startup) must survive a
         // state-saved activity — show/hide of tabs has no back stack, so state loss is safe.
         transaction.commitAllowingStateLoss();
@@ -10734,29 +10454,215 @@ public class MainActivity extends AppCompatActivity
         updateMainBackCallback();
     }
 
+    /**
+     * KHANDAQ (redesign v2): the pages of the tabs besides Chats and Settings (AirTabs.create), each added once and
+     * hidden in {@code transaction}; after a rebuild the FragmentManager gives them back by their tags, and a page
+     * that came with this build since is added.
+     */
+    private void addTabPages(@NonNull final FragmentTransaction transaction, final boolean restoring)
+    {
+        tabPages.clear();
+        if (airFragment != null)
+        {
+            tabPages.put(AirTabs.Tab.CHATS, airFragment);
+        }
+        if (settingsFragment != null)
+        {
+            tabPages.put(AirTabs.Tab.SETTINGS, settingsFragment);
+        }
+        for (final AirTabs.Tab tab : AirTabs.Tab.values())
+        {
+            if (tab == AirTabs.Tab.CHATS || tab == AirTabs.Tab.SETTINGS)
+            {
+                continue;
+            }
+            androidx.fragment.app.Fragment page = restoring ? getSupportFragmentManager().findFragmentByTag(tab.tag)
+                                                            : null;
+            if (page == null)
+            {
+                page = AirTabs.create(tab);
+                if (page == null)
+                {
+                    continue;
+                }
+                transaction.add(R.id.main_fragment_container, page, tab.tag).hide(page);
+            }
+            tabPages.put(tab, page);
+        }
+    }
+
+    /** KHANDAQ (redesign v2): the bar with the tabs that have a page, in their order; a tap switches or reselects. */
+    private void setUpTabBar()
+    {
+        airTabBar = findViewById(R.id.air_tab_bar);
+        if (airTabBar == null)
+        {
+            return;
+        }
+        final List<AirTabs.Tab> shown = new ArrayList<>(tabPages.keySet());
+        airTabBar.setTabs(shown);
+        airTabBar.setListener(this::onTabChosen);
+        // The keyboard up (a search of a page): the bar steps out of its way, as it does not belong over it.
+        airTabBar.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            final androidx.core.view.WindowInsetsCompat insets = androidx.core.view.ViewCompat.getRootWindowInsets(
+                    airTabBar);
+            final boolean keyboard = insets != null && insets.isVisible(
+                    androidx.core.view.WindowInsetsCompat.Type.ime());
+            if (keyboard != keyboardShown)
+            {
+                keyboardShown = keyboard;
+                showTabBar(currentMainTab);
+            }
+        });
+    }
+
+    /** KHANDAQ (redesign v2): a tab tapped: its page, or, for the tab on screen, back to the page's start. */
+    private void onTabChosen(@NonNull final AirTabs.Tab tab)
+    {
+        if (tab.id == currentMainTab)
+        {
+            final AirTabPage page = tabPage(currentMainTab);
+            if (page != null)
+            {
+                page.onTabReselected();
+            }
+            return;
+        }
+        switchMainTab(tab.id);
+    }
+
+    /** The page of the tab of that main-screen id, null for a screen that is no tab or a page that is no AirTabPage. */
+    @Nullable
+    private AirTabPage tabPage(final int tabId)
+    {
+        final AirTabs.Tab tab = AirTabs.Tab.ofId(tabId);
+        final androidx.fragment.app.Fragment page = tab == null ? null : tabPages.get(tab);
+        return page instanceof AirTabPage ? (AirTabPage) page : null;
+    }
+
+    /**
+     * KHANDAQ (redesign v2): tells the pages what is on screen: the page of the current tab while the activity is in
+     * the foreground and its view shows, none otherwise; the one before hears it is hidden first.
+     */
+    private void tellTabPages()
+    {
+        AirTabPage now = main_activity_resumed ? tabPage(currentMainTab) : null;
+        if (now != null)
+        {
+            final androidx.fragment.app.Fragment page = (androidx.fragment.app.Fragment) now;
+            if (!page.isAdded() || page.isHidden() || page.getView() == null)
+            {
+                // Not shown yet: the switch that shows it tells it once it is done.
+                now = null;
+            }
+        }
+        if (now == pageOnScreen)
+        {
+            return;
+        }
+        final AirTabPage before = pageOnScreen;
+        pageOnScreen = now;
+        if (before != null)
+        {
+            before.onTabHidden();
+        }
+        if (now != null)
+        {
+            now.onTabShown();
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2): the tab bar shows over the pages of the tabs, not over My profile or a section of
+     * Settings (screens of their own, with an up arrow, as the kit's subpages have no tabs) and not over the
+     * keyboard; the navigation bar under it takes its ground.
+     */
+    private void showTabBar(final int tabId)
+    {
+        final AirTabs.Tab tab = AirTabs.Tab.ofId(tabId);
+        final boolean section = tabId == R.id.bottom_nav_settings && settingsFragment != null
+                                && settingsFragment.shownSection() != null;
+        final boolean shown = airTabBar != null && tab != null && tabPages.get(tab) != null && !section
+                              && !keyboardShown;
+        if (airTabBar != null)
+        {
+            airTabBar.setSelected(tab);
+            airTabBar.setVisibility(shown ? View.VISIBLE : View.GONE);
+        }
+        if (getSupportActionBar() != null)
+        {
+            getSupportActionBar().setDisplayHomeAsUpEnabled(tabId == R.id.bottom_nav_profile || section);
+        }
+        // KHANDAQ (redesign v2, C02): the navigation bar under the tabs on their field fill (the kit's home bar under
+        // its tabs), under a page on the surface (applyMainSystemBars); the status bar stays on the surface.
+        final int surface = AirUi.color(this, R.color.kq_surface);
+        paintSystemBars(surface, shown ? AirUi.color(this, R.color.kq_field_fill) : surface);
+    }
+
+    /** KHANDAQ (redesign v2): a section of Settings opened or closed: the up arrow and the tab bar follow. */
+    void onSettingsSectionChanged()
+    {
+        if (currentMainTab == R.id.bottom_nav_settings)
+        {
+            applyMainSystemBars();
+            showTabBar(currentMainTab);
+            updateMainBackCallback();
+            showMainBarAction(currentMainTab);
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C11): the action of the header as a glyph, which only the open section of Settings asks
+     * for (SettingsTabFragment.barAction: the reset of Appearance); every other tab has none.
+     */
+    private void showMainBarAction(final int tabId)
+    {
+        final Toolbar toolbar = findViewById(R.id.toolbar);
+        if (toolbar == null)
+        {
+            return;
+        }
+        final AirScreenKit.BarAction action = tabId == R.id.bottom_nav_settings && settingsFragment != null
+                                              ? settingsFragment.barAction() : null;
+        if (action == null)
+        {
+            AirScreenKit.dropBarIcon(toolbar);
+        }
+        else
+        {
+            AirScreenKit.putBarIcon(toolbar, action);
+        }
+    }
+
     private void updateMainToolbarForTab(final int tabId)
     {
         // KHANDAQ (redesign, Air): Air draws its own header, so the toolbar shows only over settings and
-        // the profile, with an up arrow back to Air.
-        final boolean air = tabId == R.id.main_screen_air;
+        // the profile; the pages of Contacts and Calls draw their own top bars as well (AirTabPage).
+        final boolean air = tabId == R.id.main_screen_air || tabId == R.id.air_tab_contacts
+                            || tabId == R.id.air_tab_calls;
         final View header = findViewById(R.id.main_header_container);
         if (header != null)
         {
             header.setVisibility(air ? View.GONE : View.VISIBLE);
-            final int page = ContextCompat.getColor(this, R.color.kq_bg);
-            header.setBackgroundColor(page);
+            // KHANDAQ (task 16, APP-01): in the palette in force. KHANDAQ (redesign v2, C02, C11): the kit's top bar is a
+            // band of the surface, as the top bar of Chats and every page's; the list of Settings lies on the same
+            // surface, a section of Settings and My profile on the ground under it.
+            final int bar = AirUi.color(this, R.color.kq_surface);
+            header.setBackgroundColor(bar);
             final View toolbarView = findViewById(R.id.toolbar);
             if (toolbarView != null)
             {
-                toolbarView.setBackgroundColor(page);
+                toolbarView.setBackgroundColor(bar);
             }
         }
         if (getSupportActionBar() != null)
         {
-            getSupportActionBar().setDisplayHomeAsUpEnabled(!air);
             apply_main_header_icon_tint(findViewById(R.id.toolbar));
         }
-        applyMainSystemBars(air);
+        applyMainSystemBars();
+        // KHANDAQ (redesign v2): the up arrow only over My profile and a section of Settings; the tabs elsewhere.
+        showTabBar(tabId);
+        showMainBarAction(tabId);
 
         // KHANDAQ: header title = current tab name (Figma). The connection state is said in words on Air,
         // on the Network screen and in the Connection row of Settings, not in this header.
@@ -10767,13 +10673,18 @@ public class MainActivity extends AppCompatActivity
         }
         else if (tabId == R.id.bottom_nav_settings)
         {
-            tabTitleRes = R.string.tab_settings;
+            // KHANDAQ (task 19C, G-28): the open section names its screen.
+            tabTitleRes = settingsFragment != null ? settingsFragment.titleRes() : R.string.tab_settings;
         }
         else if (tabId == R.id.bottom_nav_profile)
         {
-            // KHANDAQ (redesign, E17): the profile tab is the You screen, titled as on iOS and as the
-            // "you" block that opens it.
-            tabTitleRes = R.string.air_you;
+            // KHANDAQ (redesign, E17; task 20, F4): the profile tab is My profile, titled as on iOS and the
+            // desktop; the "you" block that opens it keeps "You".
+            tabTitleRes = R.string.air_you_page_title;
+        }
+        else if (AirTabs.Tab.ofId(tabId) != null)
+        {
+            tabTitleRes = AirTabs.Tab.ofId(tabId).label;
         }
         else
         {
@@ -10808,30 +10719,64 @@ public class MainActivity extends AppCompatActivity
 
     /**
      * KHANDAQ (redesign, Air): the system bars take the colour of the screen under them, so Air reads as
-     * one surface from the top edge to the bottom one. The status bar matches the toolbar elsewhere; the
-     * navigation bar is the surface on every main screen now that the tab bar is gone.
+     * one surface from the top edge to the bottom one. KHANDAQ (redesign v2, C02): the kit's colours on every page of
+     * the main screen: the status bar on the surface of the top bar under it (Chats, Contacts and Calls draw theirs,
+     * Settings and My profile have the header), the navigation bar on the surface, as the kit's home bar of a page,
+     * or on the field fill of the tabs while they show (showTabBar).
      */
-    private void applyMainSystemBars(final boolean air)
+    private void applyMainSystemBars()
     {
         final android.view.Window window = getWindow();
         if (window == null)
         {
             return;
         }
-        // Settings and the profile sit on the page colour, header included (redesign, E18).
-        final int bars = ContextCompat.getColor(this, air ? R.color.kq_surface : R.color.kq_bg);
-        window.setStatusBarColor(bars);
-        window.setNavigationBarColor(bars);
+        // KHANDAQ (task 16, APP-01): in the palette in force (AirUi.color); the resource is Air's in every theme.
+        final int bars = AirUi.color(this, R.color.kq_surface);
+        paintSystemBars(bars, bars);
         final androidx.core.view.WindowInsetsControllerCompat insets =
                 androidx.core.view.WindowCompat.getInsetsController(window, window.getDecorView());
         insets.setAppearanceLightStatusBars(!is_nightmode_active(this));
         insets.setAppearanceLightNavigationBars(!is_nightmode_active(this));
     }
 
+    /**
+     * KHANDAQ (redesign v2, C02): the colours under the status bar and the navigation bar: the window's, and edge to edge
+     * (Android 16 for an app that targets it), where the window paints neither, the strips of the ground of the view
+     * that takes the bars as its padding (AirBarStrips): the root of this screen, which fits the system windows, or
+     * AppCompat's frame around it (action_bar_root), which fits them too and takes them first when it is given them.
+     * Each paints its own padding; the other has none, and its ground stays under what covers it.
+     */
+    @SuppressWarnings("deprecation")
+    private void paintSystemBars(@ColorInt final int statusBar, @ColorInt final int navigationBar)
+    {
+        final android.view.Window window = getWindow();
+        if (window != null)
+        {
+            window.setStatusBarColor(statusBar);
+            window.setNavigationBarColor(navigationBar);
+        }
+        for (final int id : new int[]{R.id.main_root, androidx.appcompat.R.id.action_bar_root})
+        {
+            final View fits = findViewById(id);
+            if (fits == null)
+            {
+                continue;
+            }
+            if (fits.getBackground() instanceof AirBarStrips)
+            {
+                ((AirBarStrips) fits.getBackground()).setColours(statusBar, navigationBar);
+            }
+            else
+            {
+                fits.setBackground(new AirBarStrips(fits, statusBar, navigationBar));
+            }
+        }
+    }
+
     void toggleDarkModeFromToolbar()
     {
-        final SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(this);
-        final String currentValue = settings.getString("dark_mode_pref", "0");
+        final String currentValue = ProfileAppearance.choice();
         final String nextValue;
 
         if ("1".equals(currentValue) || ("0".equals(currentValue) && is_nightmode_active(this)))
@@ -10880,6 +10825,17 @@ public class MainActivity extends AppCompatActivity
     {
         super.onSaveInstanceState(outState);
         outState.putInt("current_main_tab", currentMainTab);
+        // KHANDAQ (redesign v2): the tab by its name too, which another build reads the same.
+        final AirTabs.Tab tab = AirTabs.Tab.ofId(currentMainTab);
+        if (tab != null)
+        {
+            outState.putString(STATE_MAIN_TAB, tab.key);
+        }
+        // KHANDAQ (redesign v2, W7): and the tab My profile goes back to.
+        if (profileOpenedFrom != null)
+        {
+            outState.putString(STATE_PROFILE_FROM, profileOpenedFrom.key);
+        }
     }
 
     static void update_main_profile_bar()
@@ -10893,8 +10849,9 @@ public class MainActivity extends AppCompatActivity
 
             if (main_profile_name != null)
             {
-                String display_name = global_my_name;
-                if ((display_name == null) || (display_name.trim().isEmpty()))
+                // KHANDAQ (docs/NAMES.md §7): our own name through the same display path as any other, cleaned.
+                String display_name = NameRules.sanitizeIncomingName(global_my_name);
+                if (display_name.isEmpty())
                 {
                     display_name = main_activity_s.getString(R.string.title_activity_profile);
                 }
@@ -10927,26 +10884,12 @@ public class MainActivity extends AppCompatActivity
      * of 0.2.45 left the deleted profile's file store and Tox save behind, so the next profile met exactly
      * this. Now the session is logged out and the failure is noted, so the next start shows the sign-in
      * page with the reason and Delete and create new instead of opening into the same failure. The process
-     * ends so that start is a fresh one, with nothing half-open; the start wrapper comes back by itself.
+     * ends so that start is a fresh one, with nothing half-open; the start wrapper comes back by itself. The sign-in,
+     * which opens the database since task 16, does the same through the same steps (ProfileStore.notOpened).
      */
     void show_profile_not_opened()
     {
-        Log.w(TAG, "profile not opened: back to sign-in");
-        CheckPasswordActivity.noteProfileNotOpened(this);
-        try
-        {
-            final Intent restart = new Intent(getApplicationContext(), StartMainActivityWrapper.class);
-            restart.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivity(restart);
-        }
-        catch (Exception e)
-        {
-            Log.i(TAG, "profile not opened: restart:EE:" + e.getMessage());
-            show_wrong_credentials();
-            finish();
-            return;
-        }
-        System.exit(0);
+        ProfileStore.notOpened(this);
     }
 
     @Override
@@ -11061,7 +11004,7 @@ public class MainActivity extends AppCompatActivity
                 {
                     email_app.printStackTrace();
                     HelperGeneric.logI(TAG, "email:" + "Error starting Email App");
-                    new AlertDialog.Builder(c).setMessage(
+                    new ScreenshotGuard.DialogBuilder(c).setMessage(
                             R.string.MainActivity_error_starting_email_app).setPositiveButton(
                             R.string.MainActivity_button_ok, null).show();
                 }
@@ -11069,7 +11012,7 @@ public class MainActivity extends AppCompatActivity
             else
             {
                 HelperGeneric.logI(TAG, "email:" + "No Email App found");
-                new AlertDialog.Builder(c).setMessage(R.string.MainActivity_no_email_app_found).setPositiveButton(
+                new ScreenshotGuard.DialogBuilder(c).setMessage(R.string.MainActivity_no_email_app_found).setPositiveButton(
                         R.string.MainActivity_button_ok, null).show();
             }
         }
@@ -11125,6 +11068,88 @@ public class MainActivity extends AppCompatActivity
     }
 
     final static char[] hexArray = "0123456789ABCDEF".toCharArray();
+
+    /**
+     * The files of a message of a chat with a person that go with it from this device: the copy made of a file of
+     * ours for sending, and a file of theirs in the encrypted store, each with its FileDB row. Delete for me and
+     * auto-delete (docs/AUTO-DELETE.md section 7) take them so. The person's own original is never touched.
+     */
+    static void delete_files_of_message(final Message m_to_delete)
+    {
+        // ---------- delete fileDB if this message is an outgoing file ----------
+        if (m_to_delete.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+        {
+            if (m_to_delete.direction == 1)
+            {
+                try
+                {
+                    // cleanup duplicated outgoing files from provider here ************
+                    if (m_to_delete.storage_frame_work == false)
+                    {
+                        if (m_to_delete.filename_fullpath.startsWith(SD_CARD_FILES_OUTGOING_WRAPPER_DIR))
+                        {
+                            // HINT: real file (no storage framework) and correct directory, delete the file now
+                            try
+                            {
+                                // KHANDAQ (0.2.56): a copy still being written for sending stops first.
+                                HelperFiletransfer.stop_outgoing_copy(m_to_delete);
+                                // KHANDAQ (QA live, F4): with the copy goes the folder of its own it lies in.
+                                HelperFiletransfer.delete_outgoing_copy(m_to_delete.filename_fullpath);
+                            }
+                            catch (Exception e)
+                            {
+                            }
+                        }
+                    }
+                    // FileDB file_ = orma.selectFromFileDB().idEq(m_to_delete.filedb_id).get(0);
+                    orma.deleteFromFileDB().idEq(m_to_delete.filedb_id).execute();
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                    HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE4:" + e.getMessage());
+                }
+            }
+        }
+        // ---------- delete fileDB if this message is an outgoing file ----------
+
+        // ---------- delete fileDB and VFS file if this message is an incoming file ----------
+        if (m_to_delete.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+        {
+            if (m_to_delete.direction == 0)
+            {
+                try
+                {
+                    FileDB file_ = (FileDB) orma.selectFromFileDB().idEq(m_to_delete.filedb_id).get(0);
+
+                    try
+                    {
+                        info.guardianproject.iocipher.File f_vfs = new info.guardianproject.iocipher.File(
+                                file_.path_name + "/" + file_.file_name);
+
+                        if (f_vfs.exists())
+                        {
+                            f_vfs.delete();
+                        }
+                    }
+                    catch (Exception e6)
+                    {
+                        e6.printStackTrace();
+                        HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE5:" + e6.getMessage());
+                    }
+
+                    orma.deleteFromFileDB().idEq(m_to_delete.filedb_id).execute();
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                    HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE4:" + e.getMessage());
+                }
+            }
+        }
+
+        // ---------- delete fileDB and VFS file if this message is an incoming file ----------
+    }
 
     static class delete_selected_messages_asynchtask extends AsyncTask<Void, Void, String>
     {
@@ -11195,79 +11220,8 @@ public class MainActivity extends AppCompatActivity
                         }
                     }
 
-                    // ---------- delete fileDB if this message is an outgoing file ----------
-                    if (m_to_delete.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
-                    {
-                        if (m_to_delete.direction == 1)
-                        {
-                            try
-                            {
-                                // cleanup duplicated outgoing files from provider here ************
-                                if (m_to_delete.storage_frame_work == false)
-                                {
-                                    if (m_to_delete.filename_fullpath.startsWith(SD_CARD_FILES_OUTGOING_WRAPPER_DIR))
-                                    {
-                                        // HINT: real file (no storage framework) and correct directory, delete the file now
-                                        try
-                                        {
-                                            // KHANDAQ (0.2.56): a copy still being written for sending stops first.
-                                            HelperFiletransfer.stop_outgoing_copy(m_to_delete);
-                                            // KHANDAQ (QA live, F4): with the copy goes the folder of its own it lies in.
-                                            HelperFiletransfer.delete_outgoing_copy(m_to_delete.filename_fullpath);
-                                        }
-                                        catch (Exception e)
-                                        {
-                                        }
-                                    }
-                                }
-                                // FileDB file_ = orma.selectFromFileDB().idEq(m_to_delete.filedb_id).get(0);
-                                orma.deleteFromFileDB().idEq(m_to_delete.filedb_id).execute();
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                                HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE4:" + e.getMessage());
-                            }
-                        }
-                    }
-                    // ---------- delete fileDB if this message is an outgoing file ----------
-
-                    // ---------- delete fileDB and VFS file if this message is an incoming file ----------
-                    if (m_to_delete.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
-                    {
-                        if (m_to_delete.direction == 0)
-                        {
-                            try
-                            {
-                                FileDB file_ = (FileDB) orma.selectFromFileDB().idEq(m_to_delete.filedb_id).get(0);
-
-                                try
-                                {
-                                    info.guardianproject.iocipher.File f_vfs = new info.guardianproject.iocipher.File(
-                                            file_.path_name + "/" + file_.file_name);
-
-                                    if (f_vfs.exists())
-                                    {
-                                        f_vfs.delete();
-                                    }
-                                }
-                                catch (Exception e6)
-                                {
-                                    e6.printStackTrace();
-                                    HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE5:" + e6.getMessage());
-                                }
-
-                                orma.deleteFromFileDB().idEq(m_to_delete.filedb_id).execute();
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                                HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE4:" + e.getMessage());
-                            }
-                        }
-                    }
-
-                    // ---------- delete fileDB and VFS file if this message is an incoming file ----------
+                    // KHANDAQ (task 31): its files, as an auto-delete takes them too (delete_files_of_message).
+                    delete_files_of_message(m_to_delete);
 
                     // ---------- delete the message itself ----------
                     try
@@ -11315,6 +11269,11 @@ public class MainActivity extends AppCompatActivity
 
                             // let message delete animation finish (maybe use yet another asynctask here?) ------------
                             orma.deleteFromMessage().idEq(message_id_to_delete).execute();
+                            // KHANDAQ (inbox #61): for me or for everyone, the chat list row is drawn again from
+                            // the messages left, also when the list is on screen beside the chat.
+                            AirRepository.onFriendMessageDeleted(m_to_delete.tox_friendpubkey);
+                            // KHANDAQ (task 19 B): its marks of the chat list go with it.
+                            ChatBadgeBook.friendMessageGone(m_to_delete.tox_friendpubkey, message_id_to_delete);
                         }
                         catch (Exception e)
                         {
@@ -11410,6 +11369,9 @@ public class MainActivity extends AppCompatActivity
          * with an empty path, because export_directory was only assigned inside a loop that never ran.
          */
         private int saved_count = 0;
+        /** KHANDAQ (task 14, 03.12.2026): the files not written, and of them the ones of ours no longer here. */
+        private int failed_count = 0;
+        private int missing_count = 0;
 
         @Override
         protected String doInBackground(Void... voids)
@@ -11422,25 +11384,33 @@ public class MainActivity extends AppCompatActivity
                 {
                     long mid = (Long) i.next();
                     Message m = (Message) orma.selectFromMessage().idEq(mid).get(0);
-                    FileDB file_ = (FileDB) orma.selectFromFileDB().idEq(m.filedb_id).get(0);
 
                     // KHANDAQ (user video 17.08): write where the user can actually FIND the file.
                     // This used to export into Android/data/<pkg>/files/vfs_export/<pubkey>/, which on
                     // Android 11+ no file manager will show — so even a "successful" save left nothing
                     // the user could open. The bubble's own download button has been doing it properly
                     // for a while (MediaStore → Pictures/Movies/Download + "/Khandaq"); use that.
+                    // KHANDAQ (task 14, 03.12.2026): by the way of Save all, which saves a file of ours too.
                     final Context ctx = weakContext.get();
-                    final String saved_to = HelperGeneric.export_vfs_file_to_public_storage(
-                            ctx, file_.path_name, file_.file_name, m.text);
+                    final String saved_to = MediaAlbumActions.savedTo(ctx, MediaAlbumUi.Cell.ofDirect(ctx, m));
 
                     if ((saved_to != null) && (!saved_to.trim().isEmpty()))
                     {
                         export_directory = saved_to;
                         saved_count++;
                     }
+                    else
+                    {
+                        failed_count++;
+                    }
+                }
+                catch (OwnFileExport.Missing gone)
+                {
+                    missing_count++;
                 }
                 catch (Exception e2)
                 {
+                    failed_count++;
                     e2.printStackTrace();
                     HelperGeneric.logI(TAG, "save_selected_messages_asynchtask:EE1:" + e2.getMessage());
                 }
@@ -11474,15 +11444,19 @@ public class MainActivity extends AppCompatActivity
                 Context c = weakContext.get();
                 // Tell the truth: only claim a save when a file was written, and only name a location
                 // when there is one. The old line printed "exported to:" with nothing after it.
-                if ((saved_count > 0) && (export_directory != null) && (!export_directory.trim().isEmpty()))
+                // KHANDAQ (task 14, 03.12.2026): as Save all says it; a file of ours gone says how many.
+                final MediaAlbumActions.Said said = MediaAlbumActions.said(saved_count, failed_count,
+                                                                           missing_count);
+                if (said == MediaAlbumActions.Said.SAVED)
                 {
+                    // A file written gave export_directory its place.
                     Toast.makeText(c, c.getString(R.string.files_exported_to, export_directory),
                                    Toast.LENGTH_SHORT).show();
                 }
                 else
                 {
                     // E21: a failure stands under the field of the conversation, as for one file.
-                    AirComposerNotice.say(c.getString(R.string.air_file_save_failed), true);
+                    AirComposerNotice.say(MediaAlbumActions.words(c, said, missing_count), true);
                 }
             }
             catch (Exception e4)
@@ -11597,7 +11571,7 @@ public class MainActivity extends AppCompatActivity
                          result.startsWith(Environment.DIRECTORY_DOWNLOADS) ||
                          result.startsWith(Environment.DIRECTORY_MOVIES))
                 {
-                    display_toast_with_context_custom_duration(c, c.getString(R.string.air_file_saved_format, result),
+                    display_toast_with_context_custom_duration(c, c.getString(R.string.air_file_saved_format, NameRules.isolate(result)),
                                                                4500, 0);
                 }
                 else
@@ -11710,12 +11684,12 @@ public class MainActivity extends AppCompatActivity
                          result.startsWith(Environment.DIRECTORY_MOVIES))
                 {
                     display_toast_with_context_custom_duration(c,
-                            c.getString(R.string.air_file_saved_format, result), 4500, 0);
+                            c.getString(R.string.air_file_saved_format, NameRules.isolate(result)), 4500, 0);
                 }
                 else
                 {
                     display_toast_with_context_custom_duration(c,
-                            c.getString(R.string.air_file_saved_app_folder_format, result), 4500, 0);
+                            c.getString(R.string.air_file_saved_app_folder_format, NameRules.isolate(result)), 4500, 0);
                 }
             }
             catch (Exception e4)
@@ -11901,6 +11875,82 @@ public class MainActivity extends AppCompatActivity
         }
     }
 
+    /**
+     * The files of a message of a group that go with it from this device: the copy made of a file of ours for sending
+     * (a copy still being written stops first), and a file of a member in the encrypted store. Delete for me and
+     * auto-delete (docs/AUTO-DELETE.md section 7) take them so. The person's own original is never touched.
+     */
+    static void delete_files_of_group_message(final GroupMessage m_to_delete)
+    {
+        // ---------- delete file if this message is an outgoing file ----------
+        if (m_to_delete.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+        {
+            if (m_to_delete.direction == 1)
+            {
+                try
+                {
+                    // cleanup duplicated outgoing files from provider here ************
+                    if (m_to_delete.storage_frame_work == false)
+                    {
+                        if (m_to_delete.filename_fullpath.startsWith(SD_CARD_FILES_OUTGOING_WRAPPER_DIR))
+                        {
+                            // HINT: real file (no storage framework) and correct directory, delete the file now
+                            try
+                            {
+                                // KHANDAQ (task 14): a copy still being written for sending stops first;
+                                // its end takes away what there is of it (GroupOutgoingCopy).
+                                GroupOutgoingCopy.ACTIVE.cancel(m_to_delete.id);
+                                // KHANDAQ (QA live, F4): with the copy goes the folder of its own it lies in.
+                                HelperFiletransfer.delete_outgoing_copy(m_to_delete.filename_fullpath);
+                            }
+                            catch (Exception e)
+                            {
+                            }
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                    HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE4:" + e.getMessage());
+                }
+            }
+        }
+        // ---------- delete file if this message is an outgoing file ----------
+
+        // ---------- delete VFS file if this message is an incoming file ----------
+        if (m_to_delete.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+        {
+            if (m_to_delete.direction == 0)
+            {
+                try
+                {
+                    // KHANDAQ (P0, 0.2.112): the stored file is deleted only in its folder (HelperFiletransfer
+                    // .stored_name_of), and one a row an earlier version wrote is still found by its full path.
+                    final String name = HelperFiletransfer.stored_name_of(m_to_delete.path_name, m_to_delete.file_name,
+                                                                          m_to_delete.filename_fullpath,
+                                                                          "delete_files_of_group_message");
+                    final String path = name == null ? null
+                                                     : HelperFiletransfer.path_inside_dir_or_null(m_to_delete.path_name,
+                                                                                                  name);
+                    info.guardianproject.iocipher.File f_vfs = path == null ? null
+                                                                            : new info.guardianproject.iocipher.File(path);
+
+                    if (f_vfs != null && f_vfs.exists())
+                    {
+                        f_vfs.delete();
+                    }
+                }
+                catch (Exception e6)
+                {
+                    e6.printStackTrace();
+                    HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE5:" + e6.getMessage());
+                }
+            }
+        }
+        // ---------- delete VFS file if this message is an incoming file ----------
+    }
+
     static class delete_selected_group_messages_asynchtask extends AsyncTask<Void, Void, String>
     {
         ProgressDialog progressDialog2;
@@ -11909,14 +11959,24 @@ public class MainActivity extends AppCompatActivity
         String dialog_text = "";
         // KHANDAQ (delete-scope race): snapshot ids on the main thread (see 1:1 delete task).
         final List<Long> ids_snapshot;
+        // KHANDAQ (docs/MESSAGE-MENU.md 2.2, 14.12.2026): Delete for everyone, or Delete for me.
+        final boolean for_everyone;
 
         delete_selected_group_messages_asynchtask(Context c, ProgressDialog progressDialog2, boolean update_group_message_list, String dialog_text)
+        {
+            this(c, progressDialog2, update_group_message_list, dialog_text, true);
+        }
+
+        delete_selected_group_messages_asynchtask(Context c, ProgressDialog progressDialog2,
+                                                  boolean update_group_message_list, String dialog_text,
+                                                  boolean for_everyone)
         {
             this.weakContext = new WeakReference<>(c);
             this.progressDialog2 = progressDialog2;
             this.update_group_message_list = update_group_message_list;
             this.dialog_text = dialog_text;
             this.ids_snapshot = new ArrayList<>(selected_group_messages);
+            this.for_everyone = for_everyone;
         }
 
         @Override
@@ -11949,70 +12009,25 @@ public class MainActivity extends AppCompatActivity
 
                     // KHANDAQ (#179): broadcast retraction of own group text messages (best effort,
                     // reaches currently-online peers; old clients drop the packet silently)
+                    // KHANDAQ (docs/MESSAGE-MENU.md 2.2, 14.12.2026): when Delete for everyone was the answer;
+                    // Delete for me keeps a message of ours deleted here alone, against a member's serve of it.
                     try
                     {
-                        HelperMessageDelete.sendOwnGroupDelete(m_to_delete);
+                        if (for_everyone)
+                        {
+                            HelperMessageDelete.sendOwnGroupDelete(m_to_delete);
+                        }
+                        else
+                        {
+                            HelperMessageDelete.rememberOwnGroupMessageDeletedHere(m_to_delete);
+                        }
                     }
                     catch (Exception ignored)
                     {
                     }
 
-                    // ---------- delete file if this message is an outgoing file ----------
-                    if (m_to_delete.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
-                    {
-                        if (m_to_delete.direction == 1)
-                        {
-                            try
-                            {
-                                // cleanup duplicated outgoing files from provider here ************
-                                if (m_to_delete.storage_frame_work == false)
-                                {
-                                    if (m_to_delete.filename_fullpath.startsWith(SD_CARD_FILES_OUTGOING_WRAPPER_DIR))
-                                    {
-                                        // HINT: real file (no storage framework) and correct directory, delete the file now
-                                        try
-                                        {
-                                            // KHANDAQ (QA live, F4): with the copy goes the folder of its own it lies in.
-                                            HelperFiletransfer.delete_outgoing_copy(m_to_delete.filename_fullpath);
-                                        }
-                                        catch (Exception e)
-                                        {
-                                        }
-                                    }
-                                }
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                                HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE4:" + e.getMessage());
-                            }
-                        }
-                    }
-                    // ---------- delete file if this message is an outgoing file ----------
-
-                    // ---------- delete VFS file if this message is an incoming file ----------
-                    if (m_to_delete.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
-                    {
-                        if (m_to_delete.direction == 0)
-                        {
-                            try
-                            {
-                                info.guardianproject.iocipher.File f_vfs = new info.guardianproject.iocipher.File(
-                                        m_to_delete.path_name + "/" + m_to_delete.file_name);
-
-                                if (f_vfs.exists())
-                                {
-                                    f_vfs.delete();
-                                }
-                            }
-                            catch (Exception e6)
-                            {
-                                e6.printStackTrace();
-                                HelperGeneric.logI(TAG, "delete_selected_messages_asynchtask:EE5:" + e6.getMessage());
-                            }
-                        }
-                    }
-                    // ---------- delete VFS file if this message is an incoming file ----------
+                    // KHANDAQ (task 31): its files, as an auto-delete takes them too (delete_files_of_group_message).
+                    delete_files_of_group_message(m_to_delete);
 
                     // ---------- delete the message itself ----------
                     try
@@ -12060,6 +12075,11 @@ public class MainActivity extends AppCompatActivity
 
                             // let message delete animation finish (maybe use yet another asynctask here?) ------------
                             orma.deleteFromGroupMessage().idEq(message_id_to_delete).execute();
+                            // KHANDAQ (inbox #61): for me or for everyone, the chat list row is drawn again from
+                            // the messages left, also when the list is on screen beside the chat.
+                            AirRepository.onGroupMessageDeleted(m_to_delete.group_identifier);
+                            // KHANDAQ (task 19 B): its marks of the chat list go with it.
+                            ChatBadgeBook.groupMessageGone(m_to_delete.group_identifier, message_id_to_delete);
                         }
                         catch (Exception e)
                         {

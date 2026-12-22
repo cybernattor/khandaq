@@ -21,10 +21,16 @@ final class AirCallStage
     static final float SELF_ENLARGE = 2.2f;
     /** R6: a release lands where the picture's centre would be after this long at the speed it left with. */
     static final float SNAP_PROJECTION_S = 0.15f;
-    /** R9: the person's tile of an audio call on a phone, and from a tablet's width on. */
-    static final int AVATAR_PHONE_DP = 112;
-    static final int AVATAR_LARGE_DP = 128;
-    static final int LARGE_SCREEN_DP = 600;
+    /**
+     * R9, C07 (redesign v2, the kit's .km-portrait): the person's tile of an audio call takes 48 % of the stage's
+     * width up to 190 dp, the tokens {@code kq_ratio_call_portrait} and {@code kq_size_call_portrait}, held here so the
+     * rule stays pure, and to the tokens by AirCallStageTest; with large text 36 % up to 138, so the words keep their
+     * room. Its corners take {@code kq_ratio_call_portrait_corner} (AirCallStageController.sizePersonTile).
+     */
+    static final float AVATAR_WIDTH_SHARE = 0.48f;
+    static final int AVATAR_MAX_DP = 190;
+    static final float AVATAR_LARGE_TEXT_SHARE = 0.36f;
+    static final int AVATAR_LARGE_TEXT_MAX_DP = 138;
     /** R11: in a short window the tile gives way to the room the middle leaves, and under this it stays out. */
     static final int AVATAR_MIN_DP = 64;
     /** R7: four columns of 96 at most, so the circles do not drift apart on a tablet. */
@@ -360,6 +366,39 @@ final class AirCallStage
         return quarter(sensor - display + 360);
     }
 
+    /**
+     * KHANDAQ (task 23, 06.12.2026): the turn the frames we send need so the other person sees us upright,
+     * clockwise degrees: the camera's mounting (sensorOrientation) and how the phone is held (devicePosture, the 0,
+     * 90, 180 or 270 CallingActivity reads from the accelerometer in the phone's own axes). The display does not
+     * count: the camera's buffer is the sensor's whatever the display does, and adding the display's turn sent us
+     * sideways wherever the display turns with the phone (a tablet, a large screen, a window).
+     */
+    static int sendRotation(final boolean front, final int sensorOrientation, final int devicePosture)
+    {
+        final int held = quarter(360 - quarter(devicePosture));
+        final int sensor = quarter(sensorOrientation);
+        if (front)
+        {
+            return quarter(sensor + held);
+        }
+        return quarter(sensor - held + 360);
+    }
+
+    /**
+     * R6 and task 23: where the box lands when a drag ends. Let go, in the corner it was thrown at (snapCorner);
+     * taken by the system (ACTION_CANCEL: a gesture of the system, the screen leaving), in the corner it had.
+     */
+    static int releaseCorner(final boolean cancelled, final int corner, final float left, final float top,
+                             final float w, final float h, final float vx, final float vy, final float[] area,
+                             final float[][] obstacles, final float gap)
+    {
+        if (cancelled)
+        {
+            return corner;
+        }
+        return snapCorner(left, top, w, h, vx, vy, area, obstacles, gap);
+    }
+
     /** The frame as it shows after a preview turn, {width, height}: a quarter turn trades the sides. */
     static int[] shownFrame(final int width, final int height, final int orientation)
     {
@@ -394,10 +433,82 @@ final class AirCallStage
         return !audioCall && (cameraOpened || cameraOpening);
     }
 
-    /** R9: the tile of an audio call, dp. */
-    static int avatarDp(final int smallestScreenWidthDp)
+    // ---- Task 33 (15.12.2026): their video in any call, our camera switched on and off in the middle of one ----
+
+    /** toxav's flags of the other side of a call (TOXAV_FRIEND_CALL_STATE). */
+    static final int CALL_STATE_ERROR = 1;
+    static final int CALL_STATE_FINISHED = 2;
+    static final int CALL_STATE_SENDING_V = 8;
+
+    /**
+     * Task 33: a frame of theirs goes on the stage when it is from the person of the call, the screen is on (the
+     * proximity sensor turns it off at the ear) and their video is on as the last state of the call said
+     * (theySendVideo), whatever the call began as: the stage turns to it with the first one (personInMiddle). It was
+     * dropped while our side went with sound alone, so the video of a video call answered with Answer, and the camera
+     * an iPhone turned on in an audio call, never showed while the sound went on.
+     */
+    static boolean showsTheirFrame(final boolean ofTheCall, final boolean screenOn, final boolean theirVideoOn)
     {
-        return smallestScreenWidthDp >= LARGE_SCREEN_DP ? AVATAR_LARGE_DP : AVATAR_PHONE_DP;
+        return ofTheCall && screenOn && theirVideoOn;
+    }
+
+    /** Task 33: a state of a call that goes on: neither empty nor ended nor failed. Only such a state says of video. */
+    static boolean callGoesOn(final int callState)
+    {
+        return (callState != 0) && ((callState & (CALL_STATE_FINISHED | CALL_STATE_ERROR)) == 0);
+    }
+
+    /**
+     * Task 33: a state of a call that goes on says whether they send video (SENDING_V). When it says no, their picture
+     * comes off the stage, the person back in the middle (R9), and frames still on their way are dropped until a state
+     * says yes again: a stopped camera of theirs stayed frozen on the stage, and a last frame decoded after the stop put
+     * it back. A call answered with Answer gets no state until they change something, so their video counts as on until
+     * a state says otherwise.
+     */
+    static boolean theySendVideo(final int callState)
+    {
+        return (callState & CALL_STATE_SENDING_V) != 0;
+    }
+
+    /**
+     * Task 33: Camera, the switch of our camera, stands in the row of every call once it is answered, ours or
+     * theirs, as on iOS and the desktop: on in a video call, off in one that goes with sound alone (an audio call, a
+     * video call answered with Answer), where it starts our picture in the middle of the call. Not while a call
+     * rings: that row is Decline, With video and Answer.
+     */
+    static boolean cameraSwitchShown(final boolean ringing)
+    {
+        return !ringing;
+    }
+
+    /**
+     * Task 33: toxav takes a video rate of the settings or of its own suggestions only while our camera is on; with the
+     * camera off the rate is kept for it. zoff's toxav flips the video capability the other side reads with every rate
+     * of 0 (an XOR), and the encoder's minimum (TOXAV_ENCODER_VIDEO_MIN_BITRATE, set as every call starts) raises a
+     * rate of 0 without telling them, so a rate of 0 given to a call that goes with sound alone told them we send video.
+     */
+    static boolean givesVideoRate(final boolean cameraOn)
+    {
+        return cameraOn;
+    }
+
+    /**
+     * Task 33: the video rates toxav is given, in this order, to start our picture in the middle of a call. A rate given
+     * straight onto a rate the encoder's minimum raised never tells the other side; 0 first leaves the call's rate at 0
+     * (flipping the capability on, or leaving a rate of 0 as it is), and the call's rate after it turns the capability
+     * on, from any start.
+     */
+    static long[] cameraOnRates(final long callVideoBitRate)
+    {
+        return new long[]{0, Math.max(1, callVideoBitRate)};
+    }
+
+    /** R9, C07: the tile of an audio call, dp, of the stage's width in dp; smaller with large text. */
+    static int avatarDp(final float stageWidthDp, final boolean largeText)
+    {
+        final float share = largeText ? AVATAR_LARGE_TEXT_SHARE : AVATAR_WIDTH_SHARE;
+        final int most = largeText ? AVATAR_LARGE_TEXT_MAX_DP : AVATAR_MAX_DP;
+        return Math.max(0, Math.min(most, Math.round(stageWidthDp * share)));
     }
 
     /**
@@ -421,6 +532,39 @@ final class AirCallStage
             return size;
         }
         return Math.max(minSize, size * room / wordsWidth);
+    }
+
+    /**
+     * C07 (redesign v2, the kit's large text): the controls of a call stand in two columns, each circle at the tap size
+     * with its words beside it, when the words of one of them, at the smallest R7 lets them take, still do not fit the
+     * column they have in one row. A ringing call keeps its row of three, whose circles stay large to answer.
+     *
+     * @param widestWords the widest words of the shown controls at their own size, px
+     * @param minShare    R7's smallest share of a label's size
+     * @param columnRoom  the room of the words in one column of the row as one row, px
+     */
+    static boolean controlsInTwoRows(final boolean ringing, final float widestWords, final float minShare,
+                                     final float columnRoom)
+    {
+        return !ringing && (widestWords > 0f) && (columnRoom > 0f) && (widestWords * minShare > columnRoom);
+    }
+
+    /**
+     * C07 (redesign v2, the kit's .km-video): with a picture on the stage the big picture is a card, the room between
+     * the top bar and the row (the head zone, inside the safe edges) {@code inset} in from its sides, {left, top,
+     * right, bottom}; none (null) with the person in the middle, in picture in picture (the picture fills the window)
+     * or where the zone leaves no room.
+     */
+    static int[] videoCard(final boolean personInMiddle, final boolean pictureInPicture, final int zoneLeft,
+                           final int zoneTop, final int zoneRight, final int zoneBottom, final int inset)
+    {
+        if (personInMiddle || pictureInPicture)
+        {
+            return null;
+        }
+        final int left = zoneLeft + inset;
+        final int right = zoneRight - inset;
+        return ((right > left) && (zoneBottom > zoneTop)) ? new int[]{left, zoneTop, right, zoneBottom} : null;
     }
 
     /** R6: which picture is big. A tap swaps them, another one swaps them back; the corner stays. */

@@ -18,6 +18,8 @@ class ChatListCell: BaseCell {
 
         static let NicknameToDateMinOffset = 5.0
         static let DateToArrowOffset = 5.0
+        // KHANDAQ (01.12.2026): the space before the pin of a pinned chat; none when there is no pin.
+        static let PinLeadingOffset = 4.0
 
         static let RightOffset = -16.0
         static let VerticalOffset = 8.0
@@ -31,8 +33,21 @@ class ChatListCell: BaseCell {
     fileprivate var arrowImageView: UIImageView!
     // KHANDAQ (#iOS favorite-marker): star shown after the name for favorited chats.
     fileprivate var favoriteImageView: UIImageView!
+    fileprivate var pinImageView: UIImageView!
+    fileprivate var pinLeadingConstraint: Constraint?
     // KHANDAQ (#30): numeric unread-count badge (Telegram-style pill) on the message row.
     fileprivate var unreadBadge: PaddedLabel!
+    /// KHANDAQ (task 19 B): the disc of new reactions and the `@` of unread mentions, before the unread count.
+    fileprivate let reactionDisc = AirReactionDisc()
+    fileprivate let atFlag = AirAtFlag()
+    fileprivate let marks = UIStackView()
+    fileprivate var marksBeforeCount: Constraint?
+    fileprivate var marksAtEnd: Constraint?
+    fileprivate var shownModel: ChatListCellModel?
+    /// The pill of the unread count: 18 pt, taller once its figures grow with the person's text size.
+    fileprivate var badgeHeight: CGFloat {
+        return max(18, ceil(unreadBadge.font.lineHeight) + 2)
+    }
     // KHANDAQ design: collapses to 0 height for chat rows (name + message only).
     fileprivate var presenceHeightConstraint: Constraint?
 
@@ -45,6 +60,7 @@ class ChatListCell: BaseCell {
         }
 
         separatorInset.left = CGFloat(Constants.AvatarLeftOffset + Constants.AvatarSize + Constants.AvatarRightOffset)
+        shownModel = chatModel
 
         avatarView.imageView.image = chatModel.avatar
         avatarView.userStatusView.isHidden = true
@@ -62,6 +78,21 @@ class ChatListCell: BaseCell {
         else {
             favoriteImageView.image = nil
         }
+        // KHANDAQ (task 19 B, D7): the flags of the iPhone row: the pin gives way to a mark or to the unread count.
+        let reactions = (chatModel.reactionEmoji ?? "").isEmpty ? 0 : chatModel.reactionCount
+        let flags = ChatBadgeRows.flags(transit: 0, reactions: reactions, mentions: chatModel.mentionCount,
+                                        unread: chatModel.unreadCount, pinned: chatModel.isPinned)
+        let showsPin = flags.contains(.pin)
+        // KHANDAQ (wave 1, 30.11.2026): a pin after the name of a pinned chat (ChatPinsStore), in the secondary colour.
+        pinImageView.image = showsPin ? AirIcon.image("pin", side: 14.0) : nil
+        pinImageView.tintColor = KQColor.ink2
+        // KHANDAQ (01.12.2026): without a pin its space goes too, so the name keeps the width it had before pins
+        // (4 pt more cut "dolor..." to "dolo...").
+        pinLeadingConstraint?.update(offset: showsPin ? Constants.PinLeadingOffset : 0.0)
+        reactionDisc.emoji = chatModel.reactionEmoji
+        reactionDisc.isHidden = !flags.contains(.reaction)
+        atFlag.isHidden = !flags.contains(.mention)
+        marks.isHidden = reactionDisc.isHidden && atFlag.isHidden
 
         // KHANDAQ design (Figma): a chat row is exactly two lines — name + last message. The online /
         // last-seen presence is shown in Контакты, not here, so the presence line is always collapsed.
@@ -86,11 +117,20 @@ class ChatListCell: BaseCell {
         let unread = chatModel.unreadCount
         if unread > 0 {
             unreadBadge.isHidden = false
-            unreadBadge.text = unread > 99 ? "99+" : "\(unread)"
+            unreadBadge.text = unread > 99 ? AppDigits.local("99+") : AppDigits.number(unread)
             unreadBadge.backgroundColor = theme.colorForType(.ChatListCellUnreadArrowBackground)
         } else {
             unreadBadge.isHidden = true
             unreadBadge.text = nil
+        }
+        // The marks stand next to the count, or at the end without one.
+        if unreadBadge.isHidden {
+            marksBeforeCount?.deactivate()
+            marksAtEnd?.activate()
+        }
+        else {
+            marksAtEnd?.deactivate()
+            marksBeforeCount?.activate()
         }
     }
 
@@ -101,19 +141,19 @@ class ChatListCell: BaseCell {
         contentView.addSubview(avatarView)
 
         nicknameLabel = UILabel()
-        nicknameLabel.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
+        nicknameLabel.font = KQFont.font(.body, weight: 600)
         contentView.addSubview(nicknameLabel)
 
         presenceLabel = UILabel()
-        presenceLabel.font = UIFont.systemFont(ofSize: 14.0)
+        presenceLabel.font = KQFont.font(.label, weight: 400)
         contentView.addSubview(presenceLabel)
 
         messageLabel = UILabel()
-        messageLabel.font = UIFont.systemFont(ofSize: 14.0)
+        messageLabel.font = KQFont.font(.label, weight: 400)
         contentView.addSubview(messageLabel)
 
         dateLabel = UILabel()
-        dateLabel.font = UIFont.systemFont(ofSize: 12.0)
+        dateLabel.font = KQFont.font(.caption)
         contentView.addSubview(dateLabel)
 
         // KHANDAQ (#iOS favorite-marker): small star after the name for favorited chats. No explicit width,
@@ -124,6 +164,12 @@ class ChatListCell: BaseCell {
         favoriteImageView.setContentCompressionResistancePriority(.required, for: .horizontal)
         contentView.addSubview(favoriteImageView)
 
+        pinImageView = UIImageView()
+        pinImageView.contentMode = .scaleAspectFit
+        pinImageView.setContentHuggingPriority(.required, for: .horizontal)
+        pinImageView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        contentView.addSubview(pinImageView)
+
         let image = UIImage(named: "right-arrow")!.flippedToCorrectLayout()
 
         arrowImageView = UIImageView(image: image)
@@ -131,14 +177,22 @@ class ChatListCell: BaseCell {
         contentView.addSubview(arrowImageView)
 
         unreadBadge = PaddedLabel()
-        unreadBadge.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
+        unreadBadge.font = KQFont.font(.caption, weight: 600)
         unreadBadge.textColor = .white
         unreadBadge.textAlignment = .center
         unreadBadge.layer.masksToBounds = true
-        unreadBadge.layer.cornerRadius = 9.0
+        unreadBadge.layer.cornerRadius = badgeHeight / 2
         unreadBadge.isHidden = true
         unreadBadge.setContentCompressionResistancePriority(UILayoutPriority.required, for: .horizontal)
         contentView.addSubview(unreadBadge)
+
+        marks.axis = .horizontal
+        marks.alignment = .center
+        marks.spacing = KQSpace.x6
+        marks.addArrangedSubview(reactionDisc)
+        marks.addArrangedSubview(atFlag)
+        marks.isHidden = true
+        contentView.addSubview(marks)
     }
 
     override func installConstraints() {
@@ -153,7 +207,8 @@ class ChatListCell: BaseCell {
         nicknameLabel.snp.makeConstraints {
             $0.leading.equalTo(avatarView.snp.trailing).offset(Constants.AvatarRightOffset)
             $0.top.equalTo(contentView).offset(Constants.VerticalOffset)
-            $0.height.equalTo(Constants.NicknameLabelHeight)
+            // At least: a taller face (Arabic, the person's text size) makes the row taller.
+            $0.height.greaterThanOrEqualTo(Constants.NicknameLabelHeight)
         }
 
         messageLabel.snp.makeConstraints {
@@ -161,7 +216,7 @@ class ChatListCell: BaseCell {
             $0.trailing.equalTo(contentView).offset(Constants.RightOffset)
             $0.top.equalTo(presenceLabel.snp.bottom).offset(4.0)
             $0.bottom.equalTo(contentView).offset(-Constants.VerticalOffset)
-            $0.height.equalTo(Constants.MessageLabelHeight)
+            $0.height.greaterThanOrEqualTo(Constants.MessageLabelHeight)
         }
 
         presenceLabel.snp.makeConstraints {
@@ -175,8 +230,13 @@ class ChatListCell: BaseCell {
             $0.centerY.equalTo(nicknameLabel)
         }
 
+        pinImageView.snp.makeConstraints {
+            pinLeadingConstraint = $0.leading.equalTo(favoriteImageView.snp.trailing).offset(0.0).constraint
+            $0.centerY.equalTo(nicknameLabel)
+        }
+
         dateLabel.snp.makeConstraints {
-            $0.leading.greaterThanOrEqualTo(favoriteImageView.snp.trailing).offset(Constants.NicknameToDateMinOffset)
+            $0.leading.greaterThanOrEqualTo(pinImageView.snp.trailing).offset(Constants.NicknameToDateMinOffset)
             $0.trailing.equalTo(contentView).offset(Constants.RightOffset)
             $0.top.equalTo(nicknameLabel)
             $0.height.equalTo(nicknameLabel)
@@ -192,9 +252,17 @@ class ChatListCell: BaseCell {
         unreadBadge.snp.makeConstraints {
             $0.trailing.equalTo(contentView).offset(Constants.RightOffset)
             $0.centerY.equalTo(messageLabel)
-            $0.height.equalTo(18)
-            $0.width.greaterThanOrEqualTo(18)
+            $0.height.equalTo(badgeHeight)
+            $0.width.greaterThanOrEqualTo(badgeHeight)
         }
+
+        // KHANDAQ (task 19 B): the marks before the count (setupWithTheme picks one of the two).
+        marks.snp.makeConstraints {
+            $0.centerY.equalTo(messageLabel)
+            marksBeforeCount = $0.trailing.equalTo(unreadBadge.snp.leading).offset(-KQSpace.x6).constraint
+            marksAtEnd = $0.trailing.equalTo(contentView).offset(Constants.RightOffset).constraint
+        }
+        marksAtEnd?.deactivate()
     }
 }
 
@@ -221,7 +289,15 @@ extension ChatListCell {
 
     override var accessibilityValue: String? {
         get {
-            return messageLabel.text! + ", " + dateLabel.text!
+            // KHANDAQ (task 19 B): the marks after the words, as the iPhone row says them.
+            var parts = [messageLabel.text ?? "", dateLabel.text ?? ""]
+            if !reactionDisc.isHidden, let model = shownModel {
+                parts.append(String(localized: "air_badge_reactions_a11y", model.reactionCount))
+            }
+            if !atFlag.isHidden, let model = shownModel {
+                parts.append(String(localized: "air_badge_mentions_a11y", model.mentionCount))
+            }
+            return parts.joined(separator: ", ")
         }
         set {}
     }

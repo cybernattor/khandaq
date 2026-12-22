@@ -112,11 +112,7 @@ final class ChatFileBubbleHelper
         if (playOverlay != null)
         {
             playOverlay.setVisibility(View.VISIBLE);
-            playOverlay.setImageDrawable(new IconicsDrawable(context).
-                    icon(GoogleMaterial.Icon.gmd_play_circle_filled).
-                    backgroundColor(android.graphics.Color.TRANSPARENT).
-                    color(android.graphics.Color.parseColor("#CCFFFFFF")).
-                    sizeDp(48));
+            playOverlay.setImageDrawable(ChatMediaHelper.glyphOnMediaPlate(context, R.drawable.kq_ic_play_filled));
         }
     }
 
@@ -166,7 +162,7 @@ final class ChatFileBubbleHelper
         {
             preview.setVisibility(View.GONE);
             preview.setImageDrawable(null);
-            preview.setOnTouchListener(null);
+            MediaTap.set(preview, null, null);
         }
         hideMediaChrome(itemRoot);
     }
@@ -429,7 +425,8 @@ final class ChatFileBubbleHelper
         {
             try
             {
-                final long sz = HelperFiletransfer.get_filetransfer_filesize_from_id(message.filetransfer_id);
+                // KHANDAQ (ANR, 16.12.2026): its transfer's size as read off the main thread (FileRowFacts).
+                final long sz = FileRowFacts.of(message).transferSize();
                 if (sz > 0)
                 {
                     return sz;

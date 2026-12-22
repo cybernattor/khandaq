@@ -21,9 +21,11 @@
 
 #include "src/model/air/airconversation.h"
 #include "src/model/air/airmodel.h"
+#include "src/model/air/airqr.h"
 #include "src/widget/air/airpanels.h"
 
 #include <QAbstractButton>
+#include <QFont>
 #include <QPointer>
 #include <QVector>
 #include <QWidget>
@@ -33,6 +35,7 @@
 class AirButton;
 class AirIconButton;
 class AirPathPicture;
+class AirQrButton;
 class QLabel;
 class QTextEdit;
 class QVariantAnimation;
@@ -70,6 +73,19 @@ public:
     void setText(const QString& text);
     void setPlaceholder(const QString& text);
     void setInvalid(bool invalid);
+    /**
+     * KHANDAQ (My profile, task 20): a field that reads as text where it stands: no frame and no
+     * ground at rest, a sunken ground under the pointer, and the frame of a field while it has the
+     * focus or holds what cannot go.
+     */
+    void setQuietAtRest(bool quiet);
+    /** KHANDAQ (task 20): the role of the type scale the text is set in; body unless said. */
+    void setTextRole(AirTokens::TextRole role);
+    /**
+     * KHANDAQ (task 20): the text and the placeholder centred, and the field no wider than its
+     * text wants: a name under a photo, with what follows it right after it.
+     */
+    void setHugsText(bool hugs);
 
     bool hasHeightForWidth() const override;
     int heightForWidth(int width) const override;
@@ -94,11 +110,20 @@ private:
     /** The text, its font or the placeholder changed: the height is measured again. */
     void remeasure();
 
+    /** The width the text or, while it is empty, the placeholder takes on one line. */
+    int textWidth() const;
+    /** The font the placeholder is drawn and measured in: the face of the interface's words. */
+    QFont hintFont() const;
+
     Kind kind;
     QTextEdit* field = nullptr;
     QString placeholder;
     bool invalid = false;
     bool hovered = false;
+    bool quietAtRest = false;
+    bool hugsText = false;
+    /** The role set by setTextRole; -1 while the kind decides. */
+    int textRole = -1;
     /** The last height measured, and for which width. */
     mutable int measuredWidth = -1;
     mutable int measuredHeight = 0;
@@ -119,6 +144,18 @@ public:
 
     void setState(int count, Air::IdVerdict::Check check, bool animate);
     void shakeCheck();
+
+    /** The names of the three parts as they are drawn under the bars at the ruler's width. */
+    struct NameLayout
+    {
+        /** The size they share: the caption's, or smaller down to three quarters of it. */
+        QFont font;
+        /** Each name as drawn, whole or cut with an ellipsis. */
+        QString shown[3];
+        /** The width each name has: the key's under its part, antispam's and check's in their stretch. */
+        qreal rooms[3] = {0, 0, 0};
+    };
+    NameLayout nameLayout() const;
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -154,8 +191,41 @@ struct AirMemberMatch
     /** The member's key in the group, upper case, and their name there. */
     QString memberKey;
     QString memberName;
+    /**
+     * KHANDAQ (29.11.2026): the contact the member became through the exchange, upper case; empty
+     * while they are none.
+     */
+    QString contactKey;
+    /** KHANDAQ (29.11.2026): our offer to them waits for them to be online in the group. */
+    bool waiting = false;
 
     bool isNull() const;
+};
+
+/**
+ * KHANDAQ (29.11.2026): whose exactly 64 hexadecimal characters in New contact or the command line
+ * are (DESIGN-contact-ids.md §3). A key is never an ID, so instead of the characters still missing
+ * the line tells whose key it is, decided in the order of the kinds.
+ */
+struct AirKeyMatch
+{
+    enum class Kind
+    {
+        /** Not 64 hexadecimal characters: the verdict on an ID says it. */
+        None,
+        /** The key of your ID, or your key in one of your groups. */
+        Own,
+        /** A contact's key, or the key of a member who is a contact: contactKey. */
+        Contact,
+        /** A member of one of your groups: member, and whether our offer waits for them. */
+        Member,
+        /** A key of nobody you know. */
+        Unknown,
+    };
+
+    Kind kind = Kind::None;
+    QString contactKey;
+    AirMemberMatch member;
 };
 
 /**
@@ -186,10 +256,11 @@ public:
     /** The key of the group the row offers, or a null string while it offers New contact. */
     QString groupKey() const;
     /**
-     * KHANDAQ (26.11.2026): the row offers a contact request to the member of a group whose key
-     * the line holds: "«B» in the group «G»", "Send a contact request".
+     * KHANDAQ (29.11.2026): whose key the line holds, after setIdStart. A member's row offers them a
+     * contact request: "«B» in the group «G»", "Send a contact request", or says that our offer
+     * waits for them; the others tell whose key it is in the note.
      */
-    void setMember(const AirMemberMatch& match);
+    void setKey(const AirKeyMatch& match);
     /** The member the row offers the request to; a null one otherwise. */
     AirMemberMatch member() const;
 
@@ -210,7 +281,7 @@ private:
     QString group;
     bool groupListed = false;
     QString groupName;
-    AirMemberMatch memberMatch;
+    AirKeyMatch keyMatch;
     bool hovered = false;
 };
 
@@ -240,13 +311,16 @@ public:
         std::function<QString(const QString& publicKey)> contactName;
         /** KHANDAQ (26.11.2026): the member of one of our groups with this key; a null one for none. */
         std::function<AirMemberMatch(const QString& key)> memberOf;
+        /** KHANDAQ (29.11.2026): your key in one of your groups. */
+        Air::IdVerdict::KeyTest isOwnGroupKey;
     };
 
     /**
      * The panel lives in parent and covers column, the list column, from its top edge: the Air
      * band stands right above it. It follows the column as the window changes.
      */
-    AirNewContact(Lookup lookup, QWidget* column, QWidget* parent);
+    AirNewContact(Lookup lookup, QWidget* column, QWidget* parent,
+                  Air::QrDecode qrDecode = Air::qrDecode());
     ~AirNewContact() override;
 
     /**
@@ -261,12 +335,15 @@ public:
      */
     Air::IdVerdict commandVerdict(const QString& hex) const;
 
+    /** KHANDAQ (29.11.2026): whose key exactly 64 hexadecimal characters are; None for others. */
+    AirKeyMatch keyMatch(const QString& hex) const;
+
     /** The key whose request the panel waits on: Core's answer first, then the person. */
     QString awaitedKey() const;
     /** Core sent the request to key. */
     void requestSent(const QString& key);
-    /** Core could not send the request to key. */
-    void requestFailed(const QString& key);
+    /** Core could not send the request to key; reason is Tox's in Core's words, or empty. */
+    void requestFailed(const QString& key, const QString& reason = QString());
     /**
      * The person the request went to came online, so they accepted it: the path turns solid. name
      * is what the list calls them, empty while their name is not known yet.
@@ -284,6 +361,8 @@ signals:
      * holds.
      */
     void memberOfferRequested(const QString& groupKey, const QString& memberKey);
+    /** KHANDAQ (parity CNT-03): a QR code of a group, which is not for the form. */
+    void groupCodeFound(const Links::Link& link);
 
 protected:
     void aboutToFold() override;
@@ -302,6 +381,8 @@ private:
     void resetForm();
     void setId(const QString& raw, bool fromUser);
     void refresh(bool fromUser);
+    /** KHANDAQ (parity CNT-03): a person goes into the field, as if pasted. */
+    void takeCode(const Air::QrOutcome& outcome);
     void send();
     void showSent();
     /** The words and the picture of the page after sending, waiting or accepted. */
@@ -311,9 +392,15 @@ private:
     Lookup lookup;
     Page page = Page::Form;
     Air::IdVerdict verdict;
-    /** KHANDAQ (26.11.2026): the member of a group whose key the field holds; null for none. */
-    AirMemberMatch memberMatch;
+    /**
+     * KHANDAQ (29.11.2026): whose key the field holds, and the hex it was found for: the members
+     * are looked up in the history, once for each key.
+     */
+    AirKeyMatch keyCase;
+    QString keyHex;
     QString sentKey;
+    /** Core's words for why the last request did not go, kept while they are shown. */
+    QString failureReason;
     /** The accepted person's name as the list shows it; empty while it is not known. */
     QString acceptedName;
     Air::LinkState acceptedLink = Air::LinkState::None;
@@ -322,8 +409,11 @@ private:
     QWidget* formPage = nullptr;
     QLabel* idLabel = nullptr;
     AirTextField* idField = nullptr;
+    AirQrButton* qrButton = nullptr;
     AirButton* pasteButton = nullptr;
     AirButton* clearButton = nullptr;
+    /** KHANDAQ (parity CNT-03): that a picture is being read, or what it did not give. */
+    QLabel* qrNote = nullptr;
     AirIdRuler* ruler = nullptr;
     QLabel* verdictLabel = nullptr;
     AirButton* verdictLink = nullptr;

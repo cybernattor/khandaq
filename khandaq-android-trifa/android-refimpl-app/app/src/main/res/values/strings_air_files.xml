@@ -25,18 +25,60 @@
     <string name="air_file_save">Save to the phone</string>
     <string name="air_file_share">Share</string>
     <!-- Redesign stage 3b: the question before a file of theirs is declined, and a group file that waits for the group -->
-    <string name="air_file_decline_title">Decline the file?</string>
-    <string name="air_file_decline_message">It does not download to this phone. The sender sees that it did not go through.</string>
     <string name="air_file_waits_group">Goes when the group is online</string>
     <!-- 0.2.56: our file from Send on, while its copy for sending is made, and a copy that failed -->
     <string name="air_file_preparing">Preparing the file</string>
     <string name="air_file_prepare_failed">The file was not sent. Try again</string>
     <!-- 0.2.57: a 1:1 file under way while its connection is gone; it goes on by itself -->
     <string name="air_file_waits_connection">Waiting for the connection</string>
+    <!-- Inbox #36: a file of theirs that its sender cancelled before it was whole here -->
+    <string name="air_file_cancelled_there">The sender cancelled it</string>
+    <!-- KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): no offer answered Download again in 30 s; %s is the person. -->
+    <string name="air_file_not_sent_again_format">%s did not send it again. It may no longer be on their device.</string>
+    <!-- KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): why a file of theirs stopped coming. -->
+    <string name="air_file_stopped_by_you">You stopped the download.</string>
+    <string name="air_file_stopped_app_closed">The download stopped when Khandaq was closed.</string>
+    <string name="air_file_stopped_sender_offline_format">%1$s is offline. Download it again when they are back.</string>
+    <string name="air_file_stopped_silence_format">Nothing came from %1$s for a minute.</string>
+    <!-- KHANDAQ (MED-20, task 35b, docs/LARGE-FILES.md section 11.1): the announcement TalkBack is given when a
+         video the person asked for is all here and its bubble is on the screen. -->
+    <string name="air_file_video_downloaded">Video downloaded</string>
     <!-- Testers' ideas (0.2.67): a document picked to send is asked about first; the verb is air_compose_send -->
     <string name="air_file_send_title">Send the file?</string>
     <string name="air_file_send_what_format">%1$s, %2$s</string>
-    <!-- Testers' ideas (0.2.67): the speed pill of a voice note (1, 1.5 or 2 in the app's digits); a Latin x, not a multiplication sign -->
+    <!-- Testers' ideas (0.2.67): the speed pill of a voice note (1, 1.25, 1.5 or 2 in the app's digits); a Latin x, not a multiplication sign -->
     <string name="air_voice_speed_format">%1$sx</string>
     <string name="air_voice_speed_a11y">Playback speed %1$s</string>
+    <!-- Task 14: a file over the limit, refused on a sheet from below before anything is sent: its name, its size and the limit -->
+    <string name="air_file_not_sent_title">The file wasn\'t sent</string>
+    <string name="air_file_too_large_format">%1$s (%2$s) is too large: a file can be up to %3$s.</string>
+    <!-- Task 14 (docs/LARGE-FILES.md section 7): no room for the copy of a file; a person's Khandaq that cancels a file of 200 MB or more at its offer -->
+    <string name="air_file_no_space_format">Not enough space: %1$s needs %2$s, %3$s free.</string>
+    <string name="air_file_their_limit_format">Their Khandaq takes files up to %1$s.</string>
+    <!-- Task 14 (docs/LARGE-FILES.md section 3): the group text, in the sender's language, for a member whose Khandaq drops the offer of a file over 200 MB; a new member hides it -->
+    <string name="air_file_update_notice_format">%1$s (%2$s): update Khandaq to get this file.</string>
+    <!-- Task 14 (docs/LARGE-FILES.md sections 6 and 7): a file under way, once it has a time left: done of size, speed, time left -->
+    <string name="air_file_progress_format">%1$s of %2$s, %3$s/s, %4$s left</string>
+    <string name="air_file_eta_less_than_minute">less than a minute</string>
+    <plurals name="air_file_eta_minutes">
+        <item quantity="one">%1$d min</item>
+        <item quantity="other">%1$d min</item>
+    </plurals>
+    <plurals name="air_file_eta_hours">
+        <item quantity="one">%1$d h</item>
+        <item quantity="other">%1$d h</item>
+    </plurals>
+    <!-- Hours, then minutes: "1 h 30 min" -->
+    <string name="air_file_eta_hours_minutes_format">%1$s %2$s</string>
+    <string name="air_file_eta_more_than_day">more than a day</string>
+    <!-- Task 14 (docs/LARGE-FILES.md section 3): a send to a group that takes more than 15 minutes at the pace of the sender asks first (task 24, D2), with that time (an estimate: until every member it goes to has the files; one file or several), and offers a personal chat instead -->
+    <string name="air_file_long_send_title">Send to the group?</string>
+    <string name="air_file_long_send_time_format">About %1$s to reach everyone.</string>
+    <string name="air_file_long_send_more_than_day">More than a day to reach everyone.</string>
+    <string name="air_file_long_send_personal">Send in a personal chat</string>
+    <string name="air_file_long_send_personal_limit_format">A personal chat takes files up to %1$s.</string>
+    <string name="air_file_long_send_blocked_format">%1$s is blocked on this device: the files were not sent.</string>
+    <!-- KHANDAQ (task 29, docs/PLAY-NEXT.md section 7): said when the next one starts by itself. -->
+    <string name="air_play_next_voice">Next voice message</string>
+    <string name="air_play_next_circle">Next video message</string>
 </resources>

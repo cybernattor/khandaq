@@ -7,8 +7,13 @@
 #import "OCTNgcHskStore.h"
 #import "OCTNgcHskDirectory.h"
 #import "OCTLogging.h"
+#import "OCTTox+Private.h"
 
 static NSString *const kVerifiedRowPrefix = @"kqhistver_";
+/** KHANDAQ (inbox #72): what the author's live copy proved; never read as a verdict (see the header). */
+static NSString *const kLiveCopyRowPrefix = @"kqhistlive_";
+/** KHANDAQ (inbox #88): the file rows the author's own copy made; never read as a verdict either. */
+static NSString *const kAuthorFileRowPrefix = @"kqhistownfile_";
 
 NSString *const kOCTNgcSignedHistoryVerdictStoredNotification = @"kOCTNgcSignedHistoryVerdictStoredNotification";
 
@@ -89,15 +94,19 @@ static NSData *msgIdData(uint32_t messageId)
     return [NSData dataWithBytes:bytes length:sizeof(bytes)];
 }
 
-/** Exactly 25 bytes: truncated or null-padded, as the wire format fixes it. */
+/**
+ * Exactly 25 bytes: truncated or null-padded, as the wire format fixes it. KHANDAQ (names, docs/NAMES.md §9): truncated
+ * on a character's boundary, never inside a letter.
+ */
 static NSData *peerNameField(NSString *peerName)
 {
     NSMutableData *out = [NSMutableData dataWithLength:kOCTNgcHistSigPeerNameSize];
     NSData *raw = [peerName dataUsingEncoding:NSUTF8StringEncoding];
     if (raw.length > 0) {
-        [out replaceBytesInRange:NSMakeRange(0, MIN(raw.length, kOCTNgcHistSigPeerNameSize))
-                       withBytes:raw.bytes
-                          length:MIN(raw.length, kOCTNgcHistSigPeerNameSize)];
+        NSUInteger length = raw.length > kOCTNgcHistSigPeerNameSize
+            ? [OCTTox utf8LengthOfMessage:peerName fittingLength:kOCTNgcHistSigPeerNameSize]
+            : raw.length;
+        [out replaceBytesInRange:NSMakeRange(0, length) withBytes:raw.bytes length:length];
     }
     return out;
 }
@@ -291,10 +300,31 @@ static NSString *_Nullable verdictValue(uint64_t timestampSeconds, NSData *_Null
             [OCTNgcHskStore hexFromData:hash]];
 }
 
+/**
+ * KHANDAQ (inbox #65, 29.11.2026): whether a stored verdict covers this exact text, by the hash after
+ * its colon; the time before it is not compared. A row another member relayed carries the time that
+ * member received the text (the sync serves its own row), never the author's, so the exact match on
+ * "seconds:hash" left every relayed row "Author not confirmed" for good once its author's signed copy
+ * had come in. The time was never what made a verdict worth something: the author's own copy hands
+ * that time to every member, as Android matches it since #355 (author, message id and exact text).
+ * The string stored stays verdictValue's, so a verdict of an older build reads the same here.
+ */
+static BOOL verdictCoversText(NSString *_Nullable stored, NSData *_Nullable textUtf8)
+{
+    NSData *hash = OCTNgcHistSigSha256(textUtf8);
+    if (hash == nil || stored == nil) {
+        return NO;
+    }
+    NSRange colon = [stored rangeOfString:@":"];
+    if (colon.location == NSNotFound) {
+        return NO;
+    }
+    return [[stored substringFromIndex:NSMaxRange(colon)] isEqualToString:[OCTNgcHskStore hexFromData:hash]];
+}
+
 - (BOOL)isAuthorVerifiedForGroupId:(nullable NSString *)groupId
                          messageId:(uint32_t)messageId
                       authorPubHex:(nullable NSString *)authorPubHex
-                         timestamp:(uint64_t)timestampSeconds
                               text:(nullable NSString *)text
 {
     NSData *authorPub = [OCTNgcHskStore dataFromHex:authorPubHex];
@@ -309,14 +339,113 @@ static NSString *_Nullable verdictValue(uint64_t timestampSeconds, NSData *_Null
     }
     // Re-derived from the row being rendered, never trusted from the store: finding *something*
     // under the key is not evidence, matching what the signature covered is.
-    NSString *expected = verdictValue(timestampSeconds, [text dataUsingEncoding:NSUTF8StringEncoding]);
-    return expected != nil && [expected isEqualToString:(self.getValueBlock(row) ?: @"")];
+    return verdictCoversText(self.getValueBlock(row), [text dataUsingEncoding:NSUTF8StringEncoding]);
+}
+
+#pragma mark - live copy
+
+- (nullable NSString *)liveCopyRowKeyForGroupId:(nullable NSString *)groupId
+                                      messageId:(uint32_t)messageId
+                                   authorPubHex:(nullable NSString *)authorPubHex
+{
+    NSData *authorPub = [OCTNgcHskStore dataFromHex:authorPubHex];
+    if (groupId.length == 0 || authorPub.length != kOCTNgcHistSigPubKeySize) {
+        return nil;
+    }
+    return [NSString stringWithFormat:@"%@%@|%@|%@", kLiveCopyRowPrefix, groupId.lowercaseString,
+            [OCTNgcHskStore hexFromData:msgIdData(messageId)], [OCTNgcHskStore hexFromData:authorPub]];
+}
+
+/**
+ * The SHA-256 of the words, hex: what the live copy proved. No time and no colon, unlike a verdict's
+ * "seconds:hash", so verdictCoversText could never take it for one either.
+ */
+static NSString *_Nullable liveCopyValue(NSString *_Nullable text)
+{
+    NSData *hash = text.length > 0 ? OCTNgcHistSigSha256([text dataUsingEncoding:NSUTF8StringEncoding]) : nil;
+    return hash == nil ? nil : [OCTNgcHskStore hexFromData:hash];
+}
+
+- (BOOL)recordLiveCopyProofForGroupId:(nullable NSString *)groupId
+                            messageId:(uint32_t)messageId
+                         authorPubHex:(nullable NSString *)authorPubHex
+                                 text:(nullable NSString *)text
+{
+    NSString *row = [self liveCopyRowKeyForGroupId:groupId messageId:messageId authorPubHex:authorPubHex];
+    NSString *value = liveCopyValue(text);
+    if (row == nil || value == nil) {
+        return NO;
+    }
+
+    // The author's send retries, and the copies NGC hands over again, prove what is proved already: no
+    // write and no redraw. No budget either, unlike the verdicts: a new row needs a live text from the
+    // author's own peer that matches a row the history kept, and a live text that matches none adds a
+    // whole message instead, so these rows never outgrow the messages.
+    if ([value isEqualToString:self.getValueBlock(row) ?: @""]) {
+        return YES;
+    }
+    if (! self.setValueBlock(row, value)) {
+        return NO;
+    }
+    OCTLogInfo(@"signedHistory: the author's own copy proved a relayed row msgid=%u", messageId);
+    // The row is on screen without its author's name, and nothing in the message object changed.
+    [self scheduleVerdictRefreshForGroupId:groupId];
+    return YES;
+}
+
+- (BOOL)isAuthorProvedByLiveCopyForGroupId:(nullable NSString *)groupId
+                                 messageId:(uint32_t)messageId
+                              authorPubHex:(nullable NSString *)authorPubHex
+                                      text:(nullable NSString *)text
+{
+    NSString *row = [self liveCopyRowKeyForGroupId:groupId messageId:messageId authorPubHex:authorPubHex];
+    NSString *value = liveCopyValue(text);
+    // Re-hashed from the row being rendered, as for a verdict.
+    return row != nil && value != nil && [value isEqualToString:self.getValueBlock(row) ?: @""];
+}
+
+#pragma mark - the author's own file
+
+- (nullable NSString *)authorFileRowKeyForGroupId:(nullable NSString *)groupId
+                                     msgIdHashHex:(nullable NSString *)msgIdHashHex
+                                     authorPubHex:(nullable NSString *)authorPubHex
+{
+    NSData *authorPub = [OCTNgcHskStore dataFromHex:authorPubHex];
+    NSData *msgIdHash = [OCTNgcHskStore dataFromHex:msgIdHashHex];
+    if (groupId.length == 0 || authorPub.length != kOCTNgcHistSigPubKeySize || msgIdHash.length != 32) {
+        return nil;
+    }
+    return [NSString stringWithFormat:@"%@%@|%@|%@", kAuthorFileRowPrefix, groupId.lowercaseString,
+            [OCTNgcHskStore hexFromData:msgIdHash], [OCTNgcHskStore hexFromData:authorPub]];
+}
+
+- (BOOL)recordAuthorRelayedFileForGroupId:(nullable NSString *)groupId
+                             msgIdHashHex:(nullable NSString *)msgIdHashHex
+                             authorPubHex:(nullable NSString *)authorPubHex
+                                    rowId:(nullable NSString *)rowId
+{
+    NSString *row = [self authorFileRowKeyForGroupId:groupId msgIdHashHex:msgIdHashHex authorPubHex:authorPubHex];
+    // One row for each file row the history made, which its budget bounds: no budget of its own, as for a live copy.
+    if (row == nil || rowId.length == 0 || ! self.setValueBlock(row, rowId)) {
+        return NO;
+    }
+    OCTLogInfo(@"signedHistory: the author's own copy made a relayed file row");
+    [self scheduleVerdictRefreshForGroupId:groupId];
+    return YES;
+}
+
+- (BOOL)isFileRowRelayedByAuthorForGroupId:(nullable NSString *)groupId
+                              msgIdHashHex:(nullable NSString *)msgIdHashHex
+                              authorPubHex:(nullable NSString *)authorPubHex
+                                     rowId:(nullable NSString *)rowId
+{
+    NSString *row = [self authorFileRowKeyForGroupId:groupId msgIdHashHex:msgIdHashHex authorPubHex:authorPubHex];
+    return row != nil && rowId.length > 0 && [rowId isEqualToString:self.getValueBlock(row) ?: @""];
 }
 
 - (OCTNgcDowngradeDecision)downgradeDecisionForGroupNumber:(uint32_t)groupNumber
                                               authorPubHex:(nullable NSString *)authorPubHex
                                                  messageId:(uint32_t)messageId
-                                                 timestamp:(uint64_t)timestampSeconds
                                                       text:(nullable NSString *)text
 {
     NSString *groupId = self.groupIdBlock ? self.groupIdBlock(groupNumber) : nil;
@@ -329,7 +458,6 @@ static NSString *_Nullable verdictValue(uint64_t timestampSeconds, NSData *_Null
     BOOL verified = [self isAuthorVerifiedForGroupId:groupId
                                            messageId:messageId
                                         authorPubHex:authorPubHex
-                                           timestamp:timestampSeconds
                                                 text:text];
 
     NSString *dirRow = [OCTNgcHskDirectory rowKeyWithGroupId:groupId peerGroupPubHex:authorPubHex];

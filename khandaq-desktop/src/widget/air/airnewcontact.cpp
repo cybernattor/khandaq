@@ -19,8 +19,10 @@
 
 #include "airnewcontact.h"
 
+#include "src/model/names/namerules.h"
 #include "src/widget/air/airchatparts.h"
 #include "src/widget/air/airoverlay.h"
+#include "src/widget/air/airqrbutton.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/air/airstyle.h"
 #include "src/widget/air/airwidgets.h"
@@ -48,6 +50,7 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <utility>
 
 using AirStrings::Text;
 using AirTokens::Color;
@@ -223,6 +226,8 @@ constexpr qreal rulerWeights[] = {64, 16, 12};
 constexpr qreal rulerWeightSum = 64 + 16 + 12;
 /** The names of the parts may shrink to this share of the caption size to fit, as on the phone. */
 constexpr qreal rulerSmallestName = 0.75;
+/** The step the names go down by when rounding leaves them a hair too wide: half a pixel of the caption. */
+constexpr qreal rulerNameStep = 1.0 / 24;
 } // namespace
 
 // ---- AirTextField ----
@@ -304,10 +309,61 @@ void AirTextField::setInvalid(bool invalid_)
     }
 }
 
+void AirTextField::setQuietAtRest(bool quiet)
+{
+    if (quietAtRest != quiet) {
+        quietAtRest = quiet;
+        update();
+    }
+}
+
+void AirTextField::setTextRole(TextRole role)
+{
+    textRole = static_cast<int>(role);
+    restyle();
+}
+
+void AirTextField::setHugsText(bool hugs)
+{
+    hugsText = hugs;
+    // An ID or a key always starts on the left; words start at the edge their direction gives.
+    const bool hex = kind == Kind::Id || kind == Kind::Key;
+    QTextOption option = field->document()->defaultTextOption();
+    option.setAlignment(hugs ? Qt::AlignHCenter
+                             : hex ? Qt::AlignLeft | Qt::AlignAbsolute : Qt::Alignment(Qt::AlignLeft));
+    field->document()->setDefaultTextOption(option);
+    QSizePolicy policy = sizePolicy();
+    policy.setHorizontalPolicy(hugs ? QSizePolicy::Preferred : QSizePolicy::Expanding);
+    setSizePolicy(policy);
+    remeasure();
+    update();
+}
+
+QFont AirTextField::hintFont() const
+{
+    // The placeholder is words of the interface, set in their face whatever the field holds: an
+    // ID or a key is mono, but a sentence in mono lost the face of its script, and Arabic script
+    // fell back letter by letter into monospaced cells, its letters not joined (Sindhi, 0.2.104).
+    return kind == Kind::Id || kind == Kind::Key ? air().font(TextRole::Body) : field->font();
+}
+
+int AirTextField::textWidth() const
+{
+    const QFontMetrics metrics(field->font());
+    const QString shown = field->document()->isEmpty() ? placeholder : text();
+    int widest = 0;
+    for (const QString& line : shown.split(QLatin1Char('\n'))) {
+        widest = std::max(widest, metrics.horizontalAdvance(line));
+    }
+    // The caret at the end of the line needs its own room, or the last letter wraps.
+    return widest + Space::s4;
+}
+
 void AirTextField::restyle()
 {
-    field->setFont(
-        air().font(kind == Kind::Id || kind == Kind::Key ? TextRole::MonoEntry : TextRole::Body));
+    const TextRole kindRole =
+        kind == Kind::Id || kind == Kind::Key ? TextRole::MonoEntry : TextRole::Body;
+    field->setFont(air().font(textRole < 0 ? kindRole : static_cast<TextRole>(textRole)));
     const QColor ink = air().color(Color::Ink);
     const QColor selected = air().color(Color::Selected);
     QPalette palette = field->palette();
@@ -351,7 +407,7 @@ int AirTextField::heightForWidth(int width) const
         textHeight = qCeil(copy->size().height());
     } else if (!placeholder.isEmpty()) {
         textHeight =
-            metrics
+            QFontMetrics(hintFont())
                 .boundingRect(QRect(0, 0, textWidth, QWIDGETSIZE_MAX), Qt::TextWordWrap, placeholder)
                 .height();
     }
@@ -365,6 +421,10 @@ int AirTextField::heightForWidth(int width) const
 
 QSize AirTextField::sizeHint() const
 {
+    if (hugsText) {
+        const int width = std::max(Space::s64, textWidth() + 2 * Space::s12);
+        return QSize(width, heightForWidth(width));
+    }
     return QSize(Size::listColumn, heightForWidth(Size::listColumn));
 }
 
@@ -386,15 +446,26 @@ void AirTextField::paintEvent(QPaintEvent*)
     } else if (hovered) {
         border = air().color(Color::Ink3);
     }
-    AirPaint::box(painter, QRectF(rect()), Radius::field, air().color(Color::Surface), border);
+    if (quietAtRest && !invalid && !field->hasFocus()) {
+        // Text where it stands; under the pointer the ground says it can be edited.
+        if (hovered) {
+            AirPaint::box(painter, QRectF(rect()), Radius::field, air().color(Color::Sunken),
+                          QColor());
+        }
+    } else {
+        AirPaint::box(painter, QRectF(rect()), Radius::field, air().color(Color::Surface), border);
+    }
 
     if (field->document()->isEmpty() && !placeholder.isEmpty()) {
         // The placeholder is words of the interface: it stands at the start edge of the
-        // interface, also over the ID, which itself always starts on the left.
-        painter.setFont(field->font());
+        // interface, also over the ID, which itself always starts on the left; in the middle of a
+        // field that hugs its text.
+        painter.setFont(hintFont());
         painter.setPen(air().color(Color::Ink3));
         const int flags =
-            static_cast<int>(QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignTop))
+            static_cast<int>(hugsText ? Qt::AlignHCenter | Qt::AlignTop
+                                      : QStyle::visualAlignment(layoutDirection(),
+                                                                Qt::AlignLeft | Qt::AlignTop))
             | Qt::TextWordWrap;
         painter.drawText(field->geometry(), flags, placeholder);
     }
@@ -541,16 +612,82 @@ void AirIdRuler::shakeCheck()
 
 void AirIdRuler::describe()
 {
-    // One line a part for a screen reader: "key: 64 of 64".
+    // One line a part for a screen reader: "key: 64 of 64", its counts in the digits of the app's
+    // language as Android says them; the painted "64/64" stays in 0 to 9, like the ID it counts.
     const Text names[] = {Text::NcRulerKey, Text::NcRulerAntispam, Text::NcRulerCheck};
     QStringList lines;
     for (int i = 0; i < 3 && i < parts.size(); ++i) {
         lines << AirStrings::text(Text::NcRulerPart)
                      .arg(AirStrings::text(names[i]))
-                     .arg(parts.at(i).filled)
-                     .arg(parts.at(i).size);
+                     .arg(AirStrings::appNumber(parts.at(i).filled),
+                          AirStrings::appNumber(parts.at(i).size));
     }
     setAccessibleName(lines.join(QLatin1Char('\n')));
+}
+
+AirIdRuler::NameLayout AirIdRuler::nameLayout() const
+{
+    const qreal gap = Space::s6;
+    const qreal unit = std::max<qreal>(0, width() - 2 * gap) / rulerWeightSum;
+    // The names over their counts. The key's stand under its part. Antispam and check share the
+    // stretch from the antispam part to the end of the ruler, the check's flush with that end, so a
+    // name longer than its short part borrows room from its neighbour instead of being cut. All
+    // three take one size, down to three quarters of the caption as on the phone; what still does
+    // not fit is cut, each name in its share of the stretch.
+    const Text nameKeys[] = {Text::NcRulerKey, Text::NcRulerAntispam, Text::NcRulerCheck};
+    QString names[3];
+    qreal natural[3];
+    const QFont caption = air().font(TextRole::Caption);
+    const QFontMetricsF captionMetrics(caption);
+    for (int i = 0; i < 3; ++i) {
+        names[i] = AirStrings::text(nameKeys[i]);
+        natural[i] = captionMetrics.horizontalAdvance(names[i]);
+    }
+    const qreal keyRoom = rulerWeights[0] * unit;
+    const qreal shared = std::max<qreal>(0, width() - keyRoom - 2 * gap);
+    qreal scale = 1;
+    if (natural[0] > keyRoom) {
+        scale = std::min(scale, keyRoom / natural[0]);
+    }
+    if (natural[1] + natural[2] > shared) {
+        scale = std::min(scale, shared / (natural[1] + natural[2]));
+    }
+    scale = std::max(rulerSmallestName, scale);
+    // KHANDAQ (09.12.2026): a size and the widths of its letters are rounded, so names the scale makes
+    // fit can come out a hair wider than their room (Punjabi's, Sindhi's and Urdu's antispam and
+    // check did, and both were cut): before anything is cut they go down a step at a time, as far as
+    // the smallest size. Names that fit at their size keep it.
+    QFont nameFont = caption;
+    while (true) {
+        if (scale < 1) {
+            nameFont.setPointSizeF(caption.pointSizeF() * scale);
+        }
+        const QFontMetricsF metrics(nameFont);
+        const bool fits = metrics.horizontalAdvance(names[0]) <= keyRoom
+                          && metrics.horizontalAdvance(names[1]) + metrics.horizontalAdvance(names[2])
+                                 <= shared;
+        if (fits || scale <= rulerSmallestName) {
+            break;
+        }
+        scale = std::max(rulerSmallestName, scale - rulerNameStep);
+    }
+    const QFontMetricsF nameMetrics(nameFont);
+    qreal antispamRoom = nameMetrics.horizontalAdvance(names[1]);
+    qreal checkRoom = nameMetrics.horizontalAdvance(names[2]);
+    if (antispamRoom + checkRoom > shared && antispamRoom + checkRoom > 0) {
+        const qreal both = antispamRoom + checkRoom;
+        antispamRoom = shared * antispamRoom / both;
+        checkRoom = shared - antispamRoom;
+    }
+    NameLayout layout;
+    layout.font = nameFont;
+    layout.rooms[0] = keyRoom;
+    layout.rooms[1] = antispamRoom;
+    layout.rooms[2] = checkRoom;
+    for (int i = 0; i < 3; ++i) {
+        layout.shown[i] = nameMetrics.elidedText(names[i], Qt::ElideRight, layout.rooms[i]);
+    }
+    return layout;
 }
 
 void AirIdRuler::paintEvent(QPaintEvent*)
@@ -590,67 +727,32 @@ void AirIdRuler::paintEvent(QPaintEvent*)
         return;
     }
 
-    // The names over their counts. The key's stand under its part. Antispam and check share the
-    // stretch from the antispam part to the end of the ruler, the check's flush with that end, so a
-    // name longer than its short part borrows room from its neighbour instead of being cut. All
-    // three take one size, down to three quarters of the caption as on the phone; what still does
-    // not fit is cut, each name in its share of the stretch.
-    const Text nameKeys[] = {Text::NcRulerKey, Text::NcRulerAntispam, Text::NcRulerCheck};
-    QString names[3];
-    qreal natural[3];
-    const QFont caption = air().font(TextRole::Caption);
-    const QFontMetricsF captionMetrics(caption);
-    for (int i = 0; i < 3; ++i) {
-        names[i] = AirStrings::text(nameKeys[i]);
-        natural[i] = captionMetrics.horizontalAdvance(names[i]);
-    }
-    const qreal keyRoom = bars[0].width();
-    const qreal shared = std::max<qreal>(0, width() - bars[1].left() - gap);
-    qreal scale = 1;
-    if (natural[0] > keyRoom) {
-        scale = std::min(scale, keyRoom / natural[0]);
-    }
-    if (natural[1] + natural[2] > shared) {
-        scale = std::min(scale, shared / (natural[1] + natural[2]));
-    }
-    scale = std::max(rulerSmallestName, scale);
-    QFont nameFont = caption;
-    if (scale < 1) {
-        nameFont.setPointSizeF(caption.pointSizeF() * scale);
-    }
-    const QFontMetricsF nameMetrics(nameFont);
-    qreal antispamRoom = nameMetrics.horizontalAdvance(names[1]);
-    qreal checkRoom = nameMetrics.horizontalAdvance(names[2]);
-    if (antispamRoom + checkRoom > shared && antispamRoom + checkRoom > 0) {
-        const qreal both = antispamRoom + checkRoom;
-        antispamRoom = shared * antispamRoom / both;
-        checkRoom = shared - antispamRoom;
-    }
+    // The names over their counts (nameLayout).
+    const NameLayout names = nameLayout();
     // The check's column moves with its part while it shakes.
     const qreal end = bars[2].right();
     const int captionLine = air().lineHeight(TextRole::Caption);
     const qreal nameTop = Size::bar + Space::s6;
     const qreal countTop = nameTop + captionLine;
     const QRectF nameBoxes[] = {
-        QRectF(bars[0].left(), nameTop, keyRoom, captionLine),
-        QRectF(bars[1].left(), nameTop, antispamRoom, captionLine),
-        QRectF(end - checkRoom, nameTop, checkRoom, captionLine),
+        QRectF(bars[0].left(), nameTop, names.rooms[0], captionLine),
+        QRectF(bars[1].left(), nameTop, names.rooms[1], captionLine),
+        QRectF(end - names.rooms[2], nameTop, names.rooms[2], captionLine),
     };
     const QRectF countBoxes[] = {
         QRectF(bars[0].left(), countTop, bars[0].width(), captionLine),
         QRectF(bars[1].left(), countTop, bars[1].width(), captionLine),
         QRectF(end - bars[2].width(), countTop, bars[2].width(), captionLine),
     };
-    QFont countFont = caption;
+    QFont countFont = air().font(TextRole::Caption);
     countFont.setWeight(QFont::Medium);
     for (int i = 0; i < 3; ++i) {
         const bool bad = i == 2 && check == Air::IdVerdict::Check::Bad;
         const Qt::Alignment align =
             (i == 2 ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignAbsolute | Qt::AlignVCenter;
         painter.setPen(bad ? air().color(Color::Danger) : air().color(Color::Ink3));
-        painter.setFont(nameFont);
-        painter.drawText(nameBoxes[i], align,
-                         nameMetrics.elidedText(names[i], Qt::ElideRight, nameBoxes[i].width()));
+        painter.setFont(names.font);
+        painter.drawText(nameBoxes[i], align, names.shown[i]);
         painter.setFont(countFont);
         painter.drawText(countBoxes[i], align,
                          QStringLiteral("%1/%2").arg(parts.at(i).filled).arg(parts.at(i).size));
@@ -689,6 +791,10 @@ QString AirCommandIdRow::noteFor(const Air::IdVerdict& verdict, int hexCount)
         return AirStrings::text(Text::CmdIdLeft, std::max(0, Air::toxAddressHexLength - hexCount));
     case Air::IdVerdict::Kind::BadCheck:
         return AirStrings::text(Text::CmdIdBad);
+    // The check holds: it is the key toxcore refuses (CNT-13), so the note says the ID is not valid, not that the check
+    // fails.
+    case Air::IdVerdict::Kind::BadKey:
+        return AirStrings::text(Text::CmdIdNotValid);
     case Air::IdVerdict::Kind::Own:
         return AirStrings::text(Text::CmdIdOwn);
     case Air::IdVerdict::Kind::Contact:
@@ -706,7 +812,7 @@ void AirCommandIdRow::setIdStart(const QString& hex_, const Air::IdVerdict& verd
     hex = hex_;
     verdict = verdict_;
     group.clear();
-    memberMatch = AirMemberMatch();
+    keyMatch = AirKeyMatch();
     retranslate();
 }
 
@@ -722,7 +828,7 @@ void AirCommandIdRow::setGroup(const QString& key, bool listed, const QString& n
     groupName = name;
     hex.clear();
     verdict = Air::IdVerdict{};
-    memberMatch = AirMemberMatch();
+    keyMatch = AirKeyMatch();
     retranslate();
 }
 
@@ -731,21 +837,34 @@ QString AirCommandIdRow::groupKey() const
     return group;
 }
 
-void AirCommandIdRow::setMember(const AirMemberMatch& match)
+void AirCommandIdRow::setKey(const AirKeyMatch& match)
 {
-    memberMatch = match;
+    keyMatch = match;
     retranslate();
 }
 
 AirMemberMatch AirCommandIdRow::member() const
 {
-    return memberMatch;
+    return keyMatch.kind == AirKeyMatch::Kind::Member ? keyMatch.member : AirMemberMatch();
 }
 
 QString AirCommandIdRow::note() const
 {
-    if (!memberMatch.isNull()) {
-        return AirStrings::text(Text::CmdMemberNote);
+    switch (keyMatch.kind) {
+    case AirKeyMatch::Kind::None:
+        break;
+    case AirKeyMatch::Kind::Own:
+        return AirStrings::text(Text::CmdKeyOwn);
+    case AirKeyMatch::Kind::Contact:
+        return AirStrings::text(Text::CmdIdContact);
+    case AirKeyMatch::Kind::Member:
+        return keyMatch.member.waiting
+                   ? AirStrings::text(Text::GroupContactWaiting)
+                         .arg(Names::isolate(keyMatch.member.memberName),
+                              Names::isolate(keyMatch.member.groupName))
+                   : AirStrings::text(Text::CmdMemberNote);
+    case AirKeyMatch::Kind::Unknown:
+        return AirStrings::text(Text::CmdKeyNotId);
     }
     if (group.isEmpty()) {
         return noteFor(verdict, hex.size());
@@ -755,17 +874,20 @@ QString AirCommandIdRow::note() const
 
 void AirCommandIdRow::retranslate()
 {
+    const AirMemberMatch memberMatch = member();
     if (!memberMatch.isNull()) {
         setText(AirStrings::text(Text::CmdMemberTitle)
-                    .arg(memberMatch.memberName, memberMatch.groupName));
+                    .arg(Names::isolate(memberMatch.memberName), Names::isolate(memberMatch.groupName)));
     } else if (group.isEmpty()) {
         setText(AirStrings::text(Text::CmdNewContact));
     } else if (!groupListed) {
         setText(AirStrings::text(Text::CmdJoinGroup));
     } else {
         setText(groupName.isEmpty() ? AirStrings::text(Text::JoinOpen)
-                                    : AirStrings::text(Text::CmdOpenGroup).arg(groupName));
+                                    : AirStrings::text(Text::CmdOpenGroup).arg(Names::isolate(groupName)));
     }
+    // KHANDAQ (names, 30.11.2026): an "&" in a name made a shortcut of the letter after it.
+    setShortcut(QKeySequence());
     setAccessibleName(text());
     setAccessibleDescription(note());
     update();
@@ -837,7 +959,7 @@ void AirCommandIdRow::paintEvent(QPaintEvent*)
     title.setWeight(QFont::Medium);
     painter.setFont(title);
     painter.setPen(air().color(Color::Ink));
-    painter.drawText(visual(QRect(textLeft, top, textWidth, bodyHeight)), align,
+    painter.drawText(visual(QRect(textLeft, top, textWidth, bodyHeight)), align | Qt::TextSingleLine,
                      QFontMetrics(title).elidedText(text(), Qt::ElideRight, textWidth));
     const QFont caption = air().font(TextRole::Caption);
     painter.setFont(caption);
@@ -849,7 +971,8 @@ void AirCommandIdRow::paintEvent(QPaintEvent*)
 
 // ---- AirNewContact ----
 
-AirNewContact::AirNewContact(Lookup lookup_, QWidget* column_, QWidget* parent)
+AirNewContact::AirNewContact(Lookup lookup_, QWidget* column_, QWidget* parent,
+                             Air::QrDecode qrDecode)
     : AirDropPanel(column_, parent)
     , lookup{std::move(lookup_)}
 {
@@ -878,8 +1001,14 @@ AirNewContact::AirNewContact(Lookup lookup_, QWidget* column_, QWidget* parent)
     pasteButton->setObjectName(QStringLiteral("newContactPaste"));
     clearButton = new AirButton(AirButton::Kind::Quiet, formPage);
     clearButton->setObjectName(QStringLiteral("newContactClear"));
+    qrButton = new AirQrButton(formPage, std::move(qrDecode));
+    qrButton->setObjectName(QStringLiteral("newContactQr"));
+    fieldActions->addWidget(qrButton);
     fieldActions->addWidget(pasteButton);
     fieldActions->addWidget(clearButton);
+    qrNote = makeLabel(TextRole::Caption, Color::Ink2, formPage);
+    qrNote->setObjectName(QStringLiteral("newContactQrNote"));
+    qrNote->hide();
     ruler = new AirIdRuler(formPage);
     ruler->setObjectName(QStringLiteral("newContactRuler"));
     verdictLabel = makeLabel(TextRole::Caption, Color::Ink2, formPage);
@@ -889,6 +1018,7 @@ AirNewContact::AirNewContact(Lookup lookup_, QWidget* column_, QWidget* parent)
     idBox->addWidget(idLabel);
     idBox->addWidget(idField);
     idBox->addLayout(fieldActions);
+    idBox->addWidget(qrNote);
     idBox->addWidget(ruler);
     idBox->addWidget(verdictLabel);
     idBox->addWidget(verdictLink, 0, Qt::AlignLeading);
@@ -979,13 +1109,28 @@ AirNewContact::AirNewContact(Lookup lookup_, QWidget* column_, QWidget* parent)
         }
         idField->edit()->setFocus(Qt::OtherFocusReason);
     });
+    connect(qrButton, &AirQrButton::started, this, [this] {
+        qrNote->setText(AirStrings::text(Text::QrReading));
+        qrNote->show();
+    });
+    connect(qrButton, &AirQrButton::done, this, &AirNewContact::takeCode);
     connect(clearButton, &AirButton::clicked, this, [this] {
         setId(QString(), false);
         idField->edit()->setFocus(Qt::OtherFocusReason);
     });
     connect(verdictLink, &AirButton::clicked, this, [this] {
-        if (!memberMatch.isNull()) {
-            emit memberOfferRequested(memberMatch.groupKey, memberMatch.memberKey);
+        if (keyCase.kind == AirKeyMatch::Kind::Member) {
+            const AirMemberMatch member = keyCase.member;
+            emit memberOfferRequested(member.groupKey, member.memberKey);
+            // KHANDAQ (29.11.2026): it went, or it waits for them now: the line says which.
+            keyHex.clear();
+            refresh(false);
+            return;
+        }
+        if (keyCase.kind == AirKeyMatch::Kind::Contact) {
+            const QString key = keyCase.contactKey;
+            close();
+            emit openChatRequested(key);
             return;
         }
         if (verdict.kind == Air::IdVerdict::Kind::Contact) {
@@ -1036,6 +1181,8 @@ void AirNewContact::open(const QString& text)
 
 void AirNewContact::aboutToFold()
 {
+    qrButton->cancel();
+    qrNote->hide();
     path->setRunning(false);
 }
 
@@ -1043,6 +1190,37 @@ Air::IdVerdict AirNewContact::commandVerdict(const QString& hex) const
 {
     return Air::IdVerdict::of(hex, lookup.ownAddress ? lookup.ownAddress() : QString(),
                               lookup.isContact, nullptr, nullptr);
+}
+
+AirKeyMatch AirNewContact::keyMatch(const QString& hex) const
+{
+    AirKeyMatch match;
+    if (hex.size() != Air::toxKeyHexLength) {
+        return match;
+    }
+    const QString ownIdKey = lookup.ownAddress
+                                 ? Air::cleanToxId(lookup.ownAddress()).left(Air::toxKeyHexLength)
+                                 : QString();
+    if (hex == ownIdKey || (lookup.isOwnGroupKey && lookup.isOwnGroupKey(hex))) {
+        match.kind = AirKeyMatch::Kind::Own;
+        return match;
+    }
+    if (lookup.isContact && lookup.isContact(hex)) {
+        match.kind = AirKeyMatch::Kind::Contact;
+        match.contactKey = hex;
+        return match;
+    }
+    match.member = lookup.memberOf ? lookup.memberOf(hex) : AirMemberMatch();
+    if (match.member.isNull()) {
+        match.kind = AirKeyMatch::Kind::Unknown;
+    } else if (!match.member.contactKey.isEmpty()) {
+        // The key of a member who became a contact stands for that contact.
+        match.kind = AirKeyMatch::Kind::Contact;
+        match.contactKey = match.member.contactKey;
+    } else {
+        match.kind = AirKeyMatch::Kind::Member;
+    }
+    return match;
 }
 
 QString AirNewContact::awaitedKey() const
@@ -1061,7 +1239,7 @@ void AirNewContact::requestSent(const QString& key)
     showSent();
 }
 
-void AirNewContact::requestFailed(const QString& key)
+void AirNewContact::requestFailed(const QString& key, const QString& reason)
 {
     if (page != Page::Sending || key.compare(sentKey, Qt::CaseInsensitive) != 0) {
         return;
@@ -1070,12 +1248,16 @@ void AirNewContact::requestFailed(const QString& key)
     // such place left, and an error is never a toast: the window says it.
     page = Page::Form;
     sentKey.clear();
+    // Tox's reason in Core's words when it has one (docs/PARITY.md CNT-13), else that it did
+    // not go.
+    const QString words = reason.isEmpty() ? AirStrings::text(Text::NcSendFailed) : reason;
     if (!isOpen()) {
         resetForm();
-        AirDialog::notice(parentWidget(), AirStrings::text(Text::ErrorAddContactTitle),
-                          AirStrings::text(Text::NcSendFailed));
+        AirDialog::notice(parentWidget(), AirStrings::text(Text::ErrorAddContactTitle), words);
         return;
     }
+    failureReason = reason;
+    sendError->setText(words);
     sendError->show();
     refresh(false);
     alert(sendError);
@@ -1115,7 +1297,8 @@ void AirNewContact::retranslate()
     messageField->edit()->setAccessibleDescription(AirStrings::text(Text::NcMessageNote));
     messageError->setText(AirStrings::text(Text::NcMessageTooLong));
     messageNote->setText(AirStrings::text(Text::NcMessageNote));
-    sendError->setText(AirStrings::text(Text::NcSendFailed));
+    sendError->setText(failureReason.isEmpty() ? AirStrings::text(Text::NcSendFailed)
+                                               : failureReason);
     sendButton->setText(AirStrings::text(Text::NcSend));
     ownTitle->setText(AirStrings::text(Text::NcOwnTitle));
     copyButton->setText(AirStrings::text(Text::NcCopy));
@@ -1159,6 +1342,7 @@ void AirNewContact::restyle()
         Color color;
     } texts[] = {
         {idLabel, TextRole::Label, Color::Ink2},
+        {qrNote, TextRole::Caption, Color::Ink2},
         {messageLabel, TextRole::Label, Color::Ink2},
         {messageError, TextRole::Caption, Color::Danger},
         {messageNote, TextRole::Caption, Color::Ink3},
@@ -1189,17 +1373,40 @@ void AirNewContact::resetForm()
     path->setRunning(false);
     sentPage->hide();
     formPage->show();
+    qrButton->cancel();
+    qrNote->hide();
     idField->setText(QString());
     messageField->setText(QString());
     sendError->hide();
+    failureReason.clear();
     verdict = Air::IdVerdict();
     refresh(false);
 }
 
 void AirNewContact::setId(const QString& raw, bool fromUser)
 {
+    // Whose key it is is asked afresh: a key opened again may be a contact by now.
+    keyHex.clear();
     idField->setText(Air::cleanToxId(raw));
     refresh(fromUser);
+}
+
+void AirNewContact::takeCode(const Air::QrOutcome& outcome)
+{
+    using Kind = Air::QrOutcome::Kind;
+    if (outcome.kind == Kind::Link && outcome.link.isGroup()) {
+        qrNote->hide();
+        emit groupCodeFound(outcome.link);
+        return;
+    }
+    if (outcome.found()) {
+        setId(outcome.kind == Kind::Link ? outcome.link.toxId : outcome.value, true);
+        idField->edit()->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    qrNote->setText(AirQrButton::wordsFor(outcome.kind));
+    qrNote->show();
+    alert(qrNote);
 }
 
 void AirNewContact::refresh(bool fromUser)
@@ -1210,6 +1417,12 @@ void AirNewContact::refresh(bool fromUser)
     verdict = Air::IdVerdict::of(hex, lookup.ownAddress ? lookup.ownAddress() : QString(),
                                  lookup.isContact, lookup.hasRequest, lookup.isBlocked);
 
+    if (fromUser) {
+        // What is typed or pasted is what the person wants now.
+        qrButton->cancel();
+        qrNote->hide();
+    }
+    qrButton->setVisible(hex.isEmpty() && qrButton->isAvailable());
     pasteButton->setVisible(hex.isEmpty());
     clearButton->setVisible(!hex.isEmpty());
     ruler->setState(hex.size(), verdict.check(), isVisible());
@@ -1219,10 +1432,16 @@ void AirNewContact::refresh(bool fromUser)
 
     // KHANDAQ (26.11.2026): the whole key of a member of one of our groups adds nobody: the line
     // offers to send them a request over the group instead of counting what is missing.
-    memberMatch = verdict.kind == Kind::Partial && hex.size() == Air::toxKeyHexLength
-                          && lookup.memberOf
-                      ? lookup.memberOf(hex)
-                      : AirMemberMatch();
+    // KHANDAQ (29.11.2026): so does any key of 64 characters, which is never an ID: the line says
+    // whose it is (DESIGN-contact-ids.md §3). The members are looked up once for each key.
+    const AirKeyMatch::Kind previousKey = keyCase.kind;
+    if (verdict.kind != Kind::Partial || hex.size() != Air::toxKeyHexLength) {
+        keyCase = AirKeyMatch();
+        keyHex.clear();
+    } else if (hex != keyHex) {
+        keyCase = keyMatch(hex);
+        keyHex = hex;
+    }
 
     QString words;
     QString link;
@@ -1233,16 +1452,46 @@ void AirNewContact::refresh(bool fromUser)
         color = Color::Ink3;
         break;
     case Kind::Partial:
-        if (!memberMatch.isNull()) {
-            words = AirStrings::text(Text::CmdMemberTitle)
-                        .arg(memberMatch.memberName, memberMatch.groupName);
-            link = AirStrings::text(Text::CmdMemberNote);
+        switch (keyCase.kind) {
+        case AirKeyMatch::Kind::None:
+            words = AirStrings::text(Text::NcVerdictLeft, verdict.left);
+            break;
+        case AirKeyMatch::Kind::Own:
+            words = AirStrings::text(Text::NcKeyOwn);
+            color = Color::Danger;
+            break;
+        case AirKeyMatch::Kind::Contact: {
+            const QString name = lookup.contactName
+                                     ? lookup.contactName(keyCase.contactKey).trimmed()
+                                     : QString();
+            words = AirStrings::text(Text::NcKeyContact)
+                        .arg(name.isEmpty() ? AirStrings::text(Text::NcThem) : Names::isolate(name));
+            link = AirStrings::text(Text::GroupContactOpen);
             break;
         }
-        words = AirStrings::text(Text::NcVerdictLeft, verdict.left);
+        case AirKeyMatch::Kind::Member:
+            if (keyCase.member.waiting) {
+                words = AirStrings::text(Text::GroupContactWaiting)
+                            .arg(Names::isolate(keyCase.member.memberName),
+                                 Names::isolate(keyCase.member.groupName));
+                break;
+            }
+            words = AirStrings::text(Text::CmdMemberTitle)
+                        .arg(Names::isolate(keyCase.member.memberName),
+                             Names::isolate(keyCase.member.groupName));
+            link = AirStrings::text(Text::CmdMemberNote);
+            break;
+        case AirKeyMatch::Kind::Unknown:
+            words = AirStrings::text(Text::NcKeyNotId);
+            break;
+        }
         break;
     case Kind::BadCheck:
         words = AirStrings::text(Text::NcVerdictBad);
+        color = Color::Danger;
+        break;
+    case Kind::BadKey:
+        words = AirStrings::text(Text::NcVerdictNotValid);
         color = Color::Danger;
         break;
     case Kind::Own:
@@ -1253,7 +1502,7 @@ void AirNewContact::refresh(bool fromUser)
         const QString name =
             lookup.contactName ? lookup.contactName(verdict.value).trimmed() : QString();
         words = AirStrings::text(Text::NcVerdictContact)
-                    .arg(name.isEmpty() ? AirStrings::text(Text::NcThem) : name);
+                    .arg(name.isEmpty() ? AirStrings::text(Text::NcThem) : Names::isolate(name));
         link = AirStrings::text(Text::NcOpenChat);
         break;
     }
@@ -1290,6 +1539,7 @@ void AirNewContact::refresh(bool fromUser)
         why = AirStrings::text(Text::NcWhyWhole);
         break;
     case Kind::BadCheck:
+    case Kind::BadKey:
         why = AirStrings::text(Text::NcWhyFix);
         break;
     case Kind::Own:
@@ -1306,7 +1556,8 @@ void AirNewContact::refresh(bool fromUser)
         why = tooLong ? AirStrings::text(Text::NcMessageTooLong) : QString();
         break;
     }
-    if (!memberMatch.isNull()) {
+    // The line of a key says all there is.
+    if (keyCase.kind != AirKeyMatch::Kind::None) {
         why.clear();
     }
     whyLabel->setText(why);
@@ -1320,6 +1571,7 @@ void AirNewContact::refresh(bool fromUser)
         case Kind::Partial:
             return 0;
         case Kind::BadCheck:
+        case Kind::BadKey:
             return 1;
         case Kind::Own:
             return 2;
@@ -1332,7 +1584,9 @@ void AirNewContact::refresh(bool fromUser)
         }
         return 4;
     };
-    if (fromUser && group(previous.kind) != group(verdict.kind) && group(verdict.kind) != 0) {
+    const bool keyTold = keyCase.kind != previousKey && keyCase.kind != AirKeyMatch::Kind::None;
+    const bool kindTold = group(previous.kind) != group(verdict.kind) && group(verdict.kind) != 0;
+    if (fromUser && (kindTold || keyTold)) {
         alert(verdictLabel);
     }
 }
@@ -1404,7 +1658,7 @@ void AirNewContact::sayWhereItIs()
                     acceptedLink);
     path->setAccessibleName(AirStrings::text(Text::NcPathLive).arg(name));
     sentTitle->setText(AirStrings::text(Text::NcAcceptedTitle));
-    sentText->setText(AirStrings::text(Text::NcAcceptedText).arg(name));
+    sentText->setText(AirStrings::text(Text::NcAcceptedText).arg(Names::isolate(name)));
 }
 
 void AirNewContact::focusFirst()

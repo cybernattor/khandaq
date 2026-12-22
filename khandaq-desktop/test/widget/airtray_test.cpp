@@ -18,9 +18,11 @@
 */
 
 #include "src/widget/air/airtray.h"
+#include "src/widget/air/airstrings.h"
 #include "src/persistence/smileypack.h"
 
 #include <QLabel>
+#include <QScrollArea>
 #include <QSignalSpy>
 #include <QTextDocument>
 #include <QVBoxLayout>
@@ -52,6 +54,8 @@ class TestAirTray : public QObject
 private slots:
     void aShortColumnKeepsWhatStandsAroundTheTray();
     void aRowDrawsAJoinedEmojiWholeAndKeepsItsClicks();
+    void theTrayWaitsForOurNodeWhileItIsNotOnline();
+    void rowsMadeAgainWhileTheTrayShowsStayInView();
 };
 
 /**
@@ -137,6 +141,76 @@ void TestAirTray::aRowDrawsAJoinedEmojiWholeAndKeepsItsClicks()
     QCOMPARE(actions.first().first().toLongLong(), item.id);
     QTest::mouseClick(window.windowHandle(), Qt::RightButton, Qt::NoModifier, onTheWords);
     QTRY_COMPARE(actions.count(), 2);
+}
+
+/**
+ * KHANDAQ (UX-1, 03.12.2026, head-and-field, "Our own node is off or connecting"): while our own
+ * node is not online the person's presence is not known, and what waits waits for our node: the
+ * line under the heading says so, not that it goes once the person comes online.
+ */
+void TestAirTray::theTrayWaitsForOurNodeWhileItIsNotOnline()
+{
+    QWidget window;
+    auto* const tray = new AirTray(&window);
+    auto* const detail = tray->findChild<QLabel*>(QStringLiteral("trayDetail"));
+    QVERIFY(detail);
+    tray->setItems(waiting(2), QStringLiteral("Omar"), false);
+    QCOMPARE(detail->text(), AirStrings::text(AirStrings::Text::TrayWait)
+                                 .arg(QStringLiteral("\u2068Omar\u2069")));
+    tray->setItems(waiting(2), QStringLiteral("Omar"), false, false);
+    QCOMPARE(detail->text(), AirStrings::text(AirStrings::Text::NoNetworkNote));
+    QVERIFY(!detail->text().contains(QStringLiteral("Omar")));
+    tray->setItems(waiting(2), QStringLiteral("Omar"), false, true);
+    QVERIFY(detail->text().contains(QStringLiteral("Omar")));
+}
+
+/**
+ * KHANDAQ (09.12.2026): the rows made again while the tray shows (their times in the digits of a
+ * new language, or a message more) take their room in it at once. They used to be measured before
+ * they showed, which left the list under the heading no height: after a change to Arabic or
+ * Persian the tray showed its heading alone.
+ */
+void TestAirTray::rowsMadeAgainWhileTheTrayShowsStayInView()
+{
+    QWidget window;
+    auto* const layout = new QVBoxLayout(&window);
+    auto* const tray = new AirTray(&window);
+    layout->addWidget(tray);
+    layout->addStretch();
+    window.resize(560, 400);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    tray->setItems(waiting(2), QStringLiteral("Omar"), false);
+    const QScrollArea* const scroller = tray->findChild<QScrollArea*>();
+    QVERIFY(scroller);
+    const auto rowsHeight = [tray] {
+        int height = 0;
+        int count = 0;
+        for (const AirQueueRow* const row : tray->findChildren<AirQueueRow*>()) {
+            if (row->isVisibleTo(tray)) {
+                height += row->height();
+                ++count;
+            }
+        }
+        return count == 2 ? height : -1;
+    };
+    QTRY_VERIFY(rowsHeight() > 0 && scroller->height() >= rowsHeight());
+
+    // The same messages, their times written again: the rows are made again in a tray that shows.
+    QVector<AirQueueItem> again = waiting(2);
+    for (AirQueueItem& item : again) {
+        item.time.replace(QLatin1Char('9'), QLatin1Char('8'));
+    }
+    tray->setItems(again, QStringLiteral("Omar"), false);
+    // Measured as they are made.
+    QVERIFY2(scroller->height() > 0, "the list under the heading has no height");
+    QTRY_VERIFY(rowsHeight() > 0 && scroller->height() >= rowsHeight());
+    // And it stays so once every event is taken.
+    QTest::qWait(100);
+    QVERIFY2(rowsHeight() > 0 && scroller->height() >= rowsHeight(),
+             qPrintable(QStringLiteral("rows of %1 px under a list of %2 px")
+                            .arg(rowsHeight())
+                            .arg(scroller->height())));
 }
 
 QTEST_MAIN(TestAirTray)

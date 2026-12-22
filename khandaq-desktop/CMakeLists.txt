@@ -39,6 +39,9 @@ option(TSAN "Compile with ThreadSanitizer" OFF)
 option(DESKTOP_NOTIFICATIONS "Use snorenotify for desktop notifications" OFF)
 option(STRICT_OPTIONS "Error on compile warning, used by CI" OFF)
 option(KHANDAQ_SCREENSHOT_HOOK "Test builds only: KHANDAQ_SHOT_SCRIPT plays window states and saves PNGs" OFF)
+# KHANDAQ (task 18, S2): the second space (docs/DESIGN-spaces.md), off until every desktop step of it is merged and used
+# by hand. Its code is always built and tested; the switch says whether the app offers it.
+option(SPACES "Task 18 S2: offer a second space behind its own PIN" OFF)
 option(KHANDAQ_HOMEBREW_PATHS "macOS: look for openal-soft, opus and libvpx in Homebrew" ON)
 
 # process generated files if cmake >= 3.10
@@ -173,7 +176,6 @@ include(Dependencies)
 
 qt5_wrap_ui(${PROJECT_NAME}_FORMS
   src/mainwindow.ui
-  src/widget/about/aboutfriendform.ui
   src/widget/form/loadhistorydialog.ui
   src/widget/form/removechatdialog.ui
   src/widget/form/searchsettingsform.ui
@@ -211,6 +213,19 @@ set(${PROJECT_NAME}_SOURCES
   src/ipc.h
   src/nexus.cpp
   src/nexus.h
+  src/chatlog/airbubble.cpp
+  src/chatlog/airbubble.h
+  src/chatlog/airbubblebody.cpp
+  src/chatlog/airbubblebody.h
+  src/chatlog/airbubbleitem.cpp
+  src/chatlog/airbubbleitem.h
+  src/chatlog/airtileitem.cpp
+  src/chatlog/airtileitem.h
+  src/chatlog/chatalbums.cpp
+  src/chatlog/chatalbums.h
+  src/chatlog/chatfilelines.cpp
+  src/chatlog/chatfilelines.h
+  src/chatlog/chatbadgejump.cpp
   src/chatlog/chatlinecontent.cpp
   src/chatlog/chatlinecontent.h
   src/chatlog/chatlinecontentproxy.cpp
@@ -219,14 +234,26 @@ set(${PROJECT_NAME}_SOURCES
   src/chatlog/chatline.h
   src/chatlog/chatlinestorage.cpp
   src/chatlog/chatlinestorage.h
+  src/chatlog/chatsearchstepper.cpp
+  src/chatlog/chatsearchstepper.h
+  src/chatlog/chatselection.cpp
+  src/chatlog/chatselection.h
+  src/chatlog/displayorder.cpp
+  src/chatlog/displayorder.h
   src/chatlog/chatwidget.cpp
   src/chatlog/chatwidget.h
   src/chatlog/chatmessage.cpp
   src/chatlog/chatmessage.h
+  src/chatlog/content/airalbumgrid.cpp
+  src/chatlog/content/airalbumgrid.h
   src/chatlog/content/airlabel.cpp
   src/chatlog/content/airlabel.h
   src/chatlog/content/airlocationcard.cpp
   src/chatlog/content/airlocationcard.h
+  src/chatlog/content/airsystemline.cpp
+  src/chatlog/content/airsystemline.h
+  src/chatlog/content/aircircletile.cpp
+  src/chatlog/content/aircircletile.h
   src/chatlog/content/filetransferwidget.cpp
   src/chatlog/content/filetransferwidget.h
   src/chatlog/content/image.cpp
@@ -251,6 +278,9 @@ set(${PROJECT_NAME}_SOURCES
   src/core/toxfileprogress.h
   src/chatlog/textformatter.cpp
   src/chatlog/textformatter.h
+  src/core/avloop.cpp
+  src/core/avloop.h
+  src/core/callvideosetup.h
   src/core/coreav.cpp
   src/core/coreav.h
   src/core/coreext.cpp
@@ -260,6 +290,12 @@ set(${PROJECT_NAME}_SOURCES
   src/core/reconnectbackoff.h
   src/core/networkdiagnostics.cpp
   src/core/networkdiagnostics.h
+  src/core/bootstraphosts.cpp
+  src/core/bootstraphosts.h
+  src/core/bootstrapplanner.cpp
+  src/core/bootstrapplanner.h
+  src/core/restrictednetworkmode.cpp
+  src/core/restrictednetworkmode.h
   src/core/corefile.cpp
   src/core/corefile.h
   src/core/core.h
@@ -275,12 +311,16 @@ set(${PROJECT_NAME}_SOURCES
   src/core/icoregroupmessagesender.h
   src/core/icoregroupquery.cpp
   src/core/icoregroupquery.h
+  src/core/icorenewmemberhistory.cpp
+  src/core/icorenewmemberhistory.h
   src/core/icoreidhandler.cpp
   src/core/icoreidhandler.h
   src/core/msgv3.cpp
   src/core/msgv3.h
   src/core/toxcall.cpp
   src/core/toxcall.h
+  src/core/toxcallaudio.cpp
+  src/core/toxcallaudio.h
   src/core/toxencrypt.cpp
   src/core/toxencrypt.h
   src/core/toxfile.cpp
@@ -306,14 +346,53 @@ set(${PROJECT_NAME}_SOURCES
   src/model/about/aboutfriend.h
   src/model/about/iaboutfriend.cpp
   src/model/about/iaboutfriend.h
+  src/model/air/airabsence.cpp
+  src/model/air/airabsence.h
+  src/model/air/airalbum.cpp
+  src/model/air/airalbum.h
+  src/model/air/airattachments.cpp
+  src/model/air/airattachments.h
+  src/model/air/airautodelete.cpp
+  src/model/air/airautodelete.h
+  src/model/air/airautodeletepeople.cpp
+  src/model/air/airautodeletepeople.h
+  src/model/air/airchatbadges.cpp
+  src/model/air/airchatbadges.h
+  src/model/air/airchatchoice.cpp
+  src/model/air/airchatchoice.h
+  src/model/air/airchatfiles.cpp
+  src/model/air/airchatfiles.h
+  src/model/air/airautoaway.h
+  src/model/air/aircallontop.cpp
+  src/model/air/aircallontop.h
   src/model/air/aircallstage.cpp
   src/model/air/aircallstage.h
+  src/model/air/airchatpins.cpp
+  src/model/air/airchatpins.h
   src/model/air/aircommunity.cpp
   src/model/air/aircommunity.h
+  src/model/air/aircontactid.cpp
+  src/model/air/aircontactid.h
   src/model/air/airconversation.cpp
   src/model/air/airconversation.h
+  src/model/air/airfileline.cpp
+  src/model/air/airfileline.h
+  src/model/air/airfilesteps.cpp
+  src/model/air/airfilesteps.h
+  src/model/air/airforward.cpp
+  src/model/air/airforward.h
+  src/model/air/airforwardtargets.cpp
+  src/model/air/airforwardtargets.h
+  src/model/air/airnotifylevel.cpp
+  src/model/air/airnotifylevel.h
+  src/model/air/airresume.cpp
+  src/model/air/airresume.h
+  src/model/air/airresumelog.cpp
+  src/model/air/airresumelog.h
   src/model/air/airgroup.cpp
   src/model/air/airgroup.h
+  src/model/air/airgroupattention.cpp
+  src/model/air/airgroupattention.h
   src/model/air/airgroupcontact.cpp
   src/model/air/airgroupcontact.h
   src/model/air/airgroupfilequeue.cpp
@@ -324,34 +403,136 @@ set(${PROJECT_NAME}_SOURCES
   src/model/air/airgroupleave.h
   src/model/air/airgroupselfname.cpp
   src/model/air/airgroupselfname.h
+  src/model/air/airgroupsettings.cpp
+  src/model/air/airgroupsettings.h
   src/model/air/airhistorysync.cpp
   src/model/air/airhistorysync.h
+  src/model/air/airinvitemembers.cpp
+  src/model/air/airinvitemembers.h
   src/model/air/airlocalstore.cpp
   src/model/air/airlocalstore.h
+  src/model/air/airmemberproof.cpp
+  src/model/air/airmemberproof.h
   src/model/air/airlocation.cpp
   src/model/air/airlocation.h
+  src/model/air/airlongtext.cpp
+  src/model/air/airlongtext.h
   src/model/air/airmessagemarks.cpp
   src/model/air/airmessagemarks.h
+  src/model/air/airmessagelinks.cpp
+  src/model/air/airmessagelinks.h
+  src/model/air/airtextformat.cpp
+  src/model/air/airtextformat.h
+  src/model/air/airmessagemenu.cpp
+  src/model/air/airmessagemenu.h
+  src/model/air/airlargefiles.cpp
+  src/model/air/airlargefiles.h
+  src/model/air/airbegintail.cpp
+  src/model/air/airbegintail.h
   src/model/air/airmedia.cpp
   src/model/air/airmedia.h
+  src/model/air/airmediabox.cpp
+  src/model/air/airmediabox.h
+  src/model/air/airchatsearch.cpp
+  src/model/air/airchatsearch.h
+  src/model/air/airchatsearchfolding.h
+  src/model/air/airmediaclean.cpp
+  src/model/air/airmediaclean.h
   src/model/air/airmention.cpp
   src/model/air/airmention.h
   src/model/air/airmodel.cpp
   src/model/air/airmodel.h
+  src/model/air/airtypescale.cpp
+  src/model/air/airtypescale.h
+  # KHANDAQ (task 16, stage 2b, part 3): the port of tools/appearance/derive.py.
+  src/model/air/airderive.cpp
+  src/model/air/airderive.h
   src/model/air/airnetwork.cpp
   src/model/air/airnetwork.h
+  # KHANDAQ (inbox #137, 04.12.2026): the rules of the history for new members.
+  src/model/air/airnewmemberhistory.cpp
+  src/model/air/airnewmemberhistory.h
+  src/model/air/airownsent.cpp
+  src/model/air/airownsent.h
+  src/model/air/airplaybackspeed.cpp
+  src/model/air/airplaybackspeed.h
+  # KHANDAQ (task 29): voice notes and circles one after another (docs/PLAY-NEXT.md).
+  src/model/air/airplaynext.cpp
+  src/model/air/airplaynext.h
+  # KHANDAQ (task 25, batch 0): the languages of the set and those offered, written by
+  # tools/app-languages/gen_language_lists.py.
+  src/model/air/airlanguagelist.h
   src/model/air/airpreferences.cpp
   src/model/air/airpreferences.h
+  src/model/air/airqr.cpp
+  src/model/air/airqr.h
+  src/model/air/airreplyheads.cpp
+  src/model/air/airreplyheads.h
+  src/model/air/airreplytarget.cpp
+  src/model/air/airreplytarget.h
   src/model/air/airseenreceipts.cpp
   src/model/air/airseenreceipts.h
+  src/model/air/airshare.cpp
+  src/model/air/airshare.h
+  src/model/air/airsounds.cpp
+  src/model/air/airsounds.h
   src/model/air/airstart.cpp
   src/model/air/airstart.h
+  src/model/air/airsystemrow.cpp
+  src/model/air/airsystemrow.h
+  src/model/air/airtimestretch.cpp
+  src/model/air/airtimestretch.h
+  src/model/air/aircamerashot.cpp
+  src/model/air/aircamerashot.h
+  src/model/air/airwordsafterfile.cpp
+  src/model/air/airwordsafterfile.h
+  src/model/air/airwrittentime.cpp
+  src/model/air/airwrittentime.h
+  src/model/air/aircircleencoder.cpp
+  src/model/air/aircircleencoder.h
+  src/model/air/airmp4boxes.h
+  src/model/air/airvideoframe.cpp
+  src/model/air/airvideoframe.h
+  src/model/air/airvideomessage.cpp
+  src/model/air/airvideomessage.h
+  # KHANDAQ (MED-04): the video viewer's rules apart from its widgets.
+  src/model/air/airvideoplayback.cpp
+  src/model/air/airvideoplayback.h
   src/model/air/airvoicedecoder.cpp
   src/model/air/airvoicedecoder.h
   src/model/air/airvoiceencoder.cpp
   src/model/air/airvoiceencoder.h
+  src/model/air/airvoiceseek.cpp
+  src/model/air/airvoiceseek.h
+  # KHANDAQ (task 16, stage 5): export and import of the appearance, the port of exchange.py.
+  src/model/air/airexchange.cpp
+  src/model/air/airexchange.h
+  src/model/air/airstrictjson.cpp
+  src/model/air/airstrictjson.h
+  # KHANDAQ (task 16, stage 3, part 3): Your photo, the port of derive.py's photo rules and the picture's way.
+  src/model/air/airphoto.cpp
+  src/model/air/airphoto.h
+  # KHANDAQ (parity MED-02, 10.12.2026): crop and rotate a photo before it goes.
+  src/model/air/airphotoedit.cpp
+  src/model/air/airphotoedit.h
+  src/model/air/airphotomarkup.cpp
+  src/model/air/airphotomarkup.h
+  # KHANDAQ (task 16, stage 3): the chat wallpapers, the port of derive.py's backgrounds.
+  src/model/air/airpushpreview.cpp
+  src/model/air/airpushpreview.h
+  src/model/air/airwake.cpp
+  src/model/air/airwake.h
+  src/model/air/airwallpaper.cpp
+  src/model/air/airwallpaper.h
   src/model/air/airyou.cpp
   src/model/air/airyou.h
+  # KHANDAQ (links, task 11): the parser, the router and the pending link of docs/LINKS.md.
+  src/model/links/linkrouter.cpp
+  src/model/links/linkrouter.h
+  src/model/links/links.cpp
+  src/model/links/links.h
+  src/model/chatbadgebook.cpp
+  src/model/chatbadgebook.h
   src/model/chathistory.cpp
   src/model/chathistory.h
   src/model/chatlogitem.cpp
@@ -390,10 +571,19 @@ set(${PROJECT_NAME}_SOURCES
   src/model/imessagedispatcher.h
   src/model/message.cpp
   src/model/message.h
+  # KHANDAQ (names, 30.11.2026): the name contract of docs/NAMES.md, with the class of every code
+  # point (res/names/name_char_classes.json) built into this library.
+  src/model/names/namerules.cpp
+  src/model/names/namerules.h
+  res/names.qrc
   src/model/notes.cpp
   src/model/notes.h
+  src/model/newmemberhistoryservice.cpp
+  src/model/newmemberhistoryservice.h
   src/model/notificationgenerator.cpp
   src/model/notificationgenerator.h
+  src/model/owngroupledger.cpp
+  src/model/owngroupledger.h
   src/model/profile/iprofileinfo.cpp
   src/model/profile/iprofileinfo.h
   src/model/profile/profileinfo.cpp
@@ -417,6 +607,12 @@ set(${PROJECT_NAME}_SOURCES
   src/net/updatemanifest.h
   src/net/updateplatform.cpp
   src/net/updateplatform.h
+  src/net/updatepolicy.cpp
+  src/net/updatepolicy.h
+  src/net/wakerelay.cpp
+  src/net/wakerelay.h
+  src/net/wakeservice.cpp
+  src/net/wakeservice.h
   src/net/avatarbroadcaster.cpp
   src/net/avatarbroadcaster.h
   src/persistence/db/rawdatabase.cpp
@@ -437,14 +633,36 @@ set(${PROJECT_NAME}_SOURCES
   src/persistence/iupdatesettings.h
   src/persistence/ismileysettings.cpp
   src/persistence/ismileysettings.h
+  src/persistence/locksession.cpp
+  src/persistence/locksession.h
+  src/persistence/lockerase.cpp
+  src/persistence/lockerase.h
+  src/persistence/locklevel.cpp
+  src/persistence/locklevel.h
+  src/persistence/locksetup.cpp
+  src/persistence/locksetup.h
+  src/persistence/lockstore.cpp
+  src/persistence/lockstore.h
+  src/persistence/locktries.cpp
+  src/persistence/locktries.h
+  src/persistence/lockvault.cpp
+  src/persistence/lockvault.h
   src/persistence/offlinemsgengine.cpp
   src/persistence/offlinemsgengine.h
+  src/persistence/autodeletebook.cpp
+  src/persistence/autodeletebook.h
   src/persistence/outbox.cpp
   src/persistence/outbox.h
   src/persistence/paths.cpp
   src/persistence/paths.h
   src/persistence/profile.cpp
   src/persistence/profile.h
+  src/persistence/profilebackup.cpp
+  src/persistence/profilebackup.h
+  src/persistence/profilebackupexport.cpp
+  src/persistence/profilebackupexport.h
+  src/persistence/profilebackuprestore.cpp
+  src/persistence/profilebackuprestore.h
   src/persistence/profilefile.cpp
   src/persistence/profilefile.h
   src/persistence/profilelocker.cpp
@@ -453,6 +671,8 @@ set(${PROJECT_NAME}_SOURCES
   src/persistence/credentialstore.h
   src/persistence/serialize.cpp
   src/persistence/serialize.h
+  src/persistence/appearancedocument.cpp
+  src/persistence/appearancedocument.h
   src/persistence/settings.cpp
   src/persistence/settings.h
   src/persistence/settingsserializer.cpp
@@ -463,8 +683,24 @@ set(${PROJECT_NAME}_SOURCES
   src/persistence/personalsettingsupgrader.h
   src/persistence/smileypack.cpp
   src/persistence/smileypack.h
+  src/persistence/spacefiles.cpp
+  src/persistence/spacefiles.h
+  src/persistence/spaceprofile.cpp
+  src/persistence/spaceprofile.h
+  src/persistence/spaces.cpp
+  src/persistence/spaces.h
+  src/persistence/emojirules.cpp
+  src/persistence/emojirules.h
+  src/persistence/emojirulestables.h
+  src/persistence/emojishown.cpp
+  src/persistence/emojishown.h
   src/persistence/toxsave.cpp
   src/persistence/toxsave.h
+  # KHANDAQ (task 16, stage 3, part 3): the folder of a profile's photos.
+  src/persistence/wallpaperphotos.cpp
+  src/persistence/wallpaperphotos.h
+  src/video/callvideomode.cpp
+  src/video/callvideomode.h
   src/video/cameradevice.cpp
   src/video/cameradevice.h
   src/video/camerasource.cpp
@@ -483,22 +719,38 @@ set(${PROJECT_NAME}_SOURCES
   src/video/videosource.h
   src/video/videosurface.cpp
   src/video/videosurface.h
-  src/widget/about/aboutfriendform.cpp
-  src/widget/about/aboutfriendform.h
+  src/widget/air/airattachmentspanel.cpp
+  src/widget/air/airattachmentspanel.h
+  src/widget/air/airautodeletemenu.cpp
+  src/widget/air/airautodeletemenu.h
+  src/widget/air/airbackup.cpp
+  src/widget/air/airbackup.h
   src/widget/air/airband.cpp
   src/widget/air/airband.h
   src/widget/air/aircallparts.cpp
   src/widget/air/aircallparts.h
+  src/widget/air/aircallwindow.cpp
+  src/widget/air/aircallwindow.h
   src/widget/air/airchatparts.cpp
   src/widget/air/airchatparts.h
+  src/widget/air/airchatpicker.cpp
+  src/widget/air/airchatpicker.h
+  src/widget/air/aircommunitycard.cpp
+  src/widget/air/aircommunitycard.h
   src/widget/air/aircomposer.cpp
   src/widget/air/aircomposer.h
   src/widget/air/aircontroller.cpp
   src/widget/air/aircontroller.h
   src/widget/air/airdossier.cpp
   src/widget/air/airdossier.h
+  src/widget/air/aireditmenu.cpp
+  src/widget/air/aireditmenu.h
+  src/widget/air/airsystemwords.cpp
+  src/widget/air/airsystemwords.h
   src/widget/air/airgroupdossier.cpp
   src/widget/air/airgroupdossier.h
+  src/widget/air/airgroupsetup.cpp
+  src/widget/air/airgroupsetup.h
   src/widget/air/airgroupviews.cpp
   src/widget/air/airgroupviews.h
   src/widget/air/airaccessible.cpp
@@ -507,32 +759,87 @@ set(${PROJECT_NAME}_SOURCES
   src/widget/air/airlistview.h
   src/widget/air/airlocal.cpp
   src/widget/air/airlocal.h
+  src/widget/air/airmutemenu.cpp
+  src/widget/air/airmutemenu.h
+  src/widget/air/airpushtotalk.cpp
+  src/widget/air/airpushtotalk.h
+  src/widget/air/aircircleplayer.cpp
+  src/widget/air/aircircleplayer.h
+  # KHANDAQ (MED-04): a video plays in the viewer of the app.
+  src/widget/air/airvideocontrols.cpp
+  src/widget/air/airvideocontrols.h
+  src/widget/air/airvideoplayer.cpp
+  src/widget/air/airvideoplayer.h
+  src/widget/air/aircameracapture.cpp
+  src/widget/air/aircameracapture.h
+  src/widget/air/aircirclerecorder.cpp
+  src/widget/air/aircirclerecorder.h
+  src/widget/air/aircirclerecording.cpp
+  src/widget/air/aircirclerecording.h
   src/widget/air/airmediaparts.cpp
   src/widget/air/airmediaparts.h
+  src/widget/air/airmessagepopup.cpp
+  src/widget/air/airmessagepopup.h
   src/widget/air/airnetworkband.cpp
   src/widget/air/airnetworkband.h
   src/widget/air/airupdateband.cpp
   src/widget/air/airupdateband.h
+  src/widget/air/airupdateflow.cpp
+  src/widget/air/airupdateflow.h
+  src/widget/air/airlinkcard.cpp
+  src/widget/air/airlinkcard.h
   src/widget/air/airnewcontact.cpp
   src/widget/air/airnewcontact.h
   src/widget/air/airnewgroup.cpp
   src/widget/air/airnewgroup.h
+  src/widget/air/airlockflow.cpp
+  src/widget/air/airlockflow.h
+  src/widget/air/airlockscreen.cpp
+  src/widget/air/airlockscreen.h
   src/widget/air/airoverlay.cpp
   src/widget/air/airoverlay.h
+  src/widget/air/airownname.cpp
+  src/widget/air/airownname.h
+  src/widget/air/airphotoeditor.cpp
+  src/widget/air/airphotoeditor.h
   src/widget/air/airpanels.cpp
   src/widget/air/airpanels.h
+  src/widget/air/airqrbutton.cpp
+  src/widget/air/airqrbutton.h
+  src/widget/air/airqrcamera.cpp
+  src/widget/air/airqrcamera.h
+  src/widget/air/airpinnedbar.cpp
+  src/widget/air/airpinnedbar.h
   src/widget/air/airsettings.cpp
   src/widget/air/airsettings.h
+  # KHANDAQ (task 16, stage 5): Export appearance and Import appearance, with the preview of a look.
+  src/widget/air/airappearanceexchange.cpp
+  src/widget/air/airappearanceexchange.h
+  src/widget/air/aircolourspage.cpp
+  src/widget/air/aircolourspage.h
   src/widget/air/airsettingspage.cpp
   src/widget/air/airsettingspage.h
+  src/widget/air/airsharedialog.cpp
+  src/widget/air/airsharedialog.h
   src/widget/air/airsource.cpp
   src/widget/air/airsource.h
+  src/widget/air/airstartlock.cpp
+  src/widget/air/airstartlock.h
   src/widget/air/airstartparts.cpp
   src/widget/air/airstartparts.h
   src/widget/air/airstrings.cpp
   src/widget/air/airstrings.h
   src/widget/air/airstyle.cpp
   src/widget/air/airstyle.h
+  src/widget/air/airtextpreview.cpp
+  src/widget/air/airtextpreview.h
+  src/widget/air/airthemecards.cpp
+  src/widget/air/airthemecards.h
+  # KHANDAQ (task 16, stage 3): the chat wallpaper drawn, and its page of Settings.
+  src/widget/air/airwallpaperlayer.cpp
+  src/widget/air/airwallpaperlayer.h
+  src/widget/air/airwallpaperpage.cpp
+  src/widget/air/airwallpaperpage.h
   src/widget/air/airtokens.h
   src/widget/air/airtray.cpp
   src/widget/air/airtray.h
@@ -540,6 +847,8 @@ set(${PROJECT_NAME}_SOURCES
   src/widget/air/airvoicerecorder.h
   src/widget/air/airwidgets.cpp
   src/widget/air/airwidgets.h
+  src/widget/air/airwraplabel.cpp
+  src/widget/air/airwraplabel.h
   src/widget/air/airyou.cpp
   src/widget/air/airyou.h
   src/platform/systemappearance.h
@@ -557,12 +866,12 @@ set(${PROJECT_NAME}_SOURCES
   src/widget/contentlayout.h
   src/widget/emoticonswidget.cpp
   src/widget/emoticonswidget.h
-  src/widget/extensionstatus.cpp
-  src/widget/extensionstatus.h
   src/widget/flowlayout.cpp
   src/widget/flowlayout.h
   src/widget/imagepreviewwidget.h
   src/widget/imagepreviewwidget.cpp
+  src/widget/screenrateanimationdriver.cpp
+  src/widget/screenrateanimationdriver.h
   src/widget/searchform.cpp
   src/widget/searchform.h
   src/widget/searchtypes.h
@@ -574,12 +883,10 @@ set(${PROJECT_NAME}_SOURCES
   src/widget/form/filesform.h
   src/widget/form/genericchatform.cpp
   src/widget/form/genericchatform.h
+  src/widget/form/genericchatformmenu.cpp
+  src/widget/form/genericchatformrecord.cpp
   src/widget/form/groupchatform.cpp
   src/widget/form/groupchatform.h
-  src/widget/form/groupinviteform.cpp
-  src/widget/form/groupinviteform.h
-  src/widget/form/groupinvitewidget.cpp
-  src/widget/form/groupinvitewidget.h
   src/widget/form/loadhistorydialog.cpp
   src/widget/form/loadhistorydialog.h
   src/widget/form/notesform.cpp
@@ -662,6 +969,10 @@ set(${PROJECT_NAME}_SOURCES
   src/widget/tool/toolboxgraphicsitem.h
   src/widget/translator.cpp
   src/widget/translator.h
+  src/widget/trayicons.cpp
+  src/widget/trayicons.h
+  src/widget/windowticker.cpp
+  src/widget/windowticker.h
   src/widget/widget.cpp
   src/widget/widget.h
 )
@@ -751,6 +1062,10 @@ endif()
 set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
   src/platform/fileopenrouter.cpp
   src/platform/fileopenrouter.h)
+# KHANDAQ (parity SYS-01): Khandaq in the Send to menu of Windows; elsewhere it says there is none.
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/sendto.cpp
+  src/platform/sendto.h)
 
 # Tox keeps its connections while the window is hidden or covered: macOS puts no App Nap on it.
 if(APPLE)
@@ -759,9 +1074,97 @@ if(APPLE)
     src/platform/appnap_osx.mm)
 endif()
 
+# KHANDAQ (task 18, D2): the clocks of the lock's wrong tries (src/platform/bootclock.h).
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/bootclock.cpp
+  src/platform/bootclock.h)
+
+# KHANDAQ (task 18, D2 and D3): the lock over the main window and the app's other windows, and when it comes.
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/model/autolock.cpp
+  src/model/autolock.h
+  src/widget/lockcover.cpp
+  src/widget/lockcover.h)
+
+# KHANDAQ (task 18, D11): Block screenshots, where the system lets an app keep its windows out of
+# captures (src/platform/capture.h).
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/capture.h
+  src/widget/captureguard.cpp
+  src/widget/captureguard.h)
+if(APPLE)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/capture_osx.mm)
+elseif(WIN32)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/capture_win.cpp)
+else()
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/capture_other.cpp)
+endif()
+
+# KHANDAQ (CALL-04, 13.12.2026): the small window of a call kept over other programs
+# (src/platform/callwindow.h); macOS needs more than Qt's flags.
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/callwindow.h)
+if(APPLE)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/callwindow_osx.mm)
+elseif(WIN32)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/callwindow_win.cpp)
+else()
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/callwindow_other.cpp)
+endif()
+
+# KHANDAQ (SET-05): the ground and the title bar of a window in the app's theme from its first frame
+# (src/platform/nativeframe.h); only Windows draws them in its own colours.
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/nativeframe.cpp
+  src/platform/nativeframe.h
+  src/widget/nativeframeguard.cpp
+  src/widget/nativeframeguard.h)
+if(WIN32)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/nativeframe_win.cpp)
+else()
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/nativeframe_other.cpp)
+endif()
+
+# KHANDAQ (task 16, stage 3, part 3): the folder of a profile's photos out of the system's backups; only macOS has a
+# mark (Time Machine's, CoreServices).
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/backupexclusion.h)
+if(APPLE)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/backupexclusion_osx.mm)
+else()
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/backupexclusion.cpp)
+endif()
+
+# KHANDAQ (29.11.2026, C11, docs/NETWORK.md rule 22): the system says when the computer woke; on
+# Linux through logind, with Qt5DBus (cmake/Dependencies.cmake), and nothing without it.
+set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+  src/platform/sleepwatch.h)
+if(APPLE)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/sleepwatch_osx.mm)
+elseif(WIN32)
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/sleepwatch_win.cpp)
+else()
+  set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/platform/sleepwatch_linux.cpp)
+endif()
+
 if(KHANDAQ_SCREENSHOT_HOOK)
   add_definitions(-DKHANDAQ_SCREENSHOT_HOOK=1)
   set(${PROJECT_NAME}_SOURCES ${${PROJECT_NAME}_SOURCES}
+    src/widget/air/airframeprobe.cpp
+    src/widget/air/airframeprobe.h
     src/widget/air/airwalk.cpp
     src/widget/air/airwalk.h)
   message(STATUS "screenshot hook ENABLED (test builds only)")
@@ -772,6 +1175,29 @@ if(AVFOUNDATION_FOUND)
     src/platform/camera/avfoundation.mm
     src/platform/camera/avfoundation.h)
 endif()
+
+if(SPACES)
+  add_definitions(-DKHANDAQ_SPACES=1)
+  message(STATUS "the second space is offered (task 18, S2)")
+else()
+  add_definitions(-DKHANDAQ_SPACES=0)
+endif()
+
+# KHANDAQ (NOT-03, docs/WAKE.md 5.10): the push relay's signing secret, taken from the environment of the configure
+# step only and written into a header of the build folder. It is never a cache variable, never on a command line and
+# never printed; without it the wakes go unsigned, as the relay takes them while it is not enforcing.
+set(KHANDAQ_PUSH_SECRET_LITERAL "")
+if(NOT "$ENV{KHANDAQ_PUSH_AUTH_SECRET}" STREQUAL "")
+  if(NOT "$ENV{KHANDAQ_PUSH_AUTH_SECRET}" MATCHES "^[0-9A-Za-z]+$")
+    message(FATAL_ERROR "KHANDAQ_PUSH_AUTH_SECRET holds something other than letters and digits")
+  endif()
+  set(KHANDAQ_PUSH_SECRET_LITERAL "$ENV{KHANDAQ_PUSH_AUTH_SECRET}")
+  message(STATUS "wakes of the push relay: signed")
+else()
+  message(STATUS "wakes of the push relay: unsigned (no KHANDAQ_PUSH_AUTH_SECRET)")
+endif()
+configure_file(src/net/wakesecret.h.in "${CMAKE_BINARY_DIR}/generated/khandaq/wakesecret.h" @ONLY)
+unset(KHANDAQ_PUSH_SECRET_LITERAL)
 
 # The update sources are always built, and tested; UPDATE_CHECK says whether the app uses them.
 if(${UPDATE_CHECK})
@@ -839,6 +1265,7 @@ add_subdirectory(util)
 add_subdirectory(audio)
 add_subdirectory(translations)
 add_subdirectory(cmake/warnings)
+add_subdirectory(third_party/quirc)
 
 add_library(${PROJECT_NAME}_static
   STATIC
@@ -849,20 +1276,27 @@ target_link_libraries(${PROJECT_NAME}_static
   ${ALL_LIBRARIES}
   coverage_config)
 
+# KHANDAQ (NOT-03): khandaq/wakesecret.h, made above.
+target_include_directories(${PROJECT_NAME}_static PRIVATE "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(${PROJECT_NAME}_static qtox::warnings)
 target_link_libraries(${PROJECT_NAME}_static util_library)
 target_link_libraries(${PROJECT_NAME}_static audio_library)
 target_link_libraries(${PROJECT_NAME}_static translations_library)
+target_link_libraries(${PROJECT_NAME}_static quirc)
 
 if(APPLE)
   find_library(KHANDAQ_SECURITY_FRAMEWORK Security REQUIRED)
   find_library(KHANDAQ_APPKIT_FRAMEWORK AppKit REQUIRED)
+  # KHANDAQ (task 16, stage 3, part 3): CSBackupSetItemExcluded (src/platform/backupexclusion_osx.mm).
+  find_library(KHANDAQ_CORESERVICES_FRAMEWORK CoreServices REQUIRED)
   target_link_libraries(${PROJECT_NAME}_static ${KHANDAQ_SECURITY_FRAMEWORK}
-    ${KHANDAQ_APPKIT_FRAMEWORK})
+    ${KHANDAQ_APPKIT_FRAMEWORK} ${KHANDAQ_CORESERVICES_FRAMEWORK})
 endif()
 if(WIN32)
   # shell32: ShellExecuteExW, which starts the update installer with elevation.
-  target_link_libraries(${PROJECT_NAME}_static advapi32 shell32)
+  # KHANDAQ (task 18, D1): crypt32 for DPAPI, the binding of the lock vault (src/persistence/lockvault.cpp).
+  # KHANDAQ (parity SYS-01): ole32 and uuid for the shortcut of the Send to menu (src/platform/sendto.cpp).
+  target_link_libraries(${PROJECT_NAME}_static advapi32 crypt32 shell32 ole32 uuid)
 endif()
 
 add_executable(${PROJECT_NAME}

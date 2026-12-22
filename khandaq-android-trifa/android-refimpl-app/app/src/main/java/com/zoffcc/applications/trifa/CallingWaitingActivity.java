@@ -22,25 +22,25 @@ package com.zoffcc.applications.trifa;
 import org.khandaq.messenger.R;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.util.Log;
-import android.widget.ImageButton;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
-import static com.zoffcc.applications.trifa.CallingActivity.initializeScreenshotSecurity;
-import static com.zoffcc.applications.trifa.HelperFriend.friend_call_push_url;
 import static com.zoffcc.applications.trifa.HelperFriend.is_friend_online_real;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__window_security;
 
-public class CallingWaitingActivity extends AppCompatActivity
+public class CallingWaitingActivity extends KqActivity
 {
     private static final String TAG = "trifa.CallWtActivity";
 
@@ -48,8 +48,21 @@ public class CallingWaitingActivity extends AppCompatActivity
     static boolean running = false;
     static boolean got_online = false;
     static Thread CallWThread = null;
-    ImageButton decline_waiting_button = null;
+    TextView decline_waiting_button = null;
     TextView call_waiting_friend_name = null;
+    /** KHANDAQ (redesign v2, C07): the person's tile, as on the call screen. */
+    private AirTileView person = null;
+
+    /**
+     * KHANDAQ (redesign v2, C07): the wait is drawn as the call screen is, dark in both app themes and the same in
+     * both: it takes the night resources whatever the app's theme is (CallingActivity.attachBaseContext).
+     */
+    @Override
+    protected void attachBaseContext(final Context newBase)
+    {
+        getDelegate().setLocalNightMode(AppCompatDelegate.MODE_NIGHT_YES);
+        super.attachBaseContext(newBase);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState)
@@ -72,19 +85,14 @@ public class CallingWaitingActivity extends AppCompatActivity
 
         setContentView(R.layout.activity_calling_waiting);
 
-        if (PREF__window_security)
-        {
-            initializeScreenshotSecurity(this);
-        }
-
         decline_waiting_button = findViewById(R.id.decline_waiting_button);
         call_waiting_friend_name = findViewById(R.id.call_waiting_friend_name);
         call_waiting_friend_name.setText("");
         ViewCompat.setAccessibilityHeading(call_waiting_friend_name, true);
 
-        // KHANDAQ (redesign, stage 3b; stage 5): the call screens stand on the flat lock ground (lock-top),
-        // dark in both themes as on iOS, so the bars take its colour and keep light icons.
-        final int ground = ContextCompat.getColor(this, R.color.kq_lock_top);
+        // KHANDAQ (redesign, stage 3b; stage 5): the call screens stand on a flat dark ground in both themes as on
+        // iOS, so the bars take its colour and keep light icons. KHANDAQ (redesign v2, C07): the call's ground.
+        final int ground = AirUi.color(this, R.color.kq_call_ground);
         getWindow().setStatusBarColor(ground);
         getWindow().setNavigationBarColor(ground);
         final WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(),
@@ -93,7 +101,8 @@ public class CallingWaitingActivity extends AppCompatActivity
         bars.setAppearanceLightNavigationBars(false);
 
         // Cancel is a click, so TalkBack can press it too: the old touch listener acted on ACTION_DOWN,
-        // which TalkBack's double tap never sends.
+        // which TalkBack's double tap never sends. KHANDAQ (redesign v2, C07): a pill with its words, a button.
+        AirUi.markAsButton(decline_waiting_button);
         decline_waiting_button.setOnClickListener(v -> {
             Log.i(TAG, "decline_button_pressed:stop_me()");
             stop_me();
@@ -121,8 +130,9 @@ public class CallingWaitingActivity extends AppCompatActivity
                 name = calling_friend_pk.substring(0, Math.min(8, calling_friend_pk.length()));
             }
             call_waiting_friend_name.setText(name);
+            showPerson(name, calling_friend_pk);
             ((TextView) findViewById(R.id.call_waiting_text)).setText(
-                    getString(R.string.air_call_waiting_format, AirConversationModel.shortName(name)));
+                    getString(R.string.air_call_waiting_format, NameRules.isolate(AirConversationModel.shortName(name))));
             // What the app did: the thread below sends the wake signal at once when one can go.
             ((TextView) findViewById(R.id.call_waiting_detail)).setText(
                     HelperFriend.can_wake_friend_phone(calling_friend_pk) ? R.string.air_call_waiting_push
@@ -139,31 +149,31 @@ public class CallingWaitingActivity extends AppCompatActivity
                 {
                     Log.i(TAG, "CallWThread:starting");
 
-                    boolean sent_ping_message = false;
-                    while (running)
+                    // KHANDAQ (NOT-03, docs/WAKE.md W1): Wait and call wakes their phone by the slots while it waits
+                    // (WakeService), and its wakes end with the wait. A call's wake carries no message preview.
+                    final String waiting_for = calling_friend_pk;
+                    WakeService.get().startCall(waiting_for);
+                    try
                     {
-                        try
+                        while (running)
                         {
-                            if (is_friend_online_real(tox_friend_by_public_key__wrapper(calling_friend_pk)) != 0)
+                            try
                             {
-                                running = false;
-                                got_online = true;
-                            }
-                            else
-                            {
-                                if (!sent_ping_message)
+                                if (is_friend_online_real(tox_friend_by_public_key__wrapper(waiting_for)) != 0)
                                 {
-                                    // KHANDAQ (0.2.64): a call's wake carries no message preview.
-                                    friend_call_push_url(calling_friend_pk, System.currentTimeMillis(), false);
-                                    Log.i(TAG, "sent ping to push url");
-                                    sent_ping_message = true;
+                                    running = false;
+                                    got_online = true;
                                 }
+                                Thread.sleep(60);
                             }
-                            Thread.sleep(60);
+                            catch (Exception ignored)
+                            {
+                            }
                         }
-                        catch (Exception ignored)
-                        {
-                        }
+                    }
+                    finally
+                    {
+                        WakeService.get().stopCall(waiting_for);
                     }
                     Log.i(TAG, "finish_me():002");
                     finish_me();
@@ -183,6 +193,53 @@ public class CallingWaitingActivity extends AppCompatActivity
         }
 
         Log.i(TAG, "onCreate:99");
+    }
+
+    /** KHANDAQ (redesign v2, C07): the person's tile, its initials at once and its photo once read. */
+    private void showPerson(final String name, final String key)
+    {
+        final FrameLayout slot = findViewById(R.id.call_waiting_person);
+        person = new AirTileView(AirCallStageController.darkContext(this));
+        person.bind(AirTileView.Kind.PERSON, name, AirModel.Tone.index(key));
+        slot.addView(person, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                                          ViewGroup.LayoutParams.MATCH_PARENT));
+        sizePerson();
+        final AirTileView tile = person;
+        AirCallStageController.loadPersonPhoto(this, tile, key, () -> tile == person);
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C07): the tile at the call screen's size (AirCallStage.avatarDp): min(48 % of the width,
+     * 190) by the call-portrait tokens, min(36 %, 138) with large text, its corners kq_ratio_call_portrait_corner of its
+     * side (AirCallStageController.sizePersonTile). The screen keeps itself through a turn and a change of
+     * text size (the manifest), so it sizes again then.
+     */
+    private void sizePerson()
+    {
+        if (person == null)
+        {
+            return;
+        }
+        final Configuration configuration = getResources().getConfiguration();
+        final float density = getResources().getDisplayMetrics().density;
+        final int side = Math.round(AirCallStage.avatarDp(configuration.screenWidthDp, configuration.fontScale > 1f)
+                                    * density);
+        final ViewGroup slot = (ViewGroup) person.getParent();
+        final ViewGroup.LayoutParams lp = slot.getLayoutParams();
+        if ((lp.width != side) || (lp.height != side))
+        {
+            lp.width = side;
+            lp.height = side;
+            slot.setLayoutParams(lp);
+        }
+        AirCallStageController.sizePersonTile(person, side);
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull final Configuration newConfig)
+    {
+        super.onConfigurationChanged(newConfig);
+        sizePerson();
     }
 
     @Override

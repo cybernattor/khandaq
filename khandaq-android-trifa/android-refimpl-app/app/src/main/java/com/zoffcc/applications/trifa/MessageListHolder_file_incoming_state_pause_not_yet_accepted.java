@@ -199,38 +199,31 @@ public class MessageListHolder_file_incoming_state_pause_not_yet_accepted extend
         });
 
 
-        button_cancel.setOnTouchListener(new View.OnTouchListener()
-        {
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                if (event.getAction() == MotionEvent.ACTION_DOWN)
-                {
-                    AirFileEntry.askDecline(v, () -> cancel_incoming_filetransfer(message));
-                }
-                else
-                {
-                }
-                return true;
-            }
-        });
+        // KHANDAQ (docs/LARGE-FILES.md 10): the cross declines as the entry's Decline does, with no question, as on iOS
+        // and the desktop: a file declined can be asked for again.
+        button_cancel.setOnClickListener(
+                v -> ChatTransferProgressHelper.directCallbacks(context, itemView, message, false).onCancel());
 
         HelperGeneric.fill_friend_avatar_icon(m, context, img_avatar);
         HelperGeneric.set_avatar_img_height_in_chat(img_avatar);
 
         // KHANDAQ (redesign, stage 3b): the entry's Accept and Decline do what the old buttons did.
+        // KHANDAQ (ANR, 16.12.2026): drawn from a guess, Accept waits for the facts (FileRowFacts.whenKnown).
+        final FileRowFacts.Facts drawn = FileRowFacts.drawnFrom(message);
         AirFileEntry.setAcceptActions(itemView, new AirFileEntry.AcceptActions()
         {
             @Override
             public void accept()
             {
-                accept_incoming_filetransfer(message);
+                FileRowFacts.whenKnown(message, drawn, () -> {
+                    accept_incoming_filetransfer(message);
+                });
             }
 
             @Override
             public void decline(final View anchor)
             {
-                AirFileEntry.askDecline(anchor, () -> cancel_incoming_filetransfer(message));
+                ChatTransferProgressHelper.directCallbacks(context, itemView, message, false).onCancel();
             }
         });
     }
@@ -252,28 +245,6 @@ public class MessageListHolder_file_incoming_state_pause_not_yet_accepted extend
             update_single_message_from_messge_id(message.id, true);
 
             Log.i(TAG, "button_ok:OnTouch:009");
-        }
-        catch (Exception e)
-        {
-        }
-    }
-
-    private void cancel_incoming_filetransfer(final Message message)
-    {
-        try
-        {
-            // cancel FT
-            Log.i(TAG, "button_cancel:OnTouch:001");
-            // values.get(position).state = TOX_FILE_CONTROL_CANCEL.value;
-            // KHANDAQ (0.2.57): the cancel of the file entry's own Cancel, which also lets the bytes kept go.
-            HelperFiletransfer.cancel_incoming_filetransfer(message);
-
-            button_ok.setVisibility(View.GONE);
-            button_cancel.setVisibility(View.GONE);
-            ft_progressbar.setVisibility(View.GONE);
-
-            // update message view
-            update_single_message_from_messge_id(message.id, true);
         }
         catch (Exception e)
         {

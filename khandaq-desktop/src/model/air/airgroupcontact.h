@@ -21,10 +21,12 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QSet>
 #include <QString>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 
 namespace Air {
 
@@ -83,6 +85,13 @@ bool isGroupContactPacket(const uint8_t* data, size_t length);
 bool readGroupContactPacket(const uint8_t* data, size_t length, GroupContactPacket* packet);
 /** Eight bytes from the system's random source, for a new offer. */
 QByteArray newContactOfferNonce();
+/**
+ * KHANDAQ (GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 7): whether a packet of the
+ * exchange a member sent is taken. An offer goes the way the requests of a blocked key go, and one
+ * of a member hidden here is not taken either; an accept of an offer we made is taken from anyone,
+ * hidden or blocked, since the offer was ours.
+ */
+bool takesGroupContactPacket(GroupContactPacket::Kind kind, bool senderBlocked, bool memberHidden);
 
 /**
  * The first line of the Tox friend request that accepts an offer: "[KQ|c|" and the nonce of the
@@ -98,6 +107,15 @@ QString contactRequestMessage(const QByteArray& nonce, const QString& words);
  * words is then the whole message.
  */
 bool readContactRequestMarker(const QString& message, QByteArray* nonce, QString* words);
+
+/**
+ * KHANDAQ (CNT-11, inbox #141): the name a request a member sent from a group, its card and its
+ * notification, gives them: the one they had there when they asked (kept), else the one known for
+ * their key in the group now (known: listed by the group, kept from when it listed them last, or
+ * in its history), else the label of their key ("Member #A1B2C3"), as iOS names them
+ * (AirGroupContactOffer.requesterName). A label kept for none is no name.
+ */
+QString requesterName(const QString& kept, const QString& known, const QString& memberKey);
 
 /**
  * Drops the second offer of one member within offerGapMs of the first it took, so that a member
@@ -119,6 +137,33 @@ private:
     static constexpr int memberLimit = 1024;
 
     QHash<QString, qint64> lastTaken;
+};
+
+/**
+ * KHANDAQ (inbox #81): the contact behind each member of one group, whose photo the member's tiles
+ * show (the exchange of IDs through the group, LocalStore::memberContact). A group screen draws
+ * its members again every few seconds, so each member is looked up once; the screen clears what is
+ * kept when a link may have changed: an exchange, or a change to one of the contacts kept, their
+ * removal among them.
+ */
+class MemberContactCache
+{
+public:
+    /** The key of the contact behind a member, empty for none. */
+    using Find = std::function<QString(const QString& memberKey)>;
+
+    /** The contact behind memberKey: from find the first time, as kept after that. */
+    QString contactOf(const QString& memberKey, const Find& find);
+    /** Whether contactKey stands behind a member kept: a change to that contact matters. */
+    bool keeps(const QString& contactKey) const;
+    void clear();
+
+private:
+    /** The most members kept; past it the cache starts again, as members come and go. */
+    static constexpr int memberLimit = 4096;
+
+    QHash<QString, QString> contactByMember;
+    QSet<QString> contacts;
 };
 
 } // namespace Air

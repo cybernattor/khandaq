@@ -8,17 +8,27 @@ import UIKit
 protocol ChatListControllerDelegate: class {
     func chatListController(_ controller: ChatListController, didSelectChat chat: OCTChat)
     func chatListController(_ controller: ChatListController, didRequestGroupInfo chat: OCTChat)
+    /// KHANDAQ (X-1, docs/MESSAGE-MENU.md section 5.1): Info of a person's row: the chat with its dossier open.
+    func chatListController(_ controller: ChatListController, didRequestPersonInfo chat: OCTChat)
+    /// KHANDAQ (X-1, section 5.1): Invite to group > To new group: New group with the contact chosen on it.
+    func chatListController(_ controller: ChatListController, didRequestNewGroupWith friend: OCTFriend)
     func chatListControllerDidRequestCreateGroup(_ controller: ChatListController)
     func chatListControllerDidRequestCreatePrivateGroup(_ controller: ChatListController)
     func chatListControllerDidRequestJoinGroup(_ controller: ChatListController)
     /// "Join a group" with the key the command line holds.
     func chatListController(_ controller: ChatListController, didRequestJoinGroupWithKey key: String)
     func chatListControllerDidRequestScanGroupQR(_ controller: ChatListController)
+    /// KHANDAQ (redesign v2, C02): Scan QR of the command line: a Khandaq link goes through the router, an ID or a
+    /// group key comes back to the line (takeScanned).
+    func chatListControllerDidRequestScan(_ controller: ChatListController)
     /// The "you" block: your profile.
     func chatListControllerDidRequestProfile(_ controller: ChatListController)
     func chatListControllerDidRequestSettings(_ controller: ChatListController)
     /// "New contact", with the ID already parsed when one was pasted into the command line.
     func chatListController(_ controller: ChatListController, didRequestAddContactWithAddress address: String?)
+    /// KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): Open the setting of the empty filter Online under Nobody:
+    /// Settings > Privacy.
+    func chatListControllerDidRequestPrivacySettings(_ controller: ChatListController)
 }
 
 /**
@@ -37,7 +47,12 @@ class ChatListController: UIViewController {
     /// KHANDAQ (0.2.57): under the header, the band of no network (AirNetworkNotice), in a stack of its own
     /// so the list takes its room back while it is gone.
     fileprivate let networkBand = AirNetworkBandView()
+    /// KHANDAQ (names, docs/NAMES.md §3.5): over the list while an own name kept from before the rules breaks one.
+    fileprivate let ownNameBanner = OwnNameBannerView()
     fileprivate let networkStack = UIStackView()
+    /// KHANDAQ (redesign v2, C02; on Android 4602bd72f): the band of no network stands above the header, where the kit
+    /// puts its .netstrip; the banner of the own name stays under the header.
+    fileprivate let bandStack = UIStackView()
 
     /// Your tile in the "you" block, where "You" grows from (AirYouTransition).
     var youTile: UIView {
@@ -52,6 +67,9 @@ class ChatListController: UIViewController {
     /// one of our groups: "«B» in the group «G»: Send a contact request" (DESIGN-group-contacts-private-mentions.md).
     fileprivate let commandMemberRow = AirCommandIdRow(kind: .member)
     fileprivate var commandMember: AirGroupMemberMatch?
+    /// KHANDAQ (PWR-01, inbox #87): while the list shows, once a second, whether a sheet, an alert or a call came over
+    /// it or went, which UIKit does not tell the screen under it (IdleIterationPolicy).
+    fileprivate var paceCheck: ForegroundTimer?
     fileprivate lazy var commandHeader: UIView = {
         let header = UIView()
         let stack = UIStackView(arrangedSubviews: [commandGroupRow, commandMemberRow, commandIdRow])
@@ -74,11 +92,19 @@ class ChatListController: UIViewController {
     /// keyboard the first time this screen appears, ready for an ID or a name.
     var focusesCommandLineOnAppear = false
 
+    /// KHANDAQ (task 23): the column the list stands in, and its width.
+    fileprivate let listColumn = UILayoutGuide()
+    fileprivate var listColumnWidth: Constraint?
+
     fileprivate var cancelEditButton: UIBarButtonItem!
     fileprivate var deleteSelectedButton: UIBarButtonItem!
     /// KHANDAQ (tester 8250): what was under the finger when the filter swipe began.
     fileprivate var filterPanStartedOnRowWithActions = false
     fileprivate var filterPanFoundRowActionsOpen = false
+    /// KHANDAQ (18.12.2026): whether the strip of pills could still scroll itself toward each side when a swipe on the
+    /// header began there (AirHeaderView.stripScrollsItself): a finger moving left, a finger moving right.
+    fileprivate var headerPanStripTakes = (left: false, right: false)
+    fileprivate weak var headerFilterPan: UIPanGestureRecognizer?
 
     init(theme: Theme,
          submanagerChats: OCTSubmanagerChats,
@@ -120,26 +146,52 @@ class ChatListController: UIViewController {
 
         view.addSubview(tableView)
         view.addSubview(header)
+        bandStack.axis = .vertical
+        bandStack.addArrangedSubview(networkBand)
+        view.addSubview(bandStack)
         networkStack.axis = .vertical
-        networkStack.addArrangedSubview(networkBand)
+        ownNameBanner.isHidden = true
+        ownNameBanner.onFix = { [weak self] in
+            self?.fixOwnName()
+        }
+        ownNameBanner.onClose = { [weak self] in
+            OwnNameLegacy.closedForSession = true
+            self?.refreshOwnNameBanner()
+        }
+        networkStack.addArrangedSubview(ownNameBanner)
         view.addSubview(networkStack)
         networkBand.layoutHost = { [weak self] in
             self?.view.layoutIfNeeded()
         }
 
-        header.snp.makeConstraints {
+        // KHANDAQ (task 23): the list stands in a column no wider than the text measure, in the middle of a wider
+        // screen (an iPad, a large window; design/DESIGN.md "Air on the phone"); a phone keeps it edge to edge. Its
+        // width is a required constant set before each layout (viewWillLayoutSubviews).
+        view.addLayoutGuide(listColumn)
+        listColumn.snp.makeConstraints {
+            $0.top.bottom.centerX.equalTo(view)
+            listColumnWidth = $0.width.equalTo(min(UIScreen.main.bounds.width, KQSize.textMeasure)).constraint
+        }
+        bandStack.snp.makeConstraints {
             $0.top.equalTo(view.safeAreaLayoutGuide)
-            $0.leading.trailing.equalToSuperview()
+            $0.leading.trailing.equalTo(listColumn)
+            // No height of its own while the band is gone; weaker than any content.
+            $0.height.equalTo(0).priority(UILayoutPriority.defaultLow.rawValue - 1)
+        }
+        header.snp.makeConstraints {
+            $0.top.equalTo(bandStack.snp.bottom)
+            $0.leading.trailing.equalTo(listColumn)
         }
         networkStack.snp.makeConstraints {
             $0.top.equalTo(header.snp.bottom)
-            $0.leading.trailing.equalToSuperview()
+            $0.leading.trailing.equalTo(listColumn)
             // No height of its own while the band is gone; weaker than any content.
             $0.height.equalTo(0).priority(UILayoutPriority.defaultLow.rawValue - 1)
         }
         tableView.snp.makeConstraints {
             $0.top.equalTo(networkStack.snp.bottom)
-            $0.leading.trailing.bottom.equalToSuperview()
+            $0.leading.trailing.equalTo(listColumn)
+            $0.bottom.equalToSuperview()
         }
 
         configureHeader()
@@ -154,6 +206,21 @@ class ChatListController: UIViewController {
                                                selector: #selector(networkNoticeDidChange),
                                                name: AirNetworkNotice.didChange,
                                                object: nil)
+        // KHANDAQ (task 15): the dot on Settings for a new version.
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(updateDidChange),
+                                               name: UpdateFlow.didChange,
+                                               object: nil)
+        // KHANDAQ (task 18, I4): Lock in the header follows the lock being turned on or off.
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(refreshLock),
+                                               name: .khandaqProfileSettingsDidChange,
+                                               object: nil)
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        listColumnWidth?.update(offset: min(view.bounds.width, KQSize.textMeasure))
     }
 
     override func viewDidLoad() {
@@ -176,6 +243,9 @@ class ChatListController: UIViewController {
         // pushed from here.
         navigationController?.setNavigationBarHidden(!isEditing, animated: animated)
         refreshSelf()
+        refreshOwnNameBanner()
+        updateDidChange()
+        refreshLock()
         view.layoutIfNeeded()
         dataSource.willAppear()
     }
@@ -187,10 +257,22 @@ class ChatListController: UIViewController {
             focusesCommandLineOnAppear = false
             header.commandField.textField.becomeFirstResponder()
         }
+        // KHANDAQ (task 15): the window of a new version shows over this screen only.
+        UpdateFlow.shared.mainAppeared()
+        // KHANDAQ (PWR-01, inbox #87): the idle pace while the list is the only screen.
+        IdleIterationPolicy.listShown(self, true)
+        paceCheck?.invalidate()
+        paceCheck = ForegroundTimer(interval: 1) {
+            IdleIterationPolicy.screensChanged()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        UpdateFlow.shared.mainDisappeared()
+        paceCheck?.invalidate()
+        paceCheck = nil
+        IdleIterationPolicy.listShown(self, false)
         header.commandField.textField.resignFirstResponder()
         if navigationController?.topViewController !== self {
             navigationController?.setNavigationBarHidden(false, animated: animated)
@@ -243,7 +325,54 @@ class ChatListController: UIViewController {
             return
         }
         let photo = user.userAvatar().flatMap { UIImage(data: $0) }
-        header.selfView.configure(name: user.userName() ?? "", photo: photo)
+        // KHANDAQ (names, docs/NAMES.md §7): your name as others see it, cleaned.
+        header.selfView.configure(name: NameDisplay.clean(user.userName()), photo: photo)
+    }
+
+    /// KHANDAQ (names, docs/NAMES.md §3.5): the banner shows while an own name breaks a rule, until it is closed for the
+    /// session.
+    func refreshOwnNameBanner() {
+        guard isViewLoaded else {
+            return
+        }
+        let broken = OwnNameLegacy.closedForSession ? nil
+            : OwnNameLegacy.firstBroken(user: submanagerUser, objects: submanagerObjectsForCommand, groups: submanagerGroupsForCommand)
+        ownNameBanner.isHidden = broken == nil
+    }
+
+    /// Fix: the editor of the first own name that breaks a rule, opened on it cleaned. Nothing is kept until Save.
+    fileprivate func fixOwnName() {
+        guard let broken = OwnNameLegacy.firstBroken(user: submanagerUser, objects: submanagerObjectsForCommand,
+                                                     groups: submanagerGroupsForCommand) else {
+            refreshOwnNameBanner()
+            return
+        }
+        let title: String
+        switch broken {
+            case .profile:
+                title = String(localized: "own_name_title")
+            case .group:
+                title = String(localized: "own_name_group_title")
+        }
+        let editor = AirOwnNameFixController(title: title, oldName: broken.raw, suggestion: OwnNameLegacy.suggestion(for: broken))
+        editor.save = { [weak self] name in
+            switch broken {
+                case .profile:
+                    try self?.submanagerUser.setUserName(name)
+                case .group(let chatId, _):
+                    guard let objects = self?.submanagerObjectsForCommand, let groups = self?.submanagerGroupsForCommand,
+                          let chat = objects.chats(predicate: NSPredicate(format: "groupChatIdHex == %@", chatId)).object(at: 0) else {
+                        throw NSError(domain: kOCTManagerErrorDomain, code: OCTOwnNameError.refused.rawValue, userInfo: nil)
+                    }
+                    try groups.setGroupSelfPeerName(name, for: chat)
+            }
+        }
+        editor.onSaved = { [weak self, weak editor] in
+            self?.refreshSelf()
+            self?.refreshOwnNameBanner()
+            editor?.navigationController?.popViewController(animated: true)
+        }
+        navigationController?.pushViewController(editor, animated: true)
     }
 
     /// A notification about a request: the list, showing requests.
@@ -255,6 +384,20 @@ class ChatListController: UIViewController {
         cancelSearch()
         applyFilter(.requests)
     }
+
+    /// KHANDAQ (redesign v2, C02): a scanned ID or group key, as if it were pasted into the command line: a whole ID
+    /// opens New contact with it, a group key Join a group.
+    func takeScanned(_ code: String) {
+        commandChanged(code)
+    }
+
+    /// KHANDAQ (redesign v2, the tabs): a second tap on the tab of Chats brings the list back to its top.
+    func scrollToTop() {
+        guard isViewLoaded else {
+            return
+        }
+        tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: true)
+    }
 }
 
 // MARK: - Header and command line
@@ -265,7 +408,10 @@ private extension ChatListController {
         header.selfView.onNetworkTap = { [weak self] in
             self?.networkPressed()
         }
-        header.settingsButton.addTarget(self, action: #selector(settingsPressed), for: .touchUpInside)
+        networkBand.onTap = { [weak self] in
+            self?.networkPressed()
+        }
+        header.lockButton.addTarget(self, action: #selector(lockPressed), for: .touchUpInside)
         header.addButton.addTarget(self, action: #selector(addPressed), for: .touchUpInside)
         header.cancelButton.addTarget(self, action: #selector(cancelSearchPressed), for: .touchUpInside)
         for pill in header.pills.values {
@@ -280,6 +426,12 @@ private extension ChatListController {
         }
         header.commandField.onFocusChange = { [weak self] _ in
             self?.updateSearchingState()
+        }
+        header.commandField.onScan = { [weak self] in
+            guard let self = self else {
+                return
+            }
+            self.delegate?.chatListControllerDidRequestScan(self)
         }
         commandIdRow.addTarget(self, action: #selector(commandIdRowPressed), for: .touchUpInside)
         commandGroupRow.addTarget(self, action: #selector(commandGroupRowPressed), for: .touchUpInside)
@@ -362,8 +514,26 @@ private extension ChatListController {
         navigationController?.pushViewController(AirNetworkController(theme: theme), animated: true)
     }
 
-    @objc func settingsPressed() {
-        delegate?.chatListControllerDidRequestSettings(self)
+    /// KHANDAQ (task 18, I4; DESIGN-spaces.md 13.1): Lock, by hand; the lock of the running profile takes it.
+    @objc func lockPressed() {
+        cancelSearch()
+        NotificationCenter.default.post(name: .khandaqLockNow, object: nil)
+    }
+
+    /// Lock shows while the lock is on (the vault, or the PIN record of the profile).
+    @objc func refreshLock() {
+        // A list of a session that has ended can still hear the settings notification of the next one.
+        guard isViewLoaded else {
+            return
+        }
+        header.setLockShown(LockSession.app(oldPin: ProfileOldPin(objects: submanagerObjectsForCommand)).hasLock)
+    }
+
+    /// KHANDAQ (task 15): a dot on Settings while a new version is out for this copy (docs/UPDATES.md section 7); since
+    /// the redesign v2 on the Settings tab (AirTabsController.markSettings), Settings having left the top bar.
+    @objc func updateDidChange() {
+        let flow = UpdateFlow.shared
+        (tabBarController as? AirTabsController)?.markSettings(flow.showsDot, words: flow.availableWords)
     }
 
     @objc func addPressed() {
@@ -404,7 +574,7 @@ private extension ChatListController {
 
     @objc func pillPressed(_ sender: AirPillButton) {
         // The active pill again returns to everything.
-        applyFilter(sender.filter == dataSource.filter ? .all : sender.filter)
+        applyFilter(dataSource.filter.afterTap(on: sender.filter))
     }
 
     @objc func cancelSearchPressed() {
@@ -489,7 +659,8 @@ private extension ChatListController {
                                                style: .done,
                                                target: self,
                                                action: #selector(deleteSelectedPressed))
-        deleteSelectedButton.tintColor = KQColor.danger
+        // KHANDAQ (redesign v2, C02 Select): Delete in danger; the bar's appearance wrote it in the action colour.
+        ThemeChrome.paintDanger(deleteSelectedButton, weight: 600)
 
         navigationItem.leftBarButtonItem = cancelEditButton
         navigationItem.rightBarButtonItem = deleteSelectedButton
@@ -545,7 +716,8 @@ private extension ChatListController {
         }
 
         let copy = ChatListController.emptyCopy(for: current)
-        let view = AirEmptyView(title: copy.title, body: copy.body, action: copy.action)
+        let view = AirEmptyView(title: copy.title, body: copy.body, action: copy.action,
+                                glyph: ChatListController.emptyGlyph(for: current))
         view.accessibilityIdentifier = "air.empty"
         view.onAction = { [weak self] in
             self?.emptyActionPressed(for: current)
@@ -573,8 +745,52 @@ private extension ChatListController {
                 delegate?.chatListController(self, didRequestAddContactWithAddress: nil)
             case .noMatch:
                 cancelSearch()
-            case .noRequests, .noTransit, .noFavorites:
+            case .noRequests, .noTransit, .noFavorites, .noOnline, .presenceUnknown:
                 applyFilter(.all)
+            case .presenceHidden:
+                delegate?.chatListControllerDidRequestPrivacySettings(self)
+        }
+    }
+
+    @objc func networkNoticeDidChange() {
+        networkBand.follow(AirNetworkNotice.shared, animated: true)
+    }
+
+    @objc func keyboardWillChangeFrame(_ notification: Notification) {
+        guard let value = notification.userInfo?[UIKeyboardFrameEndUserInfoKey] as? NSValue else {
+            return
+        }
+        let frame = view.convert(value.cgRectValue, from: nil)
+        let overlap = max(0, view.bounds.maxY - frame.minY - view.safeAreaInsets.bottom)
+        tableView.contentInset.bottom = overlap
+        tableView.verticalScrollIndicatorInsets.bottom = overlap
+    }
+}
+
+// MARK: - The words of an empty list
+
+/// What the list says when it has nothing to show (AirEmptyView); the snapshots read them too.
+extension ChatListController {
+    /// KHANDAQ (redesign v2, C02; on Android d3ae030c2): the kit's glyph of each empty state, on its badge.
+    static func emptyGlyph(for state: AirEmptyState) -> String {
+        switch state {
+            case .nothingYet:
+                return "messages-square"
+            case .noMatch:
+                return "search"
+            case .noRequests:
+                return "user-plus"
+            case .noTransit:
+                return "clock-3"
+            case .noFavorites:
+                return "heart"
+            case .noOnline:
+                return "users"
+            case .presenceUnknown:
+                return "network"
+            case .presenceHidden:
+                // The glyph of the setting it speaks of (Settings > Privacy).
+                return "circle-dot"
         }
     }
 
@@ -600,21 +816,23 @@ private extension ChatListController {
                 return (String(localized: "air_empty_no_favorites_title"),
                         String(localized: "air_empty_no_favorites_body"),
                         String(localized: "air_empty_show_all"))
+            case .noOnline:
+                return (String(localized: "air_empty_no_online_title"),
+                        String(localized: "air_empty_no_online_body"),
+                        String(localized: "air_empty_show_all"))
+            case .presenceUnknown(let ownNode):
+                // KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md section 4): the words the app has for the
+                // state of our own node (Connecting, No connection through this internet, No network).
+                return (AirNetworkReport(state: ownNode).title,
+                        String(localized: "air_empty_no_online_body"),
+                        String(localized: "air_empty_show_all"))
+            case .presenceHidden:
+                // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): why it is empty is our own setting, which the
+                // button opens.
+                return (String(localized: "air_empty_presence_hidden_title"),
+                        String(localized: "air_empty_presence_hidden_body"),
+                        String(localized: "air_empty_presence_hidden_open"))
         }
-    }
-
-    @objc func networkNoticeDidChange() {
-        networkBand.follow(AirNetworkNotice.shared, animated: true)
-    }
-
-    @objc func keyboardWillChangeFrame(_ notification: Notification) {
-        guard let value = notification.userInfo?[UIKeyboardFrameEndUserInfoKey] as? NSValue else {
-            return
-        }
-        let frame = view.convert(value.cgRectValue, from: nil)
-        let overlap = max(0, view.bounds.maxY - frame.minY - view.safeAreaInsets.bottom)
-        tableView.contentInset.bottom = overlap
-        tableView.verticalScrollIndicatorInsets.bottom = overlap
     }
 }
 
@@ -630,7 +848,18 @@ extension ChatListController: AirListDataSourceDelegate {
         delegate?.chatListController(self, didRequestGroupInfo: chat)
     }
 
+    func airList(_ list: AirListDataSource, didRequestPersonInfo chat: OCTChat) {
+        header.commandField.textField.resignFirstResponder()
+        delegate?.chatListController(self, didRequestPersonInfo: chat)
+    }
+
+    func airList(_ list: AirListDataSource, didRequestNewGroupWith friend: OCTFriend) {
+        delegate?.chatListController(self, didRequestNewGroupWith: friend)
+    }
+
     func airList(_ list: AirListDataSource, present controller: UIViewController) {
+        // KHANDAQ (task 23): a question about a row that has gone from the screen meanwhile.
+        AirConfirm.placeIfLoose(controller, at: view)
         present(controller, animated: true, completion: nil)
     }
 
@@ -646,6 +875,12 @@ extension ChatListController: AirListDataSourceDelegate {
     }
 
     func airListSelectionDidChange(_ list: AirListDataSource) {
+        // KHANDAQ (CNT-07, docs/MESSAGE-MENU.md 5.1): taking away the last chat chosen ends the choice, as on the
+        // desktop and Android; it stayed with none chosen.
+        if isEditing && list.selectedChats.isEmpty {
+            setEditing(false, animated: true)
+            return
+        }
         updateDeleteSelectedButton()
     }
 
@@ -676,6 +911,55 @@ extension ChatListController: UIGestureRecognizerDelegate {
         pan.cancelsTouchesInView = false
         pan.maximumNumberOfTouches = 1
         tableView.addGestureRecognizer(pan)
+
+        // KHANDAQ (main, 18.12.2026): the header and its pills walk the filters too. A row's swipe actions keep a
+        // swipe forward on the row (tester 8250), and a list of such rows left no way forward but the pills' taps.
+        let headerPan = UIPanGestureRecognizer(target: self, action: #selector(handleHeaderFilterPan(_:)))
+        // Once it is a sideways swipe it takes the touch from the header's controls, as a scroll view does from its
+        // content: else a swipe that began on the line of the network (a control under your name) opened its screen
+        // as well (UI window hdrswipe, 18.12.2026). It begins only on a move more sideways than up or down, so a tap
+        // on the header's buttons is not lost to a finger that moved a little.
+        headerPan.delegate = self
+        headerPan.cancelsTouchesInView = true
+        headerPan.maximumNumberOfTouches = 1
+        header.addGestureRecognizer(headerPan)
+        headerFilterPan = headerPan
+    }
+
+    /// A sideways flick: far or fast enough, and clearly more sideways than up or down; whether it went left, nil for
+    /// any other move.
+    fileprivate func sidewaysFlick(_ recognizer: UIPanGestureRecognizer) -> Bool? {
+        let translation = recognizer.translation(in: view)
+        let velocity = recognizer.velocity(in: view)
+        let horizontalEnough = abs(translation.x) >= 60.0 || abs(velocity.x) >= 400.0
+        guard horizontalEnough, abs(translation.x) > abs(translation.y) * 1.5 else {
+            return nil
+        }
+        return translation.x < 0
+    }
+
+    /// A swipe on the header: off the strip of pills it walks the filters; on the strip, the strip scrolls itself while
+    /// it can, and a flick past its edge walks the filters.
+    @objc fileprivate func handleHeaderFilterPan(_ recognizer: UIPanGestureRecognizer) {
+        if recognizer.state == .began {
+            // The pan begins after the finger has moved a little: step back to where the touch started.
+            let moved = recognizer.translation(in: header)
+            let location = recognizer.location(in: header)
+            let start = CGPoint(x: location.x - moved.x, y: location.y - moved.y)
+            headerPanStripTakes = (left: header.stripScrollsItself(from: start, fingerMovingLeft: true),
+                                   right: header.stripScrollsItself(from: start, fingerMovingLeft: false))
+            return
+        }
+        guard recognizer.state == .ended, !isEditing, !isSearching, let swipingLeft = sidewaysFlick(recognizer),
+              !(swipingLeft ? headerPanStripTakes.left : headerPanStripTakes.right) else {
+            return
+        }
+        let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        guard let filter = ChatListSwipeNavigation.nextFilter(from: dataSource.filter, swipingLeft: swipingLeft,
+                                                              isRightToLeft: isRightToLeft) else {
+            return
+        }
+        applyFilter(filter)
     }
 
     @objc fileprivate func handleFilterPan(_ recognizer: UIPanGestureRecognizer) {
@@ -688,27 +972,20 @@ extension ChatListController: UIGestureRecognizerDelegate {
             filterPanFoundRowActionsOpen = dataSource.rowActionsAreOpen
             return
         }
-        guard recognizer.state == .ended, !isEditing, !isSearching else {
-            return
-        }
-
-        let translation = recognizer.translation(in: view)
-        let velocity = recognizer.velocity(in: view)
-        let horizontalEnough = abs(translation.x) >= 60.0 || abs(velocity.x) >= 400.0
-        guard horizontalEnough, abs(translation.x) > abs(translation.y) * 1.5 else {
+        guard recognizer.state == .ended, !isEditing, !isSearching, let swipingLeft = sidewaysFlick(recognizer) else {
             return
         }
 
         let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         // KHANDAQ (tester 8250): a swipe that opens or closes a row's actions stays with the row.
-        guard !ChatListSwipeNavigation.swipeBelongsToRow(swipingLeft: translation.x < 0,
+        guard !ChatListSwipeNavigation.swipeBelongsToRow(swipingLeft: swipingLeft,
                                                          isRightToLeft: isRightToLeft,
                                                          startedOnRowWithActions: filterPanStartedOnRowWithActions,
                                                          rowActionsOpen: filterPanFoundRowActionsOpen) else {
             return
         }
         guard let filter = ChatListSwipeNavigation.nextFilter(from: dataSource.filter,
-                                                              swipingLeft: translation.x < 0,
+                                                              swipingLeft: swipingLeft,
                                                               isRightToLeft: isRightToLeft) else {
             return
         }
@@ -723,11 +1000,18 @@ extension ChatListController: UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer is UIPanGestureRecognizer else {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else {
             return true
         }
         // Not while choosing chats and not while searching.
-        return !isEditing && !isSearching
+        guard !isEditing && !isSearching else {
+            return false
+        }
+        guard pan === headerFilterPan else {
+            return true
+        }
+        let velocity = pan.velocity(in: header)
+        return abs(velocity.x) > abs(velocity.y)
     }
 }
 
@@ -752,7 +1036,15 @@ enum GlobalSearchScrollTarget {
 /// filters rows by name itself and uses the message matches.
 enum GlobalChatSearch {
     struct ChatHit { let chat: OCTChat; let title: String }
-    struct MessageHit { let chat: OCTChat; let title: String; let snippet: String; let messageId: String; let date: Date }
+    struct MessageHit {
+        let chat: OCTChat
+        let title: String
+        let snippet: String
+        let messageId: String
+        let date: Date
+        /// KHANDAQ (redesign v2, C02): the member who wrote it in a group; "" for ours and in a person's chat.
+        var author = ""
+    }
     struct Outcome { let chats: [ChatHit]; let messages: [MessageHit] }
 
     // Cap message results so a huge history can't stall the UI on every keystroke.
@@ -779,9 +1071,10 @@ enum GlobalChatSearch {
 
         // 2) messages by text or file name (skip group system notices). Realm does the filtering;
         //    we sort newest-first and take a bounded slice.
-        let predicate = NSPredicate(
+        // KHANDAQ (GRP-09): not the messages of the members hidden here. KHANDAQ (task 31): nor those past their end.
+        let predicate = AutoDeleteSweeper.shown(AirHiddenMembers.shown(NSPredicate(
             format: "groupSystemMessage == NO AND ((messageText.text CONTAINS[cd] %@) OR (messageFile.fileName CONTAINS[cd] %@))",
-            trimmed, trimmed)
+            trimmed, trimmed)))
         let msgs = submanagerObjects.messages(predicate: predicate)
             .sortedResultsUsingProperty("dateInterval", ascending: false)
 
@@ -814,9 +1107,10 @@ enum GlobalChatSearch {
                fileName.range(of: trimmed, options: opts) == nil {
                 continue
             }
+            let author = chat.isGroup && !message.isOutgoing() ? AirGroupTranscript.authorName(of: message) ?? "" : ""
             messageHits.append(MessageHit(chat: chat, title: MessageForwarder.displayName(for: chat),
                                           snippet: snippet, messageId: message.uniqueIdentifier ?? "",
-                                          date: message.date()))
+                                          date: message.date(), author: author))
         }
 
         return Outcome(chats: chatHits, messages: messageHits)

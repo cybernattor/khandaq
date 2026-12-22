@@ -5,6 +5,12 @@ import androidx.annotation.StringRes;
 
 import org.khandaq.messenger.R;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
 /**
  * KHANDAQ (redesign, stage 5): the rules of the group settings (GroupInfoActivity), as GroupInfoController
  * and AirGroupSettingsText on iOS. Plain functions, so they are tested without a group or a device.
@@ -133,7 +139,9 @@ final class AirGroupSettingsModel
     {
         if (!words.namesTheGroup)
         {
-            return topic == null || topic.isEmpty() ? noTopic : topic;
+            // KHANDAQ (docs/NAMES.md §8): a topic is shown display-safe.
+            final String shown = NameRules.sanitizeDisplayText(topic);
+            return shown.isEmpty() ? noTopic : shown;
         }
         return HelperGroup.group_list_title(currentName(topic, createdName), null, groupId);
     }
@@ -212,6 +220,138 @@ final class AirGroupSettingsModel
     static boolean isFull(final long peersInGroup, final int limit)
     {
         return limit > 0 && peersInGroup >= limit;
+    }
+
+    /**
+     * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 6): one row of the password or the member limit in a group's
+     * settings, as the {@code view} cases of tools/groups/group_settings_v2_vectors.json say it.
+     */
+    static final class SettingsRow
+    {
+        static final String PASSWORD = "password";
+        static final String LIMIT = "limit";
+        static final String SET = "set";
+        static final String NONE = "none";
+        static final String REFUSED = "refused";
+
+        final String row;
+        /** Of the password: SET, NONE or REFUSED, null while it cannot be read; of the limit: null. */
+        @Nullable
+        final String value;
+        /** Of the limit: its number, null while toxcore does not know it (0). */
+        @Nullable
+        final Integer limit;
+        /** The founder's row opens its field. */
+        final boolean opens;
+        /** Its control is on: the founder's, while the group is connected (section 1, rule 3). */
+        final boolean enabled;
+        /** Rule 4: "Invalid group password." with Enter password. */
+        final boolean enterPassword;
+
+        SettingsRow(final String row, @Nullable final String value, @Nullable final Integer limit, final boolean opens,
+                    final boolean enabled, final boolean enterPassword)
+        {
+            this.row = row;
+            this.value = value;
+            this.limit = limit;
+            this.opens = opens;
+            this.enabled = enabled;
+            this.enterPassword = enterPassword;
+        }
+    }
+
+    /** The rows of section 6 and the notes under them, {@link #NOTE_PASSWORD} then {@link #NOTE_FULL}. */
+    static final class SettingsView
+    {
+        final List<SettingsRow> rows;
+        final List<String> notes;
+
+        SettingsView(final List<SettingsRow> rows, final List<String> notes)
+        {
+            this.rows = Collections.unmodifiableList(rows);
+            this.notes = Collections.unmodifiableList(notes);
+        }
+    }
+
+    static final String NOTE_PASSWORD = "passwordNote";
+    static final String NOTE_FULL = "full";
+
+    /**
+     * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 6): what a member and the founder see of the password and the member
+     * limit, right after Who can join: Group password, Set or None as toxcore holds it, or "Invalid group password."
+     * for a member the group refused (rule 4); Member limit with its number, no number while toxcore does not know it
+     * (0), and no row then for a member; the founder's rows open their fields and are off while the group is
+     * disconnected. Under them the founder's note of the password, and to everyone, while the group is full, that it
+     * is. {@code password}: whether toxcore holds one, null while it cannot be read ({@link #passwordShown}).
+     */
+    static SettingsView settingsView(final boolean founder, final boolean connected, @Nullable final Boolean password,
+                                     final int peerLimit, final long peers, final boolean asksPassword)
+    {
+        final boolean enabled = founder && connected;
+        final boolean refused = asksPassword && !founder;
+        final String value = refused ? SettingsRow.REFUSED
+                                     : (password == null ? null : (password ? SettingsRow.SET : SettingsRow.NONE));
+        final List<SettingsRow> rows = new ArrayList<>();
+        rows.add(new SettingsRow(SettingsRow.PASSWORD, value, null, founder, enabled, refused));
+        if (founder || peerLimit > 0)
+        {
+            rows.add(new SettingsRow(SettingsRow.LIMIT, null, peerLimit > 0 ? peerLimit : null, founder, enabled,
+                                     false));
+        }
+        final List<String> notes = new ArrayList<>();
+        if (founder)
+        {
+            notes.add(NOTE_PASSWORD);
+        }
+        if (isFull(peers, peerLimit))
+        {
+            notes.add(NOTE_FULL);
+        }
+        return new SettingsView(rows, notes);
+    }
+
+    /**
+     * KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6): whether toxcore holds a password, from the length
+     * tox_group_get_password_size gave: true for one, false for none, null when toxcore could not say (a negative
+     * answer, or none at all).
+     */
+    @Nullable
+    static Boolean passwordHeld(@Nullable final Long size)
+    {
+        if (size == null || size < 0)
+        {
+            return null;
+        }
+        return size > 0;
+    }
+
+    /**
+     * Set or None as the settings say it: what toxcore holds, to everyone; while toxcore cannot say, the founder's as
+     * this device set it (GroupPasswordJoin.setHere), and a member's nothing.
+     */
+    @Nullable
+    static Boolean passwordShown(@Nullable final Boolean held, final boolean founder, @Nullable final Boolean setHere)
+    {
+        if (held != null)
+        {
+            return held;
+        }
+        return founder ? setHere : null;
+    }
+
+    /**
+     * The founder's password as its field shows it, from the bytes tox_group_get_password gave (UTF-8): "" for none or
+     * when toxcore could not say. The bytes are wiped once read.
+     */
+    static String passwordText(@Nullable final byte[] bytes)
+    {
+        if (bytes == null)
+        {
+            return "";
+        }
+        final String text = new String(bytes, StandardCharsets.UTF_8);
+        Arrays.fill(bytes, (byte) 0);
+        return text;
     }
 
     /**

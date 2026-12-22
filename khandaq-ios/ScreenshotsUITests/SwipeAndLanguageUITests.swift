@@ -17,6 +17,8 @@ final class SwipeAndLanguageUITests: XCTestCase {
     private var useMockBackend = true
     /// When setUp launched the app: the demo contacts read "connecting" for the first minute.
     private var launchedAt = Date()
+    /// The films a promo run makes (testPromoWalks, KHANDAQ_PROMO_FILMS); nil for all of them.
+    private var promoChosen: Set<String>?
 
     /// Where screenshots and accessibility dumps go. Overridable so a CI box (or another machine)
     /// does not silently write into a path that only existed on the author's laptop.
@@ -26,7 +28,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         return base.hasSuffix("/") ? base : base + "/"
     }
 
-    /// What the Air screen reads in one language: the pills (requests, in transit, favorites), the
+    /// What the Air screen reads in one language: the pills (all, online, in transit, requests, favorites), the
     /// header buttons, the command line and the "you" block.
     private struct AirTexts {
         let pills: [String]
@@ -37,12 +39,12 @@ final class SwipeAndLanguageUITests: XCTestCase {
     }
 
     private enum Expected {
-        static let english = AirTexts(pills: ["All", "Requests", "In transit", "Favorites"],
+        static let english = AirTexts(pills: ["All", "Online", "In transit", "Requests", "Favorites"],
                                       settings: "Settings",
                                       create: "Create",
                                       command: "Find a chat or paste an ID",
                                       you: "You")
-        static let arabic = AirTexts(pills: ["الكل", "الطلبات", "في الطريق", "المفضلة"],
+        static let arabic = AirTexts(pills: ["الكل", "متصل", "في الطريق", "الطلبات", "المفضلة"],
                                      settings: "الإعدادات",
                                      create: "إنشاء",
                                      command: "ابحث عن محادثة أو الصق معرّفًا",
@@ -79,16 +81,30 @@ final class SwipeAndLanguageUITests: XCTestCase {
         // right.
         // So does the flick that leaves a conversation (0.2.65).
         let walkRightToLeft = name.contains("ReplySwipeRightToLeft") || name.contains("LeaveAndPinRightToLeft")
-        let uiLang = walkRightToLeft ? "ar" : (env["KHANDAQ_UITEST_LANG"] ?? "en")
+            || name.contains("ChooseInTheListAndTheConversationRightToLeft") || name.contains("HeaderButtonsRightToLeft")
+            || name.contains("NewCallRightToLeft") || name.contains("EmojiPanelRightToLeft")
+        // Arabic picked in the app on a phone in English: the app turns itself, the system's direction stays (iOS 27).
+        let pickedArabic = name.contains("ArabicPickedInTheApp")
+        // And English picked in the app on a phone in Arabic, the other way round (20.12.2026).
+        let pickedEnglishOnArabic = name.contains("EnglishPickedInTheApp")
+        let uiLang = walkRightToLeft || pickedArabic ? "ar"
+            : pickedEnglishOnArabic ? "en" : (env["KHANDAQ_UITEST_LANG"] ?? "en")
         if walkRightToLeft {
             app.launchArguments += ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
         }
         // The swipe to reply is looked at in the light and the dark theme, chosen in the app: a headless
         // simulator kept every app light whatever appearance it was given.
-        if name.contains("ReplySwipe") {
+        // So are Select in the list and in a conversation (redesign v2, C02 and C03), New call (C07) and the emoji
+        // panel (C04).
+        if name.contains("ReplySwipe") || name.contains("ChooseInTheList") || name.contains("NewCall")
+            || name.contains("EmojiPanel") {
             app.launchArguments += ["-user-info/theme-preference", name.contains("Dark") ? "dark" : "light"]
         }
-        if env["KHANDAQ_UITEST_SYSTEM_LANG"] == "1" {
+        if pickedEnglishOnArabic {
+            app.launchArguments += ["-AppleLanguages", "(ar)", "-AppleLocale", "ar_SA"]
+            app.launchArguments += ["-khandaq_app_language", uiLang]
+        }
+        else if env["KHANDAQ_UITEST_SYSTEM_LANG"] == "1" {
             // The system speaks the run's language and the app follows it: an empty choice of its own
             // is no language, so the app takes the system's (stage 5, right to left set by the system).
             let locale = ["ar": "ar_SA", "ru": "ru_RU", "zh": "zh_CN"][uiLang] ?? "en_US"
@@ -110,6 +126,10 @@ final class SwipeAndLanguageUITests: XCTestCase {
         // The performance numbers of stage 5: a conversation of 3000 messages besides the 200 chats.
         if name.contains("Performance") {
             app.launchArguments.append("DEMO_LONG_THREAD")
+        }
+        // A gallery with more photos than one screen of it shows (tester 19.12.2026).
+        if name.contains("ChatGallery") {
+            app.launchArguments.append("DEMO_GALLERY")
         }
         if env["KHANDAQ_DEMO_RETURN"] == "1" || name.contains("ConversationWalk") || name.contains("SiteCaptures") {
             app.launchArguments.append("DEMO_RETURN")
@@ -137,6 +157,17 @@ final class SwipeAndLanguageUITests: XCTestCase {
         // chosen in the app: a headless simulator keeps every app light whatever appearance it is given.
         if name.contains("VoicePlay") {
             app.launchArguments += ["-user-info/theme-preference", env["KHANDAQ_UITEST_DARK"] == "1" ? "dark" : "light"]
+        }
+        // KHANDAQ (20.12.2026, the promo films): the store frames' world with DEMO_PROMO (nothing over the chats, an
+        // album from Bilal, our reactions kept), the theme of the system, and the calls' media drawn: no microphone,
+        // camera or audio session is asked for or opened (CallQAMedia). The films launch the app themselves, from the
+        // home screen, and no monitor answers a question of the system for them: the microphone is never allowed.
+        if name.contains("PromoWalks") {
+            app.launchArguments += ["DEMO_OURS_ONLY", "DEMO_STORE", "DEMO_PROMO"]
+            app.launchArguments += ["-user-info/theme-preference", "system"]
+            app.launchEnvironment["KHANDAQ_QA_CALL_MEDIA"] = "1"
+            app.launchEnvironment["KHANDAQ_DEMO_ALBUM_CAPTION"] = Self.promoTexts[uiLang]?.albumCaption ?? ""
+            return
         }
         app.launch()
         launchedAt = Date()
@@ -205,7 +236,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         auditChatDeepDive(prefix: "chat")
 
         // 4. Settings and the profile: the root of each, and in the full walk every row one level deep.
-        auditCrawl(entry: app.buttons["air.settings"], prefix: "settings", rows: !short)
+        auditCrawl(entry: app.settingsTab, prefix: "settings", rows: !short)
         auditCrawl(entry: app.buttons["air.you"], prefix: "profile", rows: !short)
 
         // 5. The main screens in the dark theme.
@@ -251,7 +282,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
     /// The Air screen: each filter, the command line (focused, with matches, with none), the "Create"
     /// sheet and the two screens it opens.
     private func auditAirScreen() {
-        for filter in [FilterName.requests, .transit, .favorites] {
+        for filter in [FilterName.online, .transit, .requests, .favorites] {
             let pill = app.airPill(filter.rawValue)
             if pill.waitForExistence(timeout: 3) {
                 selectFilter(filter)
@@ -447,8 +478,8 @@ final class SwipeAndLanguageUITests: XCTestCase {
             cancel.tap()
         }
 
-        for (identifier, name) in [("air.create", "create-sheet"), ("air.settings", "settings"), ("air.you", "profile")] {
-            let entry = app.buttons[identifier]
+        for (entry, name) in [(app.buttons["air.create"], "create-sheet"), (app.settingsTab, "settings"),
+                              (app.buttons["air.you"], "profile")] {
             guard app.returnToAir(), entry.exists else {
                 continue
             }
@@ -472,7 +503,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         guard attachments.waitForExistence(timeout: 3) else {
             return false
         }
-        let panel = app.otherElements["air.chat.dossier.panel"]
+        let panel = app.otherElements["air.chat.dossier"]
         for _ in 0..<3 where !attachments.isHittable && panel.exists {
             panel.swipeUp()
         }
@@ -488,6 +519,13 @@ final class SwipeAndLanguageUITests: XCTestCase {
     /// SelfConnectionTracker.friendReconnectGrace in the app (60 s), with a margin.
     private enum SelfConnectionGrace {
         static let seconds: TimeInterval = 66
+    }
+
+    /// The name first launch is given, in the run's language. KHANDAQ (task 23): a name needs a letter (docs/NAMES.md);
+    /// "9001" left the first page's Next off, and every walk that signed up stopped there.
+    private static var firstLaunchName: String {
+        let lang = ProcessInfo.processInfo.environment["KHANDAQ_UITEST_LANG"] ?? "en"
+        return firstLaunchNames[lang] ?? "Samir"
     }
 
     /// The demo people of OCTManagerMock, the part of each name the walk looks for in a row.
@@ -544,7 +582,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         }
         openDossierFromTitle()
         auditShot("amina-dossier")
-        let panel = app.otherElements["air.chat.dossier.panel"]
+        let panel = app.otherElements["air.chat.dossier"]
         if panel.exists {
             panel.swipeUp()
             auditShot("amina-dossier-scrolled")
@@ -801,7 +839,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
             return
         }
         openDossierFromTitle()
-        let panel = app.otherElements["air.chat.dossier.panel"]
+        let panel = app.otherElements["air.chat.dossier"]
         let block = app.buttons["air.chat.dossier.block"]
         for _ in 0..<4 where !(block.exists && block.isHittable) && panel.exists {
             panel.swipeUp()
@@ -811,10 +849,10 @@ final class SwipeAndLanguageUITests: XCTestCase {
             return
         }
         block.tap()
-        auditShot("block-confirm")
-        let sheet = app.sheets.element(boundBy: 0)
-        let confirm = sheet.buttons.element(boundBy: 0)
+        // KHANDAQ (redesign v2, C08 `block`): the kit's confirmation card.
+        let confirm = app.buttons["air.confirm.verb"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 3), "no confirmation for Block")
+        auditShot("block-confirm")
         confirm.tap()
         XCTAssertTrue(app.returnToAir(), "Block did not come back to Air")
         let gone = app.cells.matching(NSPredicate(format: "identifier == 'air.row.direct' AND label CONTAINS %@", person))
@@ -826,7 +864,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         }
         auditShot("block-air-after")
 
-        let settings = app.buttons["air.settings"]
+        let settings = app.settingsTab
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         // Settings lists its sections as rows (E18); the old table cell is kept as a fallback.
@@ -898,7 +936,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         openAir()
         stageThreeFounderGroup(texts)
         stageThreeObserverGroup(texts)
-        stageThreeNewGroup(texts)
+        stageThreeNewGroup(texts, lang)
         if #available(iOS 17.0, *) {
             XCUIDevice.shared.appearance = .light
         }
@@ -908,7 +946,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
     /// (asked, done, undone) and the invitation screen.
     private func stageThreeFounderGroup(_ texts: GroupWalkTexts) {
         XCTAssertTrue(openGroup(named: texts.founderGroup), "no group \(texts.founderGroup)")
-        XCTAssertTrue(app.descendants(matching: .any)["air.group.band"].waitForExistence(timeout: 5), "no Get it now strip")
+        XCTAssertTrue(app.descendants(matching: .any)["air.chat.title"].waitForExistence(timeout: 5), "no group header")
         auditShot("g-founder-chat")
         XCTAssertFalse(app.descendants(matching: .any)["air.group.readOnly"].exists, "the founder writes")
 
@@ -928,19 +966,24 @@ final class SwipeAndLanguageUITests: XCTestCase {
             scroll.swipeDown()
         }
 
-        // A member made moderator: the action, the question, the toast with Undo, then undone.
+        // A member made moderator, on the members' screen (redesign v2, C06 `members`): the action, the question, the
+        // toast with Undo, then undone.
+        XCTAssertTrue(openGroupMembers(), "the dossier's Members did not open the members")
+        auditShot("g-members")
         let member = app.descendants(matching: .any).matching(
                 NSPredicate(format: "identifier == 'air.group.member' AND label CONTAINS %@", texts.member)).element(boundBy: 0)
         for _ in 0..<4 where !(member.exists && member.isHittable) {
-            scroll.swipeUp()
+            app.scrollViews.element(boundBy: 0).swipeUp()
         }
-        XCTAssertTrue(member.exists && member.isHittable, "no member \(texts.member) in the dossier")
+        XCTAssertTrue(member.exists && member.isHittable, "no member \(texts.member) among the members")
         member.tap()
-        let makeModerator = app.sheets.element(boundBy: 0).buttons[texts.makeModerator]
+        // The item by its own identifier (AirGroupMemberSheet): the iOS 26 sheet shows the words of an action to the
+        // tests twice (two buttons "Make moderator", 17.12), though the sheet adds it once (AirGroupModelTests).
+        let makeModerator = memberSheetItem("makeModerator")
         XCTAssertTrue(makeModerator.waitForExistence(timeout: 3), "no Make moderator for a member")
         auditShot("g-member-actions")
         makeModerator.tap()
-        let confirm = app.sheets.element(boundBy: 0).buttons[texts.makeModerator]
+        let confirm = app.sheets.element(boundBy: 0).buttons.matching(NSPredicate(format: "label == %@", texts.makeModerator)).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 3), "a change of role is not asked first")
         auditShot("g-role-confirm")
         confirm.tap()
@@ -950,12 +993,9 @@ final class SwipeAndLanguageUITests: XCTestCase {
         undo.tap()
         auditShot("g-role-undone")
 
-        // The invitation screen: who can be invited now, then one chosen.
-        let invite = app.buttons["air.group.dossier.invite"]
-        for _ in 0..<5 where !(invite.exists && invite.isHittable) {
-            scroll.swipeUp()
-        }
-        XCTAssertTrue(invite.exists && invite.isHittable, "no Invite in the dossier")
+        // The invitation screen, from the bar of the members' screen: who can be invited now, then one chosen.
+        let invite = app.buttons["air.group.members.invite"]
+        XCTAssertTrue(invite.waitForExistence(timeout: 3) && invite.isHittable, "no Invite in the bar of the members")
         invite.tap()
         XCTAssertTrue(app.descendants(matching: .any)["air.group.invite"].waitForExistence(timeout: 5), "Invite did not open")
         auditShot("g-invite")
@@ -982,11 +1022,8 @@ final class SwipeAndLanguageUITests: XCTestCase {
         app.buttons["air.chat.title"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["air.group.dossier"].waitForExistence(timeout: 5), "no dossier")
         auditShot("g-observer-dossier")
+        XCTAssertTrue(openGroupMembers(), "the dossier's Members did not open the members")
         let search = app.descendants(matching: .any)["air.group.dossier.search"]
-        let scroll = app.scrollViews.element(boundBy: 0)
-        for _ in 0..<3 where !(search.exists && search.isHittable) {
-            scroll.swipeUp()
-        }
         XCTAssertTrue(search.exists, "a group of 24 offers a search")
         search.tap()
         app.typeText("7")
@@ -996,7 +1033,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
 
     /// E15: "New group" empty, then named, open by the group key and with one contact invited, the
     /// group it creates, and a second sheet with a name too long for a group.
-    private func stageThreeNewGroup(_ texts: GroupWalkTexts) {
+    private func stageThreeNewGroup(_ texts: GroupWalkTexts, _ lang: String) {
         let name = openNewGroupSheet()
         let create = app.buttons["air.newGroup.create"]
         XCTAssertFalse(create.isEnabled, "a group without a name cannot be created")
@@ -1011,8 +1048,12 @@ final class SwipeAndLanguageUITests: XCTestCase {
         // Return puts the keyboard away, so the whole sheet shows.
         name.typeText("\n")
 
-        let open = app.descendants(matching: .any)["air.newGroup.privacy.open"]
-        XCTAssertTrue(open.exists, "no choice of who can join")
+        // Who can join is the kit's option row (redesign v2, C06): its menu offers the answers.
+        let privacy = app.descendants(matching: .any)["air.newGroup.privacy"]
+        XCTAssertTrue(privacy.exists, "no choice of who can join")
+        privacy.tap()
+        let open = menuItem(appString("air_group_privacy_open", lang))
+        XCTAssertTrue(open.waitForExistence(timeout: 3), "the menu of who can join did not open")
         open.tap()
         let contact = app.descendants(matching: .any).matching(identifier: "air.invite.contact").element(boundBy: 0)
         for _ in 0..<3 where contact.exists && !contact.isHittable {
@@ -1045,8 +1086,9 @@ final class SwipeAndLanguageUITests: XCTestCase {
 
     /// The group you only read: in place of "Write to a moderator" the line that says an observer cannot
     /// write even privately, since toxcore refuses an observer's private messages; the private message
-    /// Hamza, a moderator, wrote to you can be read, and the field under it is off with the same line.
-    /// At the accessibility text sizes both logs keep their room: at AX5 the bar with that line had left
+    /// Hamza, a moderator, wrote to you can be read in the group's own log, and the sheet of Hamza's row offers no
+    /// Write privately (docs/GROUP-SETTINGS.md section 7, rule 2; the private messages of an observer no longer
+    /// open). At the accessibility text sizes the log keeps its room: at AX5 the bar with that line had left
     /// the group's log 5 points in Russian.
     private func walkObserverGroup(_ lang: String) {
         let env = ProcessInfo.processInfo.environment
@@ -1060,23 +1102,18 @@ final class SwipeAndLanguageUITests: XCTestCase {
         assertLogKeepsItsRoom(env, "in a group you only read")
         auditShot("o-bar")
 
-        XCTAssertTrue(openPrivateMessages(with: hamza, lang), "the private messages with \(hamza) did not open")
-        XCTAssertTrue(app.descendants(matching: .any)["air.group.private.band"].exists, "no line under the header")
+        // What Hamza wrote privately stands in the group's log, with its private note: the words are the value of the
+        // entry, its label the author and the time.
+        let words = demoString("demo_s5_private_hamza", lang)
         let hamzaWrote = app.descendants(matching: .any).matching(
-                NSPredicate(format: "label CONTAINS %@", demoString("demo_s5_private_hamza", lang))).element(boundBy: 0)
+                NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", words, words)).element(boundBy: 0)
+        let log = app.tables.element(boundBy: 0)
+        for _ in 0..<4 where !hamzaWrote.exists {
+            log.swipeDown()
+        }
         XCTAssertTrue(hamzaWrote.waitForExistence(timeout: 5), "the moderator's private message cannot be read")
-        let field = app.textViews["air.chat.field"]
-        let send = app.buttons["air.chat.send"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3), "no field in the private messages")
-        XCTAssertFalse(field.isEnabled, "the field of an observer is not off")
-        field.tap()
-        XCTAssertFalse(app.keyboards.element.waitForExistence(timeout: 2), "the field of an observer took the focus")
-        XCTAssertFalse(send.exists && send.isEnabled, "an observer could send privately")
-        let hint = app.descendants(matching: .any)["air.chat.hint"]
-        XCTAssertEqual(hint.label, appString("air_group_observer_no_private", lang), "the line under the field")
-        sleep(1)
-        assertLogKeepsItsRoom(env, "in the private messages of an observer")
         auditShot("o-private")
+        XCTAssertEqual(memberSheetOffersWritePrivately(hamza, lang), false, "an observer is offered Write privately")
         app.returnToAir()
     }
 
@@ -1112,7 +1149,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         let send = app.buttons["air.chat.send"]
         XCTAssertTrue(openGroup(named: founderGroup), "no group \(founderGroup)")
         XCTAssertTrue(openPrivateMessages(with: bilal, lang), "the private messages with \(bilal) did not open")
-        XCTAssertTrue(app.descendants(matching: .any)["air.group.private.band"].exists, "no line under the header")
+        XCTAssertTrue(app.descendants(matching: .any)["air.chat.title"].exists, "no line under the name")
         auditShot("p-online")
         XCTAssertTrue(field.waitForExistence(timeout: 3), "no field in the private messages")
         XCTAssertTrue(field.isEnabled, "the founder's field is off")
@@ -1161,16 +1198,24 @@ final class SwipeAndLanguageUITests: XCTestCase {
         XCTAssertTrue(topicValue.contains("2026"), "the new topic is not on its row: \(topicValue)")
         auditShot("s-topic-saved")
 
-        let moderators = app.descendants(matching: .any)["air.group.settings.voice.1"]
-        for _ in 0..<3 where !(moderators.exists && moderators.isHittable) {
+        // Who can write is the kit's option row (redesign v2, C06): its menu offers the answers, a check by the one held.
+        let write = app.descendants(matching: .any)["air.group.settings.voice"]
+        for _ in 0..<3 where !(write.exists && write.isHittable) {
             settingsScroll.swipeUp()
         }
-        XCTAssertTrue(moderators.exists, "no choice of who can write")
+        XCTAssertTrue(write.exists, "no choice of who can write")
+        let everyone = write.value as? String ?? ""
+        write.tap()
+        let moderators = menuItem(appString("group_voice_moderator", lang))
+        XCTAssertTrue(moderators.waitForExistence(timeout: 3), "the menu of who can write did not open")
         moderators.tap()
-        XCTAssertTrue(moderators.isSelected, "the choice of who can write did not stay")
+        XCTAssertNotEqual(write.value as? String ?? "", everyone, "the choice of who can write did not stay")
         auditShot("s-write-moderators")
         // Back to everyone, as the demo group was.
-        app.descendants(matching: .any)["air.group.settings.voice.0"].tap()
+        write.tap()
+        let all = menuItem(appString("group_voice_all", lang))
+        XCTAssertTrue(all.waitForExistence(timeout: 3), "the menu of who can write did not open again")
+        all.tap()
 
         let password = app.descendants(matching: .any)["air.group.settings.password"]
         for _ in 0..<3 where !(password.exists && password.isHittable) {
@@ -1186,7 +1231,13 @@ final class SwipeAndLanguageUITests: XCTestCase {
         app.buttons["air.chat.title"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["air.group.dossier"].waitForExistence(timeout: 5), "no dossier")
         openGroupSettings()
-        XCTAssertFalse(app.descendants(matching: .any)["air.group.settings.password"].exists, "an observer sees no password")
+        // docs/GROUP-SETTINGS.md section 6 (iOS since 12.12.2026): a member, an observer too, sees Group password as Set or
+        // None, a row that opens nothing; the password itself is the founder's alone.
+        let observerPassword = app.descendants(matching: .any)["air.group.settings.password"]
+        XCTAssertTrue(observerPassword.waitForExistence(timeout: 3), "an observer does not see whether the group has a password")
+        observerPassword.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["air.group.field.input"].waitForExistence(timeout: 2),
+                       "the password row of an observer opened a page")
         auditShot("s-observer")
         app.returnToAir()
 
@@ -1230,27 +1281,33 @@ final class SwipeAndLanguageUITests: XCTestCase {
         app.returnToAir()
     }
 
-    /// "Password and PIN" in Air (stage 5) on the mock's demo world, to stage5s-<lang>[-dark][-<size>]/:
-    /// the page with the PIN off (no Lock row then), the PIN set on its sheet, the page with the PIN on,
-    /// the lock choice and the value chosen on its row, the password and the copy of the profile, and the
-    /// PIN off again.
+    /// "Password and PIN" and Settings > Privacy > Lock (stage 5; task 18, I4) on the mock's demo world, to
+    /// stage5s-<lang>[-dark][-<size>]/: the password of the profile and no PIN rows on Password and PIN; the Lock page
+    /// with the PIN off (no Lock timeout then), the PIN set on its sheet and its recovery key, the page with the PIN on,
+    /// the lock choice and the value chosen on its row, and the PIN off again.
     func testStageFiveSecurityWalkScreens() {
         let lang = beginStageFourWalk("stage5s")
         openAir()
         openSecurity()
         XCTAssertTrue(app.descendants(matching: .any)["air.security.screen"].exists, "not the Air security page")
+        // The password row: Change password, or Set a password on a profile made without one (a simulator that
+        // already holds such a profile walks it as it is).
+        XCTAssertTrue(securityPasswordRow("air_password_change_action", lang).exists
+                          || securityPasswordRow("air_password_set_title", lang).exists, "no password row")
+        XCTAssertFalse(app.switches["air.security.pin"].exists, "the PIN is still on Password and PIN")
+        XCTAssertFalse(app.buttons["air.security.export"].exists, "Export is still on Password and PIN")
+        auditShot("s-password")
+        openLockSettings()
         let pin = app.switches["air.security.pin"]
         let lock = app.buttons["air.security.lock"]
         XCTAssertTrue(pin.waitForExistence(timeout: 5), "no PIN switch")
         XCTAssertFalse(lock.exists, "Lock means nothing without a PIN")
-        XCTAssertTrue(securityPasswordRow("air_password_change_action", lang).exists, "no Change password")
         auditShot("s-off")
 
         pin.tap()
         XCTAssertTrue(app.buttons["1"].waitForExistence(timeout: 5), "no PIN keypad")
         auditShot("s-pin-set")
-        pressPin("1234")
-        pressPin("1234")
+        setNewLockPin()
         XCTAssertTrue(lock.waitForExistence(timeout: 5), "no Lock with the PIN on")
         XCTAssertEqual(pin.value as? String, "1", "the PIN switch is off after the PIN was set")
         auditShot("s-on")
@@ -1260,17 +1317,11 @@ final class SwipeAndLanguageUITests: XCTestCase {
         XCTAssertTrue(minute.waitForExistence(timeout: 5), "the lock choice did not open")
         auditShot("s-lock")
         minute.tap()
-        XCTAssertTrue(lock.waitForExistence(timeout: 5), "not back on the security page")
+        XCTAssertTrue(lock.waitForExistence(timeout: 5), "not back on the Lock page")
         XCTAssertEqual(lock.value as? String, appString("air_security_lock_1m", lang), "the chosen time is not on its row")
         auditShot("s-lock-chosen")
 
-        let scroll = app.scrollViews.element(boundBy: 0)
-        scroll.swipeUp()
-        XCTAssertTrue(app.buttons["air.security.export"].exists, "no copy of the profile")
-        auditShot("s-bottom")
-
         // The PIN off again, so the next walks open without it.
-        scroll.swipeDown()
         pin.tap()
         waitUntilGone(lock, timeout: 5)
         XCTAssertFalse(lock.exists, "Lock stays without a PIN")
@@ -1355,9 +1406,9 @@ final class SwipeAndLanguageUITests: XCTestCase {
         let delete = app.buttons["air.signin.delete"]
         scrollUntilHittable(delete)
         delete.tap()
-        XCTAssertTrue(app.sheets.element(boundBy: 0).waitForExistence(timeout: 5), "Delete is not asked first")
+        XCTAssertTrue(app.buttons["air.confirm.verb"].waitForExistence(timeout: 5), "Delete is not asked first")
         auditShot("k-delete")
-        confirmSheet()
+        confirmCard()
         XCTAssertTrue(app.secureTextFields["air.signin.password"].waitForExistence(timeout: 10), "the other profile is not on sign-in")
         XCTAssertFalse(firstRow.exists, "the deleted profile is still listed")
         XCTAssertFalse(appText("air_signin_key_missing", lang).exists, "the page still speaks of the missing key")
@@ -1386,12 +1437,11 @@ final class SwipeAndLanguageUITests: XCTestCase {
         main.tap()
         XCTAssertTrue(app.airCommand.waitForExistence(timeout: 45), "no Air screen after first launch")
         app.leaveCommandLine()
-        openSecurity()
+        openLockSettings()
         let pin = app.switches["air.security.pin"]
         XCTAssertTrue(pin.waitForExistence(timeout: 5), "no PIN switch")
         pin.tap()
-        pressPin("1234")
-        pressPin("1234")
+        setNewLockPin()
         XCTAssertTrue(app.buttons["air.security.lock"].waitForExistence(timeout: 5), "the PIN was not set")
         app.returnToAir()
 
@@ -1491,13 +1541,14 @@ final class SwipeAndLanguageUITests: XCTestCase {
         let back = app.navigationBars.buttons["BackButton"]
 
         // 1. Settings and its sections.
-        let settings = app.buttons["air.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), "no settings button on the Air screen")
+        let settings = app.settingsTab
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "no Settings tab")
         settings.tap()
         XCTAssertTrue(app.buttons["settings.appearance"].waitForExistence(timeout: 5), "Settings did not open")
         auditShot("b-settings")
-        for section in ["settings.appearance", "settings.notifications", "settings.privacy", "settings.transfer",
-                        "settings.network", "settings.faq", "settings.about"] {
+        for section in ["settings.appearance", "settings.notifications", "settings.sounds", "settings.privacy",
+                        "settings.chats", "settings.data", "settings.calls", "settings.transfer", "settings.network",
+                        "settings.help", "settings.about"] {
             let row = app.buttons[section]
             guard row.waitForExistence(timeout: 3) else {
                 XCTFail("no \(section) in Settings")
@@ -1518,14 +1569,17 @@ final class SwipeAndLanguageUITests: XCTestCase {
         }
         app.returnToAir()
 
-        // 2. Password and PIN with the lock choice, back to You; then the network page, which the line
-        // under the name on the Air screen opens, and its log. The ID details are a section of You.
+        // 2. Password and PIN, back to You; Settings > Privacy > Lock with the lock choice (task 18, I4); then the
+        // network page, which the line under the name on the Air screen opens, and its log. The ID details are a
+        // section of You.
         openSecurity()
         auditShot("b-security")
+        back.tap()
+        XCTAssertTrue(app.buttons["air.you.security"].waitForExistence(timeout: 5), "not back on You")
+        openLockSettings()
         let pin = app.switches["air.security.pin"]
         pin.tap()
-        pressPin("1234")
-        pressPin("1234")
+        setNewLockPin()
         let lock = app.buttons["air.security.lock"]
         XCTAssertTrue(lock.waitForExistence(timeout: 5), "no Lock with the PIN on")
         lock.tap()
@@ -1534,14 +1588,13 @@ final class SwipeAndLanguageUITests: XCTestCase {
         back.tap()
         pin.tap()
         waitUntilGone(lock, timeout: 5)
-        back.tap()
+        app.returnToAir()
+        app.buttons["air.you"].tap()
         XCTAssertTrue(app.buttons["air.you.security"].waitForExistence(timeout: 5), "not back on You")
         sleep(1)
         auditShot("b-you")
         app.returnToAir()
-        let network = app.buttons["air.you.network"]
-        XCTAssertTrue(network.waitForExistence(timeout: 5), "no network line under the name")
-        network.tap()
+        XCTAssertTrue(openNetworkScreen(), "the Network screen did not open from Settings")
         XCTAssertTrue(back.waitForExistence(timeout: 5), "the network page has no way back")
         sleep(1)
         auditShot("b-network")
@@ -1576,16 +1629,12 @@ final class SwipeAndLanguageUITests: XCTestCase {
         back.tap()
         back.tap()
         // Every member row has this identifier: the query takes the first, which a lone subscript does
-        // not (eight matches are never "hittable").
+        // not (eight matches are never "hittable"). The members are on their own screen (C06 `members`).
+        XCTAssertTrue(openGroupMembers(), "the dossier's Members did not open the members")
         let member = app.descendants(matching: .any).matching(identifier: "air.group.member").firstMatch
-        let scroll = app.scrollViews.element(boundBy: 0)
-        // Back from the settings the dossier still shows its end, and the members are above it.
-        for _ in 0..<20 where !(member.exists && member.isHittable) {
-            scroll.swipeDown()
-        }
-        XCTAssertTrue(member.exists && member.isHittable, "no member in the dossier")
+        XCTAssertTrue(member.waitForExistence(timeout: 3) && member.isHittable, "no member among the members")
         member.tap()
-        let writePrivately = app.sheets.element(boundBy: 0).buttons[appString("air_group_write_privately", lang)]
+        let writePrivately = memberSheetItem("write")
         XCTAssertTrue(writePrivately.waitForExistence(timeout: 3), "no Write privately")
         writePrivately.tap()
         XCTAssertTrue(app.descendants(matching: .any)["air.group.private"].waitForExistence(timeout: 5), "the private messages did not open")
@@ -1709,6 +1758,8 @@ final class SwipeAndLanguageUITests: XCTestCase {
     /// holds (DEMO_STORE). Meant for an iPhone 17 Pro Max with the status bar at 9:41.
     func testStageFiveStoreCaptures() {
         let lang = beginStageFourWalk("stage5c")
+        // KHANDAQ (task 23): on an iPad the frames are of the whole screen (2048x2732 on a 13-inch one).
+        fillTheScreenOnAnIpad()
         guard let people = Self.demoPeople[lang] else {
             XCTFail("no demo names for \(lang)")
             return
@@ -1770,7 +1821,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         // 4. The group you founded: who is in it and who gets a message now.
         let founder = demoString("demo_s2_group_founder", lang)
         XCTAssertTrue(openGroup(named: founder), "no group \(founder)")
-        XCTAssertTrue(app.descendants(matching: .any)["air.group.band"].waitForExistence(timeout: 5), "no Get it now strip")
+        XCTAssertTrue(app.descendants(matching: .any)["air.chat.title"].waitForExistence(timeout: 5), "no group header")
         capture("group.png")
         app.returnToAir()
 
@@ -1780,7 +1831,13 @@ final class SwipeAndLanguageUITests: XCTestCase {
         }
         sleep(2)
         app.buttons["air.you"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["air.you.qr"].waitForExistence(timeout: 5), "You did not open")
+        XCTAssertTrue(app.buttons["air.you.qrCard"].waitForExistence(timeout: 5), "My profile did not open")
+        if !waitForScreen(dark: true), let marker = ProcessInfo.processInfo.environment["KHANDAQ_APPEARANCE_MARKER"] {
+            // KHANDAQ (task 23): the iPad simulator of iPadOS 26 did not turn dark for XCUIDevice; the run's script turns
+            // the simulator dark from the Mac when it finds this file.
+            try? "dark".write(toFile: marker, atomically: true, encoding: .utf8)
+            _ = waitForScreen(dark: true, timeout: 30)
+        }
         XCTAssertTrue(waitForScreen(dark: true), "the screen stayed light: no dark frame of You")
         capture("you.png")
         app.returnToAir()
@@ -1996,9 +2053,29 @@ final class SwipeAndLanguageUITests: XCTestCase {
     }
 
     /// Opens a section of Settings from the Air screen.
+    /// KHANDAQ (redesign v2, C02): the Network screen from Settings: its Network page, then the row of the state of the
+    /// connection, as the line under your name opened it before it left the top bar of Chats.
+    private func openNetworkScreen() -> Bool {
+        guard app.returnToAir() else {
+            return false
+        }
+        app.settingsTab.tap()
+        let page = app.buttons["settings.network"]
+        guard page.waitForExistence(timeout: 5) else {
+            return false
+        }
+        page.tap()
+        let connection = app.descendants(matching: .any)["settings.connection"]
+        guard connection.waitForExistence(timeout: 5) else {
+            return false
+        }
+        connection.tap()
+        return app.descendants(matching: .any)["air.network.screen"].waitForExistence(timeout: 5)
+    }
+
     private func openSettingsSection(_ identifier: String) {
         XCTAssertTrue(app.returnToAir(), "not on the Air screen")
-        app.buttons["air.settings"].tap()
+        app.settingsTab.tap()
         let row = app.buttons[identifier]
         XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(identifier) in Settings")
         row.tap()
@@ -2014,7 +2091,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
     }
 
     /// Stage 5, at an accessibility text size (KHANDAQ_UITEST_TEXT_SIZE): the Large Content Viewer on the
-    /// title, the paperclip, the search and video buttons, the back button and the microphone of a
+    /// title, the paperclip, the "⋯" and call buttons (the kit's header), the back button and the microphone of a
     /// conversation, each held for three seconds while the run takes screenshots from outside (the test
     /// leaves <name>.request in KHANDAQ_CAPTURE_DIR, the run's watcher answers with <name>-1...3.png and
     /// takes the request away). A tap on the title still opens the dossier. The run denies the microphone
@@ -2033,7 +2110,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         auditShot("amina-conversation")
 
         let title = app.buttons["air.chat.title"]
-        let panel = app.otherElements["air.chat.dossier.panel"]
+        let panel = app.otherElements["air.chat.dossier"]
         title.tap()
         XCTAssertTrue(panel.waitForExistence(timeout: 3), "a tap on the title no longer opens the dossier")
         auditShot("title-tapped")
@@ -2047,18 +2124,19 @@ final class SwipeAndLanguageUITests: XCTestCase {
         auditShot("attach-held")
         closeWhatTheHoldOpened(lang)
 
-        holdForScreenshot(app.buttons["air.chat.search"], "search", in: dir)
-        auditShot("search-held")
+        // "⋯" would open its menu (Search, Video call) when the finger lifts on it: the finger slides off it first.
+        holdForScreenshot(app.buttons["air.chat.more"], "more", in: dir, slideOff: true)
+        auditShot("more-held")
         closeWhatTheHoldOpened(lang)
         if !title.isHittable {
             app.returnToAir()
             XCTAssertTrue(openConversation(with: people.amina), "no conversation with \(people.amina)")
         }
 
-        // The video button would start a call when the finger lifts on it, and the back button would leave:
+        // The call button would start a call when the finger lifts on it, and the back button would leave:
         // the finger slides off them before it lifts.
-        holdForScreenshot(app.buttons["air.chat.video"], "video", in: dir, slideOff: true)
-        auditShot("video-held")
+        holdForScreenshot(app.buttons["air.chat.call"], "call", in: dir, slideOff: true)
+        auditShot("call-held")
         let back = app.navigationBars.buttons["BackButton"].exists
             ? app.navigationBars.buttons["BackButton"] : app.navigationBars.buttons.element(boundBy: 0)
         holdForScreenshot(back, "back", in: dir, slideOff: true)
@@ -2188,12 +2266,11 @@ final class SwipeAndLanguageUITests: XCTestCase {
         XCTAssertTrue(app.returnToAir(), "not on the Air screen")
         auditShot("air")
         if withPin {
-            openSecurity()
+            openLockSettings()
             let pin = app.switches["air.security.pin"]
             XCTAssertTrue(pin.waitForExistence(timeout: 5), "no PIN switch")
             pin.tap()
-            pressPin("1234")
-            pressPin("1234")
+            setNewLockPin()
             XCTAssertTrue(app.buttons["air.security.lock"].waitForExistence(timeout: 5), "the PIN was not set")
             XCTAssertTrue(app.returnToAir(), "not back on the Air screen")
         }
@@ -2660,13 +2737,13 @@ final class SwipeAndLanguageUITests: XCTestCase {
         }
         openAir()
 
-        // 1. From the "you" block: the QR code of your ID, Share ID and Copy ID come first.
+        // 1. From the "you" block: who you are, the four actions and the card of your QR code (task 20).
         let you = app.buttons["air.you"]
         XCTAssertTrue(you.waitForExistence(timeout: 10), "no you block on the Air screen")
         you.tap()
         let share = app.buttons["air.you.share"]
-        XCTAssertTrue(share.waitForExistence(timeout: 5), "You did not open")
-        XCTAssertTrue(app.images["air.you.qr"].exists, "no QR code on You")
+        XCTAssertTrue(share.waitForExistence(timeout: 5), "My profile did not open")
+        XCTAssertTrue(app.buttons["air.you.qrCard"].exists, "no QR card on My profile")
         auditShot("y-top")
         app.buttons["air.you.copy"].tap()
         XCTAssertTrue(app.otherElements["air.toast"].waitForExistence(timeout: 3), "Copy ID says nothing")
@@ -2674,7 +2751,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         waitUntilGone(app.otherElements["air.toast"])
 
         // 2. Name and status, edited where they stand; Done keeps an unchanged name.
-        let name = app.textFields["air.you.name"]
+        let name = app.textViews["air.you.name"]
         scrollUntilHittable(name)
         name.tap()
         // Stage 5: the field comes out from under the keyboard, also on a short phone and at the large
@@ -2687,17 +2764,16 @@ final class SwipeAndLanguageUITests: XCTestCase {
         auditShot("y-name-editing")
         name.typeText("\n")
 
-        // 3. Details: the ID in its three parts, and Change antispam, asked with what it does.
-        let antispam = app.buttons["air.you.antispam"]
-        scrollUntilHittable(antispam)
+        // 3. Reset link, the one change of the antispam (task 20, F2), asked with what it does.
+        let reset = app.buttons["air.you.resetLink"]
+        scrollUntilHittable(reset)
         auditShot("y-details")
-        antispam.tap()
-        // E21: the questions come from below.
-        let antispamQuestion = app.sheets.element(boundBy: 0)
-        XCTAssertTrue(antispamQuestion.waitForExistence(timeout: 5), "Change antispam does not ask")
+        reset.tap()
+        // E21: the questions come from below; KHANDAQ (redesign v2, C10): on the kit's confirmation card.
+        XCTAssertTrue(app.buttons["air.confirm.verb"].waitForExistence(timeout: 5), "Reset link does not ask")
         auditShot("y-antispam-ask")
-        antispamQuestion.buttons.matching(NSPredicate(format: "NOT (label IN %@)", Self.cancelTitles)).element(boundBy: 0).tap()
-        XCTAssertTrue(app.otherElements["air.toast"].waitForExistence(timeout: 3), "a new antispam says nothing")
+        confirmCard()
+        XCTAssertTrue(app.otherElements["air.toast"].waitForExistence(timeout: 3), "a new link says nothing")
         auditShot("y-antispam-done")
         waitUntilGone(app.otherElements["air.toast"])
 
@@ -2716,20 +2792,28 @@ final class SwipeAndLanguageUITests: XCTestCase {
         scrollUntilHittable(delete)
         auditShot("y-bottom")
         delete.tap()
-        let deleteQuestion = app.sheets.element(boundBy: 0)
-        XCTAssertTrue(deleteQuestion.waitForExistence(timeout: 5), "Delete does not ask")
+        XCTAssertTrue(app.buttons["air.confirm.verb"].waitForExistence(timeout: 5), "Delete does not ask")
         auditShot("y-delete-ask")
-        let keep = deleteQuestion.buttons.matching(NSPredicate(format: "label IN %@", Self.cancelTitles)).element(boundBy: 0)
+        let keep = app.buttons["air.confirm.cancel"]
         XCTAssertTrue(keep.exists, "no Cancel in the delete question")
         keep.tap()
+        waitUntilGone(keep)
 
         // 6. Log out for real: the login form waits for the password instead of logging straight back in.
         app.buttons["air.you.logout"].tap()
-        let logoutQuestion = app.sheets.element(boundBy: 0)
-        XCTAssertTrue(logoutQuestion.waitForExistence(timeout: 5), "Log out does not ask")
+        XCTAssertTrue(app.buttons["air.confirm.verb"].waitForExistence(timeout: 5), "Log out does not ask")
         auditShot("y-logout-ask")
-        logoutQuestion.buttons.matching(NSPredicate(format: "NOT (label IN %@)", Self.cancelTitles)).element(boundBy: 0).tap()
-        XCTAssertTrue(app.secureTextFields.element(boundBy: 0).waitForExistence(timeout: 20), "Log out did not open the login form")
+        confirmCard()
+        // KHANDAQ (17.12.2026): the walk's own profile is made without a password (sign-in, Create): after Log out it
+        // stands on sign-in, opening again without one; a profile with a password waits for it in the form.
+        let signedOut = NSPredicate { [weak self] _, _ in
+            guard let self = self else {
+                return false
+            }
+            return self.isOnSignIn || self.app.secureTextFields.element(boundBy: 0).exists
+        }
+        let reached = XCTNSPredicateExpectation(predicate: signedOut, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 20), .completed, "Log out did not open the login form")
         XCTAssertFalse(app.airCommand.exists, "Log out went straight back in")
         auditShot("y-logged-out")
         signUpIfNeeded()
@@ -2742,7 +2826,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
 
     /// Settings (E18) in one language, theme and text size: the sections by task with the profile file
     /// off the first screen; Appearance with the theme segment, where a new theme rebuilds the interface
-    /// under a cross-fade and comes back to Appearance; the language sheet; Notifications; Privacy;
+    /// under a cross-fade and comes back to Appearance; the Language screen; Notifications; Privacy;
     /// Profile transfer with what Import asks; Network. The theme ends where it started, as the system.
     func testStageThreeSettingsWalkScreens() {
         let env = ProcessInfo.processInfo.environment
@@ -2760,8 +2844,8 @@ final class SwipeAndLanguageUITests: XCTestCase {
         openAir()
 
         // 1. Settings: the sections by task; the profile file is not on the first screen any more.
-        let settings = app.buttons["air.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), "no settings button on the Air screen")
+        let settings = app.settingsTab
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "no Settings tab")
         settings.tap()
         let appearance = app.buttons["settings.appearance"]
         XCTAssertTrue(appearance.waitForExistence(timeout: 5), "no Appearance in Settings")
@@ -2782,19 +2866,20 @@ final class SwipeAndLanguageUITests: XCTestCase {
         app.buttons["settings.theme.system"].tap()
         XCTAssertTrue(waitUntilSelected(app.buttons["settings.theme.system"], timeout: 10), "the system theme did not come back")
 
-        // 3. The language: every language in its own language; the walk keeps the one it has.
-        let language = app.buttons["settings.language"]
-        XCTAssertTrue(language.waitForExistence(timeout: 5), "no Language on Appearance")
-        language.tap()
-        let keepLanguage = app.buttons.matching(NSPredicate(format: "label IN %@", Self.cancelTitles)).element(boundBy: 0)
-        XCTAssertTrue(keepLanguage.waitForExistence(timeout: 5), "the language sheet did not open")
-        auditShot("s-language")
-        keepLanguage.tap()
+        // 3. The language: a row of Settings itself, after Appearance (task 19C, SET-06), every language in its own
+        // language; the walk keeps the one it has.
+        XCTAssertFalse(app.buttons["settings.language"].exists, "Appearance still has a Language row")
         let back = app.navigationBars.buttons["BackButton"]
         back.tap()
+        let language = app.buttons["settings.main.language"]
+        XCTAssertTrue(language.waitForExistence(timeout: 5), "no Language in Settings")
+        language.tap()
+        XCTAssertTrue(app.buttons["settings.language.system"].waitForExistence(timeout: 5), "the Language screen did not open")
+        auditShot("s-language")
+        back.tap()
 
-        // 4. Notifications: whether the text shows, and what that means.
-        openSection("settings.notifications", expecting: app.switches["settings.preview"])
+        // 4. Notifications: Notify about new messages (the system's), what a notification shows, and what that means.
+        openSection("settings.notifications", expecting: app.buttons["settings.notify"])
         auditShot("s-notifications")
         back.tap()
 
@@ -2815,7 +2900,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         importQuestion.buttons.matching(NSPredicate(format: "label IN %@", Self.cancelTitles)).element(boundBy: 0).tap()
         back.tap()
 
-        // 7. Network: UDP and the connection log, attachments, calls, and the rest further down.
+        // 7. Network: UDP, the connection log and Restore default network settings (task 19C).
         openSection("settings.network", expecting: app.switches["settings.udp"])
         auditShot("s-network")
         let restore = app.buttons["settings.restore"]
@@ -2827,6 +2912,105 @@ final class SwipeAndLanguageUITests: XCTestCase {
         if #available(iOS 17.0, *) {
             XCUIDevice.shared.appearance = .light
         }
+    }
+
+    /// KHANDAQ (PRS-03, the owner's task 36): the list while our own node comes online, frame by frame. It starts
+    /// connecting (DEMO_CONNECTING); "Connect again" on the Network screen finds the network 3 s later, the list on the
+    /// screen again by then, by the way back and its tab. Its frames go to the run's artifacts as
+    /// connect/NN-MMMMMms.png, a few a second for 9 s, each named by when it was taken in milliseconds after the tap;
+    /// Bilal writes 6 s after the tap (the band of E22). Until then the rows stand where they stood while our node
+    /// connected, and no heading of a section by presence comes.
+    func testTheListStandsStillAsOurNodeConnectsNetworkWalk() {
+        openAir()
+        let list = app.tables["air.list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 10), "no list")
+        // The rows of the chats on the screen, not the cards of the requests over them (the frames of 22.12.2026 had
+        // only the cards): the first chat with a person at the top of the list.
+        XCTAssertTrue(bringToTop(list.cells.matching(identifier: "air.row.direct").firstMatch, of: list),
+                      "no chat with a person on the screen")
+        let connecting = rowsOnScreen(of: list)
+        XCTAssertFalse(connecting.rows.isEmpty, "no row on the screen")
+        XCTAssertTrue(openNetworkScreen(), "the Network screen did not open from Settings")
+        let reconnect = app.buttons["air.network.reconnect"]
+        XCTAssertTrue(reconnect.waitForExistence(timeout: 5), "no Connect again while connecting")
+        scrollUntilHittable(reconnect)
+        reconnect.tap()
+        let tapped = Date()
+        // Straight back to the list: the pushed screens by their way back (the tabs hide under them), then the tab
+        // Chats. returnToAir looks for alerts and sheets first and took more than the 3 s before our node is online on
+        // the simulator of the Mac (22.12.2026). Each frame says its own time after the tap.
+        let chats = app.buttons["air.tab.chats"]
+        let back = app.navigationBars.buttons["BackButton"]
+        while !chats.exists, back.exists, Date().timeIntervalSince(tapped) < 3 {
+            back.tap()
+        }
+        chats.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "not back on the list")
+        let folder = Self.artifactsDir + "connect/"
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        var online: (rows: [ListRow], headings: [String])?
+        var frame = 0
+        while Date().timeIntervalSince(tapped) < 9 {
+            let since = Int(Date().timeIntervalSince(tapped) * 1000)
+            let shot = XCUIScreen.main.screenshot()
+            let name = String(format: "%02d-%05dms.png", frame, since)
+            try? shot.pngRepresentation.write(to: URL(fileURLWithPath: folder + name))
+            frame += 1
+            if online == nil, Date().timeIntervalSince(tapped) >= 5.2 {
+                online = rowsOnScreen(of: list)
+            }
+        }
+        guard let after = online else {
+            XCTFail("no rows read before Bilal wrote")
+            return
+        }
+        XCTAssertEqual(after.rows.map { $0.name }, connecting.rows.map { $0.name }, "the rows moved as our node came online")
+        XCTAssertEqual(after.rows.map { $0.frame }, connecting.rows.map { $0.frame }, "a row changed its place or its height")
+        XCTAssertEqual(after.headings, connecting.headings, "the headings changed as our node came online")
+        XCTAssertFalse(after.headings.contains("air.section.live"), "Online now in All")
+    }
+
+    /// Draws `list` up by half its height at a time, slowly and held so that it does not glide on, until `row` is on
+    /// the screen, then `row` up to the top of the list. Each drag starts in the margin beside the cards, on no button.
+    private func bringToTop(_ row: XCUIElement, of list: XCUIElement) -> Bool {
+        let low = list.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.8))
+        let high = list.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3))
+        var drags = 0
+        while !(row.exists && row.isHittable), drags < 8 {
+            low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0.3)
+            drags += 1
+        }
+        guard row.exists, row.isHittable else {
+            return false
+        }
+        let rise = row.frame.minY - list.frame.minY
+        let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.9))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -rise)), withVelocity: .slow,
+                   thenHoldForDuration: 0.3)
+        return row.isHittable
+    }
+
+    /// A row of the list as the screen shows it: the name it says first, and its frame.
+    private struct ListRow {
+        let name: String
+        let frame: CGRect
+    }
+
+    /// The rows of `list` on the screen, top to bottom, and the identifiers of its headings, read in one go.
+    private func rowsOnScreen(of list: XCUIElement) -> (rows: [ListRow], headings: [String]) {
+        guard let tree = try? list.snapshot() else {
+            XCTFail("no accessibility tree of the list")
+            return ([], [])
+        }
+        func all(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+            return node.children.flatMap { [$0] + all($0) }
+        }
+        let shown = all(tree).filter { $0.frame.intersects(tree.frame) }
+        let rows = shown.filter { $0.identifier.hasPrefix("air.row.") }
+            .map { ListRow(name: $0.label.components(separatedBy: ", ").first ?? $0.label, frame: $0.frame) }
+            .sorted { $0.frame.minY < $1.frame.minY }
+        let headings = shown.map { $0.identifier }.filter { $0.hasPrefix("air.section.") }
+        return (rows, headings)
     }
 
     /// E4: our own node while it connects. The line under the name says so and opens the Network screen
@@ -2853,11 +3037,12 @@ final class SwipeAndLanguageUITests: XCTestCase {
         }
         openAir()
 
-        // 1. The line under the name: a target of its own next to "You", a finger high.
-        let line = app.buttons["air.you.network"]
-        XCTAssertTrue(line.waitForExistence(timeout: 10), "no line under the name")
-        XCTAssertTrue(app.buttons["air.you"].exists, "You is no longer a target of its own")
-        XCTAssertGreaterThanOrEqual(line.frame.height, 44, "the line is not a finger high")
+        // 1. Your photo in the top bar says the state of your node (redesign v2, C02: the line under your name left
+        //    the bar); a target a finger high. A frame at a fractional place reads a hair under its 44
+        //    (43.999999999999986 on iOS 26), so within half a point.
+        let line = app.buttons["air.you"]
+        XCTAssertTrue(line.waitForExistence(timeout: 10), "no photo of yours in the top bar")
+        XCTAssertGreaterThanOrEqual(line.frame.height + 0.5, 44, "your photo is not a finger high")
         let connectingLine = line.label
         auditShot("n-air")
 
@@ -2868,7 +3053,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
         app.returnToAir()
 
         // 3. The Network screen in words; the log for support is one row further.
-        XCTAssertTrue(tap(line, until: app.descendants(matching: .any)["air.network.screen"]), "the line did not open the Network screen")
+        XCTAssertTrue(openNetworkScreen(), "the Network screen did not open from Settings")
         let reconnect = app.buttons["air.network.reconnect"]
         XCTAssertTrue(reconnect.exists, "no Connect again while connecting")
         auditShot("n-network")
@@ -2903,8 +3088,8 @@ final class SwipeAndLanguageUITests: XCTestCase {
 
         // 6. The line says the node is online too.
         app.returnToAir()
-        XCTAssertTrue(line.waitForExistence(timeout: 5), "no line under the name")
-        XCTAssertNotEqual(line.label, connectingLine, "the line did not follow the node online")
+        XCTAssertTrue(line.waitForExistence(timeout: 5), "no photo of yours in the top bar")
+        XCTAssertNotEqual(line.label, connectingLine, "your photo did not follow the node online")
         auditShot("n-air-online")
 
         // 7. An invitation to a group comes as a band of its own kind: who invites, then to which group.
@@ -3073,7 +3258,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
     /// messages are on screen.
     private func openPrivateMessages(with name: String, _ lang: String) -> Bool {
         app.buttons["air.chat.title"].tap()
-        guard app.descendants(matching: .any)["air.group.dossier"].waitForExistence(timeout: 5) else {
+        guard app.descendants(matching: .any)["air.group.dossier"].waitForExistence(timeout: 5), openGroupMembers() else {
             return false
         }
         let scroll = app.scrollViews.element(boundBy: 0)
@@ -3086,12 +3271,74 @@ final class SwipeAndLanguageUITests: XCTestCase {
             return false
         }
         row.tap()
-        let writePrivately = app.sheets.element(boundBy: 0).buttons[appString("air_group_write_privately", lang)]
+        let writePrivately = memberSheetItem("write")
         guard writePrivately.waitForExistence(timeout: 3) else {
             return false
         }
         writePrivately.tap()
         return app.descendants(matching: .any)["air.group.private"].waitForExistence(timeout: 5)
+    }
+
+    /// An item of the menu of an option row (AirOptionRow) by its words: the identifier of a UIAction does not reach
+    /// the tests.
+    private func menuItem(_ title: String) -> XCUIElement {
+        return app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
+
+    /// KHANDAQ (redesign v2, C06 `members`): from the group's dossier, its row Members and the members' screen. True once
+    /// that screen is up.
+    @discardableResult
+    private func openGroupMembers() -> Bool {
+        let row = app.descendants(matching: .any)["air.group.dossier.members"]
+        let scroll = app.scrollViews.element(boundBy: 0)
+        for _ in 0..<6 where !(row.exists && row.isHittable) {
+            scroll.swipeUp()
+        }
+        guard row.exists && row.isHittable else {
+            return false
+        }
+        row.tap()
+        return app.descendants(matching: .any)["air.group.members"].waitForExistence(timeout: 5)
+    }
+
+    /// An item of the sheet of a member's row (AirGroupMemberSheet), by the identifier the sheet gives its action
+    /// ("air.group.member.item." and the item); the first of the elements the system shows for it.
+    private func memberSheetItem(_ item: String) -> XCUIElement {
+        return app.sheets.element(boundBy: 0).buttons.matching(identifier: "air.group.member.item." + item).firstMatch
+    }
+
+    /// Opens the dossier from the title and the sheet of the row of `name`: whether it offers Write privately, nil
+    /// where there is no such row or no sheet. The sheet and the dossier are left again.
+    private func memberSheetOffersWritePrivately(_ name: String, _ lang: String) -> Bool? {
+        app.buttons["air.chat.title"].tap()
+        guard app.descendants(matching: .any)["air.group.dossier"].waitForExistence(timeout: 5), openGroupMembers() else {
+            return nil
+        }
+        let scroll = app.scrollViews.element(boundBy: 0)
+        let row = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == 'air.group.member' AND label CONTAINS %@", name)).element(boundBy: 0)
+        for _ in 0..<8 where !(row.exists && row.isHittable) {
+            scroll.swipeUp()
+        }
+        guard row.exists && row.isHittable else {
+            return nil
+        }
+        row.tap()
+        let sheet = app.sheets.element(boundBy: 0)
+        guard sheet.waitForExistence(timeout: 3) else {
+            return nil
+        }
+        let offers = memberSheetItem("write").exists
+        auditShot("o-member-actions")
+        // Cancel where the sheet has it; a popover of iOS 26 has none, and a tap beside it closes it.
+        let cancel = sheet.buttons.matching(NSPredicate(format: "label == %@", appString("alert_cancel", lang))).firstMatch
+        if cancel.exists && cancel.isHittable {
+            cancel.tap()
+        }
+        else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        }
+        return offers
     }
 
     /// Opens the conversation whose row on the Air screen names `person`. The list is rebuilt as people come
@@ -3208,13 +3455,15 @@ final class SwipeAndLanguageUITests: XCTestCase {
             return
         }
         title.tap()
-        _ = app.otherElements["air.chat.dossier.panel"].waitForExistence(timeout: 3)
+        _ = app.otherElements["air.chat.dossier"].waitForExistence(timeout: 3)
     }
 
+    /// KHANDAQ (redesign v2, C08 `contact`): the contact profile is a page over the conversation that takes its bar:
+    /// its way back closes it (the title is under the page's own).
     private func closeDossierFromTitle() {
-        let title = app.buttons["air.chat.title"]
-        if app.otherElements["air.chat.dossier.panel"].exists, title.exists, title.isHittable {
-            title.tap()
+        let back = app.buttons["air.chat.dossier.close"]
+        if app.otherElements["air.chat.dossier"].exists, back.exists, back.isHittable {
+            back.tap()
             usleep(600_000)
         }
     }
@@ -3226,8 +3475,18 @@ final class SwipeAndLanguageUITests: XCTestCase {
         checkInAppLanguageReachesWholeInterface()
     }
 
-    /// The attachments screen exists and is reachable: open a chat, press the paperclip, and check the
-    /// three folders are there. Building is not the same as being reachable; that lesson cost a day.
+    /// KHANDAQ (18.12.2026): the in-app language alone, its words and its sides, for a window that checks the direction
+    /// (AppLanguage) apart from the swipe between the filters, which stops testSwipeAndInAppLanguage before it when it
+    /// fails (continueAfterFailure is off).
+    func testTheLanguagePickedInSettingsTurnsTheScreenAtOnce() {
+        checkInAppLanguageReachesWholeInterface()
+    }
+
+    /// The attachments screen exists and is reachable: open a chat, press the paperclip or the dossier's Attachments, and
+    /// find the gallery's three tabs (docs/CHAT-GALLERY.md section 3: Photos and videos, Files, Voice messages), each
+    /// chosen by a tap. Building is not the same as being reachable; that lesson cost a day. KHANDAQ (19.12.2026): it looked
+    /// for the folders' UISegmentedControl, which went with them when the gallery came (#1821), and failed since. The name
+    /// stays, which other runs list.
     func testAttachmentsScreenOpensWithThreeFolders() {
         openAir()
 
@@ -3254,19 +3513,533 @@ final class SwipeAndLanguageUITests: XCTestCase {
                           "no attachments button in the dossier. Screen was:\n\(app.debugDescription)")
         }
 
-        for folder in ["Files", "Файлы", "Audio", "Аудио", "Voice", "Голосовые"] where app.buttons[folder].exists {
-            XCTAssertTrue(app.buttons[folder].isHittable, "folder \(folder) is not tappable")
-        }
-
-        let segments = app.segmentedControls.element(boundBy: 0)
-        XCTAssertTrue(segments.waitForExistence(timeout: 10),
+        let tabs = app.descendants(matching: .any)["chat.gallery.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10),
                       "the attachments screen did not open. Screen was:\n\(app.debugDescription)")
-        XCTAssertEqual(segments.buttons.count, 3, "expected three folders: files, audio, voice")
-
-        // Each folder must be selectable; an empty one shows its placeholder, which is fine.
-        for index in 0..<segments.buttons.count {
-            segments.buttons.element(boundBy: index).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.gallery.items"].exists, "the gallery has no list")
+        // Each tab is there and is chosen by a tap; the gallery opens on Photos and videos.
+        let ids = ["chat.gallery.tab.media", "chat.gallery.tab.files", "chat.gallery.tab.voice"]
+        XCTAssertTrue(app.descendants(matching: .any)[ids[0]].isSelected, "the gallery did not open on Photos and videos")
+        for id in ids.reversed() {
+            let tab = app.descendants(matching: .any)[id]
+            XCTAssertTrue(tab.exists && tab.isHittable, "no tab \(id)")
+            tab.tap()
+            XCTAssertTrue(waitFor(3) { tab.isSelected }, "the tab \(id) was not chosen by a tap")
         }
+    }
+
+    /// KHANDAQ (tester 19.12.2026, docs/CHAT-GALLERY.md section 6, item 1): the gallery of a chat with more photos than
+    /// a screen holds (DEMO_GALLERY: Bilal's) moves under the finger, and a photo opened from it pages on to the next
+    /// photo the gallery shows. The screens go to $KHANDAQ_UITEST_ARTIFACTS as gallery-*.png.
+    func testChatGalleryScrollsAndItsViewerPages() {
+        let grid = openBilalsGallery()
+        let firstTile = grid.cells.element(boundBy: 0)
+        XCTAssertTrue(firstTile.waitForExistence(timeout: 10), "the gallery shows no tile")
+        let first = grid.cells[firstTile.identifier]
+        let top = first.frame.minY
+        galleryShot("gallery-top")
+
+        // The grid follows the finger: the first tile goes up and out.
+        grid.swipeUp()
+        XCTAssertTrue(waitFor(5) { !first.exists || first.frame.minY < top - 200 },
+                      "the gallery did not scroll: its first tile stands at \(first.frame.minY), was \(top)")
+        galleryShot("gallery-scrolled")
+        for _ in 0..<4 where !(first.exists && first.isHittable) {
+            grid.swipeDown()
+        }
+        XCTAssertTrue(first.exists && first.isHittable, "the gallery did not scroll back to its first tile")
+
+        // The newest photo opens in the viewer, and a swipe brings the next one the gallery shows.
+        first.tap()
+        let close = app.buttons["media.gallery.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "the viewer did not open. Screen was:\n\(app.debugDescription)")
+        let date = app.staticTexts["media.gallery.date"]
+        XCTAssertTrue(date.waitForExistence(timeout: 5), "the viewer says no date")
+        let opened = date.label
+        galleryShot("gallery-viewer-first")
+        app.swipeLeft()
+        XCTAssertTrue(waitFor(5) { date.exists && date.label != opened },
+                      "the viewer did not page from the photo of \(opened)")
+        galleryShot("gallery-viewer-next")
+        app.swipeRight()
+        XCTAssertTrue(waitFor(5) { date.exists && date.label == opened }, "the viewer did not page back")
+        close.tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5), "the viewer did not close onto the gallery")
+
+        // The second tile opens on its own photo, with the first one before it.
+        let second = grid.cells.element(boundBy: 1)
+        XCTAssertTrue(second.waitForExistence(timeout: 5) && second.isHittable, "no second tile")
+        second.tap()
+        XCTAssertTrue(date.waitForExistence(timeout: 10), "the viewer did not open on the second tile")
+        let secondDate = date.label
+        app.swipeRight()
+        XCTAssertTrue(waitFor(5) { date.exists && date.label == opened },
+                      "the viewer opened on the second tile did not page back to the first: \(secondDate)")
+        close.tap()
+    }
+
+    /// KHANDAQ (tester 19.12.2026, docs/CHAT-GALLERY.md section 6, item 5): a photo that is not here (DEMO_GALLERY: three
+    /// Bilal offered) starts coming where it stands: the gallery stays open and its tile draws the progress.
+    func testChatGalleryDownloadsInPlace() {
+        let grid = openBilalsGallery()
+        let offered = grid.cells.matching(NSPredicate(format: "label CONTAINS %@", "Accept")).firstMatch
+        for _ in 0..<8 where !(offered.exists && offered.isHittable) {
+            grid.swipeUp()
+        }
+        XCTAssertTrue(offered.exists && offered.isHittable, "no photo waits in the gallery. Screen was:\n\(app.debugDescription)")
+        let tile = grid.cells[offered.identifier]
+        galleryShot("gallery-offered")
+        tile.tap()
+        XCTAssertTrue(waitFor(5) { tile.exists && tile.label.contains("%") },
+                      "the tile does not draw its progress: \(tile.exists ? tile.label : "gone")")
+        XCTAssertTrue(grid.exists && grid.isHittable, "the gallery closed. Screen was:\n\(app.debugDescription)")
+        galleryShot("gallery-downloading")
+    }
+
+    /// KHANDAQ (inbox #182, 19.12.2026, "at night it blinds"; as Android #1868): My QR code full screen has Brightness
+    /// under the code, a switch in the tree VoiceOver reads: not selected as the code opens (the screen no brighter by
+    /// itself), selected after a tap, not after a second one, and not again as the code opens anew. The screens go to
+    /// the run's artifacts as qr-*.png.
+    func testMyQrCodeIsBrightOnlyByBrightness() {
+        openAir()
+        app.buttons["air.you"].tap()
+        let card = app.buttons["air.you.qrCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "My profile did not open")
+        card.tap()
+        let brightness = app.buttons["air.qr.brightness"]
+        XCTAssertTrue(brightness.waitForExistence(timeout: 5), "no Brightness under the code. Screen was:\n\(app.debugDescription)")
+        XCTAssertEqual(brightness.label, appString("settings_wallpaper_brightness", "en"))
+        XCTAssertFalse(brightness.isSelected, "the code opened at full brightness by itself")
+        galleryShot("qr-opened")
+        brightness.tap()
+        XCTAssertTrue(waitFor(3) { brightness.isSelected }, "Brightness is not on after a tap")
+        galleryShot("qr-bright")
+        brightness.tap()
+        XCTAssertTrue(waitFor(3) { !brightness.isSelected }, "Brightness stays on after a second tap")
+        brightness.tap()
+        XCTAssertTrue(waitFor(3) { brightness.isSelected })
+        let done = app.navigationBars.buttons.matching(NSPredicate(format: "label == %@", appString("change_password_done", "en"))).firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 3), "no Done on the code")
+        done.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 5) && card.isHittable, "the code did not close")
+        card.tap()
+        XCTAssertTrue(brightness.waitForExistence(timeout: 5))
+        XCTAssertFalse(brightness.isSelected, "Brightness stayed on for the next opening")
+    }
+
+    /// KHANDAQ (iOS 26 and 27, 19.12.2026, redesign registry ios-C06): the titles of the bars are in the tree VoiceOver
+    /// reads, one element each in the bar, as the system's title is: a page's title (the group's dossier, the contact
+    /// profile), the two lines of Members and of Attachments read together, and a conversation's name. They stood 0
+    /// points tall in the bar, and the tree held the bar's buttons alone. That each is a header is the unit tests'
+    /// (ThemeChromeTest): the tree of the UI tests does not say an element's traits. The bars go to the run's artifacts
+    /// as bar-*.txt.
+    func testBarTitlesAreInTheTreeVoiceOverReads() {
+        let lang = "en"
+        func barTitle(_ shot: String, file: StaticString = #file, line: UInt = #line) -> String {
+            let bar = app.navigationBars.firstMatch
+            let title = bar.descendants(matching: .any)[AirBarTitleIdentifier.value]
+            let found = title.waitForExistence(timeout: 5)
+            try? bar.debugDescription.write(toFile: Self.artifactsDir + "bar-\(shot).txt", atomically: true, encoding: .utf8)
+            XCTAssertTrue(found, "no title in the bar of \(shot):\n\(bar.debugDescription)", file: file, line: line)
+            return found ? title.label : ""
+        }
+        let founderGroup = demoString("demo_s2_group_founder", lang)
+        XCTAssertTrue(openGroup(named: founderGroup), "no group \(founderGroup)")
+        app.buttons["air.chat.title"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["air.group.dossier"].waitForExistence(timeout: 5), "no dossier")
+        XCTAssertEqual(barTitle("group-dossier"), appString("air_group_dossier_title", lang))
+
+        XCTAssertTrue(openGroupMembers(), "the dossier's Members did not open the members")
+        let members = barTitle("members")
+        XCTAssertTrue(members.hasPrefix(appString("air_group_members", lang) + ", "), members)
+        XCTAssertTrue(members.contains(" online"), "the counts are not heard: \(members)")
+
+        app.buttons["BackButton"].tap()
+        let files = app.descendants(matching: .any)["air.group.dossier.files"]
+        let scroll = app.scrollViews.element(boundBy: 0)
+        for _ in 0..<6 where !(files.exists && files.isHittable) {
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(files.exists && files.isHittable, "no Attachments in the dossier")
+        files.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.gallery.tabs"].waitForExistence(timeout: 5), "no gallery")
+        let gallery = barTitle("gallery")
+        XCTAssertEqual(gallery, appString("attachments_title", lang) + ", " + founderGroup)
+
+        let amina = demoString("demo_s2_amina", lang)
+        XCTAssertTrue(openConversation(with: amina), "no conversation with \(amina)")
+        let name = app.navigationBars.firstMatch.descendants(matching: .any)["air.chat.title"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5) && name.label.contains(amina), "the name of the chat is not heard")
+        name.tap()
+        XCTAssertTrue(app.otherElements["air.chat.dossier"].waitForExistence(timeout: 5), "no contact profile")
+        XCTAssertEqual(barTitle("contact-profile"), appString("air_dossier_page_title", lang))
+    }
+
+    /// KHANDAQ (iOS 27, 19.12.2026, main): the buttons at the end of a conversation's header through the ways in and out.
+    /// VoiceOver reads the way back, the name, the call and "⋯", in that order; "⋯" opens Search and the video call; a
+    /// swipe back given up leaves the buttons on the bar, one of each, and one to its end takes them with the
+    /// conversation; the way in brings them back and the way back takes them. On iOS 27, where the app draws them on the
+    /// bar, they stand as the kit's: targets of 44 side by side, the last 6 from the edge. The ways back of the
+    /// conversation and of the contact profile opened by the name stand at the leading side, one on each bar, and point
+    /// the way back (checkWayBack); the profile's way back gives the conversation its bar again. Forward on the bar of
+    /// the messages picked points the way a message goes on, and so does the way back of a page of Settings, the next
+    /// screen of a stack (checkSelectForward, checkSettingsPageWayBack). The screens go to the run's artifacts as
+    /// header-buttons[-rtl]/.
+    func testTheHeaderButtonsThroughTheWayBack() {
+        walkHeaderButtons(rightToLeft: false)
+    }
+
+    /// The same in Arabic, the system's direction forced right to left (setUp): the swipe back from the right edge.
+    func testTheHeaderButtonsRightToLeft() {
+        walkHeaderButtons(rightToLeft: true)
+    }
+
+    /// KHANDAQ (20.12.2026, main): Arabic picked in the app on a phone in English, the system's direction left as it is
+    /// (setUp). The app turns itself right to left (AppLanguage: the views and the direction of each window), and the
+    /// ways back stand at the right and point to the right, as on a phone in Arabic (walkWaysBack). Every way back of
+    /// the app pointed to the left there, on iOS 26.5 and 27.2 alike, and Forward of Select to the right (windows ihlc,
+    /// ihmd and ihnc, 20.12.2026).
+    func testTheWaysBackPointRightInArabicPickedInTheApp() {
+        walkWaysBack(lang: "ar", rightToLeft: true, shots: "ways-back-picked-ar")
+    }
+
+    /// The other way round: English picked in the app on a phone in Arabic (setUp). The app turns itself left to right,
+    /// and the ways back stand at the left and point to the left (walkWaysBack). They pointed to the right there, and
+    /// Forward of Select to the left (iOS 27.2, window ihnc, 20.12.2026).
+    func testTheWaysBackPointLeftInEnglishPickedInTheApp() {
+        walkWaysBack(lang: "en", rightToLeft: false, shots: "ways-back-picked-en")
+    }
+
+    /// In the app's language `lang`, picked in the app on a phone whose language runs the other way: the ways back of a
+    /// conversation, of its contact profile and of a page of Settings stand at the side the app's lines start from and
+    /// point to it, and Forward on the bar of the messages picked points the other way (checkWayBack,
+    /// checkSelectForward).
+    /// Every check runs whatever an earlier one found, so each screen goes to the run's artifacts, as `shots`/.
+    private func walkWaysBack(lang: String, rightToLeft: Bool, shots: String) {
+        continueAfterFailure = true
+        guard let people = Self.demoPeople[lang] else {
+            XCTFail("no demo names for \(lang)")
+            return
+        }
+        auditDir = Self.artifactsDir + shots + "/"
+        try? FileManager.default.createDirectory(atPath: auditDir, withIntermediateDirectories: true)
+        openAir()
+        XCTAssertTrue(openConversation(with: people.amina), "no conversation with \(people.amina)")
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "no way back in the header")
+        auditShot("conversation")
+        checkWayBack(back, of: "the conversation", rightToLeft: rightToLeft)
+        checkContactProfileWayBack(rightToLeft: rightToLeft)
+        checkSelectForward(lang, rightToLeft: rightToLeft)
+        XCTAssertTrue(back.waitForExistence(timeout: 3), "no way back in the header after Select")
+        back.tap()
+        XCTAssertTrue(backOnAir(timeout: 5), "the way back did not leave the conversation")
+        checkSettingsPageWayBack(rightToLeft: rightToLeft)
+    }
+
+    private func walkHeaderButtons(rightToLeft: Bool) {
+        let lang = rightToLeft ? "ar" : "en"
+        auditDir = Self.artifactsDir + "header-buttons" + (rightToLeft ? "-rtl" : "") + "/"
+        try? FileManager.default.createDirectory(atPath: auditDir, withIntermediateDirectories: true)
+        guard let people = Self.demoPeople[lang] else {
+            XCTFail("no demo names for \(lang)")
+            return
+        }
+        openAir()
+        XCTAssertTrue(openConversation(with: people.amina), "no conversation with \(people.amina)")
+        let bar = app.navigationBars.firstMatch
+        let call = app.buttons["air.chat.call"]
+        let more = app.buttons["air.chat.more"]
+        XCTAssertTrue(call.waitForExistence(timeout: 5) && more.exists, "no call or \"⋯\" in the header")
+        auditShot("header")
+
+        // Read in the order of the bar: the way back, the name, the call, "⋯".
+        let read = readingOrder(of: bar)
+        let order = ["BackButton", "air.chat.title", "air.chat.call", "air.chat.more"]
+        let places = order.map { read.firstIndex(of: $0) }
+        XCTAssertFalse(places.contains(nil), "VoiceOver does not read \(order) in the header: \(read)")
+        XCTAssertEqual(places.compactMap { $0 }, places.compactMap { $0 }.sorted(), "VoiceOver reads the header as \(read)")
+        try? read.joined(separator: "\n").write(toFile: auditDir + "read.txt", atomically: true, encoding: .utf8)
+        for button in [call, more] {
+            XCTAssertFalse(button.label.isEmpty, "\(button.identifier) has no name for VoiceOver")
+        }
+        if #available(iOS 27.0, *) {
+            let width = app.windows.firstMatch.frame.width
+            let fromEdge = rightToLeft ? more.frame.minX : width - more.frame.maxX
+            XCTAssertEqual(fromEdge, 6, accuracy: 1, "\"⋯\" is not 6 from the edge")
+            for button in [call, more] {
+                XCTAssertEqual(button.frame.width, 44, accuracy: 1, "\(button.identifier) is not a target of 44")
+                XCTAssertEqual(button.frame.height, 44, accuracy: 1, "\(button.identifier) is not a target of 44")
+            }
+            let gap = rightToLeft ? call.frame.minX - more.frame.maxX : more.frame.minX - call.frame.maxX
+            XCTAssertEqual(gap, 0, accuracy: 1, "the call and \"⋯\" do not stand side by side")
+        }
+
+        // "⋯": Search and the video call.
+        more.tap()
+        let search = app.buttons["air.chat.search"]
+        let video = app.buttons["air.chat.video"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3), "\"⋯\" did not open its menu with Search")
+        XCTAssertTrue(video.exists, "the menu of \"⋯\" has no video call")
+        auditShot("more-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 3), "the menu of \"⋯\" stayed open")
+
+        // A swipe back given up a third of the way: the buttons stay, one of each.
+        let window = app.windows.firstMatch
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: rightToLeft ? 1 : 0, dy: 0.55))
+            .withOffset(CGVector(dx: rightToLeft ? -3 : 3, dy: 0))
+        let direction: CGFloat = rightToLeft ? -1 : 1
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: direction * window.frame.width * 0.3, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.6)
+        usleep(1_000_000)
+        auditShot("swipe-given-up")
+        XCTAssertTrue(app.buttons["air.chat.title"].exists, "the swipe given up left the conversation")
+        XCTAssertTrue(call.exists && call.isHittable && more.exists && more.isHittable,
+                      "the buttons did not come back after the swipe given up")
+        XCTAssertEqual(app.buttons.matching(identifier: "air.chat.call").count, 1, "two calls stand on the bar")
+        XCTAssertEqual(app.buttons.matching(identifier: "air.chat.more").count, 1, "two \"⋯\" stand on the bar")
+
+        // A swipe back to its end: the buttons go with the conversation. Unhurried and held still before the lift as
+        // the one given up, so the distance alone ends it: on iOS 27.2 a fast one let go at once came back from three
+        // quarters of the way in one run of four (window ihgc, 20.12.2026).
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: direction * window.frame.width * 0.9, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(backOnAir(timeout: 5), "the swipe back did not leave the conversation")
+        XCTAssertTrue(call.waitForNonExistence(timeout: 3), "the call stays over the list")
+        XCTAssertFalse(more.exists, "\"⋯\" stays over the list")
+        auditShot("swiped-back")
+
+        // In again and back by the way back.
+        XCTAssertTrue(openConversation(with: people.amina), "no conversation with \(people.amina)")
+        XCTAssertTrue(call.waitForExistence(timeout: 5) && more.exists, "the buttons did not come with the conversation")
+        auditShot("in-again")
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.exists, "no way back in the header")
+        checkWayBack(back, of: "the conversation", rightToLeft: rightToLeft)
+        checkContactProfileWayBack(rightToLeft: rightToLeft)
+        checkSelectForward(lang, rightToLeft: rightToLeft)
+        XCTAssertTrue(back.waitForExistence(timeout: 3),
+                      "no way back in the header after the contact profile and Select")
+        back.tap()
+        XCTAssertTrue(backOnAir(timeout: 5), "the way back did not leave the conversation")
+        XCTAssertTrue(call.waitForNonExistence(timeout: 3), "the call stays over the list")
+        checkSettingsPageWayBack(rightToLeft: rightToLeft)
+    }
+
+    /// KHANDAQ (iOS 27, 20.12.2026, main): the contact profile over the open conversation, opened by the name. Its bar has
+    /// one way back, at the leading side and pointing the way back; the way back closes the profile and gives the
+    /// conversation its bar again, the call and "⋯" on it, one of each. The screen goes to the run's artifacts as
+    /// contact-profile.
+    private func checkContactProfileWayBack(rightToLeft: Bool) {
+        let title = app.buttons["air.chat.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "no name in the header")
+        title.tap()
+        let profile = app.otherElements["air.chat.dossier"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 5), "the name did not open the contact profile")
+        let close = app.buttons["air.chat.dossier.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 3), "no way back on the contact profile")
+        auditShot("contact-profile")
+        let bar = app.navigationBars.firstMatch
+        let ways = bar.buttons.matching(NSPredicate(format: "identifier IN %@", ["BackButton", "air.chat.dossier.close"]))
+        XCTAssertEqual(ways.count, 1, "the bar of the contact profile has \(ways.count) ways back:\n\(bar.debugDescription)")
+        checkWayBack(close, of: "the contact profile", rightToLeft: rightToLeft)
+        close.tap()
+        XCTAssertTrue(profile.waitForNonExistence(timeout: 5), "the way back did not close the contact profile")
+        let call = app.buttons["air.chat.call"]
+        XCTAssertTrue(call.waitForExistence(timeout: 3) && app.buttons["air.chat.more"].exists,
+                      "the conversation did not get its call and \"⋯\" back")
+        XCTAssertEqual(app.buttons.matching(identifier: "air.chat.call").count, 1, "two calls stand on the bar")
+        XCTAssertEqual(app.buttons.matching(identifier: "air.chat.more").count, 1, "two \"⋯\" stand on the bar")
+    }
+
+    /// The way back `button` of `screen` stands at the leading side of the window, and the chevron in it points that way:
+    /// to the left, to the right right to left.
+    private func checkWayBack(_ button: XCUIElement, of screen: String, rightToLeft: Bool) {
+        let width = app.windows.firstMatch.frame.width
+        let middle = button.frame.midX
+        XCTAssertTrue(rightToLeft ? middle > width * 0.75 : middle < width * 0.25,
+                      "the way back of \(screen) stands at \(button.frame), not at the \(rightToLeft ? "right" : "left")")
+        let way = pointing(in: button.screenshot().image)
+        XCTAssertEqual(way, rightToLeft ? 1 : -1, "the way back of \(screen) points \(named(way))")
+    }
+
+    /// KHANDAQ (20.12.2026, main): Select in the menu of the open conversation's lowest message. Forward on the bar of
+    /// the messages picked points the way a message goes on, as in the message menu: to the right, to the left right to
+    /// left. Cancel ends Select. The screen goes to the run's artifacts as select-forward.
+    private func checkSelectForward(_ lang: String, rightToLeft: Bool) {
+        guard let lowest = lowestTranscriptEntry() else {
+            XCTFail("no message in the conversation")
+            return
+        }
+        lowest.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.75)).press(forDuration: 1.2)
+        let select = app.buttons[appString("chat_select_action", lang)].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 3), "the menu of a message offers no Select")
+        select.tap()
+        let forward = app.buttons["chat.select.forward"]
+        XCTAssertTrue(forward.waitForExistence(timeout: 3), "no Forward on the bar of Select")
+        auditShot("select-forward")
+        let way = pointing(in: forward.screenshot().image)
+        XCTAssertEqual(way, rightToLeft ? -1 : 1, "Forward on the bar of Select points \(named(way))")
+        app.navigationBars.buttons[appString("alert_cancel", lang)].firstMatch.tap()
+        XCTAssertTrue(forward.waitForNonExistence(timeout: 3), "Cancel did not end Select")
+    }
+
+    /// KHANDAQ (20.12.2026, main): Appearance, a page of Settings, the next screen of a stack: its way back, the stack's
+    /// own, stands at the leading side and points that way, and goes back to Settings. The screen goes to the run's
+    /// artifacts as settings-page.
+    private func checkSettingsPageWayBack(rightToLeft: Bool) {
+        openSettingsSection("settings.appearance")
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        auditShot("settings-page")
+        checkWayBack(back, of: "a page of Settings", rightToLeft: rightToLeft)
+        back.tap()
+        XCTAssertTrue(app.buttons["settings.appearance"].waitForExistence(timeout: 5),
+                      "the way back did not go to Settings")
+    }
+
+    /// The way `pointing(in:)` found, in words.
+    private func named(_ way: Int) -> String {
+        return [-1: "to the left", 1: "to the right"][way] ?? "nowhere: no glyph that points stands out in it"
+    }
+
+    /// Which way the glyph drawn in `picture` points: -1 to the left, 1 to the right, 0 when it cannot be told. The marks
+    /// of the glyph are the pixels of the middle of the picture (clear of the rim of a plate of glass) a quarter of the
+    /// scale lighter or darker than its ground, the median there. A glyph that points ends in a tip on that side, the
+    /// marks of its outermost columns there a few rows high, while on the other side stand the ends of a chevron's arms
+    /// or an arrow's tail, many rows apart: the side whose outermost marks span at most half the height of the other's
+    /// is the way it points. Measured on the ways back of windows ihlc (5 rows at the tip, 45 at the arms) and on the
+    /// message menu's Forward drawn at 20 points (5 and 17).
+    private func pointing(in picture: UIImage) -> Int {
+        guard let image = picture.cgImage else {
+            return 0
+        }
+        let width = image.width, height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return false
+            }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else {
+            return 0
+        }
+        func luma(_ x: Int, _ y: Int) -> Double {
+            let at = (y * width + x) * 4
+            return 0.2126 * Double(bytes[at]) + 0.7152 * Double(bytes[at + 1]) + 0.0722 * Double(bytes[at + 2])
+        }
+        let columns = (width * 15 / 100)..<(width * 85 / 100), rows = (height * 15 / 100)..<(height * 85 / 100)
+        var lumas: [Double] = []
+        for y in rows {
+            for x in columns {
+                lumas.append(luma(x, y))
+            }
+        }
+        guard !lumas.isEmpty else {
+            return 0
+        }
+        let ground = lumas.sorted()[lumas.count / 2]
+        var marks: [(x: Int, y: Int)] = []
+        for y in rows {
+            for x in columns where abs(luma(x, y) - ground) > 64 {
+                marks.append((x, y))
+            }
+        }
+        guard marks.count >= 20, let left = marks.map({ $0.x }).min(), let right = marks.map({ $0.x }).max() else {
+            return 0
+        }
+        // The outermost columns: 6 in 100 of the glyph's width, 2 at least.
+        let band = Swift.max(2, (right - left) * 6 / 100)
+        func span(_ outermost: (Int) -> Bool) -> Int {
+            let heights = marks.filter { outermost($0.x) }.map { $0.y }
+            guard let top = heights.min(), let bottom = heights.max() else {
+                return 0
+            }
+            return bottom - top + 1
+        }
+        let leftSpan = span { $0 < left + band }, rightSpan = span { $0 > right - band }
+        return leftSpan * 2 <= rightSpan ? -1 : rightSpan * 2 <= leftSpan ? 1 : 0
+    }
+
+    /// The identifiers under `element` in the order VoiceOver reads them: depth first, the children of each container in
+    /// its order. A query's descendants come level by level, so the actions drawn on the bar itself (iOS 27) came before
+    /// the name, which stands deeper in the bar (window ihzc, 20.12.2026).
+    private func readingOrder(of element: XCUIElement) -> [String] {
+        guard let tree = try? element.snapshot() else {
+            XCTFail("no accessibility tree of \(element)")
+            return []
+        }
+        func read(_ node: XCUIElementSnapshot) -> [String] {
+            return node.children.flatMap { [$0.identifier] + read($0) }
+        }
+        return read(tree)
+    }
+
+    /// KHANDAQ (redesign v2, C06 `members`; a tester of TestFlight 1.4.43, 19.12.2026): the dossier of the group you
+    /// founded lists no member; its row Members opens their screen, with the counts and Invite and Group settings in its
+    /// bar, the search, the members, and a member's actions from their row. The screens go to the run's artifacts as
+    /// members-*.png.
+    func testGroupMembersOpenOnAScreenOfTheirOwn() {
+        let founderGroup = demoString("demo_s2_group_founder", "en")
+        XCTAssertTrue(openGroup(named: founderGroup), "no group \(founderGroup)")
+        app.buttons["air.chat.title"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["air.group.dossier"].waitForExistence(timeout: 5), "no dossier")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "air.group.member").firstMatch.exists,
+                       "the dossier still lists the members")
+        galleryShot("members-dossier")
+        XCTAssertTrue(openGroupMembers(), "the dossier's Members did not open the members")
+        // The bar takes the screen's items as the push ends. Its title with the counts is the unit tests' (the bar of
+        // iOS 26 and 27 shows the tests none of the views of a title: AirGroupModelTests reads its words and VoiceOver's).
+        XCTAssertTrue(app.buttons["air.group.members.invite"].waitForExistence(timeout: 5), "no Invite in the bar")
+        XCTAssertTrue(app.buttons["air.group.members.settings"].exists, "no Group settings in the bar")
+        let member = app.descendants(matching: .any).matching(identifier: "air.group.member").firstMatch
+        XCTAssertTrue(member.waitForExistence(timeout: 3), "no member on the members' screen")
+        galleryShot("members-screen")
+        let others = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == 'air.group.member' AND label CONTAINS %@", demoString("demo_s2_bilal", "en")))
+            .element(boundBy: 0)
+        XCTAssertTrue(others.exists && others.isHittable, "no row of Bilal")
+        others.tap()
+        let writePrivately = memberSheetItem("write")
+        XCTAssertTrue(writePrivately.waitForExistence(timeout: 3), "the row of a member opens no actions")
+        galleryShot("members-actions")
+    }
+
+    /// Bilal's conversation, his dossier, its Attachments: the gallery's grid.
+    private func openBilalsGallery() -> XCUIElement {
+        let bilal = Self.demoPeople["en"]?.bilal ?? "Bilal"
+        XCTAssertTrue(openConversation(with: bilal), "no conversation with \(bilal). Screen was:\n\(app.debugDescription)")
+        openDossierFromTitle()
+        XCTAssertTrue(openDossierAttachments(), "no Attachments in the dossier. Screen was:\n\(app.debugDescription)")
+        let grid = app.collectionViews["chat.gallery.items"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 10), "the gallery did not open. Screen was:\n\(app.debugDescription)")
+        return grid
+    }
+
+    /// Whether `condition` holds within `seconds`, looked at every 0.2 s.
+    private func waitFor(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        repeat {
+            if condition() {
+                return true
+            }
+            usleep(200_000)
+        } while Date() < deadline
+        return condition()
+    }
+
+    /// The screen as it is, to the run's artifacts and to the test's report.
+    private func galleryShot(_ name: String) {
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        try? shot.pngRepresentation.write(to: URL(fileURLWithPath: Self.artifactsDir + name + ".png"))
     }
 
     /// Regression for the 18 Aug report "reactions don't stick on media": sends a text and a photo to
@@ -3461,9 +4234,9 @@ final class SwipeAndLanguageUITests: XCTestCase {
     /// the longest language, and must be tappable (it opens https://1sa.me/).
     func testAboutCreditIsPresentReal() {
         openAir()
-        let settingsButton = app.buttons["air.settings"]
+        let settingsButton = app.settingsTab
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 20),
-                      "no settings button on the Air screen. Screen was:\n\(app.debugDescription)")
+                      "no Settings tab. Screen was:\n\(app.debugDescription)")
 
         let about = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label IN {'About', 'О приложении', 'حول التطبيق', 'نبذة عن', '关于'}"))
@@ -3566,8 +4339,8 @@ final class SwipeAndLanguageUITests: XCTestCase {
     func testFirstLaunchThenTheLanguageFromTheFirstScreenOfSettings() {
         signUpWithoutThePasteboard()
         app.leaveCommandLine()
-        let settings = app.buttons["air.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 30), "no settings button on the Air screen")
+        let settings = app.settingsTab
+        XCTAssertTrue(settings.waitForExistence(timeout: 30), "no Settings tab")
         settings.tap()
         let row = app.buttons["settings.main.language"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), "no Language on the first screen of Settings")
@@ -3576,7 +4349,7 @@ final class SwipeAndLanguageUITests: XCTestCase {
 
         row.tap()
         let russian = app.buttons["Русский"]
-        XCTAssertTrue(russian.waitForExistence(timeout: 5), "the language sheet did not open")
+        XCTAssertTrue(russian.waitForExistence(timeout: 5), "the Language screen did not open")
         russian.tap()
         // Only the words are looked at from here: the launch argument -khandaq_app_language keeps the stored
         // choice English for the whole run, so the row goes on naming English while the interface is Russian.
@@ -3585,6 +4358,49 @@ final class SwipeAndLanguageUITests: XCTestCase {
         XCTAssertTrue(app.buttons["settings.appearance"].exists, "the rebuild did not come back to the first screen of Settings")
         try? XCUIScreen.main.screenshot().pngRepresentation
                 .write(to: URL(fileURLWithPath: Self.artifactsDir + "settings-language-ru.png"))
+    }
+
+    /// KHANDAQ (redesign v2, W1; as Android 754a1a744): no page of the first launch raises the keyboard by itself, so
+    /// what stands under the form (Move a profile, the invitation link; the choices of the password page) is in view; a
+    /// tap on a field brings it.
+    func testFirstLaunchRaisesNoKeyboardTillAFieldIsTapped() {
+        auditDir = Self.artifactsDir + "keyboard/"
+        try? FileManager.default.createDirectory(atPath: auditDir, withIntermediateDirectories: true)
+        let name = app.textFields["air.first.name"]
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline, !name.exists, !app.airCommand.exists {
+            if isOnSignIn {
+                guard createOwnProfileFromSignIn() else {
+                    return
+                }
+            }
+            sleep(1)
+        }
+        XCTAssertTrue(name.waitForExistence(timeout: 30), "the first launch did not start:\n\(app.debugDescription)")
+        // A keyboard that came with the page would be up by now.
+        XCTAssertFalse(app.keyboards.element.waitForExistence(timeout: 3), "the name page raised the keyboard by itself")
+        auditShot("k-name-page")
+        name.tap()
+        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5), "a tap on the name brought no keyboard")
+        name.typeText(Self.nextOwnProfileName)
+        app.buttons["air.step.main"].tap()
+
+        let skip = app.descendants(matching: .any)["air.first.password.skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 10), "no password page")
+        XCTAssertFalse(app.keyboards.element.waitForExistence(timeout: 3), "the password page raised the keyboard by itself")
+        auditShot("k-password-page")
+        let password = app.secureTextFields["air.first.password"]
+        if password.exists && password.isHittable {
+            password.tap()
+            XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5), "a tap on the password brought no keyboard")
+            auditShot("k-password-tapped")
+        }
+        skip.tap()
+        app.buttons["air.step.main"].tap()
+        XCTAssertTrue(app.buttons["air.first.share"].waitForExistence(timeout: 45), "no ID page")
+        XCTAssertFalse(app.keyboards.element.exists, "the ID page has the keyboard up")
+        auditShot("k-id-page")
+        app.buttons["air.step.main"].tap()
     }
 
     /// KHANDAQ (ideas 1): the first page takes a photo from the library, with the square crop of You, and
@@ -3644,13 +4460,26 @@ final class SwipeAndLanguageUITests: XCTestCase {
         }
     }
 
-    /// The first launch without the pasteboard (`fill` pastes): digits for the name, which every keyboard
-    /// has, and no password.
+    /// The first launch with the fewest keys: digits for the name, which every keyboard has, and no password.
     private func signUpWithoutThePasteboard() {
+        // KHANDAQ (redesign v2, 17.12.2026): on a simulator with profiles, sign-in stands first: a profile of our own
+        // through Create; a profile of ours already open is used as it is.
         let name = app.textFields["air.first.name"]
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline, !name.exists, !app.airCommand.exists {
+            if isOnSignIn {
+                guard createOwnProfileFromSignIn() else {
+                    return
+                }
+            }
+            sleep(1)
+        }
+        if app.airCommand.exists {
+            return
+        }
         XCTAssertTrue(name.waitForExistence(timeout: 30), "the first launch did not start:\n\(app.debugDescription)")
         name.tap()
-        name.typeText("9001")
+        name.typeText(Self.nextOwnProfileName)
         app.buttons["air.step.main"].tap()
         let skip = app.descendants(matching: .any)["air.first.password.skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 10), "no password page")
@@ -3781,15 +4610,17 @@ final class SwipeAndLanguageUITests: XCTestCase {
         XCTAssertTrue(all.isSelected, "the pill for everything is not the chosen one at rest")
         auditShot("air-all")
 
-        // The sideways swipe walks the pills from All: forward on a chat's row, back on a request card.
+        // On iOS a chat's row has its actions toward its start: a swipe forward on it opens them and keeps the
+        // filter, and a swipe back on it closes them (tester 22.11, ChatListSwipeNavigation.swipeBelongsToRow). The
+        // walk between the pills by the swipe, off the rows and back across them, is checkSwipeBetweenFilters'.
         let aminaRow = app.cells.matching(NSPredicate(format: "identifier == 'air.row.direct' AND label CONTAINS %@",
                                                       people.amina)).element(boundBy: 0)
         if let found = scrollToRow(aminaRow) {
             swipeSideways(on: found, forward: true, rightToLeft: rightToLeft)
-            assertSelectedFilter(.requests, after: "a swipe forward on a chat's row")
-            auditShot("swiped-to-requests")
-            swipeSideways(on: app.tables["air.list"].cells.element(boundBy: 0), forward: false, rightToLeft: rightToLeft)
-            assertSelectedFilter(.all, after: "a swipe back on a request card")
+            assertSelectedFilter(.all, after: "a swipe forward on a chat's row, which opens the row's actions")
+            auditShot("row-actions-open")
+            swipeSideways(on: found, forward: false, rightToLeft: rightToLeft)
+            assertSelectedFilter(.all, after: "a swipe back that closes the row's actions")
         }
         else {
             XCTFail("no row for \(people.amina)")
@@ -3830,8 +4661,19 @@ final class SwipeAndLanguageUITests: XCTestCase {
         let delete = app.buttons[appString("alert_delete", lang)].firstMatch
         XCTAssertTrue(delete.waitForExistence(timeout: 3), "the menu of a chat's row offers no Delete")
         auditShot("row-menu-delete")
-        // Away from the menu, above it or else below it (not on the status bar, which keeps the tap): the menu
-        // closes and nothing is deleted.
+        // Away from the menu: beside it at the height of Delete, on its wider side (mirrored right to left). Since the
+        // tabs the preview stands at the top of the screen and the menu reaches nearly to its bottom, so a tap above it
+        // or below it landed on the preview or by Delete. Else above it or below it, as before (not on the status bar,
+        // which keeps the tap). The menu closes and nothing is deleted.
+        if delete.exists {
+            let screen = app.windows.element(boundBy: 0).frame
+            let item = delete.frame
+            let before = item.minX - screen.minX
+            let after = screen.maxX - item.maxX
+            let x = after >= before ? item.maxX + after / 2 : screen.minX + before / 2
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: item.midY)).tap()
+            _ = delete.waitForNonExistence(timeout: 2)
+        }
         for spot in [CGVector(dx: 0.5, dy: 0.1), CGVector(dx: 0.5, dy: 0.97)] where delete.exists {
             app.coordinate(withNormalizedOffset: spot).tap()
             _ = delete.waitForNonExistence(timeout: 2)
@@ -3920,6 +4762,143 @@ final class SwipeAndLanguageUITests: XCTestCase {
         unpinButton.tap()
         XCTAssertTrue(strip.waitForNonExistence(timeout: 3), "the strip stayed after Unpin in \(shot)")
         auditShot("\(shot)-unpinned")
+    }
+
+    // MARK: - Select in the list and in a conversation (redesign v2, C02 and C03)
+
+    /// KHANDAQ (redesign v2, C02 and C03, client only: no mockup, the registry's ios-C02 and ios-C03): the list with its
+    /// pinned rows; Select in the list from the menu of a row, a second chat chosen by a tap: the bar counts them and
+    /// offers Delete, Cancel ends it; Select in a conversation from the menu of a message, a second one chosen by a tap:
+    /// the bar over the field offers Forward, Copy and Delete and counts them, and taking back the last one ends Select,
+    /// as in the list and on Android; the same in a group; the encryption card of a conversation with nothing in it yet.
+    /// Saves the frames to
+    /// $KHANDAQ_UITEST_ARTIFACTS/choose-<lang>[-dark][-rtl]/.
+    func testChooseInTheListAndTheConversationWalkScreens() {
+        walkChoose(dark: false, rightToLeft: false)
+    }
+
+    /// The same in the dark theme, chosen in the app (setUp).
+    func testChooseInTheListAndTheConversationDarkWalkScreens() {
+        walkChoose(dark: true, rightToLeft: false)
+    }
+
+    /// The same in Arabic with the system's direction forced right to left (setUp).
+    func testChooseInTheListAndTheConversationRightToLeftWalkScreens() {
+        walkChoose(dark: false, rightToLeft: true)
+    }
+
+    private func walkChoose(dark: Bool, rightToLeft: Bool) {
+        let lang = rightToLeft ? "ar" : (ProcessInfo.processInfo.environment["KHANDAQ_UITEST_LANG"] ?? "en")
+        auditDir = Self.artifactsDir + "choose-\(lang)" + (dark ? "-dark" : "") + (rightToLeft ? "-rtl" : "") + "/"
+        try? FileManager.default.createDirectory(atPath: auditDir, withIntermediateDirectories: true)
+        guard let people = Self.demoPeople[lang], let groups = Self.groupWalkTexts[lang] else {
+            XCTFail("no demo names for \(lang)")
+            return
+        }
+        openAir()
+        XCTAssertTrue(waitForScreen(dark: dark), "the walk is not in the \(dark ? "dark" : "light") theme")
+        auditShot("list")
+        // The words of the count before its number ("Selected: "), in the digits of no language.
+        let format = appString("air_selected_format", lang)
+        let counted = (format.components(separatedBy: "%d").first ?? format).trimmingCharacters(in: .whitespaces)
+
+        // Select in the list: Select in the menu of Amina's row chooses her chat, a tap on Bilal's row his.
+        let amina = app.cells.matching(NSPredicate(format: "identifier == 'air.row.direct' AND label CONTAINS %@",
+                                                   people.amina)).element(boundBy: 0)
+        guard let aminaRow = scrollToRow(amina) else {
+            XCTFail("no row for \(people.amina)")
+            return
+        }
+        aminaRow.press(forDuration: 1.2)
+        let selectChats = app.buttons[appString("air_menu_select", lang)].firstMatch
+        XCTAssertTrue(selectChats.waitForExistence(timeout: 3), "the menu of a chat's row offers no Select")
+        selectChats.tap()
+        let bilal = app.cells.matching(NSPredicate(format: "identifier == 'air.row.direct' AND label CONTAINS %@",
+                                                   people.bilal)).element(boundBy: 0)
+        XCTAssertTrue(bilal.waitForExistence(timeout: 3), "no row for \(people.bilal)")
+        bilal.tap()
+        let bar = app.navigationBars.firstMatch
+        let chatsCount = bar.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", counted)).firstMatch
+        _ = chatsCount.waitForExistence(timeout: 3)
+        auditShot("list-select")
+        XCTAssertTrue(chatsCount.exists, "the bar of Select in the list does not count the chats chosen")
+        XCTAssertTrue(bar.buttons[appString("alert_delete", lang)].exists, "the bar of Select in the list has no Delete")
+        bar.buttons[appString("alert_cancel", lang)].tap()
+        XCTAssertTrue(backOnAir(), "Cancel did not end Select in the list")
+
+        // Select in a conversation: Select in the menu of its lowest message, a tap on the one above it.
+        XCTAssertTrue(openConversation(with: people.amina), "no conversation with \(people.amina)")
+        checkSelectInTheLog(lang, counted: counted, identifiers: "chat.select", shot: "chat")
+        // The same in a group.
+        XCTAssertTrue(openGroup(named: groups.founderGroup), "no group \(groups.founderGroup)")
+        checkSelectInTheLog(lang, counted: counted, identifiers: "group.select", shot: "group")
+
+        // A conversation with nothing in it yet: Leila, whose request is not answered, opened from her row.
+        app.returnToAir()
+        let leilaName = demoString("demo_s2_leila", lang)
+        let leila = app.cells.matching(NSPredicate(format: "identifier == 'air.row.contact' AND label CONTAINS %@",
+                                                   leilaName)).element(boundBy: 0)
+        guard let leilaRow = scrollToRow(leila) else {
+            XCTFail("no row for \(leilaName)")
+            return
+        }
+        leilaRow.tap()
+        let card = app.descendants(matching: .any)["air.chat.encryption"]
+        _ = card.waitForExistence(timeout: 5)
+        auditShot("chat-empty")
+        XCTAssertTrue(card.exists, "a conversation with nothing in it shows no encryption card")
+        app.returnToAir()
+    }
+
+    /// In the open conversation: Select in the menu of its lowest message, a tap on the one above it. The bar of the
+    /// messages picked (`identifiers`: "chat.select" of a person, "group.select" of a group) offers Forward, Copy and
+    /// Delete and no other button, and counts them in the words `counted` begins with; taking back one changes the count,
+    /// taking back the last one ends Select. The frames are <shot>-select and <shot>-select-ended.
+    private func checkSelectInTheLog(_ lang: String, counted: String, identifiers: String, shot: String) {
+        guard let lowest = lowestTranscriptEntry() else {
+            XCTFail("no message in the \(shot)")
+            return
+        }
+        let lowestWords = lowest.label
+        lowest.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.75)).press(forDuration: 1.2)
+        let selectMessages = app.buttons[appString("chat_select_action", lang)].firstMatch
+        XCTAssertTrue(selectMessages.waitForExistence(timeout: 3),
+                      "the menu of a message offers no Select in the \(shot)")
+        selectMessages.tap()
+        let log = transcript()
+        let firstPicked = log.cells.matching(NSPredicate(format: "label == %@", lowestWords)).firstMatch
+        let secondPicked = log.cells.matching(NSPredicate(format: "label != %@ AND value != ''", lowestWords))
+            .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.maxY < firstPicked.frame.minY + 1 }
+            .max { $0.frame.maxY < $1.frame.maxY }
+        guard let second = secondPicked else {
+            XCTFail("no second message to choose in the \(shot)")
+            return
+        }
+        let secondWords = second.label
+        second.tap()
+        let forward = app.buttons[identifiers + ".forward"]
+        let delete = app.buttons[identifiers + ".delete"]
+        let messagesCount = app.staticTexts[identifiers + ".count"]
+        _ = messagesCount.waitForExistence(timeout: 3)
+        auditShot("\(shot)-select")
+        XCTAssertTrue(forward.exists && app.buttons[identifiers + ".copy"].exists && delete.exists,
+                      "the bar of Select in the \(shot) has no Forward, Copy or Delete")
+        XCTAssertTrue(messagesCount.exists && messagesCount.label.hasPrefix(counted),
+                      "the bar of Select in the \(shot) does not count the messages chosen: \(messagesCount.label)")
+        // The buttons that can be pressed on the line of the count: the bar's own, the blank twin of Copy no button.
+        let line = messagesCount.frame.midY
+        let onTheBar = app.buttons.allElementsBoundByIndex.filter { $0.isHittable && abs($0.frame.midY - line) < 22 }
+        XCTAssertEqual(onTheBar.count, 3,
+                       "the bar of Select in the \(shot) has other buttons: \(onTheBar.map { $0.identifier })")
+        // Cancel stands in the bar over the log, in sight: iOS 27 had put a group's behind its "⋯".
+        let cancel = app.navigationBars.buttons[appString("alert_cancel", lang)].firstMatch
+        XCTAssertTrue(cancel.exists && cancel.isHittable, "no Cancel in sight over the \(shot) in Select")
+        let two = messagesCount.label
+        log.cells.matching(NSPredicate(format: "label == %@", secondWords)).firstMatch.tap()
+        XCTAssertTrue(messagesCount.exists && messagesCount.label != two, "the count did not follow a message taken back")
+        firstPicked.tap()
+        XCTAssertTrue(forward.waitForNonExistence(timeout: 3), "taking back the last message chosen did not end Select")
+        auditShot("\(shot)-select-ended")
     }
 
     private func walkReplySwipe(rightToLeft: Bool, dark: Bool) {
@@ -4046,35 +5025,108 @@ final class SwipeAndLanguageUITests: XCTestCase {
         waitUntilGone(header, timeout: 3)
     }
 
+    // MARK: - The history of an edit (inbox #185)
+
+    /// KHANDAQ (inbox #185, 21.12.2026; design/DESIGN.md, "The history of an edit"): a note of Saved Messages is edited twice
+    /// from its menu, the second time from a press held on its "edited"; a tap on that word opens the sheet with the three
+    /// texts of the note, the newest first; a drag down takes the sheet away, and the word opens it again. Saves the frames
+    /// to $KHANDAQ_UITEST_ARTIFACTS/edit-history-<lang>/.
+    func testTheHistoryOfAnEditWalkScreens() {
+        let lang = ProcessInfo.processInfo.environment["KHANDAQ_UITEST_LANG"] ?? "en"
+        auditDir = Self.artifactsDir + "edit-history-\(lang)/"
+        try? FileManager.default.createDirectory(atPath: auditDir, withIntermediateDirectories: true)
+        openAir()
+        guard let saved = scrollToRow(app.airRow("saved")) else {
+            XCTFail("no row of Saved Messages")
+            return
+        }
+        saved.tap()
+        let texts = ["Bring the carpet", "Bring the carpet and the dates",
+                     "Bring the big carpet, the dates and the tea. We meet at the old gate, by the tree."]
+        send(texts[0])
+        guard let note = lowestTranscriptEntry() else {
+            XCTFail("no note in Saved Messages")
+            return
+        }
+        // Ours stand at the end: on the left in Arabic.
+        let onNote = CGVector(dx: lang == "ar" ? 0.15 : 0.85, dy: 0.75)
+        editNote(texts[0], to: texts[1], from: note.coordinate(withNormalizedOffset: onNote), lang)
+        let edited = app.descendants(matching: .any)["air.entry.edited"].firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 5),
+                      "an edited note has no \"edited\" to tap. Screen was:\n\(app.debugDescription)")
+        auditShot("edited")
+        editNote(texts[1], to: texts[2], from: edited.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), lang)
+        auditShot("edited-twice")
+
+        let sheet = app.descendants(matching: .any)["air.editHistory"]
+        edited.tap()
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5),
+                      "a tap on \"edited\" opened no history. Screen was:\n\(app.debugDescription)")
+        auditShot("history")
+        let words = app.textViews.matching(identifier: "air.editHistory.words").allElementsBoundByIndex
+        XCTAssertEqual(words.map { $0.value as? String ?? "" }, Array(texts.reversed()))
+        let title = app.staticTexts[appString("air_edit_history_title", lang)].firstMatch
+        XCTAssertTrue(title.exists, "the sheet has no title")
+        let grip = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 500)))
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "a drag down did not take the sheet away")
+        auditShot("closed")
+        edited.tap()
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "\"edited\" did not open the history again")
+    }
+
+    /// Edits our note whose words are `before` from the menu a press held at `place` opens.
+    private func editNote(_ before: String, to after: String, from place: XCUICoordinate, _ lang: String) {
+        place.press(forDuration: 1.2)
+        let edit = app.buttons[appString("chat_edit_action", lang)].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 3), "the menu of a note of ours offers no Edit")
+        edit.tap()
+        let field = app.textViews["air.chat.field"]
+        waitForKeyboardFocus(field)
+        XCTAssertEqual(field.value as? String, before, "Edit did not put the words into the field")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: before.count) + after)
+        app.buttons["air.chat.send"].tap()
+        XCTAssertTrue(waitFor(5) { (field.value as? String ?? "") != after }, "the field still holds the edit")
+        XCTAssertTrue(shown(after).waitForExistence(timeout: 5), "the note does not say its new words")
+    }
+
     // MARK: - Swipe
 
     private func checkSwipeBetweenFilters() {
         openAir()
         selectFilter(.all)
 
-        let list: XCUIElement = app.windows.element(boundBy: 0)
+        // The swipe walks on the header, off the strip of pills (main, 18.12.2026): on the list a swipe forward that
+        // starts on a row with actions opens them and keeps the filter (tester 8250), and Online is full of them.
+        // Across the top bar at the height of the Khandaq word (air.brand), from the room between the word and your
+        // photo: a drag there starts no editing, as one on the command field could, and touches no button.
+        let header: XCUIElement = app.staticTexts["air.brand"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5), "no Khandaq word in the top bar")
 
         assertSelectedFilter(.all, after: "opening the Air screen")
 
-        swipeHorizontally(on: list, left: true)
-        assertSelectedFilter(.requests, after: "one swipe left")
+        swipeAcrossTopBar(at: header, left: true)
+        assertSelectedFilter(.online, after: "one swipe left")
 
-        swipeHorizontally(on: list, left: true)
+        swipeAcrossTopBar(at: header, left: true)
         assertSelectedFilter(.transit, after: "two swipes left")
 
-        swipeHorizontally(on: list, left: true)
-        assertSelectedFilter(.favorites, after: "three swipes left")
+        swipeAcrossTopBar(at: header, left: true)
+        assertSelectedFilter(.requests, after: "three swipes left")
 
-        swipeHorizontally(on: list, left: true)
-        assertSelectedFilter(.favorites, after: "a fourth swipe left (right edge)")
+        swipeAcrossTopBar(at: header, left: true)
+        assertSelectedFilter(.favorites, after: "four swipes left")
 
-        swipeHorizontally(on: list, left: false)
-        assertSelectedFilter(.transit, after: "one swipe right")
+        swipeAcrossTopBar(at: header, left: true)
+        assertSelectedFilter(.favorites, after: "a fifth swipe left (right edge)")
 
-        swipeHorizontally(on: list, left: false)
-        assertSelectedFilter(.requests, after: "two swipes right")
+        swipeAcrossTopBar(at: header, left: false)
+        assertSelectedFilter(.requests, after: "one swipe right")
 
-        // The right edge is covered above (a fourth swipe left stays on Favorites). The left edge is
+        swipeAcrossTopBar(at: header, left: false)
+        assertSelectedFilter(.transit, after: "two swipes right")
+
+        // The right edge is covered above (a fifth swipe left stays on Favorites). The left edge is
         // covered by the logic test in AntidoteTests; repeating it here cost more than it proved:
         // a further rightward drag on the first filter kept ending the session under the simulator.
     }
@@ -4083,16 +5135,333 @@ final class SwipeAndLanguageUITests: XCTestCase {
 
     private func checkInAppLanguageReachesWholeInterface() {
         switchLanguage(toNativeName: "English", rowTitles: [Expected.englishLanguageRow, Expected.arabicLanguageRow])
-        assertAirInterface(Expected.english, language: "English")
+        assertAirInterface(Expected.english, language: "English", rightToLeft: false)
 
         switchLanguage(toNativeName: "العربية", rowTitles: [Expected.englishLanguageRow, Expected.arabicLanguageRow])
-        assertAirInterface(Expected.arabic, language: "Arabic")
+        assertAirInterface(Expected.arabic, language: "Arabic", rightToLeft: true)
 
         // Leave the app in Russian: AppLanguage also rewrites AppleLanguages, which decides the
         // keyboard, and the credentials this suite types are Cyrillic, so a run left in Arabic
         // cannot sign in again.
         switchLanguage(toNativeName: "Русский",
                        rowTitles: [Expected.englishLanguageRow, Expected.arabicLanguageRow, "Язык"])
+    }
+
+    /// KHANDAQ (task 23): iPadOS 26 opens an app in a window, half the screen wide here; the window's controls at its top
+    /// left open to close, minimize and zoom, and zoom fills the screen. Nothing on a phone. The screen's size.
+    @discardableResult
+    private func fillTheScreenOnAnIpad() -> CGSize {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let screen = springboard.frame.size
+        guard UIDevice.current.userInterfaceIdiom == .pad, app.windows.firstMatch.frame.width < screen.width - 1 else {
+            return screen
+        }
+        let window = app.windows.firstMatch.frame
+        springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.minX + 42, dy: 17)).tap()
+        let zoom = springboard.buttons["Zoom-button"]
+        if zoom.waitForExistence(timeout: 3) {
+            zoom.tap()
+            sleep(2)
+        }
+        return screen
+    }
+
+    // MARK: - New call (redesign v2, C07)
+
+    /// KHANDAQ (redesign v2, C07 New call, main, 21.12.2026): the list New call opens over Calls. Its search finds a
+    /// contact, a drag down takes the list away, Calls opens it again, and Cancel leaves it too. Saves the frames to
+    /// $KHANDAQ_UITEST_ARTIFACTS/newcall-<lang>[-dark][-rtl]/.
+    func testNewCallWalkScreens() {
+        walkNewCall(dark: false, rightToLeft: false)
+    }
+
+    /// The same in the dark theme, chosen in the app (setUp).
+    func testNewCallDarkWalkScreens() {
+        walkNewCall(dark: true, rightToLeft: false)
+    }
+
+    /// The same in Arabic with the system's direction forced right to left (setUp).
+    func testNewCallRightToLeftWalkScreens() {
+        walkNewCall(dark: false, rightToLeft: true)
+    }
+
+    private func walkNewCall(dark: Bool, rightToLeft: Bool) {
+        let lang = rightToLeft ? "ar" : (ProcessInfo.processInfo.environment["KHANDAQ_UITEST_LANG"] ?? "en")
+        auditDir = Self.artifactsDir + "newcall-\(lang)" + (dark ? "-dark" : "") + (rightToLeft ? "-rtl" : "") + "/"
+        try? FileManager.default.createDirectory(atPath: auditDir, withIntermediateDirectories: true)
+        guard let people = Self.demoPeople[lang] else {
+            XCTFail("no demo names for \(lang)")
+            return
+        }
+        openAir()
+        XCTAssertTrue(waitForScreen(dark: dark), "the walk is not in the \(dark ? "dark" : "light") theme")
+        app.buttons["air.tab.calls"].tap()
+        let newCall = app.buttons["air.calls.new"]
+        XCTAssertTrue(newCall.waitForExistence(timeout: 5), "Calls has no New call")
+        let list = app.tables["air.pick.list"]
+        newCall.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "New call opened no list. Screen was:\n\(app.debugDescription)")
+        auditShot("list")
+
+        let search = app.descendants(matching: .any)["air.pick.search"].textFields.firstMatch
+        XCTAssertTrue(search.exists, "the list has no search")
+        fill(search, with: people.bilal)
+        let rows = list.cells.matching(identifier: "air.pick.person")
+        XCTAssertTrue(waitFor(5) { rows.count == 1 }, "the search left \(rows.count) rows")
+        XCTAssertTrue(rows.firstMatch.label.contains(people.bilal), "the search found \(rows.firstMatch.label)")
+        auditShot("found")
+
+        let bar = app.navigationBars.containing(.button, identifier: "air.pick.cancel").firstMatch
+        let grip = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 600)))
+        XCTAssertTrue(list.waitForNonExistence(timeout: 5), "a drag down did not take the list away")
+        auditShot("dragged-away")
+        newCall.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "New call did not open the list again after a drag down")
+        app.buttons["air.pick.cancel"].tap()
+        XCTAssertTrue(list.waitForNonExistence(timeout: 5), "Cancel did not take the list away")
+        XCTAssertTrue(app.returnToAir(), "not back on the Air screen")
+    }
+
+    // MARK: - The emoji panel (redesign v2, C04)
+
+    /// KHANDAQ (C04, main, 22.12.2026; docs/DESIGN-emoji.md 5): the emoji panel of a conversation, as the Android picker
+    /// has it. The walk checks its tabs (the recents and the eight categories), the recents while there are none and
+    /// their All emoji, two picks from two categories into the field, the recents with the newest first, the backspace,
+    /// a swipe to the next page, and the field's button bringing the keyboard back. Saves the frames to
+    /// $KHANDAQ_UITEST_ARTIFACTS/emoji-<lang>[-dark][-rtl]/.
+    func testEmojiPanelWalkScreens() {
+        walkEmojiPanel(dark: false, rightToLeft: false)
+    }
+
+    /// The same in the dark theme, chosen in the app (setUp).
+    func testEmojiPanelDarkWalkScreens() {
+        walkEmojiPanel(dark: true, rightToLeft: false)
+    }
+
+    /// The same in Arabic with the system's direction forced right to left (setUp).
+    func testEmojiPanelRightToLeftWalkScreens() {
+        walkEmojiPanel(dark: false, rightToLeft: true)
+    }
+
+    private func walkEmojiPanel(dark: Bool, rightToLeft: Bool) {
+        let lang = rightToLeft ? "ar" : (ProcessInfo.processInfo.environment["KHANDAQ_UITEST_LANG"] ?? "en")
+        auditDir = Self.artifactsDir + "emoji-\(lang)" + (dark ? "-dark" : "") + (rightToLeft ? "-rtl" : "") + "/"
+        try? FileManager.default.createDirectory(atPath: auditDir, withIntermediateDirectories: true)
+        guard let people = Self.demoPeople[lang] else {
+            XCTFail("no demo names for \(lang)")
+            return
+        }
+        openAir()
+        XCTAssertTrue(waitForScreen(dark: dark), "the walk is not in the \(dark ? "dark" : "light") theme")
+        XCTAssertTrue(openConversation(with: people.amina), "no conversation with \(people.amina)")
+        let field = app.textViews["air.chat.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no field")
+        field.tap()
+        let smile = app.buttons["air.chat.emoji"]
+        XCTAssertTrue(smile.waitForExistence(timeout: 3), "the field has no emoji button")
+        smile.tap()
+
+        // A profile that never picked an emoji: the panel opens on the first category.
+        func tab(_ name: String) -> XCUIElement {
+            return app.buttons["air.emoji.tab." + name]
+        }
+        func page(_ name: String) -> XCUIElement {
+            return app.collectionViews["air.emoji.page." + name]
+        }
+        func emoji(_ index: Int, of page: XCUIElement) -> XCUIElement {
+            let cell = page.cells.element(boundBy: index)
+            return cell.exists ? cell : page.buttons.element(boundBy: index)
+        }
+        XCTAssertTrue(tab("smileysAndPeople").waitForExistence(timeout: 5), "the emoji panel did not open")
+        for name in ["recent", "smileysAndPeople", "animalsAndNature", "foodAndDrink", "activities", "travelAndPlaces",
+                     "objects", "symbols", "flags"] {
+            XCTAssertTrue(tab(name).exists, "no tab \(name)")
+        }
+        XCTAssertTrue(app.buttons["air.emoji.backspace"].exists, "no backspace")
+        XCTAssertFalse(app.buttons["air.emoji.abc"].exists, "ABC in the panel")
+        XCTAssertTrue(tab("smileysAndPeople").isSelected, "the panel did not open on the first category")
+        auditShot("panel")
+
+        // The recents while there are none, and All emoji back to the first category.
+        tab("recent").tap()
+        let none = app.staticTexts[appString("air_emoji_recent_empty", lang)]
+        XCTAssertTrue(none.waitForExistence(timeout: 3), "the recents say nothing while there are none")
+        auditShot("recents-empty")
+        app.buttons["air.empty.action"].tap()
+        XCTAssertTrue(waitFor(3) { tab("smileysAndPeople").isSelected }, "All emoji did not lead to the first category")
+
+        // One pick from the food and one from the travels: both go into the field.
+        tab("foodAndDrink").tap()
+        let food = emoji(0, of: page("foodAndDrink"))
+        XCTAssertTrue(food.waitForExistence(timeout: 3), "the page of the food is empty")
+        let first = food.label
+        food.tap()
+        tab("travelAndPlaces").tap()
+        let travel = emoji(0, of: page("travelAndPlaces"))
+        XCTAssertTrue(travel.waitForExistence(timeout: 3), "the page of the travels is empty")
+        let second = travel.label
+        travel.tap()
+        let typed = field.value as? String ?? ""
+        XCTAssertTrue(!first.isEmpty && typed.contains(first) && typed.contains(second),
+                      "the field holds \(typed), not \(first) and \(second)")
+        auditShot("picked")
+
+        // The recents, the newest first.
+        tab("recent").tap()
+        let recents = page("recent")
+        XCTAssertTrue(waitFor(3) { emoji(0, of: recents).label == second }, "the newest pick is not first among the recents")
+        XCTAssertEqual(emoji(1, of: recents).label, first)
+        XCTAssertTrue(tab("recent").isSelected)
+        auditShot("recents")
+
+        // The backspace takes the last emoji away.
+        app.buttons["air.emoji.backspace"].tap()
+        XCTAssertTrue(waitFor(3) { !((field.value as? String) ?? "").contains(second) }, "the backspace left the last emoji")
+
+        // A swipe goes to the next page, the first category, and marks its tab: right to left it lies at the left.
+        if rightToLeft {
+            recents.swipeRight()
+        }
+        else {
+            recents.swipeLeft()
+        }
+        XCTAssertTrue(waitFor(3) { tab("smileysAndPeople").isSelected }, "a swipe did not go to the next page")
+        auditShot("swiped")
+
+        // The field's button brings the keyboard back.
+        smile.tap()
+        XCTAssertTrue(waitFor(3) { !tab("recent").exists }, "the panel stayed")
+        XCTAssertTrue(app.returnToAir(), "not back on the Air screen")
+    }
+
+    // MARK: - The iPad (task 23)
+
+    /// KHANDAQ (task 23, 06.12.2026): the app at the iPad's own size, the owner's iPad having run it as a scaled iPhone:
+    /// first launch, Air, Create, the question of a row's Delete, a conversation and its attach sheet in a group,
+    /// Settings and You, each upright and on its side, to $KHANDAQ_UITEST_ARTIFACTS/ipad-<lang>/. "FirstLaunch" leaves
+    /// first launch to the walk. No call: a call would play its tones. Meant for an iPad simulator; on a phone it walks
+    /// the same screens upright and on its side.
+    func testIPadFirstLaunchWalkScreens() {
+        let lang = ProcessInfo.processInfo.environment["KHANDAQ_UITEST_LANG"] ?? "en"
+        auditDir = Self.artifactsDir + "ipad-\(lang)/"
+        try? FileManager.default.createDirectory(atPath: auditDir, withIntermediateDirectories: true)
+        if #available(iOS 17.0, *) {
+            XCUIDevice.shared.appearance = .light
+        }
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+        }
+        guard let people = Self.demoPeople[lang] else {
+            return XCTFail("no demo names for \(lang)")
+        }
+        func both(_ name: String) {
+            XCUIDevice.shared.orientation = .portrait
+            sleep(1)
+            auditShot("\(name)-portrait")
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(1)
+            auditShot("\(name)-landscape")
+            XCUIDevice.shared.orientation = .portrait
+            sleep(1)
+        }
+
+        // 0. iPadOS 26 opened the app in a window half the screen wide; the walk fills the screen with the window's zoom.
+        let name = app.textFields["air.first.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 30), "the first launch did not start")
+        let screen = fillTheScreenOnAnIpad()
+        try? "window \(app.windows.firstMatch.frame) screen \(screen)\n".write(toFile: auditDir + "window.txt", atomically: true,
+                                                                             encoding: .utf8)
+
+        // 1. First launch, upright and on its side, then into the app upright.
+        both("first-launch")
+        name.tap()
+        name.typeText(Self.firstLaunchName)
+        auditShot("first-launch-named")
+        app.buttons["air.step.main"].tap()
+        let skip = app.descendants(matching: .any)["air.first.password.skip"]
+        if !skip.waitForExistence(timeout: 15) {
+            auditShot("no-password-page")
+            return XCTFail("no password page")
+        }
+        both("first-launch-password")
+        skip.tap()
+        app.buttons["air.step.main"].tap()
+        XCTAssertTrue(app.buttons["air.first.share"].waitForExistence(timeout: 45), "no ID page")
+        auditShot("first-launch-id")
+        app.buttons["air.step.main"].tap()
+        app.leaveCommandLine()
+        openAir()
+        // Air stands in a column no wider than the text measure in the middle of a wide screen.
+        let saved = app.cells["air.row.saved"]
+        if saved.waitForExistence(timeout: 10), screen.width > 792 {
+            XCTAssertLessThanOrEqual(saved.frame.width, 760.5, "Air is wider than the text measure")
+            XCTAssertEqual(saved.frame.midX, screen.width / 2, accuracy: 1, "Air is not in the middle")
+        }
+        both("air")
+
+        // 2. Create, as a sheet over Air.
+        app.buttons["air.create"].tap()
+        XCTAssertTrue(app.buttons["air.newContact"].waitForExistence(timeout: 5), "Create did not open")
+        auditShot("create")
+        app.returnToAir()
+
+        // 3. Delete in a row's menu: the question points at the row (without a place an iPad before iPadOS 26 threw,
+        // and iPadOS 26 stands it in the middle as an alert).
+        let row = app.cells.matching(NSPredicate(format: "identifier == 'air.row.direct' AND label CONTAINS %@", people.amina))
+                .element(boundBy: 0)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no row of \(people.amina)")
+        row.press(forDuration: 1.2)
+        let delete = app.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "Удалить", "حذف", "删除"])).firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "no Delete in the row's menu")
+        delete.tap()
+        let question = app.sheets.element(boundBy: 0)
+        XCTAssertTrue(question.waitForExistence(timeout: 5) || app.otherElements["PopoverDismissRegion"].exists,
+                      "Delete does not ask")
+        auditShot("delete-question")
+        app.returnToAir()
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the chat went without Delete being pressed")
+
+        // 4. A conversation.
+        XCTAssertTrue(openConversation(with: people.amina), "no conversation with \(people.amina)")
+        both("conversation")
+        app.returnToAir()
+
+        // 5. Settings and its first screens.
+        app.settingsTab.tap()
+        XCTAssertTrue(app.buttons["settings.appearance"].waitForExistence(timeout: 5), "Settings did not open")
+        if screen.width > 792 {
+            XCTAssertLessThanOrEqual(app.buttons["settings.appearance"].frame.width, 760.5, "Settings is wider than the text measure")
+        }
+        both("settings")
+        app.buttons["settings.appearance"].tap()
+        sleep(1)
+        both("settings-appearance")
+        app.returnToAir()
+
+        // 6. You.
+        XCTAssertTrue(app.returnToAir(), "not back on Air after Settings")
+        app.buttons["air.you"].tap()
+        let qrCard = app.buttons["air.you.qrCard"]
+        if !qrCard.waitForExistence(timeout: 10) {
+            auditShot("you-not-open")
+        }
+        XCTAssertTrue(qrCard.exists, "My profile did not open")
+        both("you")
+        app.returnToAir()
+    }
+
+    /// KHANDAQ (18.12.2026): fill types Latin, Cyrillic and Arabic into the command line, one character at a time,
+    /// with no pasteboard and no system Paste; the field holds what was typed.
+    func testFillTypesLatinCyrillicAndArabicWithoutThePasteboard() {
+        openAir()
+        let command = app.airCommand
+        XCTAssertTrue(command.waitForExistence(timeout: 10), "no command line")
+        for text in ["Mar", "Марк", "مريم"] {
+            fill(command, with: text)
+            XCTAssertEqual(command.value as? String, text, "fill typed something else than \(text)")
+        }
+        fill(command, with: "")
     }
 }
 
@@ -4101,6 +5470,21 @@ final class SwipeAndLanguageUITests: XCTestCase {
 private extension SwipeAndLanguageUITests {
     /// A quick horizontal drag across the middle of the screen: what a thumb does, and what the
     /// pan recogniser measures. XCUIElement.swipeLeft() alone was not enough to move the tab.
+    /// KHANDAQ (redesign v2, C02): a sideways swipe across the top bar of Chats at the height of `element`, over most
+    /// of the screen's width: a leftward one from the room between the word and your photo, a rightward one from the
+    /// word, away from the left edge where UIKit's back gesture takes it.
+    func swipeAcrossTopBar(at element: XCUIElement, left: Bool) {
+        let window = app.windows.element(boundBy: 0)
+        let frame = window.frame
+        guard frame.width > 0, frame.height > 0 else {
+            return
+        }
+        let y = (element.frame.midY - frame.minY) / frame.height
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.6 : 0.2, dy: y))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.05 : 0.75, dy: y))
+        start.press(forDuration: 0.02, thenDragTo: end)
+    }
+
     func swipeHorizontally(on element: XCUIElement, left: Bool) {
         // Start a rightward drag away from the left edge: from there UIKit's own back gesture takes
         // it and pops the screen instead.
@@ -4111,11 +5495,12 @@ private extension SwipeAndLanguageUITests {
         start.press(forDuration: 0.02, thenDragTo: end)
     }
 
-    /// The filters of the Air screen, each with its pill; `all` first (0.2.65: it used to have none).
+    /// The filters of the Air screen, each with its pill; `all` first (0.2.65: it used to have none), in the order they
+    /// stand on screen (AirFilter.pills; Online since 16.12.2026, 252705e08, and In transit before Requests).
     enum FilterName: String {
-        case all, requests, transit, favorites
+        case all, online, transit, requests, favorites
 
-        static let pills: [FilterName] = [.all, .requests, .transit, .favorites]
+        static let pills: [FilterName] = [.all, .online, .transit, .requests, .favorites]
     }
 
     func assertSelectedFilter(_ expected: FilterName, after action: String) {
@@ -4133,6 +5518,16 @@ private extension SwipeAndLanguageUITests {
     }
 
     func openAir() {
+        // KHANDAQ (redesign v2, 17.12.2026): a launch may stand on sign-in or the first launch: a profile of our own
+        // then, never one listed there (signUpIfNeeded).
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, !app.airCommand.exists {
+            if isOnSignIn || app.textFields["air.first.name"].exists {
+                signUpIfNeeded()
+                break
+            }
+            sleep(1)
+        }
         XCTAssertTrue(app.returnToAir(timeout: 30),
                       "could not get to the Air screen. Screen was:\n\(app.debugDescription)")
     }
@@ -4164,7 +5559,7 @@ private extension SwipeAndLanguageUITests {
         return nil
     }
 
-    private func assertAirInterface(_ expected: AirTexts, language: String) {
+    private func assertAirInterface(_ expected: AirTexts, language: String, rightToLeft: Bool) {
         openAir()
 
         for (name, title) in zip(FilterName.pills, expected.pills) {
@@ -4173,9 +5568,10 @@ private extension SwipeAndLanguageUITests {
             XCTAssertEqual(pill.label, title, "\(language): filter pill \(name.rawValue) reads \"\(pill.label)\"")
         }
 
-        let settings = app.buttons["air.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), "no settings button on the Air screen")
-        XCTAssertEqual(settings.label, expected.settings, "\(language): the settings button reads \"\(settings.label)\"")
+        // KHANDAQ (redesign v2, C02): Settings is a tab of its own; its name is the word of the button it was.
+        let settings = app.settingsTab
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "no Settings tab")
+        XCTAssertEqual(settings.label, expected.settings, "\(language): the Settings tab reads \"\(settings.label)\"")
 
         let create = app.buttons["air.create"]
         XCTAssertTrue(create.waitForExistence(timeout: 10), "no create button on the Air screen")
@@ -4188,23 +5584,34 @@ private extension SwipeAndLanguageUITests {
         XCTAssertTrue(you.waitForExistence(timeout: 10), "no \"you\" block on the Air screen")
         XCTAssertTrue(you.label.hasPrefix(expected.you + ","),
                       "\(language): the \"you\" block reads \"\(you.label)\"")
+
+        // KHANDAQ (18.12.2026): the language picked in Settings turns the whole screen at once, in the same process
+        // (AppLanguage gives the appearance proxy the direction while the language runs against the process): your
+        // block at the start side, the buttons at the end, All the first pill from the start.
+        let all = app.airPill(FilterName.all.rawValue)
+        let favorites = app.airPill(FilterName.favorites.rawValue)
+        if rightToLeft {
+            XCTAssertGreaterThan(you.frame.midX, settings.frame.midX, "\(language): your block is not at the right")
+            XCTAssertGreaterThan(all.frame.midX, favorites.frame.midX, "\(language): All is not the rightmost pill")
+        }
+        else {
+            XCTAssertLessThan(you.frame.midX, settings.frame.midX, "\(language): your block is not at the left")
+            XCTAssertLessThan(all.frame.midX, favorites.frame.midX, "\(language): All is not the leftmost pill")
+        }
     }
 
     func switchLanguage(toNativeName name: String, rowTitles: [String]) {
         openAir()
-        let settings = app.buttons["air.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 30), "no settings button on the Air screen")
+        let settings = app.settingsTab
+        XCTAssertTrue(settings.waitForExistence(timeout: 30), "no Settings tab")
         settings.tap()
 
-        // The language lives in Settings > Appearance (E18); a build without that section lists it in
-        // Settings itself, under one of `rowTitles`.
+        // The language is a row of Settings itself (task 19C, SET-06); an older build without its identifier lists
+        // it under one of `rowTitles`.
         var row: XCUIElement?
-        let appearance = app.buttons["settings.appearance"]
-        if appearance.waitForExistence(timeout: 5) {
-            appearance.tap()
-            if app.buttons["settings.language"].waitForExistence(timeout: 5) {
-                row = app.buttons["settings.language"]
-            }
+        let language = app.buttons["settings.main.language"]
+        if language.waitForExistence(timeout: 5) {
+            row = language
         }
         else {
             for title in rowTitles where app.staticTexts[title].waitForExistence(timeout: 5) {
@@ -4236,14 +5643,18 @@ private extension SwipeAndLanguageUITests {
         }
         option.tap()
 
-        // Switching the language rebuilds the session, which comes back on Settings > Appearance above
-        // the Air screen; wait for either.
+        // Switching the language rebuilds the session, which comes back on Settings above the Air screen; wait for
+        // either. Since the tabs (redesign v2) Settings is the root of its own tab, with no way back: its screen
+        // counts too, once the sheet of languages is gone (UI window hdrswipe, 18.12.2026); openAir then takes the
+        // tab Chats.
+        _ = option.waitForNonExistence(timeout: 10)
         let back = app.navigationBars.buttons["BackButton"]
+        let settingsRoot = app.otherElements["settings.root"]
         let deadline = Date().addingTimeInterval(60)
-        while !back.exists, !app.airCommand.exists, Date() < deadline {
+        while !back.exists, !app.airCommand.exists, !settingsRoot.exists, Date() < deadline {
             _ = back.waitForExistence(timeout: 1)
         }
-        XCTAssertTrue(back.exists || app.airCommand.exists,
+        XCTAssertTrue(back.exists || app.airCommand.exists || settingsRoot.exists,
                       "the interface did not come back after switching to \(name)")
     }
 
@@ -4261,20 +5672,73 @@ private extension SwipeAndLanguageUITests {
         app.tapNeutralPoint()
     }
 
-    /// Walks onboarding to the main interface from wherever it happens to be: intro pages, the
-    /// account choice, the name form, or the password form (a previous run may have left it there).
+    /// KHANDAQ (redesign v2, 17.12.2026): the profile a run makes for itself. A run never enters a profile listed on
+    /// sign-in: the simulator is shared, and the profiles on it are other people's. The first is DsgIosBaseUi, each
+    /// further one (after a Log out in a walk) gets the next number, so a name is never taken twice.
+    private static var ownProfilesMade = 0
+    private static var nextOwnProfileName: String {
+        ownProfilesMade += 1
+        // The window that runs the walk names its profiles (KHANDAQ_UITEST_PROFILE), so it removes only its own.
+        let base = ProcessInfo.processInfo.environment["KHANDAQ_UITEST_PROFILE"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? "DsgIosBaseUi"
+        return ownProfilesMade == 1 ? base : base + String(ownProfilesMade)
+    }
+
+    /// KHANDAQ (18.12.2026): the name field of first launch made to hold `wanted` and nothing else. It is typed only
+    /// when the field does not hold it yet, after what a round before left there is deleted: on iOS 27 Next was not
+    /// always taken at once, each round typed one more name after the last, and past the 64 letters a name may have
+    /// Next stayed off and the walk never got past first launch.
+    private func enterOwnName(_ wanted: String, in field: XCUIElement) {
+        // The caret at the end of what the field holds, not in the middle of it.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        for _ in 0..<3 {
+            let held = field.value as? String ?? ""
+            if held == wanted {
+                return
+            }
+            guard !held.isEmpty, held != field.placeholderValue else {
+                break
+            }
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: held.count))
+        }
+        field.typeText(wanted)
+        XCTAssertEqual(field.value as? String, wanted, "the name field does not hold the name typed into it")
+    }
+
+    /// Whether sign-in, with the profiles of this device listed, is on screen.
+    var isOnSignIn: Bool {
+        return app.otherElements["air.signin.screen"].exists || app.buttons["air.signin.create"].exists
+            || app.secureTextFields["air.signin.password"].exists || app.textFields["air.signin.name"].exists
+    }
+
+    /// From sign-in to the first launch of a profile of our own: Create, never a listed profile. A sign-in without
+    /// Create fails the test instead of entering anything.
+    private func createOwnProfileFromSignIn() -> Bool {
+        let create = app.buttons["air.signin.create"]
+        guard create.waitForExistence(timeout: 5) else {
+            XCTFail("sign-in without Create: the run does not enter a profile that is not its own.\n"
+                    + app.debugDescription)
+            return false
+        }
+        create.tap()
+        return true
+    }
+
+    /// Walks onboarding to the main interface from wherever it happens to be: intro pages, sign-in, the name form, the
+    /// password form. KHANDAQ (redesign v2, 17.12.2026): sign-in makes a profile of our own
+    /// (createOwnProfileFromSignIn), the name is typed in Latin letters and the password page is skipped, so nothing
+    /// goes through the pasteboard.
     func signUpIfNeeded() {
         let air = app.airCommand
         if air.waitForExistence(timeout: 6) {
             return
         }
 
-        // Stage 4 (E19, E20): first launch is three pages and sign-in one, each with its main action on
-        // the bar above the keyboard. The app requires a letter AND a digit (PasswordPolicy), and
-        // XCUITest can only press keys the simulator's current keyboard has, so `fill` pastes, and the
-        // password is digits plus Cyrillic, which CharacterSet.letters accepts.
         let main = app.buttons["air.step.main"]
-        for _ in 0..<10 {
+        // The name of the profile this first launch makes, taken once: a round that finds the name page still there
+        // (Next not taken yet) leaves the name as it is instead of typing the next one after it.
+        var ownName: String?
+        for _ in 0..<12 {
             if air.exists {
                 app.dismissSavePasswordOffer(timeout: 2)
                 app.leaveCommandLine()
@@ -4291,33 +5755,26 @@ private extension SwipeAndLanguageUITests {
                 }
                 continue
             }
-
-            // Sign-in with a password: a reinstall keeps the profile on disk, Log out on You comes here.
-            let signInPassword = app.secureTextFields["air.signin.password"]
-            if signInPassword.exists, signInPassword.isHittable {
-                fill(signInPassword, with: "пароль1234")
-                main.tap()
-                _ = air.waitForExistence(timeout: 45)
+            if isOnSignIn {
+                guard createOwnProfileFromSignIn() else {
+                    return
+                }
+                _ = app.textFields["air.first.name"].waitForExistence(timeout: 10)
                 continue
             }
-            // Sign-in of a profile without a password: the main button alone.
-            if app.textFields["air.signin.name"].exists {
-                main.tap()
-                _ = air.waitForExistence(timeout: 45)
-                continue
-            }
-            // First launch: the name, the password, the ID.
+            // First launch: the name, the password page skipped, the ID.
             let name = app.textFields["air.first.name"]
             if name.exists {
-                fill(name, with: "9001")
+                let wanted = ownName ?? Self.nextOwnProfileName
+                ownName = wanted
+                enterOwnName(wanted, in: name)
                 main.tap()
-                _ = app.secureTextFields["air.first.password"].waitForExistence(timeout: 10)
+                _ = app.descendants(matching: .any)["air.first.password.skip"].waitForExistence(timeout: 10)
                 continue
             }
-            let password = app.secureTextFields["air.first.password"]
-            if password.exists {
-                fill(password, with: "пароль1234")
-                fill(app.secureTextFields["air.first.password.repeat"], with: "пароль1234")
+            let skip = app.descendants(matching: .any)["air.first.password.skip"]
+            if skip.exists {
+                skip.tap()
                 main.tap()
                 _ = app.buttons["air.first.share"].waitForExistence(timeout: 45)
                 continue
@@ -4334,30 +5791,17 @@ private extension SwipeAndLanguageUITests {
                       "could not get past first launch or sign-in. Screen was:\n\(app.debugDescription)")
     }
 
-    /// Types into a field without depending on the keyboard layout.
-    ///
-    /// Two lessons: secure fields drop characters when a whole string is typed at once, and XCUITest
-    /// can only press keys the CURRENT keyboard has; the simulator's layout has been Russian and
-    /// Arabic at different points today, and latin/cyrillic letters were silently skipped, leaving a
-    /// digits-only password that the app rightly rejected. Pasting is layout-independent.
+    /// Types into a field, one character at a time: secure fields drop characters when a whole string is typed at
+    /// once. KHANDAQ (18.12.2026): no longer through the pasteboard and the system's Paste. The simulator can share its
+    /// general pasteboard with the Mac it runs on, whose pasteboard no run may touch; XCUITest types Cyrillic and
+    /// Arabic as well. A text no keyboard of the run can type goes to the app as a launch argument of a DEBUG fixture,
+    /// not through the pasteboard.
     func fill(_ field: XCUIElement, with text: String) {
         guard field.exists else {
             return
         }
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
-
-        UIPasteboard.general.string = text
-        field.press(forDuration: 1.3)
-        for title in ["Paste", "Вставить", "لصق"] {
-            let item = app.menuItems[title]
-            if item.waitForExistence(timeout: 2) {
-                item.tap()
-                return
-            }
-        }
-
-        // No paste menu (some fields refuse it): fall back to typing character by character.
         for character in text {
             field.typeText(String(character))
         }
@@ -4439,11 +5883,48 @@ extension SwipeAndLanguageUITests {
         sheet.buttons.matching(NSPredicate(format: "NOT (label IN %@)", Self.cancelTitles)).element(boundBy: 0).tap()
     }
 
+    /// KHANDAQ (redesign v2, C10): the verb of the kit's confirmation card (Reset link, Log out, Delete the profile).
+    private func confirmCard() {
+        let verb = app.buttons["air.confirm.verb"]
+        XCTAssertTrue(verb.waitForExistence(timeout: 5), "no question before the action")
+        verb.tap()
+    }
+
     private func cancelSheet() {
         let sheet = app.sheets.element(boundBy: 0)
         XCTAssertTrue(sheet.waitForExistence(timeout: 5), "no action sheet")
         sheet.buttons.matching(NSPredicate(format: "label IN %@", Self.cancelTitles)).element(boundBy: 0).tap()
         waitUntilGone(sheet)
+    }
+
+    /// The PIN of a lock these walks set: six digits, as a new lock has (task 18, I3), none of the weak ones.
+    static let lockPin = "246813"
+
+    /// KHANDAQ (task 18, I4): Settings > Privacy > Lock, where the PIN rows are on every client.
+    private func openLockSettings() {
+        openSettingsSection("settings.privacy")
+        let lock = app.buttons["air.settings.privacy.lock"]
+        XCTAssertTrue(lock.waitForExistence(timeout: 5), "no Lock in Privacy")
+        scrollUntilHittable(lock)
+        lock.tap()
+        XCTAssertTrue(app.switches["air.security.pin"].waitForExistence(timeout: 5), "Lock did not open")
+    }
+
+    /// A new lock set on its open sheet: the PIN twice, then its recovery key kept (task 18, I11).
+    private func setNewLockPin() {
+        pressPin(Self.lockPin)
+        pressPin(Self.lockPin)
+        keepRecoveryKey()
+    }
+
+    /// The recovery key a new lock shows once: "I wrote it down".
+    private func keepRecoveryKey() {
+        let kept = app.buttons["air.lock.recovery.kept"]
+        if kept.waitForExistence(timeout: 8) {
+            auditShot("recovery-key")
+            kept.tap()
+            waitUntilGone(kept, timeout: 5)
+        }
     }
 
     /// Opens You and its security page ("Password and PIN").
@@ -4471,7 +5952,7 @@ extension SwipeAndLanguageUITests {
         XCTAssertTrue(logout.waitForExistence(timeout: 5), "You did not open")
         scrollUntilHittable(logout)
         logout.tap()
-        confirmSheet()
+        confirmCard()
         XCTAssertTrue(app.textFields["air.signin.name"].waitForExistence(timeout: 20), "Log out did not open sign-in")
         XCTAssertFalse(app.airCommand.exists, "Log out went straight back in")
     }
@@ -4536,16 +6017,20 @@ extension SwipeAndLanguageUITests {
         XCTAssertFalse(app.secureTextFields["air.password.old"].exists, "a profile without a password has no old one")
         auditShot("a-password-set")
         app.navigationBars.buttons[appString("alert_cancel", lang)].tap()
-        let export = app.buttons["air.security.export"]
-        XCTAssertTrue(export.waitForExistence(timeout: 5), "no Export on the security page")
-        scrollUntilHittable(export)
+        // Export is in Settings > Profile transfer alone (task 18, I4).
+        XCTAssertFalse(app.buttons["air.security.export"].exists, "Export is still on the security page")
+        app.navigationBars.buttons["BackButton"].tap()
+        openSettingsSection("settings.transfer")
+        let export = app.buttons["settings.export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 5), "no Export in Profile transfer")
         export.tap()
         XCTAssertTrue(app.sheets.element(boundBy: 0).waitForExistence(timeout: 5), "Export of a profile without a password does not ask")
         auditShot("a-export-needs-password")
         confirmSheet()
         XCTAssertTrue(app.secureTextFields["air.password.new"].waitForExistence(timeout: 5), "Set password from Export did not open the page")
         app.navigationBars.buttons[appString("alert_cancel", lang)].tap()
-        app.navigationBars.buttons["BackButton"].tap()
+        app.returnToAir()
+        app.buttons["air.you"].tap()
 
         // 5. You says what Log out means for it; its sign-in is the name and one button.
         let logout = app.buttons["air.you.logout"]
@@ -4612,23 +6097,31 @@ extension SwipeAndLanguageUITests {
         auditShot("a-password-change")
         app.navigationBars.buttons[appString("alert_cancel", lang)].tap()
 
-        // 9. PIN: set and confirm it, then the lock screen, a wrong PIN and the right one.
+        // 9. PIN, on Settings > Privacy > Lock (task 18, I4): set and confirm it, its recovery key, then the lock
+        // screen, a wrong PIN and the right one.
+        app.navigationBars.buttons["BackButton"].tap()
+        openLockSettings()
         let pinSwitch = app.switches["air.security.pin"]
         XCTAssertTrue(pinSwitch.waitForExistence(timeout: 5), "no PIN switch")
         pinSwitch.tap()
         XCTAssertTrue(app.buttons["1"].waitForExistence(timeout: 5), "no PIN keypad")
         auditShot("a-pin-set")
-        pressPin("1234")
+        pressPin(Self.lockPin)
         auditShot("a-pin-confirm")
-        pressPin("1234")
+        pressPin(Self.lockPin)
+        keepRecoveryKey()
+        // The interval of a first lock is 1 minute; at once, so that the lock comes back with the app.
+        app.buttons["air.security.lock"].tap()
+        app.descendants(matching: .any)["air.security.lock.Immediately"].tap()
         XCUIDevice.shared.press(.home)
         sleep(2)
         app.activate()
         XCTAssertTrue(app.descendants(matching: .any)["air.pin.lock"].waitForExistence(timeout: 10), "no lock screen after coming back")
         auditShot("a-pin-lock")
-        pressPin("0000")
+        pressPin("000001")
         auditShot("a-pin-wrong")
-        pressPin("1234")
+        sleep(1)
+        pressPin(Self.lockPin)
 
         // The PIN goes off again, so the next walks open without it.
         let onSwitch = app.switches["air.security.pin"]
@@ -5053,4 +6546,594 @@ extension SwipeAndLanguageUITests {
         while Date() < deadline
         return false
     }
+}
+
+// MARK: - The promo films (20.12.2026)
+
+/// The films of a promo run (testPromoWalks): the requests to the run that films, and the moments of each film.
+private struct PromoReel {
+    let dir: String
+
+    /// Leaves <name>.request in the run's folder and waits until the run has done what it asks and taken it away.
+    func ask(_ name: String, timeout: TimeInterval = 30) -> Bool {
+        let request = (dir as NSString).appendingPathComponent(name + ".request")
+        guard FileManager.default.createFile(atPath: request, contents: Data()) else {
+            return false
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while FileManager.default.fileExists(atPath: request), Date() < deadline {
+            usleep(100_000)
+        }
+        return !FileManager.default.fileExists(atPath: request)
+    }
+
+    /// A moment of `film`, a line of <film>.marks: the time (seconds since 1970), a tab, what happens on the screen,
+    /// with its words as the screen shows them.
+    func mark(_ film: String, _ what: String) {
+        let line = String(format: "%.3f", Date().timeIntervalSince1970) + "\t" + what + "\n"
+        guard let data = line.data(using: .utf8) else {
+            return
+        }
+        let path = (dir as NSString).appendingPathComponent(film + ".marks")
+        guard let handle = FileHandle(forWritingAtPath: path) else {
+            FileManager.default.createFile(atPath: path, contents: data)
+            return
+        }
+        handle.seekToEndOfFile()
+        handle.write(data)
+        handle.closeFile()
+    }
+}
+
+extension SwipeAndLanguageUITests {
+    /// What the films type, in the language of the run, and the caption of Bilal's album (setUp).
+    fileprivate struct PromoTexts {
+        let ownName: String
+        let requestMessage: String
+        let reply: String
+        let groupWords: String
+        let albumCaption: String
+    }
+
+    fileprivate static let promoTexts: [String: PromoTexts] = [
+        "en": PromoTexts(ownName: "Yusuf", requestMessage: "Hi! It's Yusuf", reply: "See you on Saturday!",
+                         groupWords: "are you in?", albumCaption: "The view from the pass"),
+        "ru": PromoTexts(ownName: "Юсуф", requestMessage: "Привет! Это Юсуф", reply: "До субботы!",
+                         groupWords: "ты с нами?", albumCaption: "Вид с перевала"),
+    ]
+
+    /// The way out of a question of the system, in the languages of the films: never Allow. iOS writes the English one
+    /// with the typographic apostrophe: with the straight one alone nothing matched, and XCTest's own handler of a
+    /// question nobody answers tapped Allow.
+    fileprivate static let promoDeclineTitles = ["Don’t Allow", "Don't Allow", "Не разрешать", "Not Now", "Не сейчас"]
+
+    /// KHANDAQ (20.12.2026, the owner's promo films: _work/promo/SCRIPTS-ru.md and SCRIPTS-en.md, films 1 to 4): the
+    /// walks the run films, each into a file of its own, at the pace of a person: a second or so a step, a name typed a
+    /// letter at a time. KHANDAQ_UITEST_LANG names the language (en or ru), KHANDAQ_PROMO_DIR the folder of the
+    /// requests to the run and of the moments of each film (PromoReel): the run films the simulator from
+    /// <film>.start.request to <film>.stop.request. First it refuses the app the microphone (prepare.request): no film
+    /// is made without that. setUp launched nothing, so the first film starts on the home screen, before the first
+    /// launch of a new install. The look goes last and nothing is put back: in the first window of 20.12 the put-back,
+    /// three quick taps of which the first rebuilds the app, left the app never at rest, and the films after it unmade.
+    /// KHANDAQ_PROMO_FILMS, when given, names the films to make (01-signup,04g-language,...): the sign-up is walked
+    /// unfilmed when not named, since every film needs its profile; the other films not named are left out.
+    func testPromoWalks() {
+        let env = ProcessInfo.processInfo.environment
+        let lang = env["KHANDAQ_UITEST_LANG"] ?? "en"
+        guard let dir = env["KHANDAQ_PROMO_DIR"], !dir.isEmpty, let texts = Self.promoTexts[lang],
+              let people = Self.demoPeople[lang], let groups = Self.groupWalkTexts[lang] else {
+            XCTFail("the run needs KHANDAQ_PROMO_DIR and the language of the films (en or ru)")
+            return
+        }
+        // A step that fails spoils its film alone: the walk goes on to the next ones. A question of the system that
+        // stands in the way is declined, never allowed.
+        continueAfterFailure = true
+        addUIInterruptionMonitor(withDescription: "The system's questions, declined") { alert -> Bool in
+            for title in Self.promoDeclineTitles where alert.buttons[title].exists {
+                alert.buttons[title].tap()
+                return true
+            }
+            return false
+        }
+        let reel = PromoReel(dir: dir)
+        guard reel.ask("prepare", timeout: 60) else {
+            XCTFail("the run did not refuse the app the microphone: no film without that")
+            return
+        }
+        let named = (env["KHANDAQ_PROMO_FILMS"] ?? "").split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        promoChosen = named.isEmpty ? nil : Set(named)
+        answerNotificationsOffCamera()
+        filmSignUp(reel, lang: lang, name: texts.ownName)
+        enterAfterSignUp()
+        if promoWants("02-add-contact") {
+            filmAddContact(reel, lang: lang, message: texts.requestMessage)
+        }
+        if promoWants("04a-chats") {
+            filmChats(reel)
+        }
+        if promoWants("04b-reply-reaction") {
+            XCTAssertTrue(openConversation(with: people.amina), "no conversation with \(people.amina)")
+            filmReplyAndReaction(reel, lang: lang, words: demoString("demo_s2_amina_7", lang), reply: texts.reply)
+        }
+        if promoWants("04c-album") {
+            XCTAssertTrue(openConversation(with: people.bilal), "no conversation with \(people.bilal)")
+            filmAlbum(reel, lang: lang)
+        }
+        if promoWants("04d-mention") {
+            XCTAssertTrue(openGroup(named: groups.founderGroup), "no group \(groups.founderGroup)")
+            filmMention(reel, member: people.bilal, words: texts.groupWords)
+        }
+        if promoWants("03-call") {
+            XCTAssertTrue(openConversation(with: people.bilal), "no conversation with \(people.bilal)")
+            filmCall(reel)
+        }
+        if promoWants("04g-language") {
+            filmLanguage(reel, lang: lang)
+        }
+        if promoWants("04f-lock") {
+            filmLock(reel, lang: lang)
+        }
+        if promoWants("04e-appearance") {
+            filmAppearance(reel, lang: lang)
+        }
+    }
+
+    /// Whether the run makes the film `name` (KHANDAQ_PROMO_FILMS).
+    private func promoWants(_ name: String) -> Bool {
+        return promoChosen?.contains(name) ?? true
+    }
+
+    /// The system's question of notifications, answered before any film: iOS asks it only while it has no answer, at
+    /// the first start of an install, so the filmed start after it comes without it (in the first window of 20.12 it
+    /// stood over the first screen for four seconds). Declined, as every question of the system in these films.
+    private func answerNotificationsOffCamera() {
+        app.launch()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let question = springboard.alerts.firstMatch
+        if question.waitForExistence(timeout: 15) {
+            for title in Self.promoDeclineTitles where question.buttons[title].exists {
+                question.buttons[title].tap()
+                break
+            }
+            XCTAssertTrue(question.waitForNonExistence(timeout: 5), "the question of notifications stayed")
+        }
+        app.terminate()
+    }
+
+    /// Films `body` into <name>.mp4: the run starts filming, the first screen stands a moment, `body` marks its moments
+    /// as it goes, the last screen stands a moment more, and the run saves the film. A film the run does not make
+    /// (KHANDAQ_PROMO_FILMS) is walked as it is, unfilmed.
+    private func shoot(_ name: String, _ reel: PromoReel, first: String, hold: TimeInterval = 1.2,
+                       _ body: (_ mark: (String) -> Void) -> Void) {
+        guard promoWants(name) else {
+            body { _ in }
+            return
+        }
+        XCTAssertTrue(reel.ask(name + ".start"), "the run did not start filming \(name)")
+        reel.mark(name, first)
+        promoPause(hold)
+        body { reel.mark(name, $0) }
+        promoPause(1.5)
+        reel.mark(name, "the end")
+        XCTAssertTrue(reel.ask(name + ".stop", timeout: 40), "the run did not save \(name)")
+    }
+
+    /// Film 1, the sign-up (15 s): the home screen and the app opening, the name typed, the password skipped, the ID
+    /// ready with its QR code. The test starts the app, as every walk does: a tap on its icon would start it without
+    /// the demo world, so none is made.
+    private func filmSignUp(_ reel: PromoReel, lang: String, name ownName: String) {
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let icon = springboard.icons["Khandaq"].firstMatch
+        // The page of the home screen that holds the icon, when the system put it on one.
+        var pages = 0
+        while icon.exists, !icon.isHittable, pages < 4 {
+            springboard.swipeLeft()
+            pages += 1
+            sleep(1)
+        }
+        let first = icon.exists && icon.isHittable ? "the home screen with the Khandaq icon" : "the home screen"
+        shoot("01-signup", reel, first: first, hold: 1.8) { mark in
+            mark("the app opens (the test starts it: no tap on the icon)")
+            app.launch()
+            launchedAt = Date()
+            let nameField = app.textFields["air.first.name"]
+            XCTAssertTrue(nameField.waitForExistence(timeout: 20), "no first launch:\n\(app.debugDescription)")
+            mark("screen «\(appString("air_first_name_title", lang))»")
+            promoPause(1.2)
+            mark("tap the field «\(nameField.placeholderValue ?? "")»")
+            nameField.tap()
+            promoPause(0.5)
+            mark("typing «\(ownName)» a letter at a time")
+            typeAsAPerson(ownName, into: nameField)
+            promoPause(0.8)
+            let main = app.buttons["air.step.main"]
+            mark("tap «\(main.label)»")
+            main.tap()
+            let skip = app.descendants(matching: .any)["air.first.password.skip"]
+            XCTAssertTrue(skip.waitForExistence(timeout: 10), "no password page")
+            mark("screen «\(appString("air_first_password_title", lang))»")
+            promoPause(1.2)
+            mark("tap «\(skip.label)»")
+            skip.tap()
+            promoPause(0.8)
+            mark("tap «\(main.label)»")
+            main.tap()
+            XCTAssertTrue(app.buttons["air.first.share"].waitForExistence(timeout: 45), "no ID page")
+            mark("screen «\(appString("air_first_id_title", lang))»: the QR code and the ID")
+            promoPause(5)
+        }
+    }
+
+    /// From the ID page into the app, off the films: Done, and the system's question of notifications declined, so no
+    /// banner comes into a film.
+    private func enterAfterSignUp() {
+        let done = app.buttons["air.first.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "no Done on the ID page")
+        done.tap()
+        let question = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.element(boundBy: 0)
+        if question.waitForExistence(timeout: 8) {
+            let decline = question.buttons.matching(NSPredicate(format: "label IN %@", Self.promoDeclineTitles))
+            // Where its words are not known here, the way out of a question of the system stands first.
+            let way = decline.count > 0 ? decline.element(boundBy: 0) : question.buttons.element(boundBy: 0)
+            way.tap()
+            _ = question.waitForNonExistence(timeout: 5)
+        }
+        XCTAssertTrue(app.airCommand.waitForExistence(timeout: 30), "no list of chats after the first launch")
+        _ = app.dismissSavePasswordOffer(timeout: 2)
+        app.leaveCommandLine()
+        promoPause(1)
+    }
+
+    /// Film 2, a contact added (20 s): an ID typed into the line at the top opens New contact with it, a message with
+    /// the request, Send request, the request on its way, Done, the list again. Bilal is in the contacts of the demo
+    /// world already: the ID is of someone who is not. Nothing is pasted: the pasteboard of the simulator may be the
+    /// Mac's.
+    private func filmAddContact(_ reel: PromoReel, lang: String, message: String) {
+        let command = app.airCommand
+        XCTAssertTrue(command.waitForExistence(timeout: 10), "no command line")
+        shoot("02-add-contact", reel, first: "the list of chats", hold: 1.5) { mark in
+            mark("tap the line «\(command.placeholderValue ?? "")»")
+            command.tap()
+            promoPause(0.8)
+            mark("the ID goes into the line")
+            command.typeText(Self.stageThreeId)
+            let send = app.buttons["air.newContact.send"]
+            XCTAssertTrue(send.waitForExistence(timeout: 10), "the ID did not open New contact")
+            mark("screen «\(appString("air_new_contact", lang))» with the ID")
+            promoPause(1.8)
+            let words = app.textViews["air.newContact.message"]
+            mark("tap the field «\(words.label)»")
+            words.tap()
+            promoPause(0.6)
+            mark("typing «\(message)»")
+            typeAsAPerson(message, into: words)
+            promoPause(0.8)
+            mark("tap «\(send.label)»")
+            send.tap()
+            let sent = app.staticTexts["air.newContact.sentTitle"]
+            XCTAssertTrue(sent.waitForExistence(timeout: 10), "the request did not go")
+            mark("«\(sent.label)»")
+            promoPause(2.5)
+            let done = app.buttons["air.newContact.done"]
+            mark("tap «\(done.label)»")
+            done.tap()
+            XCTAssertTrue(command.waitForExistence(timeout: 10), "Done did not come back to the list")
+            mark("the list of chats again")
+        }
+    }
+
+    /// Film 4, the list of chats: the list, the people online, and all the chats again.
+    private func filmChats(_ reel: PromoReel) {
+        XCTAssertTrue(app.returnToAir(), "not on the list of chats")
+        let online = app.airPill(FilterName.online.rawValue)
+        let all = app.airPill(FilterName.all.rawValue)
+        XCTAssertTrue(online.waitForExistence(timeout: 5), "no filter pills")
+        shoot("04a-chats", reel, first: "the list of chats", hold: 1.8) { mark in
+            mark("tap «\(online.label)»: the people online")
+            online.tap()
+            promoPause(1.8)
+            mark("tap «\(all.label)»: all the chats")
+            all.tap()
+        }
+    }
+
+    /// Film 4, a chat with a reaction and a reply: a heart on Amina's message, then a swipe that answers it, and the
+    /// answer sent under its quote.
+    private func filmReplyAndReaction(_ reel: PromoReel, lang: String, words: String, reply: String) {
+        let bubble = app.textViews.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        let row = transcript().cells.containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10), "no message «\(words)»")
+        let field = app.textViews["air.chat.field"]
+        let send = app.buttons["air.chat.send"]
+        shoot("04b-reply-reaction", reel, first: "the chat «\(app.buttons["air.chat.title"].label)»") { mark in
+            mark("press and hold the message «\(words)»")
+            bubble.press(forDuration: 1.0)
+            let heart = promoReaction("❤️")
+            XCTAssertNotNil(heart, "no reactions over the message")
+            mark("the reactions over the message")
+            promoPause(0.8)
+            mark("tap ❤️")
+            heart?.tap()
+            promoPause(1.6)
+            mark("swipe the message «\(words)» to answer it")
+            dragRow(row.exists ? row : bubble, by: 160, towardStartEdge: true, rightToLeft: false)
+            XCTAssertTrue(replyHeader(lang).waitForExistence(timeout: 5), "the swipe did not answer «\(words)»")
+            promoPause(0.8)
+            field.tap()
+            mark("typing «\(reply)»")
+            typeAsAPerson(reply, into: field)
+            promoPause(0.6)
+            mark("tap «\(send.label)»")
+            send.tap()
+            XCTAssertTrue(isInConversation(reply), "the answer is not in the chat")
+            mark("the answer under the quote of «\(words)»")
+        }
+    }
+
+    /// Film 4, the album: Bilal's photos in the chat, the viewer on the first, two more by a swipe each, and back.
+    private func filmAlbum(_ reel: PromoReel, lang: String) {
+        let place = appString("media_album_counter_format", lang)
+            .replacingOccurrences(of: "%1$d", with: "1").replacingOccurrences(of: "%2$d", with: "4")
+        let label = appString("media_label_photo", lang) + ", " + place
+        let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10), "no album in the chat")
+        let close = app.buttons["media.gallery.close"]
+        let counter = app.staticTexts["media.gallery.album.counter"]
+        shoot("04c-album", reel, first: "the album in the chat «\(app.buttons["air.chat.title"].label)»") { mark in
+            mark("tap the first photo of the album")
+            tile.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 5), "the viewer did not open")
+            mark("the viewer: photo «\(counter.exists ? counter.label : place)»")
+            promoPause(1.6)
+            for _ in 0..<2 {
+                mark("swipe to the next photo")
+                app.swipeLeft()
+                promoPause(0.4)
+                mark("photo «\(counter.exists ? counter.label : "")»")
+                promoPause(1.0)
+            }
+            mark("tap «\(close.label)»: back to the chat")
+            close.tap()
+        }
+    }
+
+    /// Film 4, a mention in a group: "@" offers the members, Bilal chosen, the words after him, sent.
+    private func filmMention(_ reel: PromoReel, member: String, words: String) {
+        let field = app.textViews["air.chat.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no field in the group")
+        let offered = NSPredicate(format: "identifier == 'air.group.mention' AND label BEGINSWITH %@", member)
+        let row = app.descendants(matching: .any).matching(offered).firstMatch
+        let send = app.buttons["air.chat.send"]
+        shoot("04d-mention", reel, first: "the group «\(app.buttons["air.chat.title"].label)»") { mark in
+            mark("tap the field")
+            field.tap()
+            promoPause(0.8)
+            mark("typing «@»: the members of the group")
+            field.typeText("@")
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(member) among the members offered")
+            promoPause(1.4)
+            mark("tap «\(row.label)»")
+            row.tap()
+            promoPause(0.6)
+            mark("typing «\(words)»")
+            typeAsAPerson(words, into: field)
+            promoPause(0.6)
+            mark("tap «\(send.label)»")
+            send.tap()
+            promoPause(0.5)
+            mark("the message with the mention in the group")
+        }
+    }
+
+    /// Film 3, a call (15 s): the call from Bilal's chat, on with its timer, the microphone off, the speaker, the end.
+    /// The call's media are drawn (KHANDAQ_QA_CALL_MEDIA, setUp): no microphone, camera or audio session is opened.
+    private func filmCall(_ reel: PromoReel) {
+        let call = app.buttons["air.chat.call"]
+        XCTAssertTrue(call.waitForExistence(timeout: 10), "no call in the chat")
+        let end = app.buttons["air.call.end"]
+        let mic = app.buttons["air.call.mic"]
+        let speaker = app.buttons["air.call.speaker"]
+        shoot("03-call", reel, first: "the chat «\(app.buttons["air.chat.title"].label)»") { mark in
+            mark("tap the phone: the call")
+            call.tap()
+            XCTAssertTrue(end.waitForExistence(timeout: 8), "no call screen")
+            mark("the call: its timer goes")
+            promoPause(2.5)
+            mark("tap «\(mic.label)»: the microphone off")
+            mic.tap()
+            promoPause(1.4)
+            mark("tap «\(speaker.label)»")
+            speaker.tap()
+            promoPause(1.8)
+            mark("tap «\(end.label)»: the call ends")
+            end.tap()
+            XCTAssertTrue(app.buttons["air.chat.title"].waitForExistence(timeout: 8), "the call screen did not close")
+            mark("the chat again")
+        }
+    }
+
+    /// Film 4, the look: a theme chosen and applied, the dark theme, the black ground. The last film: nothing is put
+    /// back.
+    private func filmAppearance(_ reel: PromoReel, lang: String) {
+        openPromoSettingsRoot()
+        let row = app.buttons["settings.appearance"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no Appearance in Settings")
+        row.tap()
+        let card = app.descendants(matching: .any)["settings.theme-card.emerald"]
+        let apply = app.buttons["settings.theme-preview.apply"]
+        let dark = app.buttons["settings.theme.dark"]
+        let black = app.switches["settings.black"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "no themes")
+        shoot("04e-appearance", reel, first: "screen «\(appString("air_settings_appearance", lang))»") { mark in
+            mark("tap «\(card.label)»")
+            card.tap()
+            XCTAssertTrue(apply.waitForExistence(timeout: 5), "no Apply for the theme")
+            promoPause(1.4)
+            mark("tap «\(apply.label)»")
+            apply.tap()
+            promoPause(1.4)
+            mark("tap «\(dark.label)»: the dark theme")
+            dark.tap()
+            promoPause(1.8)
+            mark("tap «\(black.label)»: the black ground")
+            black.tap()
+            promoPause(1.2)
+        }
+    }
+
+    /// Film 4, the language: Arabic chosen in Settings, the app right to left, then the run's language again.
+    private func filmLanguage(_ reel: PromoReel, lang: String) {
+        openPromoSettingsRoot()
+        let row = app.buttons["settings.main.language"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no Language in Settings")
+        let arabic = app.buttons["settings.language.ar"]
+        let own = app.buttons["settings.language." + lang]
+        let chats = app.buttons["air.tab.chats"]
+        shoot("04g-language", reel, first: "screen «\(appString("settings_title", lang))»") { mark in
+            mark("tap «\(row.label)»")
+            row.tap()
+            XCTAssertTrue(arabic.waitForExistence(timeout: 5), "no Arabic among the languages")
+            promoPause(1.4)
+            mark("tap «\(arabic.label)»")
+            arabic.tap()
+            waitForTheLanguage(arabic)
+            mark("Settings in Arabic, right to left")
+            promoPause(1.8)
+            mark("tap «\(chats.label)»: the list of chats in Arabic")
+            chats.tap()
+            promoPause(2.0)
+            mark("tap «\(app.settingsTab.label)»")
+            app.settingsTab.tap()
+            promoPause(1.0)
+            mark("tap «\(row.label)»")
+            row.tap()
+            XCTAssertTrue(own.waitForExistence(timeout: 5), "no \(lang) among the languages")
+            promoPause(1.2)
+            let ownName = own.label
+            mark("tap «\(ownName)»")
+            own.tap()
+            waitForTheLanguage(own)
+            mark("Settings in «\(ownName)» again")
+        }
+    }
+
+    /// Film 4, the lock: a PIN set on Settings > Privacy > Lock, its recovery key kept, the lock at once, the app away
+    /// and back on the lock screen, the PIN, and the app again. The PIN stays: the look is filmed with it set (a
+    /// rebuild of the app for a theme asks no PIN), and the run removes the app after the films.
+    private func filmLock(_ reel: PromoReel, lang: String) {
+        openLockSettings()
+        let pin = app.switches["air.security.pin"]
+        let kept = app.buttons["air.lock.recovery.kept"]
+        let interval = app.buttons["air.security.lock"]
+        let immediately = app.descendants(matching: .any)["air.security.lock.Immediately"]
+        shoot("04f-lock", reel, first: "screen «\(appString("air_security_lock", lang))»") { mark in
+            mark("tap «\(pin.label)»")
+            pin.tap()
+            XCTAssertTrue(app.buttons["1"].waitForExistence(timeout: 5), "no PIN keypad")
+            mark("the keypad: a new PIN")
+            promoPause(0.8)
+            pressPinAsAPerson(Self.lockPin)
+            mark("the PIN again")
+            promoPause(0.6)
+            pressPinAsAPerson(Self.lockPin)
+            XCTAssertTrue(kept.waitForExistence(timeout: 8), "no recovery key")
+            mark("the recovery key")
+            promoPause(2.0)
+            mark("tap «\(kept.label)»")
+            kept.tap()
+            _ = kept.waitForNonExistence(timeout: 5)
+            promoPause(1.0)
+            mark("tap «\(interval.label)»")
+            interval.tap()
+            XCTAssertTrue(immediately.waitForExistence(timeout: 5), "no lock at once")
+            promoPause(0.8)
+            mark("tap «\(immediately.label)»")
+            immediately.tap()
+            promoPause(1.0)
+            mark("Home: the app goes to the background")
+            XCUIDevice.shared.press(.home)
+            promoPause(1.5)
+            mark("the app again: the lock screen")
+            app.activate()
+            let lock = app.descendants(matching: .any)["air.pin.lock"]
+            XCTAssertTrue(lock.waitForExistence(timeout: 10), "no lock screen")
+            promoPause(1.2)
+            mark("the PIN typed")
+            pressPinAsAPerson(Self.lockPin)
+            mark("the app open again")
+        }
+    }
+
+    /// The root of Settings: its tab, and back from what was pushed in it.
+    private func openPromoSettingsRoot() {
+        XCTAssertTrue(app.returnToAir(), "not on the list of chats")
+        app.settingsTab.tap()
+        let back = app.navigationBars.buttons["BackButton"]
+        for _ in 0..<4 where back.waitForExistence(timeout: 1) && back.isHittable {
+            back.tap()
+        }
+        XCTAssertTrue(app.otherElements["settings.root"].waitForExistence(timeout: 5), "Settings did not open")
+        promoPause(0.8)
+    }
+
+    /// Waits until the language picked from `option` has rebuilt the app: the session comes back on the tab it was on,
+    /// Settings (ActiveSessionCoordinator), or on the list of chats.
+    private func waitForTheLanguage(_ option: XCUIElement) {
+        _ = option.waitForNonExistence(timeout: 10)
+        let settingsRoot = app.otherElements["settings.root"]
+        let deadline = Date().addingTimeInterval(60)
+        while !settingsRoot.exists, !app.airCommand.exists, Date() < deadline {
+            _ = settingsRoot.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(settingsRoot.exists || app.airCommand.exists, "the app did not come back in its new language")
+    }
+
+    /// A quick reaction over the message held: the small button of `emoji`.
+    private func promoReaction(_ emoji: String) -> XCUIElement? {
+        let deadline = Date().addingTimeInterval(4)
+        repeat {
+            for candidate in app.buttons.matching(NSPredicate(format: "label == %@", emoji)).allElementsBoundByIndex
+                where candidate.exists && candidate.isHittable {
+                let box = candidate.frame
+                if box.width <= 60, box.height <= 60 {
+                    return candidate
+                }
+            }
+            usleep(200_000)
+        }
+        while Date() < deadline
+        return nil
+    }
+
+    /// Types `text` into `field` a letter at a time, as a person does.
+    private func typeAsAPerson(_ text: String, into field: XCUIElement) {
+        for character in text {
+            field.typeText(String(character))
+            usleep(120_000)
+        }
+    }
+
+    /// The PIN pressed a digit at a time, as a person does.
+    private func pressPinAsAPerson(_ pin: String) {
+        for digit in pin {
+            let key = app.buttons[String(digit)]
+            XCTAssertTrue(key.waitForExistence(timeout: 3), "no key \(digit)")
+            key.tap()
+            usleep(250_000)
+        }
+        usleep(600_000)
+    }
+
+    /// The pause of a person between two steps.
+    private func promoPause(_ seconds: TimeInterval) {
+        usleep(useconds_t(seconds * 1_000_000))
+    }
+}
+
+/// The identifier the app gives the title of a bar (AirBarTitle.identifier): the UI tests do not link the app's code.
+private enum AirBarTitleIdentifier {
+    static let value = "air.bar.title"
 }

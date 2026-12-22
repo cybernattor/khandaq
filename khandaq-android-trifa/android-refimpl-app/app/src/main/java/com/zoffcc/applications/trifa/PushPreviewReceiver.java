@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.preference.PreferenceManager;
 
 import com.zoffcc.applications.sorm.FriendList;
+import com.zoffcc.applications.sorm.GroupDB;
 
 import org.khandaq.messenger.R;
 
@@ -64,7 +65,14 @@ public final class PushPreviewReceiver
         /** That chat is muted on this device. */
         MUTED,
         /** New-message notifications are off. */
-        NOTIFICATIONS_OFF
+        NOTIFICATIONS_OFF,
+        /**
+         * KHANDAQ (parity GRP-08): a group preview that does not say it mentions us, with Only when someone mentions you
+         * on (docs/DESIGN-group-mentions-hidden.md section 4). Tox is woken all the same; the message decides.
+         */
+        NOT_A_MENTION,
+        /** KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md, A call): a call's wake from a contact whose call is there. */
+        CALL_THERE
     }
 
     private PushPreviewReceiver()
@@ -115,6 +123,16 @@ public final class PushPreviewReceiver
         }
     }
 
+    /**
+     * KHANDAQ (NOT-03): whether a call with the contact rings or goes on in the app, by the call's state and the key of
+     * whom it is with (Callstate): ours to them or theirs to us.
+     */
+    static boolean callWith(final String senderKey, final int callState, final String callFriendKey)
+    {
+        return (callState != 0) && (senderKey != null) && (callFriendKey != null)
+               && senderKey.equalsIgnoreCase(callFriendKey);
+    }
+
     /** Wakes a running Tox, as WakePush does; a Tox that does not run starts when the notification is tapped. */
     private static void nudge(final Context context)
     {
@@ -122,6 +140,8 @@ public final class PushPreviewReceiver
         {
             if (TrifaToxService.is_tox_started)
             {
+                // KHANDAQ (RU 2026-11, C5): a push came through, so restricted-network passes go at full speed.
+                TrifaToxService.on_push_wake();
                 final Intent wake = new Intent(WakePush.WAKE_ACTION);
                 wake.setPackage(context.getPackageName());
                 context.sendBroadcast(wake);
@@ -155,6 +175,12 @@ public final class PushPreviewReceiver
         {
             return Outcome.UNREADABLE;
         }
+        // The call is there already: its screen and its notification say it.
+        if (PushPreviewPayload.KIND_CALL.equals(p.kind)
+            && callWith(senderKey, Callstate.state, Callstate.friend_pubkey))
+        {
+            return Outcome.CALL_THERE;
+        }
 
         // The app keeps a friend's chat under the friend's key and a group's under its chat id, lowercase.
         final String chatKey = (p.groupId != null) ? p.groupId.toLowerCase(Locale.ROOT) : senderKey;
@@ -163,7 +189,9 @@ public final class PushPreviewReceiver
             return Outcome.MUTED;
         }
         final SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);
+        // KHANDAQ (task 18, A6): the level Off is notifications off too (DESIGN-spaces.md 9.2).
         if (!settings.getBoolean("notifications_new_message", true)
+            || (NotificationPreference.level(settings) == NotifyLevel.OFF)
             || !NotificationManagerCompat.from(context).areNotificationsEnabled())
         {
             return Outcome.NOTIFICATIONS_OFF;
@@ -172,13 +200,31 @@ public final class PushPreviewReceiver
         {
             return Outcome.CHAT_OPEN;
         }
+        // KHANDAQ (parity GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 3): the contact is a member hidden
+        // here in that group, as its 190/02 set tells. Only while the profile's database is open: a process the push
+        // started knows nobody hidden, and the 190/03 set already keeps the member's messages from waking us.
+        if ((p.groupId != null)
+            && GroupMessageWakes.presenceNamesOneOf(p.groupId, GroupHiddenMembers.keysIn(p.groupId),
+                                                    PushPreviewStore.presenceOf(context, senderKey)))
+        {
+            return Outcome.MUTED;
+        }
+        if ((p.groupId != null)
+            && !GroupAttention.previewAlerts(p.kind, p.mention,
+                                             NotificationPreference.readOr(settings, GroupAttention.PREF_MENTIONS_ONLY,
+                                                                           false)))
+        {
+            return Outcome.NOT_A_MENTION;
+        }
 
         final NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null)
         {
             return Outcome.UNREADABLE;
         }
-        final String localName = (p.senderName == null) ? localName(senderKey) : null;
+        // KHANDAQ (docs/NAMES.md §9): the names this device has come first, whatever the preview says.
+        final String localName = localName(senderKey);
+        final String localGroupName = (p.groupId != null) ? localGroupName(p.groupId) : null;
         final SharedPreferences seen = PushPreviewSeen.prefs(context);
         final PushPreviewSeen.Event event = PushPreviewSeen.forPreview(senderKey, p);
         final long nowMs = System.currentTimeMillis();
@@ -193,8 +239,8 @@ public final class PushPreviewReceiver
             {
                 return Outcome.ALREADY_SHOWN;
             }
-            final PushPreviewText.Shown shown = PushPreviewText.select(
-                    p, localName, settings.getBoolean("notification_show_content", true), nowMs / 1000L,
+            final PushPreviewText.Shown shown = PushPreviewText.selectAt(
+                    p, localName, localGroupName, NotificationPreference.level(settings), nowMs / 1000L,
                     labels(context));
             post(context, nm, settings, chatKey, shown, event, (held != null) ? held : new ArrayList<String>());
             PushPreviewSeen.SHARED.pushShown(seen, event, nowMs);
@@ -226,10 +272,39 @@ public final class PushPreviewReceiver
     }
 
     /**
-     * The name the sender has on this device, for a preview without one: only from a database that is already open,
-     * and only as long as LOCAL_NAME_WAIT_MS, since the lock of that database may be held by something slow.
+     * The name the sender has on this device (alias, else name, cleaned; docs/NAMES.md §9): only from a database that
+     * is already open, and only as long as LOCAL_NAME_WAIT_MS, since the lock of that database may be held by
+     * something slow.
      */
     private static String localName(final String senderKey)
+    {
+        return lookUp(() -> {
+            final List<FriendList> found = TrifaToxService.orma.selectFromFriendList().
+                    tox_public_key_stringEq(senderKey).toList();
+            if ((found == null) || found.isEmpty())
+            {
+                return null;
+            }
+            final FriendList f = found.get(0);
+            return HelperFriend.display_name_from_friendlist(f, f.tox_public_key_string);
+        });
+    }
+
+    /** The name a group has on this device (its stored name, display-safe), under the same limits. */
+    private static String localGroupName(final String groupId)
+    {
+        return lookUp(() -> {
+            final List<GroupDB> found = TrifaToxService.orma.selectFromGroupDB().
+                    group_identifierEq(groupId.toLowerCase(Locale.ROOT)).toList();
+            if ((found == null) || found.isEmpty())
+            {
+                return null;
+            }
+            return HelperGroup.group_display_text(HelperGroup.get_group_display_name(groupId, found.get(0).name));
+        });
+    }
+
+    private static String lookUp(final java.util.concurrent.Callable<String> query)
     {
         if (TrifaToxService.orma == null)
         {
@@ -238,16 +313,7 @@ public final class PushPreviewReceiver
         Future<String> lookup = null;
         try
         {
-            lookup = LOCAL_NAME.submit(() -> {
-                final List<FriendList> found = TrifaToxService.orma.selectFromFriendList().
-                        tox_public_key_stringEq(senderKey).toList();
-                if ((found == null) || found.isEmpty())
-                {
-                    return null;
-                }
-                final FriendList f = found.get(0);
-                return ((f.alias_name != null) && !f.alias_name.trim().isEmpty()) ? f.alias_name : f.name;
-            });
+            lookup = LOCAL_NAME.submit(query);
             return lookup.get(LOCAL_NAME_WAIT_MS, TimeUnit.MILLISECONDS);
         }
         catch (Exception e)
@@ -265,23 +331,37 @@ public final class PushPreviewReceiver
                              final String chatKey, final PushPreviewText.Shown shown,
                              final PushPreviewSeen.Event event, final ArrayList<String> held)
     {
-        // The defaults the running app ends up with (MainActivity.onResume); the vibration has no switch of its own.
+        // The defaults the running app ends up with (MainActivity.onResume). KHANDAQ (sounds v2, 30.11): the vibration
+        // setting with the ringer mode of this moment (docs/SOUNDS.md, rule 12), as MainApplication loaded it.
         final boolean sound = settings.getBoolean("notifications_new_message_sound", true);
-        final boolean vibrate = settings.getBoolean("notifications_new_message_vibrate", true);
+        final boolean vibrate = KhandaqVibration.vibratesNow(context);
 
-        final NotificationCompat.Builder b = new NotificationCompat.Builder(
-                context, HelperMsgNotification.message_channel_id(context, nm, sound, vibrate));
+        // KHANDAQ (sounds v2, 30.11): the chat's own sound, as the app last copied it (docs/SOUNDS.md, rule 10).
+        final String chatSound = PushPreviewStore.chatSound(context, chatKey);
+        final NotificationCompat.Builder b = NotificationGroup.builder(
+                context, nm, HelperMsgNotification.message_channel_id(context, nm, sound, vibrate, chatKey, shown.title,
+                                                                      chatSound));
         b.setContentIntent(HelperMsgNotification.open_chat_pending_intent(context, chatKey));
-        b.setSmallIcon(R.drawable.circle_orange);
+        // KHANDAQ (redesign v2, C12): the app's mark in the accent, as the notification the app shows itself.
+        b.setSmallIcon(R.drawable.ic_stat_khandaq);
+        b.setColor(AirUi.color(context, R.color.kq_accent));
         b.setPriority(NotificationCompat.PRIORITY_HIGH);
         b.setCategory(NotificationCompat.CATEGORY_MESSAGE);
         b.setLights(Color.parseColor("#ffce00"), 500, 500);
-        if (vibrate)
+        if (ChatSound.VIBRATE.equals(chatSound) || (vibrate && !ChatSound.NONE.equals(chatSound)))
         {
             b.setVibrate(new long[]{100, 300});
         }
+        // KHANDAQ (sounds, 29.11): as on the Tox path, a call, the burst limit and a reaction keep it without its sound
+        // (docs/SOUNDS.md, rules 1, 4 and 6).
+        if (sound && (KhandaqSounds.messageArrived(0L, event.reaction, false, true, chatSound)
+                      != SoundPolicy.Sound.NOTIFICATION))
+        {
+            b.setSilent(true);
+        }
         b.setContentTitle(shown.title);
-        final String body = shown.messageText ? HelperMsgNotification.trim_message_preview(shown.body) : shown.body;
+        final String body = shown.messageText ? HelperMsgNotification.trim_message_preview(context, shown.body)
+                                              : shown.body;
         b.setContentText(body);
         b.setStyle(new NotificationCompat.BigTextStyle().bigText(body));
         b.setAutoCancel(true);
@@ -293,7 +373,7 @@ public final class PushPreviewReceiver
         HelperMsgNotification.put_push_preview_marks(b, marks);
 
         final Notification notification = b.build();
-        HelperMsgNotification.post_msg_notification(nm, chatKey, notification);
+        HelperMsgNotification.post_msg_notification(context, nm, chatKey, notification);
     }
 
     /** The words of push previews and reaction notifications, from the app's resources. */
@@ -308,6 +388,19 @@ public final class PushPreviewReceiver
             }
 
             @Override
+            public String album(final int count, final int videos)
+            {
+                return MediaAlbum.alertText(count, videos, null, MediaAlbumUi.words(context));
+            }
+
+            @Override
+            public String forwardedFrom(final String name)
+            {
+                return name.isEmpty() ? context.getString(R.string.chat_forwarded_noname)
+                                      : context.getString(R.string.chat_forwarded_from_format, name);
+            }
+
+            @Override
             public String newMessage()
             {
                 return context.getString(R.string.push_preview_new_message);
@@ -317,6 +410,24 @@ public final class PushPreviewReceiver
             public String newReaction()
             {
                 return context.getString(R.string.push_preview_new_reaction);
+            }
+
+            @Override
+            public String newFile()
+            {
+                return context.getString(R.string.air_notify_new_file);
+            }
+
+            @Override
+            public String incomingCall()
+            {
+                return context.getString(R.string.air_call_incoming);
+            }
+
+            @Override
+            public String missedCall()
+            {
+                return context.getString(R.string.air_call_missed);
             }
 
             @Override
@@ -346,7 +457,7 @@ public final class PushPreviewReceiver
             @Override
             public String fileNamed(final String name)
             {
-                return context.getString(R.string.push_preview_file_named, name);
+                return context.getString(R.string.push_preview_file_named, NameRules.isolate(name));
             }
 
             @Override

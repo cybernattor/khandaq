@@ -5,7 +5,9 @@ import org.khandaq.messenger.R;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.text.Spannable;
 import android.text.style.ForegroundColorSpan;
@@ -19,6 +21,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.annotation.ColorInt;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.content.ContextCompat;
@@ -36,11 +39,9 @@ import com.zoffcc.applications.sorm.Message;
 
 import de.hdodenhof.circleimageview.CircleImageView;
 
-import java.text.BreakIterator;
 
 import static com.zoffcc.applications.trifa.HelperGeneric.dp2px;
 import static com.zoffcc.applications.trifa.HelperGeneric.hash_to_bucket;
-import static com.zoffcc.applications.trifa.HelperGeneric.isColorDarkBrightness;
 import static com.zoffcc.applications.trifa.HelperGeneric.normalize_chat_input_text;
 import static com.zoffcc.applications.trifa.MainActivity.VFS_ENCRYPT;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FRIEND_AVATAR_FILENAME;
@@ -52,8 +53,6 @@ import static com.zoffcc.applications.trifa.TrifaToxService.orma;
 
 final class ChatBubbleUiHelper
 {
-    /** Telegram-style sticker messages: 1–3 emoji only, no bubble background. */
-    private static final int STICKER_EMOJI_MAX_COUNT = 3;
     /**
      * KHANDAQ (#F5): a genuine friend avatar is loadable whenever we have a saved VFS path+file.
      * This USED to also reject FRIEND_AVATAR_FILENAME to hide auto-generated identicons — but
@@ -69,14 +68,6 @@ final class ChatBubbleUiHelper
 
     private ChatBubbleUiHelper()
     {
-    }
-
-    static void apply_chat_screen_background(final View view)
-    {
-        if (view != null)
-        {
-            view.setBackgroundColor(ContextCompat.getColor(view.getContext(), R.color.tg_chat_screen_bg));
-        }
     }
 
     static GradientDrawable create_incoming_bubble_drawable(final Context context)
@@ -98,14 +89,14 @@ final class ChatBubbleUiHelper
         if (outgoing)
         {
             shape.setCornerRadii(new float[]{radius, radius, radius, radius, tail, tail, radius, radius});
-            shape.setColor(ContextCompat.getColor(context, R.color.tg_bubble_outgoing));
+            shape.setColor(AirUi.color(context, R.color.kq_bubble_own));
         }
         else
         {
             shape.setCornerRadii(new float[]{radius, radius, radius, radius, radius, radius, tail, tail});
-            shape.setColor(ContextCompat.getColor(context, R.color.tg_bubble_incoming));
-            final int stroke = ContextCompat.getColor(context, R.color.tg_bubble_incoming_stroke);
-            if (Color.alpha(stroke) > 0 && stroke != ContextCompat.getColor(context, R.color.tg_bubble_incoming))
+            shape.setColor(AirUi.color(context, R.color.kq_bubble_other));
+            final int stroke = AirUi.color(context, R.color.kq_line);
+            if (Color.alpha(stroke) > 0 && stroke != AirUi.color(context, R.color.kq_bubble_other))
             {
                 shape.setStroke((int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f,
                         context.getResources().getDisplayMetrics()), stroke);
@@ -231,6 +222,7 @@ final class ChatBubbleUiHelper
         }
     }
 
+    /** The picture of a file, square: its bubble cuts it (#102). */
     static void style_media_preview(final View preview)
     {
         if (preview == null)
@@ -245,42 +237,11 @@ final class ChatBubbleUiHelper
             ((ImageView) preview).setScaleType(ImageView.ScaleType.CENTER_CROP);
             ((ImageView) preview).setAdjustViewBounds(true);
         }
-
-        final Context context = preview.getContext();
-        final int radius = media_corner_radius_px(context);
-        View clipTarget = preview;
-        if (preview.getParent() instanceof ViewGroup)
-        {
-            final ViewGroup parent = (ViewGroup) preview.getParent();
-            if (parent.findViewById(R.id.ft_media_info_bar) != null)
-            {
-                clipTarget = parent;
-            }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
-        {
-            final View target = clipTarget;
-            target.setClipToOutline(true);
-            target.setOutlineProvider(new ViewOutlineProvider()
-            {
-                @Override
-                public void getOutline(final View view, final Outline outline)
-                {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
-                }
-            });
-        }
-    }
-
-    static int media_corner_radius_px(final Context context)
-    {
-        return (int) context.getResources().getDimension(R.dimen.tg_bubble_radius);
     }
 
     // KHANDAQ (Figma): photo/video bubbles hug the media at a sane size instead of filling the row
     // full-width with letterbox. Glide loads with .override(these) + FitCenter so the bitmap is the
-    // final fitted size (≤ max), and the preview view wraps to it.
+    // final fitted size (≤ max). The bubble cuts its corners (#102, AirBubbleLayout).
     // KHANDAQ: bumped up — photos looked too small (capped ~62% of screen width). Bigger, closer
     // to Telegram (~70-75% width) while still leaving the bubble margins.
     static final int MEDIA_THUMB_MAX_W_DP = 300;
@@ -389,12 +350,14 @@ final class ChatBubbleUiHelper
             return;
         }
         final Context context = textView.getContext();
-        final int textColor = ContextCompat.getColor(context, R.color.tg_bubble_text);
+        final int textColor = AirUi.color(context,
+                outgoing ? R.color.kq_bubble_own_ink : R.color.kq_bubble_other_ink);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                 context.getResources().getDimension(R.dimen.tg_bubble_text_size));
         textView.setTextColor(textColor);
         force_spannable_text_color(textView, textColor);
-        final int linkColor = ContextCompat.getColor(context, R.color.tg_bubble_link);
+        final int linkColor = AirUi.color(context,
+                outgoing ? R.color.kq_bubble_own_link : R.color.kq_bubble_other_link);
         textView.setMentionModeColor(linkColor);
         textView.setHashtagModeColor(linkColor);
         textView.setUrlModeColor(linkColor);
@@ -404,6 +367,7 @@ final class ChatBubbleUiHelper
         textView.setLinkTextColor(linkColor);
     }
 
+    /** One to three emoji and nothing else (AirLargeEmoji), each one the app's set draws: a large emoji (#102). */
     static boolean is_sticker_style_emoji_message(@Nullable final CharSequence rawText)
     {
         if (rawText == null)
@@ -411,32 +375,29 @@ final class ChatBubbleUiHelper
             return false;
         }
         final String normalized = normalize_chat_input_text(rawText.toString());
-        if (normalized.isEmpty() || !EmojiUtils.isOnlyEmojis(normalized))
-        {
-            return false;
-        }
-        final int emojiCount = count_grapheme_clusters(normalized);
-        return emojiCount >= 1 && emojiCount <= STICKER_EMOJI_MAX_COUNT;
+        return AirLargeEmoji.is(normalized) && EmojiUtils.isOnlyEmojis(normalized);
     }
 
-    private static int count_grapheme_clusters(final String text)
+    /**
+     * KHANDAQ (task 16, stage 4): the emoji pictures of message text at the message size, a factor of M: the sizes
+     * of the old default step times it.
+     */
+    static void configure_message_emoji_size(final EmojiTextViewLinks textView, final CharSequence displayText,
+                                             final float messageSize)
     {
-        if (text == null || text.isEmpty())
+        if (textView == null)
         {
-            return 0;
+            return;
         }
-        final BreakIterator iterator = BreakIterator.getCharacterInstance();
-        iterator.setText(text);
-        int count = 0;
-        int start = iterator.first();
-        for (int end = iterator.next(); end != BreakIterator.DONE; start = end, end = iterator.next())
-        {
-            if (end > start)
-            {
-                count++;
-            }
-        }
-        return count;
+        textView.applyEmojiSize((int) dp2px(emojiSizeDp(is_sticker_style_emoji_message(displayText), messageSize)));
+    }
+
+    /** The emoji of message text in dp at a message size: a large emoji or one among words. */
+    static int emojiSizeDp(final boolean large, final float messageSize)
+    {
+        final int atM = large ? MESSAGE_EMOJI_ONLY_EMOJI_SIZE[MainActivity.PREF_GLOBAL_FONT_SIZE_DEFAULT]
+                              : MESSAGE_EMOJI_SIZE[MainActivity.PREF_GLOBAL_FONT_SIZE_DEFAULT];
+        return Math.round(atM * messageSize);
     }
 
     static void configure_message_emoji_size(final EmojiTextViewLinks textView, final CharSequence displayText,
@@ -572,7 +533,7 @@ final class ChatBubbleUiHelper
     {
         if (peerPubkey == null || peerPubkey.compareTo("-1") == 0)
         {
-            return context.getResources().getColor(R.color.tg_chat_preview);
+            return AirUi.color(context, R.color.kq_ink_2);
         }
         return ChatColors.get_shade(
                 ChatColors.PeerAvatarColors[hash_to_bucket(peerPubkey, ChatColors.get_size())],
@@ -657,8 +618,8 @@ final class ChatBubbleUiHelper
         final Context context = timeView.getContext();
         timeView.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                 context.getResources().getDimension(R.dimen.tg_bubble_time_size));
-        timeView.setTextColor(ContextCompat.getColor(context,
-                outgoing ? R.color.tg_bubble_time_outgoing : R.color.tg_bubble_time_incoming));
+        timeView.setTextColor(AirUi.color(context,
+                outgoing ? R.color.kq_bubble_own_meta : R.color.kq_bubble_other_meta));
         if (inlineInBubble)
         {
             final int timePadStart = (int) context.getResources().getDimension(R.dimen.tg_bubble_time_pad_start);
@@ -683,7 +644,7 @@ final class ChatBubbleUiHelper
         {
             return;
         }
-        emojiBar.setBackgroundColor(ContextCompat.getColor(emojiBar.getContext(), R.color.tg_chat_input_bar_bg));
+        emojiBar.setBackgroundColor(AirUi.color(emojiBar.getContext(), R.color.kq_surface));
     }
 
     static void apply_chat_input_field_theme(final TextView field)
@@ -693,8 +654,8 @@ final class ChatBubbleUiHelper
             return;
         }
         final Context context = field.getContext();
-        field.setTextColor(ContextCompat.getColor(context, R.color.tg_chat_input_text));
-        field.setHintTextColor(ContextCompat.getColor(context, R.color.tg_chat_input_hint));
+        field.setTextColor(AirUi.color(context, R.color.kq_ink));
+        field.setHintTextColor(AirUi.color(context, R.color.kq_ink_3));
         field.setBackgroundResource(android.R.color.transparent);
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP)
         {
@@ -718,9 +679,10 @@ final class ChatBubbleUiHelper
             return;
         }
 
-        final int bg = ContextCompat.getColor(context, R.color.tg_chat_header_bg);
-        final int titleColor = ContextCompat.getColor(context, R.color.tg_chat_header_title);
-        final int iconColor = ContextCompat.getColor(context, R.color.tg_chat_header_icon);
+        // Task 16: the roles of the Air header (AirChatPanel.styleHeader), not the green bar of before.
+        final int bg = AirUi.color(context, R.color.kq_surface);
+        final int titleColor = AirUi.color(context, R.color.kq_ink);
+        final int iconColor = AirUi.color(context, R.color.kq_ink);
 
         if (toolbar != null)
         {
@@ -954,17 +916,12 @@ final class ChatBubbleUiHelper
         }
 
         icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        as_tile(icon, size);
         GlideApp.with(context).clear(icon);
 
-        final int bgColor = peer_name_color(context, peerPubkey);
-        final int textColor = isColorDarkBrightness(bgColor) ? Color.WHITE : Color.BLACK;
         final int fontPx = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 48f,
                 context.getResources().getDisplayMetrics());
-        final TextDrawable placeholder = TextDrawable.builder().beginConfig().width(size).height(size)
-                .textColor(textColor).bold().fontSize(fontPx).endConfig()
-                .buildRound(peer_initials(peerName, peerPubkey), bgColor);
-        placeholder.setBounds(0, 0, size, size);
-        icon.setImageDrawable(placeholder);
+        icon.setImageDrawable(placeholder_drawable(context, peerPubkey, peerName, size, fontPx, false));
         icon.invalidate();
 
         if (!VFS_ENCRYPT || peerPubkey == null || peerPubkey.compareTo("-1") == 0)
@@ -993,7 +950,7 @@ final class ChatBubbleUiHelper
                 return;
             }
 
-            final RequestOptions glideOptions = new RequestOptions().fitCenter().circleCrop();
+            final RequestOptions glideOptions = new RequestOptions().centerCrop();
             GlideApp.with(context).load(avatarFile).diskCacheStrategy(DiskCacheStrategy.RESOURCE).signature(
                     new com.bumptech.glide.signature.StringSignatureZ(
                             "_profile_avatar_" + friend.avatar_pathname + "/" + friend.avatar_filename + "_" +
@@ -1014,53 +971,25 @@ final class ChatBubbleUiHelper
 
         final int size = (int) context.getResources().getDimension(R.dimen.tg_chat_avatar_size);
         final ViewGroup.LayoutParams params = avatar.getLayoutParams();
-        if (params != null && params.width > 0 && params.height > 0)
-        {
-            fill_peer_avatar(context, peerPubkey, peerName, avatar, Math.min(params.width, params.height), 16, false);
-        }
-        else
-        {
-            fill_peer_avatar(context, peerPubkey, peerName, avatar, size, 16, false);
-        }
+        final int tileSize = params != null && params.width > 0 && params.height > 0
+                             ? Math.min(params.width, params.height) : size;
+        fill_peer_avatar(context, peerPubkey, peerName, avatar, tileSize, 16, false, true);
 
         if (!VFS_ENCRYPT)
         {
             return;
         }
 
-        try
-        {
-            final String fname = HelperGeneric.get_vfs_image_filename_own_avatar();
-            if (fname == null)
-            {
-                return;
-            }
-
-            final info.guardianproject.iocipher.File avatarFile = new info.guardianproject.iocipher.File(fname);
-            if (avatarFile.length() <= 0)
-            {
-                return;
-            }
-
-            GlideApp.with(context).clear(avatar);
-            final RequestOptions glideOptions = new RequestOptions().fitCenter();
-            // KHANDAQ: own avatar path is constant — key the cache on length+mtime so replacing the
-            // photo actually updates (otherwise the RESOURCE disk cache keeps serving the old image).
-            final String sig = fname + "_" + avatarFile.length() + "_" + avatarFile.lastModified();
-            GlideApp.with(context).load(avatarFile).diskCacheStrategy(DiskCacheStrategy.RESOURCE)
-                    .signature(new com.bumptech.glide.signature.StringSignatureZ(sig)).skipMemoryCache(false)
-                    .apply(glideOptions).into(avatar);
-        }
-        catch (Exception ignored)
-        {
-        }
+        // KHANDAQ (ANR, 16.12.2026): your photo's name (g_opts), its size and its time are read off the main thread
+        // (PeerPhotos), not here at every bind of every bubble of ours.
+        show_photo_of(avatar, PeerPhotos.Kind.OWN, "", false,
+                      () -> set_peer_placeholder(avatar, context, peerPubkey, peerName, tileSize, 16, true));
     }
 
     // KHANDAQ (perf): fill_peer_avatar ran a selectFromFriendList query + an encrypted-VFS file .length()
-    // stat on the UI thread on EVERY row bind during scroll. Memoize the resolved avatar metadata per
-    // pubkey for a short window so a scroll burst does the DB+VFS work once per peer instead of once per
-    // bind. Kept fully synchronous (no background thread) so there is no view-recycling race; Glide's own
-    // memory cache makes the repeated load cheap. Self-heals within the TTL when an avatar changes.
+    // stat on the UI thread on EVERY row bind during scroll. KHANDAQ (ANR, 16.12.2026): that lookup runs off the
+    // main thread now, once in 3 s per person at most (PeerPhotos); the photo of a friend row Air read already is
+    // resolved here (peer_avatar_meta).
     static final class AvatarMeta
     {
         final boolean loadable;
@@ -1075,55 +1004,15 @@ final class ChatBubbleUiHelper
             filename = f;
             updateTs = t;
         }
+
+        /** KHANDAQ (inbox #81): what tells one photo from another, for screens that redraw only on a change. */
+        static String identity(@Nullable final AvatarMeta photo)
+        {
+            return photo == null || !photo.loadable ? "" : photo.path + "/" + photo.filename + "_" + photo.updateTs;
+        }
     }
 
     private static final AvatarMeta AVATAR_META_NONE = new AvatarMeta(false, null, null, 0L);
-    private static final long AVATAR_META_CACHE_TTL_MS = 3000L;
-    private static final java.util.concurrent.ConcurrentHashMap<String, AvatarMeta> avatar_meta_cache =
-            new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.concurrent.ConcurrentHashMap<String, Long> avatar_meta_cache_ts =
-            new java.util.concurrent.ConcurrentHashMap<>();
-
-    private static AvatarMeta resolve_avatar_meta(final String peerPubkey)
-    {
-        final Long ts = avatar_meta_cache_ts.get(peerPubkey);
-        if (ts != null && (System.currentTimeMillis() - ts) < AVATAR_META_CACHE_TTL_MS)
-        {
-            final AvatarMeta cached = avatar_meta_cache.get(peerPubkey);
-            if (cached != null)
-            {
-                return cached;
-            }
-        }
-        AvatarMeta v = AVATAR_META_NONE;
-        try
-        {
-            final java.util.List<FriendList> friends =
-                    orma.selectFromFriendList().tox_public_key_stringEq(peerPubkey).toList();
-            if (!friends.isEmpty())
-            {
-                final FriendList friend = friends.get(0);
-                if (shouldLoadVfsAvatar(friend))
-                {
-                    final info.guardianproject.iocipher.File avatarFile =
-                            new info.guardianproject.iocipher.File(
-                                    friend.avatar_pathname + "/" + friend.avatar_filename);
-                    if (avatarFile.length() > 0)
-                    {
-                        v = new AvatarMeta(true, friend.avatar_pathname, friend.avatar_filename,
-                                friend.avatar_update_timestamp);
-                    }
-                }
-            }
-        }
-        catch (Exception ignored)
-        {
-        }
-        avatar_meta_cache.put(peerPubkey, v);
-        avatar_meta_cache_ts.put(peerPubkey, System.currentTimeMillis());
-        return v;
-    }
-
     /**
      * Air: the photo of a friend row that was already read from the database. Stats the encrypted file,
      * so call it off the main thread; the result goes to {@link #load_peer_photo} on the main thread.
@@ -1178,9 +1067,40 @@ final class ChatBubbleUiHelper
         }
     }
 
+    /**
+     * KHANDAQ (inbox #81): a member's tile, already bound with their initials: the photo of the contact behind them
+     * over it (AirMemberContacts.photoOf), or else the initials, with no photo left loading into a recycled tile.
+     */
+    static void show_member_photo(@Nullable final AirTileView tile, @Nullable final AvatarMeta photo)
+    {
+        if (tile == null)
+        {
+            return;
+        }
+        final boolean shown = photo != null && photo.loadable;
+        try
+        {
+            load_peer_photo(tile.getContext(), shown ? photo : null, tile.photoView());
+        }
+        catch (Throwable e)
+        {
+            // Glide refuses a screen that is going away: the initials stay.
+            tile.showPhoto(false);
+            return;
+        }
+        tile.showPhoto(shown);
+    }
+
     private static void fill_peer_avatar(final Context context, final String peerPubkey, final String peerName,
                                         final CircleImageView avatar, final int sizePx, final int fontSp,
                                         final boolean resizeLayout)
+    {
+        fill_peer_avatar(context, peerPubkey, peerName, avatar, sizePx, fontSp, resizeLayout, false);
+    }
+
+    private static void fill_peer_avatar(final Context context, final String peerPubkey, final String peerName,
+                                        final CircleImageView avatar, final int sizePx, final int fontSp,
+                                        final boolean resizeLayout, final boolean own)
     {
         if (resizeLayout)
         {
@@ -1194,49 +1114,32 @@ final class ChatBubbleUiHelper
             avatar.setBorderWidth(0);
         }
 
+        as_tile(avatar, sizePx);
         GlideApp.with(context).clear(avatar);
-        set_peer_placeholder(avatar, context, peerPubkey, peerName, sizePx, fontSp);
+        set_peer_placeholder(avatar, context, peerPubkey, peerName, sizePx, fontSp, own);
+        // KHANDAQ (ANR, 16.12.2026): a photo still on its way for the row this view showed before is not this row's.
+        PeerPhotos.forget(avatar);
 
-        if (!VFS_ENCRYPT || peerPubkey == null || peerPubkey.compareTo("-1") == 0)
+        // Your own tile: fill_own_avatar_icon looks your photo up (PeerPhotos.Kind.OWN), no friend row has your key.
+        if (own || !VFS_ENCRYPT || peerPubkey == null || peerPubkey.compareTo("-1") == 0)
         {
             return;
         }
 
-        try
-        {
-            final AvatarMeta meta = resolve_avatar_meta(peerPubkey);
-            if (!meta.loadable)
-            {
-                return;
-            }
-
-            final info.guardianproject.iocipher.File avatarFile =
-                    new info.guardianproject.iocipher.File(meta.path + "/" + meta.filename);
-
-            final RequestOptions glideOptions = new RequestOptions().fitCenter();
-            GlideApp.with(context).load(avatarFile).diskCacheStrategy(DiskCacheStrategy.RESOURCE).signature(
-                    new com.bumptech.glide.signature.StringSignatureZ(
-                            "_avatar_" + meta.path + "/" + meta.filename + "_" +
-                                    meta.updateTs)).skipMemoryCache(false).apply(glideOptions).into(avatar);
-        }
-        catch (Exception ignored)
-        {
-        }
+        // KHANDAQ (ANR, 16.12.2026; the friend and group lists, the chat's header, a profile, a group's bubbles): the
+        // friend row and the size of the photo's file are read off the main thread (PeerPhotos), once in 3 s per
+        // person at most, as resolve_avatar_meta kept them on the main thread before, at every bind of a scroll.
+        show_photo_of(avatar, PeerPhotos.Kind.PEER, peerPubkey, false,
+                      () -> set_peer_placeholder(avatar, context, peerPubkey, peerName, sizePx, fontSp, false));
     }
 
     private static void set_peer_placeholder(final CircleImageView avatar, final Context context,
                                              final String peerPubkey, final String peerName, final int sizePx,
-                                             final int fontSp)
+                                             final int fontSp, final boolean own)
     {
-        final int bgColor = peer_name_color(context, peerPubkey);
-        final int textColor = isColorDarkBrightness(bgColor) ? Color.WHITE : Color.BLACK;
         final int fontPx = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, fontSp,
                 context.getResources().getDisplayMetrics());
-        final TextDrawable placeholder = TextDrawable.builder().beginConfig().width(sizePx).height(sizePx)
-                .textColor(textColor).bold().fontSize(fontPx).endConfig()
-                .buildRound(peer_initials(peerName, peerPubkey), bgColor);
-        placeholder.setBounds(0, 0, sizePx, sizePx);
-        avatar.setImageDrawable(placeholder);
+        avatar.setImageDrawable(placeholder_drawable(context, peerPubkey, peerName, sizePx, fontPx, own));
         avatar.invalidate();
     }
 
@@ -1260,6 +1163,13 @@ final class ChatBubbleUiHelper
 
     static void fill_drawer_peer_icon(final ImageView icon, final String peerPubkey, final String peerName,
                                       final boolean isSelf)
+    {
+        fill_drawer_peer_icon(icon, peerPubkey, peerName, isSelf, null);
+    }
+
+    /** KHANDAQ (inbox #81): {@code groupId}, the member's group, for the photo of the contact behind them. */
+    static void fill_drawer_peer_icon(final ImageView icon, final String peerPubkey, final String peerName,
+                                      final boolean isSelf, @Nullable final String groupId)
     {
         if (icon == null)
         {
@@ -1292,43 +1202,33 @@ final class ChatBubbleUiHelper
         }
         icon.setPadding(0, 0, 0, 0);
         icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        as_tile(icon, size);
         GlideApp.with(context).clear(icon);
 
-        final int bgColor = peer_name_color(context, peerPubkey);
-        final int textColor = isColorDarkBrightness(bgColor) ? Color.WHITE : Color.BLACK;
         final int fontPx = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16,
                 context.getResources().getDisplayMetrics());
-        final TextDrawable placeholder = TextDrawable.builder().beginConfig().width(size).height(size)
-                .textColor(textColor).bold().fontSize(fontPx).endConfig()
-                .buildRound(peer_initials(peerName, peerPubkey), bgColor);
-        placeholder.setBounds(0, 0, size, size);
-        icon.setImageDrawable(placeholder);
+        icon.setImageDrawable(placeholder_drawable(context, peerPubkey, peerName, size, fontPx, isSelf));
         icon.invalidate();
+        // KHANDAQ (ANR, 16.12.2026): a photo still on its way for the row this icon showed before is not this row's.
+        PeerPhotos.forget(icon);
 
         if (!VFS_ENCRYPT || avatarLookupPubkey == null || avatarLookupPubkey.compareTo("-1") == 0)
         {
             return;
         }
 
-        if (isSelf)
+        // KHANDAQ (inbox #81): a member we traded IDs with through the group shows the contact's photo.
+        final AvatarMeta linked = isSelf ? null : AirMemberContacts.photoOf(groupId, peerPubkey);
+        if (linked != null)
         {
             try
             {
-                final String fname = HelperGeneric.get_vfs_image_filename_own_avatar();
-                if (fname == null)
-                {
-                    return;
-                }
-
-                final info.guardianproject.iocipher.File avatarFile = new info.guardianproject.iocipher.File(fname);
-                if (avatarFile.length() <= 0)
-                {
-                    return;
-                }
-
-                final RequestOptions glideOptions = new RequestOptions().fitCenter().circleCrop();
-                GlideApp.with(context).load(avatarFile).diskCacheStrategy(DiskCacheStrategy.RESOURCE).skipMemoryCache(
-                        false).apply(glideOptions).into(icon);
+                final RequestOptions glideOptions = new RequestOptions().centerCrop();
+                GlideApp.with(context).load(new info.guardianproject.iocipher.File(linked.path + "/" + linked.filename))
+                        .diskCacheStrategy(DiskCacheStrategy.RESOURCE).signature(
+                                new com.bumptech.glide.signature.StringSignatureZ(
+                                        "_drawer_avatar_" + AvatarMeta.identity(linked)))
+                        .skipMemoryCache(false).apply(glideOptions).into(icon);
             }
             catch (Exception ignored)
             {
@@ -1336,36 +1236,70 @@ final class ChatBubbleUiHelper
             return;
         }
 
+        // KHANDAQ (ANR, 16.12.2026, Play "Input dispatching timed out" in ConferenceCustomDrawerPeerItem.bindView): the
+        // friend row (your own photo's name in g_opts) and the size of the photo's file in the encrypted store are
+        // read off the main thread (PeerPhotos), not here at every layout of the drawer.
+        show_photo_of(icon, isSelf ? PeerPhotos.Kind.DRAWER_OWN : PeerPhotos.Kind.DRAWER, avatarLookupPubkey, true,
+                      () -> icon.setImageDrawable(
+                              placeholder_drawable(context, peerPubkey, peerName, size, fontPx, isSelf)));
+    }
+
+    /**
+     * KHANDAQ (ANR, 16.12.2026): the photo of a view's row, looked up off the main thread (PeerPhotos). The photo
+     * found for this row before goes over the tile at once (Glide's memory has it, so nothing blinks at a rebind);
+     * the lookup's answer goes over the row when it is another photo, or when there is none any more ({@code tile}
+     * puts the tile back). Main thread.
+     */
+    private static void show_photo_of(final ImageView view, final PeerPhotos.Kind kind, final String key,
+                                      final boolean crop, final Runnable tile)
+    {
+        final PeerPhotos.Photo known = PeerPhotos.known(kind, key);
+        if (known != null)
+        {
+            show_peer_photo(view, known, crop);
+        }
+        PeerPhotos.send(view, kind, key, known, photo -> {
+            if (photo != null)
+            {
+                show_peer_photo(view, photo, crop);
+                return;
+            }
+            try
+            {
+                GlideApp.with(view.getContext()).clear(view);
+                tile.run();
+            }
+            catch (Exception ignored)
+            {
+                // Glide refuses a screen that is going away.
+            }
+        });
+    }
+
+    /**
+     * A photo PeerPhotos found for a row, over its tile, as the row loaded it before: cropped to the tile (the
+     * drawer's) or fitted in it (the lists', the headers' and the bubbles').
+     */
+    private static void show_peer_photo(final ImageView view, final PeerPhotos.Photo photo, final boolean crop)
+    {
         try
         {
-            final java.util.List<FriendList> friends = orma.selectFromFriendList().tox_public_key_stringEq(
-                    avatarLookupPubkey).toList();
-            if (friends.isEmpty())
+            final RequestOptions glideOptions = crop ? new RequestOptions().centerCrop()
+                                                     : new RequestOptions().fitCenter();
+            final info.guardianproject.iocipher.File avatarFile = new info.guardianproject.iocipher.File(photo.path);
+            if (photo.signature == null)
             {
+                GlideApp.with(view.getContext()).load(avatarFile).diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+                        .skipMemoryCache(false).apply(glideOptions).into(view);
                 return;
             }
-
-            final FriendList friend = friends.get(0);
-            if (!shouldLoadVfsAvatar(friend))
-            {
-                return;
-            }
-
-            final info.guardianproject.iocipher.File avatarFile =
-                    new info.guardianproject.iocipher.File(friend.avatar_pathname + "/" + friend.avatar_filename);
-            if (avatarFile.length() <= 0)
-            {
-                return;
-            }
-
-            final RequestOptions glideOptions = new RequestOptions().fitCenter().circleCrop();
-            GlideApp.with(context).load(avatarFile).diskCacheStrategy(DiskCacheStrategy.RESOURCE).signature(
-                    new com.bumptech.glide.signature.StringSignatureZ(
-                            "_drawer_avatar_" + friend.avatar_pathname + "/" + friend.avatar_filename + "_" +
-                                    friend.avatar_update_timestamp)).skipMemoryCache(false).apply(glideOptions).into(icon);
+            GlideApp.with(view.getContext()).load(avatarFile).diskCacheStrategy(DiskCacheStrategy.RESOURCE).signature(
+                    new com.bumptech.glide.signature.StringSignatureZ(photo.signature)).skipMemoryCache(false).apply(
+                    glideOptions).into(view);
         }
         catch (Exception ignored)
         {
+            // Glide refuses a screen that is going away: the tile stays.
         }
     }
 
@@ -1402,17 +1336,20 @@ final class ChatBubbleUiHelper
         quoteBlock.setVisibility(View.VISIBLE);
         if (quoteBar != null)
         {
-            quoteBar.setBackgroundColor(ContextCompat.getColor(context, R.color.tg_reply_quote_accent));
+            quoteBar.setBackgroundColor(AirUi.color(context, R.color.kq_line_strong));
         }
-        final String name = replyMeta.senderName == null || replyMeta.senderName.isEmpty()
-                ? context.getString(R.string.chat_reply_unknown_sender) : replyMeta.senderName;
-        quoteName.setText(name);
-        quoteName.setTextColor(ContextCompat.getColor(context, R.color.tg_reply_quote_name));
-        // KHANDAQ (inbox #10, 27.11): the quote of a message deleted here says so, not what the message said.
+        // Task 16: on Android 8 and 9 the runs another of our faces draws carry a span of it (KqType).
+        quoteName.setText(KqType.scripted(context, MessageReplyHelper.shownAuthor(context, replyMeta), KqType.SEMIBOLD));
+        quoteName.setTextColor(AirUi.color(context, R.color.kq_ink));
+        // KHANDAQ (inbox #10, 27.11): the quote of a message deleted here says so, not what the message said. KHANDAQ
+        // (B1, docs/MESSAGE-TIME-AND-EDITS.md section 6): else what it says now, once it was edited.
         quoteText.setText(replyMeta.targetDeleted ? context.getString(R.string.chat_reply_deleted)
-                          : MessageReplyHelper.quoteForDisplay(context, replyMeta.previewText, 160));
-        quoteText.setTextColor(ContextCompat.getColor(context, R.color.tg_reply_quote_text));
+                          : KqType.scripted(context, MessageReplyHelper.quoteForDisplay(
+                                  context, MessageReplyHelper.shownWords(context, replyMeta), 160), KqType.REGULAR));
+        quoteText.setTextColor(AirUi.color(context, R.color.kq_ink_2));
         quoteBlock.setBackground(ContextCompat.getDrawable(context, R.drawable.bg_chat_reply_quote));
+        // KHANDAQ (task 26): a circle quoted shows as a small circle of its first picture.
+        CircleQuote.bind(quoteBlock, replyMeta.targetDeleted ? null : CircleQuote.target(context, replyMeta));
         if (replyMeta.targetDeleted)
         {
             // Nothing to scroll to: the nearest message of that time would be another one.
@@ -1421,16 +1358,132 @@ final class ChatBubbleUiHelper
         }
         else if (clickListener != null && !replyMeta.legacyQuote)
         {
-            quoteBlock.setOnClickListener(v -> clickListener.onReplyQuoteClicked(replyMeta));
+            // KHANDAQ (owner, 29.11): the chat the tap reaches can tell the reply it comes from (back to the reply).
+            quoteBlock.setOnClickListener(v -> ReplyReturn.tap(v, replyMeta, clickListener));
         }
         else if (clickListener != null)
         {
-            quoteBlock.setOnClickListener(v -> clickListener.onReplyQuoteClicked(replyMeta));
+            quoteBlock.setOnClickListener(v -> ReplyReturn.tap(v, replyMeta, clickListener));
         }
         else
         {
             quoteBlock.setOnClickListener(null);
         }
+    }
+
+    /** The colours of a placeholder picture: its ground, the initials, and the line around it unless it is yours. */
+    static final class PlaceholderColors
+    {
+        @ColorInt
+        final int ground;
+        @ColorInt
+        final int ink;
+        final boolean outlined;
+        @ColorInt
+        final int outline;
+
+        PlaceholderColors(@ColorInt final int ground, @ColorInt final int ink, final boolean outlined,
+                          @ColorInt final int outline)
+        {
+            this.ground = ground;
+            this.ink = ink;
+            this.outlined = outlined;
+            this.outline = outline;
+        }
+    }
+
+    /**
+     * KHANDAQ (task 16, design/DESIGN.md "Colour"): a placeholder picture of the older screens is a tile without a
+     * photo, as on iOS, the desktop and the Air screens (the "tile" vectors of tools/appearance/theme_vectors.json):
+     * the initials in the tone of the key (AirModel.Tone) on sunken inside a line, yours on-ink on ink. One without a
+     * key takes the tone of the name, as an author of a group does.
+     */
+    static PlaceholderColors placeholder_colors(final Context context, @Nullable final String peerPubkey,
+                                                @Nullable final String peerName, final boolean own)
+    {
+        if (own)
+        {
+            return new PlaceholderColors(AirUi.color(context, R.color.kq_ink), AirUi.color(context, R.color.kq_on_ink),
+                                         false, 0);
+        }
+        final boolean keyless = peerPubkey == null || peerPubkey.isEmpty() || peerPubkey.equals("-1");
+        final String toneKey = keyless ? (peerName == null ? "" : peerName) : peerPubkey;
+        return new PlaceholderColors(AirUi.color(context, R.color.kq_sunken),
+                                     AirUi.toneColor(context, AirModel.Tone.index(toneKey)), true,
+                                     AirUi.color(context, R.color.kq_line));
+    }
+
+    /**
+     * KHANDAQ (parity APP-08, design/DESIGN.md "Colour"): a picture of the older screens is a tile, as on every other
+     * screen and client: a square with rounded corners, its photo cropped to it and its placeholder drawn in it
+     * (placeholder_drawable). A CircleImageView keeps its class, which the older layouts and holders name, and draws
+     * as an ImageView clipped to the tile; its border goes, as a tile has its own line.
+     */
+    static void as_tile(final ImageView view, final int sizePx)
+    {
+        if (view instanceof CircleImageView)
+        {
+            final CircleImageView circle = (CircleImageView) view;
+            circle.setBorderWidth(0);
+            circle.setDisableCircularTransformation(true);
+        }
+        final float radius = tile_radius(view.getContext(), sizePx);
+        view.setOutlineProvider(new ViewOutlineProvider()
+        {
+            @Override
+            public void getOutline(final View tile, final Outline outline)
+            {
+                outline.setRoundRect(0, 0, tile.getWidth(), tile.getHeight(), radius);
+            }
+        });
+        view.setClipToOutline(true);
+        view.invalidateOutline();
+    }
+
+    /**
+     * The corners of a tile: a row's (AirTileView, radius control), or a sheet's for a picture as large as the head of
+     * a profile, as your photo on My profile has them (AirYouScreen).
+     */
+    static float tile_radius(final Context context, final int sizePx)
+    {
+        final float density = context.getResources().getDisplayMetrics().density;
+        return context.getResources().getDimension(sizePx >= LARGE_TILE_DP * density ? R.dimen.kq_radius_sheet
+                                                                                     : R.dimen.kq_radius_control);
+    }
+
+    /** From this size on (dp) a tile takes the sheet's corners: the profile's 120, never a row's 36 to 54. */
+    static final int LARGE_TILE_DP = 80;
+
+    /**
+     * The placeholder picture itself: the initials on a tile of its colours with its hairline over it, the corners of
+     * tile_radius (parity APP-08; these screens drew a disc until 12.12.2026).
+     */
+    private static Drawable placeholder_drawable(final Context context, @Nullable final String peerPubkey,
+                                                 @Nullable final String peerName, final int sizePx, final int fontPx,
+                                                 final boolean own)
+    {
+        final PlaceholderColors colors = placeholder_colors(context, peerPubkey, peerName, own);
+        final float radius = tile_radius(context, sizePx);
+        final TextDrawable initials = TextDrawable.builder().beginConfig().width(sizePx).height(sizePx)
+                .textColor(colors.ink).bold().fontSize(fontPx).endConfig()
+                .buildRoundRect(peer_initials(peerName, peerPubkey), colors.ground, Math.round(radius));
+        final Drawable placeholder;
+        if (colors.outlined)
+        {
+            final GradientDrawable line = new GradientDrawable();
+            line.setShape(GradientDrawable.RECTANGLE);
+            line.setCornerRadius(radius);
+            line.setColor(Color.TRANSPARENT);
+            line.setStroke(Math.max(1, Math.round(context.getResources().getDimension(R.dimen.kq_stroke_hairline))),
+                           colors.outline);
+            placeholder = new LayerDrawable(new Drawable[]{initials, line});
+        }
+        else
+        {
+            placeholder = initials;
+        }
+        placeholder.setBounds(0, 0, sizePx, sizePx);
+        return placeholder;
     }
 
     private static String peer_initials(final String peerName, final String peerPubkey)

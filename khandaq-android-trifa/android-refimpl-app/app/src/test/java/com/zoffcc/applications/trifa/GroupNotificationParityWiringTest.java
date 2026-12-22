@@ -36,8 +36,9 @@ public class GroupNotificationParityWiringTest
         final String group = code("HelperGroup.java");
         assertTrue(body(group, "static void android_tox_callback_group_message_cb_method_wrapper(").contains(
                 "m.sent_timestamp, peer_pubkey, event);"));
+        // KHANDAQ (GRP-24): told as it came; the time it was sent dates its row only (GroupFileTimeTest).
         assertTrue(body(group, "private static void notify_incoming_group_file(").contains(
-                "m.sent_timestamp, m.tox_group_peer_pubkey, PushPreviewSeen.forGroupFile(m.msg_id_hash));"));
+                "m.rcvd_timestamp, m.tox_group_peer_pubkey, PushPreviewSeen.forGroupFile(m.msg_id_hash));"));
     }
 
     @Test
@@ -60,7 +61,7 @@ public class GroupNotificationParityWiringTest
 
         // The mutes decide. The chat on screen is for show_msg_notification to judge, as for every message.
         final String rule = body(group, "private static boolean should_notify_incoming_group_file(");
-        assertTrue(rule.contains("groupDb.notification_silent"));
+        assertTrue(rule.contains("ChatMute.isMutedNow(groupDb.muted_until)"));
         assertTrue(rule.contains("group_notification_silent_peer_get(groupId, peerPubkey)"));
         assertFalse(rule.contains("group_message_list_activity"));
     }
@@ -88,7 +89,11 @@ public class GroupNotificationParityWiringTest
         assertTrue(body(notifications, "static boolean is_viewing_group_chat(").contains(
                 "MainActivity.group_message_list_activity.get_current_group_id()"));
         assertEquals(0, count(notifications, "is_viewing_friend_chat(nf_key)"));
-        assertEquals(2, count(notifications, "is_viewing_chat(nf_key)"));
+        // KHANDAQ (sounds, 29.11): asked once, for the band's QUIET and for the sound of the chat on screen.
+        assertEquals(1, count(notifications, "is_viewing_chat(nf_key)"));
+        assertTrue(notifications.contains("final boolean chat_on_screen = is_viewing_chat(nf_key);"));
+        assertTrue(notifications.contains("if (!chat_on_screen)"));
+        assertTrue(notifications.contains("if (appInForeground || chat_on_screen)"));
     }
 
     private static String code(final String name) throws java.io.IOException

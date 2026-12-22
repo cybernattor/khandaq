@@ -25,18 +25,62 @@
     <string name="air_file_save">Сохранить на телефон</string>
     <string name="air_file_share">Поделиться</string>
     <!-- Redesign stage 3b: the question before a file of theirs is declined, and a group file that waits for the group -->
-    <string name="air_file_decline_title">Отклонить файл?</string>
-    <string name="air_file_decline_message">Файл не загрузится на этот телефон. Отправитель увидит, что он не дошёл.</string>
     <string name="air_file_waits_group">Уйдёт, когда группа будет в сети</string>
     <!-- 0.2.56: our file from Send on, while its copy for sending is made, and a copy that failed -->
     <string name="air_file_preparing">Готовим файл</string>
     <string name="air_file_prepare_failed">Файл не отправился. Попробуйте ещё раз</string>
     <!-- 0.2.57: a 1:1 file under way while its connection is gone; it goes on by itself -->
     <string name="air_file_waits_connection">Ждёт связи</string>
+    <!-- Inbox #36: a file of theirs that its sender cancelled before it was whole here -->
+    <string name="air_file_cancelled_there">Отправитель отменил отправку</string>
+    <!-- KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): no offer answered Download again in 30 s; %s is the person. -->
+    <string name="air_file_not_sent_again_format">%s не отправил(а) файл снова. Возможно, его уже нет на устройстве.</string>
+    <!-- KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): why a file of theirs stopped coming. -->
+    <string name="air_file_stopped_by_you">Вы остановили загрузку.</string>
+    <string name="air_file_stopped_app_closed">Загрузка прервалась, когда Khandaq был закрыт.</string>
+    <string name="air_file_stopped_sender_offline_format">%1$s не в сети. Скачайте снова, когда отправитель вернётся в сеть.</string>
+    <string name="air_file_stopped_silence_format">От %1$s ничего не приходило целую минуту.</string>
+    <!-- KHANDAQ (MED-20, task 35b, docs/LARGE-FILES.md section 11.1): the announcement TalkBack is given when a
+         video the person asked for is all here and its bubble is on the screen. -->
+    <string name="air_file_video_downloaded">Видео загружено</string>
     <!-- Testers' ideas (0.2.67): a document picked to send is asked about first; the verb is air_compose_send -->
     <string name="air_file_send_title">Отправить файл?</string>
     <string name="air_file_send_what_format">%1$s, %2$s</string>
-    <!-- Testers' ideas (0.2.67): the speed pill of a voice note (1, 1.5 or 2 in the app's digits); a Latin x, not a multiplication sign -->
+    <!-- Testers' ideas (0.2.67): the speed pill of a voice note (1, 1.25, 1.5 or 2 in the app's digits); a Latin x, not a multiplication sign -->
     <string name="air_voice_speed_format">%1$sx</string>
     <string name="air_voice_speed_a11y">Скорость воспроизведения %1$s</string>
+    <!-- Task 14: a file over the limit, refused on a sheet from below before anything is sent: its name, its size and the limit -->
+    <string name="air_file_not_sent_title">Файл не отправлен</string>
+    <string name="air_file_too_large_format">%1$s (%2$s) слишком большой: можно отправить файл до %3$s.</string>
+    <!-- Task 14 (docs/LARGE-FILES.md section 7): no room for the copy of a file; a person's Khandaq that cancels a file of 200 MB or more at its offer -->
+    <string name="air_file_no_space_format">Не хватает места: %1$s нужно %2$s, свободно %3$s.</string>
+    <string name="air_file_their_limit_format">Их Khandaq принимает файлы до %1$s.</string>
+    <!-- Task 14 (docs/LARGE-FILES.md section 3): the group text, in the sender's language, for a member whose Khandaq drops the offer of a file over 200 MB; a new member hides it -->
+    <string name="air_file_update_notice_format">%1$s (%2$s): обновите Khandaq, чтобы получить этот файл.</string>
+    <!-- Task 14 (docs/LARGE-FILES.md sections 6 and 7): a file under way, once it has a time left: done of size, speed, time left -->
+    <string name="air_file_progress_format">%1$s из %2$s, %3$s/с, осталось %4$s</string>
+    <string name="air_file_eta_less_than_minute">меньше минуты</string>
+    <plurals name="air_file_eta_minutes">
+        <item quantity="one">%1$d мин</item>
+        <item quantity="few">%1$d мин</item>
+        <item quantity="many">%1$d мин</item>
+        <item quantity="other">%1$d мин</item>
+    </plurals>
+    <plurals name="air_file_eta_hours">
+        <item quantity="one">%1$d ч</item>
+        <item quantity="few">%1$d ч</item>
+        <item quantity="many">%1$d ч</item>
+        <item quantity="other">%1$d ч</item>
+    </plurals>
+    <!-- Hours, then minutes: "1 h 30 min" -->
+    <string name="air_file_eta_hours_minutes_format">%1$s %2$s</string>
+    <string name="air_file_eta_more_than_day">больше суток</string>
+    <string name="air_file_long_send_title">Отправить в группу?</string>
+    <string name="air_file_long_send_time_format">Доставка всем займёт около %1$s.</string>
+    <string name="air_file_long_send_more_than_day">Доставка всем займёт больше суток.</string>
+    <string name="air_file_long_send_personal">Отправить в личный чат</string>
+    <string name="air_file_long_send_personal_limit_format">В личный чат можно отправить файл до %1$s.</string>
+    <string name="air_file_long_send_blocked_format">Контакт %1$s заблокирован на этом устройстве: файлы не отправлены.</string>
+    <string name="air_play_next_voice">Следующее голосовое сообщение</string>
+    <string name="air_play_next_circle">Следующее видеосообщение</string>
 </resources>

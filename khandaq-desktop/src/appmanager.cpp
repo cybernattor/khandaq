@@ -25,6 +25,14 @@
 #include "src/persistence/credentialstore.h"
 #include "src/persistence/profile.h"
 #include "src/ipc.h"
+#include "src/persistence/lockerase.h"
+#include "src/persistence/locklevel.h"
+#include "src/persistence/locksession.h"
+#include "src/persistence/spacefiles.h"
+#include "src/persistence/spaces.h"
+#include "src/model/air/airshare.h"
+#include "src/model/links/linkrouter.h"
+#include "src/widget/air/airstartlock.h"
 #include "src/widget/air/airstyle.h"
 #include "src/widget/air/airwidgets.h"
 #include "src/widget/translator.h"
@@ -32,6 +40,9 @@
 #include "src/platform/apprestart.h"
 #include "src/platform/fileopenrouter.h"
 #include "src/platform/interfacescale.h"
+#include "src/widget/nativeframeguard.h"
+#include "src/widget/screenrateanimationdriver.h"
+#include "src/widget/style.h"
 #include "src/widget/widget.h"
 #include "src/video/camerasource.h"
 
@@ -62,6 +73,11 @@ QMutex* logBufferMutex = new QMutex();
 
 void logMessageHandler(QtMsgType type, const QMessageLogContext& ctxt, const QString& msg)
 {
+    // KHANDAQ (task 18, D7; docs/DESIGN-spaces.md 9.11): while a second space is live the log takes no line at all,
+    // so that nothing of it (its folder, its contacts, what it did) is written where the main space reads.
+    if (Spaces::live()) {
+        return;
+    }
     // Silence qWarning spam due to bug in QTextBrowser (trying to open a file for base64 images)
     if (QString::fromUtf8(ctxt.function) == QString("virtual bool QFSFileEngine::open(QIODevice::OpenMode)")
         && msg == QString("QFSFileEngine::open: No file name specified")) {
@@ -156,6 +172,11 @@ void logMessageHandler(QtMsgType type, const QMessageLogContext& ctxt, const QSt
 
 } // namespace
 
+QtMessageHandler AppManager::messageHandler()
+{
+    return logMessageHandler;
+}
+
 AppManager::AppManager(int& argc, char** argv)
     : qapp((preConstructionInitialization(argc > 0 ? argv[0] : nullptr),
             new QApplication(argc, argv)))
@@ -202,6 +223,21 @@ int AppManager::run()
 #endif
     qapp->setApplicationVersion("\nGit commit: " + QString(GIT_VERSION));
 
+    // KHANDAQ (task 18, D10; DESIGN-spaces.md 11): an erase under way ends before anything of a profile is read, the
+    // log among them, whatever stopped the run that began it; the app then starts as at its first start.
+    if (LockErase::pending(settings->getPaths().getSettingsDirPath())) {
+        const QStringList left = LockErase::finish(LockErase::foldersOf(settings->getPaths()));
+        settings->reloadGlobal();
+        ipc->setProfileId(settings->getCurrentProfileId());
+        if (!left.isEmpty()) {
+            qWarning() << "Erase everything:" << left.size() << "entries could not be removed; the next start tries again";
+        }
+    }
+
+    // KHANDAQ (task 18, D9; DESIGN-spaces.md 3.1): the plain copies a second space left when the app stopped with it
+    // open (a crash, a power cut) go before anything else; the space opens only through its PIN, from its store.
+    SpaceFiles::removeEveryOpen(settings->getPaths().getSettingsDirPath());
+
     // Install Unicode 6.1 supporting font
     // Keep this as close to the beginning of `main()` as possible, otherwise
     // on systems that have poor support for Unicode qTox will look bad.
@@ -213,6 +249,30 @@ int AppManager::run()
     AirStyle::installFonts();
     // A control that takes the focus inside a scrolled page comes into view, in every window.
     AirFocus::followIntoView();
+#ifdef Q_OS_MACOS
+    // KHANDAQ (APP-10): the app's animations once a frame of the screen, 120 Hz on a ProMotion
+    // Mac, where Qt steps them at 60 Hz; Qt's 60 Hz under a power saver and reduced motion. Only
+    // macOS, where Qt gives a window its frames from the display link: Windows and Linux keep Qt's
+    // timer, not measured there.
+    animationDriver.reset(new ScreenRateAnimationDriver());
+    animationDriver->install();
+#endif
+#ifdef Q_OS_WIN
+    // KHANDAQ (SET-05): Windows erased a window white and drew its title bar light before the first
+    // frame of a dark theme. Every window gets the theme's ground and title bar before it shows: the
+    // theme of the settings, the start window's too, before AirStyle follows a window.
+    Settings* const theme = settings.get();
+    nativeFrame.reset(new NativeFrameGuard(
+        [theme] { return Style::isDarkTheme(*theme); },
+        [](bool dark) {
+            const AirStyle& air = AirStyle::instance();
+            return air.isDark() == dark ? air.color(AirTokens::Color::Surface)
+                                        : AirStyle::paletteColor(air.paletteTheme(), dark, air.paletteBlack(),
+                                                                 AirTokens::Color::Surface);
+        },
+        nullptr));
+    connect(&AirStyle::instance(), &AirStyle::changed, nativeFrame.get(), &NativeFrameGuard::prepareAll);
+#endif
 
     QString locale = settings->getTranslation();
     // We need to init the resources in the translations_library explicitely.
@@ -348,25 +408,45 @@ int AppManager::run()
         autoLogin = false;
     }
 
-    if (parser.positionalArguments().empty()) {
-        eventType = "activate";
-    } else {
-        firstParam = parser.positionalArguments()[0];
-        // Tox URIs. If there's already another qTox instance running, we ask it to handle the URI
-        // and we exit
-        // Otherwise we start a new qTox instance and process it ourselves
-        if (firstParam.startsWith("tox:")) {
-            eventType = "uri";
-        } else if (firstParam.endsWith(".tox")) {
-            eventType = ToxSave::eventHandlerKey;
-        } else {
-            qCritical() << "Invalid argument";
-            return EXIT_FAILURE;
+    // Links. If there's already another instance running, we ask it to handle the link and we
+    // exit; otherwise we start a new instance and process it ourselves.
+    // KHANDAQ (links, task 11): every link parse_link calls ours (docs/LINKS.md §2), not only
+    // tox:; anything else starts the app as no argument does, where it used to stop it.
+    // KHANDAQ (parity SYS-01): files another program shares (Send to, Open with) go the same way.
+    const Air::Share::Start start = Air::Share::startOf(parser.positionalArguments());
+    QStringList sharedFiles;
+    switch (start.kind) {
+    case Air::Share::Start::Kind::None:
+        if (!parser.positionalArguments().empty()) {
+            qWarning() << "The arguments are no Khandaq link, profile file or file to share: left alone";
         }
+        eventType = "activate";
+        break;
+    case Air::Share::Start::Kind::Link:
+        eventType = Nexus::linkEventKey;
+        firstParam = start.argument;
+        break;
+    case Air::Share::Start::Kind::ProfileFile:
+        eventType = ToxSave::eventHandlerKey;
+        firstParam = start.argument;
+        break;
+    case Air::Share::Start::Kind::Files:
+        eventType = Air::Share::eventKey;
+        sharedFiles = start.files;
+        break;
     }
 
-    if (doIpc && !ipc->isCurrentOwner()) {
-        time_t event = ipc->postEvent(eventType, firstParam.toUtf8(), ipcDest);
+    if (doIpc && !ipc->isCurrentOwner() && eventType == Air::Share::eventKey) {
+        // Every part to the instance that runs; it was taken when the last one was.
+        if (Air::Share::handOver(*ipc, sharedFiles, ipcDest)) {
+            qDebug() << "Event" << eventType << "was handled by other client.";
+            return EXIT_SUCCESS;
+        }
+    } else if (doIpc && !ipc->isCurrentOwner()) {
+        const QByteArray eventData = eventType == Nexus::linkEventKey
+                                         ? Links::eventDataOf(firstParam, IPC::EVENT_DATA_SIZE)
+                                         : firstParam.toUtf8();
+        time_t event = ipc->postEvent(eventType, eventData, ipcDest);
         // If someone else processed it, we're done here, no need to actually start qTox
         if (ipc->waitUntilAccepted(event, 2)) {
             if (eventType == "activate") {
@@ -396,8 +476,24 @@ int AppManager::run()
     //  cannot be integrated into a central model object yet
     cameraSource = std::unique_ptr<CameraSource>(new CameraSource{*settings});
     nexus = std::unique_ptr<Nexus>(new Nexus{*settings, *messageBoxManager, *cameraSource, *ipc});
+    // KHANDAQ (links, task 11): the link waits for the main window, whichever comes first, the
+    // start window or the profile that opens by itself.
+    if (eventType == Nexus::linkEventKey) {
+        nexus->openLink(firstParam);
+        eventType.clear();
+    }
+    // KHANDAQ (parity SYS-01): no instance took the files: this one asks where they go, once it can.
+    if (eventType == Air::Share::eventKey) {
+        nexus->shareFiles(sharedFiles);
+        eventType.clear();
+    }
     if (openRouter) {
         openRouter->setTaker([this](const FileOpenRouter::Request& request) {
+            if (nexus && request.shared) {
+                // Waits in the share's inbox; the files of one Open with come one event each.
+                nexus->shareFiles({request.target});
+                return true;
+            }
             return nexus && nexus->takeOpenRequest(request.profileFile, request.target);
         });
         // Queued: what waited goes once the window that came up is shown and in front.
@@ -407,26 +503,19 @@ int AppManager::run()
     // Autologin
     // TODO (kriby): Shift responsibility of linking views to model objects from nexus
     // Further: generate view instances separately (loginScreen, mainGUI, audio)
-    Profile* profile = nullptr;
-    if (autoLogin && Profile::exists(profileName, settings->getPaths())) {
-        QString loginPassword;
-        const bool encrypted = Profile::isEncrypted(profileName, settings->getPaths());
-        const bool canAutoLogin =
-            !encrypted || (CredentialStore::isSupported()
-                           && CredentialStore::load(profileName, loginPassword));
-
-        if (canAutoLogin) {
-            Air::OpenFailure failure;
-            profile = Profile::loadProfile(profileName, loginPassword, *settings, &parser,
-                                           *cameraSource, *messageBoxManager, &failure);
-            if (!profile) {
-                // Said under the password field of the start window that comes next (E21).
-                nexus->setLoginFailure(profileName, failure);
-            }
-        }
+    // KHANDAQ (task 18, D8): when the second space closes, the main space starts again as it does here.
+    nexus->setMainStart([this] { startMainAgain(); });
+    StartLockAnswer answer = StartLockAnswer::SignIn;
+    Profile* profile = openByItself(profileName, autoLogin, &parser, answer);
+    if (answer == StartLockAnswer::Erase) {
+        // The erase has begun; it finishes at the next start, before any profile is read.
+        return EXIT_SUCCESS;
     }
     if (profile) {
         nexus->bootstrapWithProfile(profile);
+    } else if (answer == StartLockAnswer::Space) {
+        // The second space opened from the start lock; its window is up.
+        profile = nexus->getProfile();
     } else {
         // A profile file opened with the app is moved in from the start window (E20).
         if (eventType == ToxSave::eventHandlerKey) {
@@ -442,9 +531,8 @@ int AppManager::run()
     }
 
     // Event was not handled by already running instance therefore we handle it ourselves
-    if (eventType == "uri") {
-        nexus->handleToxUri(firstParam);
-    } else if (eventType == ToxSave::eventHandlerKey) {
+    // KHANDAQ (task 18, D8): to the window there is, whichever space it is; none when the app is quitting.
+    if (eventType == ToxSave::eventHandlerKey && nexus->getProfile()) {
         nexus->handleToxSave(firstParam);
     }
 
@@ -454,6 +542,121 @@ int AppManager::run()
 }
 
 AppManager::~AppManager() = default;
+
+Profile* AppManager::openByItself(const QString& profileName, bool autoLogin, const QCommandLineParser* parser,
+                                  StartLockAnswer& answer)
+{
+    answer = StartLockAnswer::SignIn;
+    if (!autoLogin || !Profile::exists(profileName, settings->getPaths())) {
+        return nullptr;
+    }
+    QString loginPassword;
+    const bool encrypted = Profile::isEncrypted(profileName, settings->getPaths());
+    // KHANDAQ (task 18, D6; DESIGN-spaces.md 5.6): at level 2 the lock opens the profile; no copy of its password
+    // is read, and one that is there anyway goes.
+    const QString settingsFolder = settings->getPaths().getSettingsDirPath();
+    const bool levelTwo =
+        encrypted && LockLevel::isOn(settingsFolder, profileName) && LockSession::exists(settingsFolder);
+    if (levelTwo && CredentialStore::isSupported()) {
+        CredentialStore::remove(profileName);
+    }
+    bool canAutoLogin = !encrypted
+                        || (!levelTwo && CredentialStore::isSupported()
+                            && CredentialStore::load(profileName, loginPassword));
+    if (levelTwo) {
+        answer = askStartLock(profileName, loginPassword);
+        if (answer == StartLockAnswer::Erase || answer == StartLockAnswer::Space) {
+            return nullptr;
+        }
+        canAutoLogin = answer == StartLockAnswer::Opened;
+    }
+    if (!canAutoLogin) {
+        return nullptr;
+    }
+    Air::OpenFailure failure;
+    Profile* const profile = Profile::loadProfile(profileName, loginPassword, *settings, parser, *cameraSource,
+                                                  *messageBoxManager, &failure);
+    loginPassword.fill(QChar(0));
+    if (!profile) {
+        // Said under the password field of the start window that comes next (E21).
+        nexus->setLoginFailure(profileName, failure);
+    }
+    return profile;
+}
+
+void AppManager::startMainAgain()
+{
+    // As at a start without arguments (DESIGN-spaces.md 3.3: main, locked if the lock is on): the profile of the last
+    // start opens by itself where it may, and its window opens at the lock screen; else the sign-in window comes.
+    const QString profileName = settings->getCurrentProfile();
+    StartLockAnswer answer = StartLockAnswer::SignIn;
+    Profile* const profile =
+        openByItself(profileName, settings->getAutoLogin() && !settings->getLoggedOut(), nullptr, answer);
+    if (answer == StartLockAnswer::Erase) {
+        qApp->quit();
+        return;
+    }
+    if (profile) {
+        nexus->bootstrapWithProfile(profile);
+        return;
+    }
+    if (answer != StartLockAnswer::Space) {
+        nexus->showLogin(profileName);
+    }
+}
+
+AppManager::StartLockAnswer AppManager::askStartLock(const QString& profileName, QString& password)
+{
+    Paths& paths = settings->getPaths();
+    const QString folder = paths.getSettingsDirPath();
+    std::unique_ptr<LockSession> session(new LockSession(folder, settings->getLockErase()));
+    if (!session->available()) {
+        return StartLockAnswer::SignIn;
+    }
+    AirStartLock lock(folder, profileName, std::move(session),
+                      [profileName, &paths](const QString& typed) { return Profile::passwordOpens(profileName, typed, paths); });
+    lock.beginErase = [&paths] {
+        if (!LockErase::begin(LockErase::foldersOf(paths))) {
+            return false;
+        }
+        AppRestart::request({});
+        return true;
+    };
+    lock.exec();
+    const AirStartLock::Outcome& outcome = lock.outcome();
+    Nexus::StartLock opened;
+    switch (outcome.kind) {
+    case AirStartLock::Outcome::Kind::Erase:
+        return StartLockAnswer::Erase;
+    case AirStartLock::Outcome::Kind::Space:
+        // KHANDAQ (task 18, D8): the second space opens; the profile of this start stays closed.
+        nexus->openSpace(outcome.slot, outcome.withoutPin);
+        return StartLockAnswer::Space;
+    case AirStartLock::Outcome::Kind::Closed:
+        return StartLockAnswer::SignIn;
+    case AirStartLock::Outcome::Kind::KeyFailed:
+        // The lock opened and the .lockkey did not: the profile's password, at sign-in, and no PIN after it.
+        opened.opened = true;
+        opened.withoutPin = outcome.withoutPin;
+        opened.slot = outcome.slot;
+        nexus->setStartLock(opened);
+        nexus->setLoginFailure(profileName, Air::OpenFailure(Air::OpenFailure::Kind::WrongPassword,
+                                                             QStringLiteral("lockkey")));
+        return StartLockAnswer::SignIn;
+    case AirStartLock::Outcome::Kind::Opened:
+        break;
+    }
+    opened.opened = true;
+    opened.withoutPin = outcome.withoutPin;
+    opened.slot = outcome.slot;
+    if (outcome.withoutPin && !outcome.slot) {
+        // The profile's password opened it: the open profile's .lockkey is sealed again under the new PIN (11).
+        opened.password = std::make_shared<QString>(outcome.password);
+    }
+    nexus->setStartLock(opened);
+    password = outcome.password;
+    return StartLockAnswer::Opened;
+}
 
 void AppManager::cleanup()
 {

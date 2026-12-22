@@ -36,6 +36,15 @@ final class AirGroupModel
      * remains, and a longer text goes as several messages (textParts).
      */
     static final int COMPOSE_LIMIT_BYTES = 1372;
+    /**
+     * KHANDAQ (30.11.2026): a private message to a member holds 1371 bytes, not 1372. toxcore sends the byte
+     * of its type before the text, and every released toxcore counts that byte too when the message arrives
+     * (handle_gc_private_message: 1 + 1372 > TOX_GROUP_MAX_MESSAGE_LENGTH). The sender takes 1372 bytes, but
+     * the member never takes them: nothing is confirmed, the packet goes again and holds back all that follows
+     * it, and about 58 s later the sender drops the member with all it sent them since. Nothing longer is
+     * sent (privateOverflow, GroupMemberActions.sendPrivateGroupMessage).
+     */
+    static final int PRIVATE_LIMIT_BYTES = COMPOSE_LIMIT_BYTES - 1;
 
     private AirGroupModel()
     {
@@ -170,9 +179,23 @@ final class AirGroupModel
         /** When this device last saw the member online, 0 when it never did. */
         final long lastSeenMs;
         final boolean self;
+        /**
+         * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md section 12.6): their presence shows approximately
+         * (AirMemberPresence). {@link #online} and {@link #lastSeenMs} stay the truth, for the counts, for who gets a
+         * message now and for the part of the list the member stands in; a row, its dot and its place among the others
+         * go
+         * by {@link #showsOnline}, {@link #shownSeenMs} and {@link #word}.
+         */
+        final boolean approximate;
 
         Member(final String publicKey, final String name, final int role, final boolean online,
                final long lastSeenMs, final boolean self)
+        {
+            this(publicKey, name, role, online, lastSeenMs, self, false);
+        }
+
+        Member(final String publicKey, final String name, final int role, final boolean online,
+               final long lastSeenMs, final boolean self, final boolean approximate)
         {
             this.publicKey = publicKey == null ? "" : publicKey.trim().toUpperCase(Locale.ROOT);
             this.name = name == null ? "" : name;
@@ -180,6 +203,26 @@ final class AirGroupModel
             this.online = online;
             this.lastSeenMs = Math.max(0L, lastSeenMs);
             this.self = self;
+            this.approximate = approximate;
+        }
+
+        /** Whether the list says "online" of them. */
+        boolean showsOnline()
+        {
+            return online && !approximate;
+        }
+
+        /** When they were last seen, as the list orders them by it: 0, no date, for somebody approximate. */
+        long shownSeenMs()
+        {
+            return approximate ? 0L : lastSeenMs;
+        }
+
+        /** The words in place of "online" and of any time; null while their presence shows as it is. */
+        AirPresence.Word word(final long nowMs)
+        {
+            return approximate ? AirPresence.word(online, lastSeenMs > 0L ? Long.valueOf(nowMs - lastSeenMs) : null)
+                               : null;
         }
 
         /** The key the member's tone and initials come from: the group key when known, else the name. */
@@ -215,13 +258,13 @@ final class AirGroupModel
                 {
                     return byRank;
                 }
-                if (left.online != right.online)
+                if (left.showsOnline() != right.showsOnline())
                 {
-                    return left.online ? -1 : 1;
+                    return left.showsOnline() ? -1 : 1;
                 }
-                if (left.lastSeenMs != right.lastSeenMs)
+                if (left.shownSeenMs() != right.shownSeenMs())
                 {
-                    return left.lastSeenMs > right.lastSeenMs ? -1 : 1;
+                    return left.shownSeenMs() > right.shownSeenMs() ? -1 : 1;
                 }
                 final int byName = collator.compare(left.name, right.name);
                 if (byName != 0)
@@ -232,6 +275,17 @@ final class AirGroupModel
             }
         });
         return result;
+    }
+
+    /**
+     * KHANDAQ (inbox #55, 29.11.2026; as iOS AirGroupRoster.offersSearch): whether the dossier offers the search by
+     * name. From {@link #SEARCH_THRESHOLD} members on, the ones offline too (HelperGroup lists them), and, once it has
+     * offered it, until the screen closes: a member who left a group of 20, or one the list lost for a moment while
+     * toxcore's roster was being read, took the field away from under a search, and the words in it.
+     */
+    static boolean offersSearch(final int memberCount, final boolean offeredBefore)
+    {
+        return offeredBefore || memberCount >= SEARCH_THRESHOLD;
     }
 
     /** The members whose name contains the query, ignoring case and diacritics. */
@@ -253,20 +307,6 @@ final class AirGroupModel
         return result;
     }
 
-    /** Who gets a message the moment it is sent: everyone online but you, in the order of the strip. */
-    static List<Member> reachableNow(final List<Member> members)
-    {
-        final List<Member> result = new ArrayList<>();
-        for (final Member member : members)
-        {
-            if (member.online && !member.self)
-            {
-                result.add(member);
-            }
-        }
-        return sorted(result);
-    }
-
     /** The people an observer can ask for the right to write: moderators and the founder, online first. */
     static List<Member> moderators(final List<Member> members)
     {
@@ -284,19 +324,26 @@ final class AirGroupModel
     // ---- who gets it now ----
 
     /**
-     * How many are in the group and how many get a message now: the line under the header and the hint
-     * under the field. peerCount is toxcore's count, which includes you; online counts the others.
+     * How many are in the group and how many get a message now, as GroupMemberCounts counts them, and what is said of
+     * that: the line under the header, the hint under the field, the heading of the members and the note over them.
+     * The kinds are those of docs/MEMBERS.md (inbox #105) by name. A public group says no total: no device knows it.
      */
     static final class Reach
     {
         enum Header
         {
-            /** "9 members, not connected to the group". */
+            /** A public group: "not connected to the group". */
             OFFLINE,
+            /** A public group: "only you online now". */
+            ONLY_YOU,
+            /** A public group: "52 online". */
+            ONLINE,
+            /** "9 members, not connected to the group". */
+            MEMBERS_OFFLINE,
             /** "9 members, only you online now": none of the others is online, and connected means you are. */
-            NOBODY,
+            MEMBERS_ONLY_YOU,
             /** "9 members, 4 online now". */
-            SOME
+            MEMBERS_ONLINE
         }
 
         enum Hint
@@ -312,17 +359,46 @@ final class AirGroupModel
             /** All N get it now. */
             ALL,
             /** M of N get it now, the rest when they come online. */
-            SOME
+            SOME,
+            /** M get it now, the rest when they come online: nobody knows of how many. */
+            OPEN
         }
 
+        /** What stands over the members. */
+        enum Heading
+        {
+            /** A public group: "Members this device has seen: 225". */
+            SEEN,
+            /** "Who gets a message now", or "Members" for whoever only reads. */
+            MEMBERS
+        }
+
+        /** What stands under that heading, for whoever may write. */
+        enum Note
+        {
+            /** What the hint under the field says. */
+            HINT,
+            /** "Online now: 52, not counting you". */
+            ONLINE,
+            /** "Online now: 4 of 8, not counting you". */
+            ONLINE_OF
+        }
+
+        /** Not known to be open by invitation only. */
+        final boolean open;
         final int total;
+        /** The others online, you left out. */
         final int online;
+        /** Some member was not seen for a long time: in none of the numbers here, but a message reaches them too. */
+        final boolean hasOld;
         final boolean connected;
 
-        Reach(final int peerCount, final int knownMembers, final int online, final boolean connected)
+        Reach(final boolean open, final int total, final int online, final boolean hasOld, final boolean connected)
         {
-            this.total = Math.max(Math.max(peerCount, knownMembers), 1);
-            this.online = connected ? Math.min(Math.max(online, 0), total - 1) : 0;
+            this.open = open;
+            this.total = Math.max(total, 1);
+            this.online = connected ? Math.min(Math.max(online, 0), this.total - 1) : 0;
+            this.hasOld = hasOld;
             this.connected = connected;
         }
 
@@ -336,9 +412,13 @@ final class AirGroupModel
         {
             if (!connected)
             {
-                return Header.OFFLINE;
+                return open ? Header.OFFLINE : Header.MEMBERS_OFFLINE;
             }
-            return online == 0 ? Header.NOBODY : Header.SOME;
+            if (online == 0)
+            {
+                return open ? Header.ONLY_YOU : Header.MEMBERS_ONLY_YOU;
+            }
+            return open ? Header.ONLINE : Header.MEMBERS_ONLINE;
         }
 
         Hint hint()
@@ -347,7 +427,7 @@ final class AirGroupModel
             {
                 return Hint.OFFLINE;
             }
-            if (recipients() == 0)
+            if (!open && recipients() == 0 && !hasOld)
             {
                 return Hint.ALONE;
             }
@@ -355,12 +435,34 @@ final class AirGroupModel
             {
                 return Hint.NOBODY;
             }
+            if (open)
+            {
+                return Hint.OPEN;
+            }
             if (online == recipients())
             {
+                if (hasOld)
+                {
+                    return Hint.OPEN;
+                }
                 // One other member is a case of its own, not a plural form: Russian takes 21 as "one" too.
                 return recipients() == 1 ? Hint.ONE_OTHER : Hint.ALL;
             }
             return Hint.SOME;
+        }
+
+        Heading heading()
+        {
+            return open ? Heading.SEEN : Heading.MEMBERS;
+        }
+
+        Note note()
+        {
+            if (!connected || recipients() == 0 || (open && online == 0))
+            {
+                return Note.HINT;
+            }
+            return open ? Note.ONLINE : Note.ONLINE_OF;
         }
 
         AirConversationModel.ComposeHint.Dot dot()
@@ -385,13 +487,14 @@ final class AirGroupModel
                 return false;
             }
             final Reach that = (Reach) other;
-            return total == that.total && online == that.online && connected == that.connected;
+            return open == that.open && total == that.total && online == that.online && hasOld == that.hasOld
+                   && connected == that.connected;
         }
 
         @Override
         public int hashCode()
         {
-            return (total * 31 + online) * 2 + (connected ? 1 : 0);
+            return (total * 31 + online) * 8 + (open ? 4 : 0) + (hasOld ? 2 : 0) + (connected ? 1 : 0);
         }
     }
 
@@ -522,17 +625,18 @@ final class AirGroupModel
         final long friendNumber;
         final String publicKey;
         final String name;
-        final boolean online;
+        /** Their presence as the list was read, whatever our own node does (AirRepository.friendReachRead). */
+        final AirModel.Reach reach;
         /** Already in this group: shown, but not offered again. */
         final boolean member;
 
-        InviteCandidate(final long friendNumber, final String publicKey, final String name, final boolean online,
+        InviteCandidate(final long friendNumber, final String publicKey, final String name, final AirModel.Reach reach,
                         final boolean member)
         {
             this.friendNumber = friendNumber;
             this.publicKey = publicKey == null ? "" : publicKey.trim().toUpperCase(Locale.ROOT);
             this.name = name == null ? "" : name;
-            this.online = online;
+            this.reach = reach;
             this.member = member;
         }
 
@@ -544,13 +648,24 @@ final class AirGroupModel
         {
             return !member && friendNumber >= 0;
         }
+
+        /** KHANDAQ (PRS-01): the contact with the presence known now. */
+        InviteCandidate withReach(final AirModel.Reach now)
+        {
+            return now.equals(reach) ? this : new InviteCandidate(friendNumber, publicKey, name, now, member);
+        }
     }
 
     enum InviteNote
     {
         NONE,
         ALREADY_MEMBER,
-        WHEN_ONLINE;
+        WHEN_ONLINE,
+        /**
+         * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 8): the approximate words alone ({@link
+         * AirModel.Reach#word}), none while our own node is not online; never that the invitation waits for them.
+         */
+        APPROXIMATE;
 
         static InviteNote of(final InviteCandidate candidate)
         {
@@ -558,11 +673,18 @@ final class AirGroupModel
             {
                 return ALREADY_MEMBER;
             }
-            return candidate.online ? NONE : WHEN_ONLINE;
+            if (candidate.reach.approximate)
+            {
+                return APPROXIMATE;
+            }
+            return candidate.reach.showsOnline() ? NONE : WHEN_ONLINE;
         }
     }
 
-    /** Those who can be invited first, then online, then by name; a search keeps names containing it. */
+    /**
+     * Those who can be invited first, then online, then by name; a search keeps names containing it. KHANDAQ (PRS-02):
+     * somebody whose presence shows approximately stands among those offline, connected or not.
+     */
     static List<InviteCandidate> arranged(final List<InviteCandidate> candidates, final String query)
     {
         final String needle = AirModel.fold(query == null ? "" : query.trim());
@@ -585,9 +707,9 @@ final class AirGroupModel
                 {
                     return left.canInvite() ? -1 : 1;
                 }
-                if (left.online != right.online)
+                if (left.reach.showsOnline() != right.reach.showsOnline())
                 {
-                    return left.online ? -1 : 1;
+                    return left.reach.showsOnline() ? -1 : 1;
                 }
                 final int byName = collator.compare(left.name, right.name);
                 if (byName != 0)
@@ -628,6 +750,22 @@ final class AirGroupModel
      */
     static int privacyToShow(final int fromTox, final boolean connected, final int stored)
     {
+        return privacyToShow(fromTox, connected, stored, false);
+    }
+
+    /**
+     * KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6, rule 6): {@code unsynced}, toxcore holds the group but has
+     * not its shared state yet (a join by its ID, or an invitation taken, that no member answered): toxcore's privacy
+     * is its default then (public), not the group's, and what was stored at that join was the same default. The
+     * privacy is not known: the key is neither shown nor copied nor shared, and Who can join says Connecting, as rule
+     * 38 of docs/DESIGN-history-new-members.md takes a privacy that cannot be read for not public.
+     */
+    static int privacyToShow(final int fromTox, final boolean connected, final int stored, final boolean unsynced)
+    {
+        if (unsynced)
+        {
+            return PRIVACY_UNKNOWN;
+        }
         if (isKnownPrivacy(fromTox) && (connected || !isKnownPrivacy(stored)))
         {
             return fromTox;
@@ -640,6 +778,18 @@ final class AirGroupModel
      * be open: toxcore never announces a group open by invitation only, so its key lets nobody in. Testers
      * handed out the key of such a group and nobody could join it from any device.
      */
+    /**
+     * KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6, rule 6): whether the privacy of a group this device is in is
+     * not known here: toxcore holds the group without its shared state ({@code synced} false), or does not hold it at
+     * all (the first seconds after a start, before it loaded the group), where the stored privacy may be the public
+     * that the versions before 12.12.2026 stored at a join by its ID. A group left keeps what it stored (section 8,
+     * rule 2: its dossier shows its key).
+     */
+    static boolean privacyUnknownHere(final boolean inTox, final boolean synced, final boolean left)
+    {
+        return !left && (!inTox || !synced);
+    }
+
     static boolean showsKey(final int privacy)
     {
         return privacy == PRIVACY_PUBLIC;
@@ -687,6 +837,16 @@ final class AirGroupModel
     static Integer composeRemaining(final int byteCount)
     {
         return AirConversationModel.composeRemaining(byteCount, COMPOSE_LIMIT_BYTES);
+    }
+
+    /**
+     * 0 while the text goes as one private message; otherwise the bytes over PRIVATE_LIMIT_BYTES, counted as
+     * the native layer hands the text to toxcore (AirUtf8Limit.nativeLength).
+     */
+    static int privateOverflow(final String text)
+    {
+        final int bytes = text == null ? 0 : AirUtf8Limit.nativeLength(text);
+        return bytes > PRIVATE_LIMIT_BYTES ? bytes - PRIVATE_LIMIT_BYTES : 0;
     }
 
     /**

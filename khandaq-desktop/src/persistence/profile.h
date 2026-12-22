@@ -26,6 +26,7 @@
 #include "src/net/avatarbroadcaster.h"
 
 #include "src/persistence/history.h"
+#include "src/persistence/wallpaperphotos.h"
 #include "src/net/bootstrapnodeupdater.h"
 
 #include <QByteArray>
@@ -77,6 +78,8 @@ public:
     bool isEncrypted() const;
     QString setPassword(const QString& newPassword);
     const ToxEncrypt* getPasskey() const;
+    /** The key, for work that runs later: it lives as long as that work holds it. */
+    std::shared_ptr<const ToxEncrypt> getSharedPasskey() const;
 
     QPixmap loadAvatar();
     QPixmap loadAvatar(const ToxPk& owner);
@@ -97,12 +100,33 @@ public:
 
     static bool exists(QString name, Paths& paths);
     static bool isEncrypted(QString name, Paths& paths);
+    /**
+     * KHANDAQ (task 18, X4): whether password opens the file of the profile name. The file is decrypted
+     * and what came out is wiped at once; the profile is not loaded. False for a file without a password,
+     * one that cannot be read and a wrong password.
+     */
+    static bool passwordOpens(const QString& name, const QString& password, Paths& paths);
     static QString getDbPath(const QString& profileName, Paths& paths);
+    /**
+     * KHANDAQ (PRF-02): the name of the file in the avatars folder that keeps the picture of owner for the profile
+     * whose own key is self: the key in upper case for a profile without a password, a keyed hash of it for one with
+     * (avatarPath). A restore writes the profile's own picture there before the profile opens.
+     */
+    static QString avatarFileName(const ToxPk& owner, const ToxPk& self, bool withPassword);
     /**
      * Deletes the files of a profile that is not open: name.tox, name.ini and name.db. Returns the
      * files that stayed; a profile open in this or another Khandaq keeps all of them.
+     * KHANDAQ (task 16, stage 3, part 3): and the folder of its photos under photosRoot whose owner
+     * file names it (WallpaperPhotos::removeOwnedBy); WallpaperPhotos::root of paths unless a test
+     * gives its own.
      */
-    static QStringList removeFiles(const QString& name, Paths& paths);
+    static QStringList removeFiles(const QString& name, Paths& paths,
+                                   const QString& photosRoot = QString());
+    /**
+     * KHANDAQ (task 14, desktop part 2, G6): the folder of the copies of the files of Saved
+     * Messages of the profile name, beside its files: it goes and is renamed with them.
+     */
+    static QString savedFilesFolder(const QString& name, Paths& paths);
 
 signals:
     void selfAvatarChanged(const QPixmap& pixmap);
@@ -113,6 +137,8 @@ signals:
     // emit on set to default, used by those that modify on active
     void friendAvatarRemoved(const ToxPk& friendPk);
     void coreChanged(Core& core);
+    /** KHANDAQ (G6): the profile took newName (rename), its files and folders with it. */
+    void renamed(const QString& newName);
 
 public slots:
     void onRequestSent(const ToxPk& friendPk, const QString& message);
@@ -130,6 +156,7 @@ private:
         Settings &settings_);
     static QStringList getFilesByExt(QString extension, Settings& settings);
     QString avatarPath(const ToxPk& owner, bool forceUnencrypted = false);
+    QString avatarsFolder() const;
     bool saveToxSave(QByteArray data);
     /** Starts toxcore and toxav for the profile; false, with why in failure, when they did not. */
     bool initCore(const QByteArray& toxsave, Settings& s, bool isNewProfile,
@@ -142,7 +169,9 @@ private:
     QString name;
     /** The name a new profile gives its contacts, when it is not the name of its file. */
     QString initialUsername;
-    std::unique_ptr<ToxEncrypt> passkey;
+    // Shared: a save queued for the settings thread holds the key it was given (Settings::savePersonal), so a key
+    // that changes meanwhile is freed only once that save is done.
+    std::shared_ptr<const ToxEncrypt> passkey;
     std::shared_ptr<RawDatabase> database;
     std::shared_ptr<History> history;
     bool isRemoved;

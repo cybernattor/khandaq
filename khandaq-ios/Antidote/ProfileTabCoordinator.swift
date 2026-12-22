@@ -3,7 +3,6 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import UIKit
-import AudioToolbox
 
 protocol ProfileTabCoordinatorDelegate: class {
     func profileTabCoordinatorDelegateLogout(_ coordinator: ProfileTabCoordinator)
@@ -13,7 +12,7 @@ protocol ProfileTabCoordinatorDelegate: class {
     func profileTabCoordinatorDelegateDidChangeUserName(_ coordinator: ProfileTabCoordinator)
 }
 
-class ProfileTabCoordinator: ActiveSessionNavigationCoordinator, UIAdaptivePresentationControllerDelegate {
+class ProfileTabCoordinator: ActiveSessionNavigationCoordinator {
     weak var delegate: ProfileTabCoordinatorDelegate?
 
     fileprivate weak var toxManager: OCTManager!
@@ -97,94 +96,13 @@ extension ProfileTabCoordinator: ChangePasswordControllerDelegate {
 }
 
 extension ProfileTabCoordinator: ProfileDetailsControllerDelegate {
-    func profileDetailsControllerSetPin(_ controller: ProfileDetailsController) {
-        let controller = EnterPinController(theme: theme, state: .setPin)
-        controller.topText = String(localized: "pin_set")
-        // What a forgotten PIN means, said before it is set (E20).
-        controller.descriptionText = String(localized: "air_pin_set_note")
-        controller.delegate = self
-        controller.closeHandler = makePinSheetCloseHandler()
-
-        let toPresent = PortraitNavigationController(rootViewController: controller)
-        toPresent.isNavigationBarHidden = true
-        toPresent.presentationController?.delegate = self
-        navigationController.present(toPresent, animated: true, completion: nil)
-    }
-
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        NotificationCenter.default.post(name: .khandaqProfileSettingsDidChange, object: nil)
-    }
-
-    func profileDetailsControllerChangeLockTimeout(_ controller: ProfileDetailsController) {
-        let controller = ChangePinTimeoutController(theme: theme, submanagerObjects: toxManager.objects)
-        controller.delegate = self
-        navigationController.pushViewController(controller, animated: true)
-    }
-
+    /// KHANDAQ (task 18, I4): the PIN and its sheets moved to Settings > Privacy > Lock (AirLockSettingsFlow); the
+    /// profile password stays here.
     func profileDetailsControllerChangePassword(_ controller: ProfileDetailsController) {
         let controller = ChangePasswordController(theme: theme, toxManager: toxManager)
         controller.delegate = self
 
-        let toPresent = UINavigationController(rootViewController: controller)
+        let toPresent = KhandaqNavigationController(rootViewController: controller)
         navigationController.present(toPresent, animated: true, completion: nil)
-    }
-
-}
-
-extension ProfileTabCoordinator: EnterPinControllerDelegate {
-    func enterPinController(_ controller: EnterPinController, successWithPin pin: String) {
-        switch controller.state {
-            case .validatePin:
-                let settings = toxManager.objects.getProfileSettings()
-                settings.unlockPinCode = pin
-                toxManager.objects.saveProfileSettings(settings)
-
-                navigationController.dismiss(animated: true) {
-                    NotificationCenter.default.post(name: .khandaqProfileSettingsDidChange, object: nil)
-                }
-            case .setPin:
-                guard let presentedNavigation = controller.navigationController else {
-                    fatalError("wrong state")
-                }
-
-                let validate = EnterPinController(theme: theme, state: .validatePin(validPin: pin))
-                validate.topText = String(localized: "pin_confirm")
-                validate.delegate = self
-                validate.closeHandler = makePinSheetCloseHandler()
-
-                presentedNavigation.viewControllers = [validate]
-        }
-    }
-
-    func enterPinControllerFailure(_ controller: EnterPinController) {
-        guard let presentedNavigation = controller.navigationController else {
-            fatalError("wrong state")
-        }
-
-        AudioServicesPlayAlertSound(SystemSoundID(kSystemSoundID_Vibrate))
-
-        let setPin = EnterPinController(theme: theme, state: .setPin)
-        setPin.topText = String(localized: "pin_do_not_match")
-        setPin.descriptionText = String(localized: "air_pin_set_note")
-        setPin.delegate = self
-        setPin.closeHandler = makePinSheetCloseHandler()
-
-        presentedNavigation.viewControllers = [setPin]
-    }
-
-    // KHANDAQ (Figma): X button on the set-PIN sheet; mirrors the interactive swipe-dismiss path
-    // (presentationControllerDidDismiss) which also posts the settings-changed notification.
-    private func makePinSheetCloseHandler() -> () -> Void {
-        return { [weak self] in
-            self?.navigationController.dismiss(animated: true) {
-                NotificationCenter.default.post(name: .khandaqProfileSettingsDidChange, object: nil)
-            }
-        }
-    }
-}
-
-extension ProfileTabCoordinator: ChangePinTimeoutControllerDelegate {
-    func changePinTimeoutControllerDone(_ controller: ChangePinTimeoutController) {
-        navigationController.popViewController(animated: true)
     }
 }

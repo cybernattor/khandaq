@@ -317,9 +317,11 @@ public class GroupFileSendWiringTest
     {
         // QA 0.2.57: an iPhone dropped Android's bitmap request (55 bytes for 86 chunks).
         final String request = body(code("NgcGroupFileTransfer.java"), "static void sendFileResendRequest(");
-        assertTrue(request.contains("buildListedFileRequestPackets(msgId, missing)"));
+        // Task 14: in the version of its file, v2 over 200 MiB (versionOf).
+        assertTrue(request.contains("final byte version = versionOf(message.filesize);"));
+        assertTrue(request.contains("buildListedFileRequestPackets(msgId, missing, version)"));
         // Without an assembly yet it asks for the whole file, as before.
-        assertTrue(request.contains("buildFileRequestPacket(msgId, totalChunks, null)"));
+        assertTrue(request.contains("buildFileRequestPacket(msgId, totalChunks, null, version)"));
         assertFalse(code("NgcGroupFileTransfer.java").contains("buildMissingChunkBitmap"));
     }
 
@@ -360,6 +362,10 @@ public class GroupFileSendWiringTest
         final String apply = body(ngc, "private static void applyChunk(");
         final String dupChunk = block(apply, apply.indexOf('{', apply.indexOf("if (asm.received[chunkIndex])")));
         assertTrue(dupChunk.contains("NACKS.heard("));
+        assertFalse(dupChunk.contains("NACKS.progress("));
+        // Task 14: a chunk it missed starts the window of its requests again (NgcFileNackBudget.progress).
+        assertTrue(apply.substring(apply.indexOf("if (asm.received[chunkIndex])")).contains(
+                "NACKS.progress(receiveDoneKey(asm.groupId, msgIdHex), nowMs())"));
         assertTrue(body(code("HelperGroup.java"), "static void mark_ngc_manual_download_requested(")
                            .contains("NgcGroupFileTransfer.restartReceiveRequests(groupId, msgIdHash)"));
 
@@ -368,6 +374,22 @@ public class GroupFileSendWiringTest
         assertTrue(schedule.contains("NgcGroupFileTransfer.hasGivenUpReceive("));
         assertTrue(body(code("HelperGroup.java"), "static void kickstart_incoming_chunked_file_transfer(")
                            .contains("NgcGroupFileTransfer.hasGivenUpReceive("));
+    }
+
+    @Test
+    public void the_receive_watchdog_runs_off_the_main_thread() throws Exception
+    {
+        // Task 14 (docs/LARGE-FILES.md section 5): each round read the group's message from the database, wrote the
+        // progress to disk and sent the requests, on the main thread, every 3.5 s for as long as a file came.
+        final String helper = code("HelperGroup.java");
+        final String arm = body(helper, "static void arm_ngc_incoming_file_timeout(");
+        assertTrue(arm.contains("NgcWatchdog.HANDLER.postDelayed(timeoutTask, NGC_NACK_RETRY_MS);"));
+        assertFalse(arm.contains("main_handler_s"));
+        final String disarm = body(helper, "static void disarm_ngc_incoming_file_timeout(");
+        assertTrue(disarm.contains("NgcWatchdog.HANDLER.removeCallbacks(timeoutTask);"));
+        assertFalse(disarm.contains("main_handler_s"));
+        assertTrue(body(helper, "private static final class NgcWatchdog").contains(
+                "new HandlerThread(\"kq-ngc-watchdog\", Process.THREAD_PRIORITY_BACKGROUND)"));
     }
 
     @Test
@@ -469,9 +491,14 @@ public class GroupFileSendWiringTest
         // A row drawn whole (a change of state, a reaction) clears its preview first (hideMediaPreview) and puts the
         // video's picture back from the cache of composed pictures. From Glide's memory it is there in the same frame;
         // with the memory skipped it was decoded again on another thread, a few frames later: a blink.
+        // KHANDAQ (ANR, 17.12.2026): drawn by bindVideoPreviewSavedLater, which the other forms call.
         final String video = body(code("ChatMediaHelper.java"),
-                                  "static void bindVideoPreview(final Context context, final String vfsPath,");
-        assertTrue(video.contains("video_thumb_cache.get(vfsPath)"));
+                                  "static void bindVideoPreviewSavedLater(final Context context, "
+                                  + "final String vfsPath,");
+        assertTrue(video.contains("video_thumb_cache.get(cacheKey)"));
+        // a video on its own shows its frame with the play button; an album's cell the frame alone, cached apart, its
+        // play glyph and its length views over it (#102, task 14: DESIGN-media-albums.md 1.2)
+        assertTrue(video.contains("final String cacheKey = playOnFrame ? vfsPath : \"frame:\" + vfsPath;"));
         assertFalse(video.contains("skipMemoryCache(true)"));
     }
 

@@ -19,8 +19,13 @@
 
 #include "aircommunity.h"
 
+#include "src/model/air/airlargefiles.h"
 #include "src/model/air/airlocalstore.h"
 #include "src/model/air/airmodel.h"
+#include "src/model/air/airsounds.h"
+
+#include <QDebug>
+#include <QtGlobal>
 
 namespace Air {
 
@@ -38,6 +43,32 @@ QString encoded(const QString& text)
     return QString::fromLatin1(QUrl::toPercentEncoding(text));
 }
 } // namespace
+
+QString SupportMail::subject() const
+{
+    return QStringLiteral("Khandaq %1 (%2)").arg(version, system);
+}
+
+QString SupportMail::body() const
+{
+    return QStringLiteral("OS: %1\nKhandaq version: %2 (%3)\ntoxcore: %4\n\n")
+        .arg(system, version, build, toxcore);
+}
+
+QUrl SupportMail::url() const
+{
+    QUrl url;
+    url.setScheme(QStringLiteral("mailto"));
+    url.setPath(QString::fromLatin1(reportAddress));
+    url.setQuery(QStringLiteral("subject=") + encoded(subject()) + QStringLiteral("&body=")
+                 + encoded(mailLines(body())));
+    return url;
+}
+
+QString SupportMail::copied() const
+{
+    return QString::fromLatin1(reportAddress) + QStringLiteral("\n\n") + body();
+}
 
 QUrl reportMailUrl(const GroupReport& report)
 {
@@ -95,9 +126,87 @@ bool shouldAutoJoin(bool connected, bool autoJoinDone, bool left, bool alreadyIn
     return connected && !autoJoinDone && !left && !alreadyInGroup;
 }
 
+bool qaSkipsAutoJoin(bool debugBuild, const QByteArray& value)
+{
+    return debugBuild && !value.isEmpty() && value != QByteArrayLiteral("0");
+}
+
+bool qaSkipsAutoJoinHere()
+{
+#ifdef NDEBUG
+    constexpr bool debugBuild = false;
+#else
+    constexpr bool debugBuild = true;
+#endif
+    return qaSkipsAutoJoin(debugBuild, qgetenv(qaNoCommunityVariable));
+}
+
+QByteArray qaCommunity(bool debugBuild, const QByteArray& value)
+{
+    if (!debugBuild) {
+        return QByteArray();
+    }
+    // Only the white space a file or a shell leaves round it: a space, a tab, a line break.
+    int from = 0;
+    int to = value.size();
+    const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (from < to && space(value.at(from))) {
+        ++from;
+    }
+    while (to > from && space(value.at(to - 1))) {
+        --to;
+    }
+    const QByteArray id = value.mid(from, to - from);
+    if (id.size() != 64) {
+        return QByteArray();
+    }
+    for (const char c : id) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            return QByteArray();
+        }
+    }
+    return QByteArray::fromHex(id);
+}
+
+QByteArray qaCommunityHere()
+{
+#ifdef NDEBUG
+    constexpr bool debugBuild = false;
+#else
+    constexpr bool debugBuild = true;
+#endif
+    return qaCommunity(debugBuild, qgetenv(qaCommunityVariable));
+}
+
+bool explainsItself(const QByteArray& groupChatId, const QByteArray& qa)
+{
+    if (groupChatId.isEmpty()) {
+        return false;
+    }
+    return isCommunity(groupChatId) || (!qa.isEmpty() && groupChatId == qa);
+}
+
+bool explainsItself(const QByteArray& groupChatId)
+{
+    return explainsItself(groupChatId, qaCommunityHere());
+}
+
+Hint hintOf(bool explains, bool member, bool seen)
+{
+    Hint hint;
+    hint.section = explains && member;
+    hint.card = hint.section && !seen;
+    return hint;
+}
+
 bool autoJoin(LocalStore& store, bool connected, bool alreadyInGroup,
               const std::function<bool()>& join)
 {
+    if (qaSkipsAutoJoinHere()) {
+        qDebug() << "Khandaq Community is not joined by itself:" << qaNoCommunityVariable
+                 << "is set in this Debug build";
+        return false;
+    }
     if (!shouldAutoJoin(connected, store.communityAutoJoinDone(), store.communityLeft(),
                         alreadyInGroup)) {
         return false;
@@ -115,10 +224,13 @@ bool restoreSound(LocalStore& store)
         return false;
     }
     bool unmuted = false;
-    // The key of a group's mute is its chat id, as the dossier's switch keeps it.
+    // The key of a group's mute is its chat id, as the dossier's switch keeps it. KHANDAQ (sounds
+    // v2, 30.11.2026): only a mute for good is the join's; a mute for a time only the person sets,
+    // and it stays (docs/SOUNDS.md, rule 11).
     const QString key = QString::fromLatin1(chatIdHex);
-    if (store.communityAutoJoinDone() && !store.communityLeft() && store.isMuted(key)) {
-        store.setMuted(false, key);
+    if (store.communityAutoJoinDone() && !store.communityLeft()
+        && store.mutedUntil(key) >= Sounds::mutedForever) {
+        store.setMutedUntil(0, key);
         unmuted = true;
     }
     store.setCommunitySoundRestored();
@@ -133,79 +245,6 @@ bool noteGroupLeft(LocalStore& store, const QByteArray& groupChatId)
 bool noteGroupHere(LocalStore& store, const QByteArray& groupChatId)
 {
     return isCommunity(groupChatId) && store.setCommunityAutoJoinDone();
-}
-
-bool savesFileAtOnce(const QByteArray& groupChatId, bool fromSelf, bool relayed)
-{
-    return (fromSelf && !relayed) || !isCommunity(groupChatId);
-}
-
-bool HeldFiles::known(const QByteArray& groupChatId, const QByteArray& fileId) const
-{
-    return !fileId.isEmpty() && knownIds.value(groupChatId).contains(fileId);
-}
-
-QVector<HeldFiles::File> HeldFiles::hold(const File& file)
-{
-    if (!file.entry.resumeFileId.isEmpty()) {
-        knownIds[file.groupChatId].insert(file.entry.resumeFileId);
-    }
-    const qint64 size = file.data.size();
-    if (size > limitBytes) {
-        return {file};
-    }
-    QVector<File> gone;
-    while (!files.isEmpty() && total + size > limitBytes) {
-        total -= files.first().data.size();
-        gone.append(files.takeFirst());
-    }
-    files.append(file);
-    total += size;
-    return gone;
-}
-
-bool HeldFiles::find(uint32_t number, File& file) const
-{
-    for (const File& held : files) {
-        if (held.entry.fileNum == number) {
-            file = held;
-            return true;
-        }
-    }
-    return false;
-}
-
-bool HeldFiles::take(uint32_t number, File& file)
-{
-    for (int i = 0; i < files.size(); ++i) {
-        if (files.at(i).entry.fileNum == number) {
-            file = files.takeAt(i);
-            total -= file.data.size();
-            return true;
-        }
-    }
-    return false;
-}
-
-void HeldFiles::forgetGroup(const QByteArray& groupChatId)
-{
-    knownIds.remove(groupChatId);
-    for (int i = files.size() - 1; i >= 0; --i) {
-        if (files.at(i).groupChatId == groupChatId) {
-            total -= files.at(i).data.size();
-            files.removeAt(i);
-        }
-    }
-}
-
-qint64 HeldFiles::bytes() const
-{
-    return total;
-}
-
-int HeldFiles::count() const
-{
-    return files.size();
 }
 
 } // namespace Community

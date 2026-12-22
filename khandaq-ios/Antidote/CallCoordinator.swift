@@ -7,7 +7,9 @@ import Foundation
 import CallKit
 
 protocol CallCoordinatorDelegate: class {
-    func callCoordinator(_ coordinator: CallCoordinator, notifyAboutBackgroundCallFrom caller: String, userInfo: String)
+    /// `ringtone`: the sound the notification of the call rings with, nil where CallKit rings the call.
+    func callCoordinator(_ coordinator: CallCoordinator, notifyAboutBackgroundCallFrom caller: String, userInfo: String,
+                         ringtone: KhandaqSound?)
     func callCoordinatorDidStartCall(_ coordinator: CallCoordinator)
     func callCoordinatorDidFinishCall(_ coordinator: CallCoordinator)
 }
@@ -28,9 +30,25 @@ private class ActiveCall {
 
     fileprivate var usingFrontCamera: Bool = true
 
+    // KHANDAQ (sounds, 29.11.2026): what the tones of the call go by (CallTonePolicy), kept here: the row of
+    // the call may be gone by the time it ends.
+    fileprivate let isOutgoing: Bool
+    fileprivate var hasConnected = false
+    /// CallKit does not ring this incoming call: the app rings it (CallCoordinator.incomingCallReported).
+    fileprivate var appRings = false
+    /// The call ended here and played its last tone.
+    fileprivate var ended = false
+    /// The app rang the call in a session of its own (configureAudioSessionForRinging).
+    fileprivate var ringHeldSession = false
+    /// KHANDAQ (CALL-04): our call as CallKit carries it; nil for theirs, and where ours do not go through CallKit.
+    fileprivate var ourCallKit: OurCallKitCall?
+    /// KHANDAQ (redesign v2, C07; W6): the screen of the call hidden behind picture in picture, and back.
+    fileprivate var minimiser = AirCallMinimiser(hideScreen: {}, showScreen: {})
+
     init(call: OCTCall, navigation: UINavigationController) {
         self.call = call
         self.navigation = navigation
+        self.isOutgoing = call.isOutgoing()
     }
 
     deinit {
@@ -44,15 +62,21 @@ class CallCoordinator: NSObject {
     fileprivate let theme: Theme
     fileprivate weak var presentingController: UIViewController!
     fileprivate weak var submanagerCalls: OCTSubmanagerCalls!
+    /// KHANDAQ (NOT-03, docs/WAKE.md W10): our call to the chat started; the session wakes their phone once.
+    var callStarted: ((OCTChat) -> Void)?
     fileprivate weak var submanagerObjects: OCTSubmanagerObjects!
     fileprivate var providerdelegate: ProviderDelegate!
 
     fileprivate let audioPlayer = AudioPlayer()
+    /// The calls of the phone, and ours that CallKit has.
+    fileprivate let callObserver = CXCallObserver()
 
     fileprivate var incomingCallKitUUID: UUID?
     fileprivate var preferredAnswerVideo: Bool?
     fileprivate var toxAnswerInProgress = false
     fileprivate var toxAnswerCompleted = false
+    /// KHANDAQ (task 10, power P9): configureAudioSessionForAnswer took the session up, and it has not gone since.
+    fileprivate var callSessionTakenUp = false
 
     // KHANDAQ: track remote-video liveness by frame-count delta (see activeCallWasUpdated).
     fileprivate var lastReceivedVideoFrameCount = 0
@@ -71,8 +95,11 @@ class CallCoordinator: NSObject {
                     lastReceivedVideoFrameCount = 0
                     noNewVideoFrameTicks = Constants.NoVideoFrameTicksToDetach
                     appliedInitialSpeakerRoute = false
+                    // KHANDAQ (sounds, 29.11.2026): during a call no chat sound plays (docs/SOUNDS.md, rule 6).
+                    AlertAudioPlayer.shared.isKhandaqCallActive = true
                     delegate?.callCoordinatorDidStartCall(self)
                 case (.some, .none):
+                    AlertAudioPlayer.shared.isKhandaqCallActive = false
                     delegate?.callCoordinatorDidFinishCall(self)
                 default:
                     break
@@ -92,6 +119,13 @@ class CallCoordinator: NSObject {
         print("cc:controler:init:01")
 
         submanagerCalls.delegate = self
+
+        NotificationCenter.default.addObserver(self, selector: #selector(CallCoordinator.applicationDidBecomeActive), name: NSNotification.Name.UIApplicationDidBecomeActive, object: nil)
+    }
+
+    deinit {
+        // A call that was on when the session went no longer keeps the chat sounds quiet.
+        AlertAudioPlayer.shared.isKhandaqCallActive = false
     }
 
     func callToChat(_ chat: OCTChat, enableVideo: Bool) {
@@ -133,10 +167,24 @@ class CallCoordinator: NSObject {
     private func startCallToChat(_ chat: OCTChat, enableVideo: Bool) {
         do {
             let call = try submanagerCalls.call(to: chat, enableAudio: true, enableVideo: enableVideo)
+            callStarted?(chat)
+            // KHANDAQ (CALL-04, docs/CALL-ON-TOP.md 8.1): CallKit carries our call as it carries theirs, and the
+            // ringback plays in the session CallKit activates for it (OurCallKitCall).
+            let ourCallKit = OurCallKitCall.carriesOurCalls
+                ? OurCallKitCall(callManager: AppDelegate.shared.callManager,
+                                 providerDelegate: AppDelegate.shared.providerDelegate)
+                : nil
+            if ourCallKit == nil {
+                // KHANDAQ (sounds, 29.11.2026): the ringback plays in the session the call goes on in, to the
+                // earpiece or the speaker as the call will, and keeps playing in the background (docs/SOUNDS.md,
+                // rules 5 and 6). It used to play in the app's default session, only in front.
+                configureAudioSessionForAnswer(enableVideo: enableVideo)
+            }
             var nickname = String(localized: "contact_deleted")
+            let friend = chat.friends.lastObject() as? OCTFriend
 
-            if let friend = chat.friends.lastObject() as? OCTFriend {
-                nickname = friend.nickname
+            if let friend = friend {
+                nickname = friend.displayName
             }
 
             let controller = CallActiveController(theme: theme, callerName: nickname)
@@ -148,7 +196,19 @@ class CallCoordinator: NSObject {
             // CALL:
             print("cc:controler:callToChat:02")
 
-            startActiveCallWithCall(call, controller: controller)
+            startActiveCallWithCall(call, controller: controller, ourCallKit: ourCallKit)
+            let secondSpaceLevel = OpenSpace.current != nil ? UserDefaultsManager().notificationLevel : nil
+            let shownName = SpaceCalls.calleeShown(name: nickname, secondSpaceLevel: secondSpaceLevel)
+            ourCallKit?.start(calleeKey: friend?.publicKey, name: shownName, video: enableVideo,
+                              inRecents: OpenSpace.current == nil) { [weak self, weak ourCallKit] in
+                // The call goes on without CallKit, or CallKit activated no session: the ringback plays in a session
+                // of the app, as before.
+                guard let self = self, let ourCallKit = ourCallKit, self.activeCall?.ourCallKit === ourCallKit else {
+                    return
+                }
+                self.configureAudioSessionForAnswer(enableVideo: enableVideo)
+                self.updateCallTones()
+            }
         }
         catch let error as NSError {
             handleErrorWithType(.callToChat, error: error)
@@ -181,7 +241,17 @@ extension CallCoordinator: OCTSubmanagerCallDelegate {
             return
         }
 
-        let nickname = call.caller?.nickname ?? ""
+        var nickname = call.caller?.displayName ?? ""
+        let callerKey = call.caller?.publicKey
+
+        // KHANDAQ (task 18, I10; DESIGN-spaces.md 9.4): a call of the open second space shows what its level allows; at
+        // Off it does not ring and stays a missed call in its log.
+        if OpenSpace.current != nil {
+            guard let shown = SpaceCalls.callerShown(name: nickname, level: UserDefaultsManager().notificationLevel) else {
+                return
+            }
+            nickname = shown
+        }
 
         // CALL: start incoming call
         print("cc:controler:incoming_call:01")
@@ -190,21 +260,27 @@ extension CallCoordinator: OCTSubmanagerCallDelegate {
         let callKitUUID = UUID()
         incomingCallKitUUID = callKitUUID
 
-        if !UIApplication.isActive {
-            delegate?.callCoordinator(self, notifyAboutBackgroundCallFrom: nickname, userInfo: call.uniqueIdentifier)
-            print("cc:controler:incoming_call:BG")
-        }
-
+        // KHANDAQ (sounds, 29.11.2026): the notification of a call in the background waits for CallKit's
+        // answer, which says whether the app rings the call itself (incomingCallReported).
+        let callIdentifier: String = call.uniqueIdentifier
         let backgroundTaskIdentifier = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
         DispatchQueue.main.asyncAfter(wallDeadline: DispatchWallTime.now() + 0.1) {
-            AppDelegate.shared.displayIncomingCall(uuid: callKitUUID, handle: nickname, hasVideo: videoEnabled) { _ in
-                UIApplication.shared.endBackgroundTask(backgroundTaskIdentifier)
+            // KHANDAQ (names, docs/NAMES.md §6.1, finding I-1): the cleaned local name as the caller's name, an opaque key as
+            // the handle.
+            AppDelegate.shared.displayIncomingCall(uuid: callKitUUID, callerKey: callerKey, callerName: nickname,
+                                                   hasVideo: videoEnabled) { [weak self] error in
+                DispatchQueue.main.async {
+                    self?.incomingCallReported(callIdentifier, caller: nickname, callKitError: error)
+                    UIApplication.shared.endBackgroundTask(backgroundTaskIdentifier)
+                }
             }
         }
 
         let controller = CallIncomingController(theme: theme, callerName: nickname)
         controller.delegate = self
         controller.link = AirLinkState(friend: call.caller)
+        // KHANDAQ (redesign v2, C07): their photo or initials in the middle, as the call shows them once answered.
+        controller.person = AirCallPerson(name: nickname, friend: call.caller)
 
         startActiveCallWithCall(call, controller: controller)
 
@@ -233,8 +309,22 @@ extension CallCoordinator: CallIncomingControllerDelegate {
 }
 
 extension CallCoordinator: CallActiveControllerDelegate {
+    /// KHANDAQ (redesign v2, C07; W6, parity with Android): the minimise of the call screen: picture in picture shows
+    /// the call and the screen goes, the app under it; a tap on the picture or its close brings it back.
+    func callActiveControllerMinimise(_ controller: CallActiveController) {
+        guard #available(iOS 15.0, *), let activeCall = activeCall, let picture = controller.callPicture else {
+            return
+        }
+        activeCall.minimiser.minimise(picture)
+    }
+
     func callActiveController(_ controller: CallActiveController, mute: Bool) {
         submanagerCalls.enableMicrophone = !mute
+        // KHANDAQ (CALL-04): the system's call bar shows the microphone of a call CallKit has, ours or theirs.
+        activeCall?.ourCallKit?.microphone(muted: mute)
+        if let uuid = incomingCallKitUUID, AppDelegate.shared.callManager.callWithUUID(uuid: uuid) != nil {
+            AppDelegate.shared.callManager.setMuted(uuid: uuid, muted: mute)
+        }
     }
 
     func callActiveController(_ controller: CallActiveController, speaker: Bool) {
@@ -322,8 +412,12 @@ extension CallCoordinator {
             _ = try? submanagerCalls.send(.cancel, to: activeCall.call)
         }
 
-        audioPlayer.stopAll()
+        // KHANDAQ (sounds, 29.11.2026): the loops stop, and the end plays its tone once (updateCallTones).
+        let tonesHeldSession = updateCallTones(ended: true)
 
+        // KHANDAQ (W6): a call minimised to picture in picture ends: its picture goes (prepareForRemoval) and its
+        // screen does not come back.
+        activeCall.minimiser.callEnded()
         if let controller = activeCall.navigation.topViewController as? CallBaseController {
             controller.prepareForRemoval()
         }
@@ -339,8 +433,20 @@ extension CallCoordinator {
 
         let delayTime = DispatchTime.now() + Double(Int64(Constants.DeclineAfterInterval * Double(NSEC_PER_SEC))) / Double(NSEC_PER_SEC)
         DispatchQueue.main.asyncAfter(deadline: delayTime) { [weak self] in
-            self?.presentingController.dismiss(animated: true, completion: then)
+            // KHANDAQ (W6): a minimised call has no screen up: nothing else of the app is dismissed for it.
+            if let presenting = activeCall.navigation.presentingViewController {
+                presenting.dismiss(animated: true, completion: then)
+            }
+            else {
+                then?()
+            }
             self?.activeCall = nil
+            // The end tone took the session up again after the call let it go, or the ring or the ringback held
+            // it: other audio goes on now.
+            if tonesHeldSession {
+                try? AVAudioSession.sharedInstance().setActive(false, with: .notifyOthersOnDeactivation)
+            }
+            self?.releaseCallSessionIfNoCall()
         }
     }
 
@@ -349,7 +455,8 @@ extension CallCoordinator {
         return preferredAnswerVideo
     }
 
-    func startActiveCallWithCall(_ call: OCTCall, controller: CallBaseController) {
+    /// `ourCallKit`: our call as CallKit carries it (CALL-04).
+    func startActiveCallWithCall(_ call: OCTCall, controller: CallBaseController, ourCallKit: OurCallKitCall? = nil) {
         guard activeCall == nil else {
             assert(false, "This method should be called only if there is no active call")
             return
@@ -358,7 +465,7 @@ extension CallCoordinator {
         // CALL:
         print("cc:controler:startActiveCallWithCall:01")
 
-        let navigation = UINavigationController(rootViewController: controller)
+        let navigation = KhandaqNavigationController(rootViewController: controller)
         navigation.modalPresentationStyle = .overCurrentContext
         navigation.isNavigationBarHidden = true
         navigation.modalTransitionStyle = .crossDissolve
@@ -368,6 +475,21 @@ extension CallCoordinator {
         navigation.modalPresentationCapturesStatusBarAppearance = true
 
         activeCall = ActiveCall(call: call, navigation: navigation)
+        activeCall!.ourCallKit = ourCallKit
+        // KHANDAQ (redesign v2, C07; W6): minimised, the screen goes from over the app and comes back over whatever
+        // the app shows then.
+        activeCall!.minimiser = AirCallMinimiser(hideScreen: { [weak navigation] in
+            navigation?.presentingViewController?.dismiss(animated: true)
+        }, showScreen: { [weak self, weak navigation] in
+            guard let self = self, let navigation = navigation, navigation.presentingViewController == nil,
+                  var top = self.presentingController else {
+                return
+            }
+            while let shown = top.presentedViewController {
+                top = shown
+            }
+            top.present(navigation, animated: true)
+        })
 
         let predicate = NSPredicate(format: "uniqueIdentifier == %@", call.uniqueIdentifier)
         let results = submanagerObjects.calls(predicate: predicate)
@@ -395,6 +517,10 @@ extension CallCoordinator {
 
         // CALL:
         print("cc:controler:answerCall:01")
+
+        // KHANDAQ (sounds, 29.11.2026): an answered call rings no more.
+        activeCall?.appRings = false
+        updateCallTones()
 
         preferredAnswerVideo = enableVideo
 
@@ -443,6 +569,7 @@ extension CallCoordinator {
         }
 
         guard let activeCall = activeCall else {
+            releaseCallSessionIfNoCall()
             return
         }
 
@@ -452,6 +579,7 @@ extension CallCoordinator {
         // Bail out if the call object is no longer attached to Realm.
         guard !activeCall.call.isInvalidated else {
             print("cc:controler:performAnswerCall:skip:call_invalidated")
+            releaseCallSessionIfNoCall()
             return
         }
 
@@ -477,6 +605,7 @@ extension CallCoordinator {
             }
             guard let activeCall = self.activeCall, !activeCall.call.isInvalidated, activeCall.call.status == .ringing else {
                 self.toxAnswerInProgress = false
+                self.releaseCallSessionIfNoCall()
                 return
             }
             do {
@@ -499,7 +628,31 @@ extension CallCoordinator {
         submanagerCalls?.callKitAudioSessionIsActive = false
     }
 
+    /// KHANDAQ (task 10, power P9): the session configureAudioSessionForAnswer took up goes once no call is left. A
+    /// call whose engines ran lets it go itself (OCTAudioEngine), but a call answered from a notification that never
+    /// went ahead (it ended meanwhile, or toxav refused the answer) left it active, and the `audio` background mode
+    /// kept the app running. A session CallKit holds is CallKit's.
+    private func releaseCallSessionIfNoCall() {
+        guard callSessionTakenUp, submanagerCalls?.callKitAudioSessionIsActive != true,
+              submanagerObjects?.calls().count == 0 else {
+            return
+        }
+        callSessionTakenUp = false
+        let session = AVAudioSession.sharedInstance()
+        guard session.category == AVAudioSessionCategoryPlayAndRecord else {
+            return
+        }
+        try? session.setActive(false, with: .notifyOthersOnDeactivation)
+    }
+
     private func configureAudioSessionForAnswer(enableVideo: Bool) {
+        callSessionTakenUp = true
+        #if DEBUG
+        // KHANDAQ (task 33): a walk with KHANDAQ_QA_CALL_MEDIA sets up no audio session (CallQAMedia).
+        if CallQAMedia.isOn {
+            return
+        }
+        #endif
         let session = AVAudioSession.sharedInstance()
         let mode = enableVideo ? AVAudioSessionModeVideoChat : AVAudioSessionModeVoiceChat
         var options: AVAudioSessionCategoryOptions = [.allowBluetooth]
@@ -521,7 +674,35 @@ extension CallCoordinator {
         }
     }
 
+    /// KHANDAQ (sounds, 29.11.2026): where the app rings an incoming call itself, the ring plays in a session that
+    /// the background does not stop while the call rings (docs/SOUNDS.md, rule 5): to the speaker or the
+    /// headphones, as a ringtone does, and without the microphone until the call is answered
+    /// (configureAudioSessionForAnswer). The waiting tone mixes with the call that is on.
+    private func configureAudioSessionForRinging(waiting: Bool) {
+        #if DEBUG
+        // KHANDAQ (task 33): a walk with KHANDAQ_QA_CALL_MEDIA sets up no audio session (CallQAMedia).
+        if CallQAMedia.isOn {
+            return
+        }
+        #endif
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(AVAudioSessionCategoryPlayback, with: waiting ? [.mixWithOthers] : [])
+            try session.setMode(AVAudioSessionModeDefault)
+            try session.setActive(true)
+        } catch {
+            print("cc:controler:configureAudioSessionForRinging:error \(error)")
+        }
+    }
+
     private func ensureMicrophonePermission(_ completion: @escaping (Bool) -> Void) {
+        #if DEBUG
+        // KHANDAQ (task 33): a walk with KHANDAQ_QA_CALL_MEDIA opens no microphone, so it asks for none (CallQAMedia).
+        if CallQAMedia.isOn {
+            completion(true)
+            return
+        }
+        #endif
         let session = AVAudioSession.sharedInstance()
         let permission = session.recordPermission()
 
@@ -551,28 +732,16 @@ extension CallCoordinator {
             return
         }
 
-        switch activeCall.call.status {
-            case .ringing:
-                if !audioPlayer.isPlayingSound(.Ringtone) {
-                    audioPlayer.playSound(.Ringtone, loop: true)
-                }
-
-                // no update for ringing status
-                return
-            case .dialing:
-                if !audioPlayer.isPlayingSound(.Calltone) {
-                    audioPlayer.playSound(.Calltone, loop: true)
-                }
-            case .active:
-                if audioPlayer.isPlaying() {
-                    audioPlayer.stopAll()
-                }
+        updateCallTones()
+        if activeCall.call.status == .ringing {
+            // no update for ringing status
+            return
         }
 
         var activeController = activeCall.navigation.topViewController as? CallActiveController
 
         if (activeController == nil) {
-            let nickname = activeCall.call.caller?.nickname ?? ""
+            let nickname = activeCall.call.caller?.displayName ?? ""
             activeController = CallActiveController(theme: theme, callerName: nickname)
             activeController!.delegate = self
             // KHANDAQ (calls stage, 26.11): once per screen; the photo is not decoded again each update.
@@ -654,3 +823,157 @@ extension CallCoordinator {
         }
     }
 }
+
+// KHANDAQ (sounds, 29.11.2026): the call tones of docs/SOUNDS.md, rule 5.
+extension CallCoordinator {
+    @objc func applicationDidBecomeActive() {
+        // A call that CallKit does not ring rings in the app while the app is in front.
+        if activeCall?.appRings == true {
+            updateCallTones()
+        }
+    }
+
+    /// CallKit answered the report of an incoming call. Where it rings, the app stays quiet; where it does not
+    /// (CallTonePolicy.appRings), the app rings: in the app while the app is in front, else with the
+    /// notification of the call, which goes in the background either way.
+    func incomingCallReported(_ callIdentifier: String, caller: String, callKitError error: NSError?) {
+        guard let activeCall = activeCall, !activeCall.ended, !activeCall.call.isInvalidated,
+              activeCall.call.uniqueIdentifier == callIdentifier, activeCall.call.status == .ringing else {
+            return
+        }
+        activeCall.appRings = CallTonePolicy.appRings(callKitError: error)
+        if UIApplication.isActive {
+            updateCallTones()
+            return
+        }
+        print("cc:controler:incoming_call:BG")
+        let ringtone = CallTonePolicy.tones(for: .ringing, hasConnected: false, isOutgoing: false,
+                                            appRings: activeCall.appRings, anotherCallActive: isAnotherCallActive).loop
+        delegate?.callCoordinator(self, notifyAboutBackgroundCallFrom: caller, userInfo: callIdentifier, ringtone: ringtone)
+    }
+
+    /// The tones of the active call where it is now, or of its end (`ended`): the loop of its phase plays and
+    /// any other stops, and the way to connected or to the end plays its tone once. At the end, true when the
+    /// tones held the audio session: the end tone played, or the app rang the call.
+    @discardableResult
+    func updateCallTones(ended: Bool = false) -> Bool {
+        guard let activeCall = activeCall, !activeCall.ended else {
+            return false
+        }
+        var phase: CallTonePolicy.Phase?
+        if !ended {
+            guard !activeCall.call.isInvalidated else {
+                return false
+            }
+            switch activeCall.call.status {
+                case .ringing:
+                    phase = .ringing
+                case .dialing:
+                    phase = .dialing
+                case .active:
+                    phase = .connected
+            }
+        }
+        // KHANDAQ (CALL-04): CallKit is told where our call is.
+        activeCall.ourCallKit?.progress(phase)
+        let tones = CallTonePolicy.tones(for: phase, hasConnected: activeCall.hasConnected,
+                                         isOutgoing: activeCall.isOutgoing, appRings: activeCall.appRings,
+                                         anotherCallActive: isAnotherCallActive)
+        for loop in [KhandaqSound.callIncoming, .callWaiting, .callOutgoing] where loop != tones.loop {
+            audioPlayer.stopSound(loop)
+        }
+        if let loop = tones.loop, !audioPlayer.isPlayingSound(loop),
+           CallTonePolicy.mayStart(loop, ringbackWaits: activeCall.ourCallKit?.ringbackWaits ?? false) {
+            // The ringback plays in the session the call started in (startCallToChat), or in the one CallKit
+            // activates for it (callKitActivatedSessionForOurCall); the ring in its own.
+            if loop != .callOutgoing {
+                configureAudioSessionForRinging(waiting: loop == .callWaiting)
+                activeCall.ringHeldSession = true
+            }
+            audioPlayer.playSound(loop, loop: true)
+        }
+        if let once = tones.once {
+            audioPlayer.playSound(once, loop: false)
+        }
+        if phase == .connected {
+            activeCall.hasConnected = true
+        }
+        guard phase == nil else {
+            return false
+        }
+        activeCall.ended = true
+        return tones.once != nil || activeCall.ringHeldSession
+    }
+
+    /// Another call, of the phone, is on: not ours, which CallKit has while it rings.
+    var isAnotherCallActive: Bool {
+        return callObserver.calls.contains { !$0.hasEnded && $0.uuid != incomingCallKitUUID }
+    }
+}
+
+// KHANDAQ (CALL-04): what CallKit's actions and the audio session it activates do to the call (ProviderDelegate).
+extension CallCoordinator: CallKitSessionCalls {
+    func callKitActivatedSession(forAnswerWithVideo video: Bool) {
+        // CallKit already activated the session: objcTox does not set it up again.
+        submanagerCalls.callKitAudioSessionIsActive = true
+        performAnswerCall(enableVideo: consumePreferredAnswerVideo() ?? video)
+    }
+
+    func callKitActivatedSessionForOurCall() {
+        guard let ourCallKit = activeCall?.ourCallKit else {
+            return
+        }
+        // The sound of the call starts in this session, which objcTox does not set up again, and the ringback now.
+        submanagerCalls.callKitAudioSessionIsActive = true
+        ourCallKit.sessionActivated()
+        updateCallTones()
+    }
+
+    func callKitEnded() {
+        declineCall(callWasRemoved: false)
+    }
+
+    func callKitMuted(_ muted: Bool) {
+        submanagerCalls.enableMicrophone = !muted
+        (activeCall?.navigation.topViewController as? CallActiveController)?.mute = muted
+    }
+}
+
+#if DEBUG
+// KHANDAQ (task 33): what a walk reads of the call screen (QaCommandHandler, call_state).
+extension CallCoordinator {
+    func qaCallState() -> String {
+        let framesIn = submanagerCalls?.receivedVideoFrameCount() ?? 0
+        guard let activeCall = activeCall, !activeCall.call.isInvalidated else {
+            return "call=none frames_in=\(framesIn)"
+        }
+        let call = activeCall.call
+        let screen = activeCall.navigation.topViewController
+        let stage = screen as? CallActiveController
+        return "status=\(call.status.rawValue) video_out=\(call.videoIsEnabled ? 1 : 0)"
+            + " friend_sends_video=\(call.friendSendingVideo ? 1 : 0) frames_in=\(framesIn)"
+            + " feed=\(stage?.videoFeed != nil ? 1 : 0) preview=\(stage?.videoPreviewLayer != nil ? 1 : 0)"
+            + " screen=\(screen.map { String(describing: type(of: $0)) } ?? "none")"
+            + " picture=\(stage?.pictureShown == true ? 1 : 0)"
+    }
+
+    /// KHANDAQ (CALL-04): the drawn camera interrupted as the system interrupts a camera, or back: false without a
+    /// call.
+    func qaCameraPause(_ paused: Bool) -> Bool {
+        guard activeCall != nil, let calls = submanagerCalls else {
+            return false
+        }
+        calls.qaPauseCamera(paused)
+        return true
+    }
+
+    /// The camera button of the call screen, pressed to `on`: false when no call screen stands.
+    func qaCamera(on: Bool) -> Bool {
+        guard let stage = activeCall?.navigation.topViewController as? CallActiveController else {
+            return false
+        }
+        callActiveController(stage, outgoingVideo: on)
+        return true
+    }
+}
+#endif

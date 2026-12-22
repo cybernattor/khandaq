@@ -20,17 +20,21 @@
 #include "airdossier.h"
 
 #include "src/model/air/airmodel.h"
+#include "src/model/names/namerules.h"
+#include "src/widget/air/airattachmentspanel.h"
 #include "src/widget/air/airchatparts.h"
+#include "src/widget/air/airmutemenu.h"
 #include "src/widget/air/airoverlay.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/air/airstyle.h"
 #include "src/widget/air/airwidgets.h"
+#include "src/widget/air/airwraplabel.h"
 #include "src/widget/translator.h"
 
 #include <QApplication>
 #include <QBoxLayout>
 #include <QClipboard>
-#include <QFileInfo>
+#include <QDateTime>
 #include <QGraphicsOpacityEffect>
 #include <QKeyEvent>
 #include <QLabel>
@@ -42,6 +46,8 @@
 #include <QStyle>
 #include <QTimer>
 #include <QVariantAnimation>
+
+#include <algorithm>
 
 using AirStrings::Text;
 using AirTokens::Color;
@@ -76,43 +82,6 @@ QLabel* makeLabel(TextRole role, Color color, QWidget* parent, bool wrap = true)
 
 /** The two columns of sections stack once the dossier is narrower than this. */
 constexpr int twoColumnWidth = 720;
-
-/** kq-axis: 0, 6, 12, 18 and 24 under the big day strip, at the edges of their hours. */
-class HourAxis : public QWidget
-{
-public:
-    explicit HourAxis(QWidget* parent)
-        : QWidget(parent)
-    {
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setFixedHeight(air().lineHeight(TextRole::Caption) + Space::s4);
-        AirPaint::followTheme(this);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setFont(air().font(TextRole::Caption));
-        painter.setPen(air().color(Color::Ink3));
-        const bool rightToLeft = layoutDirection() == Qt::RightToLeft;
-        // The strip keeps 3 px around its cells for the outline of the current hour.
-        const qreal inset = 3;
-        const qreal span = width() - 2 * inset;
-        const QFontMetricsF metrics(painter.font());
-        for (int hour = 0; hour <= 24; hour += 6) {
-            const QString label = QString::number(hour);
-            const qreal labelWidth = metrics.horizontalAdvance(label);
-            // From the start edge: 0 starts at its hour, 24 ends at it, the others centre on it.
-            const qreal at = inset + span * hour / 24.0;
-            const qreal fromStart = hour == 0    ? at
-                                    : hour == 24 ? at - labelWidth
-                                                 : at - labelWidth / 2.0;
-            const qreal x = rightToLeft ? width() - fromStart - labelWidth : fromStart;
-            painter.drawText(QPointF(x, Space::s4 + metrics.ascent()), label);
-        }
-    }
-};
 } // namespace
 
 AirDossier::AirDossier(QWidget* parent)
@@ -129,7 +98,9 @@ AirDossier::AirDossier(QWidget* parent)
     auto* const names = new QVBoxLayout();
     names->setSpacing(Space::s2);
     nameLabel = makeLabel(TextRole::Heading, Color::Ink, pageWidget);
-    statusLabel = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
+    statusLabel = new AirWrapLabel(pageWidget);
+    statusLabel->setFont(air().font(TextRole::Caption));
+    paintText(statusLabel, Color::Ink2);
     names->addWidget(nameLabel);
     names->addWidget(statusLabel);
     top->addLayout(names, 1);
@@ -154,31 +125,37 @@ AirDossier::AirDossier(QWidget* parent)
     linkText = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
     body->addWidget(linkText);
 
-    // The last day, hour by hour.
-    body = section(left, &dayTitle);
-    strip = new AirDayStrip(true, pageWidget);
-    body->addWidget(strip);
-    axis = new HourAxis(pageWidget);
-    body->addWidget(axis);
-    bestText = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
-    body->addWidget(bestText);
-    dayNote = makeLabel(TextRole::Caption, Color::Ink3, pageWidget);
-    body->addWidget(dayNote);
     left->addStretch();
 
-    // Notifications: whether they reach the person, and mute.
+    // Notifications: whether they reach the person, and mute. KHANDAQ (task 19C, CNT-14): Mute
+    // notifications opens the menu of the list and of the bell, as the phones' dossiers do, in
+    // place of a switch that could only mute for good.
     body = section(right, &notifyTitle);
     noWake = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
     body->addWidget(noWake);
-    auto* const muteRow = new QHBoxLayout();
-    muteRow->setContentsMargins(0, Space::s4, 0, 0);
-    muteLabel = makeLabel(TextRole::Body, Color::Ink, pageWidget, false);
-    muteSwitch = new AirSwitch(pageWidget);
-    muteRow->addWidget(muteLabel, 1);
-    muteRow->addWidget(muteSwitch);
-    body->addLayout(muteRow);
+    muteButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    muteButton->setObjectName(QStringLiteral("dossierNotifications"));
+    body->addWidget(muteButton, 0, Qt::AlignLeading);
     mutedNote = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
     body->addWidget(mutedNote);
+
+    // KHANDAQ (task 31, docs/AUTO-DELETE.md section 9, rule 1): Auto-delete messages, after the rows
+    // of notifications: its button says the timer and opens the choices; under it, what the person
+    // is told while our change is not confirmed (section 11, rule 3).
+    body = section(right, &autoDeleteTitle);
+    autoDeleteButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    autoDeleteButton->setObjectName(QStringLiteral("dossierAutoDelete"));
+    body->addWidget(autoDeleteButton, 0, Qt::AlignLeading);
+    autoDeleteNote = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
+    autoDeleteNote->setObjectName(QStringLiteral("dossierAutoDeleteNote"));
+    body->addWidget(autoDeleteNote);
+
+    // KHANDAQ (task 16, stage 3, part 2): Wallpaper, a section after Notifications: its button says
+    // the chat's own wallpaper, or Same as all chats, and opens the chat's Wallpaper page.
+    body = section(right, &wallpaperTitle);
+    wallpaperButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    wallpaperButton->setObjectName(QStringLiteral("dossierWallpaper"));
+    body->addWidget(wallpaperButton, 0, Qt::AlignLeading);
 
     // Key check.
     body = section(right, &verifyTitle);
@@ -188,12 +165,10 @@ AirDossier::AirDossier(QWidget* parent)
     auto* const verifyLayout = new QVBoxLayout(verifyBox);
     verifyLayout->setContentsMargins(0, Space::s4, 0, 0);
     verifyLayout->setSpacing(Space::s8);
+    // The key to read is the one under Key, below: the dossier shows it once.
     verifyMessage = makeLabel(TextRole::Caption, Color::Ink2, verifyBox);
-    verifyKey = makeLabel(TextRole::Mono, Color::Ink, verifyBox);
-    verifyKey->setTextInteractionFlags(Qt::TextSelectableByMouse);
     matchButton = new AirButton(AirButton::Kind::Ink, verifyBox);
     verifyLayout->addWidget(verifyMessage);
-    verifyLayout->addWidget(verifyKey);
     verifyLayout->addWidget(matchButton, 0, Qt::AlignLeading);
     verifyBox->hide();
     body->addWidget(verifyBox);
@@ -209,24 +184,28 @@ AirDossier::AirDossier(QWidget* parent)
     keyActions->setContentsMargins(0, Space::s4, 0, 0);
     keyActions->setSpacing(Space::s8);
     copyButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    copyButton->setObjectName(QStringLiteral("dossierCopy"));
     qrButton = new AirButton(AirButton::Kind::Plain, pageWidget);
     keyActions->addWidget(copyButton);
     keyActions->addWidget(qrButton);
     keyActions->addStretch();
     body->addLayout(keyActions);
+    idLaterNote = makeLabel(TextRole::Caption, Color::Ink3, pageWidget);
+    idLaterNote->setObjectName(QStringLiteral("dossierIdLater"));
+    body->addWidget(idLaterNote);
 
-    // Files of the conversation.
-    filesSection = new QWidget(pageWidget);
-    auto* const filesColumn = new QVBoxLayout(filesSection);
-    filesColumn->setContentsMargins(0, 0, 0, 0);
-    filesColumn->setSpacing(Space::s4);
-    filesTitle = makeLabel(TextRole::Label, Color::Ink3, filesSection, false);
-    filesColumn->addWidget(filesTitle);
-    filesList = new QVBoxLayout();
-    filesList->setSpacing(Space::s2);
-    filesColumn->addLayout(filesList);
-    right->addWidget(filesSection);
+    // Files of the conversation: KHANDAQ (parity MSG-14, 02.12.2026) one button, as on iOS, that
+    // opens all of them, the audio and the voice messages over the dossier.
+    body = section(right, &filesTitle);
+    attachmentsButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    attachmentsButton->setObjectName(QStringLiteral("dossierAttachments"));
+    body->addWidget(attachmentsButton, 0, Qt::AlignLeading);
+    // KHANDAQ (task 19C, CNT-12): Clear history, as a group's dossier has it under its files.
+    clearButton = new AirButton(AirButton::Kind::Danger, pageWidget);
+    clearButton->setObjectName(QStringLiteral("dossierClearHistory"));
+    body->addWidget(clearButton, 0, Qt::AlignLeading);
     right->addStretch();
+    attachmentsPanel = new AirAttachmentsPanel(this);
 
     // Block and remove, at the foot.
     auto* const foot = new QHBoxLayout();
@@ -245,11 +224,19 @@ AirDossier::AirDossier(QWidget* parent)
         close();
         emit renameRequested();
     });
-    connect(muteSwitch, &AirSwitch::toggled, this, [this](bool muted) {
-        info.muted = muted;
-        mutedNote->setVisible(muted);
-        emit muteChanged(muted);
+    connect(attachmentsButton, &AirButton::clicked, attachmentsPanel,
+            &AirAttachmentsPanel::openOnFiles);
+    connect(attachmentsPanel, &AirAttachmentsPanel::fileOpenRequested, this,
+            &AirDossier::fileOpenRequested);
+    connect(muteButton, &AirButton::clicked, this, [this] {
+        emit notificationsMenuRequested(muteButton->mapToGlobal(QPoint(0, muteButton->height())));
     });
+    connect(autoDeleteButton, &AirButton::clicked, this, [this] {
+        emit autoDeleteMenuRequested(
+            autoDeleteButton->mapToGlobal(QPoint(0, autoDeleteButton->height())));
+    });
+    autoDeleteTurns.setSingleShot(true);
+    connect(&autoDeleteTurns, &QTimer::timeout, this, &AirDossier::showAutoDelete);
     connect(verifyButton, &AirButton::clicked, this, [this] {
         if (!info.verifiedDate.isEmpty()) {
             emit verifiedChanged(false);
@@ -263,19 +250,36 @@ AirDossier::AirDossier(QWidget* parent)
         emit verifiedChanged(true);
     });
     connect(copyButton, &AirButton::clicked, this, [this] {
-        QApplication::clipboard()->setText(info.publicKey);
-        copyButton->setText(AirStrings::text(Text::DossierKeyCopied));
+        // KHANDAQ (29.11.2026): their whole ID once it is known, the key until then.
+        const bool whole = !info.address.isEmpty();
+        QApplication::clipboard()->setText(whole ? info.address : info.publicKey);
+        copyButton->setText(AirStrings::text(whole ? Text::YouIdCopied : Text::DossierKeyCopied));
+        copiedShown = true;
         QTimer::singleShot(2000, copyButton, [this] {
-            copyButton->setText(AirStrings::text(Text::DossierCopyKey));
-            copyButton->updateGeometry();
+            copiedShown = false;
+            showCopyText();
         });
         copyButton->updateGeometry();
     });
     connect(qrButton, &AirButton::clicked, this, &AirDossier::showQr);
+    connect(wallpaperButton, &AirButton::clicked, this, [this] {
+        close();
+        emit wallpaperRequested();
+    });
+    connect(clearButton, &AirButton::clicked, this, [this] {
+        // Asked once, with what waits for the person named; the verb in the danger colour.
+        AirDialog::confirm(this, AirStrings::text(Text::DossierClearHistoryTitle),
+                           clearHistoryMessage(info.waiting),
+                           AirStrings::text(Text::DossierClearHistory), AirDialog::Verb::Danger,
+                           [this] {
+                               close();
+                               emit clearHistoryRequested();
+                           });
+    });
     connect(removeButton, &AirButton::clicked, this, [this] {
         // Asked here, as Block is, in place of qTox's own window with its "Remove friend" title and
         // a box to keep the history: as on the phones, the conversation goes with the contact.
-        AirDialog::confirm(this, AirStrings::text(Text::DossierRemoveTitle).arg(info.name),
+        AirDialog::confirm(this, AirStrings::text(Text::DossierRemoveTitle).arg(Names::isolate(info.name)),
                            AirStrings::text(Text::DossierRemoveMessage),
                            AirStrings::text(Text::DossierRemove), AirDialog::Verb::Danger, [this] {
                                close();
@@ -284,13 +288,16 @@ AirDossier::AirDossier(QWidget* parent)
     });
     connect(blockButton, &AirButton::clicked, this, [this] {
         // Asked once, with the consequence in one sentence; the button is the verb.
-        AirDialog::confirm(this, AirStrings::text(Text::BlockTitle).arg(info.name),
+        AirDialog::confirm(this, AirStrings::text(Text::BlockTitle).arg(Names::isolate(info.name)),
                            AirStrings::text(Text::BlockMessage),
                            AirStrings::text(Text::DossierBlock), AirDialog::Verb::Danger, [this] {
                                close();
                                emit blockRequested();
                            });
     });
+
+    muteEnds.setSingleShot(true);
+    connect(&muteEnds, &QTimer::timeout, this, &AirDossier::showMuteState);
 
     connect(&AirStyle::instance(), &AirStyle::changed, this, &AirDossier::restyle);
     Translator::registerHandler(std::bind(&AirDossier::retranslate, this), this);
@@ -320,20 +327,21 @@ void AirDossier::retranslate()
 {
     renameButton->setText(AirStrings::text(Text::DossierRename));
     linkTitle->setText(AirStrings::text(Text::DossierLinkTitle));
-    dayTitle->setText(AirStrings::text(Text::DossierDayTitle));
-    dayNote->setText(AirStrings::text(Text::DayNote));
     notifyTitle->setText(AirStrings::text(Text::DossierNotificationsTitle));
     noWake->setText(AirStrings::text(Text::DossierNoWake));
-    muteLabel->setText(AirStrings::text(Text::DossierMute));
-    muteSwitch->setAccessibleName(muteLabel->text());
-    mutedNote->setText(AirStrings::text(Text::DossierMutedNote));
+    muteButton->setText(AirStrings::text(Text::MuteNotifications));
+    showMuteState();
+    autoDeleteTitle->setText(AirStrings::text(Text::AutoDeleteTitle));
+    wallpaperTitle->setText(AirStrings::text(Text::WallpaperMenu));
     verifyTitle->setText(AirStrings::text(Text::DossierVerifyTitle));
     verifyMessage->setText(AirStrings::text(Text::VerifyMessage));
     matchButton->setText(AirStrings::text(Text::VerifyMatch));
     keyTitle->setText(AirStrings::text(Text::DossierKeyTitle));
-    copyButton->setText(AirStrings::text(Text::DossierCopyKey));
+    idLaterNote->setText(AirStrings::text(Text::DossierIdLater));
     qrButton->setText(AirStrings::text(Text::DossierQr));
     filesTitle->setText(AirStrings::text(Text::DossierFilesTitle));
+    attachmentsButton->setText(AirStrings::text(Text::AttachmentsTitle));
+    clearButton->setText(AirStrings::text(Text::DossierClearHistory));
     blockButton->setText(AirStrings::text(Text::DossierBlock));
     blockButton->setToolTip(AirStrings::text(Text::DossierBlockHint));
     blockButton->setAccessibleDescription(AirStrings::text(Text::DossierBlockHint));
@@ -363,26 +371,24 @@ void AirDossier::restyle()
         {statusLabel, TextRole::Caption, Color::Ink2},
         {linkTitle, TextRole::Label, Color::Ink3},
         {linkText, TextRole::Caption, Color::Ink2},
-        {dayTitle, TextRole::Label, Color::Ink3},
-        {bestText, TextRole::Caption, Color::Ink2},
-        {dayNote, TextRole::Caption, Color::Ink3},
         {notifyTitle, TextRole::Label, Color::Ink3},
+        {autoDeleteTitle, TextRole::Label, Color::Ink3},
+        {autoDeleteNote, TextRole::Caption, Color::Ink2},
+        {wallpaperTitle, TextRole::Label, Color::Ink3},
         {noWake, TextRole::Caption, Color::Ink2},
-        {muteLabel, TextRole::Body, Color::Ink},
         {mutedNote, TextRole::Caption, Color::Ink2},
         {verifyTitle, TextRole::Label, Color::Ink3},
         {verifyText, TextRole::Caption, Color::Ink2},
         {verifyMessage, TextRole::Caption, Color::Ink2},
-        {verifyKey, TextRole::Mono, Color::Ink},
         {keyTitle, TextRole::Label, Color::Ink3},
         {keyText, TextRole::Mono, Color::Ink},
+        {idLaterNote, TextRole::Caption, Color::Ink3},
         {filesTitle, TextRole::Label, Color::Ink3},
     };
     for (const auto& text : texts) {
         text.label->setFont(air().font(text.role));
         paintText(text.label, text.color);
     }
-    refreshFiles();
     update();
 }
 
@@ -395,8 +401,10 @@ void AirDossier::setInfo(const AirDossierInfo& info_)
     statusLabel->setText(info.statusMessage);
     statusLabel->setVisible(!info.statusMessage.isEmpty());
 
-    path->setPerson(info.name, Air::initials(info.name), info.link);
-    switch (info.link) {
+    const bool presenceKnown = Air::nodeOnline(info.network);
+    const Air::LinkState link = presenceKnown ? info.link : Air::LinkState::None;
+    path->setPerson(info.name, Air::initials(info.name), link);
+    switch (link) {
     case Air::LinkState::Direct:
         linkText->setText(AirStrings::text(Text::DossierLinkDirect));
         break;
@@ -408,15 +416,15 @@ void AirDossier::setInfo(const AirDossierInfo& info_)
         break;
     }
 
-    strip->setStrip(info.strip, info.liveNow);
-    strip->setAccessibleName(AirStrings::dayStripSpokenText(info.strip, info.locale, info.liveNow));
-    bestText->setText(info.hasBest
-                          ? AirStrings::text(Text::DossierBest).arg(info.bestFrom).arg(info.bestTo)
-                          : AirStrings::dayHintText(info.strip, false, 0, 0));
-
-    const QSignalBlocker blocker(muteSwitch);
-    muteSwitch->setChecked(info.muted);
-    mutedNote->setVisible(info.muted);
+    showMuteState();
+    showAutoDelete();
+    // None given: the chat has no wallpaper of its own.
+    const QString wallpaper =
+        info.wallpaper.isEmpty() ? AirStrings::text(Text::WallpaperSameAsAll) : info.wallpaper;
+    wallpaperButton->setText(wallpaper);
+    // A screen reader hears the row whole: Wallpaper, then its value.
+    wallpaperButton->setAccessibleName(AirStrings::text(Text::WallpaperMenu));
+    wallpaperButton->setAccessibleDescription(wallpaper);
 
     const bool verified = !info.verifiedDate.isEmpty();
     verifyText->setText(verified ? AirStrings::text(Text::DossierVerified).arg(info.verifiedDate)
@@ -425,39 +433,37 @@ void AirDossier::setInfo(const AirDossierInfo& info_)
     if (verified) {
         verifyBox->hide();
     }
-    verifyKey->setText(Air::keyLines(info.publicKey));
     keyText->setText(Air::keyLines(info.publicKey));
+    idLaterNote->setVisible(info.address.isEmpty());
+    if (!copiedShown) {
+        showCopyText();
+    }
 
-    refreshFiles();
     place();
 }
 
-void AirDossier::refreshFiles()
+void AirDossier::showCopyText()
 {
-    if (!filesList) {
-        return;
+    const QString text =
+        AirStrings::text(info.address.isEmpty() ? Text::DossierCopyKey : Text::YouCopyId);
+    if (copyButton->text() != text) {
+        copyButton->setText(text);
+        copyButton->updateGeometry();
     }
-    while (QLayoutItem* item = filesList->takeAt(0)) {
-        if (QWidget* widget = item->widget()) {
-            widget->deleteLater();
-        }
-        delete item;
+}
+
+AirAttachmentsPanel* AirDossier::attachments() const
+{
+    return attachmentsPanel;
+}
+
+QString AirDossier::clearHistoryMessage(int waiting)
+{
+    const QString message = AirStrings::text(Text::DossierClearHistoryMessage);
+    if (waiting <= 0) {
+        return message;
     }
-    for (const AirDossierFile& file : info.files) {
-        auto* const button = new AirButton(AirButton::Kind::Quiet, filesSection);
-        button->setOwnWords(true);
-        const QString size = AirStrings::byteSizeText(file.size, info.locale);
-        // "name (size)", as the file notifications have it.
-        button->setText(QStringLiteral("%1 (%2)").arg(file.name, size));
-        button->setEnabled(!file.path.isEmpty() && QFileInfo::exists(file.path));
-        const QString filePath = file.path;
-        connect(button, &AirButton::clicked, this,
-                [this, filePath] { emit fileOpenRequested(filePath); });
-        filesList->addWidget(button, 0, Qt::AlignLeading);
-    }
-    // Tab reaches the files where they stand, before Block and Remove.
-    AirFocus::inPlace(filesSection);
-    filesSection->setVisible(!info.files.isEmpty());
+    return message + QLatin1Char(' ') + AirStrings::text(Text::DossierClearHistoryWaiting, waiting);
 }
 
 void AirDossier::arrange(int width)
@@ -470,8 +476,56 @@ void AirDossier::aboutToFold()
     verifyBox->hide();
 }
 
+void AirDossier::showAutoDelete()
+{
+    const QString value = info.autoDelete > 0 ? AirStrings::autoDeletePeriod(info.autoDelete)
+                                              : AirStrings::text(Text::AutoDeleteOff);
+    autoDeleteButton->setText(value);
+    // A screen reader hears the row whole: its title, then its value.
+    autoDeleteButton->setAccessibleName(AirStrings::text(Text::AutoDeleteTitle));
+    autoDeleteButton->setAccessibleDescription(value);
+    autoDeleteButton->updateGeometry();
+    autoDeleteTurns.stop();
+    Air::AutoDelete::Notice notice = info.autoDeleteNotice;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (notice == Air::AutoDelete::Notice::Waiting && info.autoDeleteNoticeTurnsAtMs > 0) {
+        if (now >= info.autoDeleteNoticeTurnsAtMs) {
+            notice = Air::AutoDelete::Notice::Unsupported;
+        } else {
+            autoDeleteTurns.start(static_cast<int>(
+                std::min<qint64>(info.autoDeleteNoticeTurnsAtMs - now + 50, 24LL * 3600 * 1000)));
+        }
+    }
+    switch (notice) {
+    case Air::AutoDelete::Notice::None:
+        autoDeleteNote->clear();
+        break;
+    case Air::AutoDelete::Notice::Waiting:
+        autoDeleteNote->setText(AirStrings::text(Text::AutoDeleteWaiting).arg(Names::isolate(info.name)));
+        break;
+    case Air::AutoDelete::Notice::Unsupported:
+        autoDeleteNote->setText(
+            AirStrings::text(Text::AutoDeleteUnsupported).arg(Names::isolate(info.name)));
+        break;
+    }
+    autoDeleteNote->setVisible(notice != Air::AutoDelete::Notice::None);
+}
+
+void AirDossier::showMuteState()
+{
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    mutedNote->setText(
+        AirMuteMenu::stateText(info.mutedUntil, info.chatSound, now, Translator::locale()));
+    muteEnds.stop();
+    const qint64 ends = AirMuteMenu::stateChangesAt(info.mutedUntil, now);
+    if (ends > 0) {
+        // QTimer counts in int milliseconds: an end further off is looked at again after a day.
+        muteEnds.start(static_cast<int>(std::min<qint64>((ends - now) * 1000 + 50, 24LL * 3600 * 1000)));
+    }
+}
+
 void AirDossier::showQr()
 {
-    showAirQr(this, AirStrings::text(Text::QrKeyHeading).arg(info.name), info.publicKey,
+    showAirQr(this, AirStrings::text(Text::QrKeyHeading).arg(Names::isolate(info.name)), info.publicKey,
               AirStrings::text(Text::QrKeySubtitle));
 }

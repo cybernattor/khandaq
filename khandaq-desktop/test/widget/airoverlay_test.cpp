@@ -18,6 +18,7 @@
 */
 
 #include "src/chatlog/content/filetransferwidget.h"
+#include "src/widget/air/airchatparts.h"
 #include "src/widget/air/airoverlay.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/air/airstyle.h"
@@ -34,6 +35,7 @@
 #include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTextDocument>
 #include <QtTest/QtTest>
 
 namespace {
@@ -213,6 +215,7 @@ private slots:
     void aNoticeKeepsTheCodeForSupportUnderDetails();
     void aChoiceClosesTheDialogAndTakesItsOwnWay();
     void buttonsThatDoNotFitStandOneUnderAnother();
+    void aWayOnAddedToAStackedDialogIsAsWideAsTheOthers();
     void aBandComesUnderTheAirBandOverTheColumn();
     void aClickOnTheBandOpensWhatItTellsOf();
     void aDragUpPutsTheBandAwayUnopened();
@@ -227,6 +230,10 @@ private slots:
     void aQuestionShowsWhatItIsAboutUnderItsWords();
     void manyFilesShowTheFirstOnesAndHowManyMore();
     void filesBeforeSendingShowTheirNamesSizesAndPictures();
+    void photosBeforeSendingGoAsOneAlbum();
+    void moreThanTwentyPhotosGoOneByOne();
+    void aCaptionPastItsLimitKeepsSendOff();
+    void aSquareNamesItsFileAsText();
 };
 
 void TestAirOverlay::aShortToastKeepsItsWordsOnOneLine()
@@ -369,11 +376,16 @@ void TestAirOverlay::aChoiceClosesTheDialogAndTakesItsOwnWay()
     AirButton* const choice = buttonOf(dialog, "dialogChoice0");
     QVERIFY(choice);
     QVERIFY(choice->isVisible());
-    // Between Cancel and the verb.
-    const int cancelX = buttonOf(dialog, "dialogCancel")->mapTo(dialog, QPoint()).x();
-    const int verbX = buttonOf(dialog, "dialogConfirm")->mapTo(dialog, QPoint()).x();
-    const int choiceX = choice->mapTo(dialog, QPoint()).x();
-    QVERIFY(cancelX < choiceX && choiceX < verbX);
+    // Between Cancel and the verb: in the row, or one under another where the face makes the three wider than the
+    // dialog (DejaVu Sans, the face of a Linux without others).
+    const QPoint cancelAt = buttonOf(dialog, "dialogCancel")->mapTo(dialog, QPoint());
+    const QPoint verbAt = buttonOf(dialog, "dialogConfirm")->mapTo(dialog, QPoint());
+    const QPoint choiceAt = choice->mapTo(dialog, QPoint());
+    if (cancelAt.y() == verbAt.y()) {
+        QVERIFY(cancelAt.x() < choiceAt.x() && choiceAt.x() < verbAt.x());
+    } else {
+        QVERIFY(verbAt.y() < choiceAt.y() && choiceAt.y() < cancelAt.y());
+    }
 
     QSignalSpy finished(dialog, &AirDialog::finished);
     choice->click();
@@ -418,6 +430,34 @@ void TestAirOverlay::buttonsThatDoNotFitStandOneUnderAnother()
     QCOMPARE(tabRound(dialog).mid(0, 3),
              (QStringList{QStringLiteral("dialogConfirm"), QStringLiteral("dialogChoice0"),
                           QStringLiteral("dialogCancel")}));
+}
+
+/**
+ * KHANDAQ (12.12.2026): a way on added to a dialog whose verb and Cancel stand one under another already is as wide
+ * as they are: it kept its own width, the dialog seeing no change in the way they stand (found with the wider face
+ * of a Linux, here with a verb too long for a row in any face).
+ */
+void TestAirOverlay::aWayOnAddedToAStackedDialogIsAsWideAsTheOthers()
+{
+    QWidget window;
+    window.resize(1440, 900);
+    window.show();
+    QApplication::setActiveWindow(&window);
+    AirDialog* const dialog = AirDialog::confirm(
+        &window, QStringLiteral("No access to the camera"), QStringLiteral("The call can go with sound."),
+        QStringLiteral("Call without video, with the sound alone, and tell them so before it starts"),
+        AirDialog::Verb::Ink, [] {});
+    QVERIFY(dialog);
+    AirButton* const verb = buttonOf(dialog, "dialogConfirm");
+    AirButton* const cancel = buttonOf(dialog, "dialogCancel");
+    QVERIFY(verb->y() < cancel->y());
+    dialog->addChoice(QStringLiteral("Settings"), [] {});
+    AirButton* const choice = buttonOf(dialog, "dialogChoice0");
+    QWidget* const card = verb->parentWidget();
+    QVERIFY(verb->y() < choice->y() && choice->y() < cancel->y());
+    for (AirButton* const button : {verb, choice, cancel}) {
+        QCOMPARE(button->width(), card->width() - 2 * AirTokens::Space::s20);
+    }
 }
 
 /** The band comes out from under the Air band and stands over the conversation column. */
@@ -747,6 +787,233 @@ void TestAirOverlay::filesBeforeSendingShowTheirNamesSizesAndPictures()
     const QList<QLabel*> glyphs = list->findChildren<QLabel*>(QStringLiteral("fileGlyph"));
     QVERIFY(!glyphs.at(0)->isVisible());
     QVERIFY(glyphs.at(1)->isVisible());
+}
+
+namespace {
+/** KHANDAQ (30.11.2026): count photos of 1500 bytes named photo 0.png and on, in folder. */
+/** KHANDAQ (names, 01.12.2026): what the square of path says over it, as text (NAMES.md §6.1). */
+QString squareTip(const QString& path)
+{
+    return Qt::convertFromPlainText(QFileInfo(path).fileName() + QLatin1Char('\n')
+                                        + AirStrings::text(AirStrings::Text::AlbumMoveItem),
+                                    Qt::WhiteSpaceNormal);
+}
+
+QStringList photosIn(const QTemporaryDir& folder, int count, const QString& extension = "png")
+{
+    QStringList paths;
+    for (int i = 0; i < count; ++i) {
+        const QString path = folder.filePath(QStringLiteral("photo %1.%2").arg(i).arg(extension));
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(QByteArray(1500, 'x'));
+        }
+        paths.append(path);
+    }
+    return paths;
+}
+} // namespace
+
+/**
+ * KHANDAQ (30.11.2026, DESIGN-media-albums.md 1.1): two or more photos and videos before they go
+ * are an album: the switch "Group" on, what goes over Send, the squares moved and removed in their
+ * order; removing the last closes the dialog. A file of another kind keeps the list of files.
+ */
+void TestAirOverlay::photosBeforeSendingGoAsOneAlbum()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    QStringList paths = photosIn(folder, 2);
+    const QString video = folder.filePath(QStringLiteral("sea.mp4"));
+    {
+        QFile file(video);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray(2500, 'v'));
+    }
+    paths.append(video);
+    QVERIFY(OutgoingAlbum::takes(paths));
+    QVERIFY(!OutgoingAlbum::takes({paths.at(0)}));
+    QVERIFY(!OutgoingAlbum::takes({paths.at(0), folder.filePath(QStringLiteral("plan.pdf"))}));
+
+    QWidget window;
+    window.resize(420, 400);
+    auto* const album = new OutgoingAlbum(paths, &window);
+    album->setGeometry(0, 0, 380, 300);
+    window.show();
+    QCoreApplication::processEvents();
+
+    QCOMPARE(album->paths(), paths);
+    QVERIFY(album->asAlbum());
+    QVERIFY(album->sendable());
+    QCOMPARE(album->summaryText(),
+             AirStrings::text(AirStrings::Text::AlbumAndSize)
+                 .arg(AirStrings::albumText(3, 1),
+                      AirStrings::byteSizeText(5500, Translator::locale())));
+    QVERIFY(album->spokenText().contains(QStringLiteral("sea.mp4")));
+    auto* const groupSwitch = album->findChild<AirSwitch*>();
+    QVERIFY(groupSwitch);
+    QVERIFY(groupSwitch->isChecked());
+
+    QSignalSpy changed(album, &OutgoingAlbum::changed);
+    album->moveItem(2, 0);
+    QCOMPARE(album->paths(), (QStringList{video, paths.at(0), paths.at(1)}));
+    QVERIFY(!changed.isEmpty());
+
+    // A drag of the last square onto the first place.
+    QStringList tips;
+    for (const QString& path : album->paths()) {
+        tips.append(squareTip(path));
+    }
+    QList<QWidget*> squares;
+    for (QWidget* const child : album->findChildren<QWidget*>()) {
+        if (tips.contains(child->toolTip())) {
+            squares.append(child);
+        }
+    }
+    QCOMPARE(squares.size(), 3);
+    QWidget* last = nullptr;
+    for (QWidget* const square : squares) {
+        if (square->toolTip() == squareTip(paths.at(1))) {
+            last = square;
+        }
+    }
+    QVERIFY(last);
+    const QPoint from = last->rect().center();
+    QTest::mousePress(last, Qt::LeftButton, Qt::NoModifier, from);
+    QMouseEvent move(QEvent::MouseMove, from - QPoint(2 * (OutgoingAlbum::tileSide + 6), 0),
+                     last->mapToGlobal(from - QPoint(2 * (OutgoingAlbum::tileSide + 6), 0)),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(last, &move);
+    QTest::mouseRelease(last, Qt::LeftButton, Qt::NoModifier,
+                        from - QPoint(2 * (OutgoingAlbum::tileSide + 6), 0));
+    QCOMPARE(album->paths(), (QStringList{paths.at(1), video, paths.at(0)}));
+
+    groupSwitch->click();
+    QVERIFY(!album->asAlbum());
+    QVERIFY(album->summaryText().isEmpty());
+    album->setGrouped(true);
+
+    QSignalSpy emptied(album, &OutgoingAlbum::emptied);
+    album->removeItem(0);
+    album->removeItem(0);
+    QCOMPARE(album->paths(), QStringList{paths.at(0)});
+    // One left goes as a file: no switch, no album.
+    QVERIFY(!album->asAlbum());
+    QVERIFY(!groupSwitch->isVisibleTo(album));
+    QVERIFY(emptied.isEmpty());
+    album->removeItem(0);
+    QCOMPARE(emptied.size(), 1);
+}
+
+/**
+ * KHANDAQ (task 14, 03.12.2026, DESIGN-media-albums.md 1.1): up to 20 photos go as one album, with
+ * how many are chosen over them; more than 20 go one by one, the switch off and why under it, until
+ * 20 are left.
+ */
+void TestAirOverlay::moreThanTwentyPhotosGoOneByOne()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QStringList paths = photosIn(folder, 21, QStringLiteral("jpg"));
+    QWidget window;
+    window.resize(420, 600);
+    auto* const album = new OutgoingAlbum(paths, &window);
+    album->setGeometry(0, 0, 380, 500);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* const groupSwitch = album->findChild<AirSwitch*>();
+    QVERIFY(groupSwitch);
+    QVERIFY(!album->asAlbum());
+    QVERIFY(!groupSwitch->isChecked());
+    QVERIFY(!groupSwitch->isEnabled());
+    QVERIFY(showsText(album, AirStrings::text(AirStrings::Text::AlbumTooMany)));
+    QVERIFY(showsText(album, QStringLiteral("Chosen: 21 of 20")));
+    QVERIFY(album->sendable());
+
+    album->removeItem(20);
+    QVERIFY(album->asAlbum());
+    QVERIFY(groupSwitch->isChecked());
+    QVERIFY(groupSwitch->isEnabled());
+    QVERIFY(!showsText(album, AirStrings::text(AirStrings::Text::AlbumTooMany)));
+    QCOMPARE(album->counterText(), QStringLiteral("Chosen: 20 of 20"));
+    QVERIFY(showsText(album, QStringLiteral("Chosen: 20 of 20")));
+    QVERIFY(album->spokenText().startsWith(QStringLiteral("Chosen: 20 of 20")));
+    for (int left = 19; left >= 15; --left) {
+        album->removeItem(0);
+    }
+    QVERIFY(album->asAlbum());
+    QVERIFY(showsText(album, QStringLiteral("Chosen: 15 of 20")));
+}
+
+/** A caption past 1334 bytes of UTF-8 says so, and Send stays off until it is shorter. */
+void TestAirOverlay::aCaptionPastItsLimitKeepsSendOff()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    QWidget window;
+    window.resize(420, 400);
+    auto* const album = new OutgoingAlbum(photosIn(folder, 2), &window);
+    album->setGeometry(0, 0, 380, 300);
+    window.show();
+    QCoreApplication::processEvents();
+
+    album->setCaption(QString(667, QChar(0x0436)));
+    QVERIFY(album->sendable());
+    QCOMPARE(album->caption(), QString(667, QChar(0x0436)));
+    QVERIFY(!showsText(album, AirStrings::text(AirStrings::Text::AlbumCaptionTooLong)));
+    album->setCaption(QString(668, QChar(0x0436)));
+    QVERIFY(!album->sendable());
+    QVERIFY(showsText(album, AirStrings::text(AirStrings::Text::AlbumCaptionTooLong)));
+    album->setCaption(QStringLiteral("  At the sea  "));
+    QCOMPARE(album->caption(), QStringLiteral("At the sea"));
+    QVERIFY(album->sendable());
+
+    // The dialog keeps its verb off with it.
+    QPointer<AirDialog> dialog = AirDialog::confirm(&window, QStringLiteral("Send 2 files?"),
+                                                    QString(), QStringLiteral("Send"),
+                                                    AirDialog::Verb::Ink, [] {});
+    QVERIFY(dialog);
+    dialog->setVerbEnabled(false);
+    auto* const verb = dialog->findChild<QWidget*>(QStringLiteral("dialogConfirm"));
+    QVERIFY(verb);
+    QVERIFY(!verb->isEnabled());
+    dialog->setVerbEnabled(true);
+    QVERIFY(verb->isEnabled());
+    dialog->setTitle(QStringLiteral("Send 3 files?"));
+    QVERIFY(showsText(dialog, QStringLiteral("Send 3 files?")));
+    dialog->cancel();
+    QTRY_VERIFY(dialog.isNull() || dialog->isHidden());
+}
+
+/**
+ * KHANDAQ (names, 01.12.2026): the square of a photo before it goes names its file as text: a name
+ * that looks like markup loads no image and shows as it is (NAMES.md §6.1).
+ */
+void TestAirOverlay::aSquareNamesItsFileAsText()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    // Only the names are read: no file is made, as some systems refuse these characters in one.
+    const QString markup = QStringLiteral("<img src=x.png><b>sea.png");
+    const QStringList paths{folder.filePath(markup), folder.filePath(QStringLiteral("dunes.png"))};
+    QWidget window;
+    window.resize(420, 400);
+    auto* const album = new OutgoingAlbum(paths, &window);
+    album->setGeometry(0, 0, 380, 300);
+
+    QStringList tips;
+    for (const QWidget* const child : album->findChildren<QWidget*>()) {
+        if (!child->toolTip().isEmpty()) {
+            tips.append(child->toolTip());
+        }
+    }
+    QVERIFY2(tips.contains(squareTip(paths.at(0))), qPrintable(tips.join(QLatin1Char('|'))));
+    QVERIFY(squareTip(paths.at(0)).contains(QStringLiteral("&lt;img src=x.png&gt;&lt;b&gt;sea.png")));
+    for (const QString& tip : tips) {
+        QVERIFY2(!tip.contains(QStringLiteral("<img")) && !tip.contains(QStringLiteral("<b>")),
+                 qPrintable(tip));
+    }
 }
 
 int main(int argc, char* argv[])

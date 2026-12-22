@@ -19,8 +19,17 @@ So this runs against the public HTTPS endpoint, never against localhost, and fai
     the committed bytes;
   * the IndexNow key file at the site root is 200, text/plain, with no redirect and the committed
     bytes;
+  * the invitation page answers at /u, /g and /a with its copy for that kind (web/link-<kind>.html) and at
+    any other letter with web/link.html, the committed bytes and its own stricter headers, and /U, /u/x,
+    /link.html and /link-<kind>.html do not serve it; the pictures of those previews are the committed bytes
+    with Cross-Origin-Resource-Policy cross-origin, while the rest of /assets/ keeps same-origin; the files
+    iOS and Android read to open those links
+    in the app are 200, one Content-Type of application/json, no redirect, valid JSON, the committed
+    bytes;
   * the desktop update manifest verifies against the release key from this repository, in its own
     namespace, and every SHA-256 and size it gives is the one published for that download;
+  * when the update manifest of every platform offers android/direct, the APK it sends people to is
+    served, as an APK;
   * TLS 1.0/1.1 are refused and 1.2/1.3 negotiate.
 
     scripts/verify-site-deploy.py                      # expect this checkout's HEAD
@@ -51,6 +60,8 @@ from pathlib import Path
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tls_probe  # noqa: E402
 import desktop_update_manifest as update_manifest  # noqa: E402
+import site_apk  # noqa: E402
+import update_manifest as update_manifest_v2  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASE = "https://khandaq.org"
@@ -82,16 +93,54 @@ CSP_MUST_CONTAIN = ("default-src 'none'", "object-src 'none'", "base-uri 'none'"
 # KHANDAQ (SEO, 2026-11-13): a <script> of a data type (the JSON-LD for search engines) is never
 # executed and the CSP does not apply to it, so it carries no hash. The same list and the same
 # reading of the type attribute as scripts/generate-security-headers.py, which writes the policy.
-DATA_SCRIPT_TYPES = ("application/ld+json",)
+# KHANDAQ (task 25): application/json too, the words a page in a generated language gives its scripts
+# (scripts/build-site-languages.py, id="kq-text").
+DATA_SCRIPT_TYPES = ("application/ld+json", "application/json")
 SCRIPT_TYPE = re.compile(r"(?:^|\s)type\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'>]+))", re.I)
 # The pages served at these paths, between them, link every long-cached file of the site.
-PAGES = ("/", "/changelog", "/privacy.html", "/ru/", "/ru/changelog.html", "/ru/privacy.html")
+PAGES = ("/", "/changelog", "/privacy.html", "/downloads/", "/ru/", "/ru/changelog.html", "/ru/privacy.html",
+         "/ru/downloads/")
+# KHANDAQ (task 25): the pages of every language scripts/build-site-languages.py generates, from the file it
+# reads, and the lang their <html> names: the builder writes the language's "hreflang" there, which is not
+# always the folder's code (/pnb/ says pa-Arab, /zh/ zh-Hans).
+_GENERATED = [lang for lang in json.loads((ROOT / "tools" / "site-i18n" / "languages.json")
+                                          .read_text(encoding="utf-8"))["languages"]
+              if lang["code"] not in ("en", "ru")]
+GENERATED_LANGUAGES = [lang["code"] for lang in _GENERATED]
+HTML_LANG = {lang["code"]: lang["hreflang"] for lang in _GENERATED}
+PAGES += tuple(f"/{code}/{page}" for code in GENERATED_LANGUAGES
+               for page in ("", "changelog.html", "privacy.html", "downloads/"))
 VERSIONED_LINK = re.compile(r"""\s(?:src|href)=(["'])(/[^"'?#\s]+)\?v=([0-9a-f]+)\1""")
 # The names Google Search Console and Yandex Webmaster give their ownership files in web/.
 OWNERSHIP_FILE = re.compile(r"(?:google[0-9a-f]+|yandex_[0-9a-f]+)\.html")
 # KHANDAQ (SEO, 2026-11-16): the IndexNow key file, web/<32 hex digits>.txt (scripts/indexnow-submit.py).
 # Every IndexNow engine fetches it to check a submission, so it is held to the same rule.
 INDEXNOW_KEY_FILE = re.compile(r"[0-9a-f]{32}\.txt")
+# KHANDAQ (links, task 11): the invitation page (web/link.html, docs/LINKS.md section 11) is served at
+# every /<one lower-case letter> and nowhere else; /ru is the Russian site's folder and redirects to /ru/.
+# KHANDAQ (task 46): a kind with a link preview of its own (tools/link-preview/previews.json) is served its
+# copy, web/link-<kind>.html, and any other letter link.html; neither file answers at its own name.
+LINK_KINDS = sorted(json.loads((ROOT / "tools" / "link-preview" / "previews.json").read_text(encoding="utf-8"))["kinds"])
+LINK_PAGES = {f"/{kind}": f"web/link-{kind}.html" for kind in LINK_KINDS}
+LINK_PAGES[f"/{next(c for c in 'zyxwvutsrqponmlkjihgfedcba' if c not in LINK_KINDS)}"] = "web/link.html"
+NOT_LINK_PAGE = {"/U": 404, "/u/x": 404, "/link.html": 404, "/ru": 301,
+                 **{f"/link-{kind}.html": 404 for kind in LINK_KINDS}}
+# KHANDAQ (task 46): the pictures of those previews are for other sites and apps to show, so they go out
+# with Cross-Origin-Resource-Policy cross-origin; any other file of /assets/ keeps the site's same-origin.
+PREVIEW_PICTURES = sorted({kind["image"] for kind in json.loads(
+    (ROOT / "tools" / "link-preview" / "previews.json").read_text(encoding="utf-8"))["kinds"].values()})
+SAME_ORIGIN_ASSET = "/assets/pwa-512.png"
+# Its headers differ from the site's (khandaq-link-security-headers.conf): these exact values.
+LINK_PAGE_HEADERS = {
+    "referrer-policy": "no-referrer",
+    "x-robots-tag": "noindex",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+}
+LINK_CSP_MUST_CONTAIN = CSP_MUST_CONTAIN + ("connect-src 'self'", "form-action 'none'")
+# The files the operating systems read before they let the app open khandaq.org links
+# (scripts/generate-app-links.py, which holds their content to the contract before a deploy).
+APP_LINK_FILES = ("web/.well-known/apple-app-site-association", "web/.well-known/assetlinks.json")
 
 
 def is_data_script(attrs: str) -> bool:
@@ -121,14 +170,14 @@ def checks_bump() -> None:
     checks += 1
 
 
-def get(url: str, *, method: str = "GET", allow_redirect: bool = False):
+def get(url: str, *, method: str = "GET", allow_redirect: bool = False, headers: dict | None = None):
     """Return (status, headers, body). Redirects are NOT followed unless asked."""
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a, **k):  # noqa: D102
             return None
 
     opener = urllib.request.build_opener() if allow_redirect else urllib.request.build_opener(NoRedirect)
-    req = urllib.request.Request(url, method=method, headers={"User-Agent": "khandaq-deploy-verify/1"})
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": "khandaq-deploy-verify/1", **(headers or {})})
     try:
         with opener.open(req, timeout=30) as resp:
             return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
@@ -205,6 +254,86 @@ def check_csp_covers_inline(base: str, path: str, expect: int = 200) -> None:
         fail(f"{path}: браузер заблокирует — " + "; ".join(blocked))
     else:
         ok(f"{path}: все инлайновые блоки покрыты хешами CSP")
+
+
+def check_translated_changelog(base: str) -> None:
+    """Does /ru/changelog.json answer as JSON in Russian, with the releases of /changelog.json?"""
+    feeds = {}
+    for path in ("/changelog.json", "/ru/changelog.json"):
+        status, headers, body = get(f"{base}{path}")
+        if status != 200:
+            fail(f"{path} answers {status}")
+            return
+        if "gzip" in headers.get("content-encoding", ""):
+            body = gzip.decompress(body)
+        try:
+            feeds[path] = json.loads(body.decode("utf-8"))
+        except ValueError:
+            fail(f"{path} is not valid JSON")
+            return
+    english, russian = feeds["/changelog.json"], feeds["/ru/changelog.json"]
+    if russian.get("lang") != "ru":
+        fail(f"/ru/changelog.json says lang {russian.get('lang')!r}, not 'ru'")
+        return
+    versions = [r.get("version") for r in english.get("releases", [])]
+    if [r.get("version") for r in russian.get("releases", [])] != versions:
+        fail("/ru/changelog.json does not list the releases of /changelog.json")
+        return
+    left = sum(1 for r in russian["releases"] for item in [r, *r.get("changes", [])] if item.get("untranslated"))
+    if left:
+        fail(f"/ru/changelog.json has {left} release(s) or change(s) left in English")
+    else:
+        ok(f"/ru/changelog.json: {len(versions)} releases, every one in Russian")
+
+
+ANCHOR = re.compile(r"<a\b[^>]*>", re.IGNORECASE)
+ATTR = re.compile(r'([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"([^"]*)"')
+PAGE_RELEASE = re.compile(r"var release = '(v[0-9][0-9.]*)';")
+PAGE_FILES = re.compile(r"var files = \[([^\]]*)\]", re.DOTALL)
+
+
+def download_buttons(base: str, html: str) -> list[tuple[str, str]]:
+    """The addresses the download buttons of a home page lead to once its script has run: (what, url).
+
+    A link that names its file in data-asset is rewritten by the page's own script to the GitHub release of
+    `var release` when that file is on the script's list (web/index.html); every other link into /downloads/
+    keeps its href. Both kinds are what a person ends up clicking."""
+    release = PAGE_RELEASE.search(html)
+    listed = PAGE_FILES.search(html)
+    files = set(re.findall(r"'([^']+)'", listed.group(1))) if listed else set()
+    found: list[tuple[str, str]] = []
+    for tag in ANCHOR.findall(html):
+        attrs = dict(ATTR.findall(tag))
+        href, asset = attrs.get("href", ""), attrs.get("data-asset")
+        if asset and release and asset in files:
+            found.append((asset, f"https://github.com/ummalife/khandaq/releases/download/{release.group(1)}/{asset}"))
+        elif href.startswith("/downloads/"):
+            found.append((href, base + href))
+    return found
+
+
+def check_download_buttons(base: str) -> None:
+    """Does every download button of / and /ru/ lead to a file that answers 200 (or 206 to a range)?
+
+    0.2.100 (06.12.2026): master named a GitHub release that did not exist yet, so the buttons the page script
+    points at GitHub would have answered 404 while every other check passed. One byte of each is asked for."""
+    for path in ("/", "/ru/"):
+        status, _, body = get(f"{base}{path}", allow_redirect=True)
+        html = body.decode("utf-8", "replace") if body else ""
+        buttons = download_buttons(base, html)
+        if not buttons:
+            fail(f"{path}: no download buttons found")
+            continue
+        bad = []
+        for what, url in sorted(set(buttons)):
+            code, _, _ = get(url, allow_redirect=True, headers={"Range": "bytes=0-0"})
+            if code not in (200, 206):
+                bad.append(f"{what} -> {url} answers {code}")
+        if bad:
+            for line in bad:
+                fail(f"{path}: download button {line}")
+        else:
+            ok(f"{path}: {len(set(buttons))} download buttons answer 200/206")
 
 
 def check_versioned_assets(base: str) -> None:
@@ -289,6 +418,179 @@ def check_ownership_files(base: str, published: str | None, pattern: re.Pattern[
             ok(f"/{name}: 200, {ctype}, no redirect, the {len(body)} committed bytes")
 
 
+def committed_bytes(published: str | None, rel: str) -> bytes | None:
+    """The bytes of rel in the published commit, or None when that commit is known and lacks it.
+
+    The same rule as check_ownership_files: without a known published commit the checkout's file is
+    what the site must serve; a commit from before the file (a rollback) is reported, not failed.
+    """
+    want = (ROOT / rel).read_bytes() if (ROOT / rel).is_file() else None
+    if published:
+        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{published}:{rel}"], capture_output=True)
+        if shown.returncode == 0:
+            return shown.stdout
+        if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{published}^{{commit}}"],
+                          capture_output=True).returncode == 0:
+            return None
+    if want is None:
+        fail(f"{rel} is not in this checkout: the check would pass vacuously")
+    return want
+
+
+def content_types(url: str) -> list[str] | None:
+    """Every Content-Type header of the response as sent: get() keeps only the last of repeats."""
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):  # noqa: D102
+            return None
+
+    req = urllib.request.Request(url, headers={"User-Agent": "khandaq-deploy-verify/1"})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as resp:
+            return resp.headers.get_all("content-type") or []
+    except urllib.error.HTTPError as exc:
+        return exc.headers.get_all("content-type") or []
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        fail(f"{url}: запрос не выполнен ({exc})")
+        return None
+
+
+def check_link_page(base: str, published: str | None) -> None:
+    """KHANDAQ (links, task 11): is the invitation page served where links point, as committed,
+    with its own headers (no statistics hosts, no referrer, noindex), and only there? KHANDAQ (task 46):
+    at /<kind> the copy with that kind's link preview, when the published commit has one."""
+    served: list[bytes] = []
+    for path, rel in LINK_PAGES.items():
+        want = committed_bytes(published, rel)
+        if want is None and rel != "web/link.html":
+            # A commit from before the kind had a preview of its own serves link.html there.
+            rel, want = "web/link.html", committed_bytes(published, "web/link.html")
+        if want is None:
+            checks_bump()
+            print(f"  note: {rel} is not in the published commit {published[:12]}, {path} not checked")
+            continue
+        served.append(want)
+        status, headers, body = get(f"{base}{path}")
+        if status is None:
+            continue
+        if status != 200:
+            where = f" (a redirect to {headers.get('location')})" if 300 <= status < 400 else ""
+            fail(f"{path} answers {status}{where}: every link of this kind would open no page")
+            continue
+        ctype = headers.get("content-type", "")
+        if ctype.split(";", 1)[0].strip().lower() != "text/html":
+            fail(f"{path} is served as {ctype!r}, not text/html")
+            continue
+        if "gzip" in headers.get("content-encoding", ""):
+            body = gzip.decompress(body)
+        if body != want:
+            fail(f"{path} sends {len(body)} B that differ from the {len(want)} B of {rel}")
+            continue
+        wrong = [f"{h} = {headers.get(h)!r}" for h, v in LINK_PAGE_HEADERS.items()
+                 if headers.get(h, "").strip().lower() != v.lower()]
+        if "includesubdomains" not in headers.get("strict-transport-security", "").lower():
+            wrong.append(f"strict-transport-security = {headers.get('strict-transport-security')!r}")
+        csp = headers.get("content-security-policy", "")
+        wrong += [f"CSP without {token!r}" for token in LINK_CSP_MUST_CONTAIN if token not in csp]
+        script_src = re.search(r"(?:^|;)\s*script-src\s+([^;]*)", csp)
+        extra = [t for t in (script_src.group(1).split() if script_src else ["(none)"])
+                 if t != "'self'" and not re.fullmatch(r"'sha256-[A-Za-z0-9+/=]+'", t)]
+        if extra:
+            wrong.append(f"script-src allows {' '.join(extra)}: the page runs its own scripts and nothing else")
+        if "unsafe-inline" in csp or "unsafe-eval" in csp:
+            wrong.append("CSP with unsafe-inline/unsafe-eval")
+        if wrong:
+            fail(f"{path}: the invitation page's headers are not its own: " + "; ".join(wrong))
+        else:
+            ok(f"{path}: 200, the committed {rel}, no-referrer, noindex, script-src 'self' and its hash")
+    if not served:
+        return
+    for path in LINK_PAGES:
+        check_csp_covers_inline(base, path)
+    for path, expect in NOT_LINK_PAGE.items():
+        status, headers, body = get(f"{base}{path}")
+        if status is None:
+            continue
+        if "gzip" in headers.get("content-encoding", ""):
+            body = gzip.decompress(body)
+        if status != expect or body in served:
+            fail(f"{path} answers {status}, expected {expect} and not the invitation page "
+                 f"(nginx serves it at ^/[a-z]$ only)")
+        else:
+            ok(f"{path}: {status}, not the invitation page")
+
+
+def check_preview_pictures(base: str, published: str | None) -> None:
+    """KHANDAQ (task 46): is each picture of a link preview served as committed, cross-origin, with the
+    site's headers, and is the rest of /assets/ still same-origin?"""
+    for path in PREVIEW_PICTURES:
+        want = committed_bytes(published, f"web{path}")
+        if want is None:
+            checks_bump()
+            print(f"  note: web{path} is not in the published commit {published[:12]}, not checked")
+            continue
+        status, headers, body = get(f"{base}{path}")
+        if status is None:
+            continue
+        kind = "image/jpeg" if path.endswith(".jpg") else "image/png"
+        ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        corp = headers.get("cross-origin-resource-policy", "").strip().lower()
+        if status != 200 or ctype != kind or body != want:
+            fail(f"{path} answers {status}, {ctype!r}, {len(body)} B: not the committed {kind} of {len(want)} B")
+        elif corp != "cross-origin":
+            fail(f"{path}: Cross-Origin-Resource-Policy is {corp!r}, not cross-origin: other sites and apps "
+                 f"would not show the picture")
+        else:
+            ok(f"{path}: 200, the committed {kind}, Cross-Origin-Resource-Policy cross-origin")
+            check_headers(f"{base}{path}", path)
+    status, headers, _ = get(f"{base}{SAME_ORIGIN_ASSET}")
+    if status is None:
+        return
+    corp = headers.get("cross-origin-resource-policy", "").strip().lower()
+    if status != 200 or corp != "same-origin":
+        fail(f"{SAME_ORIGIN_ASSET} answers {status} with Cross-Origin-Resource-Policy {corp!r}, not same-origin: "
+             f"cross-origin is for the pictures of link previews only")
+    else:
+        ok(f"{SAME_ORIGIN_ASSET}: Cross-Origin-Resource-Policy same-origin, as the rest of /assets/")
+
+
+def check_app_link_files(base: str, published: str | None) -> None:
+    """KHANDAQ (links, task 11): the files iOS and Android fetch before they let the app open
+    khandaq.org links. Apple and Google want 200 at this exact path with no redirect and JSON; one
+    Content-Type, since a second one (as security.txt sends) is a response some readers refuse."""
+    for rel in APP_LINK_FILES:
+        path = "/" + rel[len("web/"):]
+        want = committed_bytes(published, rel)
+        if want is None:
+            checks_bump()
+            print(f"  note: {rel} is not in the published commit {published[:12]}, not checked")
+            continue
+        status, headers, body = get(f"{base}{path}")
+        if status is None:
+            continue
+        if status != 200:
+            where = f" (a redirect to {headers.get('location')})" if 300 <= status < 400 else ""
+            fail(f"{path} answers {status}{where}: the system needs 200 at this exact path, no redirect")
+            continue
+        types = content_types(f"{base}{path}")
+        if types is None:
+            continue
+        if [t.split(";", 1)[0].strip().lower() for t in types] != ["application/json"]:
+            fail(f"{path} is served with Content-Type {types!r}, not one application/json")
+            continue
+        if "gzip" in headers.get("content-encoding", ""):
+            body = gzip.decompress(body)
+        try:
+            json.loads(body)
+        except ValueError as exc:
+            fail(f"{path} is not JSON ({exc})")
+            continue
+        if body != want:
+            fail(f"{path} sends {len(body)} B that differ from the {len(want)} B of {rel}")
+            continue
+        ok(f"{path}: 200, {types[0]}, no redirect, JSON, the {len(body)} committed bytes")
+        check_headers(f"{base}{path}", path)
+
+
 def check_update_manifest(base: str, sums_body: bytes | None, exact: bool, kept: bool = False) -> None:
     """KHANDAQ (0.2.66): the manifest the desktop app updates from (scripts/generate-desktop-update-
     manifest.py), as the app gets it: the release key's signature must verify with the key from this
@@ -364,11 +666,126 @@ def check_update_manifest(base: str, sums_body: bytes | None, exact: bool, kept:
             fail("the served update manifest is not the one in this checkout")
 
 
+def check_direct_apk(base: str, manifest: dict) -> None:
+    """KHANDAQ (SYS-07, 14.12.2026): an offer on android/direct sends the person to khandaq.org for the APK, which must
+    be there, and served as one: a phone's browser names and opens a download by its type."""
+    if "direct" not in ((manifest.get("platforms") or {}).get("android") or {}).get("channels", {}):
+        return
+    status, headers, _ = get(f"{base}/downloads/{site_apk.NAME}", method="HEAD")
+    kind = headers.get("content-type", "") if status == 200 else ""
+    if not kind.startswith("application/vnd.android.package-archive"):
+        fail(f"{update_manifest_v2.MANIFEST_NAME} offers android/direct, and /downloads/{site_apk.NAME} answers "
+             f"{status} ({kind or 'no type'})")
+    else:
+        ok(f"android/direct: /downloads/{site_apk.NAME} is served, as {kind}")
+
+
+def check_update_manifest_v2(base: str, exact: bool, kept: bool = False) -> None:
+    """KHANDAQ (task 15): the update manifest of every platform (scripts/generate-update-manifest.py,
+    docs/UPDATES.md), as the apps get it. The release key's signature verifies with allowed_signers
+    from this repository in the namespace khandaq-update, and a copy with one bit flipped does not;
+    the apps read the whole of it; its desktop entries name the bytes the desktop manifest served
+    beside it names; and the server sends no ETag, sends the serial as Last-Modified and answers that
+    date in If-Modified-Since with 304, which is all an app sends to learn that nothing changed.
+    kept: the deploy left the live one as it was, so it need not be this checkout's."""
+    um = update_manifest_v2
+    downloads = ROOT / "web" / "downloads"
+    local = downloads / um.MANIFEST_NAME
+    url = f"{base}/downloads/{um.MANIFEST_NAME}"
+    status, headers, served = get(url)
+    if status == 404 and not local.is_file():
+        print("  note: no update manifest of every platform is published, and this checkout has none yet")
+        return
+    if status != 200 or not served:
+        fail(f"/downloads/{um.MANIFEST_NAME} returned {status} with {len(served)} bytes")
+        return
+    status, _, signature = get(f"{base}/downloads/{um.SIGNATURE_NAME}")
+    if status != 200:
+        fail(f"/downloads/{um.SIGNATURE_NAME} returned {status}: every app refuses an unsigned manifest")
+        return
+    tampered = bytearray(served)
+    tampered[len(tampered) // 2] ^= 0x01
+    try:
+        with tempfile.TemporaryDirectory(prefix="khandaq-update-manifest-v2-") as work:
+            signature_path = Path(work) / um.SIGNATURE_NAME
+            signature_path.write_bytes(signature)
+            good, detail = um.verify_signature(downloads / "allowed_signers", signature_path, served)
+            forged, _ = um.verify_signature(downloads / "allowed_signers", signature_path, bytes(tampered))
+    except (OSError, subprocess.SubprocessError) as exc:
+        fail(f"the signature of {um.MANIFEST_NAME} could not be checked ({exc})")
+        return
+    if not good:
+        fail(f"the signature of {um.MANIFEST_NAME} does not verify with the release key ({detail})")
+        return
+    if forged:
+        fail(f"a copy of {um.MANIFEST_NAME} with one bit flipped verified too: this check proves nothing")
+        return
+    ok(f"{um.MANIFEST_NAME}: the release key's signature verifies (namespace {um.NAMESPACE})")
+    try:
+        manifest = json.loads(served)
+    except ValueError as exc:
+        fail(f"{um.MANIFEST_NAME} does not parse ({exc})")
+        return
+    errors = um.validate(manifest)
+    if errors:
+        fail(f"{um.MANIFEST_NAME} would not reach the apps whole: " + "; ".join(errors))
+        return
+    status, _, v1_body = get(f"{base}/downloads/{update_manifest.MANIFEST_NAME}")
+    try:
+        v1 = json.loads(v1_body) if status == 200 else {}
+    except ValueError:
+        v1 = {}
+    differ = []
+    for (platform, channel), name in um.FROM_V1.items():
+        entry = manifest["platforms"].get(platform, {}).get("channels", {}).get(channel)
+        source = (v1.get("platforms") or {}).get(name)
+        if entry is not None and (source is None or any(entry[f] != source.get(f)
+                                                        for f in ("version", "file", "size", "sha256"))):
+            differ.append(f"{platform}/{channel}")
+    if differ:
+        fail(f"{um.MANIFEST_NAME}: the desktop entries {', '.join(differ)} do not name the bytes "
+             f"{update_manifest.MANIFEST_NAME} names")
+    else:
+        ok(f"{um.MANIFEST_NAME}: its desktop entries name the bytes of {update_manifest.MANIFEST_NAME}")
+    check_direct_apk(base, manifest)
+    since = dt.datetime.fromtimestamp(manifest["serial"], dt.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    if "etag" in headers:
+        fail(f"{um.MANIFEST_NAME} is served with an ETag, a validator that could tell one app from another "
+             f"(etag off in its location)")
+    elif headers.get("last-modified") != since:
+        fail(f"{um.MANIFEST_NAME}: Last-Modified is {headers.get('last-modified')!r}, not its serial {since!r} "
+             f"(the deploy sets the file's mtime to it)")
+    else:
+        status, _, body = get(url, headers={"If-Modified-Since": since})
+        if status != 304 or body:
+            fail(f"{um.MANIFEST_NAME}: If-Modified-Since of its serial gave {status}, not 304 "
+                 f"(if_modified_since before in its location)")
+        else:
+            ok(f"{um.MANIFEST_NAME}: no ETag, Last-Modified is the serial, and an app that has it gets 304")
+    if exact and local.is_file() and local.read_bytes() != served:
+        if kept:
+            print(f"  note: the served {um.MANIFEST_NAME} is not the one in this checkout; this deploy left it")
+        else:
+            fail(f"the served {um.MANIFEST_NAME} is not the one in this checkout")
+
+
+def language_miss_problem(code: str, status: int, body: bytes | None) -> str | None:
+    """What is wrong with the answer to a miss inside the folder of a generated language, or None: it must be
+    a 404 whose page names the lang the language's pages name (HTML_LANG)."""
+    said = re.search(r'<html lang="([^"]+)"', body.decode("utf-8", "replace") if body else "")
+    if status == 404 and said and said.group(1) == HTML_LANG[code]:
+        return None
+    return (f"/{code}/<missing> answers {status} in {said.group(1) if said else 'no language'}, "
+            f"not 404 in {HTML_LANG[code]}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--sha", default=None, help="ожидаемый git SHA (по умолчанию — HEAD этого checkout)")
     ap.add_argument("--skip-tls", action="store_true", help="пропустить проверку версий TLS")
+    ap.add_argument("--kept-update-v2", action="store_true",
+                    help="the deploy left the live khandaq-update.json as it was: it need not be this checkout's")
     ap.add_argument("--kept-update-manifest", action="store_true",
                     help="the deploy left the live desktop update manifest as it was (it staged no "
                          "desktop download, or it is a rollback): it need not be this checkout's")
@@ -439,14 +856,20 @@ def main() -> int:
         android = manifest["android"]["versionName"]
         ios_build = manifest["ios"]["buildNumber"]
         ios_ver = manifest["ios"]["marketingVersion"]
+        # KHANDAQ (07.12.2026): the iPhone row names the App Store's version (ios.appStore); a manifest from
+        # before it (a rollback) is held to the project's build as it was then.
+        app_store = (manifest["ios"].get("appStore") or {}).get("version")
+        ios_en = [f"{app_store} on the App Store"] if app_store else [ios_build, ios_ver]
+        ios_ru = [f"{app_store} в&nbsp;App Store"] if app_store else [ios_build, ios_ver]
+        ios_said = f"App Store {app_store}" if app_store else f"iOS {ios_ver}/{ios_build}"
         if f"v{android}" in html or android in html:
             ok(f"домашняя страница называет Android {android}")
         else:
             fail(f"на домашней странице нет версии Android {android} из манифеста")
-        if ios_build in html or ios_ver in html:
-            ok(f"домашняя страница называет iOS {ios_ver}/{ios_build}")
+        if any(claim in html for claim in ios_en):
+            ok(f"домашняя страница называет {ios_said}")
         else:
-            fail(f"на домашней странице нет сборки iOS {ios_build} из манифеста")
+            fail(f"на домашней странице нет {ios_said} из манифеста")
         # KHANDAQ (redesign E23, 2026-11-11): the Russian home page /ru/ carries the same numbers.
         status, _, body = get(f"{base}/ru/", allow_redirect=True)
         html = body.decode("utf-8", "replace") if body else ""
@@ -454,10 +877,20 @@ def main() -> int:
             ok(f"the Russian home page /ru/ names Android {android}")
         else:
             fail(f"the Russian home page /ru/ does not name Android {android} from the manifest")
-        if ios_build in html or ios_ver in html:
-            ok(f"the Russian home page /ru/ names iOS {ios_ver}/{ios_build}")
+        if any(claim in html for claim in ios_ru):
+            ok(f"the Russian home page /ru/ names {ios_said}")
         else:
-            fail(f"the Russian home page /ru/ does not name iOS build {ios_build} from the manifest")
+            fail(f"the Russian home page /ru/ does not name {ios_said} from the manifest")
+
+    # KHANDAQ (task 21, 06.12.2026): the Russian pages draw the release notes in Russian from
+    # /ru/changelog.json, which scripts/generate-changelog.py writes beside /changelog.json. A deploy
+    # that leaves it out shows the Russian changelog as "could not be loaded".
+    print("-- the changelog in Russian")
+    check_translated_changelog(base)
+
+    # KHANDAQ (06.12.2026): the download buttons as the page script leaves them, on / and /ru/.
+    print("-- download buttons")
+    check_download_buttons(base)
 
     # 3. header baseline across the five response classes nginx handles differently
     print("-- заголовки безопасности")
@@ -476,6 +909,16 @@ def main() -> int:
     # The 404 page is served `internal;`, so it cannot be fetched by its own path — asking for it
     # directly is itself a 404. The body of a real miss is the only way to see what it sends.
     check_csp_covers_inline(base, f"/definitely-not-a-real-path-{probe}", expect=404)
+    # KHANDAQ (task 25): a miss inside a generated language's folder answers with that language's 404.
+    wrong = 0
+    for code in GENERATED_LANGUAGES:
+        status, _, body = get(f"{base}/{code}/definitely-not-a-real-path-{probe}")
+        problem = language_miss_problem(code, status, body)
+        if problem:
+            wrong += 1
+            fail(problem)
+    if not wrong:
+        ok(f"a miss in each of the {len(GENERATED_LANGUAGES)} generated languages answers 404 in that language")
 
     print("-- long-cached files against the stamps the pages carry")
     check_versioned_assets(base)
@@ -515,6 +958,11 @@ def main() -> int:
     check_ownership_files(base, published_sha)
     print("-- IndexNow key file")
     check_ownership_files(base, published_sha, INDEXNOW_KEY_FILE, "text/plain", "IndexNow key file")
+    print("-- invitation page (docs/LINKS.md section 11)")
+    check_link_page(base, published_sha)
+    check_preview_pictures(base, published_sha)
+    print("-- app link files (docs/LINKS.md section 3)")
+    check_app_link_files(base, published_sha)
 
     # 5. every published artifact must have a published signature beside it
     print("-- подписи артефактов")
@@ -571,6 +1019,8 @@ def main() -> int:
     # 5a. the manifest the desktop app updates from
     print("-- desktop update manifest")
     check_update_manifest(base, sums_body, exact=expected_sha is not None, kept=args.kept_update_manifest)
+    print("-- update manifest of every platform")
+    check_update_manifest_v2(base, exact=expected_sha is not None, kept=args.kept_update_v2)
 
     # 5b. the push relay, from outside
     #

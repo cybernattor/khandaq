@@ -35,6 +35,7 @@ class QPushButton;
 class QLabel;
 class QVariantAnimation;
 class AirIconButton;
+class AirNameCheck;
 class Settings;
 class Style;
 
@@ -43,9 +44,10 @@ class Title;
 }
 
 /**
- * The head of a conversation (screen 5): the tile and the name, the link mark with the presence
- * line under it ("online since 9:40, direct link") and the day strip of the last 24 hours, then
- * search, video and call. Clicking the name unfolds the dossier; its chevron turns with it.
+ * The head of a conversation (screen 5): the tile and the name with the presence line under it
+ * ("online", "offline for 25 minutes"), the one place of the person's presence (task 19A), then
+ * the bell, search, video and call. Clicking the name unfolds the dossier; its chevron turns with
+ * it.
  */
 class ChatFormHeader : public QWidget
 {
@@ -92,15 +94,12 @@ public:
     QSize getAvatarSize() const;
 
     void setTile(const QString& title, int tone, AirTile::Kind kind);
-    /** The quiet line under the name; an empty text hides it with the link mark. */
-    void setPresence(Air::LinkState link, const QString& text);
-    /** The same line without a link mark: a group's members and how many are online. */
+    /** The quiet line under the name: a person's presence; an empty text hides it. */
+    void setPresence(const QString& text);
+    /** The same line in a group: its members and how many are online. */
     void setSubtitle(const QString& text);
-    /** A band under the head that lines up with the name, as the day band does. */
+    /** A band under the head that lines up with the name. */
     void addBand(QWidget* band);
-    /** The compact day strip and the words beside it. */
-    void setDayBand(const Air::DayStrip& strip, bool liveNow, const QString& hint);
-    void setDayBandVisible(bool visible);
     /** Whether the name unfolds a dossier. */
     void setDossierEnabled(bool enabled);
     /** Whether a click on the name renames the chat in place, as it does for a group. */
@@ -111,7 +110,30 @@ public:
     void setDossierOpen(bool open);
     /** Starts renaming in place, as the dossier's "Rename" asks. */
     void beginRename();
+    /**
+     * KHANDAQ (names, 30.11.2026, NAMES.md §3.3): the rename gives a name of ours to someone (an
+     * alias): it takes only a name the name rules take, or none, and says what is wrong with one
+     * under it as it is typed. A group's title keeps its own rules (NAMES.md §8): not checked.
+     */
+    void checkRenameAsName();
     void setSearchVisible(bool visible);
+    /**
+     * KHANDAQ (sounds v2, 30.11.2026): the bell before search, which opens Mute notifications
+     * (docs/SOUNDS.md, rules 11 and 15): for a chat with a person or a group, not Saved messages.
+     */
+    void setNotificationsVisible(bool visible);
+    /**
+     * KHANDAQ (task 19A, 03.12.2026): the bell shows whether the chat is muted now: a bell, or a
+     * bell struck through (AirMuteMenu::attach keeps it so).
+     */
+    void setNotificationsMuted(bool muted);
+    bool notificationsMuted() const;
+    /**
+     * KHANDAQ (task 31, docs/AUTO-DELETE.md section 9, rule 3): a small timer at the picture while
+     * the chat's timer of auto-delete is on, which a screen reader hears as spoken ("Auto-delete:
+     * 1 week"); empty takes it away.
+     */
+    void setAutoDeleteTimer(const QString& spoken);
 
     // TODO: Remove
     void addWidget(QWidget* widget, int stretch = 0, Qt::Alignment alignment = Qt::Alignment());
@@ -123,6 +145,8 @@ public slots:
 
 signals:
     void searchRequested();
+    /** The bell was clicked: its menu opens at globalPos, under it. */
+    void notificationsMenuRequested(const QPoint& globalPos);
     void dossierToggled();
     void callTriggered();
     void videoCallTriggered();
@@ -145,19 +169,23 @@ private:
 
     Mode mode;
     AirTile* tile;
+    /** KHANDAQ (task 31): the timer over the end corner of the tile (setAutoDeleteTimer). */
+    QWidget* timerMark = nullptr;
     ChatFormHeaderParts::Title* title;
     QVBoxLayout* headTextLayout;
     CroppingLabel* nameLabel;
-    AirLinkMark* presenceMark;
-    QLabel* presenceLabel;
-    QWidget* dayBand;
-    AirDayStrip* dayStrip;
-    QLabel* dayHint;
+    CroppingLabel* presenceLabel;
+    /** KHANDAQ (names, 30.11.2026): checkRenameAsName. */
+    QLabel* renameNote = nullptr;
+    AirNameCheck* renameCheck = nullptr;
+    QString renameTyped;
     bool dossierEnabled = false;
     bool dossierOpen = false;
     bool groupDossier = false;
+    bool muted = false;
     QVBoxLayout* column = nullptr;
 
+    AirIconButton* notificationsButton;
     AirIconButton* searchButton;
     AirIconButton* callButton;
     AirIconButton* videoButton;

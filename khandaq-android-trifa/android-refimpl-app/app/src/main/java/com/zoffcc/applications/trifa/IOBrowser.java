@@ -19,6 +19,7 @@
 
 package com.zoffcc.applications.trifa;
 
+import android.content.Context;
 import org.khandaq.messenger.R;
 
 import android.app.AlertDialog;
@@ -51,6 +52,13 @@ import static com.zoffcc.applications.trifa.TrifaToxService.orma;
 
 public class IOBrowser extends ListActivity
 {
+    /** KHANDAQ (task 16, stage 4): made in the interface size of the open profile (KqInterfaceSize). */
+    @Override
+    protected void attachBaseContext(final Context newBase)
+    {
+        super.attachBaseContext(Spaces.wrap(KqInterfaceSize.attach(newBase)));
+    }
+
     private static final String TAG = "trifa.IOBrowser";
 
     private List<String> item = null;
@@ -103,6 +111,8 @@ public class IOBrowser extends ListActivity
     @Override
     protected void onCreate(Bundle savedInstanceState)
     {
+        // KHANDAQ (task 16, stage 2b): the palette in force, before the first view (KqPalette).
+        KqPalette.apply(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_iobrowser);
         ViewUtil.fitRootToSystemBars(this); // KHANDAQ (inbox #3, 27.11): Android 16 draws this screen edge to edge.
@@ -185,18 +195,10 @@ public class IOBrowser extends ListActivity
                 {
                     try
                     {
-                        display_name = orma.selectFromFriendList().
+                        // KHANDAQ (docs/NAMES.md §5): alias, else name, cleaned.
+                        display_name = HelperFriend.friend_shown_name(orma.selectFromFriendList().
                                 tox_public_key_stringEq(item_name).
-                                toList().get(0).name;
-
-                        String alias_name = orma.selectFromFriendList().
-                                tox_public_key_stringEq(item_name).
-                                toList().get(0).alias_name;
-
-                        if ((alias_name != null) && (alias_name.length() > 0))
-                        {
-                            display_name = alias_name;
-                        }
+                                toList().get(0));
                     }
                     catch (Exception e)
                     {
@@ -265,7 +267,7 @@ public class IOBrowser extends ListActivity
             }
             else
             {
-                new AlertDialog.Builder(this).setIcon(R.mipmap.ic_launcher).setTitle(
+                new ScreenshotGuard.PlatformDialogBuilder(this).setIcon(R.mipmap.ic_launcher).setTitle(
                         "[" + file.getName() + "] folder can't be read").setPositiveButton("OK",
                                                                                            new DialogInterface.OnClickListener()
                                                                                            {
@@ -283,7 +285,7 @@ public class IOBrowser extends ListActivity
         {
             // Log.i(TAG, "open URL: " + Uri.parse(IOCipherContentProvider.FILES_URI + cur_path + "/" + file.getName()));
             final Uri uri = Uri.parse(IOCipherContentProvider.FILES_URI + cur_path + "/" + file.getName());
-            new AlertDialog.Builder(this).setIcon(R.mipmap.ic_launcher).setTitle(file.getName()).setNeutralButton(
+            new ScreenshotGuard.PlatformDialogBuilder(this).setIcon(R.mipmap.ic_launcher).setTitle(file.getName()).setNeutralButton(
                     "View", new DialogInterface.OnClickListener()
                     {
                         @Override
@@ -358,23 +360,9 @@ public class IOBrowser extends ListActivity
                 else
                 {
                     icon.setImageResource(R.drawable.iobrowser_text);
-                    long fsize = f.length();
-
-                    if (fsize > 1024)
-                    {
-                        if (fsize > (1024 * 1024))
-                        {
-                            filesize.setText("" + (f.length() / (1024 * 1024)) + " MB");
-                        }
-                        else
-                        {
-                            filesize.setText("" + (f.length() / 1024) + " KB");
-                        }
-                    }
-                    else
-                    {
-                        filesize.setText("" + f.length() + " B");
-                    }
+                    // KHANDAQ (02.12.2026): a size as the chat writes it (design/DESIGN.md, "Sizes"): in thousands, MB
+                    // with one decimal, in the language chosen in the app. It said "1 MB" for 1.26 MB here.
+                    filesize.setText(AirByteSize.text(IOBrowser.this, f.length()));
                 }
             }
             catch (Exception e)

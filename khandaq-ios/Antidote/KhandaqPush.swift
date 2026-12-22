@@ -5,6 +5,9 @@ import CommonCrypto
 enum KhandaqPush {
     static let relayBase = "https://push.khandaq.org"
     static let fcmPushURLPrefix = relayBase + "/toxfcm/fcm.php?id="
+    /// KHANDAQ (task 18 R1; docs/PUSH_RELAY.md, Route ids): a contact's address may name a route id in place of the
+    /// token. Woken from R1 (objcTox OCTPushUrlValidator, the wake builder); published only from R2.
+    static let routeURLPrefix = relayBase + "/wake?r="
 
     /// Set via Info.plist KhandaqPushRelayAuthSecret (optional).
     private static let relayAuthSecret: String = {
@@ -23,12 +26,32 @@ enum KhandaqPush {
         let path = components.path
 
         if host == "push.khandaq.org" {
+            if path == "/wake" {
+                return routeId(in: url) != nil
+            }
             return path == "/toxfcm/fcm.php" && (components.queryItems?.first(where: { $0.name == "id" })?.value?.count ?? 0) >= 10
         }
         if host == "tox.zoff.xyz" {
             return path == "/toxfcm/fcm.php" && (components.queryItems?.first(where: { $0.name == "id" })?.value?.count ?? 0) >= 10
         }
         return false
+    }
+
+    /// KHANDAQ (task 18 R1): the route id of a route address (32 lowercase hex, named once, no token beside it), the
+    /// rule of objcTox's `+[OCTPushUrlValidator routeIdInPushURL:]`.
+    static func routeId(in url: String) -> String? {
+        guard url.hasPrefix(relayBase + "/wake?"),
+              url.rangeOfCharacter(from: CharacterSet(charactersIn: "@\\#").union(.whitespacesAndNewlines)) == nil,
+              let components = URLComponents(string: url), components.path == "/wake",
+              let items = components.queryItems, !items.contains(where: { $0.name == "id" }) else {
+            return nil
+        }
+        let routes = items.filter { $0.name == "r" }
+        guard routes.count == 1, let route = routes[0].value, route.count == 32,
+              route.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else {
+            return nil
+        }
+        return route
     }
 
     /// Append sender pubkey and the replay-resistant relay auth (security NEW-2).
@@ -102,7 +125,8 @@ enum KhandaqPush {
     // a restored device, which is the property the review asks for.
     private static let capKeychainService = "org.khandaq.pushcap"
 
-    private static func keychainRead(_ account: String) -> String? {
+    /// KHANDAQ (SEC-05, R2): the route id of a space and its capability are kept here too (KhandaqPushRoutes).
+    static func keychainRead(_ account: String) -> String? {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: capKeychainService,
@@ -123,7 +147,7 @@ enum KhandaqPush {
     }
 
     @discardableResult
-    private static func keychainWrite(_ account: String, _ value: String) -> Bool {
+    static func keychainWrite(_ account: String, _ value: String) -> Bool {
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: capKeychainService,
@@ -136,7 +160,7 @@ enum KhandaqPush {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    private static func keychainDelete(_ account: String) {
+    static func keychainDelete(_ account: String) {
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: capKeychainService,
@@ -164,10 +188,44 @@ enum KhandaqPush {
     }
 
     private static func capabilityValue(_ account: String) -> String? {
+        if OCTProfileDefaults.spaceStore != nil {
+            return secretRead(account)
+        }
         if let fromKeychain = keychainRead(account), !fromKeychain.isEmpty {
             return fromKeychain
         }
         return migrateFromDefaultsIfNeeded(account)
+    }
+
+    // MARK: The secrets of the space open now (KHANDAQ SEC-05, R2 I4)
+    //
+    // The main space's capabilities and route id are in the Keychain, this device only. The second space's are in
+    // its own sealed store (OCTProfileDefaults), never in the Keychain: the main space reads the Keychain, and a
+    // contact's key is in the name of each capability.
+
+    static func secretRead(_ account: String) -> String? {
+        if OCTProfileDefaults.spaceStore != nil {
+            let value = OCTProfileDefaults.object(forKey: account) as? String
+            return (value?.isEmpty == false) ? value : nil
+        }
+        return keychainRead(account)
+    }
+
+    @discardableResult
+    static func secretWrite(_ account: String, _ value: String) -> Bool {
+        if OCTProfileDefaults.spaceStore != nil {
+            OCTProfileDefaults.setObject(value, forKey: account)
+            return secretRead(account) == value
+        }
+        return keychainWrite(account, value)
+    }
+
+    static func secretDelete(_ account: String) {
+        if OCTProfileDefaults.spaceStore != nil {
+            OCTProfileDefaults.removeObject(forKey: account)
+            return
+        }
+        keychainDelete(account)
     }
 
     private static let capQueue = DispatchQueue(label: "org.khandaq.pushcap")
@@ -176,6 +234,15 @@ enum KhandaqPush {
     /// When registration for a contact was last attempted, so a relay outage cannot spin.
     private static var lastAttempt: [String: Date] = [:]
     private static let retryCooldown: TimeInterval = 15 * 60
+
+    /// KHANDAQ (task 18, I9): another space opens: the keys of the closed one's contacts whose registration was tried
+    /// leave memory. A challenge still waiting for its nonce is left to end by itself (at most 30 s): dropping a revoke
+    /// under way would leave the relay honouring a capability the person took back.
+    static func forgetAttempts() {
+        capQueue.sync {
+            lastAttempt.removeAll()
+        }
+    }
 
     static func capabilityKey(forFriend publicKey: String) -> String {
         capPrefix + publicKey.uppercased()
@@ -199,7 +266,7 @@ enum KhandaqPush {
     ///
     /// Failure is not an error condition for the caller: the URL is then published without a
     /// capability, exactly as before this existed.
-    static func issueCapability(forFriend publicKey: String, ownToken: String,
+    static func issueCapability(forFriend publicKey: String, ownToken: String, route: KhandaqRelayRoute,
                                 completion: @escaping (String?) -> Void) {
         if let existing = capability(forFriend: publicKey, ownToken: ownToken) {
             completion(existing)
@@ -214,60 +281,29 @@ enum KhandaqPush {
                 proceed = true
             }
         }
-        guard proceed else {
+        guard proceed, let cap = mintCapability() else {
             completion(nil)
             return
         }
 
-        var raw = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, raw.count, &raw) == errSecSuccess else {
-            completion(nil)
-            return
-        }
-        // base64url, unpadded: '@' and '=' anywhere in a wake URL make it unroutable through the
-        // shipped validators (host-confusion defence A33), so the encoding is load-bearing.
-        let cap = Data(raw).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-
-        postJSON(relayBase + "/register/challenge", ["token": ownToken]) { response in
+        postJSON(relayBase + "/register/challenge", ["token": ownToken], route: route) { response in
             guard let cid = response?["cid"] as? String, !cid.isEmpty else {
                 completion(nil)
                 return
             }
-            // Wait for the relay's data push. Bounded: a device with notifications switched off at
-            // the OS level will never receive one, and that must degrade to "no capability", not to
-            // a callback that never fires.
-            // KHANDAQ (re-review v2 2026-08-22, RR2-14): claim the right to continue exactly once,
-            // atomically. `settled` was a plain Bool read and written by two callbacks that race —
-            // the relay's data push and the 30-second timeout on a global queue — so around that
-            // boundary both could see it false, and the device would send two confirms and call the
-            // completion twice. Capability registration is security-state transition code; the same
-            // primitive is used by revokeCapability below rather than a second near-copy of it.
-            var settled = false
-            let claim: () -> Bool = {
-                return capQueue.sync {
-                    if settled { return false }
-                    settled = true
-                    return true
-                }
-            }
-            let finish: (String?) -> Void = { nonce in
-                guard claim() else { return }
-                capQueue.sync { pendingChallenges[cid] = nil }
+            awaitNonce(cid) { nonce in
                 guard let nonce = nonce else {
                     completion(nil)
                     return
                 }
                 postJSON(relayBase + "/register/confirm",
-                         ["cid": cid, "nonce": nonce, "cap": cap]) { confirmed in
+                         ["cid": cid, "nonce": nonce, "cap": cap], route: route) { confirmed in
                     guard confirmed != nil else {
                         completion(nil)
                         return
                     }
-                    guard keychainWrite(capabilityKey(forFriend: publicKey), cap),
-                          keychainWrite(capTokenKey, ownToken) else {
+                    guard secretWrite(capabilityKey(forFriend: publicKey), cap),
+                          secretWrite(capTokenKey, ownToken) else {
                         // Registering succeeded on the relay but the secret could not be stored.
                         // Publishing a capability we cannot reproduce would be worse than publishing
                         // none, so this reports failure and the URL goes out without one.
@@ -278,8 +314,63 @@ enum KhandaqPush {
                     completion(cap)
                 }
             }
-            capQueue.sync { pendingChallenges[cid] = { nonce in finish(nonce) } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 30) { finish(nil) }
+        }
+    }
+
+    /// 32 random bytes in base64url, unpadded: a capability; nil when the system gives no random bytes.
+    static func mintCapability() -> String? {
+        var raw = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, raw.count, &raw) == errSecSuccess else {
+            return nil
+        }
+        // base64url, unpadded: '@' and '=' anywhere in a wake URL make it unroutable through the
+        // shipped validators (host-confusion defence A33), so the encoding is load-bearing.
+        return Data(raw).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// The nonce the relay pushes to the token for the challenge `cid`, or nil when none came within 30 s; `then`
+    /// runs once.
+    ///
+    /// Wait for the relay's data push. Bounded: a device with notifications switched off at the OS level will never
+    /// receive one, and that must degrade to "no capability", not to a callback that never fires.
+    /// KHANDAQ (re-review v2 2026-08-22, RR2-14): claim the right to continue exactly once, atomically. `settled` was
+    /// a plain Bool read and written by two callbacks that race (the relay's data push and the 30-second timeout on a
+    /// global queue), so around that boundary both could see it false, and the device would send two confirms and
+    /// call the completion twice. Registering, revoking and asking for a route id use this one primitive.
+    private static func awaitNonce(_ cid: String, then: @escaping (String?) -> Void) {
+        var settled = false
+        let claim: () -> Bool = {
+            return capQueue.sync {
+                if settled { return false }
+                settled = true
+                return true
+            }
+        }
+        let finish: (String?) -> Void = { nonce in
+            guard claim() else { return }
+            capQueue.sync { pendingChallenges[cid] = nil }
+            then(nonce)
+        }
+        capQueue.sync { pendingChallenges[cid] = { nonce in finish(nonce) } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30) { finish(nil) }
+    }
+
+    /// KHANDAQ (SEC-05, R2; docs/PUSH_RELAY.md "Route ids"): a challenge for the token, as registering a capability
+    /// takes one: the status /register/challenge answered (-1 for no answer) and, on 200, the challenge id and the
+    /// nonce the relay pushed to the token, or no nonce when none came within 30 s.
+    static func routeChallenge(token: String, route: KhandaqRelayRoute,
+                               completion: @escaping (Int, String?, String?) -> Void) {
+        postJSONForStatus(relayBase + "/register/challenge", ["token": token], route: route) { status, response in
+            guard status == 200, let cid = response?["cid"] as? String, !cid.isEmpty else {
+                completion(status, nil, nil)
+                return
+            }
+            awaitNonce(cid) { nonce in
+                completion(status, cid, nonce)
+            }
         }
     }
 
@@ -307,63 +398,79 @@ enum KhandaqPush {
     /// contact holding the only one could hand back its own access and silently return this device
     /// to being wakeable by anyone who knows the token. The relay refuses a revoke without a
     /// challenge now.
-    static func revokeCapability(forFriend publicKey: String, ownToken: String) {
+    static func revokeCapability(forFriend publicKey: String, ownToken: String, route: KhandaqRelayRoute) {
         let key = capabilityKey(forFriend: publicKey)
         guard let cap = capabilityValue(key), !cap.isEmpty else { return }
 
-        postJSON(relayBase + "/register/challenge", ["token": ownToken]) { response in
+        postJSON(relayBase + "/register/challenge", ["token": ownToken], route: route) { response in
             guard let cid = response?["cid"] as? String, !cid.isEmpty else { return }
-            // Same one-shot claim as issueCapability — see the note there.
-            var settled = false
-            let claim: () -> Bool = {
-                return capQueue.sync {
-                    if settled { return false }
-                    settled = true
-                    return true
-                }
-            }
-            let finish: (String?) -> Void = { nonce in
-                guard claim() else { return }
-                capQueue.sync { pendingChallenges[cid] = nil }
+            // Same one-shot claim as issueCapability: awaitNonce.
+            awaitNonce(cid) { nonce in
                 guard let nonce = nonce else { return }
                 postJSON(relayBase + "/register/revoke",
-                         ["cid": cid, "nonce": nonce, "cap": cap]) { confirmed in
+                         ["cid": cid, "nonce": nonce, "cap": cap], route: route) { confirmed in
                     guard confirmed != nil else {
                         // The relay still honours it; dropping the local copy would leave a
                         // capability this device can no longer name in order to revoke.
                         return
                     }
-                    keychainDelete(key)
+                    secretDelete(key)
                     // Also clear any pre-KQ-08 copy, so a revoked capability cannot come back from a
-                    // preference that a migration had not reached yet.
-                    UserDefaults.standard.removeObject(forKey: key)
+                    // preference that a migration had not reached yet (the main space's only).
+                    if OCTProfileDefaults.spaceStore == nil {
+                        UserDefaults.standard.removeObject(forKey: key)
+                    }
                 }
             }
-            capQueue.sync { pendingChallenges[cid] = { nonce in finish(nonce) } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 30) { finish(nil) }
         }
     }
 
-    private static func postJSON(_ url: String, _ body: [String: String],
-                                 completion: @escaping ([String: Any]?) -> Void) {
+    /// KHANDAQ (RU wave 1, C4): each call to the relay rides a session of its own, as a wake does
+    /// (KhandaqPushWakeTransport), and lets its connection go once answered. URLSession.shared kept one connection to
+    /// the push host for every call, and a filter that freezes a connection once about 16 KB have come from the server
+    /// froze registering and revoking with it. `configuration` and `delegate` are the tests'. The session, nil when no
+    /// request went out.
+    ///
+    /// KHANDAQ (NET-02; docs/WAKE.md 5.6): by `route`, the way of the profile's core: through its proxy, the relay's
+    /// name looked up by the proxy, or nowhere while its network is held. A registration went direct until
+    /// 14.12.2026 and showed the relay this phone's address past the proxy, as Android's do not (C7).
+    @discardableResult
+    static func postJSON(_ url: String, _ body: [String: String], route: KhandaqRelayRoute,
+                         configuration: URLSessionConfiguration = .ephemeral,
+                         delegate: URLSessionDelegate? = nil,
+                         completion: @escaping ([String: Any]?) -> Void) -> URLSession? {
+        return postJSONForStatus(url, body, route: route, configuration: configuration,
+                                 delegate: delegate) { status, parsed in
+            completion(status == 200 ? parsed : nil)
+        }
+    }
+
+    /// As postJSON, with the status the relay answered, -1 for no answer, and its body on any status (KHANDAQ SEC-05:
+    /// P6 of docs/WAKE.md 2.1 tells a relay without route ids, 404 or 501, from one that failed).
+    @discardableResult
+    static func postJSONForStatus(_ url: String, _ body: [String: String], route: KhandaqRelayRoute,
+                                  configuration: URLSessionConfiguration = .ephemeral,
+                                  delegate: URLSessionDelegate? = nil,
+                                  completion: @escaping (Int, [String: Any]?) -> Void) -> URLSession? {
         guard let u = URL(string: url),
               let data = try? JSONSerialization.data(withJSONObject: body) else {
-            completion(nil)
-            return
+            completion(-1, nil)
+            return nil
         }
         var request = URLRequest(url: u)
         request.httpMethod = "POST"
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
         request.timeoutInterval = 10
-        URLSession.shared.dataTask(with: request) { data, response, _ in
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                completion(nil)
+        return KhandaqPushWakeTransport.send(request, route: route, configuration: configuration,
+                                             delegate: delegate) { data, response, _ in
+            guard let http = response as? HTTPURLResponse else {
+                completion(-1, nil)
                 return
             }
             let parsed = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-            completion(parsed ?? [:])
-        }.resume()
+            completion(http.statusCode, parsed ?? [:])
+        }
     }
 
     private static func hmacSha256Hex(_ secret: String, _ message: String) -> String {

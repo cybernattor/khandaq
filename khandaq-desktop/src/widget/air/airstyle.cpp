@@ -19,15 +19,20 @@
 
 #include "airstyle.h"
 
+#include "src/model/air/airpreferences.h"
+#include "src/model/air/airtypescale.h"
 #include "src/persistence/settings.h"
+#include "src/platform/interfacescale.h"
 #include "src/platform/systemappearance.h"
 #include "src/widget/style.h"
 #include "src/widget/translator.h"
+#include "src/widget/windowticker.h"
 
 #include <QApplication>
 #include <QDebug>
 #include <QFile>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QLabel>
@@ -36,7 +41,6 @@
 #include <QPropertyAnimation>
 #include <QScreen>
 #include <QSvgRenderer>
-#include <QTimer>
 #include <QWidget>
 #include <QtMath>
 
@@ -47,6 +51,8 @@ namespace {
 // How often the system appearance is asked while the app follows it. A change in System Settings
 // therefore shows within this time, without hooking into each platform's notifications.
 constexpr int systemPollInterval = 2000;
+/** KHANDAQ (power, 01.12.2026): while nobody sees the window; it asks at once as it comes back. */
+constexpr int hiddenPollInterval = 30000;
 
 qreal pointsFromPixels(qreal pixels)
 {
@@ -87,10 +93,13 @@ AirStyle& AirStyle::instance()
 AirStyle::AirStyle()
     : QObject(nullptr)
     , reduced{SystemAppearance::prefersReducedMotion()}
+    , ownWords{ownArabic(Translator::locale().name())}
 {
-    // The application font follows the language: Arabic text leads with Plex Sans Arabic.
+    // The application font follows the language: Arabic text leads with Plex Sans Arabic, and our
+    // own words in Sindhi with Noto Naskh Arabic.
     Translator::registerHandler(
         [this] {
+            ownWords = ownArabic(Translator::locale().name());
             QApplication::setFont(font(AirTokens::TextRole::Body));
             emit changed();
         },
@@ -121,6 +130,12 @@ void AirStyle::substituteTextFamilies()
     if (!QFont::substitutes(arabic).contains(text, Qt::CaseInsensitive)) {
         QFont::insertSubstitution(arabic, text);
     }
+    // Naskh has no Latin: a font of our own words in Sindhi, its one family Naskh, takes the rest of
+    // the chain of the choice naskh from the table, Plex Sans Arabic and then Plex Sans.
+    const QString naskh = QString::fromLatin1(AirTokens::naskhFamily);
+    if (QFont::substitutes(naskh).isEmpty()) {
+        QFont::insertSubstitutions(naskh, {arabic, text});
+    }
 }
 
 void AirStyle::refresh()
@@ -138,15 +153,119 @@ bool AirStyle::reducedMotion() const
     return reduced;
 }
 
-QColor AirStyle::seenColor() const
-{
-    return dark ? QColor(0x10, 0xb9, 0x8f) : QColor(0x02, 0x9b, 0x7d);
-}
-
 QColor AirStyle::color(AirTokens::Color role) const
 {
-    const int index = static_cast<int>(role);
-    return QColor::fromRgba(dark ? AirTokens::darkColors[index] : AirTokens::lightColors[index]);
+    if (drawing) {
+        return QColor::fromRgba((*drawing)[static_cast<size_t>(role)]);
+    }
+    if (customInForce) {
+        return QColor::fromRgba((*customInForce)[static_cast<size_t>(role)]);
+    }
+    return paletteColor(theme, dark, blackSide, role);
+}
+
+AirStyle::Drawing::Drawing(const Air::Derive::Palette* palette)
+    : before{instance().drawing}
+{
+    instance().drawing = palette;
+}
+
+AirStyle::Drawing::~Drawing()
+{
+    instance().drawing = before;
+}
+
+bool AirStyle::paletteCustom() const
+{
+    return customInForce != nullptr;
+}
+
+const Air::Derive::Palette* AirStyle::deriveCustom()
+{
+    if (!custom) {
+        return nullptr;
+    }
+    using AirTokens::Side;
+    const Side side = !dark ? Side::Light : blackSide ? Side::Black : Side::Dark;
+    const Air::Derive::Colours& colours = side == Side::Light ? customLight : customDark;
+    Derived& made = derived[static_cast<int>(side)];
+    if (!made.made || made.base != theme || made.colours != colours) {
+        made.palette = Air::Derive::customColours(theme, colours, side);
+        made.base = theme;
+        made.colours = colours;
+        made.made = true;
+    }
+    return &made.palette;
+}
+
+QColor AirStyle::paletteColor(AirTokens::Theme theme, bool dark, bool black, AirTokens::Color role)
+{
+    using AirTokens::Side;
+    const Side side = !dark ? Side::Light : black ? Side::Black : Side::Dark;
+    return QColor::fromRgba(AirTokens::palettes[static_cast<int>(theme)][static_cast<int>(side)]
+                                               [static_cast<int>(role)]);
+}
+
+void AirStyle::setPalette(AirTokens::Theme theme_, bool black)
+{
+    if (theme_ == theme && black == blackSide && !custom) {
+        return;
+    }
+    theme = theme_;
+    blackSide = black;
+    // An authored palette: a person's colours are not drawn until the profile's theme says so again.
+    custom = false;
+    customInForce = nullptr;
+    iconCache.clear();
+    if (applied) {
+        applyApplicationPalette();
+        applyOldScreens();
+    }
+    emit changed();
+}
+
+AirTokens::Theme AirStyle::themeOf(const QString& id)
+{
+    for (int index = 0; index < AirTokens::themeCount; ++index) {
+        if (id == QLatin1String(AirTokens::themeIds[index])) {
+            return static_cast<AirTokens::Theme>(index);
+        }
+    }
+    return AirTokens::Theme::Air;
+}
+
+void AirStyle::preview(AirTokens::Theme theme_)
+{
+    if (previewing && previewed == theme_) {
+        return;
+    }
+    previewing = true;
+    previewed = theme_;
+    apply(true);
+}
+
+void AirStyle::endPreview(bool animate)
+{
+    if (!previewing) {
+        return;
+    }
+    previewing = false;
+    apply(animate);
+}
+
+bool AirStyle::isPreviewing() const
+{
+    return previewing;
+}
+
+AirTokens::Theme AirStyle::paletteTheme() const
+{
+    return theme;
+}
+
+bool AirStyle::paletteBlack() const
+{
+    return blackSide;
 }
 
 QColor AirStyle::darkColor(AirTokens::Color role)
@@ -163,6 +282,230 @@ QColor AirStyle::tone(int index) const
 
 QFont AirStyle::font(AirTokens::TextRole role) const
 {
+    return font(role, ownWords);
+}
+
+QString AirStyle::ownArabic(const QString& language)
+{
+    const QString wanted = Air::tokenLanguage(language);
+    for (const char* const code : AirTokens::naskhFirstLanguages) {
+        if (!wanted.isEmpty() && wanted == QLatin1String(code)) {
+            return QStringLiteral("naskh");
+        }
+    }
+    return QStringLiteral("plex");
+}
+
+QFont AirStyle::messageFont(double messageSize, bool heavier, double interfaceScale,
+                            const QString& latin, const QString& arabic) const
+{
+    const AirTokens::TypeStyle& body =
+        AirTokens::desktopType[static_cast<int>(AirTokens::TextRole::Body)];
+    QFont result = font(AirTokens::TextRole::Body);
+    const QStringList families = wordFamilies(latin, arabic, QGuiApplication::layoutDirection());
+#if QT_VERSION >= QT_VERSION_CHECK(5, 13, 0)
+    result.setFamily(families.first());
+    result.setFamilies(families);
+#else
+    // The family alone decides, with the substitution table; the runs of Arabic script take the
+    // choice for Arabic (arabicRunFamilies).
+    result.setFamily(soleFamily(families));
+#endif
+    // The clamp is of the pixels drawn: the scale of the interface multiplies the logical ones.
+    const double scale = interfaceScale > 0.0 ? interfaceScale : 1.0;
+    result.setPointSizeF(
+        pointsFromPixels(Air::TypeScale::messagePx(body.pixelSize, messageSize, scale) / scale));
+    if (heavier) {
+        result.setWeight(Air::TypeScale::heavier(body.weight));
+    }
+    return result;
+}
+
+bool AirStyle::MessageSize::operator==(const MessageSize& other) const
+{
+    return factor == other.factor && heavier == other.heavier
+           && interfaceScale == other.interfaceScale;
+}
+
+bool AirStyle::MessageSize::operator!=(const MessageSize& other) const
+{
+    return !(*this == other);
+}
+
+AirStyle::MessageSize AirStyle::messageSizeOf(const Settings& settings)
+{
+    const AppearanceDocument::Text text = settings.getMessageText();
+    MessageSize size;
+    size.factor = text.messageSize;
+    size.heavier = text.heavier;
+    size.interfaceScale = InterfaceScale::inForce() / 100.0;
+    return size;
+}
+
+namespace {
+const AirTokens::UseStyle& useStyle(AirTokens::TypeUse use)
+{
+    return AirTokens::typeUses[static_cast<int>(use)];
+}
+
+/**
+ * The logical pixels of a use at size: those of its role, times the message size for a use of the message size,
+ * the clamp counted in the pixels the scale of the interface draws, as messageFont counts it.
+ */
+double usePixels(AirTokens::TypeUse use, const AirStyle::MessageSize& size)
+{
+    const AirTokens::UseStyle& style = useStyle(use);
+    const double base = AirTokens::desktopType[static_cast<int>(style.role)].pixelSize;
+    if (!style.scalesWithMessage) {
+        return base;
+    }
+    const double scale = size.interfaceScale > 0.0 ? size.interfaceScale : 1.0;
+    return Air::TypeScale::messagePx(base, size.factor, scale) / scale;
+}
+} // namespace
+
+QFont AirStyle::font(AirTokens::TypeUse use, const MessageSize& size) const
+{
+    const AirTokens::UseStyle& type = useStyle(use);
+    QFont result = font(type.role);
+    result.setPointSizeF(pointsFromPixels(usePixels(use, size)));
+    // Heavier is of the message size: a use of the interface keeps its weight.
+    result.setWeight(type.scalesWithMessage && size.heavier ? Air::TypeScale::heavier(type.weight)
+                                                            : type.weight);
+    return result;
+}
+
+int AirStyle::lineHeight(AirTokens::TypeUse use, const MessageSize& size) const
+{
+    const AirTokens::TypeStyle& role = AirTokens::desktopType[static_cast<int>(useStyle(use).role)];
+    return qRound(Air::TypeScale::linePx(role.lineHeight, role.pixelSize, usePixels(use, size),
+                                         Air::TypeScale::Spacing::Normal));
+}
+
+namespace {
+/** The interface face the tests stand in with; empty for the system's. */
+QString& interfaceFamilyOverride()
+{
+    static QString family;
+    return family;
+}
+} // namespace
+
+QString AirStyle::interfaceFamily()
+{
+    const QString& standIn = interfaceFamilyOverride();
+    if (!standIn.isEmpty()) {
+        return standIn;
+    }
+    // KHANDAQ (12.12.2026): the family the system's font is drawn in, not the name it asks for. Without a desktop of
+    // its own a Linux names "DejaVu LGC Sans", which is not there, and fontconfig draws DejaVu Sans; in a list of
+    // families Qt passes over a family that is not there, so Latin in the system's face came out in the next one,
+    // Plex Sans Arabic.
+    return QFontInfo(QFontDatabase::systemFont(QFontDatabase::GeneralFont)).family();
+}
+
+void AirStyle::setInterfaceFamily(const QString& family)
+{
+    interfaceFamilyOverride() = family;
+}
+
+QStringList AirStyle::wordFamilies(const QString& latin, const QString& arabic,
+                                   Qt::LayoutDirection direction)
+{
+    if (latin != QLatin1String("system")) {
+        return wordFamilies(arabic, direction);
+    }
+    // tokens.json cascade.latin-system: ui first in every direction, then the choice for Arabic.
+    QStringList families{interfaceFamily()};
+    if (arabic == QLatin1String("naskh")) {
+        families << QString::fromLatin1(AirTokens::naskhFamily);
+    }
+    if (arabic != QLatin1String("system")) {
+        families << QString::fromLatin1(AirTokens::arabicFamily);
+    }
+    return families;
+}
+
+QStringList AirStyle::arabicRunFamilies(const QString& latin, const QString& arabic, bool listed)
+{
+    if (latin != QLatin1String("system")) {
+        // Plex for Latin: its chain gives the choice for Arabic where a font lists its families;
+        // where it is one family, the table gives Plex Sans Arabic only.
+        if (listed || arabic == QLatin1String("plex")) {
+            return {};
+        }
+        if (arabic == QLatin1String("system")) {
+            return {interfaceFamily()};
+        }
+    } else if (arabic == QLatin1String("system")) {
+        return {};
+    }
+    QStringList families;
+    if (arabic == QLatin1String("naskh")) {
+        families << QString::fromLatin1(AirTokens::naskhFamily);
+    }
+    families << QString::fromLatin1(AirTokens::arabicFamily);
+    return families;
+}
+
+QString AirStyle::soleFamily(const QStringList& families)
+{
+    const QString naskh = QString::fromLatin1(AirTokens::naskhFamily);
+    for (const QString& family : families) {
+        if (family != naskh) {
+            return family;
+        }
+    }
+    return families.isEmpty() ? QString::fromLatin1(AirTokens::textFamily) : families.first();
+}
+
+QVector<QPair<int, int>> AirStyle::arabicRuns(const QString& text)
+{
+    QVector<QPair<int, int>> runs;
+    const auto arabic = [](QChar c) { return c.script() == QChar::Script_Arabic; };
+    // Marks, ZWNJ and ZWJ belong to the letter before them; spaces join two Arabic words.
+    const auto follows = [](QChar c) {
+        return c.script() == QChar::Script_Inherited || c.unicode() == 0x200C
+               || c.unicode() == 0x200D || c.isSpace();
+    };
+    int index = 0;
+    while (index < text.size()) {
+        if (!arabic(text.at(index))) {
+            ++index;
+            continue;
+        }
+        int end = index + 1;
+        int lastArabic = index;
+        while (end < text.size() && (arabic(text.at(end)) || follows(text.at(end)))) {
+            if (!text.at(end).isSpace()) {
+                lastArabic = end;
+            }
+            ++end;
+        }
+        // Spaces after the last Arabic letter stay outside the run.
+        runs.append({index, lastArabic + 1 - index});
+        index = lastArabic + 1;
+    }
+    return runs;
+}
+
+QStringList AirStyle::wordFamilies(const QString& arabic, Qt::LayoutDirection direction)
+{
+    const QString text = QString::fromLatin1(AirTokens::textFamily);
+    const QString plexArabic = QString::fromLatin1(AirTokens::arabicFamily);
+    const QString naskh = QString::fromLatin1(AirTokens::naskhFamily);
+    const bool arabicFirst = direction == Qt::RightToLeft;
+    if (arabic == QLatin1String("naskh")) {
+        return arabicFirst ? QStringList{naskh, plexArabic, text} : QStringList{text, naskh, plexArabic};
+    }
+    if (arabic == QLatin1String("system")) {
+        return QStringList{text};
+    }
+    return arabicFirst ? QStringList{plexArabic, text} : QStringList{text, plexArabic};
+}
+
+QFont AirStyle::font(AirTokens::TextRole role, const QString& arabic) const
+{
     const AirTokens::TypeStyle& type = AirTokens::desktopType[static_cast<int>(role)];
     QFont result;
     if (type.family == AirTokens::FontFamily::Mono) {
@@ -176,11 +519,7 @@ QFont AirStyle::font(AirTokens::TextRole role) const
 #endif
         result.setStyleHint(QFont::Monospace);
     } else {
-        const QString text = QString::fromLatin1(AirTokens::textFamily);
-        const QString arabic = QString::fromLatin1(AirTokens::arabicFamily);
-        const bool rightToLeft = QGuiApplication::layoutDirection() == Qt::RightToLeft;
-        const QStringList families =
-            rightToLeft ? QStringList{arabic, text} : QStringList{text, arabic};
+        const QStringList families = wordFamilies(arabic, QGuiApplication::layoutDirection());
         result.setFamily(families.first());
 #if QT_VERSION >= QT_VERSION_CHECK(5, 13, 0)
         result.setFamilies(families);
@@ -251,14 +590,38 @@ void AirStyle::follow(Settings& settings_, Style& style_, QWidget* window_)
     style = &style_;
     window = window_;
 
-    if (pollTimer == nullptr) {
-        pollTimer = new QTimer(this);
-        pollTimer->setInterval(systemPollInterval);
-        connect(pollTimer, &QTimer::timeout, this, &AirStyle::pollSystem);
-        connect(settings, &Settings::themeModeChanged, this, [this] { apply(true); });
+    if (poll == nullptr) {
+        poll = new WindowTicker(systemPollInterval, hiddenPollInterval, this);
+        connect(poll, &WindowTicker::tick, this, &AirStyle::pollSystem);
     }
-    pollTimer->start();
+    // One set of settings at a time: the app has one; a test may follow its own after another's.
+    for (const QMetaObject::Connection& connection : following) {
+        disconnect(connection);
+    }
+    following = {
+        connect(settings, &Settings::themeModeChanged, this, [this] { apply(true); }),
+        // KHANDAQ (task 16, stage 2b, part 2): the theme and black of the profile, as the mode.
+        connect(settings, &Settings::appearancePaletteChanged, this, [this] { apply(true); }),
+    };
+    poll->follow(window);
     apply(false);
+}
+
+void AirStyle::setLocked(bool locked)
+{
+    if (lockUp == locked) {
+        return;
+    }
+    lockUp = locked;
+    SystemAppearance::setApplicationAppearance(applicationAppearance());
+}
+
+SystemAppearance::Appearance AirStyle::applicationAppearance() const
+{
+    if (lockUp || settings == nullptr) {
+        return SystemAppearance::Appearance::System;
+    }
+    return appearanceFor(settings->getThemeMode());
 }
 
 void AirStyle::pollSystem()
@@ -282,11 +645,22 @@ void AirStyle::apply(bool animate)
     if (settings == nullptr || style == nullptr) {
         return;
     }
-    SystemAppearance::setApplicationAppearance(appearanceFor(settings->getThemeMode()));
+    SystemAppearance::setApplicationAppearance(applicationAppearance());
     reduced = SystemAppearance::prefersReducedMotion();
 
     const bool nextDark = Style::isDarkTheme(*settings);
-    if (applied && nextDark == dark) {
+    // The palette of the profile, or the one previewed in Settings > Appearance.
+    const AirTokens::Theme nextTheme =
+        previewing ? previewed : themeOf(settings->getAppearanceBase());
+    const bool nextBlack = settings->getBlackBackground();
+    // KHANDAQ (task 16, stage 2b, part 3): the person's colours over their base, unless a theme is previewed.
+    const bool nextCustom = !previewing && settings->getAppearanceTheme() == QLatin1String("custom");
+    const AppearanceDocument::Colours stored =
+        nextCustom ? settings->getAppearanceColours() : AppearanceDocument::Colours();
+    const Air::Derive::Colours nextLight = Air::Derive::coloursOf(stored.light);
+    const Air::Derive::Colours nextDarkColours = Air::Derive::coloursOf(stored.dark);
+    if (applied && nextDark == dark && nextTheme == theme && nextBlack == blackSide
+        && nextCustom == custom && nextLight == customLight && nextDarkColours == customDark) {
         return;
     }
 
@@ -296,17 +670,31 @@ void AirStyle::apply(bool animate)
     }
 
     dark = nextDark;
+    theme = nextTheme;
+    blackSide = nextBlack;
+    custom = nextCustom;
+    customLight = nextLight;
+    customDark = nextDarkColours;
+    customInForce = deriveCustom();
     applied = true;
     iconCache.clear();
     applyApplicationPalette();
-    // The older screens read palette.ini of the theme folder that matches dark.
-    style->setThemeColor(*settings, settings->getThemeColor());
-    style->applyTheme();
+    applyOldScreens();
     emit changed();
 
     if (!before.isNull()) {
         crossFade(before);
     }
+}
+
+void AirStyle::applyOldScreens()
+{
+    if (settings == nullptr || style == nullptr) {
+        return;
+    }
+    // The older screens take their colours from the palette in force (Style::initPalette).
+    style->setThemeColor(*settings, settings->getThemeColor());
+    style->applyTheme();
 }
 
 void AirStyle::applyApplicationPalette()

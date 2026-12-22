@@ -8,7 +8,6 @@ import android.widget.TextView;
 
 import org.khandaq.messenger.R;
 
-import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 
 /**
@@ -30,9 +29,15 @@ final class ChatVoiceRecordingUiHelper
         {
             return false;
         }
-    }
 
-    private static final float SWIPE_CANCEL_MIN_PX = 120f;
+        /**
+         * KHANDAQ (redesign v2, C04): Lock was tapped while the microphone is held: the recording goes on hands-free,
+         * as the slide up makes it (AirVoiceHold.lock).
+         */
+        default void onLock()
+        {
+        }
+    }
 
     private final View inputBar;
     private final View recordingBar;
@@ -40,9 +45,12 @@ final class ChatVoiceRecordingUiHelper
     private final ImageButton sendButton;
     /** KHANDAQ (Khandaq Testers 8249): pause and resume, while the recording runs hands-free. */
     private final ImageButton pauseButton;
+    /** KHANDAQ (redesign v2, C04): the live wave, the row of Cancel and Lock over the bar, Lock while held. */
+    private final VoiceRecordingWaveView wave;
+    private final View hintsRow;
+    private final View lockView;
     private RecordingActionListener actionListener;
-    /** A group records by a tap, hands-free from the start; a 1:1 chat once the recording is locked. */
-    private boolean pauseWhileRecording = false;
+    /** KHANDAQ (UX-1): the recording goes on hands-free, by a tap or the slide up: it can pause then. */
     private boolean locked = false;
     /**
      * KHANDAQ (redesign, stage 2): the one-to-one chat draws this bar with the design system. Its
@@ -58,13 +66,33 @@ final class ChatVoiceRecordingUiHelper
                                        final TextView timerView,
                                        final TextView cancelView,
                                        final ImageButton sendButton,
-                                       final ImageButton pauseButton)
+                                       final ImageButton pauseButton,
+                                       final VoiceRecordingWaveView wave,
+                                       final View hintsRow,
+                                       final View lockView)
     {
         this.inputBar = inputBar;
         this.recordingBar = recordingBar;
         this.timerView = timerView;
         this.sendButton = sendButton;
         this.pauseButton = pauseButton;
+        this.wave = wave;
+        this.hintsRow = hintsRow;
+        this.lockView = lockView;
+
+        if (wave != null)
+        {
+            wave.setOnRoomChanged(this::showWaveOrDot);
+        }
+        if (lockView != null)
+        {
+            lockView.setOnClickListener(v -> {
+                if (actionListener != null)
+                {
+                    actionListener.onLock();
+                }
+            });
+        }
 
         if (pauseButton != null)
         {
@@ -99,7 +127,11 @@ final class ChatVoiceRecordingUiHelper
                     return true;
 
                 case MotionEvent.ACTION_MOVE:
-                    if (!swipeCancelTriggered && (event.getX() - swipeStartX) <= -SWIPE_CANCEL_MIN_PX)
+                    // KHANDAQ (UX-1): toward the start edge, mirrored in a right-to-left interface, and as far as
+                    // the slide of the microphone (AirVoiceHold), in dp: it was 120 pixels, always to the left.
+                    if (!swipeCancelTriggered && AirVoiceHold.cancels(event.getX() - swipeStartX,
+                                                                      v.getResources().getDisplayMetrics().density,
+                                                                      AirVoiceHold.rightToLeft(v)))
                     {
                         swipeCancelTriggered = true;
                         if (actionListener != null)
@@ -129,9 +161,13 @@ final class ChatVoiceRecordingUiHelper
         final View inputBar = emojiBarRoot.findViewById(R.id.emoji_bar_input);
         final View recordingBar = emojiBarRoot.findViewById(R.id.voice_recording_bar);
         final TextView timerView = emojiBarRoot.findViewById(R.id.voice_recording_timer);
-        final TextView cancelView = emojiBarRoot.findViewById(R.id.voice_recording_cancel);
+        // KHANDAQ (redesign v2, C04): Cancel and Lock stand in their row over the composer, outside the emoji bar.
+        final View hintsRow = emojiBarRoot.getRootView().findViewById(R.id.voice_recording_hints);
+        final TextView cancelView = (hintsRow == null) ? null : hintsRow.findViewById(R.id.voice_recording_cancel);
         final ImageButton sendButton = emojiBarRoot.findViewById(R.id.voice_recording_send);
         final ImageButton pauseButton = emojiBarRoot.findViewById(R.id.voice_recording_pause);
+        final VoiceRecordingWaveView wave = emojiBarRoot.findViewById(R.id.voice_recording_wave);
+        final View lockView = (hintsRow == null) ? null : hintsRow.findViewById(R.id.voice_recording_lock);
 
         if (inputBar == null || recordingBar == null || timerView == null
                 || cancelView == null || sendButton == null)
@@ -140,7 +176,7 @@ final class ChatVoiceRecordingUiHelper
         }
 
         final ChatVoiceRecordingUiHelper helper = new ChatVoiceRecordingUiHelper(
-                inputBar, recordingBar, timerView, cancelView, sendButton, pauseButton);
+                inputBar, recordingBar, timerView, cancelView, sendButton, pauseButton, wave, hintsRow, lockView);
         helper.actionListener = listener;
         return helper;
     }
@@ -154,19 +190,37 @@ final class ChatVoiceRecordingUiHelper
         {
             recordingBar.setVisibility(View.VISIBLE);
         }
+        if (hintsRow != null)
+        {
+            hintsRow.setVisibility(View.VISIBLE);
+        }
         setPausedUi(false);
         updatePauseButton();
         setTimerText("0:00");
+        if (wave != null)
+        {
+            wave.clear();
+        }
+        showWaveOrDot();
     }
 
-    /**
-     * KHANDAQ (Khandaq Testers 8249): a group records by a tap, so its recording can pause from the start; a 1:1
-     * chat holds the mic and can pause once the recording is locked.
-     */
-    void setPauseWhileRecording(final boolean always)
+    /** KHANDAQ (redesign v2, C04): a level of the recorder for the live wave; NONE (paused) adds no bar. Main thread. */
+    void addLevel(final float level)
     {
-        pauseWhileRecording = always;
-        updatePauseButton();
+        if ((wave != null) && (recordingBar != null) && (recordingBar.getVisibility() == View.VISIBLE))
+        {
+            wave.add(level);
+        }
+    }
+
+    /** The live wave where it has room for its bars, else the still dot. */
+    private void showWaveOrDot()
+    {
+        final View dot = (recordingBar == null) ? null : recordingBar.findViewById(R.id.voice_recording_dot);
+        if (dot != null)
+        {
+            dot.setVisibility((wave != null) && wave.hasRoom() ? View.GONE : View.VISIBLE);
+        }
     }
 
     /**
@@ -187,15 +241,16 @@ final class ChatVoiceRecordingUiHelper
             return;
         }
         dot.clearAnimation();
+        // KHANDAQ (task 16, APP-01): in the palette in force (AirUi.color); a token's resource is Air's in every theme.
         if (paused)
         {
             ViewCompat.setBackgroundTintList(dot, ColorStateList.valueOf(
-                    ContextCompat.getColor(dot.getContext(), R.color.kq_ink_3)));
+                    AirUi.color(dot.getContext(), R.color.kq_ink_3)));
         }
         else if (airStyle)
         {
             ViewCompat.setBackgroundTintList(dot, ColorStateList.valueOf(
-                    ContextCompat.getColor(dot.getContext(), R.color.kq_danger)));
+                    AirUi.color(dot.getContext(), R.color.kq_danger)));
         }
         else
         {
@@ -213,7 +268,13 @@ final class ChatVoiceRecordingUiHelper
     {
         if (pauseButton != null)
         {
-            pauseButton.setVisibility((pauseWhileRecording || locked) ? View.VISIBLE : View.GONE);
+            // KHANDAQ (UX-1): in a person's chat and in a group alike, once the recording is locked.
+            pauseButton.setVisibility(locked ? View.VISIBLE : View.GONE);
+        }
+        if (lockView != null)
+        {
+            // KHANDAQ (redesign v2, C04): Lock while the microphone is held, until the recording is locked.
+            lockView.setVisibility(locked ? View.GONE : View.VISIBLE);
         }
     }
 
@@ -229,7 +290,15 @@ final class ChatVoiceRecordingUiHelper
         {
             if (airStyle)
             {
-                sendButton.setImageResource(locked ? R.drawable.kq_ic_arrow_up : R.drawable.kq_ic_mic);
+                // KHANDAQ (redesign v2, C04): the composer's Send, the kit's paper plane, mirrored right to left.
+                if (locked)
+                {
+                    sendButton.setImageDrawable(AirChatPanel.sendIcon(sendButton.getContext()));
+                }
+                else
+                {
+                    sendButton.setImageResource(R.drawable.kq_ic_mic);
+                }
             }
             else
             {
@@ -250,6 +319,14 @@ final class ChatVoiceRecordingUiHelper
                 dot.clearAnimation();
             }
             recordingBar.setVisibility(View.GONE);
+        }
+        if (hintsRow != null)
+        {
+            hintsRow.setVisibility(View.GONE);
+        }
+        if (wave != null)
+        {
+            wave.clear();
         }
         if (inputBar != null)
         {

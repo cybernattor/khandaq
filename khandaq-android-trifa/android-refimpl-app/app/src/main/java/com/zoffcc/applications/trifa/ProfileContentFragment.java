@@ -34,10 +34,12 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.preference.PreferenceManager;
 import android.provider.DocumentsContract;
 import android.text.Editable;
 import android.text.Html;
@@ -45,6 +47,10 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.LayoutInflater;
+import android.view.Menu;
+import android.view.MenuInflater;
+import android.view.MenuItem;
+import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -53,6 +59,7 @@ import android.widget.TextView.OnEditorActionListener;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -64,13 +71,16 @@ import com.google.zxing.common.BitMatrix;
 import com.mikepenz.google_material_typeface_library.GoogleMaterial;
 import com.mikepenz.iconics.IconicsDrawable;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.text.PrecomputedTextCompat;
+import androidx.core.view.MenuProvider;
 import androidx.core.widget.TextViewCompat;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.Lifecycle;
 import de.hdodenhof.circleimageview.CircleImageView;
 
 import static android.graphics.Color.BLACK;
@@ -127,13 +137,11 @@ public class ProfileContentFragment extends Fragment
     CircleImageView profile_icon = null;
     FloatingActionButton profile_icon_edit = null;
     FloatingActionButton profile_icon_remove = null;
-    ImageView mytoxid_imageview = null;
     TextView mytoxid_textview = null;
     TextView my_toxcapabilities_textview = null;
     EditText mynick_edittext = null;
     EditText mystatus_message_edittext = null;
     Button profile_save_button = null;
-    Button new_nospam_button = null;
     Button copy_toxid_button = null;
     Button remove_own_relay_button = null;
     Button remove_own_pushurl_button = null;
@@ -152,6 +160,20 @@ public class ProfileContentFragment extends Fragment
     // What the note under Log out was written for, and whether "Password and PIN" was opened since.
     private boolean youPasswordSet = false;
     private boolean youSecurityOpened = false;
+    /** KHANDAQ (task 20): the state of our node under the name, read as the Network screen reads it. */
+    private final Handler youNetworkHandler = new Handler(android.os.Looper.getMainLooper());
+    private final Runnable youNetworkPoll = new Runnable()
+    {
+        @Override
+        public void run()
+        {
+            if (you != null)
+            {
+                you.bindNetwork(AirNetworkActivity.stateNow());
+            }
+            youNetworkHandler.postDelayed(this, AirNetworkActivity.POLL_MS);
+        }
+    };
 
     static Handler profile_handler_s = null;
     private boolean stop_me_netconn = false;
@@ -195,14 +217,12 @@ public class ProfileContentFragment extends Fragment
         profile_icon = view.findViewById(R.id.profile_icon);
         profile_icon_edit = view.findViewById(R.id.profile_icon_edit);
         profile_icon_remove = view.findViewById(R.id.profile_icon_remove);
-        mytoxid_imageview = view.findViewById(R.id.mytoxid_imageview);
         mytoxid_textview = view.findViewById(R.id.mytoxid_textview);
         mynick_edittext = view.findViewById(R.id.mynick_edittext);
         mystatus_message_edittext = view.findViewById(R.id.mystatus_message_edittext);
         profile_save_button = view.findViewById(R.id.profile_save_button);
         my_toxcapabilities_textview = view.findViewById(R.id.my_toxcapabilities_textview);
 
-        new_nospam_button = view.findViewById(R.id.new_nospam_button);
         remove_own_relay_button = view.findViewById(R.id.remove_relay_button);
         my_relay_toxid_textview = view.findViewById(R.id.my_relay_toxid_textview);
         my_relay_toxid_text = view.findViewById(R.id.my_relay_toxid_text);
@@ -272,26 +292,8 @@ public class ProfileContentFragment extends Fragment
             }
         });
 
-        new_nospam_button.setOnClickListener(new View.OnClickListener()
-        {
-            @Override
-            public void onClick(View v)
-            {
-                try
-                {
-                    set_new_random_nospam_value();
-                    Toast.makeText(v.getContext(), R.string.profile_nospam_regenerated, Toast.LENGTH_SHORT).show();
-
-                    // ---- change display to the new ToxID ----
-                    update_toxid_display();
-                    // ---- change display to the new ToxID ----
-                }
-                catch (Exception e)
-                {
-                    e.printStackTrace();
-                }
-            }
-        });
+        // KHANDAQ (task 20, F2): the antispam changes only by Reset link, which asks first (askNewAntispam); the old
+        // debug button that changed it at a tap is gone.
 
         my_relay_toxid_text.setVisibility(View.GONE);
 
@@ -479,29 +481,23 @@ public class ProfileContentFragment extends Fragment
             rowStatus.setOnClickListener(v -> openProfileFieldEditor(false));
         }
 
-        // KHANDAQ: "Показать QR-код" opens the MyID QR modal (Figma).
-        final View showQrButton = view.findViewById(R.id.show_qr_button);
-        if (showQrButton != null)
-        {
-            showQrButton.setOnClickListener(v -> showQrModal());
-        }
-
         // KHANDAQ: "Детали" (Figma) — PIN / смена пароля / удаление профиля.
         final View detailsRow = view.findViewById(R.id.profile_details_row);
         if (detailsRow != null)
         {
             detailsRow.setOnClickListener(v -> startActivity(
-                    new Intent(requireContext(), ProfileDetailsActivity.class)));
+                    new Intent(requireContext(), Spaces.secondLive() ? AirLockSettingsActivity.class
+                                                                     : ProfileDetailsActivity.class)));
         }
 
         // KHANDAQ: "Выйти" (Figma) — confirm, then log out and return to the login screen.
         final View logoutRow = view.findViewById(R.id.profile_logout_row);
         if (logoutRow != null)
         {
-            logoutRow.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(requireContext())
+            logoutRow.setOnClickListener(v -> new ScreenshotGuard.DialogBuilder(requireContext())
                     .setMessage(R.string.profile_logout_confirm)
                     .setPositiveButton(R.string.profile_logout, (d, w) -> performLogout())
-                    .setNegativeButton(android.R.string.cancel, null)
+                    .setNegativeButton(R.string.cancel, null)
                     .show());
         }
 
@@ -522,7 +518,7 @@ public class ProfileContentFragment extends Fragment
         profile_icon_remove.setOnClickListener(v -> {
             try
             {
-                AlertDialog ad = new AlertDialog.Builder(v.getContext()).
+                AlertDialog ad = new ScreenshotGuard.DialogBuilder(v.getContext()).
                         setNegativeButton(R.string.MainActivity_no_button, new DialogInterface.OnClickListener()
                         {
                             public void onClick(DialogInterface dialog, int id)
@@ -549,6 +545,7 @@ public class ProfileContentFragment extends Fragment
         profile_handler_s = profile_handler;
         configureConsumerProfileUi(view);
         buildYouScreen(view);
+        requireActivity().addMenuProvider(youMenu, getViewLifecycleOwner(), Lifecycle.State.RESUMED);
     }
 
     // select new avatar image
@@ -599,6 +596,9 @@ public class ProfileContentFragment extends Fragment
         {
             del_g_opts("VFS_OWN_AVATAR_FNAME");
             del_g_opts("VFS_OWN_AVATAR_FILE_EXTENSION");
+            // KHANDAQ (16.12.2026): the friends online hear it now, as of a new avatar; the others when they come
+            // online (HelperGeneric.send_no_avatar_to_friend).
+            send_avatar_to_all_friends();
         }
         catch (Exception ignored)
         {
@@ -618,6 +618,95 @@ public class ProfileContentFragment extends Fragment
     }
 
     // ---- KHANDAQ (redesign, E17): the You screen (AirYouScreen) and what its controls ask for ----
+
+    /** Whether the profile tab is the one shown: the tab hides its fragment, not this one. */
+    private boolean youTabShown()
+    {
+        final Fragment tab = getParentFragment();
+        return isAdded() && !isHidden() && (tab == null || !tab.isHidden());
+    }
+
+    /**
+     * KHANDAQ (task 20): the tab was shown or hidden. Shown: Details closed, the state of our node followed, More in
+     * the toolbar; hidden: none of them.
+     */
+    void onYouTabShown(final boolean shown)
+    {
+        youNetworkHandler.removeCallbacks(youNetworkPoll);
+        if (shown && you != null)
+        {
+            you.closeDetails();
+        }
+        if (shown && isResumed())
+        {
+            youNetworkPoll.run();
+        }
+        final Activity activity = getActivity();
+        if (activity != null)
+        {
+            activity.invalidateOptionsMenu();
+        }
+    }
+
+    /**
+     * KHANDAQ (task 20, F3): More in the toolbar over My profile, on this tab only: Edit name, Edit status, Change
+     * photo, Show QR code and Log out, each also on the screen. The items answer their own taps: the activity takes
+     * every other item of the toolbar.
+     */
+    private final MenuProvider youMenu = new MenuProvider()
+    {
+        @Override
+        public void onCreateMenu(@NonNull final Menu menu, @NonNull final MenuInflater inflater)
+        {
+            if (!youTabShown() || you == null)
+            {
+                return;
+            }
+            final SubMenu more = menu.addSubMenu(Menu.NONE, R.id.air_you_more, Menu.NONE, R.string.air_you_more);
+            more.getItem().setIcon(R.drawable.kq_ic_more);
+            more.getItem().setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+            item(more, R.id.air_you_more_edit_name, R.string.air_you_edit_name, () -> you.editName());
+            item(more, R.id.air_you_more_edit_status, R.string.air_you_edit_status, () -> you.editStatus());
+            item(more, R.id.air_you_more_change_photo, R.string.air_you_change_photo,
+                 () -> youActions.changePhoto(you.hasPhoto()));
+            item(more, R.id.air_you_more_show_qr, R.string.profile_show_qr, () -> {
+                final String link = OwnLink.of(myIdNow(), global_my_name);
+                if (link != null)
+                {
+                    youActions.showQr(link, global_my_name);
+                }
+            });
+            item(more, R.id.air_you_more_logout, R.string.air_you_logout, youActions::logOut);
+        }
+
+        @Override
+        public void onPrepareMenu(@NonNull final Menu menu)
+        {
+            final MenuItem showQr = menu.findItem(R.id.air_you_more_show_qr);
+            if (showQr != null)
+            {
+                // KHANDAQ (task 20, F9): before the ID there is no code to show.
+                showQr.setEnabled(you != null && you.idReady());
+            }
+        }
+
+        @Override
+        public boolean onMenuItemSelected(@NonNull final MenuItem menuItem)
+        {
+            return false;
+        }
+
+        private void item(final SubMenu more, final int id, final int title, final Runnable action)
+        {
+            more.add(Menu.NONE, id, Menu.NONE, title).setOnMenuItemClickListener(item -> {
+                if (you != null)
+                {
+                    action.run();
+                }
+                return true;
+            });
+        }
+    };
 
     private void buildYouScreen(final View root)
     {
@@ -656,19 +745,54 @@ public class ProfileContentFragment extends Fragment
     private final AirYouScreen.Actions youActions = new AirYouScreen.Actions()
     {
         @Override
-        public void shareId()
+        public void chooseStatus()
         {
-            final String id = myIdNow();
-            if (id == null)
+            // KHANDAQ (task 19C, CNT-11): Online, Away or Busy, the one chosen checked, as the desktop's Status menu.
+            // Redesign v2 (registry C10, 19.12.2026): no mockup, so the kit's sheet of choice rows, as the timer of
+            // auto-delete offers its terms: the title, the rows on their plate with the check on the one held, Cancel.
+            final Context context = requireContext();
+            final AirSheet sheet = AirSheet.create(context, getString(R.string.air_you_own_status), null);
+            if (sheet == null)
+            {
+                return;
+            }
+            final int held = OwnStatus.chosen();
+            final View[] rows = new View[OwnStatus.ALL.length];
+            for (int i = 0; i < rows.length; i++)
+            {
+                final int status = OwnStatus.ALL[i];
+                final AirSettingRow row = new AirSettingRow(sheet.context, getString(OwnStatus.words(status)), false)
+                        .asChoice();
+                row.setChosen(status == held);
+                row.setOnClickListener(v -> sheet.dismissThen(() -> {
+                    OwnStatus.choose(PreferenceManager.getDefaultSharedPreferences(context), status);
+                    if (you != null)
+                    {
+                        you.bindOwnStatus(OwnStatus.chosen());
+                    }
+                }));
+                rows[i] = row;
+            }
+            sheet.add(ruledPlate(sheet.context, rows), R.dimen.kq_space_12);
+            sheet.cancel(null);
+            sheet.show();
+        }
+
+        @Override
+        public void shareProfile()
+        {
+            // KHANDAQ (links, task 11): our link, not the bare ID (docs/LINKS.md §5).
+            final String link = myIdNow() == null ? null : OwnLink.now();
+            if (link == null)
             {
                 return;
             }
             final Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
-            send.putExtra(Intent.EXTRA_TEXT, id);
+            send.putExtra(Intent.EXTRA_TEXT, OwnLink.shareText(requireContext(), link));
             try
             {
-                startActivity(Intent.createChooser(send, getString(R.string.air_you_share)));
+                startActivity(Intent.createChooser(send, getString(R.string.link_share_profile)));
             }
             catch (android.content.ActivityNotFoundException e)
             {
@@ -677,36 +801,23 @@ public class ProfileContentFragment extends Fragment
         }
 
         @Override
+        public void copyLink()
+        {
+            copyToClipboard(myIdNow() == null ? null : OwnLink.now(), R.string.link_copy, R.string.link_copied);
+        }
+
+        @Override
         public void copyId()
         {
-            final String id = myIdNow();
-            if (id == null || clipboard == null)
-            {
-                return;
-            }
-            try
-            {
-                clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.profile_label_myid), id));
-            }
-            catch (Exception e)
-            {
-                Log.i(TAG, "copy:EE:" + e.getMessage());
-                return;
-            }
-            final View root = getView();
-            if (root == null)
-            {
-                return;
-            }
-            // From Android 13 the system shows its own "copied" confirmation.
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
-            {
-                AirToast.show(root, getString(R.string.air_you_copied));
-            }
-            else
-            {
-                root.announceForAccessibility(getString(R.string.air_you_copied));
-            }
+            copyToClipboard(myIdNow(), R.string.profile_label_myid, R.string.air_you_copied);
+        }
+
+        @Override
+        public void resetLink()
+        {
+            // KHANDAQ (links, task 11): Reset link is Change antispam, said for what it does to links (§10).
+            askNewAntispam(R.string.link_reset_title, R.string.link_reset_message, R.string.link_reset_action,
+                           R.string.link_reset_done);
         }
 
         @Override
@@ -717,30 +828,54 @@ public class ProfileContentFragment extends Fragment
                 launchAvatarPicker();
                 return;
             }
-            final CharSequence[] choices = {getString(R.string.air_you_photo_choose),
-                                            getString(R.string.air_you_photo_remove)};
-            final AlertDialog dialog = new AlertDialog.Builder(requireContext()).setItems(choices, (d, which) -> {
-                if (which == 0)
+            // KHANDAQ (redesign v2, registry C10, 19.12.2026): no mockup, so the kit's sheet of rows, as Create offers
+            // its ways: Choose a photo with the picture's glyph, Remove the photo with the bin in the danger colour.
+            final AirSheet sheet = AirSheet.create(requireContext(), getString(R.string.air_you_photo), null);
+            if (sheet == null)
+            {
+                return;
+            }
+            final AirSettingRow choose = new AirSettingRow(sheet.context, getString(R.string.air_you_photo_choose),
+                                                           true).icon(R.drawable.kq_ic_image);
+            choose.setOnClickListener(v -> sheet.dismissThen(() -> {
+                if (isAdded())
                 {
                     launchAvatarPicker();
                 }
-                else
+            }));
+            final AirSettingRow remove = new AirSettingRow(sheet.context, getString(R.string.air_you_photo_remove),
+                                                           false).icon(R.drawable.kq_ic_trash).danger();
+            remove.setOnClickListener(v -> sheet.dismissThen(() -> {
+                if (isAdded())
                 {
                     removeOwnAvatar();
                 }
-            }).setNegativeButton(R.string.cancel, null).create();
-            AirUi.showDialog(requireContext(), dialog, false);
+            }));
+            sheet.add(ruledPlate(sheet.context, choose, remove), R.dimen.kq_space_12);
+            sheet.cancel(null);
+            sheet.show();
         }
 
         @Override
         public void commitName(final String text)
         {
-            final String name = text.trim();
+            // KHANDAQ (docs/NAMES.md §3.3): kept as validate_own_name normalizes it.
+            final NameRules.Verdict verdict = NameRules.validateOwnName(text, NameRules.Kind.DISPLAY);
+            final String name = verdict.valid ? verdict.normalized : text.trim();
             final String current = global_my_name == null ? "" : global_my_name;
             // A name cannot be emptied: the field takes the name back, as on iOS.
             if (name.isEmpty() || name.equals(current) || !canSaveProfile())
             {
                 showSavedProfile();
+                return;
+            }
+            if (!verdict.valid)
+            {
+                // Not kept: the field keeps what was typed and its error says why.
+                if (you != null)
+                {
+                    you.showNameError();
+                }
                 return;
             }
             mynick_edittext.setText(name);
@@ -768,59 +903,76 @@ public class ProfileContentFragment extends Fragment
         }
 
         @Override
-        public void changeAntispam()
+        public void openNetwork()
         {
-            // E21: asked from below, the verb on the button in the danger colour.
-            AirQuestion.ask(requireContext(), getString(R.string.air_you_antispam_title),
-                            getString(R.string.air_you_antispam_message), getString(R.string.air_you_antispam_action),
-                            true, () -> {
-                        if (!is_tox_started || TrifaToxService.manually_logged_out)
-                        {
-                            return;
-                        }
-                        try
-                        {
-                            set_new_random_nospam_value();
-                        }
-                        catch (Exception e)
-                        {
-                            Log.i(TAG, "antispam:EE:" + e.getMessage());
-                            return;
-                        }
-                        update_toxid_display();
-                        final View root = getView();
-                        if (root != null)
-                        {
-                            AirToast.show(root, getString(R.string.air_you_antispam_done));
-                        }
-                    });
+            AirNetworkActivity.open(requireContext());
+        }
+
+        @Override
+        public void showQr(final String link, @Nullable final String name)
+        {
+            // KHANDAQ (task 20, D2): the code full screen, the screen at full brightness while it is shown.
+            // Redesign v2: the kit's page of the code, with the whole ID, Copy ID, Copy link and Share profile.
+            final Activity activity = getActivity();
+            final String id = myIdNow();
+            if (activity != null && id != null)
+            {
+                AirQrFullScreen.showOwn(activity, link, name, id);
+            }
         }
 
         @Override
         public void openSecurity()
         {
             youSecurityOpened = true;
-            startActivity(new Intent(requireContext(), ProfileDetailsActivity.class));
+            // KHANDAQ (task 18, A9): the second space has no profile password; its PIN is in Settings > Privacy > Lock.
+            startActivity(new Intent(requireContext(), Spaces.secondLive() ? AirLockSettingsActivity.class
+                                                                           : ProfileDetailsActivity.class));
         }
 
         @Override
         public void logOut()
         {
+            if (Spaces.secondLive())
+            {
+                // KHANDAQ (task 18, A9; 3.3): leaving the second space is its lock; the main space opens with its PIN.
+                SpaceKeeper.close(requireActivity(), true);
+                return;
+            }
             final boolean passwordSet = DbSecretKeyStorage.prefersManualPasswordUnlock(requireContext());
-            // E21: asked from below with what logging out means for this profile.
-            AirQuestion.ask(requireContext(), getString(R.string.air_you_logout_title),
-                            getString(AirYouScreen.logoutMeaning(passwordSet)), getString(R.string.air_you_logout), false,
-                            () -> performLogout());
+            // E21: asked from below with what logging out means for this profile; redesign v2: the kit's question card.
+            AirQuestion.confirm(requireContext(), AirScreenKit.heroDisc(requireContext(), R.drawable.kq_ic_log_out),
+                                getString(R.string.air_you_logout_title),
+                                getString(AirYouScreen.logoutMeaning(passwordSet)), getString(R.string.air_you_logout),
+                                0, false, () -> performLogout());
         }
 
         @Override
         public void deleteProfile()
         {
-            final String name = TextUtils.isEmpty(global_my_name) ? getString(R.string.air_you) : global_my_name;
-            // E21: asked from below, the verb on the button in the danger colour.
-            AirQuestion.ask(requireContext(), getString(R.string.air_you_delete_title),
-                            getString(R.string.air_you_delete_message_format, name),
-                            getString(R.string.air_you_delete_action), true, () -> {
+            if (Spaces.secondLive())
+            {
+                // KHANDAQ (task 18, A9; 13.3): the second space is deleted as a space, its PIN once more.
+                AirQuestion.ask(requireContext(), getString(R.string.air_space_delete_question),
+                                getString(R.string.air_space_delete_warning), getString(R.string.air_space_delete_verb),
+                                true, () -> {
+                            final Intent delete = new Intent(requireContext(), PinActivity.class);
+                            delete.putExtra(PinActivity.EXTRA_MODE, PinActivity.MODE_DELETE);
+                            startActivity(delete);
+                        });
+                return;
+            }
+            // KHANDAQ (docs/NAMES.md §7): the own name through the display path, cleaned.
+            final String own = NameRules.sanitizeIncomingName(global_my_name);
+            final String name = own.isEmpty() ? getString(R.string.air_you) : own;
+            // E21: asked from below, the verb on the button in the danger colour; redesign v2: the kit's question card
+            // under our photo, the verb with its bin.
+            final AirYouScreen screen = you;
+            final View hero = screen != null ? screen.photoHero(name)
+                                             : AirScreenKit.heroDisc(requireContext(), R.drawable.kq_ic_trash);
+            AirQuestion.confirm(requireContext(), hero, getString(R.string.air_you_delete_title),
+                                getString(R.string.air_you_delete_message_format, NameRules.isolate(name)),
+                                getString(R.string.air_you_delete_action), R.drawable.kq_ic_trash, true, () -> {
                         final Activity activity = getActivity();
                         if (activity != null)
                         {
@@ -829,6 +981,84 @@ public class ProfileContentFragment extends Fragment
                     });
         }
     };
+
+    /**
+     * The rows of a sheet on their plate with a hairline in the line colour between each two, as the kit's rows (and
+     * AutoDeleteWords' terms) have.
+     */
+    private static View ruledPlate(final Context context, final View... rows)
+    {
+        final LinearLayout plate = AirScreenKit.plateOf(context, rows);
+        final GradientDrawable line = new GradientDrawable();
+        line.setColor(AirUi.color(context, R.color.kq_line));
+        line.setSize(0, context.getResources().getDimensionPixelSize(R.dimen.kq_stroke_hairline));
+        plate.setDividerDrawable(line);
+        plate.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        return plate;
+    }
+
+    /**
+     * A new random antispam after the question. KHANDAQ (task 20, F2): Reset link is the one change of the antispam,
+     * and its question names the links, the QR codes and the old ID.
+     */
+    private void askNewAntispam(final int title, final int message, final int verb, final int done)
+    {
+        // E21: asked from below, the verb on the button in the danger colour; redesign v2: the kit's question card
+        // under the refresh of the link's tile.
+        AirQuestion.confirm(requireContext(), AirScreenKit.heroDisc(requireContext(), R.drawable.kq_ic_refresh),
+                            getString(title), getString(message), getString(verb), 0, true, () -> {
+            if (!is_tox_started || TrifaToxService.manually_logged_out)
+            {
+                return;
+            }
+            try
+            {
+                set_new_random_nospam_value();
+            }
+            catch (Exception e)
+            {
+                Log.i(TAG, "antispam:EE:" + e.getMessage());
+                return;
+            }
+            update_toxid_display();
+            final View root = getView();
+            if (root != null)
+            {
+                AirToast.show(root, getString(done));
+            }
+        });
+    }
+
+    /** Copies the text with its label, and says so (from Android 13 the system shows its own confirmation). */
+    private void copyToClipboard(@Nullable final String text, final int label, final int copied)
+    {
+        if (text == null || clipboard == null)
+        {
+            return;
+        }
+        try
+        {
+            clipboard.setPrimaryClip(ClipData.newPlainText(getString(label), text));
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "copy:EE:" + e.getMessage());
+            return;
+        }
+        final View root = getView();
+        if (root == null)
+        {
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+        {
+            AirToast.show(root, getString(copied));
+        }
+        else
+        {
+            root.announceForAccessibility(getString(copied));
+        }
+    }
 
     /** Tox takes a new name or status only while it runs, and not once a logout has begun. */
     private static boolean canSaveProfile()
@@ -856,7 +1086,7 @@ public class ProfileContentFragment extends Fragment
 
     /** Our Tox ID, or null while Tox is not up (before the start, or during a logout). */
     @Nullable
-    private static String myIdNow()
+    static String myIdNow()
     {
         if (!is_tox_started || TrifaToxService.manually_logged_out)
         {
@@ -879,6 +1109,7 @@ public class ProfileContentFragment extends Fragment
         catch (Throwable ignored)
         {
         }
+        youNetworkHandler.removeCallbacks(youNetworkPoll);
         you = null;
         super.onDestroyView();
     }
@@ -911,6 +1142,10 @@ public class ProfileContentFragment extends Fragment
             }
         }
         reloadProfileFromTox();
+        if (youTabShown())
+        {
+            onYouTabShown(true);
+        }
 
         mytox_network_connections.setText("");
 
@@ -1040,7 +1275,10 @@ sayPhotoFailure(R.string.profile_avatar_error_generic);
         final com.yalantis.ucrop.UCrop.Options crop_options = new com.yalantis.ucrop.UCrop.Options();
         crop_options.setToolbarColor(context.getResources().getColor(R.color.colorPrimaryDark));
         crop_options.setStatusBarColor(context.getResources().getColor(R.color.colorPrimaryDark));
-        crop_options.setActiveControlsWidgetColor(context.getResources().getColor(R.color.colorPrimary));
+        crop_options.setActiveControlsWidgetColor(AirUi.cropActiveControls(context));
+        // The title, X and check of its bar in the ink of media screens: uCrop draws them black without it, which
+        // could hardly be read on the dark green above (CropBarInkTest).
+        crop_options.setToolbarWidgetColor(AirUi.color(context, R.color.kq_fixed_white));
         // KHANDAQ: route through AvatarCropActivity (uCrop subclass), which keeps the toolbar clear of
         // the status bar on edge-to-edge devices and adds a big confirm button at the bottom.
         final android.content.Intent crop_intent = com.yalantis.ucrop.UCrop.of(source, dest)
@@ -1446,36 +1684,16 @@ sayPhotoFailure(R.string.profile_avatar_error_generic);
                 {
                     mytoxid_textview.setText(R.string.myid_not_ready);
                 }
-                if (mytoxid_imageview != null)
-                {
-                    mytoxid_imageview.setImageBitmap(null);
-                }
                 return;
             }
 
-            mytoxid_imageview.setImageBitmap(encodeAsBitmap("tox:" + my_tox_id_temp));
-
+            // KHANDAQ (task 20): the hidden legacy block no longer gets a QR code of its own on every change of
+            // the ID; the You screen draws the only one.
             // KHANDAQ (Figma): MyID = uniform muted monospace (textColor @color/onboarding_desc),
             // no per-segment pkey/nospam/checksum coloring.
             if (mytoxid_textview != null)
             {
                 mytoxid_textview.setText(my_tox_id_temp);
-            }
-        }
-        catch (WriterException e)
-        {
-            e.printStackTrace();
-
-            // KHANDAQ (#245): the QR failed to render — still show the real ID as text, and leave no
-            // stale/placeholder QR behind that someone could scan.
-            if (mytoxid_imageview != null)
-            {
-                mytoxid_imageview.setImageBitmap(null);
-            }
-            if (mytoxid_textview != null)
-            {
-                final String id = MainActivity.get_my_toxid();
-                mytoxid_textview.setText(id != null ? id : getString(R.string.myid_not_ready));
             }
         }
         catch (Exception e3)
@@ -1535,7 +1753,7 @@ sayPhotoFailure(R.string.profile_avatar_error_generic);
     // KHANDAQ: log out — stop tox, WAIT until it is fully down, then re-arm the re-login tox bring-up
     // and go to the password screen. The wait is the crux: tox teardown (stop_tox_fg → tox_kill) is
     // async, so navigating immediately let the fresh MainActivity re-init tox while the old one was
-    // still being killed → native crash; and without re-arming TOX_SERVICE_STARTED the re-login stayed
+    // still being killed → native crash; and without giving the start back (ToxStart.stopped) the re-login stayed
     // stuck "connecting". Waiting for is_tox_started==false makes the re-login a clean start.
     private void performLogout()
     {
@@ -1569,7 +1787,7 @@ sayPhotoFailure(R.string.profile_avatar_error_generic);
                 }
 
                 // tox is down now → let MainActivity.onCreate re-create + re-bootstrap tox on re-login
-                TrifaToxService.TOX_SERVICE_STARTED = false;
+                ToxStart.stopped();
 
                 if (act != null)
                 {
@@ -1604,24 +1822,6 @@ sayPhotoFailure(R.string.profile_avatar_error_generic);
         i.putExtra(ProfileFieldEditActivity.EXTRA_IS_NAME, isName);
         i.putExtra(ProfileFieldEditActivity.EXTRA_VALUE, isName ? global_my_name : global_my_status_message);
         startActivityForResult(i, PROFILE_FIELD_EDIT_ID);
-    }
-
-    // KHANDAQ: show the MyID QR in a modal card (Figma) instead of inline.
-    private void showQrModal()
-    {
-        try
-        {
-            final View content = getLayoutInflater().inflate(R.layout.dialog_my_qr, null);
-            final ImageView qr = content.findViewById(R.id.qr_modal_image);
-            qr.setImageBitmap(encodeAsBitmap("tox:" + MainActivity.get_my_toxid()));
-            new androidx.appcompat.app.AlertDialog.Builder(requireContext())
-                    .setView(content)
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show();
-        }
-        catch (Exception ignored)
-        {
-        }
     }
 
     private void refreshProfileValueRows()
@@ -1662,6 +1862,38 @@ sayPhotoFailure(R.string.profile_avatar_error_generic);
         }
     }
 
+    /**
+     * The profile name to Tox, the sign-in page and the groups that follow it. KHANDAQ (docs/NAMES.md §3.3, §3.5): a
+     * changed name only when validate_own_name accepts it, normalized; the stored one (a legacy one too) is set again
+     * as it is, since nothing changes silently. False when nothing was set. The caller saves the profile.
+     */
+    static boolean set_own_profile_name(final Context context, @Nullable final String typed)
+    {
+        String nick = typed == null ? "" : typed.trim();
+        if (!is_tox_started || nick.isEmpty())
+        {
+            return false;
+        }
+        final String stored = global_my_name == null ? "" : global_my_name.trim();
+        if (!nick.equals(stored))
+        {
+            final String valid = HelperGroup.own_name_to_set(nick);
+            if (valid == null)
+            {
+                return false;
+            }
+            nick = valid;
+        }
+        // KHANDAQ (audit #23): TOX_MAX_*_LENGTH are UTF-8 BYTE limits — truncate on bytes, not chars,
+        // so an Arabic/Persian name isn't rejected by tox after the local UI already persisted it.
+        global_my_name = truncateUtf8(nick, TOX_MAX_NAME_LENGTH);
+        tox_self_set_name(global_my_name);
+        DbSecretKeyStorage.rememberProfileName(context, global_my_name);
+        HelperGroup.sync_self_display_name_to_all_groups(global_my_name);
+        OwnNameLegacy.ownNameSaved();
+        return true;
+    }
+
     void saveProfileChanges(boolean showToast)
     {
         if (!is_tox_started)
@@ -1671,21 +1903,13 @@ sayPhotoFailure(R.string.profile_avatar_error_generic);
 
         try
         {
-            String nick = mynick_edittext.getText().toString().trim();
-            if (nick.isEmpty())
+            if (!set_own_profile_name(requireContext(), mynick_edittext.getText().toString()))
             {
                 return;
             }
-
-            // KHANDAQ (audit #23): TOX_MAX_*_LENGTH are UTF-8 BYTE limits — truncate on bytes, not chars,
-            // so an Arabic/Persian name isn't rejected by tox after the local UI already persisted it.
-            global_my_name = truncateUtf8(nick, TOX_MAX_NAME_LENGTH);
             global_my_status_message = truncateUtf8(mystatus_message_edittext.getText().toString(),
                     TOX_MAX_STATUS_MESSAGE_LENGTH);
-            tox_self_set_name(global_my_name);
-            DbSecretKeyStorage.rememberProfileName(requireContext(), global_my_name);
             tox_self_set_status_message(global_my_status_message);
-            HelperGroup.sync_self_display_name_to_all_groups(global_my_name);
             update_savedata_file_wrapper();
             MainActivity.update_main_profile_bar();
             profileDirty = false;
@@ -1726,6 +1950,7 @@ sayPhotoFailure(R.string.profile_avatar_error_generic);
     public void onPause()
     {
         super.onPause();
+        youNetworkHandler.removeCallbacks(youNetworkPoll);
         // A name or status being typed is kept when the screen goes, as when its field is left.
         if (you != null)
         {

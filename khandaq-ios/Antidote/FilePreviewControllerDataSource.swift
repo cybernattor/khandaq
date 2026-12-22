@@ -34,16 +34,31 @@ class FilePreviewControllerDataSource: NSObject , QuickLookPreviewControllerData
         let isMedia: Bool
         let isOutgoing: Bool
         let date: TimeInterval
+        /// KHANDAQ (task 14): ours, and it failed (OCTMessageAbstract.isFailedOutgoingFile): the viewer sends it again.
+        let failed: Bool
+        /// KHANDAQ (media albums): its place in its album.
+        var album: GalleryAlbumPlace? = nil
+        /// KHANDAQ (inbox #137): a picture this device got as a preview when it joined the group.
+        var previewOnly = false
     }
 
     private let entries: [Entry]
     private let friendName: String
+    /// KHANDAQ (task 14, DESIGN-media-albums.md 1.4): the chat's Send again of a row of ours, by its id; the viewer offers
+    /// it on the items of ours that failed. Nil: the viewer has no Send again.
+    var sendAgainHandle: ((String) -> Void)?
 
     /// `excludingMessageIds`: entries whose files are not to be shown, as those of Khandaq Community that wait
-    /// for Accept (KhandaqCommunity.heldMessageIds).
-    init(chat: OCTChat, submanagerObjects: OCTSubmanagerObjects, excludingMessageIds: [String] = []) {
+    /// for Accept (KhandaqCommunity.heldMessageIds). `albums`: the albums of the conversation, whose items the viewer
+    /// shows one after another in their order, and whose copies it leaves out (DESIGN-media-albums.md 5.5).
+    /// `previewOnly` (inbox #137): whether a message is a picture a new member got as a preview, which the viewer says.
+    init(chat: OCTChat, submanagerObjects: OCTSubmanagerObjects, excludingMessageIds: [String] = [],
+         albums: MediaAlbumLog = .empty, previewOnly: (OCTMessageAbstract) -> Bool = { _ in false }) {
         var subpredicates: [NSPredicate] = [
-            NSPredicate(format: "chatUniqueIdentifier == %@ AND messageFile != nil", chat.uniqueIdentifier),
+            // KHANDAQ (GRP-09): not the files of the members hidden here. KHANDAQ (task 31, docs/AUTO-DELETE.md 7.4; the
+            // audit of MSG-34, 2k): nor a file past its end, before the sweep takes it.
+            AutoDeleteSweeper.shown(AirHiddenMembers.shown(NSPredicate(format: "chatUniqueIdentifier == %@ AND messageFile != nil",
+                                                                       chat.uniqueIdentifier))),
 
             NSCompoundPredicate(orPredicateWithSubpredicates: [
                 NSPredicate(format: "messageFile.fileType == \(OCTMessageFileType.ready.rawValue)"),
@@ -72,21 +87,67 @@ class FilePreviewControllerDataSource: NSObject , QuickLookPreviewControllerData
             // KHANDAQ (#204-C): the custom gallery can only render image/video. A non-media file (PDF, doc,
             // archive…) landed in it as a black page and was un-openable. Classify by extension so galleryItems
             // and the tapped-index mapping stay consistent.
-            let name = file.fileName ?? url.lastPathComponent
+            // KHANDAQ (names, docs/NAMES.md §8): typed and titled by the display-safe name.
+            let name = NameDisplay.text(file.fileName) ?? url.lastPathComponent
             let isVideo = MediaGalleryViewController.isVideoFile(name)
             let isMedia = (isVideo || FilePreviewControllerDataSource.isImageFile(name)) && FileManager.default.fileExists(atPath: path)
             entries.append(Entry(messageId: messageId,
                                  url: url,
-                                 title: file.fileName,
+                                 title: NameDisplay.text(file.fileName),
                                  isVideo: isVideo,
                                  isMedia: isMedia,
                                  isOutgoing: message.isOutgoing(),
-                                 date: message.dateInterval))
+                                 date: message.dateInterval,
+                                 failed: message.isFailedOutgoingFile,
+                                 previewOnly: !isVideo && isMedia && previewOnly(message)))
         }
-        self.entries = entries
-        self.friendName = (chat.friends.lastObject() as? OCTFriend)?.nickname ?? ""
+        self.entries = albums.isEmpty ? entries : FilePreviewControllerDataSource.gathered(entries, albums: albums)
+        self.friendName = (chat.friends.lastObject() as? OCTFriend)?.displayName ?? ""
 
         super.init()
+    }
+
+    /// The items of each album together, in the album's order, where the first of them stood; its copies out.
+    private static func gathered(_ entries: [Entry], albums: MediaAlbumLog) -> [Entry] {
+        var members: [String: [(n: Int, entry: Entry)]] = [:]
+        var anchorOf: [String: String] = [:]
+        var copies = Set<String>()
+        for entry in entries {
+            guard let album = albums.album(containingRowWithId: entry.messageId),
+                  let anchorId = album.anchor.isInvalidated ? nil : album.anchor.uniqueIdentifier else {
+                continue
+            }
+            guard let n = album.items.firstIndex(where: { item in
+                item.map { !$0.isInvalidated && $0.uniqueIdentifier == entry.messageId } ?? false
+            }) else {
+                copies.insert(entry.messageId)
+                continue
+            }
+            members[anchorId, default: []].append((n, entry))
+            anchorOf[entry.messageId] = anchorId
+        }
+        var placed = Set<String>()
+        var result: [Entry] = []
+        for entry in entries where !copies.contains(entry.messageId) {
+            guard let anchorId = anchorOf[entry.messageId] else {
+                result.append(entry)
+                continue
+            }
+            guard placed.insert(anchorId).inserted, let album = albums.album(containingRowWithId: entry.messageId) else {
+                continue
+            }
+            let ordered = (members[anchorId] ?? []).sorted { $0.n < $1.n }.map { $0.entry }
+            let media = ordered.filter { $0.isMedia }.count
+            var place = 0
+            for var member in ordered {
+                if member.isMedia {
+                    place += 1
+                    member.album = GalleryAlbumPlace(place: place, count: media, caption: album.captionText)
+                }
+                result.append(member)
+            }
+        }
+        return result
     }
 
     /// The number of the entry's file among the files, or nil when it is not one of them.
@@ -99,6 +160,10 @@ class FilePreviewControllerDataSource: NSObject , QuickLookPreviewControllerData
 
     static func isImageFile(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()
+        // KHANDAQ (12.12.2026, docs/LARGE-FILES.md 11.1): an AVIF where the device decodes it (LargeFileRules).
+        if ext == LargeFileRules.avif {
+            return LargeFileRules.decodesAVIF
+        }
         return ["jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tiff", "tif"].contains(ext)
     }
 
@@ -114,11 +179,22 @@ class FilePreviewControllerDataSource: NSObject , QuickLookPreviewControllerData
 
     // KHANDAQ (Figma): items for the custom media gallery (image/video only).
     func galleryItems(myName: String) -> [GalleryItem] {
-        return entries.filter { $0.isMedia }.map { entry in
-            GalleryItem(url: entry.url,
-                        isVideo: entry.isVideo,
-                        senderName: entry.isOutgoing ? myName : friendName,
-                        date: Date(timeIntervalSince1970: entry.date))
+        return entries.filter { $0.isMedia }.map { entry -> GalleryItem in
+            var item = GalleryItem(url: entry.url,
+                                   isVideo: entry.isVideo,
+                                   // KHANDAQ (names, docs/NAMES.md §8): our own name cleaned as the contact's is, whoever opens the viewer.
+                                   senderName: entry.isOutgoing ? NameDisplay.clean(myName) : friendName,
+                                   date: Date(timeIntervalSince1970: entry.date),
+                                   album: entry.album,
+                                   previewOnlyNote: entry.previewOnly ? AirNewMemberHistory.previewOnly : nil)
+            // KHANDAQ (task 31): the row it shows, so that the viewer closes when it goes at its end.
+            item.messageId = entry.messageId
+            // KHANDAQ (task 14): Send again on an item of ours that failed.
+            if entry.failed, let handle = sendAgainHandle {
+                let messageId = entry.messageId
+                item.sendAgain = { handle(messageId) }
+            }
+            return item
         }
     }
 }
@@ -133,6 +209,9 @@ extension FilePreviewControllerDataSource: QLPreviewControllerDataSource {
             return FilePreviewItem(url: nil, title: nil)
         }
         let entry = entries[index]
-        return FilePreviewItem(url: entry.url, title: entry.title)
+        // KHANDAQ (task 18, I8; DESIGN-spaces.md F12): a file of the open second space opens from a copy made now and
+        // removed with this viewer.
+        let url = SpaceMedia.openCopy(entry.url.path, holder: controller).map { URL(fileURLWithPath: $0) }
+        return FilePreviewItem(url: url, title: entry.title)
     }
 }

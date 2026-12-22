@@ -68,20 +68,78 @@ public:
 
     /**
      * One more way on: a plain button between Cancel and the verb ("Call without video"). It runs
-     * onChoice and closes the dialog.
+     * onChoice and closes the dialog. KHANDAQ (MED-25): the button, to be turned off and on as the
+     * verb is (setVerbEnabled). KHANDAQ (GRP-19): danger, in the danger colours, as a verb of Danger
+     * is (Leave and delete the history beside Leave and keep the history).
      */
-    void addChoice(const QString& text, std::function<void()> onChoice);
+    QWidget* addChoice(const QString& text, std::function<void()> onChoice, bool danger = false);
 
     /**
      * KHANDAQ (beta ideas 2026-11-20): what the question is about, under its words: the files a
      * dialog lists before they are sent. The dialog takes content.
      */
     void setContent(QWidget* content);
+    /**
+     * KHANDAQ (parity MED-02, 10.12.2026): a control of the content that the keyboard reaches (Edit photo on the line
+     * of a photo before it goes): Tab goes through such controls, in the order they were added, before the buttons,
+     * and Enter presses the one that has the focus. One that goes away leaves the round.
+     */
+    void addFocusable(QWidget* control);
+    /**
+     * KHANDAQ (30.11.2026): for a dialog whose content changes while it is up (OutgoingAlbum): the
+     * verb on or off (a caption past its limit keeps Send off), new words for the title, and the
+     * card laid out again for content that grew or shrank.
+     */
+    void setVerbEnabled(bool enabled);
+    /**
+     * KHANDAQ (inbox #122): new words for the verb ("Send (3)"), and what a screen reader says of
+     * it when that is more than its words; the buttons are laid out again.
+     */
+    void setVerb(const QString& text, const QString& spoken = QString());
+    /**
+     * KHANDAQ (inbox #122): as a click on the verb, while it is on (a double click in a list, Enter in a field of the
+     * content). KHANDAQ (task 18, X4): a verb that has to be held asks once more.
+     */
+    void accept();
+    void setTitle(const QString& title);
+    /**
+     * KHANDAQ (parity CNT-03, wave 3): new words for the message, as for the title (what the camera of the QR
+     * menu has seen); none takes no line.
+     */
+    void setMessage(const QString& message);
+    void contentChanged();
+    /** KHANDAQ (30.11.2026): closes as Cancel does (the last file of a list removed). */
+    void cancel();
+    /** KHANDAQ (task 15): the words of Cancel ("Later"). */
+    void setCancelText(const QString& text);
+    /**
+     * KHANDAQ (task 15): a dialog the person cannot put aside (the update Khandaq needs to go on):
+     * no Cancel, Esc and a click on the dimmed window do nothing, and the verb runs onConfirm and
+     * leaves it up. A choice (addChoice) still closes it, and so does cancel().
+     */
+    void hold();
+    /**
+     * KHANDAQ (task 18, X4): an erase that has to be meant. The verb acts only once it is held down for ms: the
+     * mouse button, or Space or Enter, kept on it while a bar under the words fills. Let go sooner, or leave the
+     * window, and nothing happens. A press the verb gets without being held (the action of a screen reader) asks
+     * once more, in a dialog of its own with againTitle and againMessage, and acts when that one is confirmed.
+     */
+    void requireHold(int ms, const QString& againTitle, const QString& againMessage);
+    /**
+     * KHANDAQ (task 15): a dialog is up in some window, which another one must not cover; one that was
+     * answered no longer counts, before Qt deletes it.
+     */
+    static bool anyOpen();
 
     ~AirDialog() override;
 
 signals:
     void finished(bool confirmed);
+    /**
+     * KHANDAQ (task 18, D10): the dialog asked once more in a dialog of its own (requireHold, for a press without the
+     * hold): what keeps this dialog, as the lock screen does, keeps that one too.
+     */
+    void followUp(AirDialog* dialog);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -103,7 +161,12 @@ private:
     void finish(bool confirmed);
     void showDetails();
     /** The buttons the keyboard goes through, in their order on screen. */
-    QVector<AirButton*> focusOrder() const;
+    QVector<QWidget*> focusOrder() const;
+    /** KHANDAQ (task 18, X4): what a press, a release and a click of the verb do once it has to be held. */
+    bool holdEvent(QEvent* event);
+    void startHold();
+    void stopHold();
+    void askAgain();
 
     Verb kind;
     QWidget* card = nullptr;
@@ -116,6 +179,8 @@ private:
     QBoxLayout* actionsLayout = nullptr;
     AirButton* cancelButton = nullptr;
     QVector<AirButton*> choiceButtons;
+    /** KHANDAQ (parity MED-02): the controls of the content Tab goes through (addFocusable). */
+    QVector<QPointer<QWidget>> contentControls;
     AirButton* verbButton = nullptr;
     QString details;
     std::function<void()> onConfirm;
@@ -125,6 +190,13 @@ private:
     qreal progress = 1;
     bool done = false;
     bool stacked = false;
+    bool held = false;
+    /** KHANDAQ (task 18, X4): how long the verb is held before it acts; 0 when a click does. */
+    int holdMs = 0;
+    QString againTitle;
+    QString againMessage;
+    QWidget* holdBar = nullptr;
+    QPointer<QVariantAnimation> holding;
 };
 
 /**
@@ -145,6 +217,12 @@ public:
     static AirToast* post(QWidget* anchor, const QString& text, const QString& action = QString(),
                           std::function<void()> onAction = nullptr,
                           std::function<void()> onExpire = nullptr);
+    /**
+     * KHANDAQ (inbox #122): a toast that stays until its button (closeText) closes it, another
+     * toast takes its place or the window goes: what the person must read, such as the chats a
+     * forward did not reach and why.
+     */
+    static AirToast* postHeld(QWidget* anchor, const QString& text, const QString& closeText);
     /** Ends the toast of the window of anchor, if one is showing, as if its time ran out. */
     static void dismiss(QWidget* anchor);
 
@@ -179,6 +257,8 @@ private:
     QPointer<QVariantAnimation> motion;
     qreal progress = 1;
     bool closing = false;
+    /** It stays until it is closed (postHeld). */
+    bool held = false;
 };
 
 /**
@@ -201,6 +281,11 @@ public:
         Request,
         /** KHANDAQ (0.2.60): Khandaq Community, with the app's logo. */
         Community,
+        /**
+         * KHANDAQ (task 18, D6): the app's logo for a band that names nobody, at the level No sender name
+         * (DESIGN-spaces.md 9.2).
+         */
+        App,
     };
 
     struct Content

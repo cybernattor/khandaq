@@ -4,26 +4,31 @@ import org.khandaq.messenger.R;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
-import android.media.MediaMetadataRetriever;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.view.MotionEvent;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
 
+
+import androidx.appcompat.content.res.AppCompatResources;
+import androidx.core.graphics.drawable.DrawableCompat;
+
 import com.bumptech.glide.Priority;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
-import com.mikepenz.google_material_typeface_library.GoogleMaterial;
-import com.mikepenz.iconics.IconicsDrawable;
 import com.zoffcc.applications.sorm.GroupMessage;
 import com.zoffcc.applications.sorm.Message;
 
 import java.io.File;
+import java.util.function.Supplier;
 
 import static com.zoffcc.applications.trifa.HelperFiletransfer.guess_group_message_file_mime_type;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.guess_message_file_mime_type;
@@ -54,6 +59,12 @@ public final class ChatMediaHelper
     public static final String EXTRA_TIMESTAMP = "timestamp_millis";
     // KHANDAQ (Khandaq Testers 8263): the name of a file the PDF viewer shows and hands to another app.
     public static final String EXTRA_DISPLAY_NAME = "display_name";
+    // KHANDAQ (task 14, 03.12.2026): the chat of the message a viewer shows, a person's or a group's, put there by
+    // what opens the viewer; Save to the phone of one photo or video reads its row by it and EXTRA_MESSAGE_ID. A
+    // viewer without it offers no Save: the chat is never guessed from the path.
+    public static final String EXTRA_MESSAGE_CHAT = "message_chat";
+    static final String CHAT_PERSON = "person";
+    static final String CHAT_GROUP = "group";
 
     public static final String MODE_IMAGE = "image";
     public static final String MODE_VIDEO = "video";
@@ -65,7 +76,9 @@ public final class ChatMediaHelper
     }
 
     // 1:1 sender: incoming (direction 0) = friend's display name; outgoing = own name.
-    private static String senderNameForMessage(final Message message)
+    // KHANDAQ (docs/NAMES.md §7, QA 01.12): our own name over the photo through the display path, cleaned, as the
+    // chat's header shows it; the viewer showed it as kept ("QA074" under a header of "QA").
+    static String senderNameForMessage(final Message message)
     {
         if (message == null)
         {
@@ -76,7 +89,7 @@ public final class ChatMediaHelper
             final String name = HelperFriend.get_friend_name_from_pubkey(message.tox_friendpubkey);
             return (name == null) ? "" : name;
         }
-        return (TRIFAGlobals.global_my_name == null) ? "" : TRIFAGlobals.global_my_name;
+        return NameRules.sanitizeIncomingName(TRIFAGlobals.global_my_name);
     }
 
     // timestampMillis: Message.sent_timestamp is already in milliseconds (System.currentTimeMillis()).
@@ -90,6 +103,17 @@ public final class ChatMediaHelper
         intent.putExtra(EXTRA_TIMESTAMP, timestampMillis);
     }
 
+    /** KHANDAQ (task 14, 03.12.2026): the message a viewer shows, its id and the chat it is in. */
+    static void putMessage(final Intent intent, final long messageId, final boolean group)
+    {
+        if (intent == null)
+        {
+            return;
+        }
+        intent.putExtra(EXTRA_MESSAGE_ID, messageId);
+        intent.putExtra(EXTRA_MESSAGE_CHAT, group ? CHAT_GROUP : CHAT_PERSON);
+    }
+
     // KHANDAQ (Figma): fills the media viewer top overlay (back + sender name + date).
     static void bindMediaOverlay(final android.app.Activity activity)
     {
@@ -97,6 +121,7 @@ public final class ChatMediaHelper
         {
             return;
         }
+        darkStatusBar(activity);
         final View backButton = activity.findViewById(R.id.media_overlay_back);
         if (backButton != null)
         {
@@ -126,16 +151,57 @@ public final class ChatMediaHelper
         {
             if (timestampMillis > 0L)
             {
-                dateView.setText(android.text.format.DateUtils.formatDateTime(activity, timestampMillis,
-                        android.text.format.DateUtils.FORMAT_SHOW_DATE
-                                | android.text.format.DateUtils.FORMAT_SHOW_TIME
-                                | android.text.format.DateUtils.FORMAT_ABBREV_ALL));
+                dateView.setText(overlayWhen(activity, timestampMillis));
                 dateView.setVisibility(View.VISIBLE);
             }
             else
             {
                 dateView.setVisibility(View.GONE);
             }
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C05 viewer; DECISIONS-W1): when the item was sent, as the kit's viewer writes it under the
+     * sender: the day as the log marks it ("Today", "Yesterday", "11 November") and the time of day as the bubble writes
+     * it, apart by the app's middle dot (whenOf), in the digits of the language.
+     */
+    static String overlayWhen(final Context context, final long timestampMillis)
+    {
+        return AirUi.localDigits(context, whenOf(AirTranscript.dayText(context, timestampMillis),
+                                                 MessageClock.timeOfDay(context, timestampMillis)));
+    }
+
+    /** The day and the time apart by the app's middle dot (AirForward.DOT); the time alone without a day. */
+    static String whenOf(final String day, final String time)
+    {
+        return (day == null || day.isEmpty()) ? time : day + AirForward.DOT + time;
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C05 viewer; DECISIONS-W1): a viewer is black up to the top edge: the status bar takes the
+     * viewer's own ground, with light icons, in both themes, as the call screen's does.
+     */
+    static void darkStatusBar(final android.app.Activity activity)
+    {
+        try
+        {
+            final View content = activity.findViewById(android.R.id.content);
+            final View root = (content instanceof android.view.ViewGroup)
+                              && (((android.view.ViewGroup) content).getChildCount() > 0)
+                              ? ((android.view.ViewGroup) content).getChildAt(0) : content;
+            if ((root == null) || !(root.getBackground() instanceof android.graphics.drawable.ColorDrawable))
+            {
+                return;
+            }
+            final android.view.Window window = activity.getWindow();
+            window.setStatusBarColor(((android.graphics.drawable.ColorDrawable) root.getBackground()).getColor());
+            androidx.core.view.WindowCompat.getInsetsController(window, window.getDecorView())
+                                        .setAppearanceLightStatusBars(false);
+        }
+        catch (RuntimeException e)
+        {
+            Log.i(TAG, "darkStatusBar:EE:" + e.getMessage());
         }
     }
 
@@ -161,8 +227,8 @@ public final class ChatMediaHelper
 
         if ((mimeType != null) && mimeType.startsWith("video/"))
         {
-            openVideoViewer(context, message.filename_fullpath, message.id, message.storage_frame_work, exportPath,
-                            mimeType, senderNameForMessage(message), message.sent_timestamp);
+            openVideoViewer(context, message.filename_fullpath, message.id, false, message.storage_frame_work,
+                            exportPath, mimeType, senderNameForMessage(message), message.sent_timestamp);
             return;
         }
 
@@ -218,6 +284,7 @@ public final class ChatMediaHelper
             {
                 final Intent intent = new Intent(context, ImageviewerActivity_SD.class);
                 putMediaMeta(intent, sn, ts);
+                putMessage(intent, message.id, false);
                 intent.putExtra("image_filename", message.filename_fullpath);
                 intent.putExtra("image_cache_key", message.filename_fullpath + "#" + message.id);
                 intent.putExtra("storage_frame_work", "1");
@@ -229,6 +296,7 @@ public final class ChatMediaHelper
             {
                 final Intent intent = new Intent(context, ImageviewerActivity_SD.class);
                 putMediaMeta(intent, sn, ts);
+                putMessage(intent, message.id, false);
                 intent.putExtra("image_filename", exportPath);
                 intent.putExtra("image_cache_key", exportPath + "#" + message.id);
                 context.startActivity(intent);
@@ -244,6 +312,7 @@ public final class ChatMediaHelper
                 {
                     final Intent intent = new Intent(context, ImageviewerActivity_SD.class);
                 putMediaMeta(intent, sn, ts);
+                    putMessage(intent, message.id, false);
                     intent.putExtra("image_filename", directLocal.getAbsolutePath());
                     intent.putExtra("image_cache_key", directLocal.getAbsolutePath() + "#" + message.id);
                     context.startActivity(intent);
@@ -276,6 +345,7 @@ public final class ChatMediaHelper
                         {
                             final Intent intent = new Intent(context, ImageviewerActivity_SD.class);
                             putMediaMeta(intent, sn, ts);
+                            putMessage(intent, msg_id, false);
                             intent.putExtra("image_filename", finalPath);
                             intent.putExtra("image_cache_key", finalPath + "#" + msg_id);
                             context.startActivity(intent);
@@ -294,6 +364,7 @@ public final class ChatMediaHelper
             {
                 final Intent intent = new Intent(context, ImageviewerActivity_SD.class);
                 putMediaMeta(intent, sn, ts);
+                putMessage(intent, message.id, false);
                 intent.putExtra("image_filename", direct.getAbsolutePath());
                 intent.putExtra("image_cache_key", direct.getAbsolutePath() + "#" + message.id);
                 context.startActivity(intent);
@@ -325,7 +396,7 @@ public final class ChatMediaHelper
         // off the fetch instead of silently doing nothing; progress then replaces the placeholder.
         if ((fresh != null) && (fresh.direction == 0)
                 && !HelperFiletransfer.isGroupMessageMediaReady(fresh, null)
-                && !HelperGroup.ngc_incoming_download_allowed(fresh.group_identifier, fresh.msg_id_hash))
+                && !HelperGroup.ngc_incoming_download_allowed(fresh))
         {
             HelperGroup.mark_ngc_manual_download_requested(fresh.group_identifier, fresh.msg_id_hash);
             HelperGroup.retry_group_incoming_file_download(fresh);
@@ -349,7 +420,7 @@ public final class ChatMediaHelper
         if ((mimeType != null) && mimeType.startsWith("video/"))
         {
             final String mediaPath = HelperFiletransfer.resolveGroupMessageMediaPath(fresh);
-            openVideoViewer(context, mediaPath, fresh.id, fresh.storage_frame_work, exportPath,
+            openVideoViewer(context, mediaPath, fresh.id, true, fresh.storage_frame_work, exportPath,
                             mimeType, "", fresh.sent_timestamp);
             return;
         }
@@ -461,18 +532,19 @@ public final class ChatMediaHelper
         }
         // Group sender name resolution is deferred (gallery phase); show date only for now.
         putMediaMeta(intent, "", timestampSecs);
+        putMessage(intent, messageId, true);
         context.startActivity(intent);
     }
 
     public static void openVideoViewer(Context context, Message message, String exportPath, String mimeType)
     {
-        openVideoViewer(context, message.filename_fullpath, message.id, message.storage_frame_work, exportPath,
+        openVideoViewer(context, message.filename_fullpath, message.id, false, message.storage_frame_work, exportPath,
                         mimeType, senderNameForMessage(message), message.sent_timestamp);
     }
 
     static void openVideoViewer(final Context context, final String vfsPath, final long messageId,
-                                final boolean storageFramework, final String exportPath, final String mimeType,
-                                final String senderName, final long timestampSecs)
+                                final boolean group, final boolean storageFramework, final String exportPath,
+                                final String mimeType, final String senderName, final long timestampSecs)
     {
         if (context == null)
         {
@@ -497,7 +569,7 @@ public final class ChatMediaHelper
             {
                 intent.putExtra(EXTRA_STORAGE_FRAMEWORK, "1");
             }
-            intent.putExtra(EXTRA_MESSAGE_ID, messageId);
+            putMessage(intent, messageId, group);
             intent.putExtra(EXTRA_MIME_TYPE, mimeType);
             putMediaMeta(intent, senderName, timestampSecs);
             context.startActivity(intent);
@@ -620,28 +692,79 @@ public final class ChatMediaHelper
         bindVideoPreview(context, message.filename_fullpath, message.id, exportPath, previewImage);
     }
 
-    // KHANDAQ (#172): composed video thumbnails (frame + play overlay + duration badge) cached per
+    // KHANDAQ (#172): composed video thumbnails (frame + play overlay) cached per
     // file, so a rebind reuses the ready bitmap instead of re-extracting the frame through a spinner.
+    // KHANDAQ (task 18, X1c): counted in bytes, an eighth of the heap and no more than 48 MB.
+    static final int VIDEO_THUMB_CACHE_BYTES = (int) Math.min(48L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8);
     private static final android.util.LruCache<String, Bitmap> video_thumb_cache =
-            new android.util.LruCache<>(24);
+            newVideoThumbCache(VIDEO_THUMB_CACHE_BYTES);
 
-    static void bindVideoPreview(final Context context, final String vfsPath, final long messageId,
-                                 final String exportPath, final ImageView previewImage)
+    static android.util.LruCache<String, Bitmap> newVideoThumbCache(final int maxBytes)
     {
-        final String previewSig = "vid:" + messageId + ":" + vfsPath;
-        final RequestOptions glideOptions = new RequestOptions().
-                centerCrop().
-                optionalTransform(new RoundedCorners(ChatBubbleUiHelper.media_corner_radius_px(context)));
+        return new android.util.LruCache<String, Bitmap>(maxBytes)
+        {
+            @Override
+            protected int sizeOf(String key, Bitmap value)
+            {
+                return value.getAllocationByteCount();
+            }
+        };
+    }
+
+    @androidx.annotation.VisibleForTesting
+    static android.util.LruCache<String, Bitmap> videoThumbCache()
+    {
+        return video_thumb_cache;
+    }
+
+    /** Told the length of a video, on the main thread; -1 when it is not known. */
+    interface VideoLengthShown
+    {
+        void onLength(long durationMs);
+    }
+
+    // KHANDAQ (owner task 4, QA 01.12): the lengths found for the pictures above, for a picture bound again.
+    private static final android.util.LruCache<String, Long> video_length_cache = new android.util.LruCache<>(48);
+
+    /**
+     * A video's picture: its frame and a play button (#172, #173), square-cornered: its bubble cuts it (#102). Its
+     * length goes to {@code onLength}, to show over the picture: over a cell of an album (MediaAlbumUi.CellView), over
+     * the start of the top of a video on its own (AirFileEntry). Cropped to its share of the grid, a badge drawn on the
+     * frame lost its start or the whole of itself. KHANDAQ (task 14, DESIGN-media-albums.md 1.2): {@code playOnFrame}
+     * false gives the frame alone, for a cell of an album, which draws its play glyph as a view of its own
+     * (MediaAlbumUi.CellView): its place and size follow the plates over the grid. That frame is cached apart.
+     */
+    static void bindVideoPreview(final Context context, final String vfsPath, final long messageId,
+                                 final String exportPath, final ImageView previewImage,
+                                 final VideoLengthShown onLength, final boolean playOnFrame)
+    {
+        bindVideoPreviewSavedLater(context, vfsPath, messageId, () -> exportPath, previewImage, onLength, playOnFrame);
+    }
+
+    /**
+     * The same, with where a file of theirs was saved to the phone asked on the preview's own thread, only when its
+     * picture is not in memory. KHANDAQ (ANR, 17.12.2026): an album's cell on the main thread asked FileDB and the
+     * phone's folder for it at every bind (MediaAlbumUi.Cell.drawnDirect).
+     */
+    static void bindVideoPreviewSavedLater(final Context context, final String vfsPath, final long messageId,
+                                           final Supplier<String> exportPath, final ImageView previewImage,
+                                           final VideoLengthShown onLength, final boolean playOnFrame)
+    {
+        final String cacheKey = playOnFrame ? vfsPath : "frame:" + vfsPath;
+        final String previewSig = (playOnFrame ? "vid:" : "vidframe:") + messageId + ":" + vfsPath;
+        final RequestOptions glideOptions = new RequestOptions().centerCrop();
 
         // Cached composed thumb → bind synchronously, no spinner, no flicker (#172).
-        // KHANDAQ (beta 2026-11-20): through Glide's memory, which hands the rounded picture back in the same frame.
+        // KHANDAQ (beta 2026-11-20): through Glide's memory, which hands the picture back in the same frame.
         // skipMemoryCache(true) made every bind decode it again on another thread: the rows clear the preview first
         // (hideMediaPreview), so it stood blank for a few frames each time a row was drawn whole, and a video being
         // sent to a group blinked with its progress (Khandaq Testers, Android, 8240). The model is the cached bitmap
-        // itself, so the memory holds one rounded copy of it at the size of the box.
-        final Bitmap cached = video_thumb_cache.get(vfsPath);
+        // itself, so the memory holds one copy of it at the size of the box.
+        final Bitmap cached = video_thumb_cache.get(cacheKey);
         if (cached != null)
         {
+            final Long length = video_length_cache.get(vfsPath);
+            onLength.onLength((length != null) ? length : -1);
             previewImage.setTag(R.id.ft_preview_image, previewSig);
             GlideApp.with(context).load(cached).
                     diskCacheStrategy(DiskCacheStrategy.NONE).
@@ -654,12 +777,14 @@ public final class ChatMediaHelper
         {
             previewImage.setImageResource(R.drawable.round_loading_animation);
             previewImage.setTag(R.id.ft_preview_image, previewSig);
+            // Not the length of the video this view showed before.
+            onLength.onLength(-1);
         }
 
-        final android.graphics.drawable.Drawable playOverlay = new IconicsDrawable(context).
-                icon(GoogleMaterial.Icon.gmd_play_circle_filled).
-                backgroundColor(android.graphics.Color.TRANSPARENT).
-                color(android.graphics.Color.parseColor("#CCFFFFFF")).sizeDp(48);
+        // KHANDAQ (W2): where a video has no frame to show, the play plate its own 36 in the middle of the preview,
+        // never stretched over it by the preview's crop (centred).
+        final android.graphics.drawable.Drawable playOverlay =
+                centred(glyphOnMediaPlate(context, R.drawable.kq_ic_play_filled));
 
         new Thread()
         {
@@ -668,11 +793,14 @@ public final class ChatMediaHelper
             {
                 Bitmap frame = null;
                 long durationMs = -1;
-                String localPath = exportPath;
+                String localPath = null;
+                String storePath = null;
                 try
                 {
+                    localPath = exportPath.get();
                     if ((localPath == null) || localPath.isEmpty())
                     {
+                        localPath = null;
                         final java.io.File direct = new java.io.File(vfsPath);
                         if (direct.exists() && (direct.length() > 0))
                         {
@@ -680,14 +808,19 @@ public final class ChatMediaHelper
                         }
                         else if (VFS_ENCRYPT)
                         {
-                            localPath = resolveVfsToCachedPath(vfsPath, "_vthumb");
+                            // KHANDAQ (task 18, X1c): read from the encrypted store as it is, with no copy of it.
+                            storePath = vfsPath;
                         }
                     }
 
-                    if (localPath != null)
+                    if ((localPath != null) || (storePath != null))
                     {
-                        frame = extractVideoFrame(localPath);
-                        durationMs = extractVideoDurationMs(localPath);
+                        // Its frame, its length and (task 14, part 2) its shape for the grid of an album, from one
+                        // read of the file.
+                        final VideoPreview preview = VideoPreview.read(vfsPath, localPath, storePath,
+                                                                       videoThumbMaxSide(context));
+                        frame = preview.frame;
+                        durationMs = preview.durationMs;
                     }
                 }
                 catch (Exception e)
@@ -696,22 +829,32 @@ public final class ChatMediaHelper
                 }
 
                 // KHANDAQ (#173): make a video look like a video — Telegram-style centered play
-                // button + duration badge composed onto the thumbnail itself.
+                // button composed onto the thumbnail itself; its length is shown over it (#102).
                 Bitmap composed = null;
                 if (frame != null)
                 {
-                    composed = composeVideoThumb(frame, durationMs);
-                    video_thumb_cache.put(vfsPath, composed);
+                    composed = frame;
+                    if (playOnFrame)
+                    {
+                        composed = composeVideoThumb(frame);
+                    }
+                    if (composed != frame)
+                    {
+                        frame.recycle();
+                    }
+                    video_thumb_cache.put(cacheKey, composed);
+                    video_length_cache.put(vfsPath, durationMs);
                 }
                 else
                 {
                     // KHANDAQ (QA 02.10): no decodable frame (a codec this device cannot decode, a
                     // damaged file) — still draw a video tile, not the bare white glyph that was
                     // invisible on the light wallpaper. Not cached: the next bind tries the file again.
-                    composed = composeVideoThumb(videoPlaceholderFrame(), durationMs);
+                    composed = playOnFrame ? composeVideoThumb(videoPlaceholderFrame()) : videoPlaceholderFrame();
                 }
 
                 final Bitmap frameFinal = composed;
+                final long lengthFinal = durationMs;
                 new Handler(Looper.getMainLooper()).post(new Runnable()
                 {
                     @Override
@@ -722,6 +865,7 @@ public final class ChatMediaHelper
                         {
                             return;
                         }
+                        onLength.onLength(lengthFinal);
 
                         if (frameFinal != null)
                         {
@@ -732,17 +876,15 @@ public final class ChatMediaHelper
                                     diskCacheStrategy(DiskCacheStrategy.NONE).
                                     apply(glideOptions).
                                     placeholder(R.drawable.round_loading_animation).
-                                    error(playOverlay).
+                                    // A cell of an album draws its own play glyph over whatever it shows.
+                                    error(playOnFrame ? playOverlay : null).
                                     into(previewImage);
                         }
                         else
                         {
-                            GlideApp.
-                                    with(context).
-                                    load(playOverlay).
-                                    diskCacheStrategy(DiskCacheStrategy.NONE).
-                                    apply(glideOptions).
-                                    into(previewImage);
+                            // Not through Glide, whose crop would stretch it: the plate as it is, in the middle.
+                            GlideApp.with(context).clear(previewImage);
+                            previewImage.setImageDrawable(playOverlay);
                         }
                     }
                 });
@@ -750,38 +892,34 @@ public final class ChatMediaHelper
         }.start();
     }
 
-    static long extractVideoDurationMs(final String localPath)
+    /** As above, with the play button on the frame. */
+    static void bindVideoPreview(final Context context, final String vfsPath, final long messageId,
+                                 final String exportPath, final ImageView previewImage,
+                                 final VideoLengthShown onLength)
     {
-        android.media.MediaMetadataRetriever retriever = null;
-        try
-        {
-            retriever = new android.media.MediaMetadataRetriever();
-            retriever.setDataSource(localPath);
-            final String d = retriever.extractMetadata(
-                    android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
-            return d != null ? Long.parseLong(d) : -1;
-        }
-        catch (Exception e)
-        {
-            return -1;
-        }
-        finally
-        {
-            try
-            {
-                if (retriever != null)
-                {
-                    retriever.release();
-                }
-            }
-            catch (Exception ignored)
-            {
-            }
-        }
+        bindVideoPreview(context, vfsPath, messageId, exportPath, previewImage, onLength, true);
     }
 
-    /** Telegram-style video thumb: frame + centered play circle + top-left duration badge (#173). */
-    static Bitmap composeVideoThumb(final Bitmap frame, final long durationMs)
+    /** As above, for a video on its own: its length stands over the start of the top of its picture. */
+    static void bindVideoPreview(final Context context, final String vfsPath, final long messageId,
+                                 final String exportPath, final ImageView previewImage)
+    {
+        bindVideoPreview(context, vfsPath, messageId, exportPath, previewImage,
+                         durationMs -> AirFileEntry.showLength(previewImage, durationMs));
+    }
+
+    /**
+     * KHANDAQ (task 18, X1c): the longest side of a video's frame: what the largest box of a preview shows, so that
+     * the frame at the video's own size is never made.
+     */
+    static int videoThumbMaxSide(final Context context)
+    {
+        return Math.max(1, Math.max(ChatBubbleUiHelper.media_thumb_max_w_px(context),
+                                    ChatBubbleUiHelper.media_thumb_max_h_px(context)));
+    }
+
+    /** Telegram-style video thumb: frame + centered play circle (#173). */
+    static Bitmap composeVideoThumb(final Bitmap frame)
     {
         try
         {
@@ -792,53 +930,7 @@ public final class ChatMediaHelper
             final float base = Math.min(w, h);
 
             // centered play button: dark translucent circle + white triangle
-            final float cx = w / 2.0f;
-            final float cy = h / 2.0f;
-            final float radius = base * 0.14f;
-            final android.graphics.Paint circlePaint = new android.graphics.Paint(
-                    android.graphics.Paint.ANTI_ALIAS_FLAG);
-            circlePaint.setColor(android.graphics.Color.parseColor("#66000000"));
-            canvas.drawCircle(cx, cy, radius, circlePaint);
-
-            final android.graphics.Paint trianglePaint = new android.graphics.Paint(
-                    android.graphics.Paint.ANTI_ALIAS_FLAG);
-            trianglePaint.setColor(android.graphics.Color.WHITE);
-            final float tr = radius * 0.52f;
-            final android.graphics.Path triangle = new android.graphics.Path();
-            final float tx = cx + tr * 0.15f; // optical centering of the triangle
-            triangle.moveTo(tx - tr * 0.8f, cy - tr);
-            triangle.lineTo(tx - tr * 0.8f, cy + tr);
-            triangle.lineTo(tx + tr, cy);
-            triangle.close();
-            canvas.drawPath(triangle, trianglePaint);
-
-            // duration badge, top-left
-            if (durationMs > 0)
-            {
-                final long totalSec = durationMs / 1000;
-                final String label = (totalSec >= 3600)
-                        ? String.format(java.util.Locale.US, "%d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
-                        : String.format(java.util.Locale.US, "%d:%02d", totalSec / 60, totalSec % 60);
-
-                final android.graphics.Paint textPaint = new android.graphics.Paint(
-                        android.graphics.Paint.ANTI_ALIAS_FLAG);
-                textPaint.setColor(android.graphics.Color.WHITE);
-                textPaint.setTextSize(Math.max(base * 0.075f, 22f));
-                textPaint.setFakeBoldText(true);
-
-                final float pad = base * 0.035f;
-                final float textW = textPaint.measureText(label);
-                final float textH = textPaint.getTextSize();
-                final float margin = base * 0.04f;
-
-                final android.graphics.Paint badgePaint = new android.graphics.Paint(
-                        android.graphics.Paint.ANTI_ALIAS_FLAG);
-                badgePaint.setColor(android.graphics.Color.parseColor("#66000000"));
-                final android.graphics.RectF badge = new android.graphics.RectF(
-                        margin, margin, margin + textW + pad * 2.0f, margin + textH + pad * 1.6f);
-                canvas.drawRoundRect(badge, badge.height() / 2.0f, badge.height() / 2.0f, badgePaint);
-                canvas.drawText(label, badge.left + pad, badge.bottom - pad * 0.8f - textPaint.descent() / 2.0f, textPaint);
-            }
+            drawPlay(canvas, w / 2.0f, h / 2.0f, base * 0.14f);
 
             return out;
         }
@@ -846,6 +938,95 @@ public final class ChatMediaHelper
         {
             return frame;
         }
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C05): a glyph of the kit in fixed-white on a round plate of media-shade, the plate as large
+     * as a control (kq_size_control) and the glyph as an icon (kq_size_icon), as the play mark of an album's video
+     * stands on its plate: the play mark over a video's frame in a bubble, Cancel and Retry of a transfer.
+     */
+    /**
+     * KHANDAQ (W2): {@code mark} at its own size in the middle of whatever box it is given: it has no size of its own,
+     * so an ImageView lays it over its whole box whatever its scale type (a crop does not stretch it) and it draws
+     * centred there.
+     */
+    static Drawable centred(final Drawable mark)
+    {
+        return new android.graphics.drawable.DrawableWrapper(mark)
+        {
+            @Override
+            public int getIntrinsicWidth()
+            {
+                return -1;
+            }
+
+            @Override
+            public int getIntrinsicHeight()
+            {
+                return -1;
+            }
+
+            @Override
+            protected void onBoundsChange(final android.graphics.Rect bounds)
+            {
+                final Drawable inner = getDrawable();
+                if (inner == null)
+                {
+                    return;
+                }
+                final int w = Math.max(0, inner.getIntrinsicWidth());
+                final int h = Math.max(0, inner.getIntrinsicHeight());
+                final int left = bounds.centerX() - w / 2;
+                final int top = bounds.centerY() - h / 2;
+                inner.setBounds(left, top, left + w, top + h);
+            }
+        };
+    }
+
+    static Drawable glyphOnMediaPlate(final Context context, final int glyph)
+    {
+        final Resources res = context.getResources();
+        final int side = res.getDimensionPixelSize(R.dimen.kq_size_control);
+        final int icon = res.getDimensionPixelSize(R.dimen.kq_size_icon);
+        final GradientDrawable plate = new GradientDrawable();
+        plate.setShape(GradientDrawable.OVAL);
+        plate.setColor(AirUi.color(context, R.color.kq_media_shade));
+        plate.setSize(side, side);
+        final Drawable source = AppCompatResources.getDrawable(context, glyph);
+        if (source == null)
+        {
+            return plate;
+        }
+        final Drawable mark = DrawableCompat.wrap(source.mutate());
+        DrawableCompat.setTint(mark, AirUi.color(context, R.color.kq_fixed_white));
+        final LayerDrawable layers = new LayerDrawable(new Drawable[]{plate, mark});
+        layers.setLayerSize(1, icon, icon);
+        layers.setLayerGravity(1, Gravity.CENTER);
+        return layers;
+    }
+
+    /**
+     * The play button of a video: a dark translucent circle of {@code radius} round ({@code cx}, {@code cy}) and a white
+     * triangle in it, as composeVideoThumb draws it on a frame and the cell of an album draws it as a view of its own.
+     */
+    static void drawPlay(final android.graphics.Canvas canvas, final float cx, final float cy, final float radius)
+    {
+        final android.graphics.Paint circlePaint = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        circlePaint.setColor(android.graphics.Color.parseColor("#66000000"));
+        canvas.drawCircle(cx, cy, radius, circlePaint);
+
+        final android.graphics.Paint trianglePaint = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        trianglePaint.setColor(android.graphics.Color.WHITE);
+        final float tr = radius * 0.52f;
+        final android.graphics.Path triangle = new android.graphics.Path();
+        final float tx = cx + tr * 0.15f; // optical centering of the triangle
+        triangle.moveTo(tx - tr * 0.8f, cy - tr);
+        triangle.lineTo(tx - tr * 0.8f, cy + tr);
+        triangle.lineTo(tx + tr, cy);
+        triangle.close();
+        canvas.drawPath(triangle, trianglePaint);
     }
 
     public static void bindOutgoingImagePreview(final Context context, final Message message,
@@ -858,9 +1039,7 @@ public final class ChatMediaHelper
 
         previewImage.setImageResource(R.drawable.round_loading_animation);
 
-        final RequestOptions glideOptions = new RequestOptions().
-                centerCrop().
-                optionalTransform(new RoundedCorners(ChatBubbleUiHelper.media_corner_radius_px(context)));
+        final RequestOptions glideOptions = new RequestOptions().centerCrop();
 
         try
         {
@@ -900,44 +1079,13 @@ public final class ChatMediaHelper
     // row's long-click never fired over the thumbnail. Use a GestureDetector: a single tap opens the
     // media (or TOGGLES selection when the row is already in selection mode), and a long press forwards
     // to the row's selection long-click via the passed selectionTarget.
-    public static View.OnTouchListener groupMediaOpenTouchListener(final Context context, final GroupMessage message,
-                                                                   final String exportPath, final View selectionTarget)
+    // KHANDAQ (accessibility A-02): the gestures are MediaTap's, which a picture is given by MediaTap.set, so a click
+    // that is no finger's (TalkBack, Switch Access, a keyboard) does the same (docs/MEDIA-BOX.md section 7).
+    public static MediaTap groupMediaOpenTouchListener(final Context context, final GroupMessage message,
+                                                       final String exportPath, final View selectionTarget)
     {
-        final android.view.GestureDetector gd = new android.view.GestureDetector(context,
-                new android.view.GestureDetector.SimpleOnGestureListener()
-        {
-            @Override
-            public boolean onSingleTapUp(MotionEvent e)
-            {
-                if ((selectionTarget != null) && !MainActivity.selected_group_messages.isEmpty())
-                {
-                    selectionTarget.performClick();
-                }
-                else
-                {
-                    openGroupMessageMedia(context, message, exportPath);
-                }
-                return true;
-            }
-
-            @Override
-            public void onLongPress(MotionEvent e)
-            {
-                if (selectionTarget != null)
-                {
-                    selectionTarget.performLongClick();
-                }
-            }
-        });
-        return new View.OnTouchListener()
-        {
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                gd.onTouchEvent(event);
-                return true;
-            }
-        };
+        return new MediaTap(context, () -> !MainActivity.selected_group_messages.isEmpty(),
+                            () -> openGroupMessageMedia(context, message, exportPath), selectionTarget);
     }
 
     // Same gesture behaviour for OUTGOING media, whose open action differs (open_outgoing_message_file):
@@ -992,84 +1140,17 @@ public final class ChatMediaHelper
         }
     }
 
-    public static View.OnTouchListener gestureMediaOpenTouchListener(final Context context, final Runnable openAction,
-                                                                     final View selectionTarget)
+    public static MediaTap gestureMediaOpenTouchListener(final Context context, final Runnable openAction,
+                                                         final View selectionTarget)
     {
-        final android.view.GestureDetector gd = new android.view.GestureDetector(context,
-                new android.view.GestureDetector.SimpleOnGestureListener()
-        {
-            @Override
-            public boolean onSingleTapUp(MotionEvent e)
-            {
-                if ((selectionTarget != null) && !MainActivity.selected_messages.isEmpty())
-                {
-                    selectionTarget.performClick();
-                }
-                else if (openAction != null)
-                {
-                    openAction.run();
-                }
-                return true;
-            }
-
-            @Override
-            public void onLongPress(MotionEvent e)
-            {
-                if (selectionTarget != null)
-                {
-                    selectionTarget.performLongClick();
-                }
-            }
-        });
-        return new View.OnTouchListener()
-        {
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                gd.onTouchEvent(event);
-                return true;
-            }
-        };
+        return new MediaTap(context, () -> !MainActivity.selected_messages.isEmpty(), openAction, selectionTarget);
     }
 
-    public static View.OnTouchListener mediaOpenTouchListener(final Context context, final Message message,
-                                                              final String exportPath, final View selectionTarget)
+    public static MediaTap mediaOpenTouchListener(final Context context, final Message message,
+                                                  final String exportPath, final View selectionTarget)
     {
-        final android.view.GestureDetector gd = new android.view.GestureDetector(context,
-                new android.view.GestureDetector.SimpleOnGestureListener()
-        {
-            @Override
-            public boolean onSingleTapUp(MotionEvent e)
-            {
-                if ((selectionTarget != null) && !MainActivity.selected_messages.isEmpty())
-                {
-                    selectionTarget.performClick();
-                }
-                else
-                {
-                    openMessageMedia(context, message, exportPath);
-                }
-                return true;
-            }
-
-            @Override
-            public void onLongPress(MotionEvent e)
-            {
-                if (selectionTarget != null)
-                {
-                    selectionTarget.performLongClick();
-                }
-            }
-        });
-        return new View.OnTouchListener()
-        {
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                gd.onTouchEvent(event);
-                return true;
-            }
-        };
+        return new MediaTap(context, () -> !MainActivity.selected_messages.isEmpty(),
+                            () -> openMessageMedia(context, message, exportPath), selectionTarget);
     }
 
     static String resolveVfsToCachedPath(String vfsPath, String suffix) throws Exception
@@ -1178,38 +1259,6 @@ public final class ChatMediaHelper
         final Bitmap tile = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888);
         tile.eraseColor(android.graphics.Color.parseColor("#FF2E3B38"));
         return tile;
-    }
-
-    private static Bitmap extractVideoFrame(String localPath)
-    {
-        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
-        try
-        {
-            retriever.setDataSource(localPath);
-            final Bitmap first = retriever.getFrameAtTime(0);
-            if (first != null)
-            {
-                return first;
-            }
-            // Some encoders put no sync frame at 0 (screen recorders, trimmed clips): take the sync
-            // frame nearest to 1 s, then whatever frame the extractor considers representative.
-            final Bitmap nearSecond = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            return (nearSecond != null) ? nearSecond : retriever.getFrameAtTime();
-        }
-        catch (Exception e)
-        {
-            return null;
-        }
-        finally
-        {
-            try
-            {
-                retriever.release();
-            }
-            catch (Exception ignored)
-            {
-            }
-        }
     }
 
     private static boolean ensureMessageMediaOpenable(final Context context, final Message message,

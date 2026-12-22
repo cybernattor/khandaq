@@ -16,6 +16,8 @@ FOUNDATION_EXPORT NSString *const kOCTPushPreviewKindVideo;
 FOUNDATION_EXPORT NSString *const kOCTPushPreviewKindPhoto;
 FOUNDATION_EXPORT NSString *const kOCTPushPreviewKindFile;
 FOUNDATION_EXPORT NSString *const kOCTPushPreviewKindReaction;
+/// KHANDAQ (NOT-03, docs/WAKE.md W10): a call, who calls and when.
+FOUNDATION_EXPORT NSString *const kOCTPushPreviewKindCall;
 
 /// Keychain service of this device's own preview items: the master key (account `master`), the allowed
 /// senders (account `allow`), and the settings the notification service extension reads (accounts `show`
@@ -25,6 +27,8 @@ FOUNDATION_EXPORT NSString *const kOCTPushPreviewKeychainService;
 /// The `/wake` body fields a sealed preview travels in.
 FOUNDATION_EXPORT NSString *const kOCTPushPreviewWakeFieldPreview;
 FOUNDATION_EXPORT NSString *const kOCTPushPreviewWakeFieldPid;
+/// KHANDAQ (NOT-03, docs/WAKE.md section 4 and W10): a call's wake's hour for the push services, whole seconds.
+FOUNDATION_EXPORT NSString *const kOCTPushPreviewWakeFieldTtl;
 
 /**
  * KHANDAQ (0.2.64): end-to-end encrypted push previews (docs/PUSH_PREVIEWS.md).
@@ -63,6 +67,40 @@ FOUNDATION_EXPORT NSString *const kOCTPushPreviewWakeFieldPid;
 /// allowed senders, the keys contacts sent, their group presence and their group wake sets. A new master key is
 /// made the next time one is handed out.
 + (void)resetAll;
+
+/**
+ * KHANDAQ (task 18, I8, I9; docs/DESIGN-spaces.md 5.1, 10): whether the profile open now gives its contacts a wake URL
+ * of its own (packet 181) and wakes itself. YES in the main space; the second space registers no push until the route
+ * ids of R2, and its contacts get no address of this device from it.
+ */
+@property (class) BOOL ownPushRegistered;
+
+/**
+ * KHANDAQ (SEC-05; docs/DESIGN-spaces.md 9.2, 10; docs/WAKE.md 5.8): the main space's notification level is Off. Off
+ * registers no push: its contacts get no wake URL of this device, it wakes nothing of its own, and the app deletes
+ * its push token, so the address contacts already hold wakes nothing either. NO until the app says otherwise.
+ */
+@property (class) BOOL ownPushOff;
+
+/**
+ * KHANDAQ (SEC-05, R2 I4; docs/WAKE.md 2.1 P2, P6): the second space is open and registers push by route ids only: its
+ * own level is not Off (the app says so as it opens and as its level changes). NO in the main space.
+ */
+@property (class) BOOL secondPushRegistered;
+
+/**
+ * KHANDAQ (SEC-05): the token our wake URL may carry now: `token` while the open profile registers push
+ * (ownPushRegistered, or secondPushRegistered: the second space, by route ids only, OCTPushRoutes) and the main
+ * space's level is not Off (ownPushOff), nil otherwise. Every URL of our own and every packet that goes with it (181,
+ * 190/01 to 190/03) asks this first.
+ */
++ (nullable NSString *)ownWakeToken:(nullable NSString *)token;
+
+/**
+ * KHANDAQ (task 18, I9): what this class holds in memory for the profile that was open (its M, the captions of albums
+ * being sent, the lines of files being forwarded) is let go: another space opens. Nothing stored is touched.
+ */
++ (void)forgetHeld;
 
 #pragma mark - Group presence
 
@@ -163,10 +201,29 @@ FOUNDATION_EXPORT NSString *const kOCTPushPreviewWakeFieldPid;
 /// `text` as the sanitizer reads it, trimmed; empty when nothing is left.
 + (NSString *)previewTextFromMessageText:(nullable NSString *)text;
 
+/// KHANDAQ (GRP-08, docs/DESIGN-group-mentions-hidden.md section 4): the member keys (64 hex, upper case) that the
+/// mention block of a group text lists (`[KQ|m|<key>:<handle>;...][KQ/m]`, DESIGN-group-contacts-private-mentions.md
+/// §3), in order; empty without a block.
++ (NSArray<NSString *> *)mentionedMemberKeysInText:(nullable NSString *)text;
+
+/// KHANDAQ (GRP-08, section 4 rule 1): `m` of the preview of `kind` that wakes the contact whose member in the group has
+/// the key `memberKeyHex`: `@1` for a text whose block lists that key (`mentionedKeys`, any case), nil (no `m`)
+/// otherwise.
++ (nullable NSNumber *)mentionFieldForKind:(NSString *)kind
+                             mentionedKeys:(NSArray<NSString *> *)mentionedKeys
+                              memberKeyHex:(nullable NSString *)memberKeyHex;
+
 #pragma mark - Building a preview
 
 /// `voice`, `video`, `photo` or `file`, from a file name.
 + (NSString *)kindForFileName:(nullable NSString *)fileName;
+
+/// KHANDAQ (14.12.2026, design/DESIGN.md "Files, voice and calls on the phone"; tools/video-messages voiceNames):
+/// whether `name`, the name a file came with, is a voice note's by the one rule of every client: it ends with
+/// `.file.m4a`, in any case, after at least one other character; or it is the name Android keeps a voice note under
+/// when its own is taken already, and forwards it under (`.file.m4a`, `_`, 30 to 43 letters and digits, `.m4a`). The
+/// letters are the Latin ones alone. Every part of the app that tells a voice note by its name asks this.
++ (BOOL)isVoiceNoteName:(nullable NSString *)name NS_SWIFT_NAME(isVoiceNoteName(_:));
 
 /// The first `limit` user-perceived characters of `text`, never splitting one.
 + (NSString *)prefixOfString:(nullable NSString *)text characters:(NSUInteger)limit;
@@ -186,6 +243,45 @@ FOUNDATION_EXPORT NSString *const kOCTPushPreviewWakeFieldPid;
 /// sent us a key (an older client: its wake stays the generic one).
 + (nullable NSDictionary<NSString *, NSString *> *)wakeFieldsForFriendPublicKey:(NSString *)publicKeyHex
                                                                           fields:(NSDictionary<NSString *, id> *)fields;
+
+/// KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md, A call): the same under the event id `pid` (32 lowercase hex): a call's,
+/// random once per call and the same for its retries. Nil as above, or for a pid of another shape.
++ (nullable NSDictionary<NSString *, NSString *> *)wakeFieldsForFriendPublicKey:(NSString *)publicKeyHex
+                                                                          fields:(NSDictionary<NSString *, id> *)fields
+                                                                             pid:(NSString *)pid;
+
+/// KHANDAQ (NOT-03): a new call's event id, 32 random lowercase hex characters.
++ (NSString *)newCallEventId;
+
+#pragma mark - Albums (DESIGN-media-albums.md, section 5.6)
+
+/// KHANDAQ (media albums): whether a file whose 32-byte id is `idHex` (the Tox file id of a file to a person, the id of
+/// a group file) wakes anybody. An item of an album other than item 0 does not: the album wakes once, at item 0. Any
+/// other id does, as before.
++ (BOOL)albumFileWakes:(nullable NSString *)idHex;
+
+/// KHANDAQ (media albums): when `idHex` is item 0 of an album, `fields` say what the whole album holds: `k` is `photo`,
+/// or `video` when every item is a video; `al` the album id (16 lowercase hex), `an` how many items, `av` how many
+/// videos, `ac` the caption kept for the album (setAlbumCaption:forAlbumIdHex:), and no `b`. Any other id leaves
+/// `fields` as they are.
++ (void)addAlbumWakeFields:(NSMutableDictionary<NSString *, id> *)fields forFileIdHex:(nullable NSString *)idHex;
+
+/// KHANDAQ (media albums): keeps the caption of an album being sent, for the wake of its item 0 (`ac`), in memory for
+/// this run; nil or empty forgets it. `albumIdHex` is the album id, 16 hex.
++ (void)setAlbumCaption:(nullable NSString *)caption forAlbumIdHex:(NSString *)albumIdHex;
+
+#pragma mark - A forwarded file (docs/PUSH_PREVIEWS.md, docs/DESIGN-forward-multi.md 5.1)
+
+/// KHANDAQ (15.12.2026): keeps whom the line of a file forwarded in this run names (`name`, "" for a line that names
+/// nobody) and its words, for the wake of the file, which its line does not wake (`fn`, `fc`), in memory for this run.
+/// `idHex` is the file's 32-byte id (the Tox file id of a file to a person, the id of a group file), or the album id
+/// (16 hex) of an album forwarded, whose words are its caption (`ac`). A nil `name` forgets it.
++ (void)setForwardedName:(nullable NSString *)name words:(nullable NSString *)words forIdHex:(NSString *)idHex;
+
+/// KHANDAQ (15.12.2026): `fields` of the wake of the file whose id is `idHex` get `fn` and `fc` when it was forwarded
+/// in this run with its line (setForwardedName:words:forIdHex:); item 0 of an album forwarded, whose `fields` already
+/// hold `al` (addAlbumWakeFields:forFileIdHex:), by its album id, `fn` only. Any other file leaves `fields` as they are.
++ (void)addForwardWakeFields:(NSMutableDictionary<NSString *, id> *)fields forFileIdHex:(nullable NSString *)idHex;
 
 @end
 

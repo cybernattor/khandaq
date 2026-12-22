@@ -19,10 +19,11 @@ import java.util.Locale;
 final class AirByteSize
 {
     /**
-     * A group file travels in NGC custom packets, capped at 200 MiB (KHANDAQ_MAX_FILE_TRANSFER_BYTES). The
-     * hint and the refusal both say 200 MB, the safe side of that cap, as iOS does.
+     * A group file travels in NGC custom packets, capped at 200 MiB (KHANDAQ_V1_FILE_TRANSFER_BYTES). The
+     * hint and the refusal both say 200 MB, the safe side of that cap, as iOS does. KHANDAQ (task 14): worked out
+     * from the cap (OutgoingFileLimit.shownBytes), so a new cap changes the words by itself.
      */
-    static final long GROUP_LIMIT_BYTES = 200L * 1_000_000L;
+    static final long GROUP_LIMIT_BYTES = OutgoingFileLimit.shownBytes(OutgoingFileLimit.capBytes(true));
 
     private static final long[] UNIT_BYTES = {1L, 1_000L, 1_000_000L, 1_000_000_000L};
     private static final int[] FRACTION_DIGITS = {0, 0, 1, 2};
@@ -68,7 +69,7 @@ final class AirByteSize
     /** The amount in the digits and the decimal sign of {@code locale}, without trailing zeros. */
     static String number(final Amount amount, final Locale locale)
     {
-        final NumberFormat format = NumberFormat.getNumberInstance(locale);
+        final NumberFormat format = AppDigits.numberFormat(locale);
         format.setGroupingUsed(true);
         format.setMinimumFractionDigits(0);
         format.setMaximumFractionDigits(FRACTION_DIGITS[amount.unit]);

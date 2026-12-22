@@ -1,0 +1,1173 @@
+{
+ "rule": "docs/MESSAGE-TIME-AND-EDITS.md",
+ "cycles": [
+  "h23",
+  "h12"
+ ],
+ "states": {
+  "person": [
+   "queued",
+   "left",
+   "delivered",
+   "read",
+   "failed"
+  ],
+  "group": [
+   "queued",
+   "sent",
+   "failed"
+  ],
+  "saved": [
+   "saved"
+  ]
+ },
+ "hows": [
+  "local",
+  "inPlace",
+  "packet"
+ ],
+ "windowMs": 172800000,
+ "written": {
+  "waitMs": 10000,
+  "holdMs": 60000,
+  "held": 64,
+  "oldestMs": 2592000000,
+  "length": 48
+ },
+ "cases": {
+  "cycle": [
+   {
+    "name": "c1 the system says 24 hours in a region of 12",
+    "facts": {
+     "setting": "24",
+     "regionDefault": "h12"
+    },
+    "expect": "h23"
+   },
+   {
+    "name": "c2 the system says 12 hours in a region of 24",
+    "facts": {
+     "setting": "12",
+     "regionDefault": "h23"
+    },
+    "expect": "h12"
+   },
+   {
+    "name": "c3 automatic in a region of 12 (en-US)",
+    "facts": {
+     "setting": "auto",
+     "regionDefault": "h12"
+    },
+    "expect": "h12"
+   },
+   {
+    "name": "c4 automatic in a region of 24 (ru-RU)",
+    "facts": {
+     "setting": "auto",
+     "regionDefault": "h23"
+    },
+    "expect": "h23"
+   }
+  ],
+  "clock": [
+   {
+    "name": "k h23 15:32:07, the seconds never written",
+    "facts": {
+     "cycle": "h23",
+     "hour": 15,
+     "minute": 32,
+     "second": 7
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 15,
+     "minute": 32,
+     "dayPeriod": null
+    }
+   },
+   {
+    "name": "k h23 09:05:00",
+    "facts": {
+     "cycle": "h23",
+     "hour": 9,
+     "minute": 5,
+     "second": 0
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 9,
+     "minute": 5,
+     "dayPeriod": null
+    }
+   },
+   {
+    "name": "k h23 00:30:59, half past midnight",
+    "facts": {
+     "cycle": "h23",
+     "hour": 0,
+     "minute": 30,
+     "second": 59
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 0,
+     "minute": 30,
+     "dayPeriod": null
+    }
+   },
+   {
+    "name": "k h23 12:30:00, half past noon",
+    "facts": {
+     "cycle": "h23",
+     "hour": 12,
+     "minute": 30,
+     "second": 0
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 12,
+     "minute": 30,
+     "dayPeriod": null
+    }
+   },
+   {
+    "name": "k h23 23:59:59",
+    "facts": {
+     "cycle": "h23",
+     "hour": 23,
+     "minute": 59,
+     "second": 59
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 23,
+     "minute": 59,
+     "dayPeriod": null
+    }
+   },
+   {
+    "name": "k h12 15:32:07, the seconds never written",
+    "facts": {
+     "cycle": "h12",
+     "hour": 15,
+     "minute": 32,
+     "second": 7
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 3,
+     "minute": 32,
+     "dayPeriod": "pm"
+    }
+   },
+   {
+    "name": "k h12 09:05:00",
+    "facts": {
+     "cycle": "h12",
+     "hour": 9,
+     "minute": 5,
+     "second": 0
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 9,
+     "minute": 5,
+     "dayPeriod": "am"
+    }
+   },
+   {
+    "name": "k h12 00:30:59, half past midnight",
+    "facts": {
+     "cycle": "h12",
+     "hour": 0,
+     "minute": 30,
+     "second": 59
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 12,
+     "minute": 30,
+     "dayPeriod": "am"
+    }
+   },
+   {
+    "name": "k h12 12:30:00, half past noon",
+    "facts": {
+     "cycle": "h12",
+     "hour": 12,
+     "minute": 30,
+     "second": 0
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 12,
+     "minute": 30,
+     "dayPeriod": "pm"
+    }
+   },
+   {
+    "name": "k h12 23:59:59",
+    "facts": {
+     "cycle": "h12",
+     "hour": 23,
+     "minute": 59,
+     "second": 59
+    },
+    "expect": {
+     "seconds": false,
+     "hour": 11,
+     "minute": 59,
+     "dayPeriod": "pm"
+    }
+   }
+  ],
+  "edit": [
+   {
+    "name": "e01 a note of Saved Messages a year old",
+    "facts": {
+     "chat": "saved",
+     "kind": "text",
+     "state": "saved",
+     "ageMs": 34560000000
+    },
+    "expect": {
+     "editable": true,
+     "how": "local"
+    }
+   },
+   {
+    "name": "e02 a text of ours delivered an hour ago",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "delivered",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": true,
+     "how": "packet"
+    }
+   },
+   {
+    "name": "e03 a text of ours read, a minute before the 48 hours end",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "read",
+     "ageMs": 172740000
+    },
+    "expect": {
+     "editable": true,
+     "how": "packet"
+    }
+   },
+   {
+    "name": "e04 a text of ours delivered 48 hours ago",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "delivered",
+     "ageMs": 172800000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e05 a text of ours that never left: changed in place",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "queued",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": true,
+     "how": "inPlace"
+    }
+   },
+   {
+    "name": "e06 a text of ours that has waited five days: still in place",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "queued",
+     "ageMs": 432000000
+    },
+    "expect": {
+     "editable": true,
+     "how": "inPlace"
+    }
+   },
+   {
+    "name": "e07 a text of ours that left and has no receipt yet",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "left",
+     "ageMs": 60000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e08 a text of ours the network refused",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "failed",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e09 a text of theirs",
+    "facts": {
+     "chat": "person",
+     "ours": false,
+     "kind": "text",
+     "state": "delivered",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e10 a location of ours",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "location",
+     "state": "delivered",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e11 a long text of ours that went in pieces under one id",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "delivered",
+     "chunked": true,
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e12 a text whose words cannot be told from the markup before them",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "delivered",
+     "wordsApart": false,
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e13 a text of ours in a group, with its message id",
+    "facts": {
+     "chat": "group",
+     "ours": true,
+     "kind": "text",
+     "state": "sent",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": true,
+     "how": "packet"
+    }
+   },
+   {
+    "name": "e14 a text of ours waiting for its group: changed in place",
+    "facts": {
+     "chat": "group",
+     "ours": true,
+     "kind": "text",
+     "state": "queued",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": true,
+     "how": "inPlace"
+    }
+   },
+   {
+    "name": "e15 a text of ours in a group 48 hours old",
+    "facts": {
+     "chat": "group",
+     "ours": true,
+     "kind": "text",
+     "state": "sent",
+     "ageMs": 172800000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e16 a private message of ours in a group",
+    "facts": {
+     "chat": "group",
+     "ours": true,
+     "kind": "text",
+     "state": "sent",
+     "groupPrivate": true,
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e17 a location of ours in a group",
+    "facts": {
+     "chat": "group",
+     "ours": true,
+     "kind": "location",
+     "state": "sent",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e18 a location in Saved Messages",
+    "facts": {
+     "chat": "saved",
+     "kind": "location",
+     "state": "saved",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e19 the caption of a photo of ours, delivered (MSG-27)",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "caption",
+     "state": "delivered",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": true,
+     "how": "packet"
+    }
+   },
+   {
+    "name": "e20 a call line of ours",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "call",
+     "state": "delivered",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e21 a text of a group member",
+    "facts": {
+     "chat": "group",
+     "ours": false,
+     "kind": "text",
+     "state": "sent",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e22 a text of ours in a group the network refused",
+    "facts": {
+     "chat": "group",
+     "ours": true,
+     "kind": "text",
+     "state": "failed",
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "e23 a long note of Saved Messages",
+    "facts": {
+     "chat": "saved",
+     "kind": "text",
+     "state": "saved",
+     "chunked": true,
+     "ageMs": 3600000
+    },
+    "expect": {
+     "editable": true,
+     "how": "local"
+    }
+   }
+  ],
+  "forward": [
+   {
+    "name": "f1 a forward kept in Saved Messages",
+    "facts": {
+     "chat": "saved",
+     "kind": "text",
+     "state": "saved",
+     "ageMs": 3600000,
+     "forwarded": true
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "f2 a text of ours forwarded to a person, delivered an hour ago",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "delivered",
+     "ageMs": 3600000,
+     "forwarded": true
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "f3 a text of ours forwarded to a person that never left",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "state": "queued",
+     "ageMs": 3600000,
+     "forwarded": true
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "f4 a text of ours forwarded to a group, with its message id",
+    "facts": {
+     "chat": "group",
+     "ours": true,
+     "kind": "text",
+     "state": "sent",
+     "ageMs": 3600000,
+     "forwarded": true
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   },
+   {
+    "name": "f5 the caption of a photo of ours forwarded with it, delivered",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "caption",
+     "state": "delivered",
+     "ageMs": 3600000,
+     "forwarded": true
+    },
+    "expect": {
+     "editable": false,
+     "how": null
+    }
+   }
+  ],
+  "shown": [
+   {
+    "name": "s1 a text of a person that came at once: when it was sent",
+    "facts": {
+     "chat": "person",
+     "ours": false,
+     "kind": "text",
+     "sentMs": 1797260400800,
+     "arrivedMs": 1797260401500
+    },
+    "expect": {
+     "shownMs": 1797260400800
+    }
+   },
+   {
+    "name": "s2 the testers' report: a text written at 15:19 that came at 16:30 says 15:19",
+    "facts": {
+     "chat": "person",
+     "ours": false,
+     "kind": "text",
+     "sentMs": 1797261540000,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797261540000
+    }
+   },
+   {
+    "name": "s3 a clock of the author's ten minutes ahead: never after it came",
+    "facts": {
+     "chat": "person",
+     "ours": false,
+     "kind": "text",
+     "sentMs": 1797266400000,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265800000
+    }
+   },
+   {
+    "name": "s4 a text of an older client, without the trailer: when it came",
+    "facts": {
+     "chat": "person",
+     "ours": false,
+     "kind": "text",
+     "sentMs": null,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265800000
+    }
+   },
+   {
+    "name": "s5 a file of a person: when it came",
+    "facts": {
+     "chat": "person",
+     "ours": false,
+     "kind": "file",
+     "sentMs": null,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265800000
+    }
+   },
+   {
+    "name": "s6 a call line: when it came",
+    "facts": {
+     "chat": "person",
+     "ours": false,
+     "kind": "call",
+     "sentMs": null,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265800000
+    }
+   },
+   {
+    "name": "s7 a text of ours that waited in transit: when we sent it",
+    "facts": {
+     "chat": "person",
+     "ours": true,
+     "kind": "text",
+     "sentMs": 1797261540000,
+     "arrivedMs": null
+    },
+    "expect": {
+     "shownMs": 1797261540000
+    }
+   },
+   {
+    "name": "s8 a text of a group that came live: when it came",
+    "facts": {
+     "chat": "group",
+     "ours": false,
+     "kind": "text",
+     "sentMs": null,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265800000
+    }
+   },
+   {
+    "name": "s9 a text of a group's history, its record of 15:19, that came at 16:30: 15:19",
+    "facts": {
+     "chat": "group",
+     "ours": false,
+     "kind": "text",
+     "sentMs": 1797261540000,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797261540000
+    }
+   },
+   {
+    "name": "s10 a record of a group's history dated after it came: when it came",
+    "facts": {
+     "chat": "group",
+     "ours": false,
+     "kind": "text",
+     "sentMs": 1797265980000,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265800000
+    }
+   },
+   {
+    "name": "s11 a note of Saved Messages: when it was written",
+    "facts": {
+     "chat": "saved",
+     "ours": true,
+     "kind": "text",
+     "sentMs": 1797261540000,
+     "arrivedMs": null
+    },
+    "expect": {
+     "shownMs": 1797261540000
+    }
+   },
+   {
+    "name": "s12 a file of a group sent at 15:19 that came at 16:30: 15:19",
+    "facts": {
+     "chat": "group",
+     "ours": false,
+     "kind": "file",
+     "sentMs": 1797261540000,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797261540000
+    }
+   },
+   {
+    "name": "s13 a file of a group from an older sender, its created 0: when it came",
+    "facts": {
+     "chat": "group",
+     "ours": false,
+     "kind": "file",
+     "sentMs": null,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265800000
+    }
+   },
+   {
+    "name": "s14 a file of a group, its sender's clock ten minutes ahead: never after it came",
+    "facts": {
+     "chat": "group",
+     "ours": false,
+     "kind": "file",
+     "sentMs": 1797266400000,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265800000
+    }
+   },
+   {
+    "name": "s15 a file of ours in a group that waited in transit: when we sent it",
+    "facts": {
+     "chat": "group",
+     "ours": true,
+     "kind": "file",
+     "sentMs": 1797261540000,
+     "arrivedMs": null
+    },
+    "expect": {
+     "shownMs": 1797261540000
+    }
+   },
+   {
+    "name": "s16 a file forwarded into a group a day after it was sent: the time of the forward",
+    "facts": {
+     "chat": "group",
+     "ours": false,
+     "kind": "file",
+     "sentMs": 1797265680000,
+     "arrivedMs": 1797265800000
+    },
+    "expect": {
+     "shownMs": 1797265680000
+    }
+   }
+  ],
+  "written": {
+   "packet": [
+    {
+     "name": "w1 a text that waited three minutes",
+     "fields": {
+      "anchorId": "0A1B2C3D",
+      "writtenMs": 1797262380000
+     },
+     "hex": "66778811343502690A1B2C3D00000000000000000000000000000000000000000000000000000000000001A2752F8BE0",
+     "read": {
+      "anchorId": "0A1B2C3D",
+      "writtenMs": 1797262380000
+     }
+    },
+    {
+     "name": "w2 a message id with its high bit",
+     "fields": {
+      "anchorId": "F00000FF",
+      "writtenMs": 1797262380000
+     },
+     "hex": "6677881134350269F00000FF00000000000000000000000000000000000000000000000000000000000001A2752F8BE0",
+     "read": {
+      "anchorId": "F00000FF",
+      "writtenMs": 1797262380000
+     }
+    }
+   ],
+   "drops": [
+    {
+     "name": "x1 a byte short",
+     "hex": "66778811343502690A1B2C3D00000000000000000000000000000000000000000000000000000000000001A2752F8B",
+     "why": "length",
+     "read": null
+    },
+    {
+     "name": "x2 a byte more",
+     "hex": "66778811343502690A1B2C3D00000000000000000000000000000000000000000000000000000000000001A2752F8BE000",
+     "why": "length",
+     "read": null
+    },
+    {
+     "name": "x3 version 1",
+     "hex": "66778811343501690A1B2C3D00000000000000000000000000000000000000000000000000000000000001A2752F8BE0",
+     "why": "version",
+     "read": null
+    },
+    {
+     "name": "x4 the id of an end of auto-delete",
+     "hex": "66778811343502680A1B2C3D00000000000000000000000000000000000000000000000000000000000001A2752F8BE0",
+     "why": "id",
+     "read": null
+    },
+    {
+     "name": "x5 another magic",
+     "hex": "66778811343602690A1B2C3D00000000000000000000000000000000000000000000000000000000000001A2752F8BE0",
+     "why": "magic",
+     "read": null
+    },
+    {
+     "name": "x6 an anchor of zero bytes",
+     "hex": "66778811343502690000000000000000000000000000000000000000000000000000000000000000000001A2752F8BE0",
+     "why": "anchor",
+     "read": null
+    },
+    {
+     "name": "x7 a byte of the anchor's tail not zero",
+     "hex": "66778811343502690A1B2C3D00000000000000000000000000000000000000000000000000000001000001A2752F8BE0",
+     "why": "anchor",
+     "read": null
+    },
+    {
+     "name": "x8 written 0",
+     "hex": "66778811343502690A1B2C3D000000000000000000000000000000000000000000000000000000000000000000000000",
+     "why": "written",
+     "read": null
+    }
+   ],
+   "goes": [
+    {
+     "name": "g1 a text that went at once",
+     "facts": {
+      "writtenMs": 1797262380000,
+      "wentMs": 1797262380300
+     },
+     "expect": {
+      "goes": false
+     }
+    },
+    {
+     "name": "g2 a text that went with the desktop's 2 s after a member came",
+     "facts": {
+      "writtenMs": 1797262380000,
+      "wentMs": 1797262382000
+     },
+     "expect": {
+      "goes": false
+     }
+    },
+    {
+     "name": "g3 exactly 10 s: no packet",
+     "facts": {
+      "writtenMs": 1797262380000,
+      "wentMs": 1797262390000
+     },
+     "expect": {
+      "goes": false
+     }
+    },
+    {
+     "name": "g4 a millisecond more than 10 s",
+     "facts": {
+      "writtenMs": 1797262380000,
+      "wentMs": 1797262390001
+     },
+     "expect": {
+      "goes": true
+     }
+    },
+    {
+     "name": "g5 three minutes, the hand pass of 15.12.2026",
+     "facts": {
+      "writtenMs": 1797262380000,
+      "wentMs": 1797262560000
+     },
+     "expect": {
+      "goes": true
+     }
+    },
+    {
+     "name": "g6 a day",
+     "facts": {
+      "writtenMs": 1797262380000,
+      "wentMs": 1797348780000
+     },
+     "expect": {
+      "goes": true
+     }
+    }
+   ],
+   "takes": [
+    {
+     "name": "t1 its author's packet: when it was written",
+     "facts": {
+      "authorKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "messageId": "0A1B2C3D",
+      "arrivedMs": 1797262560000,
+      "sentMs": null,
+      "fromKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "anchorId": "0A1B2C3D",
+      "writtenMs": 1797262380000
+     },
+     "expect": {
+      "taken": true,
+      "shownMs": 1797262380000
+     }
+    },
+    {
+     "name": "t2 from another member, never believed: when it came",
+     "facts": {
+      "authorKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "messageId": "0A1B2C3D",
+      "arrivedMs": 1797262560000,
+      "sentMs": null,
+      "fromKey": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      "anchorId": "0A1B2C3D",
+      "writtenMs": 1797262380000
+     },
+     "expect": {
+      "taken": false,
+      "shownMs": 1797262560000
+     }
+    },
+    {
+     "name": "t3 for another text of the author: when it came",
+     "facts": {
+      "authorKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "messageId": "0A1B2C3D",
+      "arrivedMs": 1797262560000,
+      "sentMs": null,
+      "fromKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "anchorId": "0A1B2C3E",
+      "writtenMs": 1797262380000
+     },
+     "expect": {
+      "taken": false,
+      "shownMs": 1797262560000
+     }
+    },
+    {
+     "name": "t4 the author's clock ahead, written after it came: when it came",
+     "facts": {
+      "authorKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "messageId": "0A1B2C3D",
+      "arrivedMs": 1797262560000,
+      "sentMs": null,
+      "fromKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "anchorId": "0A1B2C3D",
+      "writtenMs": 1797262740000
+     },
+     "expect": {
+      "taken": true,
+      "shownMs": 1797262560000
+     }
+    },
+    {
+     "name": "t5 written 29 days before it came: then",
+     "facts": {
+      "authorKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "messageId": "0A1B2C3D",
+      "arrivedMs": 1797262560000,
+      "sentMs": null,
+      "fromKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "anchorId": "0A1B2C3D",
+      "writtenMs": 1794756960000
+     },
+     "expect": {
+      "taken": true,
+      "shownMs": 1794756960000
+     }
+    },
+    {
+     "name": "t6 written 31 days before it came: when it came",
+     "facts": {
+      "authorKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "messageId": "0A1B2C3D",
+      "arrivedMs": 1797262560000,
+      "sentMs": null,
+      "fromKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "anchorId": "0A1B2C3D",
+      "writtenMs": 1794584160000
+     },
+     "expect": {
+      "taken": false,
+      "shownMs": 1797262560000
+     }
+    },
+    {
+     "name": "t7 a row of the history, which says its own time: its record's",
+     "facts": {
+      "authorKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "messageId": "0A1B2C3D",
+      "arrivedMs": 1797262560000,
+      "sentMs": 1797262320000,
+      "fromKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "anchorId": "0A1B2C3D",
+      "writtenMs": 1797262380000
+     },
+     "expect": {
+      "taken": false,
+      "shownMs": 1797262320000
+     }
+    },
+    {
+     "name": "t8 the keys in lower case",
+     "facts": {
+      "authorKey": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "messageId": "0A1B2C3D",
+      "arrivedMs": 1797262560000,
+      "sentMs": null,
+      "fromKey": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "anchorId": "0a1b2c3d",
+      "writtenMs": 1797262380000
+     },
+     "expect": {
+      "taken": true,
+      "shownMs": 1797262380000
+     }
+    }
+   ],
+   "shown": [
+    {
+     "name": "s17 a text of a group that waited: written 21:33, its 02 69, came 21:36: 21:33",
+     "facts": {
+      "chat": "group",
+      "ours": false,
+      "kind": "text",
+      "sentMs": 1797262380000,
+      "arrivedMs": 1797262560000
+     },
+     "expect": {
+      "shownMs": 1797262380000
+     }
+    },
+    {
+     "name": "s18 the same text of an author whose client sends no 02 69: when it came",
+     "facts": {
+      "chat": "group",
+      "ours": false,
+      "kind": "text",
+      "sentMs": null,
+      "arrivedMs": 1797262560000
+     },
+     "expect": {
+      "shownMs": 1797262560000
+     }
+    },
+    {
+     "name": "s19 its 02 69 dated after it came: when it came",
+     "facts": {
+      "chat": "group",
+      "ours": false,
+      "kind": "text",
+      "sentMs": 1797262740000,
+      "arrivedMs": 1797262560000
+     },
+     "expect": {
+      "shownMs": 1797262560000
+     }
+    },
+    {
+     "name": "s20 a text of ours that waited in the queue of the group: when it was written",
+     "facts": {
+      "chat": "group",
+      "ours": true,
+      "kind": "text",
+      "sentMs": 1797262380000,
+      "arrivedMs": null
+     },
+     "expect": {
+      "shownMs": 1797262380000
+     }
+    },
+    {
+     "name": "s21 that text served to a newcomer by a member that dated it by its 02 69: 21:33",
+     "facts": {
+      "chat": "group",
+      "ours": false,
+      "kind": "text",
+      "sentMs": 1797262380000,
+      "arrivedMs": 1797263760000
+     },
+     "expect": {
+      "shownMs": 1797262380000
+     }
+    }
+   ]
+  }
+ }
+}

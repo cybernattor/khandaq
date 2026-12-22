@@ -115,14 +115,15 @@ public class Filetransfer
     public List<Filetransfer> toList()
     {
         List<Filetransfer> list = new ArrayList<>();
-        orma_global_sqltolist_lock.lock();
+        // KHANDAQ (ANR, 16.12.2026): the lock guards sqldb; a read on the reader, a connection of its own, takes none.
+        final boolean locked = lock_unless_on_reader(orma_global_sqltolist_lock);
         PreparedStatement statement = null;
         try
         {
             final String sql = this.sql_start + " " + this.sql_where + " " + this.sql_orderby + " " + this.sql_limit;
             log_bindvars_where(sql, bind_where_count, bind_where_vars);
             final long t1 = System.currentTimeMillis();
-            statement = sqldb.prepareStatement(sql);
+            statement = prepare_read(sql);
             if (!set_bindvars_where(statement, bind_where_count, bind_where_vars))
             {
                 try
@@ -205,7 +206,10 @@ public class Filetransfer
             catch (Exception ignored)
             {
             }
-            orma_global_sqltolist_lock.unlock();
+            if (locked)
+            {
+                orma_global_sqltolist_lock.unlock();
+            }
         }
 
         return list;
@@ -413,7 +417,8 @@ public class Filetransfer
     {
         int ret = 0;
 
-        orma_global_sqlcount_lock.lock();
+        // KHANDAQ (ANR, 16.12.2026): as in toList(), no lock for a read on the reader.
+        final boolean locked = lock_unless_on_reader(orma_global_sqlcount_lock);
         PreparedStatement statement = null;
         try
         {
@@ -421,7 +426,7 @@ public class Filetransfer
 
             final String sql = this.sql_start + " " + this.sql_where + " " + this.sql_orderby + " " + this.sql_limit;
             log_bindvars_where(sql, bind_where_count, bind_where_vars);
-            statement = sqldb.prepareStatement(sql);
+            statement = prepare_read(sql);
             if (!set_bindvars_where(statement, bind_where_count, bind_where_vars))
             {
                 try
@@ -468,7 +473,10 @@ public class Filetransfer
             catch (Exception ignored)
             {
             }
-            orma_global_sqlcount_lock.unlock();
+            if (locked)
+            {
+                orma_global_sqlcount_lock.unlock();
+            }
         }
 
         return ret;

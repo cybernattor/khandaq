@@ -25,12 +25,24 @@
 #include "src/chatlog/content/filetransferwidget.h"
 #include "src/chatlog/content/text.h"
 #include "src/core/core.h"
+#include "src/persistence/emojishown.h"
 #include "src/core/coreav.h"
 #include "src/core/corefile.h"
+#include "src/grouplist.h"
+#include "src/model/air/airalbum.h"
 #include "src/model/air/airconversation.h"
+#include "src/model/air/airfileline.h"
+#include "src/model/air/airmedia.h"
 #include "src/model/air/airmodel.h"
+#include "src/model/air/airpushpreview.h"
+#include "src/model/air/airautodeletepeople.h"
+#include "src/model/air/airmessagemarks.h"
+#include "src/model/air/airreplyheads.h"
+#include "src/model/air/airsystemrow.h"
 #include "src/model/chathistory.h"
 #include "src/model/friend.h"
+#include "src/model/group.h"
+#include "src/model/names/namerules.h"
 #include "src/model/status.h"
 #include "src/nexus.h"
 #include "src/persistence/history.h"
@@ -39,15 +51,19 @@
 #include "src/persistence/settings.h"
 #include "src/platform/mediaaccess.h"
 #include "src/video/netcamview.h"
+#include "src/widget/air/airattachmentspanel.h"
+#include "src/widget/air/airautodeletemenu.h"
 #include "src/widget/air/aircomposer.h"
 #include "src/widget/air/airdossier.h"
 #include "src/widget/air/airlocal.h"
 #include "src/widget/air/airmediaparts.h"
+#include "src/widget/air/airmutemenu.h"
 #include "src/widget/air/airoverlay.h"
 #include "src/widget/air/airsource.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/air/airstyle.h"
 #include "src/widget/air/airtray.h"
+#include "src/widget/air/airwallpaperpage.h"
 #include "src/widget/air/airwidgets.h"
 #include "src/widget/chatformheader.h"
 #include "src/widget/contentdialogmanager.h"
@@ -65,10 +81,13 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDateTime>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QMenu>
 #include <QMimeData>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QScrollBar>
 #include <QSplitter>
 #include <QStringBuilder>
@@ -86,18 +105,18 @@
 namespace {
 constexpr int CHAT_WIDGET_MIN_HEIGHT = 50;
 constexpr int SCREENSHOT_GRABBER_OPENING_DELAY = 500;
-constexpr int TYPING_NOTIFICATION_DURATION = 3000;
+/** KHANDAQ (task 28): typing ends this long after the last change of the field, as on iOS. */
+constexpr int TYPING_NOTIFICATION_DURATION = 4000;
 /** The presence words count minutes; reading them twice a minute keeps them right. */
 constexpr int HEAD_TICK_MS = 30 * 1000;
 /** The tray takes at most this share of the column, so the transcript stays in view. */
 constexpr qreal TRAY_SHARE = 0.28;
-/** The dossier lists the files of this many latest items of the conversation. */
-constexpr size_t DOSSIER_FILE_WINDOW = 300;
 
 QString clockText(const QDateTime& time)
 {
-    // Hours and minutes in the Latin digits of the Plex type, whatever the language.
-    return QLocale::c().toString(time.toLocalTime().time(), QStringLiteral("H:mm"));
+    // Hours and minutes in the digits of the app's language (DESIGN.md, Digits). KHANDAQ (parity
+    // MSG-31): on the system's clock, as the bubble writes them.
+    return AirStrings::messageTimeText(time.toLocalTime().time(), Translator::locale());
 }
 } // namespace
 
@@ -117,7 +136,7 @@ void showCallFailure(QWidget* anchor, bool answering, const CoreAV::CallError& e
         message = AirStrings::text(AirText::CallAlreadyOn);
         break;
     case CoreAV::CallError::Kind::NotCalling:
-        message = AirStrings::text(AirText::CallNotCalling).arg(person);
+        message = AirStrings::text(AirText::CallNotCalling).arg(Names::isolate(person));
         break;
     case CoreAV::CallError::Kind::None:
     case CoreAV::CallError::Kind::Offline:
@@ -188,13 +207,12 @@ ChatForm::ChatForm(Profile& profile_, Friend* chatFriend, IChatLog& chatLog_,
 {
     setName(f->getDisplayedName());
 
-    // The head: the person's tile, the name that unfolds the dossier, presence and the day band.
+    // The head: the person's tile, the name that unfolds the dossier and presence under it.
     // The status message moved into the dossier, under the name.
     headWidget->setTile(f->getDisplayedName(), Air::toneIndex(f->getPublicKey().toString()),
                         AirTile::Kind::Person);
     headWidget->setDossierEnabled(true);
     headWidget->setNameEditable(false);
-    headWidget->setDayBandVisible(true);
 
     typingTimer.setSingleShot(true);
 
@@ -218,6 +236,8 @@ ChatForm::ChatForm(Profile& profile_, Friend* chatFriend, IChatLog& chatLog_,
     connect(callBand, &AirCallBand::microphoneToggled, this, &ChatForm::onMicMuteToggle);
     connect(callBand, &AirCallBand::soundToggled, this, &ChatForm::onVolMuteToggle);
     connect(callBand, &AirCallBand::waitCancelled, this, &ChatForm::cancelWaiting);
+    // KHANDAQ (CALL-04, 13.12.2026): Camera of the small window of the call, as Camera of the stage.
+    connect(callBand, &AirCallBand::cameraToggled, this, &ChatForm::onCameraToggle);
 
     // Between the transcript and the field: the messages the network gave up on, each in its own
     // row, then the tray of those waiting for the person.
@@ -242,9 +262,35 @@ ChatForm::ChatForm(Profile& profile_, Friend* chatFriend, IChatLog& chatLog_,
     connect(headWidget, &ChatFormHeader::dossierToggled, this, &ChatForm::toggleDossier);
     connect(dossier, &AirDossier::openChanged, headWidget, &ChatFormHeader::setDossierOpen);
     connect(dossier, &AirDossier::renameRequested, this, &ChatForm::beginRename);
-    connect(dossier, &AirDossier::muteChanged, this, [this](bool muted) {
-        if (airLocal) {
-            airLocal->setMuted(f->getPublicKey(), muted);
+    // KHANDAQ (task 16, stage 3, part 2): Wallpaper in the dossier opens the chat's page; its Back
+    // returns to the dossier.
+    connect(dossier, &AirDossier::wallpaperRequested, this,
+            [this] { openWallpaper([this] { showDossier(); }); });
+    // KHANDAQ (task 16, hand pass 08.12.2026): an open dossier says the wallpaper the chat draws now, also after a
+    // change made while it stays open (Wallpaper from the chat's menu, Settings, Restore default appearance).
+    connect(&settings, &Settings::chatWallpaperChanged, this, [this] {
+        if (dossier->isOpen()) {
+            dossier->setInfo(dossierInfo());
+        }
+    });
+    // KHANDAQ (task 19C, CNT-14): Mute notifications in the dossier opens the menu of the bell.
+    connect(dossier, &AirDossier::notificationsMenuRequested, this, [this](const QPoint& globalPos) {
+        if (!airLocal) {
+            return;
+        }
+        QMenu muteMenu(dossier);
+        AirMuteMenu::fill(muteMenu, AirMuteMenu::Chat{airLocal, f->getPublicKey()}, dossier);
+        muteMenu.exec(globalPos);
+    });
+    // KHANDAQ (task 31, docs/AUTO-DELETE.md section 9, rule 2): Auto-delete messages opens its
+    // choices under the row.
+    connect(dossier, &AirDossier::autoDeleteMenuRequested, this, &ChatForm::chooseAutoDelete);
+    // KHANDAQ (task 19C, CNT-12): Clear history, asked in the dossier: the log takes what waits
+    // for the person with it (ChatHistory::clearHistory).
+    connect(dossier, &AirDossier::clearHistoryRequested, this, [this] {
+        if (!chatLog.clearHistory()) {
+            AirDialog::notice(this, AirStrings::text(AirStrings::Text::ErrorClearHistoryTitle),
+                              AirStrings::text(AirStrings::Text::TryAgain));
         }
     });
     connect(dossier, &AirDossier::verifiedChanged, this, [this](bool verified) {
@@ -269,15 +315,28 @@ ChatForm::ChatForm(Profile& profile_, Friend* chatFriend, IChatLog& chatLog_,
     connect(dossier, &AirDossier::fileOpenRequested, this, [messageBoxes](const QString& path) {
         messageBoxes->confirmExecutableOpen(QFileInfo(path));
     });
+    // KHANDAQ (parity MSG-14, 02.12.2026): Attachments lists the files of this conversation in the
+    // order of its transcript, and a file that comes while it is open.
+    dossier->attachments()->follow(chatLog, false);
     // The photo goes to the head and, when open, the dossier: both exist from here on.
     refreshPhoto();
 
     headLater.setSingleShot(true);
     headLater.setInterval(0);
-    connect(&headLater, &QTimer::timeout, this, &ChatForm::refreshHead);
+    // KHANDAQ (task 19A, 03.12.2026): what changes for everybody at once (the list, a member who
+    // came, our own node) is said again by the conversation that shows, or its call stage, not by
+    // every hidden one; a hidden one says it when it shows (showEvent).
+    connect(&headLater, &QTimer::timeout, this, [this] {
+        if (isVisible() || (netcam && netcam->isVisible())) {
+            refreshHead();
+        }
+    });
     headTicker.setInterval(HEAD_TICK_MS);
     connect(&headTicker, &QTimer::timeout, this, &ChatForm::refreshHead);
-    headTicker.start();
+    // KHANDAQ (28.11.2026, review): an edit toxcore did not take while they are online goes again
+    // a while later (sendPendingEdits).
+    editRetry.setSingleShot(true);
+    connect(&editRetry, &QTimer::timeout, this, &ChatForm::sendPendingEdits);
     connect(msgEdit, &ChatTextEdit::textChanged, this, &ChatForm::refreshCounter);
     connect(quotePreview, &ChatQuotePreview::changed, this, &ChatForm::refreshCounter);
 
@@ -285,6 +344,38 @@ ChatForm::ChatForm(Profile& profile_, Friend* chatFriend, IChatLog& chatLog_,
     connect(&profile, &Profile::friendAvatarChanged, this, &ChatForm::onAvatarChanged);
     connect(coreFile, &CoreFile::fileReceiveRequested, this, &ChatForm::updateFriendActivityForFile);
     connect(coreFile, &CoreFile::fileSendStarted, this, &ChatForm::updateFriendActivityForFile);
+    // KHANDAQ (MED-07): the words that caption a file go once its offer went. Queued: the core tells it on the
+    // thread that sent the file, this one, before the words of the Send are held; and after the window puts the
+    // file's entry in the log (Widget::dispatchFile, queued and connected first), so they stand after it.
+    connect(
+        coreFile, &CoreFile::fileSendStarted, this,
+        [this](ToxFile file) {
+            if (file.friendId == f->getId() && wordsAfterFiles.waiting()) {
+                offeredNotEntered.insert(file.filePath, file.resumeFileId);
+                sendWordsOfEnteredFiles();
+            }
+        },
+        Qt::QueuedConnection);
+    // The window may put the entry in later, behind the reading of other offers (Widget::dispatchFile).
+    connect(&chatLog, &IChatLog::itemUpdated, this, [this] {
+        if (!offeredNotEntered.isEmpty()) {
+            sendWordsOfEnteredFiles();
+        }
+    });
+    connect(
+        coreFile, &CoreFile::fileSendFailed, this,
+        [this](uint32_t friendId, const QString& fileName) {
+            if (friendId == f->getId()) {
+                sendWaitedWords(wordsAfterFiles.failed(fileName));
+            }
+        },
+        Qt::QueuedConnection);
+    wordsAfterWait.setSingleShot(true);
+    wordsAfterWait.setInterval(wordsAfterFileMs);
+    connect(&wordsAfterWait, &QTimer::timeout, this, [this] {
+        offeredNotEntered.clear();
+        sendWaitedWords(wordsAfterFiles.all());
+    });
     connect(&core, &Core::friendTypingChanged, this, &ChatForm::onFriendTypingChanged);
     connect(chatFriend, &Friend::statusChanged, this, &ChatForm::onFriendStatusChanged);
 
@@ -302,26 +393,38 @@ ChatForm::ChatForm(Profile& profile_, Friend* chatFriend, IChatLog& chatLog_,
     connect(msgEdit, &ChatTextEdit::textChanged, this, &ChatForm::onTextEditChanged);
     takePastedImages();
 
-    connect(&typingTimer, &QTimer::timeout, this, [&] {
-        core.sendTyping(f->getId(), false);
-        isTyping = false;
-    });
+    connect(&typingTimer, &QTimer::timeout, this, &ChatForm::stopTyping);
 
     // reflect name changes in the header
+    // KHANDAQ (names, 30.11.2026, NAMES.md §3.3): an alias is a name of ours for them: the rename
+    // takes only one the name rules take, and Friend::setAlias refuses any other.
+    headWidget->checkRenameAsName();
     connect(headWidget, &ChatFormHeader::nameChanged, this,
             [=](const QString& newName) { f->setAlias(newName); });
 
     connect(bodySplitter, &QSplitter::splitterMoved, this, &ChatForm::onSplitterMoved);
 
     connect(f, &Friend::extensionSupportChanged, this, &ChatForm::onExtensionSupportChanged);
-    connect(f, &Friend::displayedNameChanged, this, [this] {
-        headWidget->setTile(f->getDisplayedName(), Air::toneIndex(f->getPublicKey().toString()),
-                            AirTile::Kind::Person);
-        // The file entries and the call band name the person too.
-        chatWidget->setPersonName(Air::shortName(f->getDisplayedName()));
-        if (callBand->phase() == AirCallBand::Phase::Waiting) {
-            callBand->setPhase(AirCallBand::Phase::Waiting, Air::shortName(f->getDisplayedName()));
+    // KHANDAQ (names, 30.11.2026, NAMES.md §9, audit X-3): the quote of a reply names the person or
+    // us as this device does, found by the end of the key its head carries, and no longer by the
+    // name the head carries. KHANDAQ (01.12.2026, #102): and in the tone they have here.
+    chatWidget->setReplyAuthors([this](const QString& keyEnd) -> Air::QuotedAuthor {
+        const QString key = f->getPublicKey().toString();
+        if (!Air::isEndOfKey(keyEnd, key)) {
+            return Air::QuotedAuthor();
         }
+        const QString name =
+            Air::quotedName(f->getDisplayedName(),
+                            f->hasAlias() ? f->getNameWithoutSuffix() : QString(), key,
+                            Names::fallbackLabel(key, Names::Role::Contact));
+        return Air::QuotedAuthor(Air::QuotedAuthor::Kind::Person, name, Air::toneIndex(key));
+    });
+    // KHANDAQ (02.12.2026, inbox #113): the line over a forward an older version wrote with its
+    // word for its author names them by the name they gave themselves (replyAuthorOf).
+    chatWidget->setOwnNames([this](const ChatLogItem& item) { return replyAuthorOf(item).name; });
+    connect(f, &Friend::displayedNameChanged, chatWidget, &ChatWidget::refreshNamedParts);
+    connect(f, &Friend::displayedNameChanged, this, [this] {
+        refreshName();
         // The tray names the person too.
         refreshQueue();
         headLater.start();
@@ -339,6 +442,11 @@ ChatForm::ChatForm(Profile& profile_, Friend* chatFriend, IChatLog& chatLog_,
     setAcceptDrops(true);
     retranslateUi();
     Translator::registerHandler(std::bind(&ChatForm::retranslateUi, this), this);
+}
+
+AirCallBand* ChatForm::callBandOfChat() const
+{
+    return callBand;
 }
 
 ChatForm::~ChatForm()
@@ -361,21 +469,51 @@ void ChatForm::setAir(AirSource* source, AirLocal* local)
     airLocal = local;
     if (airSource) {
         connect(airSource, &AirSource::changed, &headLater, QOverload<>::of(&QTimer::start));
+        // KHANDAQ (UX-1, 03.12.2026): while our own node is not online, what we sent waits in the
+        // tray, with the mark of waiting, as for a person who is offline.
+        const auto followNode = [this] {
+            chatWidget->setPersonOnline(personReachable());
+            refreshQueue();
+        };
+        connect(airSource, &AirSource::networkChanged, this, followNode);
+        followNode();
         // KHANDAQ (beta ideas 2026-11-20): what the field holds, typed and not sent, shows in the
         // row as a draft; sending empties the field and with it the draft.
         connect(msgEdit, &ChatTextEdit::textChanged, this, [this] {
-            if (airSource) {
-                airSource->setDraft(AirSource::friendEntryId(f->getPublicKey()),
-                                    msgEdit->toPlainText());
+            // KHANDAQ (28.11.2026): the words of an edit are no draft; the draft comes back with
+            // the field once the edit ends (GenericChatForm::endEdit).
+            if (airSource && !isEditing()) {
+                airSource->setDraft(AirSource::friendEntryId(f->getPublicKey()), draftText());
             }
         });
     }
     if (airLocal) {
+        // KHANDAQ (sounds v2, 30.11.2026): Mute notifications from the header (rule 15).
+        AirMuteMenu::attach(*headWidget, AirMuteMenu::Chat{airLocal, f->getPublicKey()});
         connect(airLocal, &AirLocal::changed, this, [this](const ToxPk& friendPk) {
             if (friendPk == f->getPublicKey()) {
                 headLater.start();
+                // KHANDAQ (10.12.2026): an open dossier says the mute chosen from its menu.
+                if (dossier->isOpen()) {
+                    dossier->setInfo(dossierInfo());
+                }
             }
         });
+        // KHANDAQ (inbox #81): a member behind the person was kept: the group they are online in.
+        connect(airLocal, &AirLocal::memberContactsChanged, &headLater,
+                QOverload<>::of(&QTimer::start));
+        // A member came or went, the group connected, or a while passed (Core polls each group
+        // every 30 s, so a group that lost its connection is seen too): the open conversation says
+        // where the person is online.
+        const auto whereOnline = [this] {
+            if (isVisible()) {
+                headLater.start();
+            }
+        };
+        connect(&core, &Core::groupPeerlistChanged, this, whereOnline);
+        // KHANDAQ (task 19A, PWR-02): a join or an exit comes alone now, not as a change of the list.
+        connect(&core, &Core::groupPeerJoined, this, whereOnline);
+        connect(&core, &Core::groupPeerExited, this, whereOnline);
         // KHANDAQ (0.2.57): the person's read receipts turn our messages seen as they come.
         connect(airLocal, &AirLocal::seenChanged, this, [this](const ToxPk& friendPk) {
             if (friendPk == f->getPublicKey()) {
@@ -383,45 +521,115 @@ void ChatForm::setAir(AirSource* source, AirLocal* local)
             }
         });
         chatWidget->setSeenUpTo(airLocal->seenUpTo(f->getPublicKey()));
+        // KHANDAQ (wave 1, 30.11.2026): when our entries reach them, and the pinned message.
+        connect(&chatLog, &IChatLog::itemUpdated, this, &ChatForm::noteDelivery);
+        setPinStore(airLocal, AirSource::friendEntryId(f->getPublicKey()));
+        // KHANDAQ (28.11.2026): the edits that waited for them when the app last ran wait on.
+        for (const Air::LocalStore::PendingEdit& edit : airLocal->pendingEdits(f->getPublicKey())) {
+            pendingEdits.insert(edit.wireId, edit.packet);
+        }
+        if (Status::isOnline(f->getStatus())) {
+            sendPendingEdits();
+        }
     }
     refreshHead();
 }
 
+void ChatForm::refreshName()
+{
+    const QString name = f->getDisplayedName();
+    setName(name);
+    headWidget->setTile(name, Air::toneIndex(f->getPublicKey().toString()), AirTile::Kind::Person);
+    // The file entries and the call band name the person too.
+    chatWidget->setPersonName(Air::shortName(name));
+    if (callBand->phase() == AirCallBand::Phase::Waiting) {
+        callBand->setPhase(AirCallBand::Phase::Waiting, Air::shortName(name));
+    }
+    refreshCallFace();
+}
+
 void ChatForm::refreshHead()
 {
-    const ToxPk& friendPk = f->getPublicKey();
     const bool online = Status::isOnline(f->getStatus());
     const Air::Reach reach = airSource ? airSource->reachOf(*f)
                              : online  ? Air::Reach::direct()
                                        : Air::Reach::awayLongAgo();
-    const QDateTime since = airLocal ? airLocal->onlineSince(friendPk) : QDateTime();
-    headWidget->setPresence(Air::linkState(reach),
-                            AirStrings::presenceText(reach,
-                                                     since.isValid() ? clockText(since) : QString(),
-                                                     friendTyping));
+    // KHANDAQ (UX-1, 02.12.2026): while our own node is not online, nothing of the person's
+    // presence is known: the line says the state of our node in the words of the Network screen,
+    // with no link and nobody online now (head-and-field, "Our own node is off or connecting").
+    const Air::NetworkState self =
+        airSource ? airSource->networkState() : Air::NetworkState::Direct;
+    const bool nodeOnline = Air::nodeOnline(self);
+    // KHANDAQ (inbox #81): not linked to us, but online in one of our groups.
+    const QString seenIn = nodeOnline ? groupSeen(reach) : QString();
+    // KHANDAQ (task 19A, 03.12.2026): the person's presence in one place, this line: "online",
+    // with no time and no link mark; the link is the dossier's.
+    headWidget->setPresence(nodeOnline ? AirStrings::presenceText(reach, friendTyping, seenIn)
+                                       : AirStrings::networkTitle(self));
     if (netcam) {
         // KHANDAQ (calls stage, 26.11): the head of the stage in full screen shows the link too.
-        netcam->setLink(Air::linkState(reach));
+        netcam->setLink(nodeOnline ? Air::linkState(reach) : Air::LinkState::None);
     }
 
-    const QDateTime now = QDateTime::currentDateTime();
-    const QSet<qint64> hours = airLocal ? airLocal->hours(friendPk) : QSet<qint64>();
-    const Air::DayStrip strip = Air::DayStrip::make(hours, now);
-    int bestFrom = 0;
-    int bestTo = 0;
-    const bool hasBest = Air::bestHours(hours, now, &bestFrom, &bestTo);
-    headWidget->setDayBand(strip, online, AirStrings::dayHintText(strip, hasBest, bestFrom, bestTo));
-
-    // The line under the field: what happens to a message sent now.
-    const Air::ComposeHint hint =
-        Air::ComposeHint::make(false, true, reach,
-                               airSource ? airSource->networkState() : Air::NetworkState::Direct);
-    composer->setHint(AirStrings::composeHintText(hint, Air::shortName(f->getDisplayedName())),
-                      hint.dot);
+    // The line under the field: only what our own node does to a message sent now.
+    const Air::ComposeHint hint = Air::ComposeHint::make(false, true, self);
+    composer->setHint(AirStrings::composeHintText(hint), hint.dot);
 
     if (dossier->isOpen()) {
         dossier->setInfo(dossierInfo());
     }
+}
+
+QString ChatForm::groupSeen(const Air::Reach& reach)
+{
+    if (!airLocal || !airSource || reach.isLive()) {
+        return QString();
+    }
+    const QVector<Air::LocalStore::MemberContact> links =
+        airLocal->membersOfContact(f->getPublicKey());
+    QVector<GroupId> groups;
+    QHash<QString, Air::GroupSighting> sightings;
+    bool seenAnywhere = false;
+    for (const Air::LocalStore::MemberContact& link : links) {
+        const GroupId groupId(QByteArray::fromHex(link.groupKey.toLatin1()));
+        const Group* const group = groupList.findGroup(groupId);
+        if (!group) {
+            // A group we left, or one not in the list yet.
+            continue;
+        }
+        const int groupNumber = static_cast<int>(group->getId());
+        const bool memberOnline = core.isGroupMemberOnline(groupNumber, ToxPk(link.memberKey));
+        const int connection = core.getGroupConnection(groupNumber);
+        // As the group's own screen has it: synced, or still connecting with someone reached.
+        const bool connected = connection == 1 || (connection == 0 && memberOnline);
+        const QString id = AirSource::groupEntryId(groupId);
+        if (!sightings.contains(id)) {
+            groups.append(groupId);
+        }
+        // Two members of one group behind the person (they joined it again): either shows them.
+        Air::GroupSighting& sighting = sightings[id];
+        sighting.connected = sighting.connected || connected;
+        sighting.memberOnline = sighting.memberOnline || memberOnline;
+        seenAnywhere = seenAnywhere || (connected && memberOnline);
+    }
+    if (!seenAnywhere) {
+        // No group shows them now: the list need not be ordered.
+        return QString();
+    }
+    QVector<Air::GroupSighting> inOrder;
+    for (const Air::Entry& row : airSource->groupsInListOrder(groups)) {
+        Air::GroupSighting sighting = sightings.value(row.id);
+        sighting.name = row.title;
+        inOrder.append(sighting);
+    }
+    const int seen = Air::groupSeenIn(reach, inOrder);
+    return seen < 0 ? QString() : inOrder.at(seen).name;
+}
+
+bool ChatForm::personReachable() const
+{
+    return Status::isOnline(f->getStatus())
+           && (!airSource || Air::nodeOnline(airSource->networkState()));
 }
 
 void ChatForm::refreshQueue()
@@ -440,13 +648,18 @@ void ChatForm::refreshQueue()
         }
     }
     // "In transit" only while the person is away: online, the same messages are leaving or sent,
-    // and the transcript shows them.
-    const bool online = Status::isOnline(f->getStatus());
+    // and the transcript shows them. KHANDAQ (UX-1, 03.12.2026): or while our own node is.
+    const bool online = personReachable();
     failedList->setItems(failed);
     tray->setItems(online ? QVector<AirQueueItem>{} : waiting,
-                   Air::shortName(f->getDisplayedName()), online);
+                   Air::shortName(f->getDisplayedName()), online,
+                   !airSource || Air::nodeOnline(airSource->networkState()), wakesPhone());
     // The rows of the unsent messages are made afresh: they join the order where they stand.
     orderTabs();
+    // The question of Clear history says how many of them it takes.
+    if (dossier->isOpen()) {
+        dossier->setInfo(dossierInfo());
+    }
 }
 
 void ChatForm::orderTabs()
@@ -463,8 +676,12 @@ void ChatForm::refreshCounter()
 {
     // The room left once a tenth of a message remains; past the limit the text goes in parts. The
     // quote or the header of a reply goes in front of the words and takes room too.
-    const int bytes = outgoingText().toUtf8().size();
-    const Air::ComposeRoom room = Air::composeRoom(bytes, static_cast<int>(core.getMaxMessageSize()));
+    // KHANDAQ (parity 28.11.2026): counted, not encoded, at each key.
+    const int bytes = Air::utf8Length(outgoingText());
+    // KHANDAQ (28.11.2026): an edit goes whole in one packet (Air::editTextLimitBytes).
+    const int limit =
+        isEditing() ? Air::editTextLimitBytes : static_cast<int>(core.getMaxMessageSize());
+    const Air::ComposeRoom room = Air::composeRoom(bytes, limit);
     composer->setCounter(room.shown ? AirStrings::composeCounterText(room.left) : QString());
 }
 
@@ -480,6 +697,18 @@ void ChatForm::refreshPhoto()
     if (dossier->isOpen()) {
         dossier->setInfo(dossierInfo());
     }
+    refreshCallFace();
+}
+
+void ChatForm::refreshCallFace()
+{
+    // KHANDAQ (CALL-04, 13.12.2026): the small window of the call draws them as the head does.
+    AirTile::Face face;
+    face.title = f->getDisplayedName();
+    face.tone = Air::toneIndex(f->getPublicKey().toString());
+    face.kind = AirTile::Kind::Person;
+    face.photo = photo;
+    callBand->setFace(face);
 }
 
 void ChatForm::toggleDossier()
@@ -498,51 +727,126 @@ QLocale ChatForm::interfaceLocale() const
     return code.isEmpty() ? QLocale::system() : QLocale(code);
 }
 
+void ChatForm::setAutoDelete(Air::AutoDelete::People* people)
+{
+    autoDelete = people;
+    if (people) {
+        // A change taken here or from the person, or our change confirmed: the row and the head
+        // say it at once.
+        connect(people, &Air::AutoDelete::People::heldChanged, this, [this](const QString& chat) {
+            if (chat.compare(f->getPublicKey().toString(), Qt::CaseInsensitive) != 0) {
+                return;
+            }
+            showAutoDeleteTimer();
+            if (dossier->isOpen()) {
+                dossier->setInfo(dossierInfo());
+            }
+        });
+    }
+    showAutoDeleteTimer();
+}
+
+void ChatForm::chooseAutoDelete(const QPoint& globalPos)
+{
+    if (!autoDelete) {
+        return;
+    }
+    const QString chat = f->getPublicKey().toString();
+    const Air::AutoDelete::Held held = autoDelete->held(chat);
+    const qint64 current = held.timer.version > 0 ? held.timer.period : 0;
+    // Under the choices, always the note of older clients; while our change waits, what the
+    // person is told under the row (section 11, rule 3).
+    QStringList notes{AirStrings::text(AirStrings::Text::AutoDeleteNotePerson),
+                      AirStrings::text(AirStrings::Text::AutoDeleteNoteOld)};
+    switch (Air::AutoDelete::noticeOf(held, QDateTime::currentMSecsSinceEpoch())) {
+    case Air::AutoDelete::Notice::None:
+        break;
+    case Air::AutoDelete::Notice::Waiting:
+        notes.append(AirStrings::text(AirStrings::Text::AutoDeleteWaiting)
+                         .arg(Names::isolate(f->getDisplayedName())));
+        break;
+    case Air::AutoDelete::Notice::Unsupported:
+        notes.append(AirStrings::text(AirStrings::Text::AutoDeleteUnsupported)
+                         .arg(Names::isolate(f->getDisplayedName())));
+        break;
+    }
+    const qint64 chosen = AirAutoDeleteMenu::choose(dossier, globalPos, current, notes);
+    if (chosen >= 0 && autoDelete) {
+        autoDelete->change(chat, chosen, false);
+    }
+}
+
+void ChatForm::showAutoDeleteTimer()
+{
+    qint64 period = 0;
+    if (autoDelete) {
+        const Air::AutoDelete::Held held = autoDelete->held(f->getPublicKey().toString());
+        period = held.timer.version > 0 ? held.timer.period : 0;
+    }
+    headWidget->setAutoDeleteTimer(period > 0 ? AirStrings::text(AirStrings::Text::AutoDeleteSpoken)
+                                                    .arg(AirStrings::autoDeletePeriod(period))
+                                              : QString());
+}
+
+qint64 ChatForm::menuExpires(ChatLogIdx idx) const
+{
+    if (!autoDelete || idx < chatLog.getFirstIdx() || idx >= chatLog.getNextIdx()) {
+        return 0;
+    }
+    const ChatLogItem& item = chatLog.at(idx);
+    const QString chat = f->getPublicKey().toString();
+    switch (item.getContentType()) {
+    case ChatLogItem::ContentType::message:
+        return autoDelete->expiresOf(Air::textEntryKey(chat, item.getSender().toString(),
+                                                       item.getTimestamp().toMSecsSinceEpoch()));
+    case ChatLogItem::ContentType::fileTransfer:
+        return autoDelete->expiresOf(
+            Air::fileEntryKey(chat, item.getContentAsFile().file.resumeFileId));
+    case ChatLogItem::ContentType::systemMessage:
+        break;
+    }
+    return 0;
+}
+
 AirDossierInfo ChatForm::dossierInfo() const
 {
     const ToxPk& friendPk = f->getPublicKey();
-    const QDateTime now = QDateTime::currentDateTime();
     const bool online = Status::isOnline(f->getStatus());
 
     AirDossierInfo info;
     info.locale = interfaceLocale();
     info.name = f->getDisplayedName();
-    info.statusMessage = f->getStatusMessage();
+    // KHANDAQ (task 27, docs/DESIGN-emoji.md): the status as drawn, without the emoji the rules hide.
+    info.statusMessage = EmojiShown::drawn(f->getStatusMessage()).trimmed();
     info.tone = Air::toneIndex(friendPk.toString());
     info.photo = photo;
     info.publicKey = friendPk.toString();
+    info.address = airLocal ? airLocal->contactAddress(friendPk) : QString();
     const Air::Reach reach = airSource ? airSource->reachOf(*f)
                              : online  ? Air::Reach::direct()
                                        : Air::Reach::awayLongAgo();
     info.link = Air::linkState(reach);
-    const QSet<qint64> hours = airLocal ? airLocal->hours(friendPk) : QSet<qint64>();
-    info.strip = Air::DayStrip::make(hours, now);
-    info.liveNow = online;
-    info.hasBest = Air::bestHours(hours, now, &info.bestFrom, &info.bestTo);
-    info.muted = airLocal && airLocal->isMuted(friendPk);
+    info.network = airSource ? airSource->networkState() : Air::NetworkState::Direct;
+    // KHANDAQ (10.12.2026, docs/SOUNDS.md rule 11): until when it is muted, and its sound.
+    if (airLocal) {
+        info.mutedUntil = airLocal->mutedUntil(friendPk);
+        info.chatSound = airLocal->chatSound(friendPk);
+    }
+    info.wallpaper = AirWallpaperPage::chatValueOf(settings.getDrawnChatWallpaperOf(wallpaperKey()));
+    info.waiting = queueLog ? static_cast<int>(queueLog->queuedMessages().size()) : 0;
+    // KHANDAQ (task 31, docs/AUTO-DELETE.md sections 9 and 11): the timer and the notice under it.
+    if (autoDelete) {
+        const Air::AutoDelete::Held held = autoDelete->held(friendPk.toString());
+        info.autoDelete = held.timer.version > 0 ? held.timer.period : 0;
+        info.autoDeleteNotice = Air::AutoDelete::noticeOf(held, QDateTime::currentMSecsSinceEpoch());
+        info.autoDeleteNoticeTurnsAtMs =
+            !held.confirmed && held.sentAtMs > 0 ? held.sentAtMs + Air::AutoDelete::unconfirmedAfterMs : 0;
+    }
     const QDateTime verified = airLocal ? airLocal->verifiedAt(friendPk) : QDateTime();
     if (verified.isValid()) {
-        info.verifiedDate = AirStrings::latinDigits(info.locale.toString(verified.toLocalTime().date(),
-                                                                         QLocale::LongFormat),
-                                                    info.locale);
-    }
-
-    // The files of the latest part of the conversation, newest first.
-    const size_t first = chatLog.getFirstIdx().get();
-    const size_t next = chatLog.getNextIdx().get();
-    const size_t start = std::max(first, next > DOSSIER_FILE_WINDOW ? next - DOSSIER_FILE_WINDOW : 0);
-    for (size_t index = next; index-- > start;) {
-        const ChatLogItem& item = chatLog.at(ChatLogIdx(index));
-        if (item.getContentType() != ChatLogItem::ContentType::fileTransfer) {
-            continue;
-        }
-        const ToxFile& file = item.getContentAsFile().file;
-        AirDossierFile entry;
-        entry.name = file.fileName;
-        // Only a finished file is on this computer to open.
-        entry.path = file.status == ToxFile::FINISHED ? file.filePath : QString();
-        entry.size = static_cast<qint64>(file.progress.getFileSize());
-        info.files.append(entry);
+        const QString date =
+            info.locale.toString(verified.toLocalTime().date(), QLocale::LongFormat);
+        info.verifiedDate = AirStrings::localDigits(date, info.locale);
     }
     return info;
 }
@@ -552,6 +856,13 @@ void ChatForm::editQueued(qint64 id)
     if (!queueLog) {
         return;
     }
+    // KHANDAQ (parity MSG-03, X-9 3.1): a text that never left changes where it waits, under
+    // "Editing", as Edit of its menu changes it.
+    ChatLogIdx waiting{0};
+    if (queueLog->queuedIdx(id, &waiting) && editWayOf(waiting) == Air::EditWay::InPlace) {
+        startEdit(waiting);
+        return;
+    }
     for (const ChatHistory::QueuedMessage& message : queueLog->queuedMessages()) {
         if (message.outboxId != id) {
             continue;
@@ -559,16 +870,24 @@ void ChatForm::editQueued(qint64 id)
         // KHANDAQ (0.2.58): a reply comes back as it was written: its quote over the field, its
         // words in it.
         Air::ReplyMeta reply;
-        const bool replied = !message.isAction && Air::readReplyHead(message.text, &reply);
-        const QString words =
-            replied ? message.text.mid(Air::replyHeadLength(message.text)) : message.text;
+        // The head in the form replyHead writes, its words after it (replyHeadLength).
+        const int headLength = message.isAction ? 0 : Air::replyHeadLength(message.text);
+        const bool replied = headLength > 0 && Air::readReplyHead(message.text, &reply);
+        const QString words = replied ? message.text.mid(headLength) : message.text;
         const QString text = message.isAction ? ChatForm::ACTION_PREFIX + words : words;
+        // KHANDAQ (28.11.2026): an edit of a sent message gives the field back first.
+        endEdit();
         // The message comes back into the field; a draft already there stays in front of it.
         queueLog->cancelQueuedMessage(id);
         if (replied) {
             const bool self = reply.authorKey == Air::keyTail(core.getSelfPublicKey().toString());
+            // KHANDAQ (02.12.2026, inbox #115): as it goes out now, and named as startReply does.
+            reply = Air::sentHead(reply, self);
             const bool person = reply.authorKey == Air::keyTail(f->getPublicKey().toString());
-            quotePreview->setReply(reply, person ? f->getDisplayedName() : reply.authorName, self);
+            quotePreview->setReply(reply,
+                                   person && !reply.authorName.isEmpty() ? f->getDisplayedName()
+                                                                         : reply.authorName,
+                                   self);
         }
         const QString draft = msgEdit->toPlainText();
         msgEdit->setPlainText(draft.isEmpty() ? text : draft + QLatin1Char('\n') + text);
@@ -596,7 +915,8 @@ void ChatForm::retryQueued(qint64 id)
             // KHANDAQ (0.2.57): with the msgV3 id it went with, so that a phone that got it after
             // all keeps one copy; the time is new.
             const Message again{message.isAction, message.text, QDateTime(),
-                                ExtensionSet(),   {},           message.msgV3Id};
+                                ExtensionSet(),   {},           message.msgV3Id,
+                                QDateTime()};
             queueLog->cancelQueuedMessage(id);
             messageDispatcher.resendMessage(again);
             emit updateFriendActivity(*f);
@@ -628,6 +948,212 @@ void ChatForm::reactTo(ChatLogIdx idx, const QString& emoji)
     key.prepend(static_cast<char>(anchor == Air::MessageEffect::Anchor::Text ? 1 : 2));
     pendingReactions.insert(key, PendingReaction{anchor, id, own});
     sendPendingReactions();
+    const ChatLogItem& item = chatLog.at(idx);
+    if (!own.isEmpty() && item.getSender() == f->getPublicKey()) {
+        const bool file = anchor == Air::MessageEffect::Anchor::File;
+        emit reactionAdded(id, own,
+                           file ? Air::PushPreview::fileKind(item.getContentAsFile().file.fileName)
+                                : QStringLiteral("text"),
+                           file ? QString() : Air::plainMessageBody(item.getContentAsMessage().message.content).trimmed());
+    }
+}
+
+bool ChatForm::canEdit(ChatLogIdx idx) const
+{
+    return editWayOf(idx) != Air::EditWay::None;
+}
+
+Air::EditWay ChatForm::editWayOf(ChatLogIdx idx) const
+{
+    if (idx < chatLog.getFirstIdx() || idx >= chatLog.getNextIdx()
+        || chatLog.at(idx).getContentType() != ChatLogItem::ContentType::message) {
+        return Air::EditWay::None;
+    }
+    using State = Air::EditFacts::State;
+    State state = State::Reached;
+    switch (chatLog.at(idx).getContentAsMessage().state) {
+    case MessageState::complete:
+        break;
+    case MessageState::broken:
+        state = State::Failed;
+        break;
+    case MessageState::pending:
+        state = queueLog && queueLog->waitsUnsent(idx) ? State::Queued : State::Left;
+        break;
+    }
+    // A msgV3 hash.
+    constexpr int anchorBytes = 32;
+    return editWayOfText(idx, Air::EditFacts::Chat::Person, state, anchorBytes);
+}
+
+bool ChatForm::changeInPlace(ChatLogIdx idx, const QString& raw)
+{
+    return queueLog && queueLog->changeQueued(idx, raw);
+}
+
+void ChatForm::sendEdit(ChatLogIdx idx, const QString& raw)
+{
+    const QByteArray id = chatLog.at(idx).getContentAsMessage().message.wireId;
+    const quint32 now = static_cast<quint32>(QDateTime::currentSecsSinceEpoch());
+    const QByteArray packet = Air::friendEditPacket(id, now, raw);
+    if (packet.isEmpty() || !chatLog.editOwnText(idx, raw, now)) {
+        return;
+    }
+    // The newest edit of a text goes: an older one that waits goes no more.
+    pendingEdits.insert(id, packet);
+    sendPendingEdits();
+    // One that waits for them waits across a restart too (Android edit_pending).
+    if (pendingEdits.contains(id) && airLocal) {
+        airLocal->keepPendingEdit(f->getPublicKey(), packet);
+    }
+}
+
+void ChatForm::sendPendingEdits()
+{
+    for (auto it = pendingEdits.begin(); it != pendingEdits.end();) {
+        if (!core.sendFriendLosslessPacket(f->getId(), it.value())) {
+            // Offline: the others would not go either, and all go once they are online.
+            // KHANDAQ (28.11.2026, review): online, toxcore had no room for it now: they go again
+            // a while later, until they went.
+            if (Status::isOnline(f->getStatus())) {
+                editRetry.start(Air::editRetryMs(QRandomGenerator::global()->generateDouble()));
+            }
+            return;
+        }
+        if (airLocal) {
+            airLocal->dropPendingEdit(f->getPublicKey(), it.key());
+        }
+        it = pendingEdits.erase(it);
+    }
+}
+
+Air::DeleteFacts ChatForm::deleteFacts(ChatLogIdx idx) const
+{
+    // A msgV3 id, or a Tox file id: what packet 187 names.
+    constexpr int anchorBytes = 32;
+    Air::DeleteFacts facts = GenericChatForm::deleteFacts(idx);
+    Air::MessageEffect::Anchor anchor = Air::MessageEffect::Anchor::Text;
+    QByteArray id;
+    facts.anchored = reactionAnchorOf(idx, &anchor, &id) && id.size() == anchorBytes;
+    return facts;
+}
+
+void ChatForm::deleteEntries(const std::vector<ChatLogIdx>& entries, bool everyone)
+{
+    if (everyone) {
+        const quint32 now = static_cast<quint32>(QDateTime::currentSecsSinceEpoch());
+        QVector<QByteArray> ids;
+        for (const ChatLogIdx idx : entries) {
+            Air::MessageEffect::Anchor anchor = Air::MessageEffect::Anchor::Text;
+            QByteArray id;
+            const Air::DeleteFacts facts = deleteFacts(idx);
+            if (!facts.ours || !facts.anchored || !reactionAnchorOf(idx, &anchor, &id)) {
+                continue;
+            }
+            const QByteArray packet = Air::friendDeletePacket(anchor, id, now);
+            if (!packet.isEmpty()) {
+                // It takes the place of an edit of the same message that waits.
+                pendingEdits.insert(id, packet);
+                ids.append(id);
+            }
+        }
+        sendPendingEdits();
+        // One that waits for them waits across a restart too, as an edit does.
+        for (const QByteArray& id : ids) {
+            if (pendingEdits.contains(id) && airLocal) {
+                airLocal->keepPendingEdit(f->getPublicKey(), pendingEdits.value(id));
+            }
+        }
+    }
+    GenericChatForm::deleteEntries(entries, everyone);
+}
+
+Air::MessageFooter ChatForm::menuFooter(ChatLogIdx idx) const
+{
+    const ChatLogItem& item = chatLog.at(idx);
+    Air::FooterFacts facts;
+    facts.ours = item.getSender() == core.getSelfPublicKey();
+    facts.personal = true;
+    // KHANDAQ (parity MSG-30): the words of the mark the log shows on it, the read receipt in it.
+    facts.mark = chatWidget->markAt(idx);
+    if (airLocal) {
+        const ToxPk& friendPk = f->getPublicKey();
+        const qint64 timeMs = item.getTimestamp().toMSecsSinceEpoch();
+        facts.readAtMs = airLocal->readAt(friendPk, timeMs);
+        facts.deliveredAtMs = airLocal->deliveredAt(friendPk, timeMs);
+    }
+    return Air::messageFooter(facts);
+}
+
+bool ChatForm::stopInTransit(ChatLogIdx idx)
+{
+    const ChatLogItem& item = chatLog.at(idx);
+    if (item.getContentType() == ChatLogItem::ContentType::message) {
+        // A text of ours in the queue: it goes from the log and from the queue, and never leaves
+        // again; the history drops its row at the next start (ChatHistory::takeBackQueued).
+        return item.getSender() == core.getSelfPublicKey()
+               && item.getContentAsMessage().state == MessageState::pending && queueLog
+               && queueLog->takeBackQueued(idx);
+    }
+    if (item.getContentType() != ChatLogItem::ContentType::fileTransfer) {
+        return false;
+    }
+    const ToxFile& file = item.getContentAsFile().file;
+    CoreFile* const coreFile = core.getCoreFile();
+    switch (Air::fileStopOnDelete(file.direction == ToxFile::RECEIVING, file.status)) {
+    case Air::FileStop::None:
+        break;
+    case Air::FileStop::CancelSending:
+        coreFile->cancelFileSend(file.friendId, file.fileNum);
+        break;
+    case Air::FileStop::Decline:
+        coreFile->rejectFileRecvRequest(file.friendId, file.fileNum);
+        break;
+    case Air::FileStop::CancelReceiving:
+        coreFile->cancelFileRecv(file.friendId, file.fileNum);
+        break;
+    }
+    return false;
+}
+
+void ChatForm::noteDelivery(ChatLogIdx idx)
+{
+    if (!airLocal || idx < chatLog.getFirstIdx() || idx >= chatLog.getNextIdx()) {
+        return;
+    }
+    const ChatLogItem& item = chatLog.at(idx);
+    if (item.getSender() != core.getSelfPublicKey()) {
+        return;
+    }
+    bool delivered = false;
+    bool failed = false;
+    switch (item.getContentType()) {
+    case ChatLogItem::ContentType::message: {
+        const MessageState state = item.getContentAsMessage().state;
+        delivered = state == MessageState::complete;
+        failed = state == MessageState::broken;
+        break;
+    }
+    case ChatLogItem::ContentType::fileTransfer: {
+        const ToxFile& file = item.getContentAsFile().file;
+        if (file.direction != ToxFile::SENDING) {
+            return;
+        }
+        delivered = file.status == ToxFile::FINISHED;
+        failed = file.status == ToxFile::BROKEN || file.status == ToxFile::CANCELED;
+        break;
+    }
+    case ChatLogItem::ContentType::systemMessage:
+        return;
+    }
+    if (failed) {
+        onItsWay.erase(idx);
+    } else if (!delivered) {
+        onItsWay.insert(idx);
+    } else if (onItsWay.erase(idx) > 0) {
+        airLocal->noteDelivered(f->getPublicKey(), item.getTimestamp().toMSecsSinceEpoch(),
+                                QDateTime::currentMSecsSinceEpoch());
+    }
 }
 
 void ChatForm::sendPendingReactions()
@@ -654,10 +1180,10 @@ GenericChatForm::ReplyAuthor ChatForm::replyAuthorOf(const ChatLogItem& item) co
         return author;
     }
     // The name the person gave themselves, which the others know too, not the one this device
-    // gives them (iOS sends the same).
+    // gives them (iOS sends the same). KHANDAQ (names, 30.11.2026): cleaned, and never the
+    // fallback label, which is only shown (NAMES.md §5.2): no name goes as none.
     author.key = f->getPublicKey();
-    const QString own = f->getUserName().trimmed();
-    author.name = own.isEmpty() ? f->getDisplayedName() : own;
+    author.name = Names::cleanIncomingName(f->rawNameForStorage());
     return author;
 }
 
@@ -697,22 +1223,32 @@ void ChatForm::onExtensionSupportChanged(ExtensionSet extensions)
 
 void ChatForm::onTextEditChanged()
 {
-    if (!settings.getTypingNotification()) {
-        if (isTyping) {
-            isTyping = false;
-            core.sendTyping(f->getId(), false);
-        }
-
+    // KHANDAQ (task 28): an edit of a sent message is no typing, as on iOS.
+    if (!settings.getTypingNotification() || isEditing()) {
+        stopTyping();
         return;
     }
-    bool isTypingNow = !msgEdit->toPlainText().trimmed().isEmpty();
+    // KHANDAQ (parity 28.11.2026): from the start of the field to its first word, not all of it.
+    bool isTypingNow = !msgEdit->isBlank();
     if (isTyping != isTypingNow) {
         core.sendTyping(f->getId(), isTypingNow);
-        if (isTypingNow) {
-            typingTimer.start(TYPING_NOTIFICATION_DURATION);
-        }
-
         isTyping = isTypingNow;
+    }
+    // KHANDAQ (task 28): typing ends a while after the last change of the field, not the first, so
+    // that it does not drop every few seconds while the person goes on typing.
+    if (isTypingNow) {
+        typingTimer.start(TYPING_NOTIFICATION_DURATION);
+    } else {
+        typingTimer.stop();
+    }
+}
+
+void ChatForm::stopTyping()
+{
+    typingTimer.stop();
+    if (isTyping) {
+        isTyping = false;
+        core.sendTyping(f->getId(), false);
     }
 }
 
@@ -750,52 +1286,207 @@ QString ChatForm::voiceRefusal() const
     if (Status::isOnline(f->getStatus())) {
         return QString();
     }
-    return AirStrings::text(AirText::VoiceOffline).arg(Air::shortName(f->getDisplayedName()));
+    return AirStrings::text(AirText::VoiceOffline)
+        .arg(Names::isolate(Air::shortName(f->getDisplayedName())));
 }
 
 void ChatForm::sendLocalFiles(const QStringList& paths)
+{
+    sendFilesAsChosen(paths, QString(), false);
+}
+
+void ChatForm::sendWordsAfterFile(bool isAction, const QString& words, const QString& path)
+{
+    // A file that was refused, or is not this Send's, leaves the words to go at once.
+    if (!wordsAfterFiles.hold(path, isAction, words)) {
+        messageDispatcher.sendMessage(isAction, words);
+        return;
+    }
+    wordsAfterWait.start();
+}
+
+void ChatForm::sendWordsOfEnteredFiles()
+{
+    QStringList entered;
+    for (auto it = offeredNotEntered.cbegin(); it != offeredNotEntered.cend(); ++it) {
+        // The entry of a file just offered stands among the last ones of the log.
+        constexpr int lookBack = 100;
+        int looked = 0;
+        for (ChatLogIdx idx = chatLog.getNextIdx(); idx > chatLog.getFirstIdx() && looked < lookBack; ++looked) {
+            idx = idx - 1;
+            const ChatLogItem& item = chatLog.at(idx);
+            if (item.getContentType() == ChatLogItem::ContentType::fileTransfer
+                && item.getContentAsFile().file.resumeFileId == it.value()) {
+                entered.append(it.key());
+                break;
+            }
+        }
+    }
+    for (const QString& path : entered) {
+        offeredNotEntered.remove(path);
+        sendWaitedWords(wordsAfterFiles.started(path));
+    }
+}
+
+void ChatForm::sendWaitedWords(const QVector<Air::WordsAfterFile::Words>& words)
+{
+    if (!wordsAfterFiles.waiting()) {
+        // Nothing waits for an entry any more: the offers awaited are of no words.
+        wordsAfterWait.stop();
+        offeredNotEntered.clear();
+    }
+    for (const Air::WordsAfterFile::Words& one : words) {
+        if (!one.wireId.isEmpty()) {
+            // KHANDAQ (inbox #171): the line of a forwarded file, under the tag of its line.
+            messageDispatcher.sendAlbumCaption(one.text, one.wireId, one.fileId);
+        } else {
+            messageDispatcher.sendMessage(one.isAction, one.text);
+        }
+    }
+}
+
+void ChatForm::sendPreparedAlbum(const QStringList& paths, const QString& caption, bool asAlbum)
+{
+    sendFilesAsChosen(paths, caption, asAlbum);
+}
+
+void ChatForm::sendForwardedWithLine(const QStringList& paths, const QString& line, bool asAlbum)
+{
+    sendFilesAsChosen(paths, line, asAlbum, QByteArray(), true);
+}
+
+void ChatForm::sendCircle(const QString& path, const QByteArray& tag)
+{
+    sendFilesAsChosen(QStringList{path}, QString(), false, tag);
+}
+
+bool ChatForm::offersCircles() const
+{
+    return true;
+}
+
+void ChatForm::sendFilesAsChosen(const QStringList& paths, const QString& caption, bool asAlbum,
+                                 const QByteArray& fileId, bool forwardLine)
 {
     if (paths.isEmpty()) {
         return;
     }
 
+    // KHANDAQ (MED-07): only the files of this Send may hold its words back (sendWordsAfterFile).
+    wordsAfterFiles.newSend();
     // Every refusal is said, in one dialog for all the files chosen.
     const QLocale locale = interfaceLocale();
     const QString person = Air::shortName(f->getDisplayedName());
     QStringList refusals;
+    // KHANDAQ (30.11.2026): the files that pass go after the checks of all of them, so that an
+    // album is made of those that go (DESIGN-media-albums.md 2.5).
+    struct Going
+    {
+        QString path;
+        QString name;
+        qint64 size;
+    };
+    QVector<Going> going;
     for (const QString& path : paths) {
         QFile file(path);
-        const QString fileName = QFileInfo(path).fileName();
+        const QString fileName = sendNameOf(path);
         if (!file.exists() || !file.open(QIODevice::ReadOnly) || file.isSequential()) {
-            refusals.append(AirStrings::text(AirText::FileUnreadable).arg(fileName));
+            refusals.append(AirStrings::text(AirText::FileUnreadable).arg(Names::isolate(fileName)));
             continue;
         }
         file.close();
 
         const qint64 filesize = file.size();
         if (filesize <= 0) {
-            refusals.append(AirStrings::text(AirText::FileEmpty).arg(fileName));
+            refusals.append(AirStrings::text(AirText::FileEmpty).arg(Names::isolate(fileName)));
             continue;
         }
         if (static_cast<quint64>(filesize) > KHANDAQ_MAX_FILE_TRANSFER_BYTES) {
             refusals.append(
-                AirStrings::text(AirText::FileTooLarge)
-                    .arg(fileName, AirStrings::byteSizeText(Air::fileLimitShownBytes, locale)));
+                AirStrings::fileTooLargeText(fileName, filesize, Air::fileLimitShownBytes, locale));
             continue;
         }
         if (!Status::isOnline(f->getStatus())) {
             // A Tox file goes only while both are online, and this client keeps no queue of files:
-            // the transfer would break at once.
-            refusals.append(AirStrings::text(AirText::FileOffline).arg(person));
+            // the transfer would break at once. KHANDAQ (UX-1, 03.12.2026): while our own node is
+            // not online, the person's presence is not known: its state is the reason. One that
+            // toxcore takes while it still counts them online waits for them (CoreFile).
+            const Air::NetworkState self =
+                airSource ? airSource->networkState() : Air::NetworkState::Direct;
+            refusals.append(Air::nodeOnline(self)
+                                ? AirStrings::text(AirText::FileOffline).arg(Names::isolate(person))
+                                : AirStrings::networkTitle(self));
+            going.clear();
             break;
         }
-        core.getCoreFile()->sendFile(f->getId(), fileName, path, filesize);
+        going.append({path, fileName, filesize});
     }
-    if (!refusals.isEmpty()) {
-        refusals.removeDuplicates();
-        AirDialog::notice(this, AirStrings::text(AirText::FileNotSentTitle),
-                          refusals.join(QLatin1Char('\n')));
+
+    QStringList names;
+    for (const Going& file : going) {
+        names.append(file.name);
     }
+    Air::Album::Plan album = asAlbum ? Air::Album::plan(names, caption) : Air::Album::Plan();
+    const bool grouped = album.itemIds.size() == going.size() && !going.isEmpty();
+    // KHANDAQ (inbox #171, DESIGN-forward-multi.md 5.1): a forward with its line: an album under
+    // tags that say so, its caption its line; a file alone under the forward tag of a new forward
+    // id, its line after it under the tag of the line.
+    QByteArray lineId;
+    QByteArray alone = going.size() == 1 ? fileId : QByteArray();
+    if (forwardLine && grouped) {
+        for (QByteArray& item : album.itemIds) {
+            item = Air::FileLine::forwardedAlbum(item);
+        }
+        album.captionId = Air::FileLine::forwardedAlbum(album.captionId);
+    } else if (forwardLine && going.size() == 1) {
+        const QByteArray forwardId = Air::FileLine::newForwardId();
+        alone = Air::FileLine::makeTag(forwardId, Air::FileLine::fileIndex);
+        lineId = Air::FileLine::makeTag(forwardId, Air::FileLine::lineIndex);
+    }
+    // KHANDAQ (28.11.2026): the reply that waits goes with the first file that goes.
+    QString replyHeader = fileReplyHeader();
+    bool sentAny = false;
+    for (int i = 0; i < going.size(); ++i) {
+        const Going& file = going.at(i);
+        // KHANDAQ (MED-07): the words of the Send may wait for this offer (sendWordsAfterFile).
+        wordsAfterFiles.offered(file.path);
+        core.getCoreFile()->sendFile(f->getId(), grouped ? album.names.at(i) : file.name,
+                                     file.path, file.size,
+                                     grouped ? album.itemIds.at(i) : alone, replyHeader);
+        sentAny = true;
+        if (!replyHeader.isEmpty()) {
+            replyHeader.clear();
+            fileReplySent();
+        }
+    }
+    const QString words = caption.trimmed();
+    if (sentAny && !words.isEmpty()) {
+        if (grouped && !album.captionId.isEmpty()) {
+            messageDispatcher.sendAlbumCaption(words, album.captionId, album.itemIds.last());
+        } else if (!lineId.isEmpty()) {
+            // The line of a forwarded file, by the tag of its line as its msgV3 id. KHANDAQ (the
+            // pass by hand of 15.12.2026): after the entry of its file, as the words of a Send are
+            // (sendWordsAfterFile), so that it stands under the picture as its caption, here and
+            // on the person's device: it went before the file's offer, and stood over it.
+            Air::WordsAfterFile::Words line;
+            line.text = words;
+            line.wireId = lineId;
+            line.fileId = alone;
+            if (wordsAfterFiles.hold(going.last().path, line)) {
+                wordsAfterWait.start();
+            } else {
+                messageDispatcher.sendAlbumCaption(words, lineId, alone);
+            }
+        } else {
+            // KHANDAQ (MED-07): after the entry of the last file, which they caption.
+            sendWordsAfterFile(false, words, going.last().path);
+        }
+    }
+    // KHANDAQ (sounds, 29.11.2026): the files chosen at once are one send.
+    if (sentAny) {
+        personSent();
+    }
+    sayFilesNotSent(refusals);
 }
 
 void ChatForm::onAvInvite(uint32_t friendId, bool video)
@@ -805,7 +1496,7 @@ void ChatForm::onAvInvite(uint32_t friendId, bool video)
     }
 
     // Their call ends a wait for them, and a voice note that plays.
-    waitingToCall = false;
+    setWaitingToCall(false);
     AirVoicePlayer::instance().stop();
     callIncoming = true;
     lastCallIsVideo = video;
@@ -835,7 +1526,12 @@ void ChatForm::onAvStart(uint32_t friendId, bool video)
     }
 
     emit stopNotification();
+    emit callConnectedNotification();
     startCounter();
+    // KHANDAQ (CALL-04, 13.12.2026): what the small window of the call shows of it.
+    CoreAV* const av = core.getAv();
+    callBand->setVideo(video, av->isCallCameraOff(friendId));
+    callBand->setRemoteVideo(video ? av->getVideoSourceFromCall(static_cast<int>(friendId)) : nullptr);
     callBand->setPhase(AirCallBand::Phase::Active, Air::shortName(f->getDisplayedName()));
     updateCallButtons();
 }
@@ -851,15 +1547,17 @@ void ChatForm::onAvEnd(uint32_t friendId, bool error)
         netcam->showNormal();
     }
 
-    emit stopNotification();
-    emit endCallNotification();
     // One entry says how the call went: its length once answered, else missed or no answer.
     const bool answered = callDurationTimer != nullptr;
     const AirCallBand::Phase phase = callBand->phase();
+    emit stopNotification();
+    emit endCallNotification(answered, phase == AirCallBand::Phase::Outgoing);
     if (answered || phase == AirCallBand::Phase::Incoming || phase == AirCallBand::Phase::Outgoing) {
         recordCall(answered, error);
     }
     stopCounter();
+    callBand->setVideo(false, false);
+    callBand->setRemoteVideo(nullptr);
     callBand->setPhase(AirCallBand::Phase::None);
     updateCallButtons();
     hideNetcam();
@@ -974,6 +1672,8 @@ void ChatForm::placeCall(bool video)
             // toxav knew before the list did: the same offer as for someone shown offline.
             askToWait(video);
         } else {
+            // KHANDAQ (sounds, 29.11.2026): our call failed, which call_ended says as well.
+            emit endCallNotification(false, true);
             showCallFailure(this, false, error, Air::shortName(f->getDisplayedName()));
         }
         updateCallButtons();
@@ -984,14 +1684,16 @@ void ChatForm::placeCall(bool video)
     updateCallButtons();
     emit outgoingNotification();
     emit updateFriendActivity(*f);
+    emit callPlaced();
 }
 
 void ChatForm::askToWait(bool video)
 {
     const QPointer<ChatForm> self(this);
     const QString person = Air::shortName(f->getDisplayedName());
-    AirDialog::confirm(this, AirStrings::text(AirText::CallOfflineTitle).arg(person),
-                       AirStrings::text(AirText::CallOfflineWait),
+    // KHANDAQ (NOT-03): the words say a signal goes to their phone when one can, as on the phones.
+    AirDialog::confirm(this, AirStrings::text(AirText::CallOfflineTitle).arg(Names::isolate(person)),
+                       AirStrings::text(wakesPhone() ? AirText::CallOfflineWaitWake : AirText::CallOfflineWait),
                        AirStrings::text(AirText::CallWaitAction), AirDialog::Verb::Ink, [self, video] {
                            ChatForm* const form = self.data();
                            if (!form) {
@@ -1002,8 +1704,9 @@ void ChatForm::askToWait(bool video)
                                form->placeCall(video);
                                return;
                            }
-                           form->waitingToCall = true;
+                           form->setWaitingToCall(true);
                            form->waitingVideo = video;
+                           form->callBand->setWakeNote(form->wakesPhone());
                            form->callBand->setPhase(AirCallBand::Phase::Waiting,
                                                     Air::shortName(form->f->getDisplayedName()));
                            form->updateCallButtons();
@@ -1012,11 +1715,45 @@ void ChatForm::askToWait(bool video)
 
 void ChatForm::cancelWaiting()
 {
-    waitingToCall = false;
+    setWaitingToCall(false);
     if (callBand->phase() == AirCallBand::Phase::Waiting) {
         callBand->setPhase(AirCallBand::Phase::None);
     }
     updateCallButtons();
+}
+
+void ChatForm::setWaitingToCall(bool waiting)
+{
+    if (waiting == waitingToCall) {
+        return;
+    }
+    waitingToCall = waiting;
+    waitingSinceMs = waiting ? QDateTime::currentMSecsSinceEpoch() : 0;
+    emit callWaitChanged();
+}
+
+qint64 ChatForm::callWaitSinceMs() const
+{
+    return waitingToCall ? waitingSinceMs : 0;
+}
+
+void ChatForm::setCanWakePhone(std::function<bool()> canWake)
+{
+    canWakePhone = std::move(canWake);
+    refreshQueue();
+}
+
+void ChatForm::wakePhoneChanged()
+{
+    refreshQueue();
+    if (callBand->phase() == AirCallBand::Phase::Waiting) {
+        callBand->setWakeNote(wakesPhone());
+    }
+}
+
+bool ChatForm::wakesPhone() const
+{
+    return canWakePhone && canWakePhone();
 }
 
 void ChatForm::answerIncoming(bool video)
@@ -1095,7 +1832,9 @@ void ChatForm::recordCall(bool answered, bool error)
         addSystemInfoMessage(QDateTime::currentDateTime(),
                              error ? SystemMessageType::unexpectedCallEnd : SystemMessageType::callEnd,
                              Air::answeredCallArgs(name, seconds,
-                                                   secondsToDHMS(static_cast<quint32>(seconds))));
+                                                   secondsToDHMS(static_cast<quint32>(seconds)),
+                                                   callIncoming ? Air::Caller::Them
+                                                                : Air::Caller::Us));
     } else {
         addSystemInfoMessage(QDateTime::currentDateTime(),
                              callIncoming ? SystemMessageType::incomingCall
@@ -1131,11 +1870,20 @@ void ChatForm::onVolMuteToggle()
     updateMuteVolButton();
 }
 
+void ChatForm::onCameraToggle()
+{
+    CoreAV* av = core.getAv();
+    av->setCallCameraOff(f->getId(), !av->isCallCameraOff(f->getId()));
+    updateCameraButton();
+}
+
 void ChatForm::onFriendStatusChanged(const ToxPk& friendPk, Status::Status status)
 {
     // Disable call buttons if friend is offline
     assert(friendPk == f->getPublicKey());
     std::ignore = friendPk;
+    // The friend holds the new status too.
+    std::ignore = status;
 
     const bool online = Status::isOnline(f->getStatus());
     if (!online) {
@@ -1146,27 +1894,24 @@ void ChatForm::onFriendStatusChanged(const ToxPk& friendPk, Status::Status statu
     updateCallButtons();
     // Our waiting messages leave the tray for the transcript when the person comes online, and
     // go back into it when they leave.
-    chatWidget->setPersonOnline(online);
+    chatWidget->setPersonOnline(personReachable());
     refreshQueue();
     refreshHead();
 
-    // KHANDAQ (0.2.63): our reactions that waited for them go.
+    // KHANDAQ (0.2.63): our reactions that waited for them go; KHANDAQ (28.11.2026): our edits too.
     if (online) {
         sendPendingReactions();
+        sendPendingEdits();
     }
 
     // Wait and call: the call starts by itself once they are online.
     if (online && waitingToCall) {
-        waitingToCall = false;
+        setWaitingToCall(false);
         callBand->setPhase(AirCallBand::Phase::None);
         placeCall(waitingVideo);
     }
-
-    if (settings.getStatusChangeNotificationEnabled()) {
-        QString fStatus = Status::getTitle(status);
-        addSystemInfoMessage(QDateTime::currentDateTime(), SystemMessageType::peerStateChange,
-                             {f->getDisplayedName(), fStatus});
-    }
+    // KHANDAQ (task 19C, SET-09): a status change says itself in the head of the chat and in the
+    // list, as on the phones; the chat gets no line for it any more.
 }
 
 void ChatForm::onFriendTypingChanged(quint32 friendId, bool isTyping_)
@@ -1213,6 +1958,8 @@ std::unique_ptr<NetCamView> ChatForm::createNetcam()
     connect(view.get(), &NetCamView::videoCallEnd, this, &ChatForm::onVideoCallTriggered);
     connect(view.get(), &NetCamView::volMuteToggle, this, &ChatForm::onVolMuteToggle);
     connect(view.get(), &NetCamView::micMuteToggle, this, &ChatForm::onMicMuteToggle);
+    connect(view.get(), &NetCamView::cameraToggle, this, &ChatForm::onCameraToggle);
+    view->updateCameraButton(av->isCallCameraOff(friendId));
     return view;
 }
 
@@ -1250,6 +1997,13 @@ void ChatForm::dropEvent(QDropEvent* ev)
     // A dropped file goes the way of a chosen one: listed first, with the same refusals in words.
     if (!paths.isEmpty()) {
         askToSendFiles(paths);
+    }
+}
+
+void ChatForm::showDossier()
+{
+    if (!dossier->isOpen()) {
+        toggleDossier();
     }
 }
 
@@ -1303,6 +2057,17 @@ void ChatForm::updateMuteVolButton()
     if (netcam) {
         netcam->updateMuteVolButton(outputMuted);
     }
+}
+
+void ChatForm::updateCameraButton()
+{
+    const CoreAV* const av = core.getAv();
+    const bool off = av->isCallCameraOff(f->getId());
+    if (netcam) {
+        netcam->updateCameraButton(off);
+    }
+    // KHANDAQ (CALL-04, 13.12.2026): and the switch of the small window of the call.
+    callBand->setVideo(av->isCallVideoEnabled(f), off);
 }
 
 void ChatForm::startCounter()
@@ -1363,15 +2128,29 @@ void ChatForm::reloadTheme()
 void ChatForm::showEvent(QShowEvent* event)
 {
     GenericChatForm::showEvent(event);
+    // KHANDAQ (inbox #81): the groups were not followed while the conversation was hidden.
+    headLater.start();
+    headTicker.start();
 }
 
 void ChatForm::hideEvent(QHideEvent* event)
 {
+    // KHANDAQ (power, 01.12.2026): the ages in the head change with the clock only for whoever sees
+    // them; every chat's ticked twice a minute. What changes by itself still comes (headLater).
+    headTicker.stop();
+    // KHANDAQ (task 28): another chat opened ends our typing here at once; a window minimized (a
+    // hide of the system) leaves it to the field and its timer.
+    if (!event->spontaneous()) {
+        stopTyping();
+    }
     GenericChatForm::hideEvent(event);
 }
 
 void ChatForm::retranslateUi()
 {
+    // A person who gave no name is called in the new language ("Contact #A1B2C3"); before, the
+    // head kept the label of the language the profile opened in, and its tile's initial with it.
+    refreshName();
     refreshHead();
     refreshQueue();
     refreshCounter();

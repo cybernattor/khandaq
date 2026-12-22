@@ -21,8 +21,10 @@
 
 #include "src/core/toxid.h"
 #include "src/model/air/airlocation.h"
+#include "src/model/names/namerules.h"
 
 #include <QCollator>
+#include <QDateTime>
 #include <QHash>
 #include <QTextBoundaryFinder>
 
@@ -146,7 +148,7 @@ Filter filterFromName(const QString& name)
     return Filter::All;
 }
 
-NetworkState networkState(int toxConnection, bool networkReachable)
+NetworkState networkState(int toxConnection, bool networkReachable, bool restricted)
 {
     if (toxConnection == toxConnectionUdp) {
         return NetworkState::Direct;
@@ -154,7 +156,15 @@ NetworkState networkState(int toxConnection, bool networkReachable)
     if (toxConnection == toxConnectionTcp) {
         return NetworkState::Relay;
     }
-    return networkReachable ? NetworkState::Connecting : NetworkState::Offline;
+    if (!networkReachable) {
+        return NetworkState::Offline;
+    }
+    return restricted ? NetworkState::Restricted : NetworkState::Connecting;
+}
+
+bool nodeOnline(NetworkState state)
+{
+    return state == NetworkState::Direct || state == NetworkState::Relay;
 }
 
 // ---- reach --------------------------------------------------------------------------------------
@@ -210,6 +220,11 @@ Reach Reach::group(int online)
     return makeReach(Kind::Group, 0, std::max(0, online));
 }
 
+Reach Reach::unknown()
+{
+    return makeReach(Kind::Unknown, 0, 0);
+}
+
 Reach Reach::friendReach(int toxConnection, qint64 lastSeenSeconds, qint64 nowSeconds,
                          bool selfLinkSettling, qint64 askedSeconds)
 {
@@ -248,9 +263,18 @@ bool Reach::isLive() const
     case Kind::Pending:
     case Kind::Connecting:
     case Kind::Local:
+    case Kind::Unknown:
         break;
     }
     return false;
+}
+
+Reach Reach::whileOwnNode(bool nodeOnline) const
+{
+    if (nodeOnline || kind == Kind::Pending || kind == Kind::Local) {
+        return *this;
+    }
+    return unknown();
 }
 
 int Reach::messagesInTransit(int undelivered) const
@@ -274,14 +298,35 @@ Delivery seenDelivery(Delivery delivery, bool seen)
 
 QString draftWords(const QString& draft)
 {
-    // Lines and runs of spaces become one space, as in a message's preview.
-    QString words = draft.simplified();
-    if (words.size() > draftWordsLimit) {
-        int end = draftWordsLimit;
-        if (words.at(end - 1).isHighSurrogate()) {
-            --end;
+    // Lines and runs of spaces become one space, as in a message's preview (QString::simplified).
+    // KHANDAQ (parity 28.11.2026, Android #276): read only as far as the row goes, as the field
+    // asks at each key: a long text was simplified whole at each one.
+    QString words;
+    words.reserve(std::min(draft.size(), draftWordsLimit));
+    bool space = false;
+    int at = 0;
+    for (; at < draft.size() && words.size() < draftWordsLimit; ++at) {
+        const QChar character = draft.at(at);
+        if (character.isSpace()) {
+            space = !words.isEmpty();
+            continue;
         }
-        words.truncate(end);
+        if (space) {
+            words.append(QLatin1Char(' '));
+            space = false;
+            if (words.size() == draftWordsLimit) {
+                break;
+            }
+        }
+        words.append(character);
+    }
+    // Words go on past the limit: a character in two code units is not cut between them.
+    if (words.size() == draftWordsLimit && words.at(draftWordsLimit - 1).isHighSurrogate()) {
+        const auto more = std::find_if(draft.cbegin() + at, draft.cend(),
+                                       [](QChar character) { return !character.isSpace(); });
+        if (more != draft.cend()) {
+            words.chop(1);
+        }
     }
     return words;
 }
@@ -310,6 +355,8 @@ QString sectionName(SectionKind kind)
         return QStringLiteral("requests");
     case SectionKind::Pinned:
         return QStringLiteral("pinned");
+    case SectionKind::Chats:
+        return QStringLiteral("chats");
     case SectionKind::Live:
         return QStringLiteral("live");
     case SectionKind::Away:
@@ -333,6 +380,20 @@ SectionKind Entry::section() const
     return reach.isLive() ? SectionKind::Live : SectionKind::Away;
 }
 
+SectionKind sectionOf(const Entry& entry, bool presenceKnown)
+{
+    const SectionKind kind = entry.section();
+    if (!presenceKnown && (kind == SectionKind::Live || kind == SectionKind::Away)) {
+        return SectionKind::Chats;
+    }
+    return kind;
+}
+
+bool Entry::showsPin() const
+{
+    return pinned && (kind == EntryKind::Saved || pinIndex >= 0);
+}
+
 bool Entry::operator==(const Entry& other) const
 {
     return id == other.id && kind == other.kind && title == other.title && reach == other.reach
@@ -340,8 +401,10 @@ bool Entry::operator==(const Entry& other) const
            && lastDelivery == other.lastDelivery && timeText == other.timeText
            && activity == other.activity && transitCount == other.transitCount
            && unreadCount == other.unreadCount && isFavorite == other.isFavorite
-           && pinned == other.pinned && mentioned == other.mentioned
-           && photoKey == other.photoKey && tone == other.tone;
+           && pinned == other.pinned && pinIndex == other.pinIndex && mentioned == other.mentioned
+           && mentionCount == other.mentionCount && reactionCount == other.reactionCount
+           && reactionEmoji == other.reactionEmoji && photoKey == other.photoKey
+           && tone == other.tone;
 }
 
 bool Entry::operator!=(const Entry& other) const
@@ -563,6 +626,83 @@ bool rowOrder(const Entry& first, const Entry& second)
 }
 
 namespace {
+/** Saved Messages first, then the person's pins, then the product's. */
+int pinRank(const Entry& entry)
+{
+    if (entry.kind == EntryKind::Saved) {
+        return 0;
+    }
+    return entry.pinIndex >= 0 ? 1 : 2;
+}
+} // namespace
+
+bool pinnedOrder(const Entry& first, const Entry& second)
+{
+    const int firstRank = pinRank(first);
+    const int secondRank = pinRank(second);
+    if (firstRank != secondRank) {
+        return firstRank < secondRank;
+    }
+    if (firstRank == 1 && first.pinIndex != second.pinIndex) {
+        return first.pinIndex < second.pinIndex;
+    }
+    return rowOrder(first, second);
+}
+
+PinChange pinChat(QStringList* pins, const QString& chatId, bool pin)
+{
+    if (pins->contains(chatId) == pin) {
+        return PinChange::Same;
+    }
+    if (!pin) {
+        pins->removeAll(chatId);
+        return PinChange::Unpinned;
+    }
+    if (pins->size() >= pinnedChatsLimit) {
+        return PinChange::Full;
+    }
+    pins->prepend(chatId);
+    return PinChange::Pinned;
+}
+
+QStringList presentPins(const QStringList& pins, const QSet<QString>& present)
+{
+    QStringList kept;
+    for (const QString& chatId : pins) {
+        if (present.contains(chatId) && !kept.contains(chatId)) {
+            kept.append(chatId);
+        }
+    }
+    return kept;
+}
+
+void applyPins(QVector<Entry>* entries, const QStringList& pins, bool savedUnpinned)
+{
+    for (Entry& entry : *entries) {
+        if (entry.kind == EntryKind::Saved) {
+            entry.pinned = !savedUnpinned;
+            entry.pinIndex = -1;
+            continue;
+        }
+        if (entry.pinned && entry.pinIndex < 0) {
+            // Pinned by the product: no pin of the person moves it.
+            continue;
+        }
+        entry.pinIndex = static_cast<int>(pins.indexOf(entry.id));
+        entry.pinned = entry.pinIndex >= 0;
+    }
+}
+
+qint64 activityAfterRemoval(qint64 activityMs, qint64 goneMs, qint64 latestMs)
+{
+    const qint64 latest = std::max<qint64>(0, latestMs);
+    if (goneMs <= 0 || goneMs < latest || activityMs <= latest) {
+        return activityMs;
+    }
+    return latest;
+}
+
+namespace {
 EmptyState emptyStateFor(const QVector<Section>& sections, const QVector<Entry>& entries,
                          const QVector<Entry>& visible, const QVector<Request>& requests,
                          Filter filter, bool searching, bool idStart)
@@ -602,7 +742,8 @@ EmptyState emptyStateFor(const QVector<Section>& sections, const QVector<Entry>&
 } // namespace
 
 Snapshot build(const QVector<Entry>& entries, const QVector<Request>& requests,
-               const QVector<MessageHit>& messageHits, Filter filter, const QString& query)
+               const QVector<MessageHit>& messageHits, Filter filter, const QString& query,
+               bool presenceKnown)
 {
     Snapshot snapshot;
     snapshot.counts.requests = requests.size();
@@ -625,6 +766,25 @@ Snapshot build(const QVector<Entry>& entries, const QVector<Request>& requests,
         visible.append(entry);
     }
 
+    // KHANDAQ (wave 1, 30.11.2026): the pinned rows come first of all, over the request cards:
+    // Saved Messages, the person's pins, then Khandaq Community; a filter or the search that keeps
+    // one shows it first.
+    QVector<Entry> pinnedRows;
+    for (const Entry& entry : visible) {
+        if (entry.section() == SectionKind::Pinned) {
+            pinnedRows.append(entry);
+        }
+    }
+    if (!pinnedRows.isEmpty()) {
+        std::stable_sort(pinnedRows.begin(), pinnedRows.end(), pinnedOrder);
+        Section block;
+        block.kind = SectionKind::Pinned;
+        for (const Entry& entry : pinnedRows) {
+            block.items.append(Item::of(entry));
+        }
+        snapshot.sections.append(block);
+    }
+
     if (!searching && (filter == Filter::All || filter == Filter::Requests) && !requests.isEmpty()) {
         QVector<Request> newestFirst = requests;
         std::stable_sort(newestFirst.begin(), newestFirst.end(),
@@ -642,13 +802,11 @@ Snapshot build(const QVector<Entry>& entries, const QVector<Request>& requests,
         snapshot.sections.append(block);
     }
 
-    // KHANDAQ (0.2.57): a pinned row comes before every other conversation, under the request
-    // cards: the list, a filter or the search that keeps it shows it first.
     for (SectionKind kind :
-         {SectionKind::Pinned, SectionKind::Live, SectionKind::Away, SectionKind::Saved}) {
+         {SectionKind::Chats, SectionKind::Live, SectionKind::Away, SectionKind::Saved}) {
         QVector<Entry> inSection;
         for (const Entry& entry : visible) {
-            if (entry.section() == kind) {
+            if (sectionOf(entry, presenceKnown) == kind) {
                 inSection.append(entry);
             }
         }
@@ -1004,6 +1162,11 @@ bool toxIdCheckMatches(const QString& hex)
     return hex.size() == toxAddressHexLength && isAllHex(hex) && ToxId(hex).isValid();
 }
 
+bool toxIdKeyUsable(const QString& hex)
+{
+    return hex.size() == toxAddressHexLength && isAllHex(hex) && ToxId(hex).hasUsableKey();
+}
+
 QString commandIdCandidate(const QString& raw)
 {
     const QString text = compactAddress(raw);
@@ -1060,6 +1223,8 @@ IdVerdict::Check IdVerdict::check() const
         return Check::Filling;
     case Kind::BadCheck:
         return Check::Bad;
+    // The check part holds: it is the key that toxcore refuses.
+    case Kind::BadKey:
     case Kind::Own:
     case Kind::Contact:
     case Kind::TheyAsked:
@@ -1084,6 +1249,10 @@ IdVerdict IdVerdict::of(const QString& hex, const QString& ownAddress, const Key
     }
     if (!toxIdCheckMatches(hex)) {
         verdict.kind = Kind::BadCheck;
+        return verdict;
+    }
+    if (!toxIdKeyUsable(hex)) {
+        verdict.kind = Kind::BadKey;
         return verdict;
     }
     const QString key = hex.left(toxKeyHexLength);
@@ -1267,13 +1436,50 @@ QVector<QPair<int, int>> matchRanges(const QString& text, const QString& query)
     return ranges;
 }
 
+namespace {
+/** The word without the bidi controls an isolated value or a mark puts round it. */
+QString withoutBidiControls(const QString& word)
+{
+    QString kept;
+    for (const QChar character : word) {
+        const ushort code = character.unicode();
+        const bool control = (code >= 0x2066 && code <= 0x2069)
+                             || (code >= 0x202A && code <= 0x202E) || code == 0x200E
+                             || code == 0x200F || code == 0x061C;
+        if (!control) {
+            kept.append(character);
+        }
+    }
+    return kept;
+}
+
+/**
+ * Whether the word is the mark of a key that labels and shared names end with, "#" and the last
+ * hex digits of the key in capitals, as Names::fallbackLabel and Names::keySuffix write it.
+ */
+bool isKeyMark(const QString& word)
+{
+    if (word.size() != 1 + Names::fallbackKeyHexChars || word.at(0) != QLatin1Char('#')) {
+        return false;
+    }
+    return std::all_of(word.cbegin() + 1, word.cend(), [](QChar digit) {
+        return (digit >= QLatin1Char('0') && digit <= QLatin1Char('9'))
+               || (digit >= QLatin1Char('A') && digit <= QLatin1Char('F'));
+    });
+}
+} // namespace
+
 QString initials(const QString& title)
 {
     QString letters;
     int words = 0;
-    for (const QString& word : splitWords(title)) {
+    for (const QString& spaced : splitWords(title)) {
         if (words == 2) {
             break;
+        }
+        const QString word = withoutBidiControls(spaced);
+        if (word.isEmpty() || isKeyMark(word)) {
+            continue;
         }
         QTextBoundaryFinder characters(QTextBoundaryFinder::Grapheme, word);
         const int end = characters.toNextBoundary();
@@ -1545,6 +1751,51 @@ int ownWordsStart(const QString& raw)
     return headerEnd >= 0 ? headerEnd + 1 : raw.size();
 }
 
+int editableWordsStart(const QString& raw)
+{
+    int start = ownWordsStart(raw);
+    if (start == 0 && !startsWithMentions(raw)) {
+        return 0;
+    }
+    const auto afterBreaks = [&raw](int at) {
+        while (at < raw.size() && isLineBreak(raw.at(at))) {
+            ++at;
+        }
+        return at;
+    };
+    start = afterBreaks(start);
+    // The block of mentions, as afterMentions reads it: to its end, or to the end of its line.
+    if (raw.midRef(start).startsWith(mentionPrefix)) {
+        const int blockEnd = raw.indexOf(mentionSuffix, start);
+        if (blockEnd >= 0) {
+            start = blockEnd + mentionSuffix.size();
+        } else {
+            const int lineEnd = raw.indexOf(QLatin1Char('\n'), start);
+            start = lineEnd >= 0 ? lineEnd + 1 : start;
+        }
+    } else if (raw.midRef(start).startsWith(legacyMentionPrefix)) {
+        const int blockEnd = raw.indexOf(legacyMentionSuffix, start);
+        if (blockEnd >= 0) {
+            start = blockEnd + legacyMentionSuffix.size();
+        }
+    }
+    return afterBreaks(start);
+}
+
+EditOutcome editedText(const QString& before, const QString& words, int limitBytes,
+                       QString* edited)
+{
+    const int start = editableWordsStart(before);
+    *edited = before.left(start) + words;
+    if (words.trimmed().isEmpty()) {
+        return EditOutcome::Blank;
+    }
+    if (words == before.mid(start)) {
+        return EditOutcome::Same;
+    }
+    return edited->toUtf8().size() > limitBytes ? EditOutcome::TooLong : EditOutcome::Save;
+}
+
 namespace {
 /** The most characters the quote of a reply carries, the ellipsis included (truncatePreview). */
 constexpr int replyQuoteLimit = 200;
@@ -1632,8 +1883,9 @@ qint64 stableLocalId(const QString& uniqueIdentifier)
 
 namespace {
 /**
- * The head of a reply in the form replyHead writes, read: its fields into meta (the key tail stands
- * for the key) and where it ends into length. False for any other text.
+ * The head of a reply, read: its fields into meta (the key tail stands for the key), and into
+ * length where it ends in the form replyHead writes, 0 for a head without the footer. False for any
+ * other text.
  */
 bool parseReplyHead(const QString& raw, ReplyMeta* meta, int* length)
 {
@@ -1641,22 +1893,29 @@ bool parseReplyHead(const QString& raw, ReplyMeta* meta, int* length)
     if (!readReply(raw, &text)) {
         return false;
     }
-    // readReply took the quote up to the footer when there is one after the header.
+    // readReply took the quote up to the footer when there is one after the header. KHANDAQ
+    // (29.11.2026, #146): without it, the first line after the header, as Android and iOS read it.
     const int headerEnd = raw.indexOf(QLatin1Char(']'));
     const int footer = raw.indexOf(replyFooter, headerEnd + 1);
-    if (footer < 0) {
-        return false;
-    }
-    int end = footer + replyFooter.size();
-    if (end < raw.size() && raw.at(end) == QLatin1Char('\n')) {
-        ++end;
+    int end = 0;
+    if (footer >= 0) {
+        end = footer + replyFooter.size();
+        if (end < raw.size() && raw.at(end) == QLatin1Char('\n')) {
+            ++end;
+        }
     }
     // readReply checked the three fields before the name.
     const QStringList fields =
         raw.mid(replyHeaderPrefix.size(), headerEnd - replyHeaderPrefix.size()).split(QLatin1Char('|'));
     meta->localId = fields.at(0).trimmed().toLongLong();
     meta->authorKey = fields.at(1).trimmed();
-    meta->timeMs = fields.at(2).trimmed().toLongLong();
+    // KHANDAQ (29.11.2026, review): a time before 1970 or past tomorrow is none a phone wrote, and
+    // names no message (0): the searches round it (ChatWidget::replyTargetIdx) would run past the
+    // range.
+    const qint64 timeMs = fields.at(2).trimmed().toLongLong();
+    constexpr qint64 dayMs = 24LL * 60 * 60 * 1000;
+    meta->timeMs =
+        timeMs > 0 && timeMs <= QDateTime::currentMSecsSinceEpoch() + dayMs ? timeMs : 0;
     meta->authorName = text.replyName;
     meta->words = text.replyPreview;
     *length = end;

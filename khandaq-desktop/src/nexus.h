@@ -21,11 +21,20 @@
 #pragma once
 
 #include "audio/iaudiocontrol.h"
+#include "src/model/air/airshare.h"
 #include "src/model/air/airstart.h"
+#include "src/model/links/linkrouter.h"
+#include "src/persistence/lockvault.h"
+#include "src/persistence/spacefiles.h"
+
+#include <QFutureWatcher>
+#include <QTimer>
 
 #include <QObject>
+#include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 
 class Widget;
@@ -63,18 +72,73 @@ public:
      */
     void setLoginFailure(const QString& profileName, const Air::OpenFailure& failure);
     /** The next start window moves in the profile file at path (Settings, a file opened with the app). */
-    void setPendingImport(const QString& path);
+    /**
+     * KHANDAQ (PRF-02): with the profile it is imported from, by its name and public key, whose
+     * backup takes its place (LoginScreen::knowImportOrigin).
+     */
+    void setPendingImport(const QString& path, const QString& fromProfile = QString(),
+                          const QString& fromKey = QString());
     Profile* getProfile();
     void registerIpcHandlers();
     bool handleToxSave(const QString& path);
-    bool handleToxUri(const QString& uri);
     /**
-     * KHANDAQ (beta ideas 2026-11-20): a tox: link or a profile file macOS asked the app to open
-     * (FileOpenRouter). The main window takes either as it takes one given at start; while the
-     * start window is up, it moves a profile file in. False while neither can take it yet: it
-     * waits for openRequestsReady.
+     * KHANDAQ (links, task 11): a link from any entry point (docs/LINKS.md §7): the start argument,
+     * another instance (the IPC event linkEventKey), macOS, the paste of first launch, the QA
+     * command line. The card opens once the main window is up with nothing in front of it; until
+     * then the link waits on disk (§8). Nothing is sent, joined, accepted or unblocked here.
+     */
+    void openLink(const QString& text);
+    /**
+     * KHANDAQ (beta ideas 2026-11-20): a link or a profile file macOS asked the app to open
+     * (FileOpenRouter). A link is always taken (openLink). A profile file goes to the main window as
+     * one given at start does, or is moved in from the start window. False while neither can take
+     * it yet: it waits for openRequestsReady.
      */
     bool takeOpenRequest(bool profileFile, const QString& target);
+    /**
+     * KHANDAQ (parity SYS-01): files another program shared (a start's arguments, another instance,
+     * macOS): once a profile is open, its window up and the lock open, the main window asks the chat
+     * they go to (Widget::shareFiles). Files that come in a burst are one share.
+     */
+    void shareFiles(const QStringList& files, int quietMs = Air::Share::Inbox::settleMs);
+    /** KHANDAQ (links, task 11): the IPC event that hands a link to the instance that runs. */
+    static const QString linkEventKey;
+
+    /**
+     * KHANDAQ (task 18, D6): the lock of the computer opened at the start (AirStartLock), before a profile at level 2:
+     * the main window of the profile opened next does not ask for it again, and after a recovery key or the profile's
+     * password it asks for a new PIN (DESIGN-spaces.md 11).
+     */
+    struct StartLock
+    {
+        bool opened = false;
+        bool withoutPin = false;
+        /** What a recovery key opened, for the new PIN to keep its SK. */
+        std::shared_ptr<LockVault::Opened> slot;
+        /** The profile's password that opened it, for the open profile's .lockkey under the new PIN. */
+        std::shared_ptr<QString> password;
+    };
+    void setStartLock(const StartLock& opened);
+    /** What the start lock left for the main window, taken once. */
+    StartLock takeStartLock();
+
+    /**
+     * KHANDAQ (task 18, D8; docs/DESIGN-spaces.md 3.3): the second space's PIN or recovery key (recovery) opened slot:
+     * the main space stops (its window and profile go, which stops its core), and the second space starts and opens,
+     * without the sign-in window and without a restart. Called from a turn of the event loop of its own, never from
+     * inside the window that goes. When the space does not open, the main space starts again, locked.
+     */
+    void openSpace(std::shared_ptr<LockVault::Opened> slot, bool recovery);
+    /** The second space locks (by hand, its interval, the screen, the computer asleep): it stops, and the main space
+     * starts again as at a start, locked. */
+    void closeSpace();
+    /** Delete this space, confirmed with its PIN: it stops, its slots and its folder go, and the main space starts,
+     * locked. */
+    void deleteSpace();
+    /** Whether the second space is the live one. */
+    bool inSpace() const;
+    /** How the main space starts again after the second space closed: as at a start of the app (AppManager). */
+    void setMainStart(std::function<void()> start);
 
 #ifdef Q_OS_MAC
 public:
@@ -121,9 +185,19 @@ public slots:
 
 private:
     void connectLoginScreen(const LoginScreen& loginScreen);
+    /** KHANDAQ (links, task 11): the main window is up and nothing is in front of it. */
+    bool linksReady() const;
     /** created: the profile was made just now, at first launch. */
     void setProfile(Profile* p, const Air::OpenFailure& failure, bool created);
     void clearLoggedOut();
+    /** KHANDAQ (task 18, D8): the window and the profile go, the profile's core with it. */
+    void leaveProfile();
+    /** KHANDAQ (task 18, D8): the main space starts again (setMainStart), or the sign-in window comes. */
+    void startMain();
+    /** KHANDAQ (task 18, D9): a pass of SpaceFiles::keep off the GUI thread, unless one runs. */
+    void keepSpaceFiles();
+    /** KHANDAQ (task 18, D9): the passes stop, and the one that runs is waited for. */
+    void stopKeepingSpaceFiles();
 
 private:
     Profile* profile;
@@ -140,10 +214,25 @@ private:
     QString loginFailureProfile;
     Air::OpenFailure loginFailure;
     QString pendingImport;
+    QString pendingImportProfile;
+    QString pendingImportKey;
     /** The start window is up: the main window made meanwhile waits behind it (Widget::holdForStart). */
     bool holdWindow = false;
     /** KHANDAQ (beta ideas 2026-11-20): the start window while it is up. */
     LoginScreen* startWindow = nullptr;
     /** The main window is made and its core started: it takes links and files. */
     bool windowReady = false;
+    /** KHANDAQ (links, task 11): the one pending link and the one router (docs/LINKS.md §7, §8). */
+    Links::PendingLinkStore pendingLinks;
+    Links::Router linkRouter;
+    Air::Share::Inbox shareInbox;
+    StartLock startLock;
+    /** KHANDAQ (task 18, D8): the second space is the live one. */
+    bool space = false;
+    std::function<void()> mainStart;
+    /** KHANDAQ (task 18, D9): its folder, and the pass that seals its plain files while it is open. */
+    QString spaceFolder;
+    QTimer* spaceKeeper = nullptr;
+    QFutureWatcher<int>* spaceKeeping = nullptr;
+    std::shared_ptr<SpaceFiles::Seen> spaceSeen;
 };

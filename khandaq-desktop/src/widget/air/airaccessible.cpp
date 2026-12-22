@@ -20,6 +20,7 @@
 #include "airaccessible.h"
 
 #include "src/chatlog/chatwidget.h"
+#include "src/model/air/airsystemrow.h"
 #include "src/widget/air/airlistview.h"
 #include "src/widget/air/airstrings.h"
 
@@ -56,14 +57,18 @@ void forget(const QHash<QString, QAccessible::Id>& made)
 
 // ---- the chat list ----
 
-/** Accept (or Join) or Decline on a card: a button of its own, as on the phones. */
+/**
+ * Accept (or Join) or Decline on a card: a button of its own, as on the phones. KHANDAQ (GRP-10):
+ * and Join with a password on the card of an invitation.
+ */
 class CardButton : public QAccessibleInterface, public QAccessibleActionInterface
 {
 public:
-    CardButton(AirListView* list_, const QString& id_, bool accept_, QAccessible::Id card_)
+    CardButton(AirListView* list_, const QString& id_, AirListView::SpokenPress press_,
+               QAccessible::Id card_)
         : list{list_}
         , id{id_}
-        , accept{accept_}
+        , press{press_}
         , card{card_}
     {
     }
@@ -108,7 +113,16 @@ public:
         if (t != QAccessible::Name || !current(&line)) {
             return QString();
         }
-        return accept ? line.acceptName : line.declineName;
+        switch (press) {
+        case AirListView::SpokenPress::Accept:
+            return line.acceptName;
+        case AirListView::SpokenPress::Password:
+            return line.passwordName;
+        case AirListView::SpokenPress::Decline:
+        case AirListView::SpokenPress::Line:
+            break;
+        }
+        return line.declineName;
     }
     void setText(QAccessible::Text, const QString&) override {}
     QRect rect() const override
@@ -117,7 +131,10 @@ public:
         if (!current(&line)) {
             return QRect();
         }
-        return onScreen(list->viewport(), accept ? line.acceptRect : line.declineRect);
+        const QRect& spot = press == AirListView::SpokenPress::Accept     ? line.acceptRect
+                            : press == AirListView::SpokenPress::Password ? line.passwordRect
+                                                                          : line.declineRect;
+        return onScreen(list->viewport(), spot);
     }
     QAccessible::Role role() const override
     {
@@ -142,8 +159,7 @@ public:
     void doAction(const QString& name) override
     {
         if (list && name == pressAction()) {
-            list->pressSpoken(id, accept ? AirListView::SpokenPress::Accept
-                                         : AirListView::SpokenPress::Decline);
+            list->pressSpoken(id, press);
         }
     }
     QStringList keyBindingsForAction(const QString&) const override
@@ -159,7 +175,7 @@ private:
 
     QPointer<AirListView> list;
     QString id;
-    bool accept;
+    AirListView::SpokenPress press;
     QAccessible::Id card;
 };
 
@@ -201,21 +217,30 @@ public:
     int childCount() const override
     {
         AirListView::SpokenLine line;
-        return current(&line) && line.type == Air::Row::Type::Request ? 2 : 0;
+        if (!current(&line) || line.type != Air::Row::Type::Request) {
+            return 0;
+        }
+        // KHANDAQ (GRP-10): Join with a password on the card of an invitation.
+        return line.passwordName.isEmpty() ? 2 : 3;
     }
     QAccessibleInterface* child(int index) const override
     {
         if (index < 0 || index >= childCount()) {
             return nullptr;
         }
-        const QString key = index == 0 ? QStringLiteral("accept") : QStringLiteral("decline");
+        const QString key = index == 0   ? QStringLiteral("accept")
+                            : index == 1 ? QStringLiteral("decline")
+                                         : QStringLiteral("password");
         const auto made = buttons.constFind(key);
         if (made != buttons.constEnd()) {
             return QAccessible::accessibleInterface(made.value());
         }
         auto* const self = const_cast<ListLine*>(this);
+        const AirListView::SpokenPress press = index == 0   ? AirListView::SpokenPress::Accept
+                                               : index == 1 ? AirListView::SpokenPress::Decline
+                                                            : AirListView::SpokenPress::Password;
         QAccessibleInterface* const button =
-            new CardButton(list, id, index == 0, QAccessible::uniqueId(self));
+            new CardButton(list, id, press, QAccessible::uniqueId(self));
         buttons.insert(key, QAccessible::registerAccessibleInterface(button));
         return button;
     }
@@ -279,6 +304,11 @@ public:
             state.selected = line.open;
             state.focusable = true;
             state.focused = line.cursor && list->hasFocus();
+        }
+        // KHANDAQ (parity CNT-07): while chats are chosen, a row that can be is checked or not.
+        if (line.choosable) {
+            state.checkable = true;
+            state.checked = line.chosen;
         }
         state.offscreen = !list->viewport()->rect().intersects(line.rect);
         return state;
@@ -438,14 +468,163 @@ private:
 
 // ---- the transcript ----
 
-/** One line of a transcript: an entry, a day mark or a line nobody wrote. */
-class LogLine : public QAccessibleInterface
+/**
+ * KHANDAQ (30.11.2026, owner task 9): the name of a member in a line nobody wrote ("Amina has
+ * joined the group") that opens the member's menu: a link of its own in the line, which a press
+ * opens as a click does. It is the name at position among those of the line that open a menu
+ * (ChatWidget::systemNames).
+ */
+class LogLineName : public QAccessibleInterface, public QAccessibleActionInterface
+{
+public:
+    LogLineName(ChatWidget* log_, const std::weak_ptr<ChatLine>& line_, QAccessibleInterface* owner_,
+                int position_)
+        : log{log_}
+        , line{line_}
+        , owner{owner_}
+        , position{position_}
+    {
+    }
+
+    bool isValid() const override
+    {
+        return current(nullptr);
+    }
+    QObject* object() const override
+    {
+        return nullptr;
+    }
+    QWindow* window() const override
+    {
+        return windowOf(log);
+    }
+    QAccessibleInterface* parent() const override
+    {
+        return owner;
+    }
+    QAccessibleInterface* child(int) const override
+    {
+        return nullptr;
+    }
+    int childCount() const override
+    {
+        return 0;
+    }
+    int indexOfChild(const QAccessibleInterface*) const override
+    {
+        return -1;
+    }
+    QAccessibleInterface* childAt(int, int) const override
+    {
+        return nullptr;
+    }
+    QString text(QAccessible::Text t) const override
+    {
+        ChatWidget::SystemName name;
+        if (t != QAccessible::Name || !current(&name)) {
+            return QString();
+        }
+        // The name goes in as into the row, isolated. KHANDAQ (names, 01.12.2026): as the row
+        // shows it (Air::systemRowNameText made it), not cleaned again: a fallback label
+        // ("Member #A1B2C3") is no name to clean.
+        return AirStrings::text(AirStrings::Text::SystemRowNameOpens).arg(Air::isolated(name.name));
+    }
+    void setText(QAccessible::Text, const QString&) override {}
+    QRect rect() const override
+    {
+        ChatWidget::SystemName name;
+        return current(&name) ? onScreen(log->viewport(), name.rect) : QRect();
+    }
+    QAccessible::Role role() const override
+    {
+        return QAccessible::Link;
+    }
+    QAccessible::State state() const override
+    {
+        QAccessible::State state;
+        ChatWidget::SystemName name;
+        if (!current(&name)) {
+            state.invalid = true;
+            return state;
+        }
+        state.linked = true;
+        state.offscreen = !log->viewport()->rect().intersects(name.rect);
+        return state;
+    }
+    void* interface_cast(QAccessible::InterfaceType type) override
+    {
+        return type == QAccessible::ActionInterface ? static_cast<QAccessibleActionInterface*>(this)
+                                                    : nullptr;
+    }
+
+    QStringList actionNames() const override
+    {
+        return {pressAction()};
+    }
+    // The platforms say the action of a press by its own name, as for a reply.
+    QString localizedActionName(const QString& name) const override
+    {
+        return name == pressAction() ? text(QAccessible::Name) : QString();
+    }
+    QString localizedActionDescription(const QString& name) const override
+    {
+        return localizedActionName(name);
+    }
+    void doAction(const QString& action) override
+    {
+        ChatWidget::SystemName name;
+        const ChatLine::Ptr held = line.lock();
+        if (action == pressAction() && held && current(&name)) {
+            log->openSystemName(held, name.index);
+        }
+    }
+    QStringList keyBindingsForAction(const QString&) const override
+    {
+        return {};
+    }
+
+private:
+    /** The name as the line has it now; false once it opens nothing or the line went. */
+    bool current(ChatWidget::SystemName* name) const
+    {
+        const ChatLine::Ptr held = line.lock();
+        if (!log || !held) {
+            return false;
+        }
+        const std::vector<ChatWidget::SystemName> names = log->systemNames(*held);
+        if (position < 0 || position >= static_cast<int>(names.size())) {
+            return false;
+        }
+        if (name) {
+            *name = names[static_cast<size_t>(position)];
+        }
+        return true;
+    }
+
+    QPointer<ChatWidget> log;
+    std::weak_ptr<ChatLine> line;
+    QAccessibleInterface* const owner;
+    const int position;
+};
+
+/**
+ * One line of a transcript: an entry, a day mark or a line nobody wrote. KHANDAQ (28.11.2026, owner
+ * item 2): a reply whose quote leads to the message it quotes offers to go there, as a click on
+ * the quote does.
+ */
+class LogLine : public QAccessibleInterface, public QAccessibleActionInterface
 {
 public:
     LogLine(ChatWidget* log_, const ChatLine::Ptr& line_)
         : log{log_}
         , line{line_}
     {
+    }
+    ~LogLine() override
+    {
+        for (const QAccessible::Id id : names) {
+            QAccessible::deleteAccessibleInterface(id);
+        }
     }
 
     bool holds(const ChatLine* other) const
@@ -470,20 +649,33 @@ public:
     {
         return log ? QAccessible::queryAccessibleInterface(log->viewport()) : nullptr;
     }
-    QAccessibleInterface* child(int) const override
+    // KHANDAQ (30.11.2026, owner task 9): the names of a line nobody wrote that open a menu.
+    QAccessibleInterface* child(int index) const override
     {
-        return nullptr;
+        return index >= 0 && index < childCount() ? nameInterface(index) : nullptr;
     }
     int childCount() const override
     {
-        return 0;
+        const ChatLine::Ptr held = line.lock();
+        return held && log ? static_cast<int>(log->systemNames(*held).size()) : 0;
     }
-    int indexOfChild(const QAccessibleInterface*) const override
+    int indexOfChild(const QAccessibleInterface* child) const override
     {
+        for (auto it = names.constBegin(); it != names.constEnd(); ++it) {
+            if (QAccessible::accessibleInterface(it.value()) == child) {
+                return it.key() < childCount() ? it.key() : -1;
+            }
+        }
         return -1;
     }
-    QAccessibleInterface* childAt(int, int) const override
+    QAccessibleInterface* childAt(int x, int y) const override
     {
+        for (int i = 0; i < childCount(); ++i) {
+            QAccessibleInterface* const name = nameInterface(i);
+            if (name->rect().contains(x, y)) {
+                return name;
+            }
+        }
         return nullptr;
     }
     QString text(QAccessible::Text t) const override
@@ -513,13 +705,65 @@ public:
         state.offscreen = !log->viewport()->rect().intersects(log->viewportRectOf(*held));
         return state;
     }
+    void* interface_cast(QAccessible::InterfaceType type) override
+    {
+        const ChatLine::Ptr held = line.lock();
+        if (type == QAccessible::ActionInterface && held && log && log->quoteLeads(*held)) {
+            return static_cast<QAccessibleActionInterface*>(this);
+        }
+        return nullptr;
+    }
+
+    QStringList actionNames() const override
+    {
+        return {pressAction()};
+    }
+    // The platforms say the action of a press by its own name: VoiceOver drops any other.
+    QString localizedActionName(const QString& name) const override
+    {
+        return name == pressAction() ? AirStrings::text(AirStrings::Text::ReplyGoToQuoted)
+                                     : QString();
+    }
+    QString localizedActionDescription(const QString& name) const override
+    {
+        return localizedActionName(name);
+    }
+    void doAction(const QString& name) override
+    {
+        const ChatLine::Ptr held = line.lock();
+        if (held && log && name == pressAction()) {
+            log->followQuoteOf(held);
+        }
+    }
+    QStringList keyBindingsForAction(const QString&) const override
+    {
+        return {};
+    }
 
 private:
+    /** The interface of the name at position, made once and kept while the line stands. */
+    QAccessibleInterface* nameInterface(int position) const
+    {
+        const auto found = names.constFind(position);
+        if (found != names.constEnd()) {
+            return QAccessible::accessibleInterface(found.value());
+        }
+        // The line is its parent: a const interface is still the one registered.
+        auto* const self = const_cast<LogLine*>(this);
+        QAccessibleInterface* const fresh = new LogLineName(log, line, self, position);
+        names.insert(position, QAccessible::registerAccessibleInterface(fresh));
+        return fresh;
+    }
+
     QPointer<ChatWidget> log;
     std::weak_ptr<ChatLine> line;
+    mutable QHash<int, QAccessible::Id> names;
 };
 
-/** The viewport of a transcript: its lines in order, as the log shows them. */
+/**
+ * The viewport of a transcript: its lines in order, as the log shows them, then the widgets that
+ * show in it (the round button back from a quote).
+ */
 class LogViewport : public QAccessibleWidget
 {
 public:
@@ -544,7 +788,7 @@ public:
     }
     int childCount() const override
     {
-        return log ? static_cast<int>(log->spokenLines().size()) : 0;
+        return log ? static_cast<int>(log->spokenLines().size()) + shownWidgets().size() : 0;
     }
     QAccessibleInterface* child(int index) const override
     {
@@ -552,7 +796,14 @@ public:
             return nullptr;
         }
         const std::vector<ChatLine::Ptr> lines = log->spokenLines();
-        return index < static_cast<int>(lines.size()) ? lineInterface(lines[index]) : nullptr;
+        const int lineCount = static_cast<int>(lines.size());
+        if (index < lineCount) {
+            return lineInterface(lines[index]);
+        }
+        const QWidgetList widgets = shownWidgets();
+        return index - lineCount < widgets.size()
+                   ? QAccessible::queryAccessibleInterface(widgets.at(index - lineCount))
+                   : nullptr;
     }
     int indexOfChild(const QAccessibleInterface* child) const override
     {
@@ -566,12 +817,19 @@ public:
                 return static_cast<int>(i);
             }
         }
-        return -1;
+        const int widgetIndex = shownWidgets().indexOf(qobject_cast<QWidget*>(child->object()));
+        return widgetIndex < 0 ? -1 : static_cast<int>(lines.size()) + widgetIndex;
     }
     QAccessibleInterface* childAt(int x, int y) const override
     {
         if (!log) {
             return nullptr;
+        }
+        // The widgets stand over the lines.
+        for (QWidget* const shown : shownWidgets()) {
+            if (QRect(shown->mapToGlobal(QPoint(0, 0)), shown->size()).contains(x, y)) {
+                return QAccessible::queryAccessibleInterface(shown);
+            }
         }
         for (const ChatLine::Ptr& line : log->spokenLines()) {
             if (onScreen(log->viewport(), log->viewportRectOf(*line)).contains(x, y)) {
@@ -582,6 +840,22 @@ public:
     }
 
 private:
+    /** The widgets of the viewport not hidden, in the order they were made. */
+    QWidgetList shownWidgets() const
+    {
+        QWidgetList shown;
+        const QWidget* const viewport = widget();
+        if (!viewport) {
+            return shown;
+        }
+        for (QObject* const owned : viewport->children()) {
+            QWidget* const part = qobject_cast<QWidget*>(owned);
+            if (part && !part->isWindow() && !part->isHidden()) {
+                shown.append(part);
+            }
+        }
+        return shown;
+    }
     QAccessibleInterface* lineInterface(const ChatLine::Ptr& line) const
     {
         prune();
@@ -651,6 +925,8 @@ QString roleName(QAccessible::Role role)
         return QStringLiteral("group");
     case QAccessible::Button:
         return QStringLiteral("button");
+    case QAccessible::Link:
+        return QStringLiteral("link");
     default:
         break;
     }

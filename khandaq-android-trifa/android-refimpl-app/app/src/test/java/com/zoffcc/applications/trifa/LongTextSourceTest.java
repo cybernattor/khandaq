@@ -50,7 +50,7 @@ public class LongTextSourceTest
     {
         final String activity = read("GroupMessageListActivity.java");
         final int shared = activity.indexOf("intent.getStringExtra(\"fillouttext\")");
-        final int draft = activity.indexOf("ChatDraftHelper.load_group_draft(group_id)");
+        final int draft = activity.indexOf("ChatDraftHelper.open_group(group_id,");
         assertTrue(shared > 0 && draft > shared);
         assertTrue(activity.indexOf("if (!restored_shared_text && (group_id != null)") > shared);
     }
@@ -80,9 +80,13 @@ public class LongTextSourceTest
         // and the phone held back its wakes to that friend, a call's too (MessageSplitter.partWakes).
         // The whole activity, not one method: the send loop may move (the media caption sends through it too).
         final String send = flat(read("MessageListActivity.java"));
-        assertTrue(send.contains("final boolean wakes = MessageSplitter.partWakes(i, parts.size());"));
+        // KHANDAQ (inbox #45): the parts are written on DirectTextParts.SENDER, which says which part wakes.
+        assertTrue(flat(read("DirectTextParts.java")).contains("MessageSplitter.partWakes(i, parts.size())"));
+        // KHANDAQ (owner task 4): an album's caption, one message with its tag, wakes nobody: item 0 woke them.
+        assertTrue(send.contains("send_text_part(app, friend_pubkey, text, sent_timestamp, wakes && (partCaptionId"
+                                 + " == null), showInList, refusal_said, partCaptionId)"));
         assertTrue(send.contains("m.sent_push = wakes ? 0 : TrifaToxService.PUSH_WAKE_MAX_ATTEMPTS;"));
-        assertTrue(send.contains("(m.sent_timestamp / 1000), wakes);"));
+        assertTrue(send.contains("(m.sent_timestamp / 1000), wakes, captionId);"));
         assertTrue(send.contains("if (wakes && !HelperFriend.is_dm_message_send_success(res))"));
         // The wrapper wakes only when it is asked to; a message of its own still asks.
         final String helper = read("HelperGeneric.java");
@@ -90,13 +94,12 @@ public class LongTextSourceTest
                            .contains("need_call_push_url = may_wake;"));
         assertTrue(flat(helper).contains("return tox_friend_send_message_wrapper(friend_pubkey, a_TOX_MESSAGE_TYPE, message,"
                                          + " timestamp_unixtime_seconds, true);"));
-        // Rows that wait in the queue (parts written before Tox ran, a text split there) wake a friend once
-        // a round.
+        // KHANDAQ (NOT-03, docs/WAKE.md W4): rows that wait in the queue (parts written before Tox ran, a text split
+        // there) wake nobody from the unsent pass any more: WakeService wakes the friend by one schedule for all of
+        // their texts (WakeServiceTest).
         final String resend = flat(method(read("TrifaToxService.java"), "static void resend_unsent_text_messages()"));
-        assertTrue(resend.contains("if (woken_this_round.add(m_unsent.tox_friendpubkey)) {"
-                                   + " friend_call_push_url(m_unsent.tox_friendpubkey, m_unsent.sent_timestamp); }"));
-        // ... and nothing else in that loop wakes anyone.
-        assertEquals(1, resend.split("friend_call_push_url\\(", -1).length - 1);
+        assertFalse(resend.contains("friend_call_push_url("));
+        assertFalse(resend.contains("woken_this_round"));
     }
 
     @Test
@@ -110,13 +113,18 @@ public class LongTextSourceTest
         assertEquals(2, count(activity, bare("final long first_sent_timestamp = DirectTextStamps.OUTGOING"
                                              + ".firstSentTimestamp(friend_pubkey, parts.size(), System.currentTimeMillis());")));
         assertEquals(0, count(activity, bare("first_sent_timestamp = System.currentTimeMillis()")));
-        assertEquals(1, count(activity, bare("m.sent_timestamp = MessageSplitter.partSentTimestamp(first_sent_timestamp, i);")));
+        // KHANDAQ (inbox #45): DirectTextParts.writeAll gives each part its time, a second after the one before, and
+        // both ways of sending hand it the first time; a part's row takes the time it is given.
+        assertTrue(bare(read("DirectTextParts.java")).contains(
+                bare("MessageSplitter.partSentTimestamp(firstSentTimestamp, i)")));
+        assertEquals(2, count(activity, bare("DirectTextParts.writeAll(fullText, parts, first_sent_timestamp,")));
+        assertEquals(1, count(activity, bare("m.sent_timestamp = sent_timestamp;")));
         // The parts that wait before Tox runs (a caption's say whether its chat is on screen).
-        assertEquals(1, count(activity, bare("MessageSplitter.partSentTimestamp(first_sent_timestamp, i)) <= 0)"))
-                        + count(activity, bare("MessageSplitter.partSentTimestamp(first_sent_timestamp, i), showInList) <= 0)")));
+        assertEquals(1, count(activity, bare("AirChatPanel.queueUnsentText(friend_pubkey, text, sent_timestamp,"
+                                             + " showInList, waitingCaptionId) > 0")));
         // Every part goes stamped with its own row's time.
         assertEquals(1, count(activity, "tox_friend_send_message_wrapper("));
-        assertEquals(1, count(activity, bare("(m.sent_timestamp / 1000), wakes);")));
+        assertEquals(1, count(activity, bare("(m.sent_timestamp / 1000), wakes, captionId);")));
 
         // The parts of a waiting text split before it goes: the text after it goes after its last part.
         final String split = bare(method(read("TrifaToxService.java"),
@@ -129,25 +137,27 @@ public class LongTextSourceTest
         final String service = read("TrifaToxService.java");
         assertTrue(bare(method(service, "static void resend_unsent_text_messages()")).contains(
                 bare("tox_friend_send_message_wrapper( m_unsent.tox_friendpubkey, 0, m_unsent.text,"
-                     + " (m_unsent.sent_timestamp / 1000));")));
+                     + " (m_unsent.sent_timestamp / 1000), true, null, m_unsent.id);")));
         assertTrue(bare(method(service, "static void resend_v2_messages(boolean at_relay)")).contains(
                 bare("tox_friend_send_message_wrapper( m_resend_v2.tox_friendpubkey, 0, m_resend_v2.text,"
-                     + " (m_resend_v2.sent_timestamp / 1000));")));
+                     + " (m_resend_v2.sent_timestamp / 1000), true, null, m_resend_v2.id);")));
         final String resend = bare(method(read("HelperGeneric.java"),
                                           "public static boolean tox_friend_resend_msgv3_wrapper(Message m)"));
         assertTrue(resend.contains(bare("MessageChunker.sendChunked(friendnum, m.text, hex_to_bytes(m.msg_idv3_hash),"
                                         + " (m.sent_timestamp / 1000))")));
         assertTrue(resend.contains(bare("hash_bytes, (m.sent_timestamp / 1000));")));
-        assertTrue(bare(method(read("MessageDeliveryWatchdog.java"), "private static void watch_undelivered_direct_messages()"))
+        // KHANDAQ (fix/android-refused-resend): the watchdog's retries and its passes for a return send by one method.
+        assertTrue(bare(method(read("MessageDeliveryWatchdog.java"),
+                               "private static boolean resend_direct(final Message m)"))
                            .contains(bare("tox_friend_send_message_wrapper( m.tox_friendpubkey, 0, m.text,"
-                                          + " (m.sent_timestamp / 1000));")));
+                                          + " (m.sent_timestamp / 1000), true, null, m.id);")));
         assertTrue(bare(method(read("MessageDeliveryRetryHelper.java"), "static void retryDirectMessage("))
                            .contains(bare("tox_friend_send_message_wrapper( message.tox_friendpubkey, 0, message.text,"
-                                          + " (message.sent_timestamp / 1000));")));
+                                          + " (message.sent_timestamp / 1000), true, null, message.id);")));
 
         // A wake finds its row as DirectTextStampsTest models it: the earliest of the person's sent rows in a
         // window around the sent time.
-        assertTrue(bare(method(read("HelperMessage.java"), "static void update_message_in_db_sent_push_set(")).contains(
+        assertTrue(bare(method(read("HelperMessage.java"), "static Message outgoing_message_for_wake(")).contains(
                 bare("sent_timestampBetween(sent_timestamp - PUSH_URL_TRIGGER_GET_MESSAGE_FOR_delta_ms_prev,"
                      + " sent_timestamp + PUSH_URL_TRIGGER_GET_MESSAGE_FOR_delta_ms_after). directionEq(1)."
                      + " orderBySent_timestampAsc(). limit(1)")));

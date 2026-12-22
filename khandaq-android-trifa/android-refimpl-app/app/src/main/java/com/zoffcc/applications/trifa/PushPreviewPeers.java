@@ -208,8 +208,7 @@ final class PushPreviewPeers
     /** This device has a push token: friends can wake it, and 190/02 and 190/03 are worth their packets. */
     private static boolean wakeable()
     {
-        HelperRelay.own_push_token_load();
-        return MainActivity.PREF__use_push_service && (TRIFAGlobals.global_notification_token != null);
+        return MainActivity.PREF__use_push_service && (HelperRelay.route_space_token() != null);
     }
 
     /** The presence hash of each group we are in and have our key of, the first 64, none twice. */
@@ -327,6 +326,9 @@ final class PushPreviewPeers
             Log.i(TAG, "ownGroupsForWakes:EE:" + e.getClass().getSimpleName());
             return null;
         }
+        // KHANDAQ (parity GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 8): a member hidden here leaves their
+        // group out of their contact's 190/03 set, as a member muted here does: their device does not wake us for it.
+        GroupMessageWakes.addHiddenMembers(mutedMembers, GroupHiddenMembers.snapshot());
         final List<GroupMessageWakes.OwnGroup> own = new ArrayList<>();
         for (final long groupNumber : groupNumbers)
         {
@@ -353,6 +355,13 @@ final class PushPreviewPeers
     {
         try
         {
+            if ((data != null) && (length >= 2) && (data.length >= length)
+                && (data[1] == PushRoutes.SUBTYPE_ROUTE_ABILITY))
+            {
+                // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P1): 190/04, read whatever previews this phone can read.
+                PushRoutes.onAbility(friendNumber, data, length);
+                return;
+            }
             if (!usable() || (data == null) || (length < 3) || (data.length < length))
             {
                 return;
@@ -435,24 +444,45 @@ final class PushPreviewPeers
         }
         try
         {
-            final Set<String> muted = new HashSet<>();
-            final List<FriendList> friends = orma.selectFromFriendList().notification_silentEq(true).toList();
+            // KHANDAQ (sounds v2, 30.11): each muted chat with its muted_until (docs/SOUNDS.md, rule 13), so that a
+            // push for a chat muted for a time is held back until the time passes.
+            final Map<String, Long> muted = new HashMap<>();
+            final List<FriendList> friends = orma.selectFromFriendList().muted_untilNotEq(0L).toList();
             if (friends != null)
             {
                 for (final FriendList f : friends)
                 {
-                    muted.add(f.tox_public_key_string);
+                    muted.put(f.tox_public_key_string, f.muted_until);
                 }
             }
-            final List<GroupDB> groups = orma.selectFromGroupDB().notification_silentEq(true).toList();
+            final List<GroupDB> groups = orma.selectFromGroupDB().muted_untilNotEq(0L).toList();
             if (groups != null)
             {
                 for (final GroupDB g : groups)
                 {
-                    muted.add(g.group_identifier);
+                    muted.put(g.group_identifier, g.muted_until);
                 }
             }
-            PushPreviewStore.storeMutedChats(context, muted);
+            PushPreviewStore.storeMutedUntil(context, muted);
+            // KHANDAQ (sounds v2, 30.11): and each chat's own sound (rule 10), for the channel a push posts on.
+            final Map<String, String> sounds = new HashMap<>();
+            final List<FriendList> friendSounds = orma.selectFromFriendList().chat_soundNotEq("").toList();
+            if (friendSounds != null)
+            {
+                for (final FriendList f : friendSounds)
+                {
+                    sounds.put(f.tox_public_key_string, f.chat_sound);
+                }
+            }
+            final List<GroupDB> groupSounds = orma.selectFromGroupDB().chat_soundNotEq("").toList();
+            if (groupSounds != null)
+            {
+                for (final GroupDB g : groupSounds)
+                {
+                    sounds.put(g.group_identifier, g.chat_sound);
+                }
+            }
+            PushPreviewStore.storeChatSounds(context, sounds);
         }
         catch (RuntimeException e)
         {

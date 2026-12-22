@@ -57,9 +57,10 @@ public class AirNewContactModelTest
     public void the_verdicts_come_in_their_order()
     {
         assertEquals(AirNewContactModel.Verdict.Kind.EMPTY, verdict("").kind);
-        final AirNewContactModel.Verdict partial = verdict(KEY);
+        final AirNewContactModel.Verdict partial = verdict(ADDRESS.substring(0, 70));
         assertEquals(AirNewContactModel.Verdict.Kind.PARTIAL, partial.kind);
-        assertEquals(12, partial.left);
+        assertEquals(6, partial.left);
+        assertEquals(13, verdict(KEY.substring(0, 63)).left);
         assertEquals(AirNewContactModel.Verdict.Kind.BAD_CHECK, verdict(ADDRESS.substring(0, 75) + "0").kind);
         final AirNewContactModel.Verdict ok = verdict(ADDRESS);
         assertEquals(AirNewContactModel.Verdict.Kind.OK, ok.kind);
@@ -158,13 +159,78 @@ public class AirNewContactModelTest
         assertNull(member.address());
         assertEquals(AirNewContactModel.RulerState.FILLING, member.checkState());
 
-        // Any other 64 characters are still the start of an ID, with 12 to go.
+        // KHANDAQ (29.11.2026): any other 64 characters are a key too, never 12 short of an ID
+        // (DESIGN-contact-ids.md §3).
         final AirNewContactModel.Verdict other = AirNewContactModel.Verdict.of(
                 KEY, OWN, key -> false, key -> false, key -> false,
                 key -> key.equalsIgnoreCase(memberKey) ? hamza : null);
-        assertEquals(AirNewContactModel.Verdict.Kind.PARTIAL, other.kind);
-        assertEquals(12, other.left);
+        assertEquals(AirNewContactModel.Verdict.Kind.KEY_ONLY, other.kind);
         assertNull(other.member);
+    }
+
+    @Test
+    public void sixty_four_characters_are_a_key_and_the_first_case_that_holds_says_whose()
+    {
+        // KHANDAQ (29.11.2026): the owner copied a contact and got 64 characters; New contact said "12 characters
+        // left". No antispam and check complete a key: the line says what it is (DESIGN-contact-ids.md §3).
+        final String ownKey = OWN.substring(0, 64);
+        final String ownInGroup = "AB01CD23EF45AB01CD23EF45AB01CD23EF45AB01CD23EF45AB01CD23EF45AB01";
+        final String memberKey = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        final String contactBehind = "FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210";
+        final AirNewContactModel.GroupMember memberB =
+                new AirNewContactModel.GroupMember("0123abcd", memberKey, "B", "G");
+        final AirNewContactModel.KeyChecks everybody = new AirNewContactModel.KeyChecks(
+                ownInGroup::equals,
+                key -> key.equals(memberKey) ? contactBehind : null,
+                key -> memberB);
+
+        // 1. Your own key: of your ID, or yours in one of your groups. It comes first.
+        assertEquals(AirNewContactModel.Verdict.Kind.OWN_KEY, keyVerdict(ownKey, set(ownKey), everybody).kind);
+        assertEquals(AirNewContactModel.Verdict.Kind.OWN_KEY, keyVerdict(ownInGroup, set(), everybody).kind);
+        // 2. A contact's key, or the key in a group of a member who is a contact: that contact.
+        final AirNewContactModel.Verdict contact = keyVerdict(KEY, set(KEY), everybody);
+        assertEquals(AirNewContactModel.Verdict.Kind.KEY_CONTACT, contact.kind);
+        assertEquals(KEY, contact.publicKey);
+        final AirNewContactModel.Verdict behind = keyVerdict(memberKey, set(), everybody);
+        assertEquals(AirNewContactModel.Verdict.Kind.KEY_CONTACT, behind.kind);
+        assertEquals(contactBehind, behind.publicKey);
+        // 3. A member of one of your groups, also one an offer of ours waits for.
+        final AirNewContactModel.KeyChecks members = new AirNewContactModel.KeyChecks(key -> false, key -> null,
+                                                                                      key -> memberB);
+        final AirNewContactModel.Verdict member = keyVerdict(memberKey, set(), members);
+        assertEquals(AirNewContactModel.Verdict.Kind.GROUP_MEMBER, member.kind);
+        assertFalse(member.member.waiting);
+        final AirNewContactModel.GroupMember waiting =
+                new AirNewContactModel.GroupMember("0123abcd", memberKey, "B", "G", true);
+        final AirNewContactModel.Verdict waits = keyVerdict(
+                memberKey, set(), new AirNewContactModel.KeyChecks(key -> false, key -> null, key -> waiting));
+        assertEquals(AirNewContactModel.Verdict.Kind.GROUP_MEMBER, waits.kind);
+        assertTrue(waits.member.waiting);
+        // 4. Anything else: a key, not an ID.
+        assertEquals(AirNewContactModel.Verdict.Kind.KEY_ONLY,
+                     keyVerdict(KEY, set(), AirNewContactModel.KeyChecks.NONE).kind);
+        // A request or a block are no case for a key: only a whole ID goes as a request.
+        assertEquals(AirNewContactModel.Verdict.Kind.KEY_ONLY,
+                     AirNewContactModel.Verdict.of(KEY, OWN, key -> false, key -> true, key -> true).kind);
+
+        // Whichever it is, nothing goes by 64 characters and the ruler keeps filling.
+        for (final AirNewContactModel.Verdict verdict : new AirNewContactModel.Verdict[]{
+                keyVerdict(ownKey, set(), everybody), contact, behind, member, waits,
+                keyVerdict(KEY, set(), AirNewContactModel.KeyChecks.NONE)})
+        {
+            assertNull(verdict.address());
+            assertEquals(AirNewContactModel.RulerState.FILLING, verdict.checkState());
+        }
+        // The command line keeps its "characters missing" row for them, which leads to New contact.
+        assertEquals(AirNewContactModel.CommandNote.LEFT, AirNewContactModel.commandNote(KEY, OWN, key -> false));
+        assertEquals(AirNewContactModel.CommandNote.LEFT, AirNewContactModel.commandNote(KEY, OWN, KEY::equals));
+        assertEquals(AirNewContactModel.CommandNote.LEFT, AirNewContactModel.commandNote(ownKey, OWN, key -> false));
+    }
+
+    private static AirNewContactModel.Verdict keyVerdict(final String hex, final Set<String> contacts,
+                                                         final AirNewContactModel.KeyChecks keys)
+    {
+        return AirNewContactModel.Verdict.of(hex, OWN, contacts::contains, key -> false, key -> false, keys);
     }
 
     private static AirNewContactModel.Verdict verdict(final String hex)
@@ -187,6 +253,34 @@ public class AirNewContactModelTest
     {
         final AirNewContactModel.RulerPart[] parts = AirNewContactModel.RulerPart.parts(count);
         return Arrays.asList(parts[0].filled, parts[1].filled, parts[2].filled);
+    }
+
+    /**
+     * A key toxcore refuses, its last byte 0x80 or more (crypto_core.c, public_key_valid), with a check that holds:
+     * toxcore answers a request to it as a failed checksum, and the field said "The ID is fine". It says the ID is not
+     * valid now, before Send, and Send stays off; the check part itself holds.
+     */
+    @Test
+    public void a_key_toxcore_refuses_is_named_before_the_request_goes()
+    {
+        final String refused = KEY.substring(0, 62) + "D3" + "914537A3";
+        final String id = refused + checkFor(refused);
+        assertTrue(AirNewContactModel.checkMatches(id));
+        assertFalse(AirNewContactModel.keyUsable(id));
+        final AirNewContactModel.Verdict verdict = verdict(id);
+        assertEquals(AirNewContactModel.Verdict.Kind.BAD_KEY, verdict.kind);
+        assertNull(verdict.address());
+        assertEquals(AirNewContactModel.RulerState.GOOD, verdict.checkState());
+        // The command line says the ID is not valid, not that the check fails: the check holds.
+        assertEquals(AirNewContactModel.CommandNote.NOT_VALID, AirNewContactModel.commandNote(id, OWN, key -> false));
+        assertEquals(AirNewContactModel.CommandNote.BAD, AirNewContactModel.commandNote(refused + "0000", OWN, key -> false));
+        // The bit, at its edge: 0x80 is refused, 0x7F is a key.
+        final String edge = KEY.substring(0, 62) + "80" + "914537A3";
+        assertEquals(AirNewContactModel.Verdict.Kind.BAD_KEY, verdict(edge + checkFor(edge)).kind);
+        final String under = KEY.substring(0, 62) + "7F" + "914537A3";
+        assertEquals(AirNewContactModel.Verdict.Kind.OK, verdict(under + checkFor(under)).kind);
+        // A failed check still says so first.
+        assertEquals(AirNewContactModel.Verdict.Kind.BAD_CHECK, verdict(refused + "0000").kind);
     }
 
     /** The check toxcore puts at the end of an ID, for building one in a test. */

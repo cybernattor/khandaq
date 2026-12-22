@@ -41,8 +41,9 @@ import org.khandaq.messenger.R;
 /**
  * KHANDAQ (redesign, E22): the in-app band (design/DESIGN.md, "In-app band on the phone"; NotificationWindow
  * on iOS). While a screen of the app is in front, a message from another chat, a contact request or an
- * invitation to a group comes as a band under the safe area instead of a system notification: the tile
- * the Air screen shows, the sender, then the text when previews are on, otherwise "New message". A tap
+ * invitation to a group comes as a band under the screen's top bar (redesign v2, C12; under the safe area
+ * where none shows) instead of a system notification: the tile the Air screen shows, the sender, then the
+ * text when previews are on, otherwise "New message". A tap
  * opens the chat, or Requests for a request and an invitation; a swipe up puts it away; it leaves by
  * itself after 4.5 s, or after the longer time the accessibility settings ask for.
  *
@@ -104,10 +105,10 @@ final class AirBand
             this.hint = hint;
         }
 
-        /** What TalkBack says: the sender, then the text. */
-        String spoken()
+        /** What TalkBack says: the sender, then the text, as the separators {@code join} of the language have it. */
+        String spoken(final SpokenJoin join)
         {
-            return body.isEmpty() ? title : title + ", " + body;
+            return body.isEmpty() ? title : title + join.parts + body;
         }
     }
 
@@ -115,7 +116,8 @@ final class AirBand
 
     // Lifecycle state: written on the main thread by the callbacks.
     private static WeakReference<Activity> resumed = new WeakReference<>(null);
-    private static int started = 0;
+    // Read off the main thread by inFront (KhandaqSounds).
+    private static volatile int started = 0;
     private static boolean restarting = false;
     /** A screen with content is in front; read off the main thread to skip building a band for nothing. */
     private static volatile boolean contentInFront = false;
@@ -145,6 +147,8 @@ final class AirBand
                 if (started == 0 && !restarting)
                 {
                     foregroundSinceMs = System.currentTimeMillis();
+                    // KHANDAQ (RU 2026-11, C5): and brings restricted-network passes back to full speed.
+                    TrifaToxService.on_app_foreground();
                 }
                 restarting = false;
                 started++;
@@ -165,6 +169,9 @@ final class AirBand
             {
                 resumed = new WeakReference<>(a);
                 contentInFront = screenOf(a) == AirBandRule.Screen.CONTENT;
+                // KHANDAQ (task 15): a check that is due when the app came to the front, and the required screen of
+                // an update over any screen with content.
+                UpdateFlow.resumed(a);
             }
 
             @Override
@@ -175,6 +182,7 @@ final class AirBand
                     resumed = new WeakReference<>(null);
                     contentInFront = false;
                 }
+                UpdateFlow.paused(a);
                 // The band belongs to the window of its screen: it goes with it, at once.
                 if (bandHost == a)
                 {
@@ -210,6 +218,18 @@ final class AirBand
     static boolean mayShow()
     {
         return contentInFront;
+    }
+
+    /** KHANDAQ (sounds, 29.11): a screen of the app is in front (started), whichever it is. Any thread. */
+    static boolean inFront()
+    {
+        return started > 0;
+    }
+
+    /** KHANDAQ (sounds, 29.11): when the app last came to the front, which starts the grace of coming back. */
+    static long foregroundSinceMs()
+    {
+        return foregroundSinceMs;
     }
 
     // ---- where it goes (main thread) ----
@@ -384,7 +404,9 @@ final class AirBand
             params.leftMargin = safe.left + gap;
             params.rightMargin = safe.right + gap;
         }
-        params.topMargin = safe.top + res.getDimensionPixelSize(R.dimen.air_band_top_gap);
+        // KHANDAQ (redesign v2, C12; main, 17.12.2026): under the screen's top bar, which stays in sight, as the kit's
+        // banner stands under the conversation's bar; under the safe area where no bar shows.
+        params.topMargin = underTopBar(decor, safe.top) + res.getDimensionPixelSize(R.dimen.air_band_top_gap);
         decor.addView(view, params);
         band = view;
         bandHost = host;
@@ -402,9 +424,11 @@ final class AirBand
                     return true;
                 }
                 view.setTranslationY(-outOfSight(view));
+                // KHANDAQ (accessibility A, docs/SPOKEN.md): said by its words once it came down: a screen reader
+                // reads them a moment after they are said, from the band as it is then, and above the screen it is
+                // not read. Put away before, it says nothing.
                 view.animate().translationY(0f).setDuration(AirUi.duration(host, R.integer.kq_dur_layout))
-                    .setInterpolator(new DecelerateInterpolator()).start();
-                view.announceForAccessibility(content.spoken());
+                    .setInterpolator(new DecelerateInterpolator()).withEndAction(view::sayCome).start();
                 return true;
             }
         });
@@ -413,6 +437,59 @@ final class AirBand
         MAIN.removeCallbacks(LEAVE);
         MAIN.postDelayed(LEAVE, stayMs);
         return true;
+    }
+
+    /** The bars of the app's screens that are no Toolbar: the top bar of Chats and of the Contacts and Calls tabs. */
+    private static final int[] TOP_BARS = {R.id.air_top_row, R.id.air_contacts_bar, R.id.air_calls_bar};
+
+    /**
+     * Where the band's top may start in {@code decor}: under the lowest top bar shown in the upper third of the window
+     * (a Toolbar, or a bar of {@link #TOP_BARS}), never above {@code safeTop}. A bar a search folded, or a hidden tab's,
+     * counts for nothing.
+     */
+    static int underTopBar(final View decor, final int safeTop)
+    {
+        return Math.max(safeTop, lowestBarBottom(decor, decor.getHeight() / 3, new int[2]));
+    }
+
+    private static int lowestBarBottom(final View view, final int reach, final int[] at)
+    {
+        if (view.getVisibility() != View.VISIBLE)
+        {
+            return 0;
+        }
+        if (isTopBar(view) && view.getWidth() > 0 && view.getHeight() > 0)
+        {
+            view.getLocationInWindow(at);
+            // A bar's own views are no other bar.
+            return at[1] < reach ? at[1] + view.getHeight() : 0;
+        }
+        int lowest = 0;
+        if (view instanceof ViewGroup)
+        {
+            final ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++)
+            {
+                lowest = Math.max(lowest, lowestBarBottom(group.getChildAt(i), reach, at));
+            }
+        }
+        return lowest;
+    }
+
+    private static boolean isTopBar(final View view)
+    {
+        if (view instanceof androidx.appcompat.widget.Toolbar || view instanceof android.widget.Toolbar)
+        {
+            return true;
+        }
+        for (final int id : TOP_BARS)
+        {
+            if (view.getId() == id)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Puts the band away: up and out in the state time, or at once when its screen goes. */
@@ -531,9 +608,27 @@ final class AirBand
     {
         final String safeKey = key == null ? "" : key;
         final String newMessage = context.getString(R.string.air_band_new_message);
-        final boolean previews = MainActivity.PREF__notification_show_content;
-        final String preview = HelperMsgNotification.trim_message_preview(text);
+        // KHANDAQ (task 18, A6; DESIGN-spaces.md 9.2): No text names who and says only what came; No sender name
+        // says the words in a band of the app's, without the contact, the group, who wrote or the photo.
+        final int level = MainActivity.PREF__notification_level;
+        final boolean previews = level != NotifyLevel.NO_TEXT;
+        final String preview = HelperMsgNotification.trim_message_preview(context, text);
         final String said = preview.isEmpty() ? newMessage : preview;
+        if (level == NotifyLevel.NO_SENDER)
+        {
+            // It opens what the band of the chat would open.
+            final GroupDB inGroup = group(safeKey);
+            if (inGroup != null)
+            {
+                return appContent(context, said, Content.Opens.GROUP, inGroup.group_identifier,
+                                  R.string.air_band_hint_chat);
+            }
+            final FriendList friend = HelperFriend.lookup_friendlist_by_pubkey(safeKey);
+            return (friend != null)
+                   ? appContent(context, said, Content.Opens.FRIEND, friend.tox_public_key_string,
+                                R.string.air_band_hint_chat)
+                   : appContent(context, said, Content.Opens.OTHER_CHAT, safeKey, R.string.air_band_hint_chat);
+        }
 
         // A group first: it is one query, where a miss of the friend lookup costs three.
         final GroupDB group = group(safeKey);
@@ -555,10 +650,13 @@ final class AirBand
         else
         {
             final String groupId = group.group_identifier;
-            final String name = !TextUtils.isEmpty(group.name) ? group.name
-                                                                : (!TextUtils.isEmpty(title) ? title : shortId(groupId));
+            // KHANDAQ (docs/NAMES.md §8): display-safe.
+            final String stored = NameRules.sanitizeDisplayText(group.name);
+            final String name = !stored.isEmpty() ? stored
+                                                  : (!TextUtils.isEmpty(title) ? title : shortId(groupId));
             String body = newMessage;
-            if (previews)
+            // Who wrote leads a group's words at Normal only.
+            if (previews && (level == NotifyLevel.NORMAL))
             {
                 String member = null;
                 if (!TextUtils.isEmpty(groupPeerKey))
@@ -573,10 +671,11 @@ final class AirBand
                     }
                 }
                 body = TextUtils.isEmpty(member) ? said
-                                                 : context.getString(R.string.air_band_sender_text_format, member, said);
+                                                 : context.getString(R.string.air_band_sender_text_format, NameRules.isolate(member), said);
             }
-            return new Content(name, body, AirTileView.Kind.GROUP, name, AirModel.Tone.index(groupId), null,
-                               Content.Opens.GROUP, groupId, R.string.air_band_hint_chat);
+            // KHANDAQ (GRP-25, rule 34): the group's photo in place of its initials, as its row in the list.
+            return new Content(name, body, AirTileView.Kind.GROUP, name, AirModel.Tone.index(groupId),
+                               groupPhoto(groupId), Content.Opens.GROUP, groupId, R.string.air_band_hint_chat);
         }
 
         // An old conference: its name as the notification gives it.
@@ -586,11 +685,27 @@ final class AirBand
                            R.string.air_band_hint_chat);
     }
 
+    /** The group's photo for its tile, null for its initials; reads the store (any thread but the main one). */
+    @Nullable
+    private static ChatBubbleUiHelper.AvatarMeta groupPhoto(final String groupId)
+    {
+        try
+        {
+            final ChatBubbleUiHelper.AvatarMeta photo = GroupPhotos.photo(groupId);
+            return photo != null && photo.loadable ? photo : null;
+        }
+        catch (Throwable e)
+        {
+            return null;
+        }
+    }
+
     /** A request: its own kind, with the dashed tile, "Incoming contact request" and its words. */
     static Content forRequest(final Context context, final String publicKey, @Nullable final String message)
     {
-        final String words = MainActivity.PREF__notification_show_content
-                             ? HelperMsgNotification.trim_message_preview(message) : "";
+        // KHANDAQ (task 18, A6): a request names nobody, so only No text keeps its words out (DESIGN-spaces.md 9.2).
+        final String words = (MainActivity.PREF__notification_level != NotifyLevel.NO_TEXT)
+                             ? HelperMsgNotification.trim_message_preview(context, message) : "";
         return new Content(context.getString(R.string.air_band_request_title), words, AirTileView.Kind.PENDING, "",
                            AirModel.Tone.index(publicKey), null, Content.Opens.REQUESTS, null,
                            R.string.air_band_hint_request);
@@ -603,17 +718,37 @@ final class AirBand
     static Content forInvite(final Context context, final AirInviteStore.Invite invite,
                              @Nullable final FriendList inviter)
     {
+        // KHANDAQ (task 18, A6): an invitation has no text, so No text shows it whole; No sender name names neither
+        // who invites nor the group (DESIGN-spaces.md 9.2).
+        if (MainActivity.PREF__notification_level == NotifyLevel.NO_SENDER)
+        {
+            return appContent(context, context.getString(R.string.air_band_invite), Content.Opens.REQUESTS, null,
+                              R.string.air_band_hint_invite);
+        }
         String name = inviter == null ? null : HelperFriend.display_name_from_friendlist(inviter, invite.inviterKey);
         if (TextUtils.isEmpty(name))
         {
-            name = HelperFriend.peer_pubkey_short_id(invite.inviterKey);
+            name = HelperFriend.contact_fallback_label(invite.inviterKey);
         }
-        final String body = TextUtils.isEmpty(invite.groupName)
+        // KHANDAQ (docs/NAMES.md §8): the group's name from the invitation, display-safe and isolated.
+        final String groupName = NameRules.sanitizeDisplayText(invite.groupName);
+        final String body = TextUtils.isEmpty(groupName)
                             ? context.getString(R.string.air_band_invite)
-                            : context.getString(R.string.air_band_invite_format, invite.groupName);
+                            : context.getString(R.string.air_band_invite_format, NameRules.isolate(groupName));
         return new Content(name, body, AirTileView.Kind.PERSON, name, AirModel.Tone.index(invite.inviterKey),
                            inviter == null ? null : ChatBubbleUiHelper.peer_avatar_meta(inviter),
                            Content.Opens.REQUESTS, null, R.string.air_band_hint_invite);
+    }
+
+    /**
+     * KHANDAQ (task 18, A6): a band that names nobody, at No sender name: the app's name over the words, in a plain
+     * tile of the app's initial, without a photo.
+     */
+    private static Content appContent(final Context context, final String body, final Content.Opens opens,
+                                      @Nullable final String openKey, @StringRes final int hint)
+    {
+        final String app = context.getString(R.string.notification_app_title);
+        return new Content(app, body, AirTileView.Kind.PERSON, app, 0, null, opens, openKey, hint);
     }
 
     @Nullable

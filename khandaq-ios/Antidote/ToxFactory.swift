@@ -20,6 +20,17 @@ struct ToxFactory {
             return
         }
 
+        // KHANDAQ (NET-03, NET-04): the switches the core takes, in the connection log and the system's; never the
+        // address of a proxy.
+        let options = NetworkSwitches.summary(of: configuration.options)
+        NetworkDiagnosticsLog.log("tox_options", detail: options)
+        NSLog("Khandaq: the core starts with %@", options)
+        // KHANDAQ (NET-02, docs/NETWORK.md rule 51): a held network says so once per start, without the proxy's address.
+        if configuration.networkHeld {
+            let held = OwnProxy.heldLine(UserDefaultsManager())
+            NetworkDiagnosticsLog.log("network_held", detail: held)
+            NSLog("Khandaq: %@", held)
+        }
         OCTManagerFactory.manager(with: configuration,
                                                 encryptPassword: encryptPassword,
                                                 successBlock: { manager in
@@ -38,7 +49,8 @@ struct ToxFactory {
 enum ToxNotificationBridge {
     /// The events the screens listen to on the default center.
     static let names: [Notification.Name] = [.octGroupPeersUpdated, .octGroupConnectionStatusChange, .octGroupLiveVideoActivity,
-                                             .octMessageReaction, .octGroupContactAdded]
+                                             .octMessageReaction, .octGroupContactAdded, .octGroupInviteMember,
+                                             .octAutoDeleteDidRemoveMessages, .octFileOverTheirLimit]
 
     /// Passes the events of the manager's own center on to the default center. That center keeps the
     /// observers and goes away with the manager (logout, another profile). A manager without a center of

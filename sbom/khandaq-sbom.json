@@ -1625,6 +1625,14 @@
       "version": "5.12.12"
     },
     {
+      "description": "reading QR codes from pictures the person picks (untrusted input)",
+      "group": "generic",
+      "name": "quirc",
+      "purl": "pkg:generic/quirc@f2e4271ae43a15d9263704e07bc86cba5697d74d",
+      "type": "library",
+      "version": "f2e4271ae43a15d9263704e07bc86cba5697d74d"
+    },
+    {
       "description": "desktop notifications",
       "group": "generic",
       "name": "snore",
@@ -1639,6 +1647,14 @@
       "purl": "pkg:generic/sodium@1.0.18",
       "type": "library",
       "version": "1.0.18"
+    },
+    {
+      "description": "echo cancelling of calls",
+      "group": "generic",
+      "name": "speexdsp",
+      "purl": "pkg:generic/speexdsp@1.2.1",
+      "type": "library",
+      "version": "1.2.1"
     },
     {
       "description": "encrypted local profile database",
@@ -3227,6 +3243,20 @@
       "scope": "excluded",
       "type": "library",
       "version": "1.0.392"
+    },
+    {
+      "group": "maven",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7112e592c429949787c168c5ac62721144a73b649050684557fdbdba5dd3b66a"
+        }
+      ],
+      "name": "com.android.installreferrer:installreferrer",
+      "purl": "pkg:maven/com.android.installreferrer/installreferrer@2.2",
+      "scope": "required",
+      "type": "library",
+      "version": "2.2"
     },
     {
       "group": "maven",

@@ -43,6 +43,9 @@ typedef BOOL (^OCTNgcSignedHistorySetValueBlock)(NSString *key, NSString *value)
  * lives in its own table, so no message-level Realm notification fires for it — without this, the
  * marker would sit there, wrong, until the chat was reopened. (Android does the same thing through
  * schedule_group_verified_refresh.)
+ *
+ * KHANDAQ (inbox #72): posted too, the same way, when the author's live copy has proved a relayed
+ * row (-recordLiveCopyProofForGroupId:...).
  */
 extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 
@@ -113,10 +116,11 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
                                        data:(nullable NSData *)data;
 
 /**
- * @return YES when a signature has proved THIS row — its author, its timestamp and its exact text.
- *         A missing row simply means "not proved", which is every message today.
+ * @return YES when a signature has proved THIS row: its author, its message id and its exact text.
+ *         A missing row simply means "not proved", which is every message today. KHANDAQ (inbox
+ *         #65, 29.11.2026): not its time, which on a row another member relayed is the time that
+ *         member received it.
  *
- * @param timestampSeconds the row's send time in SECONDS, exactly as the signed packet carried it.
  * @param text             the body being rendered. Passed in and re-hashed on every read, because a
  *                         verdict found under (group, msg_id, author) proves nothing on its own:
  *                         msg_id is four bytes the sender chooses.
@@ -124,8 +128,61 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 - (BOOL)isAuthorVerifiedForGroupId:(nullable NSString *)groupId
                          messageId:(uint32_t)messageId
                       authorPubHex:(nullable NSString *)authorPubHex
-                         timestamp:(uint64_t)timestampSeconds
                               text:(nullable NSString *)text;
+
+/**
+ * KHANDAQ (inbox #72, K-01): the author's live copy of a row another member relayed.
+ *
+ * toxcore names the peer a live text came from, so a live text with this message id and these exact
+ * words from the peer whose key a relayed row claims proves that row's author to this device. Kept
+ * apart from the verdicts, under rows of its own, because it is not a signature: a verdict tells the
+ * K-01 gate that the signed twin came (-downgradeDecisionForGroupNumber:..., which lets a later
+ * unsigned copy of the row through with its receipt) and answers -isAuthorVerifiedForGroupId:...
+ * ("a signature proves it"). A live copy only puts the author's name on the row here, through
+ * -isAuthorProvedByLiveCopyForGroupId:...; it is never served on, and it vouches for nothing else.
+ *
+ * Stores the SHA-256 of the text under (group, message id, author), and the chat is told to draw the
+ * group again (kOCTNgcSignedHistoryVerdictStoredNotification). The same proof found stored already
+ * writes nothing and posts nothing.
+ *
+ * KHANDAQ (inbox #88): the author's own peer serving the row as history proves it the same way (syncerIsAuthor, as on
+ * Android and the desktop), so that copy is stored here too.
+ *
+ * @return YES when the proof is stored, now or before.
+ */
+- (BOOL)recordLiveCopyProofForGroupId:(nullable NSString *)groupId
+                            messageId:(uint32_t)messageId
+                         authorPubHex:(nullable NSString *)authorPubHex
+                                 text:(nullable NSString *)text;
+
+/**
+ * KHANDAQ (inbox #72): whether the author's live copy proved THIS row: its author, its message id and
+ * its exact text, re-hashed from the row being rendered; not its time (inbox #65).
+ */
+- (BOOL)isAuthorProvedByLiveCopyForGroupId:(nullable NSString *)groupId
+                                 messageId:(uint32_t)messageId
+                              authorPubHex:(nullable NSString *)authorPubHex
+                                      text:(nullable NSString *)text;
+
+/**
+ * KHANDAQ (inbox #88, K-01): a relayed FILE row stored from its author's own copy (OCTNgcGroupHistSync
+ * authorRelayedFileBlock). A file has no words to bind the proof to, so it is bound to the row it made: `rowId`, the
+ * row's unique identifier, under (group, the file's message id hash, author). A row made again later from another
+ * member's copy is another row and stays named by nobody. Kept apart from the verdicts and the live copies; it is
+ * never served on, and it vouches for nothing else. The chat is told to draw the group again.
+ *
+ * @return YES when the proof is stored.
+ */
+- (BOOL)recordAuthorRelayedFileForGroupId:(nullable NSString *)groupId
+                             msgIdHashHex:(nullable NSString *)msgIdHashHex
+                             authorPubHex:(nullable NSString *)authorPubHex
+                                    rowId:(nullable NSString *)rowId;
+
+/** KHANDAQ (inbox #88): whether the author's own copy made THIS file row (-recordAuthorRelayedFileForGroupId:...). */
+- (BOOL)isFileRowRelayedByAuthorForGroupId:(nullable NSString *)groupId
+                              msgIdHashHex:(nullable NSString *)msgIdHashHex
+                              authorPubHex:(nullable NSString *)authorPubHex
+                                     rowId:(nullable NSString *)rowId;
 
 /**
  * KHANDAQ (external audit 2026-08-21, K-01) — whether an UNSIGNED history row claiming `authorPubHex`
@@ -142,7 +199,6 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 - (OCTNgcDowngradeDecision)downgradeDecisionForGroupNumber:(uint32_t)groupNumber
                                               authorPubHex:(nullable NSString *)authorPubHex
                                                  messageId:(uint32_t)messageId
-                                                 timestamp:(uint64_t)timestampSeconds
                                                       text:(nullable NSString *)text;
 
 /**

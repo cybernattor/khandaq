@@ -22,7 +22,6 @@ package com.zoffcc.applications.trifa;
 import org.khandaq.messenger.R;
 
 import android.app.SearchManager;
-import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -30,9 +29,10 @@ import android.util.Log;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 
 import static com.zoffcc.applications.trifa.GroupMessageListActivity.add_attachment_ngc;
@@ -40,13 +40,12 @@ import static com.zoffcc.applications.trifa.HelperGeneric.collect_shared_text_fr
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
 import static com.zoffcc.applications.trifa.HelperGeneric.filter_out_non_hex_chars;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__allow_file_sharing_to_trifa_via_intent;
-import static com.zoffcc.applications.trifa.MainActivity.SelectFriendSingleActivity_ID;
 import static com.zoffcc.applications.trifa.MessageListActivity.add_attachment;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_ADDRESS_SIZE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_GROUP_CHAT_ID_SIZE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_PUBLIC_KEY_SIZE;
 
-public class ShareActivity extends AppCompatActivity
+public class ShareActivity extends KqActivity
 {
     private static final String TAG = "trifa.ShareActivity";
 
@@ -54,6 +53,16 @@ public class ShareActivity extends AppCompatActivity
     Intent intent;
     String action;
     String type;
+    /** Target lists opened and not answered yet: a newer share can open one while an older one closes. */
+    private int targetListsOpen = 0;
+    /**
+     * KHANDAQ (task 14, DESIGN-media-albums.md 1.1): the chat the photos and videos of a share go to once the preview
+     * opened for them answers: its id, as the list of chats gave it, and its kind (0 a person, 2 a group); null while
+     * no preview is open.
+     */
+    @Nullable
+    private String previewChatId = null;
+    private int previewChatType = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState)
@@ -72,9 +81,17 @@ public class ShareActivity extends AppCompatActivity
         t1.setText(R.string.share_choose_target);
 
         HelperGeneric.logI(TAG, "onCreate");
+        handleShare(getIntent());
+    }
 
-        intent = getIntent();
-        // HelperGeneric.logI(TAG, "onCreate:intent=" + intent);
+    /**
+     * KHANDAQ (links, task 11): what a share asks, from onCreate and onNewIntent alike. This activity is singleTask:
+     * a second share while it was open came to an empty onNewIntent and was dropped. Links (VIEW) no longer come
+     * here: LinkActivity takes them, whether sharing to the app is on or off.
+     */
+    private void handleShare(final Intent incoming)
+    {
+        intent = incoming;
         action = intent.getAction();
         type = intent.getType();
 
@@ -108,116 +125,25 @@ public class ShareActivity extends AppCompatActivity
                 String query = intent.getStringExtra(SearchManager.QUERY);
                 // HelperGeneric.logI(TAG, "onCreate:query=" + query);
             }
-            else if (Intent.ACTION_SEND.equals(action) && type != null)
+            else if ((Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) && type != null)
             {
-                if (("text/plain".equals(type)) && (intent.getStringExtra(Intent.EXTRA_TEXT) != null))
-                {
-                    Intent intent_friend_selection = new Intent(this, FriendSelectSingleActivity.class);
-                    intent_friend_selection.putExtra("offline", 1);
-                    intent_friend_selection.putExtra("ngc_groups", 1);
-                    intent_friend_selection.putExtra("favorites", 1);
-                    startActivityForResult(intent_friend_selection, SelectFriendSingleActivity_ID);
-                }
-                else
-                {
-                    Intent intent_friend_selection = new Intent(this, FriendSelectSingleActivity.class);
-                    intent_friend_selection.putExtra("offline", 1);
-                    intent_friend_selection.putExtra("ngc_groups", 1);
-                    intent_friend_selection.putExtra("favorites", 1);
-                    startActivityForResult(intent_friend_selection, SelectFriendSingleActivity_ID);
-                }
-            }
-            else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null)
-            {
-                if ("text/plain".equals(type))
-                {
-                    Intent intent_friend_selection = new Intent(this, FriendSelectSingleActivity.class);
-                    intent_friend_selection.putExtra("offline", 1);
-                    intent_friend_selection.putExtra("ngc_groups", 1);
-                    intent_friend_selection.putExtra("favorites", 1);
-                    startActivityForResult(intent_friend_selection, SelectFriendSingleActivity_ID);
-                }
-                else
-                {
-                    Intent intent_friend_selection = new Intent(this, FriendSelectSingleActivity.class);
-                    intent_friend_selection.putExtra("offline", 1);
-                    intent_friend_selection.putExtra("ngc_groups", 1);
-                    intent_friend_selection.putExtra("favorites", 1);
-                    startActivityForResult(intent_friend_selection, SelectFriendSingleActivity_ID);
-                }
-            }
-            else if (Intent.ACTION_VIEW.equals(action))
-            {
-                ClipData cdata = intent.getClipData();
-                // HelperGeneric.logI(TAG, "onCreate:cdata=" + cdata);
-                if (cdata != null)
-                {
-                    int item_count = cdata.getItemCount();
-                    // HelperGeneric.logI(TAG, "onCreate:item_count=" + item_count);
-                    // HelperGeneric.logI(TAG, "onCreate:getDescription=" + cdata.getDescription());
-                }
-
-                Uri data = intent.getData();
-                // HelperGeneric.logI(TAG, "onCreate:data=" + data);
-                String dataString = intent.getDataString();
-                // HelperGeneric.logI(TAG, "onCreate:dataString=" + dataString);
-                String shareWith = dataString.substring(dataString.lastIndexOf('/') + 1);
-                // HelperGeneric.logI(TAG, "onCreate:shareWith=" + shareWith);
-
-                // KHANDAQ (testers' ideas, 0.2.67): a tox: link, tox:ID or tox://ID in any case, opens New contact
-                // with the ID filled in (ToxLink); it used to be read here and dropped. A 64-character key is a
-                // group's: normalize_tox_address took it for an ID first, so Join group was never reached.
-                if (ToxLink.isToxLink(dataString))
-                {
-                    final ToxLink.Parsed link = ToxLink.parse(dataString);
-                    if (link.kind == ToxLink.Kind.CONTACT)
+                // Text or files, one or several: the same list of chats to send them to.
+                // KHANDAQ (inbox #122, DESIGN-forward-multi.md section 7): the picker of a forward, with its search, its
+                // order and several chats at once; the groups left are not in it (they were, in the old list).
+                final Intent shared = intent;
+                targetListsOpen++;
+                AirForwardPicker.pick(this, getString(R.string.share_choose_target), null, (chats, comment) -> {
+                    targetListsOpen = Math.max(0, targetListsOpen - 1);
+                    shareTo(shared, chats, comment);
+                }, () -> {
+                    // Backing out of the list used to leave this placeholder screen behind. KHANDAQ (links, task 11):
+                    // not when a newer share opened its own list meanwhile.
+                    targetListsOpen = Math.max(0, targetListsOpen - 1);
+                    if (targetListsOpen == 0)
                     {
-                        t1.setText(getString(R.string.share_id_label) + link.hex);
-                        handleToxFriendInvite(link.hex);
-                    }
-                    else if (link.kind == ToxLink.Kind.GROUP)
-                    {
-                        handleToxNGCPublicGroupInvite(link.hex);
-                    }
-                    else
-                    {
-                        // Nothing in it reads as an ID.
-                        HelperGeneric.logI(TAG, "onCreate:tox link without an ID");
                         this.finish();
                     }
-                }
-                else if (dataString != null)
-                {
-                    final String groupId = parseKhandaqGroupId(dataString);
-                    if (groupId != null)
-                    {
-                        handleToxNGCPublicGroupInvite(groupId);
-                    }
-                }
-            }
-            else
-            {
-                ClipData cdata = intent.getClipData();
-                // HelperGeneric.logI(TAG, "onCreate:cdata=" + cdata);
-                if (cdata != null)
-                {
-                    int item_count = cdata.getItemCount();
-                    // HelperGeneric.logI(TAG, "onCreate:item_count=" + item_count);
-                    // HelperGeneric.logI(TAG, "onCreate:getDescription=" + cdata.getDescription());
-                }
-
-                Uri data = intent.getData();
-                // HelperGeneric.logI(TAG, "onCreate:data=" + data);
-                String dataString = intent.getDataString();
-                // HelperGeneric.logI(TAG, "onCreate:dataString=" + dataString);
-                try
-                {
-                    String shareWith = dataString.substring(dataString.lastIndexOf('/') + 1);
-                    // HelperGeneric.logI(TAG, "onCreate:shareWith=" + shareWith);
-                }
-                catch (Exception e2)
-                {
-                }
+                });
             }
         }
         catch (Exception e)
@@ -231,191 +157,242 @@ public class ShareActivity extends AppCompatActivity
     protected void onNewIntent(Intent intent)
     {
         super.onNewIntent(intent);
-        // HelperGeneric.logI(TAG, "onNewIntent:intent=" + intent);
+        setIntent(intent);
+        // KHANDAQ (links, task 11): the new share replaces the one this screen was open for.
+        handleShare(intent);
     }
 
     public void onActivityResult(int requestCode, int resultCode, Intent data)
     {
         super.onActivityResult(requestCode, resultCode, data);
         HelperGeneric.logI(TAG, "onActivityResult:intent=" + data);
-        if (requestCode == SelectFriendSingleActivity_ID)
+        if (requestCode == MediaSendPreviewHelper.REQUEST_PREVIEW)
         {
-            if (resultCode != RESULT_OK)
-            {
-                // backing out of the target list used to leave this placeholder screen behind
-                this.finish();
-                return;
-            }
-            if (resultCode == RESULT_OK)
-            {
-                try
-                {
-                    String result_friend_pubkey = data.getData().toString();
-                    HelperGeneric.logI(TAG, "onActivityResult:result_friend_pubkey=" + result_friend_pubkey);
-                    if (result_friend_pubkey != null)
-                    {
-                        if (result_friend_pubkey.length() <= 2)
-                        {
-                            HelperGeneric.logI(TAG, "onActivityResult:result_friend_pubkey.length()=" + result_friend_pubkey.length());
-                            return;
-                        }
-
-                        int item_type = Integer.parseInt(result_friend_pubkey.substring(0, 1));
-                        String item_id = result_friend_pubkey.substring(2);
-
-                        // HelperGeneric.logI(TAG, "type="+ type + " action=" + action + " item_type=" + item_type + " item_id="+item_id.length()+ " "+item_id);
-                        // HelperGeneric.logI(TAG, "onActivityResult:intent:" + intent);
-                        // HelperGeneric.logI(TAG, "onActivityResult:Intent.EXTRA_TEXT:" + intent.getStringExtra(Intent.EXTRA_TEXT));
-
-                        if ((item_id.length() == TOX_PUBLIC_KEY_SIZE * 2) && (item_type == 0))
-                        {
-                            if (Intent.ACTION_SEND.equals(action) && type != null)
-                            {
-                                if (("text/plain".equals(type)) && (intent.getStringExtra(Intent.EXTRA_TEXT) != null))
-                                {
-                                    HelperGeneric.logI(TAG,"handle:001");
-                                    handleSendText(intent, item_id);
-                                }
-                                else
-                                {
-                                    HelperGeneric.logI(TAG,"handle:002");
-                                    handleSendImage(intent, item_id, 0);
-                                }
-                                return;
-                            }
-                            else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null)
-                            {
-                                if ("text/plain".equals(type))
-                                {
-                                    handleSendMultipleText(intent, item_id);
-                                }
-                                else if (type.startsWith("image/"))
-                                {
-                                    HelperGeneric.logI(TAG,"handle:003");
-                                    handleSendMultipleImages(intent, item_id, 0);
-                                }
-                                else
-                                {
-                                    HelperGeneric.logI(TAG,"handle:004");
-                                    handleSendMultipleImages(intent, item_id, 0);
-                                }
-                                return;
-                            }
-                        }
-                        else if ((item_type == FriendSelectSingle.TYPE_FAVORITES)
-                                 && FavoritesChatHelper.isFavoritesChat(item_id))
-                        {
-                            if (Intent.ACTION_SEND.equals(action) && type != null)
-                            {
-                                if (("text/plain".equals(type)) && (intent.getStringExtra(Intent.EXTRA_TEXT) != null))
-                                {
-                                    handleSendTextToFavorites(intent);
-                                }
-                                else
-                                {
-                                    final ArrayList<Uri> single = new ArrayList<>();
-                                    final Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                                    if (uri != null)
-                                    {
-                                        single.add(uri);
-                                    }
-                                    handleSaveFilesToFavorites(single);
-                                }
-                                return;
-                            }
-                            else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null)
-                            {
-                                if ("text/plain".equals(type))
-                                {
-                                    handleSendTextToFavorites(intent);
-                                }
-                                else
-                                {
-                                    handleSaveFilesToFavorites(intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM));
-                                }
-                                return;
-                            }
-                        }
-                        else if (item_type == 2)
-                        {
-                            if (Intent.ACTION_SEND.equals(action) && type != null)
-                            {
-                                if (("text/plain".equals(type)) && (intent.getStringExtra(Intent.EXTRA_TEXT) != null))
-                                {
-                                    handleSendTextToGroup(intent, item_id);
-                                }
-                                else
-                                {
-                                    HelperGeneric.logI(TAG,"handle:012");
-                                    handleSendImage(intent, item_id, 2);
-                                }
-                                return;
-                            }
-                            else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null)
-                            {
-                                if ("text/plain".equals(type))
-                                {
-                                    handleSendMultipleTextToGroup(intent, item_id);
-                                }
-                                else if (type.startsWith("image/"))
-                                {
-                                    HelperGeneric.logI(TAG,"handle:013");
-                                    handleSendMultipleImages(intent, item_id, 2);
-                                }
-                                else
-                                {
-                                    HelperGeneric.logI(TAG,"handle:014");
-                                    handleSendMultipleImages(intent, item_id, 2);
-                                }
-                                return;
-                            }
-                        }
-                    }
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "EE03:"+ e.getMessage());
-                    e.printStackTrace();
-                }
-            }
+            onPreviewResult(resultCode, data);
+            return;
         }
     }
 
     /**
-     * KHANDAQ (testers' ideas, 0.2.67): New contact with the ID of a tox: link filled in; this only logged the ID
-     * before. With the profile not open yet (a cold start: the password or the PIN still to come), the ID waits and
-     * the main screen opens New contact with it after the unlock (ToxLink.openPending). The ID is not logged.
+     * KHANDAQ (inbox #122, DESIGN-forward-multi.md section 7): what was shared goes to the chats chosen. One chat and
+     * no comment: as before, a text into its field, files through the preview or at once, Saved Messages its own way.
+     * Several, or a comment written: the person pressed Send, so the text, or the files copied into the app once while
+     * this screen may still read them, go to each chat as a forward sends them, the comment first.
      */
-    void handleToxFriendInvite(final String friend_address)
+    private void shareTo(final Intent shared, final List<AirForwardTargets.Chat> chats, final String comment)
     {
-        HelperGeneric.logI(TAG, "handleToxFriendInvite");
-        if (TrifaToxService.orma == null)
+        if (chats.isEmpty())
         {
-            ToxLink.storePending(friend_address, System.currentTimeMillis());
-            final Intent start_app = new Intent(this, StartMainActivityWrapper.class);
-            start_app.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(start_app);
+            finishUnlessNewerShare();
+            return;
+        }
+        intent = shared;
+        action = shared.getAction();
+        type = shared.getType();
+        if ((chats.size() == 1) && ((comment == null) || comment.trim().isEmpty()))
+        {
+            final AirForwardTargets.Chat chat = chats.get(0);
+            switch (chat.kind)
+            {
+                case SAVED:
+                    deliverTo(FriendSelectSingle.TYPE_FAVORITES, FavoritesChatHelper.CHAT_ID);
+                    break;
+                case GROUP:
+                    deliverTo(2, chat.id.substring(AirRepository.GROUP_PREFIX.length()));
+                    break;
+                case PERSON:
+                default:
+                    deliverTo(0, chat.id.substring(AirRepository.FRIEND_PREFIX.length()));
+                    break;
+            }
+            return;
+        }
+        final String text = collect_shared_text_from_intent(shared);
+        final boolean words = "text/plain".equals(type) && (text != null);
+        if (words)
+        {
+            final List<AirForwardSend.Ready> ready = Collections.singletonList(
+                    AirForwardSend.Ready.text(AirForwardTargets.Fact.Kind.TEXT, text, text));
+            // A chat that opens opens from this screen, which closes now.
+            AirForwardSend.sendReady(this, ready, chats, comment);
+            finishUnlessNewerShare();
+            return;
+        }
+        final ArrayList<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND_MULTIPLE.equals(action))
+        {
+            final ArrayList<Uri> many = shared.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (many != null)
+            {
+                uris.addAll(many);
+            }
         }
         else
         {
-            ToxLink.openNewContact(this, friend_address);
+            final Uri one = shared.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (one != null)
+            {
+                uris.add(one);
+            }
         }
-        // close this share activity
-        this.finish();
+        final ArrayList<Uri> safe = new ArrayList<>();
+        for (final Uri uri : uris)
+        {
+            // KHANDAQ (audit A27): same rule as the contact and group paths.
+            if (!isUnsafeShareUri(uri))
+            {
+                safe.add(uri);
+            }
+        }
+        if (safe.isEmpty())
+        {
+            finishUnlessNewerShare();
+            return;
+        }
+        // This screen stays until the copies are made: the read grant on the shared uris ends with it.
+        final android.content.Context app = getApplicationContext();
+        final Thread copy = new Thread(() -> {
+            final List<AirForwardSend.Ready> ready = AirForwardSend.sharedFiles(app, safe);
+            int copied = 0;
+            for (final AirForwardSend.Ready one : ready)
+            {
+                copied += one.files.size();
+            }
+            final boolean someLost = copied < safe.size();
+            runOnUiThread(() -> {
+                final android.content.Context where = (isFinishing() || isDestroyed()) ? app : ShareActivity.this;
+                if (!ready.isEmpty())
+                {
+                    AirForwardSend.sendReady(where, ready, chats, comment);
+                }
+                if (someLost)
+                {
+                    AirComposerNotice.say(app.getString(R.string.air_file_prepare_failed), true);
+                }
+                if (!isFinishing() && !isDestroyed())
+                {
+                    finishUnlessNewerShare();
+                }
+            });
+        }, "khandaq-share-copy");
+        copy.setDaemon(true);
+        copy.start();
     }
 
-    void handleToxNGCPublicGroupInvite(final String ngc_group_pubkey)
+    /** What was shared, to the one chat chosen: {@code item_type} 0 a person, 2 a group, Saved Messages. */
+    private void deliverTo(final int item_type, final String item_id)
     {
         try
         {
-            HelperGeneric.logI(TAG, "handleToxFriendInvite:ngc_group_pubkey=" + ngc_group_pubkey.substring(0, 5));
+            if ((item_id.length() == TOX_PUBLIC_KEY_SIZE * 2) && (item_type == 0))
+            {
+                if (Intent.ACTION_SEND.equals(action) && type != null)
+                {
+                    if (("text/plain".equals(type)) && (intent.getStringExtra(Intent.EXTRA_TEXT) != null))
+                    {
+                        HelperGeneric.logI(TAG,"handle:001");
+                        handleSendText(intent, item_id);
+                    }
+                    else
+                    {
+                        HelperGeneric.logI(TAG,"handle:002");
+                        handleSendImage(intent, item_id, 0);
+                    }
+                    return;
+                }
+                else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null)
+                {
+                    if ("text/plain".equals(type))
+                    {
+                        handleSendMultipleText(intent, item_id);
+                    }
+                    else if (type.startsWith("image/"))
+                    {
+                        HelperGeneric.logI(TAG,"handle:003");
+                        handleSendMultipleImages(intent, item_id, 0);
+                    }
+                    else
+                    {
+                        HelperGeneric.logI(TAG,"handle:004");
+                        handleSendMultipleImages(intent, item_id, 0);
+                    }
+                    return;
+                }
+            }
+            else if ((item_type == FriendSelectSingle.TYPE_FAVORITES)
+                     && FavoritesChatHelper.isFavoritesChat(item_id))
+            {
+                if (Intent.ACTION_SEND.equals(action) && type != null)
+                {
+                    if (("text/plain".equals(type)) && (intent.getStringExtra(Intent.EXTRA_TEXT) != null))
+                    {
+                        handleSendTextToFavorites(intent);
+                    }
+                    else
+                    {
+                        final ArrayList<Uri> single = new ArrayList<>();
+                        final Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                        if (uri != null)
+                        {
+                            single.add(uri);
+                        }
+                        handleSaveFilesToFavorites(single);
+                    }
+                    return;
+                }
+                else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null)
+                {
+                    if ("text/plain".equals(type))
+                    {
+                        handleSendTextToFavorites(intent);
+                    }
+                    else
+                    {
+                        handleSaveFilesToFavorites(intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM));
+                    }
+                    return;
+                }
+            }
+            else if (item_type == 2)
+            {
+                if (Intent.ACTION_SEND.equals(action) && type != null)
+                {
+                    if (("text/plain".equals(type)) && (intent.getStringExtra(Intent.EXTRA_TEXT) != null))
+                    {
+                        handleSendTextToGroup(intent, item_id);
+                    }
+                    else
+                    {
+                        HelperGeneric.logI(TAG,"handle:012");
+                        handleSendImage(intent, item_id, 2);
+                    }
+                    return;
+                }
+                else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null)
+                {
+                    if ("text/plain".equals(type))
+                    {
+                        handleSendMultipleTextToGroup(intent, item_id);
+                    }
+                    else if (type.startsWith("image/"))
+                    {
+                        HelperGeneric.logI(TAG,"handle:013");
+                        handleSendMultipleImages(intent, item_id, 2);
+                    }
+                    else
+                    {
+                        HelperGeneric.logI(TAG,"handle:014");
+                        handleSendMultipleImages(intent, item_id, 2);
+                    }
+                    return;
+                }
+            }
         }
-        catch(Exception ignored)
+        catch (Exception e)
         {
+            HelperGeneric.logI(TAG, "EE03:" + e.getMessage());
+            e.printStackTrace();
         }
-        JoinPublicGroupActivity.show_join_public_group_activity(this, ngc_group_pubkey);
-        // close this share activity
-        this.finish();
     }
 
     @Nullable
@@ -438,18 +415,18 @@ public class ShareActivity extends AppCompatActivity
             hexPart = url.substring("khandaq:group:".length());
         }
 
-        if (hexPart == null)
+        if (hexPart != null)
         {
-            return null;
+            final String sanitized = filter_out_non_hex_chars(hexPart);
+            if (sanitized.length() == (TOX_GROUP_CHAT_ID_SIZE * 2))
+            {
+                return sanitized.toUpperCase();
+            }
         }
 
-        final String sanitized = filter_out_non_hex_chars(hexPart);
-        if (sanitized.length() == (TOX_GROUP_CHAT_ID_SIZE * 2))
-        {
-            return sanitized.toUpperCase();
-        }
-
-        return null;
+        // KHANDAQ (task 46): a group's link of today (https://khandaq.org/g#..., khandaq://g/...) reads as its key too,
+        // wherever the text holds it (docs/LINKS.md section 6).
+        return KhandaqLink.groupKeyIn(url);
     }
 
     void handleSendText(Intent intent, String friend_pubkey)
@@ -553,6 +530,11 @@ public class ShareActivity extends AppCompatActivity
             HelperGeneric.logI(TAG, "handleSaveFilesToFavorites:saved=" + saved + " of " + safeUris.size());
             final int saved_final = saved;
             runOnUiThread(() -> {
+                // KHANDAQ (sounds, 29.11): the files shared to Saved Messages are one send: message_out, once.
+                if (saved_final > 0)
+                {
+                    KhandaqSounds.messageSent();
+                }
                 if (saved_final < safeUris.size())
                 {
                     // a provider that hides the size, a copy that failed: say so instead of opening
@@ -595,18 +577,37 @@ public class ShareActivity extends AppCompatActivity
         Uri imageUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
         if (imageUri != null && !isUnsafeShareUri(imageUri))
         {
+            // KHANDAQ (task 14): a file over the limit is refused here, where its chat was chosen, with its size and
+            // the limit; this screen stays. It used to play the sound of a send and open the chat, which said nothing.
+            final boolean group = (type == 2);
+            final long size = HelperFiletransfer.resolve_uri_file_size(this, imageUri);
+            if (((type == 0) || group) && OutgoingFileLimit.tooLarge(size, group))
+            {
+                OutgoingFileLimit.tellOne(this, HelperFiletransfer.resolve_attachment_display_name(this, imageUri, null),
+                                          size, group);
+                return;
+            }
             Intent intent_fixup = new Intent();
             intent_fixup.setData(imageUri);
             if (type == 0)
             {
                 // Intent { dat=content://com.android.providers.media.documents/document/image:12345 flg=0x43 }
                 add_attachment(this, intent_fixup, intent, tox_friend_by_public_key__wrapper(id), false);
+                // KHANDAQ (sounds, 29.11): the shared file goes: message_out.
+                KhandaqSounds.messageSent();
                 MessageListActivity.show_messagelist_for_friend(this, id, null);
             }
             else if (type == 2)
             {
-                add_attachment_ngc(this, intent_fixup, intent, id, false);
-                GroupMessageListActivity.show_messagelist_for_id(this, id, null);
+                // KHANDAQ (task 14, docs/LARGE-FILES.md section 3): a file that takes more than 15 minutes asks first
+                // (task 24, D2), and this screen waits for the answer.
+                final List<Uri> one = Collections.singletonList(imageUri);
+                GroupLongSend.sendOrAsk(this, id, one, GroupLongSend.files(this, one, () -> {
+                    add_attachment_ngc(this, intent_fixup, intent, id, false);
+                    KhandaqSounds.messageSent();
+                    GroupMessageListActivity.show_messagelist_for_id(this, id, null);
+                }, this::finish));
+                return;
             }
             // close this share activity
             this.finish();
@@ -626,6 +627,13 @@ public class ShareActivity extends AppCompatActivity
             }
             imageUris = safeUris;
             if (imageUris.isEmpty()) { this.finish(); return; }
+            // KHANDAQ (task 14, DESIGN-media-albums.md 1.1): photos and videos go through the preview, as from the
+            // attach sheet: the counter, the order, one caption and "Group", and from there as one album. Anything
+            // else among them (a document) goes as before, each a file of its own.
+            if (openPreview(imageUris, id, type))
+            {
+                return;
+            }
             if (type == 0)
             {
                 MediaSendPreviewHelper.dispatchAttachments(this, imageUris,
@@ -635,11 +643,88 @@ public class ShareActivity extends AppCompatActivity
             }
             else if (type == 2)
             {
-                MediaSendPreviewHelper.dispatchAttachments(this, imageUris,
-                        MediaSendPreviewHelper.TARGET_GROUP, -1, id, false);
-                GroupMessageListActivity.show_messagelist_for_id(this, id, null);
+                // KHANDAQ (task 14, docs/LARGE-FILES.md section 3): a send that takes more than 15 minutes asks first
+                // (task 24, D2), and this screen waits for the answer.
+                final List<Uri> shared = imageUris;
+                GroupLongSend.sendOrAsk(this, id, shared, GroupLongSend.files(this, shared, () -> {
+                    MediaSendPreviewHelper.dispatchAttachments(this, shared,
+                            MediaSendPreviewHelper.TARGET_GROUP, -1, id, false);
+                    GroupMessageListActivity.show_messagelist_for_id(this, id, null);
+                }, this::finish));
+                return;
             }
             // close this share activity
+            this.finish();
+        }
+    }
+
+    /** KHANDAQ (task 14): opens the preview for the photos and videos shared; false when they are not all such. */
+    private boolean openPreview(final List<Uri> uris, final String id, final int type)
+    {
+        if (!MediaSendPreviewHelper.allPreviewableMedia(this, uris))
+        {
+            return false;
+        }
+        final Intent shared = new Intent();
+        MediaSendPreviewHelper.grantUriReadPermissions(shared, this, uris);
+        final boolean group = (type == 2);
+        previewChatId = id;
+        previewChatType = type;
+        if (MediaSendPreviewHelper.launchPreviewIfNeeded(this, shared,
+                group ? MediaSendPreviewHelper.TARGET_GROUP : MediaSendPreviewHelper.TARGET_FRIEND,
+                group ? -1 : tox_friend_by_public_key__wrapper(id), group ? id : null, false))
+        {
+            return true;
+        }
+        previewChatId = null;
+        return false;
+    }
+
+    /**
+     * KHANDAQ (task 14): Send of the preview sends what it holds to the chat chosen, as the chat does with its own
+     * preview, and opens that chat; Back leaves the share with nothing sent.
+     */
+    private void onPreviewResult(final int resultCode, final Intent data)
+    {
+        final String id = previewChatId;
+        final int type = previewChatType;
+        // Taken once: a result delivered twice sends nothing twice.
+        previewChatId = null;
+        if ((id != null) && (resultCode == RESULT_OK))
+        {
+            try
+            {
+                if (type == 2)
+                {
+                    // KHANDAQ (task 14, docs/LARGE-FILES.md section 3): a send that takes more than 15 minutes asks
+                    // first (task 24, D2), and this screen waits for the answer before it goes.
+                    MediaSendPreviewHelper.handlePreviewResult(this, data, MediaSendPreviewHelper.TARGET_GROUP, -1,
+                                                               id, false,
+                                                               () -> GroupMessageListActivity.show_messagelist_for_id(
+                                                                       this, id, null),
+                                                               this::finishUnlessNewerShare);
+                    return;
+                }
+                else
+                {
+                    MediaSendPreviewHelper.handlePreviewResult(this, data, MediaSendPreviewHelper.TARGET_FRIEND,
+                                                               tox_friend_by_public_key__wrapper(id), null, false);
+                    MessageListActivity.show_messagelist_for_friend(this, id, null);
+                }
+            }
+            catch (Exception e)
+            {
+                HelperGeneric.logI(TAG, "onPreviewResult:EE:" + e.getMessage());
+            }
+        }
+        finishUnlessNewerShare();
+    }
+
+    /** Not when a newer share opened its own list meanwhile (singleTask closed the preview for it). */
+    private void finishUnlessNewerShare()
+    {
+        if (targetListsOpen == 0)
+        {
             this.finish();
         }
     }

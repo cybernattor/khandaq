@@ -71,6 +71,17 @@
  */
 - (void)changeChat:(OCTChat *)chat lastReadDateInterval:(NSTimeInterval)lastReadDateInterval;
 
+/**
+ * KHANDAQ (task 19 B): takes marks of the chat list (OCTChatBadge) away: those of the messages named in the chat (nil:
+ * of every message), of kind (OCTChatBadgeKind; 0: both). A message seen, Mark all as read, a message gone.
+ */
+- (void)removeChatBadgesInChatWithUniqueIdentifier:(NSString *)chatUniqueIdentifier
+                          messageUniqueIdentifiers:(nullable NSArray<NSString *> *)messageUniqueIdentifiers
+                                              kind:(NSInteger)kind;
+
+/// KHANDAQ (task 19 B): a key blocked takes its marks of the chat list in every chat.
+- (void)removeChatBadgesOfActor:(NSString *)actor;
+
 - (void)setGroupShowSystemMessages:(BOOL)enabled;
 
 #pragma mark -  Saved Messages (KHANDAQ)
@@ -86,6 +97,15 @@
 - (OCTMessageAbstract *)addSavedTextMessage:(NSString *)text toChat:(OCTChat *)chat;
 
 /**
+ * KHANDAQ (16.12.2026, docs/DESIGN-forward-multi.md 5.1): as addSavedTextMessage:toChat:, kept under the msgV3 id
+ * `msgv3HashHex` (64 hex digits): the caption of an album kept in Saved Messages, under the tag of its caption. Any
+ * other text keeps no id.
+ */
+- (OCTMessageAbstract *)addSavedTextMessage:(NSString *)text
+                               msgv3HashHex:(nullable NSString *)msgv3HashHex
+                                     toChat:(OCTChat *)chat;
+
+/**
  * Store a (ready) file message locally in a chat (no Tox transfer). Used for Saved Messages.
  */
 - (OCTMessageAbstract *)addSavedFileMessageWithPath:(NSString *)filePath
@@ -95,8 +115,27 @@
                                                toChat:(OCTChat *)chat;
 
 /**
+ * KHANDAQ (task 30, docs/VIDEO-MESSAGES.md section 4): as addSavedFileMessageWithPath:fileName:fileSize:fileUTI:toChat:,
+ * kept under the 32-byte id `fileIdHex` (64 hex digits): a circle kept in Saved Messages with its tag. Any other text
+ * keeps no id.
+ */
+- (OCTMessageAbstract *)addSavedFileMessageWithPath:(NSString *)filePath
+                                           fileName:(NSString *)fileName
+                                           fileSize:(OCTToxFileSize)fileSize
+                                            fileUTI:(nullable NSString *)fileUTI
+                                          fileIdHex:(nullable NSString *)fileIdHex
+                                               toChat:(OCTChat *)chat;
+
+/**
  * Flag a text message as the caption of the immediately-preceding file message (merged display).
  */
 - (void)markMessageAsCaption:(OCTMessageAbstract *)message;
+
+/**
+ * KHANDAQ (28.11.2026): the reply a file of Saved Messages was kept as, a voice note or a photo kept with the reply
+ * bar open: the header a text reply carries, with an empty body, as a file sent as a reply keeps it. A text that is
+ * not a reply header is not kept.
+ */
+- (void)setReplyHeader:(NSString *)replyHeader onSavedFileMessage:(OCTMessageAbstract *)message;
 
 @end

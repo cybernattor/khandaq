@@ -32,22 +32,29 @@ with the header of every Khandaq NGC packet:
 |-----------|-------|-------------------------------------------------------------|
 | magic     | 6     | `66 77 88 11 34 35`                                         |
 | version   | 1     | `01`                                                        |
-| pkt id    | 1     | `61` offer, `62` accept                                     |
+| pkt id    | 1     | `61` offer, `62` accept, `63` offer to a contact (GRP-23)   |
 | address   | 38    | the sender's own Tox address (`tox_self_get_address`): key 32, nospam 4, checksum 2 |
 | nonce     | 8     | random bytes of the offer; the accept repeats them          |
 
 54 bytes exactly; any other length, or an address whose checksum does not hold, is dropped.
-`61`/`62` are free in every client (history sync uses `01`–`04`, files `11`–`14`, video `21`,
-audio `31`, edit, delete, reaction and leave notice `41`–`44`, the HSK announce `50`). A client older
+`61`/`62` are free in every client (history sync uses `01` to `04`, files `11` to `14`, video `21`,
+audio `31`, edit, delete, reaction and leave notice `41` to `44`, the HSK announce `50`). A client older
 than this drops them: its dispatcher knows only its own ids.
+
+`63` (16.12.2026, docs/DESIGN-group-member-proof.md §13) is free under version `01` in every client
+too: version `01` uses besides the ids above the reply of a file `45`, and `63` under version `02` is
+the voice note of the history for new members (docs/DESIGN-history-new-members.md §4), which Android,
+iOS and the desktop each read by its version before its id. A `63` is read as an offer `61` when the
+ID in it is a contact, and is dropped otherwise, silently, with no request card.
 
 ### Who does what
 
 **A taps "Add to contacts" on member B** (the member sheet, the member's screen, or the New contact
 line holding B's group key, see below):
 
-1. B must be online in the group now; otherwise the place says
-   "B is offline in this group: ask again when they are back" and nothing is sent.
+1. B must be online in the group now; otherwise the offer waits for B and goes the first time B is
+   online there, with "The request goes when «B» is back in «G»." (DESIGN-contact-ids.md §3, which
+   replaced "ask again when they are back" on 29.11.2026).
 2. A sends the offer to B, keeps it as a pending offer `{group id, B's group key, B's group name,
    nonce, time}` on disk for 30 days (a new offer to the same member replaces the old one), and says
    "Request sent: B will be in your contacts once they accept".
@@ -56,8 +63,11 @@ line holding B's group key, see below):
 
 1. Drop it if the length or the checksum is wrong, if it is from ourselves, from a member muted or
    kicked, or the second offer of that member within 60 seconds.
-2. If A's key (the first 32 bytes of the address) is already a contact: answer with an accept at
-   once, ask nothing.
+2. If A's key (the first 32 bytes of the address) is already a contact: ask nothing. Since
+   14.12.2026 the accept goes only once that contact has confirmed, over their own friend
+   connection, that A's key in the group is theirs, or at once when A is linked to them already
+   (docs/DESIGN-group-member-proof.md §3, §4): the address in an offer is only what its sender
+   says it is.
 3. Otherwise it is an incoming contact request, in the place where Tox contact requests are shown,
    with A's group name and the line "From the group «G»". Its accept and its decline are the
    request's own. Declining sends nothing, as with a Tox request.
@@ -69,19 +79,21 @@ line holding B's group key, see below):
      there.
    The new contact is named with A's group name until A's own name arrives.
 
-**A receives either of them**, whichever comes first, and the second one finds the contact there
-and changes nothing:
+**A receives either of them** (since 14.12.2026, docs/DESIGN-group-member-proof.md §3):
 
 - the **accept packet** from member B of a group, with the nonce of a pending offer to that member:
-  `tox_friend_add_norequest(B's key)`, the contact named with B's group name, the offer done,
-  "B is now in your contacts";
+  when B's key is a contact of A already, the offer is done; otherwise it changes nothing, and the
+  offer waits for B's request. It adds no contact by itself any more;
 - a **Tox contact request** whose message starts `[KQ|c|` with the nonce of a pending offer:
-  accepted without asking (`tox_friend_add_norequest`), the same as above. A request with that
-  prefix and an unknown nonce is an ordinary request, shown without the prefix.
+  accepted without asking (`tox_friend_add_norequest`), the contact named with B's group name, the
+  offer done, "B is now in your contacts". A request with that prefix and an unknown nonce is an
+  ordinary request, shown without the prefix.
 
 **Both sides remember** the member behind the contact: `{group id, group key} → contact key` (and the
-member's full address), on disk. The member's sheet then offers "Open the conversation" instead of
-"Add to contacts", and "Copy ID" copies the full 76-character ID. A member who is not a contact
+member's full address), on disk, as a claim, and as a link only once the contact confirmed it over
+their own friend connection (docs/DESIGN-group-member-proof.md §4). With a link the member's sheet
+offers "Open the conversation" instead of "Add to contacts", and "Copy ID" copies the full
+76-character ID; a claim shows nothing of the contact. A member who is not a contact
 has no "Copy ID" in the sheet: their group key is shown on their own screen as "Key in this group",
 with copy, and with the sentence "This key is theirs only in this group: it does not add them as a
 contact. Use Add to contacts.".
@@ -89,7 +101,8 @@ contact. Use Add to contacts.".
 **The New contact line** (command line, New contact screen) that holds 64 hex characters equal to
 the group key of a member in one of our groups shows, instead of "12 characters missing", the row
 "«B» in the group «G»: Send a contact request", which runs the offer above. (A group key of the same
-length keeps its "Join the group" row.)
+length keeps its "Join the group" row.) DESIGN-contact-ids.md §3 says what the line shows for every
+other key of 64 characters, and who counts as a member there.
 
 ## 2. Private messages in the group feed
 
@@ -111,7 +124,9 @@ client has one. In the feed it is drawn so that it cannot be taken for a message
 - served by the group history sync (packets `01 02` / `02 02`) or any other relay of group history;
 - counted or forwarded as a message to the group (no push "wake" to the other members, no delivery
   receipt to the group);
-- quoted into the group by Forward without the user choosing to.
+- quoted into the group by Forward without the user choosing to;
+- the caption of a picture that went to the group, whose words a reply to the picture quotes
+  (`tools/replies/reply_vectors.json`).
 
 Each client checks its own history-sync serving code for this and has a test that a stored private
 message is not in what it serves.
@@ -127,7 +142,8 @@ The wire format stays the one all three clients read since 2026-08: a block befo
 
 **Handles** are made the same way everywhere, from the member's name in the group:
 letters and digits of any script are kept, with the combining marks that follow them (Indic vowel
-signs), a run of spaces, `-` or `.` becomes one `_`, everything else is dropped, `_` at the end is trimmed; an empty result is `u` + the first 8 hex of the member
+signs), a run of spaces, `-` or `.` becomes one `_` (and so does the apostrophe of a name,
+docs/NAMES.md §4), everything else is dropped, `_` at the end is trimmed; an empty result is `u` + the first 8 hex of the member
 key; a handle that two members would share gets `_` + the first 4 hex of the member key.
 `@Иса Дагестани` → `@Иса_Дагестани`, `@محمد علي` → `@محمد_علي`.
 

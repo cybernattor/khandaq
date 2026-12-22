@@ -7,7 +7,7 @@ Unicode True
 !define APP_NAME "Khandaq"
 !define COMP_NAME "Khandaq"
 !define WEB_SITE "https://khandaq.org"
-!define VERSION "0.2.79.0"
+!define VERSION "0.2.116.0"
 !define DESCRIPTION "Khandaq Messenger Installer"
 !define COPYRIGHT "Khandaq Project"
 !define INSTALLER_NAME "Khandaq-installer.exe"
@@ -356,13 +356,17 @@ Section "Install"
   ${CreateDirectory} "$SMPROGRAMS\Khandaq"
   ${CreateShortCut} "$SMPROGRAMS\Khandaq\Khandaq.lnk" "$INSTDIR\${MAIN_APP_EXE}" "" "" ""
   ${CreateShortCut} "$SMPROGRAMS\Khandaq\Uninstall Khandaq.lnk" "$INSTDIR\uninstall.exe" "" "" ""
+  ; KHANDAQ (parity SYS-01): Khandaq in the Send to menu of a file: Windows starts it with the files
+  ; chosen, and the app asks the chat they go to. Settings > Data and storage takes it away or puts
+  ; it back; a portable copy puts its own there.
+  ${CreateShortCut} "$SENDTO\Khandaq.lnk" "$INSTDIR\${MAIN_APP_EXE}" "" "" ""
 
   # Write setup/app info into the registry
   SetRegView 64
   ${WriteRegStr} "${REG_ROOT}" "${REG_APP_PATH}" "" "$INSTDIR\${MAIN_APP_EXE}"
   ${WriteRegStr} "${REG_ROOT}" "${REG_APP_PATH}" "Path" "$INSTDIR\bin\"
   ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "DisplayName" "Khandaq"
-  ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "DisplayVersion" "0.2.79"
+  ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "DisplayVersion" "0.2.116"
   ${WriteRegStr} ${REG_ROOT} "${UNINSTALL_PATH}" "Publisher" "Khandaq Project"
   ; KHANDAQ (0.2.68 installer review): quoted, like every command line below, and with the app's
   ; icon in Settings > Apps instead of a blank one.
@@ -374,6 +378,10 @@ Section "Install"
   ${WriteRegStr} HKCR "tox" "" "URL:tox Protocol"
   ${WriteRegStr} HKCR "tox" "URL Protocol" ""
   ${WriteRegStr} HKCR "tox\shell\open\command" "" "${MAIN_APP_COMMAND} $\"%1$\""
+  ; KHANDAQ (links, task 11): khandaq:// links (docs/LINKS.md §3), beside tox:.
+  ${WriteRegStr} HKCR "khandaq" "" "URL:khandaq Protocol"
+  ${WriteRegStr} HKCR "khandaq" "URL Protocol" ""
+  ${WriteRegStr} HKCR "khandaq\shell\open\command" "" "${MAIN_APP_COMMAND} $\"%1$\""
 
   # Register the .tox file associations
   ; KHANDAQ (0.2.68 installer review): "%1" quoted. Unquoted, a profile under a folder with a space
@@ -384,6 +392,14 @@ Section "Install"
   ${WriteRegStr} HKCR "toxsave" "" "Tox save file"
   ${WriteRegStr} HKCR "toxsave\DefaultIcon" "" "$INSTDIR\${MAIN_APP_EXE}"
   ${WriteRegStr} HKCR "toxsave\shell\open\command" "" "${MAIN_APP_COMMAND} $\"%1$\""
+
+  ; KHANDAQ (PRF-02): an encrypted backup of a profile opens in Import profile, as a .tox file does
+  ; (docs/PROFILE-BACKUP.md 10.2).
+  ${WriteRegStr} "HKCR" "Applications\Khandaq.exe\SupportedTypes" ".kbk" ""
+  ${WriteRegStr} HKCR ".kbk" "" "khandaqbackup"
+  ${WriteRegStr} HKCR "khandaqbackup" "" "Khandaq backup"
+  ${WriteRegStr} HKCR "khandaqbackup\DefaultIcon" "" "$INSTDIR\${MAIN_APP_EXE}"
+  ${WriteRegStr} HKCR "khandaqbackup\shell\open\command" "" "${MAIN_APP_COMMAND} $\"%1$\""
 SectionEnd
 
 
@@ -449,6 +465,8 @@ Section Uninstall
 
   ;Remove start menu entries
   RMDir /r /REBOOTOK "$SMPROGRAMS\Khandaq"
+  ; KHANDAQ (parity SYS-01): and the Send to menu's.
+  Delete "$SENDTO\Khandaq.lnk"
 
   ;Remove registry keys
   SetRegView 64
@@ -457,5 +475,8 @@ Section Uninstall
   DeleteRegKey HKCR "Applications\Khandaq.exe"
   DeleteRegKey HKCR ".tox"
   DeleteRegKey HKCR "tox"
+  DeleteRegKey HKCR "khandaq"
   DeleteRegKey HKCR "toxsave"
+  DeleteRegKey HKCR ".kbk"
+  DeleteRegKey HKCR "khandaqbackup"
 SectionEnd

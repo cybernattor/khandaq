@@ -28,6 +28,39 @@
 				<string>public.tox</string>
 			</array>
 		</dict>
+		<!-- KHANDAQ (PRF-02): an encrypted backup of a profile opens in Import profile, as a .tox
+		     file does (docs/PROFILE-BACKUP.md 7.5, 10.2). -->
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>kbk</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>Khandaq backup</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.khandaq.backup</string>
+			</array>
+		</dict>
+		<!-- KHANDAQ (parity SYS-01): any other file, for Open With and a file dropped on the Dock
+		     icon. It is shared into a chat the person chooses, never opened as a document; the
+		     rank Alternate keeps Khandaq out of the default app of any file. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Any file</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>khandaq</string>
@@ -44,35 +77,50 @@
 	<string>org.khandaq.desktop</string>
 	<key>CFBundleLocalizations</key>
 	<array>
-		<string>en_US</string>
-		<string>bg_BG</string>
-		<string>cs</string>
-		<string>de_DE</string>
-		<string>el</string>
-		<string>es_MX</string>
-		<string>fi_FI</string>
-		<string>fr_FR</string>
-		<string>hr_HR</string>
-		<string>hu_HU</string>
-		<string>it_IT</string>
-		<string>lt_LT</string>
-		<string>nl_NL</string>
-		<string>nb_NO</string>
-		<string>pl_PL</string>
-		<string>pt_BR</string>
-		<string>ru_RU</string>
-		<string>sl</string>
-		<string>sv</string>
-		<string>tr_TR</string>
-		<string>uk_UA</string>
-		<string>zh_CH</string>
+		<string>ru</string>
+		<string>en</string>
+		<string>ar</string>
+		<string>tr</string>
+		<string>id</string>
+		<string>ms</string>
+		<string>ur</string>
+		<string>fa</string>
+		<string>hi</string>
+		<string>bn</string>
+		<string>uz</string>
+		<string>kk</string>
+		<string>ky</string>
+		<string>tg</string>
+		<string>az</string>
+		<string>tk</string>
+		<string>uk</string>
+		<string>bs</string>
+		<string>sq</string>
+		<string>fr</string>
+		<string>de</string>
+		<string>es</string>
+		<string>pt</string>
+		<string>it</string>
+		<string>nl</string>
+		<string>sw</string>
+		<string>am</string>
+		<string>so</string>
+		<string>ha</string>
+		<string>ps</string>
+		<string>zh_CN</string>
+		<string>ja</string>
+		<string>ku</string>
+		<string>pa_PK</string>
+		<string>sd</string>
+		<string>ug</string>
+		<string>yo</string>
 	</array>
 	<key>CFBundleName</key>
 	<string>Khandaq</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.79</string>
+	<string>0.2.116</string>
 	<key>CFBundleSignature</key>
 	<string>toxq</string>
 	<key>CFBundleURLTypes</key>
@@ -89,17 +137,27 @@
 				<string>tox</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>Khandaq link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>khandaq</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>0.2.79</string>
+	<string>0.2.116</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Khandaq needs access to the camera for video calls.</string>
+	<string>Khandaq needs access to the camera for video calls and video messages.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Khandaq needs access to the microphone for audio calls and voice messages.</string>
+	<string>Khandaq needs access to the microphone for audio calls, voice messages and video messages.</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -119,6 +177,23 @@
 				</array>
 				<key>public.mime-type</key>
 				<string>tox/x-profile</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Khandaq backup</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.khandaq.backup</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>kbk</string>
+				</array>
 			</dict>
 		</dict>
 	</array>

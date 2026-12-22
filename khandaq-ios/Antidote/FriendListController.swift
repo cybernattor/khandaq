@@ -193,6 +193,11 @@ extension FriendListController: UITableViewDataSource {
 }
 
 extension FriendListController: UITableViewDelegate {
+    /// The button of a row slid open in our word: the system's says "Delete" in English where UIKit has no words.
+    func tableView(_ tableView: UITableView, titleForDeleteConfirmationButtonForRowAt indexPath: IndexPath) -> String? {
+        return String(localized: "alert_delete")
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
 
@@ -212,7 +217,7 @@ extension FriendListController : UITextViewDelegate {
             let alert = UIAlertController(title: String(localized: "my_tox_id"), message: toxId, preferredStyle: .alert)
 
             alert.addAction(UIAlertAction(title: String(localized: "copy"), style: .default) { [weak self] _ -> Void in
-                UIPasteboard.general.string = toxId
+                AppPasteboard.current.string = toxId
                 self?.showCopiedHUD(String(localized: "group_member_action_copy_done"))
             })
 
@@ -237,6 +242,7 @@ private extension FriendListController {
                 theme: theme,
                 systemImage: "plus",
                 fallback: nil,
+                title: String(localized: "add_contact_title"),
                 target: self,
                 action: #selector(FriendListController.addFriendButtonPressed))
 
@@ -283,7 +289,7 @@ private extension FriendListController {
         let text = NSMutableAttributedString(string: "\(top)\(bottom)")
         let fullRange = NSRange(location: 0, length: text.length)
         text.addAttribute(NSAttributedStringKey.foregroundColor, value: theme.colorForType(.EmptyScreenPlaceholderText), range: fullRange)
-        text.addAttribute(NSAttributedStringKey.font, value: UIFont.systemFont(ofSize: 15.0), range: fullRange)
+        text.addAttribute(NSAttributedStringKey.font, value: KQFont.font(.body), range: fullRange)
 
         placeholderView = UITextView()
         placeholderView.delegate = self
@@ -335,7 +341,7 @@ private extension FriendListController {
         label.isUserInteractionEnabled = false
         label.isAccessibilityElement = false
         label.text = title
-        label.font = UIFont.systemFont(ofSize: 15.0)
+        label.font = KQFont.font(.body)
         label.textColor = theme.colorForType(.NormalText)
         label.textAlignment = .center
         // KHANDAQ (#132/#133): a wide title ("Копировать MyID" / "Показать QR-код") didn't fit one line
@@ -364,7 +370,7 @@ private extension FriendListController {
     }
 
     @objc private func emptyCopyMyIdPressed() {
-        UIPasteboard.general.string = submanagerUser.userAddress
+        AppPasteboard.current.string = submanagerUser.userAddress
         showCopiedHUD(String(localized: "group_member_action_copy_done"))
     }
 

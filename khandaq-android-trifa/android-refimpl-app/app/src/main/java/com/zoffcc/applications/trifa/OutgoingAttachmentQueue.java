@@ -6,10 +6,14 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
+
+import com.zoffcc.applications.sorm.GroupMessage;
 import com.zoffcc.applications.sorm.Message;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
@@ -58,6 +62,9 @@ public final class OutgoingAttachmentQueue
     private static final ConcurrentHashMap<String, ConcurrentHashMap<String, Long>> queuedUriKeys =
             new ConcurrentHashMap<>();
 
+    /** KHANDAQ (#44): the captions waiting for the offer of their file, by captionKey(group, file). */
+    private static final ConcurrentHashMap<String, GroupCaption> groupCaptions = new ConcurrentHashMap<>();
+
     private OutgoingAttachmentQueue()
     {
     }
@@ -72,7 +79,11 @@ public final class OutgoingAttachmentQueue
 
         final Context appContext = context.getApplicationContext();
         final String key = friendQueueKey(friendnum, activityPeer);
-        runOnMain(() -> stageFriendBatch(appContext, uris, friendnum, activityPeer, key));
+        // KHANDAQ (MED-25): the files the person chose go as files on the main thread too (OutgoingMedia).
+        final java.util.Set<String> asFiles = OutgoingMedia.asFilesNow();
+        runOnMain(() -> OutgoingMedia.sendingAsFiles(asFiles,
+                                                     () -> stageFriendBatch(appContext, uris, friendnum, activityPeer,
+                                                                            key)));
     }
 
     public static void enqueueGroupUris(final Context context, final List<Uri> uris,
@@ -85,15 +96,76 @@ public final class OutgoingAttachmentQueue
                                         final String groupId, final boolean activityPeer,
                                         final String caption)
     {
+        enqueueGroupUris(context, uris, groupId, activityPeer, caption, null);
+    }
+
+    /** KHANDAQ (owner task 4): as above; {@code album}, when not null, is the plan of the uris, its items in index order. */
+    static void enqueueGroupUris(final Context context, final List<Uri> uris, final String groupId,
+                                 final boolean activityPeer, final String caption, final MediaAlbum.Plan album)
+    {
+        enqueueGroupUris(context, uris, groupId, activityPeer, caption, album, null);
+    }
+
+    /**
+     * KHANDAQ (16.12.2026, docs/DESIGN-forward-multi.md 5.1): as above; {@code whenCaptionWent}, when not null, runs
+     * once, on the thread that let it go: once the caption went (its file's offer, or its watcher, sent it), or once
+     * the batch is staged when it has no caption or nothing of it could be staged. What a forward hands the group next
+     * waits for it (AirForwardSend.toGroupInOrder): the first text of ours after a file's offer is the file's line.
+     */
+    static void enqueueGroupUris(final Context context, final List<Uri> uris, final String groupId,
+                                 final boolean activityPeer, final String caption, final MediaAlbum.Plan album,
+                                 @Nullable final Runnable whenCaptionWent)
+    {
+        final Runnable released = once(whenCaptionWent);
         if (context == null || uris == null || uris.isEmpty() || groupId == null || groupId.isEmpty())
         {
+            released.run();
             return;
         }
 
         final Context appContext = context.getApplicationContext();
         final String key = groupQueueKey(groupId, activityPeer);
+        // KHANDAQ (owner, 28.11; review of PR #279): the reply bar's reply is taken here, as the send is confirmed,
+        // and the bar closes; the first file of the batch that writes its row carries it. Taken after a file's copy, on
+        // the staging thread, it went to a text sent during the copy, or to nothing once the chat was left.
+        final HelperFileReply.SendReply reply =
+                new HelperFileReply.SendReply(activityPeer ? HelperFileReply.takeForGroupFile(groupId) : null);
+        // KHANDAQ (MED-25): the files the person chose go as files on the staging thread too (OutgoingMedia).
+        final java.util.Set<String> asFiles = OutgoingMedia.asFilesNow();
         // KHANDAQ (ANR): stage off the UI thread (the heavy file copy lives inside stageGroupBatch).
-        GROUP_STAGE_EXEC.execute(() -> stageGroupBatch(appContext, uris, groupId, activityPeer, key, caption));
+        GROUP_STAGE_EXEC.execute(() -> {
+            try
+            {
+                OutgoingMedia.sendingAsFiles(asFiles, () -> stageGroupBatch(appContext, uris, groupId, activityPeer,
+                                                                            key, caption, reply, album, released));
+            }
+            catch (Exception e)
+            {
+                Log.i(TAG, "enqueueGroupUris:EE:" + e.getMessage());
+                released.run();
+            }
+        });
+    }
+
+    /** Runs {@code run} at most once; nothing for null. */
+    private static Runnable once(@Nullable final Runnable run)
+    {
+        final AtomicBoolean ran = new AtomicBoolean(false);
+        return () -> {
+            if ((run != null) && ran.compareAndSet(false, true))
+            {
+                run.run();
+            }
+        };
+    }
+
+    /**
+     * KHANDAQ (inbox #122): runs {@code send} (a text to a group) after the files handed to the queue of a group before
+     * it have written their rows, on the same thread, so a forward of texts and files keeps its order.
+     */
+    static void inGroupOrder(final Runnable send)
+    {
+        GROUP_STAGE_EXEC.execute(send);
     }
 
     public static void enqueueFriendUri(final Context context, final Uri uri,
@@ -166,20 +238,24 @@ public final class OutgoingAttachmentQueue
 
     private static void stageGroupBatch(final Context appContext, final List<Uri> uris,
                                         final String groupId, final boolean activityPeer, final String key,
-                                        final String caption)
+                                        final String caption, final HelperFileReply.SendReply reply,
+                                        final MediaAlbum.Plan album, final Runnable released)
     {
         final List<GroupMessageListActivity.GroupOutgoingFileHandle> handles = new ArrayList<>();
 
-        for (Uri uri : uris)
+        for (int index = 0; index < uris.size(); index++)
         {
+            final Uri uri = uris.get(index);
             if (uri == null || !queueAcceptsUri(key, uri))
             {
                 continue;
             }
 
-            final GroupMessageListActivity.GroupOutgoingFileHandle handle =
-                    GroupMessageListActivity.add_attachment_from_uri(
-                            appContext, uri, groupId, activityPeer, false);
+            // KHANDAQ (owner task 4): an album's item writes its row with its tagged id and its distinct name.
+            final GroupMessageListActivity.GroupOutgoingFileHandle handle = MediaAlbumSend.writing(
+                    MediaAlbumSend.item(album, index),
+                    () -> GroupMessageListActivity.add_attachment_from_uri(
+                            appContext, uri, groupId, activityPeer, false, reply));
             if (handle == null)
             {
                 queueReleaseUri(key, uri);
@@ -194,18 +270,49 @@ public final class OutgoingAttachmentQueue
             if (caption != null)
             {
                 // nothing staged — still deliver the caption text like a plain message
-                MAIN.postDelayed(() -> MediaSendPreviewHelper.sendGroupCaption(appContext, groupId, caption),
-                        1_200L);
+                MAIN.postDelayed(() -> {
+                    try
+                    {
+                        MediaSendPreviewHelper.sendGroupCaption(appContext, groupId, caption);
+                    }
+                    finally
+                    {
+                        released.run();
+                    }
+                }, 1_200L);
+                return;
             }
+            released.run();
             return;
         }
 
         if (caption != null)
         {
-            // Send the caption only after the batch's LAST file finishes broadcasting: NGC
-            // receivers render a file only once it fully arrives, so a caption sent earlier
-            // shows up ABOVE its photo on their side.
-            startGroupCaptionWatcher(appContext, groupId, handles.get(handles.size() - 1), caption);
+            // KHANDAQ (#44): the caption goes with the batch's LAST file, the moment that file is offered: its BEGIN
+            // went (NgcGroupFileTransfer -> groupFileOffered). Members draw a file's row from its BEGIN, so each one
+            // then gets the caption right after the row and puts it into the photo, as a caption sent from iOS. It
+            // waited for the whole file to reach everyone, up to 90 s: it came long past the 5 s in which a text
+            // after a file is its caption (ChatCaptionHelper), and stood as a message of its own, here too, often
+            // with someone's "joined the group" between it and the photo. Registered before any file of the batch
+            // starts, so no offer can come before it.
+            // KHANDAQ (inbox #47): its rows are written now, waiting to go, so the caption stands under the photo here
+            // at once; the offer lets them go (GroupCaptionHold). Written only at the offer, a caption of several
+            // photos stood nowhere while the files before its own went, those of the batch and of any batch still
+            // going to the group, often for minutes, and was lost with the app closed meanwhile.
+            final GroupMessageListActivity.GroupOutgoingFileHandle last = handles.get(handles.size() - 1);
+            final List<Long> rows = MediaSendPreviewHelper.writeWaitingGroupCaption(
+                    last.groupId, caption, fileSentTimestamp(last.groupId, last.msgIdHash));
+            final GroupCaption pending = new GroupCaption(appContext, last.groupId, last.msgIdHash, caption, rows,
+                                                          released);
+            // KHANDAQ (owner task 4): an album wakes once, by item 0 (DESIGN-media-albums.md, section 5.6).
+            pending.wakes = (album == null);
+            groupCaptions.put(captionKey(last.groupId, last.msgIdHash), pending);
+            startGroupCaptionWatcher(pending, key);
+        }
+        else
+        {
+            // KHANDAQ (16.12.2026): no text of the batch waits for an offer: what comes after it may go.
+            released.run();
         }
 
         if (handles.size() == 1)
@@ -224,52 +331,192 @@ public final class OutgoingAttachmentQueue
         kickGroupSendWorker(appContext, key);
     }
 
-    /** How long a group caption waits for its file broadcast before being sent anyway. */
+    /** How long a group caption waits while its file does not move (it waits for a member, or stopped). */
     private static final long GROUP_CAPTION_MAX_WAIT_MS = 90_000L;
+    /** The longest a group caption waits at all: the files of a long batch go before its last one. */
+    private static final long GROUP_CAPTION_LONGEST_WAIT_MS = 30L * 60L * 1000L;
+    private static final long GROUP_CAPTION_POLL_MS = 250L;
 
-    private static void startGroupCaptionWatcher(final Context appContext, final String groupId,
-                                                 final GroupMessageListActivity.GroupOutgoingFileHandle handle,
-                                                 final String caption)
+    /**
+     * KHANDAQ (#44): a caption of a group batch, waiting for the batch's last file to be offered. It is sent once: by
+     * that offer (groupFileOffered), or by its watcher when no offer comes for it.
+     */
+    private static final class GroupCaption
+    {
+        final Context appContext;
+        final String groupId;
+        final String msgIdHash;
+        final String text;
+        /** KHANDAQ (inbox #47): the dates of its rows written with the batch, held; empty when none could be. */
+        final List<Long> rows;
+        /** KHANDAQ (owner task 4): false for the caption of an album, whose item 0 woke the members away. */
+        volatile boolean wakes = true;
+        /** KHANDAQ (16.12.2026): what waits for it to go (enqueueGroupUris), run once it went or will not. */
+        final Runnable released;
+        private final AtomicBoolean sent = new AtomicBoolean(false);
+
+        GroupCaption(final Context appContext, final String groupId, final String msgIdHash, final String text,
+                     final List<Long> rows, final Runnable released)
+        {
+            this.appContext = appContext;
+            this.groupId = groupId;
+            this.msgIdHash = msgIdHash;
+            this.text = text;
+            this.rows = rows;
+            this.released = released;
+        }
+
+        boolean isSent()
+        {
+            return sent.get();
+        }
+
+        /** Sends the caption on the caller's thread, unless it went already; then what waits for it goes on. */
+        void send()
+        {
+            if (!sent.compareAndSet(false, true))
+            {
+                return;
+            }
+            try
+            {
+                groupCaptions.remove(captionKey(groupId, msgIdHash), this);
+                if (rows.isEmpty())
+                {
+                    // Its rows were not written with the batch: written now, as it goes.
+                    MediaSendPreviewHelper.sendGroupCaption(appContext, groupId, text,
+                                                            fileSentTimestamp(groupId, msgIdHash));
+                    return;
+                }
+                for (final long at : rows)
+                {
+                    GroupCaptionHold.release(groupId, at);
+                    if (!wakes)
+                    {
+                        GroupCaptionHold.takeWake(groupId, at);
+                    }
+                }
+                // The group's waiting messages go in their order, with the caption's rows; a flush running for the
+                // group takes them in one more pass.
+                TrifaToxService.wakeup_tox_thread();
+                HelperGroup.flush_pending_group_messages(groupId);
+            }
+            finally
+            {
+                released.run();
+            }
+        }
+    }
+
+    /**
+     * KHANDAQ (#44): our file's offer went to the members (its BEGIN, or the one packet of a small file). A caption that
+     * waits for it goes now, on the caller's thread: each member gets it right after the offer and before the chunks
+     * of the file. NgcGroupFileTransfer calls this for every own send; most files have no caption waiting.
+     */
+    static void groupFileOffered(final String groupId, final String msgIdHash)
+    {
+        if (groupId == null || msgIdHash == null)
+        {
+            return;
+        }
+        final GroupCaption caption = groupCaptions.get(captionKey(groupId, msgIdHash));
+        if (caption == null)
+        {
+            return;
+        }
+        try
+        {
+            caption.send();
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "groupFileOffered:EE:" + e.getMessage());
+        }
+    }
+
+    /**
+     * KHANDAQ (#44): sends the caption when no offer of its file takes it: the file went whole without one (a resumed
+     * send), it failed, or it did not move for GROUP_CAPTION_MAX_WAIT_MS (it waits for a member, or stopped). While the
+     * file goes, or the files of the batch before it do, the caption waits for the offer. Off the main thread: a send
+     * to a group that is connecting waits for it a little.
+     */
+    private static void startGroupCaptionWatcher(final GroupCaption caption, final String queueKey)
     {
         final Thread watcher = new Thread(() -> {
             try
             {
-                final long deadline = System.currentTimeMillis() + GROUP_CAPTION_MAX_WAIT_MS;
-                while (System.currentTimeMillis() < deadline)
+                final long giveUpAt = System.currentTimeMillis() + GROUP_CAPTION_LONGEST_WAIT_MS;
+                long stillSince = System.currentTimeMillis();
+                while (!caption.isSent() && System.currentTimeMillis() < giveUpAt)
                 {
-                    if (HelperGroup.is_ngc_outgoing_send_complete(handle.groupId, handle.msgIdHash)
-                            || HelperGroup.is_ngc_file_transfer_failed(handle.groupId, handle.msgIdHash)
-                            || HelperGroup.ngc_file_transfer_progress_percent(handle.groupId, handle.msgIdHash) >= 100)
+                    if (HelperGroup.is_ngc_outgoing_send_complete(caption.groupId, caption.msgIdHash)
+                        || HelperGroup.is_ngc_file_transfer_failed(caption.groupId, caption.msgIdHash)
+                        || HelperGroup.ngc_file_transfer_progress_percent(caption.groupId, caption.msgIdHash) >= 100)
                     {
                         break;
                     }
-                    try
+                    if (NgcGroupFileTransfer.isOutgoingGoing(caption.groupId, caption.msgIdHash)
+                        || isGroupBatchGoing(queueKey))
                     {
-                        Thread.sleep(500L);
+                        stillSince = System.currentTimeMillis();
                     }
-                    catch (InterruptedException ignored)
+                    else if (System.currentTimeMillis() - stillSince >= GROUP_CAPTION_MAX_WAIT_MS)
                     {
+                        break;
                     }
+                    Thread.sleep(GROUP_CAPTION_POLL_MS);
                 }
+            }
+            catch (InterruptedException ignored)
+            {
             }
             catch (Exception e)
             {
                 Log.i(TAG, "groupCaptionWatcher:EE:" + e.getMessage());
             }
-            // small grace so the receiver-side file insert lands before the text packet
-            MAIN.postDelayed(() -> {
-                try
-                {
-                    MediaSendPreviewHelper.sendGroupCaption(appContext, groupId, caption);
-                }
-                catch (Exception e)
-                {
-                    Log.i(TAG, "groupCaptionWatcher:send:EE:" + e.getMessage());
-                }
-            }, 700L);
+            try
+            {
+                caption.send();
+            }
+            catch (Exception e)
+            {
+                Log.i(TAG, "groupCaptionWatcher:send:EE:" + e.getMessage());
+            }
         }, "group-caption-wait");
         watcher.setDaemon(true);
         watcher.start();
+    }
+
+    private static boolean isGroupBatchGoing(final String queueKey)
+    {
+        final AtomicBoolean running = groupSendRunning.get(queueKey);
+        return running != null && running.get();
+    }
+
+    private static String captionKey(final String groupId, final String msgIdHash)
+    {
+        return groupId.toLowerCase(Locale.ROOT) + "|" + msgIdHash.toUpperCase(Locale.ROOT);
+    }
+
+    /** When the row of our file says it was sent, 0 when there is no such row. */
+    private static long fileSentTimestamp(final String groupId, final String msgIdHash)
+    {
+        try
+        {
+            final List<GroupMessage> rows = orma.selectFromGroupMessage().
+                    group_identifierEq(groupId.toLowerCase(Locale.ROOT)).
+                    msg_id_hashEq(msgIdHash).
+                    toList();
+            if ((rows != null) && !rows.isEmpty())
+            {
+                return rows.get(0).sent_timestamp;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "fileSentTimestamp:EE:" + e.getMessage());
+        }
+        return 0L;
     }
 
     private static void kickGroupSendWorker(final Context appContext, final String key)

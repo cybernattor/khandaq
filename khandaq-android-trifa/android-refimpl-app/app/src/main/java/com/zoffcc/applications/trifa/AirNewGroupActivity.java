@@ -2,9 +2,6 @@ package com.zoffcc.applications.trifa;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
-import android.content.res.Resources;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -14,10 +11,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -25,7 +19,6 @@ import androidx.annotation.Nullable;
 import androidx.core.view.AccessibilityDelegateCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
-import androidx.core.widget.ImageViewCompat;
 import androidx.core.widget.TextViewCompat;
 
 import com.zoffcc.applications.sorm.FriendList;
@@ -34,7 +27,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.khandaq.messenger.R;
 
@@ -53,6 +48,11 @@ public final class AirNewGroupActivity extends AirScreenActivity
      * its key and could not join it from any device. A new group is open; invitation only is the founder's choice.
      */
     static final String EXTRA_INVITE_ONLY = "org.khandaq.messenger.NEW_GROUP_INVITE_ONLY";
+    /**
+     * KHANDAQ (X-1, 12.12.2026): a contact chosen when the screen opens: To new group in the menu of their row
+     * (docs/MESSAGE-MENU.md 5.1, the desktop's newGroupRequested).
+     */
+    static final String EXTRA_CHOSEN_KEY = "org.khandaq.messenger.NEW_GROUP_CHOSEN_KEY";
 
     /** The search over the contacts shows from this many contacts on, as on iOS. */
     private static final int SEARCH_FROM = 8;
@@ -61,8 +61,11 @@ public final class AirNewGroupActivity extends AirScreenActivity
 
     private EditText nameField;
     private EditText searchField;
-    private LinearLayout inviteOnlyRow;
-    private LinearLayout openRow;
+    /** The kit's search (the shared field): shown from SEARCH_FROM contacts, its words as before. */
+    private View searchRoot;
+    /** Who can join, as the kit's option row (redesign v2, C06), and what the value shown means under it. */
+    private AirSettingRow privacyRow;
+    private TextView privacyNote;
     private LinearLayout plate;
     private TextView emptyNote;
     private TextView create;
@@ -72,12 +75,36 @@ public final class AirNewGroupActivity extends AirScreenActivity
     /** The chosen contacts by key: a friend number is only a slot of this session. */
     private final Set<String> chosen = new LinkedHashSet<>();
     private List<AirGroupModel.InviteCandidate> candidates = new ArrayList<>();
+    /** The contacts the search shows, in the order of the list. */
+    private final List<AirInviteRow> rows = new ArrayList<>();
+    /**
+     * KHANDAQ (PRS-01, docs/DESIGN-online-badge.md): who is online now. The rows follow it in their places while the
+     * screen shows; the order is by who was online when it opened, so nothing moves while the person chooses.
+     */
+    private AirContactReach reach = AirContactReach.unread(AirNetworkActivity.stateNow());
+    private final Consumer<AirContactReach> followReach = now -> {
+        reach = now;
+        for (final AirInviteRow row : rows)
+        {
+            row.show(now);
+        }
+    };
 
     /** Opens the screen with "By invitation only" or "Open to anyone with the group key" chosen. */
     static void open(final Context context, final boolean inviteOnly)
     {
+        open(context, inviteOnly, null);
+    }
+
+    /** As {@link #open(Context, boolean)}, with the contact of {@code chosenKey} chosen to be invited. */
+    static void open(final Context context, final boolean inviteOnly, @Nullable final String chosenKey)
+    {
         final Intent intent = new Intent(context, AirNewGroupActivity.class);
         intent.putExtra(EXTRA_INVITE_ONLY, inviteOnly);
+        if (chosenKey != null)
+        {
+            intent.putExtra(EXTRA_CHOSEN_KEY, chosenKey);
+        }
         context.startActivity(intent);
     }
 
@@ -92,6 +119,12 @@ public final class AirNewGroupActivity extends AirScreenActivity
     {
         super.onCreate(savedInstanceState);
         inviteOnly = getIntent().getBooleanExtra(EXTRA_INVITE_ONLY, false);
+        final String asked = getIntent().getStringExtra(EXTRA_CHOSEN_KEY);
+        if (savedInstanceState == null && asked != null)
+        {
+            // The keys of the candidates are upper case (AirGroupModel.InviteCandidate).
+            chosen.add(asked.trim().toUpperCase(Locale.ROOT));
+        }
         if (savedInstanceState != null)
         {
             inviteOnly = savedInstanceState.getBoolean(STATE_INVITE_ONLY, inviteOnly);
@@ -127,6 +160,20 @@ public final class AirNewGroupActivity extends AirScreenActivity
     }
 
     @Override
+    protected void onStart()
+    {
+        super.onStart();
+        AirRepository.watchReach(followReach);
+    }
+
+    @Override
+    protected void onStop()
+    {
+        AirRepository.unwatchReach(followReach);
+        super.onStop();
+    }
+
+    @Override
     protected void onSaveInstanceState(final Bundle outState)
     {
         super.onSaveInstanceState(outState);
@@ -138,12 +185,12 @@ public final class AirNewGroupActivity extends AirScreenActivity
 
     private void buildName()
     {
-        final TextView label = AirScreenKit.heading(this, getString(R.string.air_new_group_name));
         // A name is written as the founder means it: no correction of a word the dictionary lacks.
         nameField = field(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                           | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, getString(R.string.air_new_group_name_placeholder));
         nameField.setId(R.id.air_ng_name_field);
-        label.setLabelFor(nameField.getId());
+        // KHANDAQ (redesign v2, C06): the words over the field are its label, not a section's heading.
+        final TextView label = AirScreenKit.fieldLabel(this, getString(R.string.air_new_group_name), nameField);
         nameField.setSingleLine(true);
         nameField.setImeOptions(EditorInfo.IME_ACTION_DONE);
         nameField.addTextChangedListener(new TextWatcher()
@@ -171,36 +218,32 @@ public final class AirNewGroupActivity extends AirScreenActivity
                 getResources().getDimensionPixelSize(R.dimen.kq_space_8);
     }
 
+    /**
+     * Who can join, as in Group settings (redesign v2, C06): the kit's option row with its value and the arrow, which
+     * offers the two choices; under it what the value shown means. No heading over it.
+     */
     private void buildPrivacy()
     {
-        inviteOnlyRow = AirScreenKit.choiceRow(this, getString(R.string.air_group_privacy_invite_only),
-                                               getString(R.string.air_group_privacy_invite_only_note));
-        openRow = AirScreenKit.choiceRow(this, getString(R.string.air_group_privacy_open),
-                                         getString(R.string.air_group_privacy_open_note));
-        inviteOnlyRow.setOnClickListener(v -> {
-            inviteOnly = true;
-            updateChoice();
-        });
-        openRow.setOnClickListener(v -> {
-            inviteOnly = false;
-            updateChoice();
-        });
-        final LinearLayout choices = AirScreenKit.plate(this);
-        choices.addView(inviteOnlyRow, AirScreenKit.matchWidth());
-        choices.addView(rule());
-        choices.addView(openRow, AirScreenKit.matchWidth());
-        AirScreenKit.addSection(column, getString(R.string.air_new_group_privacy), null, choices);
+        final String[] choices = {getString(R.string.air_group_privacy_invite_only),
+                                  getString(R.string.air_group_privacy_open)};
+        privacyRow = new AirSettingRow(this, getString(R.string.air_new_group_privacy), true);
+        privacyRow.setOnClickListener(v -> AirOptionChoice.show(this, R.string.air_new_group_privacy, choices,
+                                                                inviteOnly ? 0 : 1, which -> {
+                    inviteOnly = which == 0;
+                    updateChoice();
+                }));
+        privacyNote = AirScreenKit.note(this, "");
+        AirScreenKit.addSection(column, null, null, AirScreenKit.plateOf(this, privacyRow), privacyNote);
     }
 
     private void buildInvite()
     {
-        searchField = field(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
-                            getString(R.string.air_invite_search));
+        // KHANDAQ (redesign v2, C06): the kit's search over the contacts, the shared field (AirQueryField).
+        final AirQueryField query = AirQueryField.inflate(this, R.string.air_invite_search);
+        searchField = query.input;
         searchField.setId(R.id.air_ng_search_field);
-        searchField.setSingleLine(true);
-        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchField.setContentDescription(getString(R.string.air_invite_search));
-        searchField.setVisibility(candidates.size() < SEARCH_FROM ? View.GONE : View.VISIBLE);
+        searchRoot = query.root;
+        searchRoot.setVisibility(candidates.size() < SEARCH_FROM ? View.GONE : View.VISIBLE);
         searchField.addTextChangedListener(new TextWatcher()
         {
             @Override
@@ -222,7 +265,7 @@ public final class AirNewGroupActivity extends AirScreenActivity
         plate = AirScreenKit.plate(this);
         emptyNote = AirScreenKit.note(this, "");
         AirScreenKit.addSection(column, getString(R.string.air_group_invite),
-                                getString(R.string.air_new_group_invite_note), searchField, plate, emptyNote);
+                                getString(R.string.air_new_group_invite_note), searchRoot, plate, emptyNote);
     }
 
     private void buildCreateBar()
@@ -256,8 +299,10 @@ public final class AirNewGroupActivity extends AirScreenActivity
 
     private void updateChoice()
     {
-        AirScreenKit.applyChoice(inviteOnlyRow, inviteOnly);
-        AirScreenKit.applyChoice(openRow, !inviteOnly);
+        privacyRow.setValue(getString(inviteOnly ? R.string.air_group_privacy_invite_only
+                                                 : R.string.air_group_privacy_open));
+        privacyNote.setText(inviteOnly ? R.string.air_group_privacy_invite_only_note
+                                       : R.string.air_group_privacy_open_note);
     }
 
     /** "Create group" waits for a name that fits; the line under it says why. */
@@ -287,7 +332,8 @@ public final class AirNewGroupActivity extends AirScreenActivity
     private void reloadList()
     {
         plate.removeAllViews();
-        final String query = searchField.getVisibility() == View.VISIBLE ? String.valueOf(searchField.getText()) : "";
+        rows.clear();
+        final String query = searchRoot.getVisibility() == View.VISIBLE ? String.valueOf(searchField.getText()) : "";
         final List<AirGroupModel.InviteCandidate> shown = AirGroupModel.arranged(candidates, query);
         for (int i = 0; i < shown.size(); i++)
         {
@@ -295,7 +341,10 @@ public final class AirNewGroupActivity extends AirScreenActivity
             {
                 plate.addView(rule());
             }
-            plate.addView(inviteRow(shown.get(i)), AirScreenKit.matchWidth());
+            final AirInviteRow row = new AirInviteRow(this, shown.get(i), chosen, this::updateButton);
+            row.show(reach);
+            rows.add(row);
+            plate.addView(row.view, AirScreenKit.matchWidth());
         }
         plate.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
         final String note;
@@ -379,10 +428,10 @@ public final class AirNewGroupActivity extends AirScreenActivity
                 String name = HelperFriend.display_name_from_friendlist(friend, key);
                 if (TextUtils.isEmpty(name))
                 {
-                    name = HelperFriend.peer_pubkey_short_id(key);
+                    name = HelperFriend.contact_fallback_label(key);
                 }
                 list.add(new AirGroupModel.InviteCandidate(HelperFriend.tox_friend_by_public_key__wrapper(key), key, name,
-                                                           FriendPresenceHelper.is_friend_online(friend), false));
+                                                           AirRepository.friendReachRead(friend), false));
             }
         }
         catch (Throwable e)
@@ -409,122 +458,6 @@ public final class AirNewGroupActivity extends AirScreenActivity
         field.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         field.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         return field;
-    }
-
-    /** A contact: tile, name, the note when they cannot be invited now, and the check mark to choose them. */
-    private View inviteRow(final AirGroupModel.InviteCandidate candidate)
-    {
-        final Resources res = getResources();
-        final boolean enabled = candidate.canInvite();
-        final LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundResource(R.drawable.air_bg_row);
-        final int side = res.getDimensionPixelSize(R.dimen.kq_space_16);
-        final int vertical = res.getDimensionPixelSize(R.dimen.kq_space_10);
-        row.setPaddingRelative(side, vertical, side, vertical);
-        row.setMinimumHeight(res.getDimensionPixelSize(R.dimen.kq_size_target_android));
-
-        final AirTileView tile = new AirTileView(this);
-        tile.bind(AirTileView.Kind.PERSON, candidate.name, AirModel.Tone.index(candidate.publicKey));
-        tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        final int tileSize = res.getDimensionPixelSize(R.dimen.kq_size_tile_phone);
-        row.addView(tile, new LinearLayout.LayoutParams(tileSize, tileSize));
-
-        final LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        final TextView name = AirScreenKit.text(this, R.style.TextAppearance_KQ_Body,
-                                                enabled ? R.color.kq_ink : R.color.kq_ink_3);
-        name.setText(candidate.name);
-        name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        texts.addView(name, AirScreenKit.matchWidth());
-        final String note = noteFor(candidate);
-        if (note != null)
-        {
-            final TextView noteView = AirScreenKit.text(this, R.style.TextAppearance_KQ_Caption, R.color.kq_ink_3);
-            noteView.setText(note);
-            final LinearLayout.LayoutParams noteParams = AirScreenKit.matchWidth();
-            noteParams.topMargin = res.getDimensionPixelSize(R.dimen.kq_space_2);
-            texts.addView(noteView, noteParams);
-        }
-        final LinearLayout.LayoutParams textsParams = new LinearLayout.LayoutParams(0,
-                                                                                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                                                                                    1f);
-        textsParams.setMarginStart(res.getDimensionPixelSize(R.dimen.kq_space_12));
-        textsParams.setMarginEnd(res.getDimensionPixelSize(R.dimen.kq_space_12));
-        row.addView(texts, textsParams);
-
-        final String spoken = note == null ? candidate.name : candidate.name + ", " + note;
-        row.setContentDescription(spoken);
-        if (enabled)
-        {
-            final FrameLayout mark = new FrameLayout(this);
-            final ImageView check = new ImageView(this);
-            check.setImageResource(R.drawable.kq_ic_check);
-            ImageViewCompat.setImageTintList(check, ColorStateList.valueOf(AirUi.color(this, R.color.kq_on_ink)));
-            final int checkSize = res.getDimensionPixelSize(R.dimen.kq_size_icon_small);
-            mark.addView(check, new FrameLayout.LayoutParams(checkSize, checkSize, Gravity.CENTER));
-            final int markSize = res.getDimensionPixelSize(R.dimen.kq_size_icon);
-            row.addView(mark, new LinearLayout.LayoutParams(markSize, markSize));
-            applyMark(mark, chosen.contains(candidate.publicKey));
-
-            row.setClickable(true);
-            row.setFocusable(true);
-            row.setOnClickListener(v -> {
-                if (!chosen.remove(candidate.publicKey))
-                {
-                    chosen.add(candidate.publicKey);
-                }
-                applyMark(mark, chosen.contains(candidate.publicKey));
-                updateButton();
-            });
-            ViewCompat.setAccessibilityDelegate(row, new AccessibilityDelegateCompat()
-            {
-                @Override
-                public void onInitializeAccessibilityNodeInfo(final View host,
-                                                              final AccessibilityNodeInfoCompat info)
-                {
-                    super.onInitializeAccessibilityNodeInfo(host, info);
-                    info.setClassName(CheckBox.class.getName());
-                    info.setCheckable(true);
-                    info.setChecked(chosen.contains(candidate.publicKey));
-                }
-            });
-        }
-        else
-        {
-            // Read, not offered: the note says why.
-            row.setFocusable(true);
-        }
-        return row;
-    }
-
-    /** The round mark of a contact: an outline, or filled in ink with the check while chosen. */
-    private void applyMark(final FrameLayout mark, final boolean isChosen)
-    {
-        final GradientDrawable ring = new GradientDrawable();
-        ring.setShape(GradientDrawable.OVAL);
-        ring.setStroke(getResources().getDimensionPixelSize(R.dimen.kq_stroke_strong),
-                       AirUi.color(this, isChosen ? R.color.kq_ink : R.color.kq_line_strong));
-        ring.setColor(isChosen ? AirUi.color(this, R.color.kq_ink) : android.graphics.Color.TRANSPARENT);
-        mark.setBackground(ring);
-        mark.getChildAt(0).setVisibility(isChosen ? View.VISIBLE : View.INVISIBLE);
-    }
-
-    @Nullable
-    private String noteFor(final AirGroupModel.InviteCandidate candidate)
-    {
-        switch (AirGroupModel.InviteNote.of(candidate))
-        {
-            case ALREADY_MEMBER:
-                return getString(R.string.air_invite_already_member);
-            case WHEN_ONLINE:
-                return getString(R.string.air_invite_when_online);
-            case NONE:
-            default:
-                return candidate.online ? getString(R.string.air_reach_live) : null;
-        }
     }
 
     /** The hairline between rows of a plate, from the text's start as in the lists. */

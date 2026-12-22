@@ -6,10 +6,10 @@ import SnapKit
 import UIKit
 
 // The group conversation of the redesign (design/redesign/02-plan.md, E13): the group's name in the
-// header, the band under it with "9 members, 4 online now" and the tiles of who gets a message right
-// now, the field with the line about who gets it and the length counter, and, when you may only read,
-// a bar that says why and whom to ask instead of a field that refuses on send. The transcript draws
-// the author of each run in the tone of that member and tints the rows where someone named you.
+// header, the band under it with "9 members, 4 online now", the field with the line about who gets it
+// and the length counter, and, when you may only read, a bar that says why and whom to ask instead of
+// a field that refuses on send. The transcript draws the author of each run in the tone of that member
+// and tints the rows where someone named you.
 
 extension ChatGroupController {
     // MARK: Views
@@ -30,17 +30,20 @@ extension ChatGroupController {
             self?.view.layoutIfNeeded()
         }
 
-        groupBand = AirGroupBandView()
-        groupBand.onOpen = { [weak self] in
-            self?.infoButtonPressed()
-        }
-
         pinnedStrip = AirPinnedStripView()
         pinnedStrip.isHidden = true
         pinnedStrip.addTarget(self, action: #selector(ChatGroupController.pinnedBannerTapped), for: .touchUpInside)
         pinnedStrip.closeButton.addTarget(self, action: #selector(ChatGroupController.pinnedBannerClosePressed), for: .touchUpInside)
 
-        groupTopStack = UIStackView(arrangedSubviews: [networkBand, groupBand, pinnedStrip])
+        // KHANDAQ (task 32, docs/COMMUNITY-HINT.md section 1): the card of Khandaq Community under the pinned strip;
+        // refreshGroupAir decides when it stands.
+        communityCard = AirCommunityCardView()
+        communityCard.isHidden = true
+        communityCard.onGotIt = { [weak self] in
+            self?.communityHintDismissed()
+        }
+
+        groupTopStack = UIStackView(arrangedSubviews: [networkBand, pinnedStrip, communityCard])
         groupTopStack.axis = .vertical
         view.addSubview(groupTopStack)
 
@@ -59,23 +62,47 @@ extension ChatGroupController {
             return
         }
         navigationItem.leftItemsSupplementBackButton = true
-        navigationItem.leftBarButtonItems = [UIBarButtonItem(customView: titleView)]
+        // KHANDAQ (iOS 27, 19.12.2026; as on Android): the title draws the way back (DrawsStackBack).
+        navigationItem.drawsOwnBack = true
+        navigationItem.leftBarButtonItems = [titleView.makeBarItem()]
     }
 
-    /// The name runs as wide as the bar leaves it next to the back button and the buttons.
+    /// The name runs as wide as the bar leaves it next to the back button and the buttons, measured on the bar once it
+    /// has laid them out (ChatPrivateTitleView.fitName, TF 143033).
     func updateGroupTitleWidth() {
         guard let titleView = groupTitleView, view.bounds.width > 0 else {
             return
         }
-        let slot = KQSize.targetIos + KQSpace.x8
-        let items = CGFloat(navigationItem.rightBarButtonItems?.count ?? 0)
-        let titleChrome = KQSize.tileDesk + KQSpace.x8 + KQSpace.x4 + KQSize.iconSmall + 2 * KQSpace.x4
-        let available = view.bounds.width - slot - items * slot - titleChrome - KQSpace.x16
-        titleView.maximumNameWidth = max(2 * KQSize.tilePhone, floor(available))
+        let buttons = navigationItem.rightBarButtonItems ?? []
+        // The header's tile (ChatPrivateTitleView, tileHeader 40 since the redesign v2), the gap and the insets, the way
+        // back in the title since 19.12.2026 (estimatedRoom); no chevron after the name since the kit's header. KHANDAQ
+        // (iOS 27, 19.12.2026): beside the actions drawn on the bar, the room is what they leave.
+        let bar = navigationController?.navigationBar
+        let available: CGFloat
+        if let drawn = navigationItem.drawnTrailingActions {
+            let barWidth = (bar?.bounds.width ?? 0) > 0 ? (bar?.bounds.width ?? 0) : view.bounds.width
+            available = titleView.estimatedRoom(barWidth: barWidth, safeArea: bar?.safeAreaInsets ?? .zero,
+                                                drawnActions: drawn.preferredWidth)
+        }
+        else {
+            available = titleView.estimatedRoom(barWidth: view.bounds.width, buttons: buttons.count)
+        }
+        titleView.fitName(estimate: available, trailing: buttons, navigationItem: navigationItem, bar: bar)
     }
 
     @objc func groupTitleTapped() {
         infoButtonPressed()
+    }
+
+    /// KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 3): Got it: kept with the profile, and the card goes at once.
+    func communityHintDismissed() {
+        communityHintMarks.setCommunityHintSeen()
+        UIView.animate(withDuration: KQMotion.duration(KQMotion.layout)) {
+            self.communityCard.isHidden = true
+            self.groupTopStack.layoutIfNeeded()
+            self.view.layoutIfNeeded()
+        }
+        UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, tableView)
     }
 
     // MARK: State
@@ -83,44 +110,90 @@ extension ChatGroupController {
     func startAirGroup() {
         let center = NotificationCenter.default
         let chatId = chat.uniqueIdentifier
+        // KHANDAQ (04.12.2026): every notification first asks whether the managers are still there (mayHear).
         groupAirObservers.append(center.addObserver(forName: .octGroupPeersUpdated, object: nil, queue: .main) { [weak self] note in
+            guard let self = self, self.mayHear() else {
+                return
+            }
             if let id = note.userInfo?[kOCTGroupPeersUpdatedChatUniqueIdentifierKey] as? String, id != chatId {
                 return
             }
-            self?.refreshGroupAir(animated: true)
+            self.refreshGroupAir(animated: true)
         })
         groupAirObservers.append(center.addObserver(forName: .UIContentSizeCategoryDidChange, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, self.mayHear() else {
+                return
+            }
             // The time column and the fonts of the entries follow the text size.
-            self?.tableView?.reloadData()
-            self?.updateGroupTitleWidth()
+            self.tableView?.reloadData()
+            self.updateGroupTitleWidth()
         })
         groupAirObservers.append(center.addObserver(forName: AirSelfNetwork.didChange, object: nil, queue: .main) { [weak self] _ in
-            // Our own node went off or came back (E4): the hint under the field says which.
-            self?.refreshGroupAir(animated: true)
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            // Our own node went off or came back (E4): the hint under the field says which, and so do our files that wait
+            // on this device for it (UX-1, NET-01).
+            self.refreshGroupAir(animated: true)
+            self.reloadVisibleFilesWaitingHere()
+        })
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6): your setting changed: the members show the new way, and so
+        // do the notes of their files.
+        groupAirObservers.append(center.addObserver(forName: OnlineSeenNow.didChange, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            self.refreshGroupAir(animated: true)
+            self.tableView?.reloadData()
         })
         groupAirObservers.append(center.addObserver(forName: AirNetworkNotice.didChange, object: nil, queue: .main) { [weak self] _ in
-            self?.networkBand.follow(AirNetworkNotice.shared, animated: true)
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            self.networkBand.follow(AirNetworkNotice.shared, animated: true)
         })
+        // KHANDAQ (inbox #81): a contact changed their photo, or came or went: the tiles of the members known as them follow.
+        groupMemberPhotos.watchContacts(in: submanagerObjects) { [weak self] in
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            self.refreshGroupAir(animated: false)
+        }
+        // KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 34): the group's photo taken, changed or removed: the tile follows.
+        groupPhotoWatch.watch(chat) { [weak self] in
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            self.refreshGroupAir(animated: false)
+        }
         installGroupTitleItem()
         networkBand.follow(AirNetworkNotice.shared, animated: false)
         refreshGroupAir(animated: false)
     }
 
-    /// The header, the band and the field from the members, the connection and your role.
+    /// The header and the field from the members, the connection and your role. Task 19A: the counts ("128 members, 37
+    /// online") are the line under the name in the title; no band under the bar.
     func refreshGroupAir(animated: Bool) {
-        guard isViewLoaded, !chat.isInvalidated else {
+        // A screen that outlived its profile has no submanagers to ask (it holds them weakly): a change of our own
+        // node reached such a screen and crashed it on the nil (30.11.2026, a screen an earlier test had left).
+        guard isViewLoaded, !chat.isInvalidated, submanagerGroups != nil else {
             return
         }
-        let members = AirGroupMembers.load(chat: chat, submanagerGroups: submanagerGroups)
+        // KHANDAQ (inbox #105, docs/MEMBERS.md): the members and the numbers of the header and the hint by the rule of
+        // every client.
+        let counts = AirGroupMembers.counts(chat: chat, submanagerGroups: submanagerGroups)
+        // KHANDAQ (GRP-11, docs/MEMBERS.md v2): authors, replies and a mention typed by hand find a test client too; the
+        // list of @mentions and the numbers leave them out.
+        let members = counts.everyone
+        groupTestClientKeys = Set(counts.testClients.map { $0.publicKey.uppercased() })
+        // KHANDAQ (inbox #81): the members known as contacts are read with the members, and their tiles show the photo.
+        let photosChanged = groupMemberPhotos.reload(chat: chat, submanagerGroups: submanagerGroups, submanagerObjects: submanagerObjects)
         let mentionsBefore = (AirGroupMembers.selfKey(in: groupMembers), selfGroupName)
         let authorsBefore = AirGroupTranscript.authorFacts(of: groupMembers)
         groupMembers = members
+        mentionPicker.follow(members)
 
-        let connected = submanagerGroups.isGroupConnected(for: chat)
-        let reach = AirGroupReach(peerCount: Int(submanagerGroups.peerCount(for: chat)),
-                                  knownMembers: members.count,
-                                  online: Int(submanagerGroups.onlineGroupPeerCount(for: chat)),
-                                  connected: connected)
+        let reach = counts.reach
         var voiceError: NSError?
         let voice = submanagerGroups.groupVoiceState(for: chat, error: &voiceError)
         let right = AirGroupComposeRight.make(selfRole: submanagerGroups.selfRole(in: chat), voiceState: voice)
@@ -133,15 +206,27 @@ extension ChatGroupController {
                                  style: KhandaqCommunity.isCommunity(chat)
                                      ? .community
                                      : .group(initials: AirInitials.from(name), tone: AirTone.index(for: chat.uniqueIdentifier)),
-                                 photo: nil)
-        groupTitleView.spokenPresence = reach.headerText
+                                 photo: AirGroupPhoto.image(of: chat))
+        // KHANDAQ (redesign v2, C06): who is online now in the live colour, the rest in the second ink; a group shows no
+        // dot (presenceIsLive stays a person's and a member's).
+        groupTitleView.presenceLivePart = reach.headerLivePart
+        groupTitleView.presence = reach.headerText
+        // KHANDAQ (16.12.2026): the note of the connection reads the group's connection with the header.
+        updateConnectionNoteIfWrong()
 
-        groupBand.configure(reach: reach,
-                            reachable: connected ? AirGroupRoster.reachableNow(members) : [],
-                            showsReach: right == .write,
-                            animated: animated)
+        // KHANDAQ (task 32, docs/COMMUNITY-HINT.md section 1): Khandaq Community says what it is while we are in it,
+        // until Got it.
+        let left = submanagerGroups.isGroupLeft(for: chat)
+        communityCard.isHidden = !KhandaqCommunity.hint(explains: KhandaqCommunity.explainsItself(chat), member: !left,
+                                                        seen: communityHintMarks.communityHintSeen).card
 
-        if let text = right.readOnlyText {
+        // KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8, rule 2): a group left with its history: the field gives way to
+        // "You left this group.", nothing to ask anyone.
+        if left {
+            readOnlyBar.configure(text: String(localized: "air_group_left_bar"), askTitle: nil, canAsk: false, note: nil)
+            setGroupReadOnly(true)
+        }
+        else if let text = right.readOnlyText {
             readOnlyBar.configure(text: text,
                                   askTitle: right.askTitle,
                                   canAsk: !AirGroupRoster.askable(members, right: right).isEmpty,
@@ -150,7 +235,15 @@ extension ChatGroupController {
         }
         else {
             setGroupReadOnly(false)
-            chatInputView.hintView?.setHint(AirComposeHint.ownNode(AirSelfNetwork.state) ?? reach.hint, animated: animated)
+            // KHANDAQ (GRP-10, section 4, rule 9.4): while a join by its ID after Enter password waits, its line in
+            // place of the words of offline.
+            var hint = reach.hint
+            if reach.hintKind == .offline,
+               let line = AirGroupPasswordJoinLine.text(for: chat, submanagerGroups: submanagerGroups,
+                                                        submanagerObjects: submanagerObjects) {
+                hint = AirComposeHint(text: line, dot: .transit)
+            }
+            chatInputView.hintView?.setHint(AirComposeHint.ownNode(AirSelfNetwork.state) ?? hint, animated: animated)
             updateGroupComposeLimit()
         }
         updateGroupTitleWidth()
@@ -160,17 +253,30 @@ extension ChatGroupController {
         // again when who the founders and moderators are changes, the members a group gets once it connects among
         // them.
         if mentionsBefore.0 != AirGroupMembers.selfKey(in: members) || mentionsBefore.1 != selfGroupName
-            || authorsBefore != AirGroupTranscript.authorFacts(of: members) {
+            || authorsBefore != AirGroupTranscript.authorFacts(of: members) || photosChanged {
             tableView?.reloadVisibleRowsKeepingSelection()
+        }
+    }
+
+    /// KHANDAQ (UX-1, NET-01): the visible entries of our files that wait on this device for the group drawn again: they
+    /// say the state of our own node while it is not online (ChatGroupController.waitForOwnNode). Not on a screen that
+    /// outlived its profile: an entry is drawn with the submanagers, which it holds weakly (refreshGroupAir).
+    func reloadVisibleFilesWaitingHere() {
+        guard isViewLoaded, !chat.isInvalidated, submanagerGroups != nil, let table = tableView else {
+            return
+        }
+        table.reloadVisibleRowsKeepingSelection { indexPath in
+            ChatGroupController.waitsHere(messageEntry(atDisplayIndex: indexPath.row).message)
         }
     }
 
     /// Your name in this group, for the mentions of you written by name only.
     var selfGroupName: String? {
-        if let own = groupMembers.first(where: { $0.isSelf })?.name, !own.isEmpty {
-            return own
+        // KHANDAQ (names, docs/NAMES.md §7): cleaned, as everyone sees it, without the suffix of a shared name.
+        if let own = groupMembers.first(where: { $0.isSelf }), let name = own.cleanName ?? Optional(own.name), !name.isEmpty {
+            return name
         }
-        let name = (try? submanagerGroups.groupSelfPeerName(for: chat)) ?? ""
+        let name = NameDisplay.clean(try? submanagerGroups.groupSelfPeerName(for: chat))
         return name.isEmpty ? nil : name
     }
 
@@ -183,6 +289,12 @@ extension ChatGroupController {
         let text = chatInputView.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             hintView.setCounter(remaining: nil)
+            chatInputView.sendBlocked = false
+            return
+        }
+        // KHANDAQ (28.11.2026): an edit goes whole, in one packet with the markup it keeps.
+        if let edit = messageEditor?.session {
+            hintView.setCounter(text: AirComposeLimit.editCounterText(for: text, head: edit.parts.markup))
             chatInputView.sendBlocked = false
             return
         }
@@ -209,7 +321,7 @@ extension ChatGroupController {
         let sheet = UIAlertController(title: groupComposeRight.askTitle, message: nil, preferredStyle: .actionSheet)
         let now = Date().timeIntervalSince1970
         for member in moderators {
-            let title = member.name + ", " + AirGroupRoster.statusLine(for: member, now: now)
+            let title = AirGroupRoster.askLine(for: member, now: now)
             sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
                 self?.openPrivateThread(with: member)
             })
@@ -220,47 +332,32 @@ extension ChatGroupController {
         present(sheet, animated: true, completion: nil)
     }
 
+    /// KHANDAQ (29.11.2026, P0): by the member's key: the peer number the list was drawn with can be another member's
+    /// by now, as toxcore gives a freed number to the next one who joins.
     private func openPrivateThread(with member: AirGroupMember) {
-        guard let peers = submanagerGroups.peers(for: chat) else {
+        guard let peer = AirGroupMembers.peer(key: member.publicKey, peerId: member.peerId, in: chat, submanagerGroups: submanagerGroups) else {
+            AirToast.show(String(localized: "air_group_author_not_here_format", NameDisplay.isolate(member.name)), in: view, above: groupToastAnchor)
             return
         }
-        for index in 0..<peers.count {
-            guard let peer = peers.object(at: index) as? OCTGroupPeer, !peer.isInvalidated,
-                  UInt32(bitPattern: peer.peerId) == member.peerId else {
-                continue
-            }
-            let controller = GroupPeerPrivateController(theme: theme,
-                                                        chat: chat,
-                                                        peer: peer,
-                                                        submanagerGroups: submanagerGroups,
-                                                        submanagerObjects: submanagerObjects)
-            navigationController?.pushViewController(controller, animated: true)
-            return
-        }
+        let controller = GroupPeerPrivateController(theme: theme,
+                                                    chat: chat,
+                                                    peer: peer,
+                                                    submanagerGroups: submanagerGroups,
+                                                    submanagerObjects: submanagerObjects)
+        navigationController?.pushViewController(controller, animated: true)
     }
 
     /// KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): the other one of the two of a private message
     /// (the author of one we got, the recipient of ours), by the key the row kept, since their peer number changes
     /// when they reconnect; by the peer number on an older row without one. Nil when they are not in the group now.
     func privateAnswerPeer(for message: OCTMessageAbstract) -> OCTGroupPeer? {
-        guard message.groupPrivateMessage, !chat.isInvalidated, let peers = submanagerGroups.peers(for: chat) else {
+        guard message.groupPrivateMessage, !chat.isInvalidated else {
             return nil
         }
-        let key = (message.groupPrivatePeerPubkey ?? "").lowercased()
-        let selfPeerId = submanagerGroups.groupSelfPeerId(for: chat)
-        for index in 0..<peers.count {
-            guard let peer = peers.object(at: index) as? OCTGroupPeer, !peer.isInvalidated,
-                  !AirGroupMembers.isSelfPeer(UInt32(bitPattern: peer.peerId), selfPeerId: selfPeerId, groupNumber: chat.groupNumber) else {
-                continue
-            }
-            let same = key.isEmpty
-                ? peer.peerId == message.groupPrivatePeerId
-                : (peer.peerPublicKeyHex ?? "").lowercased() == key
-            if same {
-                return peer
-            }
-        }
-        return nil
+        return AirGroupMembers.peer(key: message.groupPrivatePeerPubkey ?? "",
+                                    peerId: UInt32(bitPattern: message.groupPrivatePeerId),
+                                    in: chat,
+                                    submanagerGroups: submanagerGroups)
     }
 
     /// Reply on a private entry: the conversation with the other one of the two, its field ready, where the answer
@@ -280,27 +377,31 @@ extension ChatGroupController {
 
     // MARK: Transcript
 
-    /// The author over the first entry of a run, in the tone of that member, and who wrote it for
-    /// VoiceOver on every entry; beside the entries of another member, the column of their tile, which the
-    /// last entry of a run shows.
+    /// Where the entry stands in its run; the author in the first bubble of another member's run, in the tone of that
+    /// member, and who wrote it for VoiceOver on every entry; beside the entries of another member, the column of their
+    /// tile, which the last entry of a run shows.
     func configureGroupEntry(_ entry: ChatMovableDateCellModel, message: OCTMessageAbstract, row: Int) {
+        entry.inGroup = true
         let label: String
+        // What the bubble shows over the run where it shows less than `label` (a member's name without the role).
+        var shownName: String?
         // The name over another member's entry that it names, which opens that member (openAuthor).
         var opensAuthor: String?
         // KHANDAQ (tester 21.11, 8255): the tile of another member's entry, and whether it stands for an author
         // nobody confirmed; none for yours.
         var tile: AirTileView.Style?
+        var photo: UIImage?
         var unconfirmed = false
         if message.isOutgoing() {
+            // KHANDAQ (owner, 01.12.2026, bubbles): the side says it is yours; only VoiceOver names you.
             label = String(localized: "air_you")
-            entry.authorColor = AirTone.you
             entry.spokenAuthor = label
         }
         else if !submanagerGroups.isGroupMessageAttributable(message, in: chat) {
             // KHANDAQ (re-review 2026-08-22, KQ-03): a relayed row naming an author whose signing key has
             // gone stale is kept but not attributed: the name is replaced rather than annotated.
             label = String(localized: "air_group_author_unconfirmed")
-            entry.authorColor = KQColor.ink2
+            entry.authorColor = KQColor.bubbleOtherMeta
             entry.spokenAuthor = label
             tile = .unconfirmed
             unconfirmed = true
@@ -317,7 +418,12 @@ extension ChatGroupController {
                                                      name: AirGroupTranscript.authorName(of: message),
                                                      among: groupMembers)
             label = AirGroupTranscript.authorLabel(name: name, role: role)
-            entry.authorColor = AirTone.color(at: AirTone.index(for: groupToneKey(for: message, name: name)))
+            // KHANDAQ (redesign v2, C06, the kit's `.km-author`; Android since W1, 65f6c8cea, DECISIONS-W1): the bubble
+            // shows the name alone; VoiceOver still hears the role (spokenAuthor, the name's button).
+            shownName = name
+            // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 7): in their tone, or the ink with Colored names off.
+            entry.authorColor = AirBubbleFill.other.nameColor(tone: AirTone.color(at: AirTone.index(for: groupToneKey(for: message, name: name))),
+                                                              inGroup: true)
             entry.spokenAuthor = label
             // KHANDAQ (0.2.58): an entry that kept neither its author's key nor a peer number names nobody
             // the group could have now, and a key of yours is you.
@@ -327,31 +433,29 @@ extension ChatGroupController {
                 opensAuthor = name
             }
             // KHANDAQ (tester 21.11, 8255): the member's tile of the band and the dossier, by the name and the key
-            // the entry kept. An entry the history brought without a signature over it (it says so under its
-            // text, senderUnverified; a file never has one) has the plain tile, and so has one with no name.
-            unconfirmed = message.groupHistorySync && !submanagerGroups.isGroupMessageAuthorVerified(message, in: chat)
-            if unconfirmed || knownName == nil {
+            // the entry kept; an entry with no name has the plain tile. KHANDAQ (owner, 28.11.2026): so has an entry
+            // the history brought without a signature over it, which opens its author as the name over the run does.
+            if knownName == nil {
                 tile = .unconfirmed
             }
             else {
                 tile = .person(initials: AirInitials.from(name), tone: AirTone.index(for: groupToneKey(for: message, name: name)))
+                // KHANDAQ (inbox #81): the member's photo, as their contact's, once the two of you exchanged IDs.
+                photo = groupMemberPhotos.photo(forMember: key)
             }
         }
 
-        let current = groupRunKey(forDisplayIndex: row)
-        let previous = row + 1 < displayableRowCount() ? groupRunKey(forDisplayIndex: row + 1) : nil
-        let startsRun = entry.unreadSeparator || AirTranscript.startsRun(current, after: previous)
-        entry.authorText = startsRun ? label : nil
-        if startsRun, let name = opensAuthor {
+        let place = runPlace(forDisplayIndex: row)
+        entry.runPlace = place
+        let namesAuthor = !place.joinsAbove && !message.isOutgoing()
+        entry.authorText = namesAuthor ? (shownName ?? label) : nil
+        if namesAuthor, let name = opensAuthor {
             entry.onAuthorTap = { [weak self] source in
                 self?.openAuthor(of: message, name: name, from: source)
             }
         }
 
         if let style = tile {
-            // The entry after this one in reading order is the row above it in the flipped log.
-            let next = row > 0 ? groupRunKey(forDisplayIndex: row - 1) : nil
-            let nextUnderBand = row > 0 && unreadBand.marks(messageEntry(atDisplayIndex: row - 1).message.uniqueIdentifier)
             let onTap: ((UIView) -> Void)?
             if unconfirmed {
                 // The tile of an author nobody confirmed opens nobody: the message may not be theirs.
@@ -369,13 +473,14 @@ extension ChatGroupController {
                 onTap = nil
             }
             entry.authorTile = AirAuthorTile(style: style,
-                                             shows: AirTranscript.endsRun(current, before: next, nextUnderBand: nextUnderBand),
+                                             photo: photo,
+                                             shows: !place.joinsBelow,
                                              onTap: onTap)
         }
     }
 
-    /// KHANDAQ (tester 21.11, 8255): a tap on the tile of an author nobody confirmed says so again, as the entry
-    /// does under its text, instead of opening a member who may not have written it.
+    /// KHANDAQ (tester 21.11, 8255): a tap on the tile of an author nobody confirmed (KQ-03) says so, instead of opening
+    /// a member who may not have written it.
     func sayAuthorUnconfirmed() {
         guard tableView?.isEditing != true else {
             return
@@ -388,18 +493,68 @@ extension ChatGroupController {
     /// the group has now (AirGroupTranscript.author); an author who is not in the group now is said so in a
     /// toast, by `name`, the name over the entry.
     func openAuthor(of message: OCTMessageAbstract, name: String, from source: UIView) {
-        guard !message.isInvalidated, !chat.isInvalidated, tableView?.isEditing != true else {
+        guard !message.isInvalidated else {
+            return
+        }
+        openMember(key: AirGroupTranscript.authorKey(of: message),
+                   peerId: message.groupSenderPeerId,
+                   keptName: AirGroupTranscript.authorName(of: message),
+                   shownAs: name,
+                   from: source,
+                   rect: (source as? AirAuthorLabel)?.nameRect)
+    }
+
+    /// KHANDAQ (owner, 30.11.2026): the one way a name in the log opens a member, the name over an entry, its author's tile
+    /// and a name in a system line alike: the member the group has now with `key` (AirGroupTranscript.author: by the key
+    /// alone when there is one, else by `peerId` while that member still has `keptName`), the sheet of the member's row in
+    /// the dossier with what you may do there, pointing at `rect` of `source`. A member who is not in the group now is said
+    /// so in a toast, by `name`, the name that was tapped.
+    func openMember(key: String, peerId: Int32, keptName: String?, shownAs name: String, from source: UIView, rect: CGRect?) {
+        guard !chat.isInvalidated, tableView?.isEditing != true else {
             return
         }
         let members = AirGroupMembers.load(chat: chat, submanagerGroups: submanagerGroups)
-        guard let member = AirGroupTranscript.author(key: AirGroupTranscript.authorKey(of: message),
-                                                     peerId: message.groupSenderPeerId,
-                                                     name: AirGroupTranscript.authorName(of: message),
-                                                     among: members) else {
-            AirToast.show(String(localized: "air_group_author_not_here_format", name), in: view, above: groupToastAnchor)
+        // An author toxcore does not list now (inbox #50) has no sheet: the toast says so, as before they were kept.
+        guard let member = AirGroupTranscript.author(key: key, peerId: peerId, name: keptName, among: members),
+              member.isListed else {
+            AirToast.show(String(localized: "air_group_author_not_here_format", NameDisplay.isolate(name)), in: view, above: groupToastAnchor)
             return
         }
-        authorSheet.present(for: member, from: source, rect: (source as? AirAuthorLabel)?.nameRect)
+        authorSheet.present(for: member, from: source, rect: rect)
+    }
+
+    /// KHANDAQ (owner, 30.11.2026): the row of a system line (AirSystemLine): a member it names opens as the name over
+    /// their entries does (openMember), by the key the row kept and by nothing else, never by the name; your own name and a
+    /// name the row kept no key of open nothing. Two system lines in a row stand closer than the entries around them.
+    func systemLineCell(for message: OCTMessageAbstract, at indexPath: IndexPath, in tableView: UITableView) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: AirSystemLineCell.reuseIdentifier, for: indexPath) as! AirSystemLineCell
+        let row = indexPath.row
+        // The log is flipped: the row above on the screen is the next one in the list.
+        let insets = AirSystemLineMetrics.insets(systemAbove: isSystemLine(atDisplayIndex: row + 1),
+                                                 systemBelow: isSystemLine(atDisplayIndex: row - 1))
+        cell.show(AirSystemLine.of(message),
+                  selfKey: AirGroupMembers.selfKey(in: groupMembers),
+                  insets: insets,
+                  onOpen: { [weak self] name, source, rect in
+                      self?.openSystemLineMember(name, from: source, rect: rect)
+                  })
+        return cell
+    }
+
+    /// A name of a system line, from a tap on it: the member with the key the line kept.
+    func openSystemLineMember(_ name: AirSystemLine.Name, from source: UIView, rect: CGRect) {
+        guard !name.key.isEmpty else {
+            return
+        }
+        openMember(key: name.key, peerId: 0, keptName: nil, shownAs: name.name, from: source, rect: rect)
+    }
+
+    /// Whether the row at `row` of the log is a system line drawn as one.
+    private func isSystemLine(atDisplayIndex row: Int) -> Bool {
+        guard row >= 0, row < displayableRowCount() else {
+            return false
+        }
+        return messageEntry(atDisplayIndex: row).message.groupSystemMessage
     }
 
     /// What a toast of the conversation stands above: the field, or the bar in its place while you may only
@@ -419,7 +574,7 @@ extension ChatGroupController {
         }
         let key = (message.groupPrivatePeerPubkey ?? "").uppercased()
         let name = key.isEmpty ? nil : groupMembers.first(where: { $0.publicKey == key })?.name
-        return String(localized: "air_group_private_to_format", name ?? String(localized: "air_group_author_unknown"))
+        return String(localized: "air_group_private_to_format", NameDisplay.isolate(name ?? String(localized: "air_group_author_unknown")))
     }
 
     /// The member a mention in the feed names, from a tap on it: their sheet, or a toast when the group does not have
@@ -429,14 +584,14 @@ extension ChatGroupController {
             return
         }
         let wanted = key.uppercased()
-        if let member = groupMembers.first(where: { $0.publicKey == wanted }) {
+        if let member = groupMembers.first(where: { $0.publicKey == wanted }), member.isListed {
             if !member.isSelf {
                 authorSheet.present(for: member, from: source)
             }
             return
         }
         let handle = mentions.first(where: { $0.pubkey.uppercased() == wanted })?.handle ?? ""
-        AirToast.show(String(localized: "air_group_author_not_here_format", "@" + handle), in: view, above: groupToastAnchor)
+        AirToast.show(String(localized: "air_group_author_not_here_format", NameDisplay.isolate("@" + handle)), in: view, above: groupToastAnchor)
     }
 
     /// Whether a message names you, by your key in this group or by your name.
@@ -453,13 +608,41 @@ extension ChatGroupController {
         return AirGroupTranscript.toneKey(of: message, name: name)
     }
 
-    private func groupRunKey(forDisplayIndex row: Int) -> AirRunKey {
-        let entry = messageEntry(atDisplayIndex: row)
-        let message = entry.message
-        // A caption drawn inside its photo is not a text entry of its own.
-        let merged = messageSearchQuery.isEmpty && isMergedCaptionRow(storageIndex: entry.storageIndex)
-        let isText = message.messageText != nil && !message.groupSystemMessage && !merged
-        return AirGroupTranscript.runKey(of: message, in: chat, groups: submanagerGroups, isText: isText)
+    /// Where the bubble of the row at `row` stands in its run. The row after it in reading order is the one above it in
+    /// the list.
+    private func runPlace(forDisplayIndex row: Int) -> AirBubbleRunPlace {
+        guard let key = groupRunKey(forDisplayIndex: row) else {
+            return .alone
+        }
+        let older = shownRow(from: row, by: 1)
+        let newer = shownRow(from: row, by: -1)
+        return AirTranscript.place(of: key,
+                                   after: older.flatMap { groupRunKey(forDisplayIndex: $0) },
+                                   before: newer.flatMap { groupRunKey(forDisplayIndex: $0) },
+                                   marked: hasMark(atDisplayIndex: row),
+                                   nextMarked: newer.map { hasMark(atDisplayIndex: $0) } ?? false)
+    }
+
+    /// The nearest row in the direction of `step` that is drawn: a caption inside its photo has no row of its own.
+    private func shownRow(from row: Int, by step: Int) -> Int? {
+        let count = displayableRowCount()
+        var next = row + step
+        while next >= 0 && next < count {
+            guard isMergedCaptionRow(storageIndex: messageEntry(atDisplayIndex: next).storageIndex) else {
+                return next
+            }
+            next += step
+        }
+        return nil
+    }
+
+    /// Whether a day or the unread mark stands over the row at `row`.
+    private func hasMark(atDisplayIndex row: Int) -> Bool {
+        return unreadBand.marks(messageEntry(atDisplayIndex: row).message.uniqueIdentifier) || daySeparatorString(forDisplayIndex: row) != nil
+    }
+
+    private func groupRunKey(forDisplayIndex row: Int) -> AirRunKey? {
+        return AirGroupTranscript.runKey(of: messageEntry(atDisplayIndex: row).message, in: chat, groups: submanagerGroups)
     }
 }
 
@@ -467,14 +650,31 @@ extension UITableView {
     /// KHANDAQ (0.2.63): the visible rows drawn again with what they say now, and the ones you had picked still
     /// picked. reloadRows takes the selection off every row it reloads, and the selection is all that Delete and
     /// Copy act on: the messages picked for them came unpicked whenever a verdict on the history, a member or your
-    /// key arrived meanwhile.
-    func reloadVisibleRowsKeepingSelection() {
-        let visible = indexPathsForVisibleRows ?? []
+    /// key arrived meanwhile. `which` picks the rows among the visible ones; all of them unless it is given.
+    ///
+    /// KHANDAQ (UX-1, NET-01): nothing while the source has another count of rows than the table was told: a write of the
+    /// profile on this thread is in the source at once, and the table hears of it on a later turn of the loop. A reload in
+    /// between read the source at places that had moved, past its end, and UIKit throws on a count it was not told. The
+    /// change reloads the whole table once it is told (handleMessagesChange), these rows with it.
+    func reloadVisibleRowsKeepingSelection(which: (IndexPath) -> Bool = { _ in true }) {
+        guard holdsTheRowsOfItsSource else {
+            return
+        }
+        let visible = (indexPathsForVisibleRows ?? []).filter(which)
         guard !visible.isEmpty else {
             return
         }
         let picked = Set(indexPathsForSelectedRows ?? []).intersection(visible)
         reloadRows(at: visible, with: .none)
+        for indexPath in picked {
+            selectRow(at: indexPath, animated: false, scrollPosition: .none)
+        }
+    }
+
+    /// All the rows, the same ones, drawn again, and the ones you had picked still picked.
+    func reloadDataKeepingSelection() {
+        let picked = indexPathsForSelectedRows ?? []
+        reloadData()
         for indexPath in picked {
             selectRow(at: indexPath, animated: false, scrollPosition: .none)
         }

@@ -22,7 +22,7 @@ final class GroupMessageBubbleTextHelper
                      final Context context,
                      @Nullable final String searchHighlight)
     {
-        GroupMentionHelper.bindMessageText(textView, parsed, groupIdentifier, context, searchHighlight,
+        GroupMentionHelper.bindMessageText(textView, parsed, groupIdentifier, searchHighlight,
                 createAutoLinkListener(context, groupIdentifier));
     }
 
@@ -40,11 +40,6 @@ final class GroupMessageBubbleTextHelper
             else if (autoLinkMode == AutoLinkMode.MODE_MENTION)
             {
                 GroupMentionHelper.openMentionFromMatchedText(context, groupIdentifier, matchedText);
-            }
-            else if (autoLinkMode == AutoLinkMode.MODE_HASHTAG)
-            {
-                AirLinkQuestion.openLink(context, "https://twitter.com/hashtag/"
-                                + matchedText.replaceFirst("^\\s", "").replaceFirst("^#", ""));
             }
             else if (autoLinkMode == AutoLinkMode.MODE_CUSTOM)
             {

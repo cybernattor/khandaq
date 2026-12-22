@@ -93,12 +93,33 @@
 @property OCTToxFileSize transferredBytes;
 
 /**
+ * KHANDAQ (28.11.2026): the reply this file was sent as, a voice note or a photo that answers a message: the
+ * header a text reply carries, with an empty body ("[KQ|...]\n<preview>\n[KQ/end]\n"). Our own file keeps the
+ * one it went with; a file that came takes the one its sender's packet 191 (one to one) or 0x45 (group) named it
+ * with. nil for a file that answers nothing.
+ */
+@property (nullable) NSString *replyHeader;
+
+/**
+ * KHANDAQ (review of PR #283): whether `header` goes beside a file as its reply (packets 191 and 0x45): a reply header
+ * with an empty body that ends exactly with "[KQ/end]\n", of 1..1300 bytes of UTF-8. A file sent with any other goes
+ * without a reply.
+ */
++ (BOOL)isReplyHeader:(nullable NSString *)header;
+
+/**
  * Path of file on disk. If you need fileName to show to user please use
  * `fileName` property. filePath has it's own random fileName.
  *
  * In case of incoming file filePath will have value only if fileType is OCTMessageFileTypeReady
  */
 - (nullable NSString *)filePath;
+
+/**
+ * KHANDAQ (task 18, I8; docs/DESIGN-spaces.md F12): the path of the file as it is kept, as `filePath` gives it. In the
+ * second space the file is sealed under the space's key there, and a reader reads it through OCTSpaceFiles.
+ */
+- (nullable NSString *)storedFilePath;
 
 // Properties and methods below are for internal use.
 // Do not use them or rely on them. They may change in any moment.

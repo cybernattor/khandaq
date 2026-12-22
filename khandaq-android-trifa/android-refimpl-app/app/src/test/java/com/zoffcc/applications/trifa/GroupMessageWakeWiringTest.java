@@ -35,8 +35,11 @@ public class GroupMessageWakeWiringTest
                                 + "message,wakes);if(wakes&&(message_id==GROUP_SEND_QUEUE_WHEN_UNCONNECTED)){"
                                 + "PushPreviewSender.wakeForWaitingGroupText(group_identifier,message);}"
                                 + "returnmessage_id;"));
+        // A caption that waited for its file's offer did not wake when it began to wait, and wakes as it goes
+        // (inbox #47, GroupCaptionHold.takeWake: false for every other waiting text).
         assertTrue(bare(body(group, "private static void flush_pending_group_messages_pass(")).contains(
-                "send_group_text_message_resilient(group_identifier,group_num,pending_msg.text,false);"));
+                "send_group_text_message_resilient(group_identifier,group_num,pending_msg.text,"
+                + "GroupCaptionHold.takeWake(group_identifier,pending_msg.sent_timestamp));"));
         // Every text of ours goes out there; a private message, an edit and a row of history sync go other ways and
         // wake nobody.
         assertEquals(1, count(group, "tox_group_send_message("));
@@ -44,7 +47,8 @@ public class GroupMessageWakeWiringTest
         assertEquals(1, count(group, "PushPreviewSender.wakeForWaitingGroupText("));
         final String waiting = bare(body(code("PushPreviewSender.java"), "static void wakeForWaitingGroupText("));
         assertTrue(waiting.contains("PushPreviewPayload.waitingGroupText(previewText(text),ownPeerKey,"));
-        assertTrue(waiting.contains("wakeGroupMembers(groupIdentifier,ownPeerKey,payload,\"gw:\"+UUID.randomUUID());"));
+        assertTrue(waiting.contains("wakeGroupMembers(groupIdentifier,ownPeerKey,payload,\"gw:\"+UUID.randomUUID(),"
+                                    + "mentionedKeys(text));"));
         for (final String other : new String[]{"GroupMessageListActivity.java", "MediaSendPreviewHelper.java"})
         {
             assertEquals(other, 0, count(code(other), "tox_group_send_message("));
@@ -101,7 +105,10 @@ public class GroupMessageWakeWiringTest
         // Offline, with its K and its push address known; then its member and itself asked again, and one wake.
         assertTrue(members.contains("if(isOffline(contact)&&(keyFor(contact)!=null)"
                                     + "&&(HelperFriend.wake_url_for_friend(contact)!=null))"));
+        // KHANDAQ (parity GRP-08): with "m": 1 for the contact whose member the text's mention block names.
         assertTrue(members.contains("if(!connectedNow.contains(wake.getValue())&&isOffline(wake.getKey())){"
+                                    + "payload.mention=GroupAttention.senderMentions(mentioned!=null,mentioned,"
+                                    + "wake.getValue())?Integer.valueOf(1):null;"
                                     + "sendOneWake(wake.getKey(),payload,pidSource);}"));
         assertTrue(members.contains("},GROUP_MESSAGE_WAKE_DELAY_MS);"));
         // The members it knows: those toxcore lists now and the saved ones, less those that left.
@@ -139,11 +146,14 @@ public class GroupMessageWakeWiringTest
     @Test
     public void muting_unmuting_or_leaving_sends_the_sets_again() throws Exception
     {
-        assertEquals(2, count(code("GroupListHolder.java"), "PushPreviewPeers.wakeSetsChanged();"));
-        assertTrue(body(code("AirGroupDossierActivity.java"), "private void setMuted(final boolean muted)").contains(
-                "PushPreviewPeers.wakeSetsChanged();"));
+        // KHANDAQ (sounds v2, 30.11): every mute of a group lands in ChatMuteStore, which sends the sets again.
+        final String changed = body(code("ChatMuteStore.java"), "static void changed(final Kind kind)");
+        assertTrue(changed.indexOf("PushPreviewPeers.wakeSetsChanged();") > changed.indexOf("if (kind == Kind.GROUP)"));
+        assertTrue(body(code("ChatMuteStore.java"), "static void set(final Kind kind, final String key, "
+                                                    + "final long mutedUntil)").contains("changed(kind);"));
+        assertEquals(2, count(code("GroupListHolder.java"), "ChatMuteStore.set(ChatMuteStore.Kind.GROUP, "));
         assertTrue(body(code("CommunityAutoJoin.java"), "public void unmute(final String chatId)").contains(
-                "PushPreviewPeers.wakeSetsChanged();"));
+                "ChatMuteStore.changed(ChatMuteStore.Kind.GROUP);"));
         final String member = body(code("GroupMemberActions.java"), "static void setMemberMuted(");
         final int muted = member.indexOf("group_notification_silent_peer_set(group_id, peer_pubkey, muted);");
         assertTrue(muted >= 0);
@@ -174,13 +184,13 @@ public class GroupMessageWakeWiringTest
                                  + "PushPreviewSender.previewText(m.text),m.text);"));
         assertTrue(live.contains("m.sent_timestamp,peer_pubkey,event);"));
         // A row from history sync notifies while it is fresh (AirBandRule.LATE_DELIVERY_MS), so it asks too.
-        assertTrue(bare(body(group, "static void group_message_add_from_sync(")).contains(
+        assertTrue(bare(body(group, "static boolean group_message_add_from_sync(")).contains(
                 "PushPreviewSeen.forGroupText(m.message_id_tox,m.tox_group_peer_pubkey,"
                 + "PushPreviewSender.previewText(m.text),m.text));"));
         for (final String head : new String[]{"private static void notify_incoming_group_file(",
                                               "static void handle_incoming_group_file_complete(",
                                               "static void handle_incoming_group_file(long group_number,",
-                                              "private static void group_file_add_from_sync("})
+                                              "private static boolean group_file_add_from_sync("})
         {
             assertTrue(head, body(group, head).contains("PushPreviewSeen.forGroupFile(m.msg_id_hash)"));
         }

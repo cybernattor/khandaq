@@ -6,9 +6,8 @@ import SnapKit
 import UIKit
 
 // Pieces of the conversation with one person, drawn as design/system/index.html draws them: the link
-// mark, the day strip and its axis, the status mark of a message, the presence band under the header,
-// the pinned strip, the "On its way" tray, the messages the network refused, the hint under the field,
-// the path picture and the contact dossier. Every colour, size, radius, stroke and duration comes from
+// mark, the status mark of a message, the pinned strip, the "On its way" tray, the messages the network
+// refused, the hint under the field, the path picture and the contact dossier. Every colour, size, radius, stroke and duration comes from
 // DesignTokens.swift; nothing here moves without end, and with Reduce Motion every move becomes a fade
 // of at most 120 ms (KQMotion.duration).
 
@@ -38,6 +37,25 @@ final class AirLinkMarkView: UIView {
     private let relayBox = CAShapeLayer()
     private let farDot = CAShapeLayer()
     private(set) var state: AirLinkState = .none
+
+    /// KHANDAQ (redesign v2, C07): the colours of the mark while there is a link and while there is none; the call
+    /// screens draw it in their own (call-link, call-ink-2).
+    var liveColor = KQColor.live {
+        didSet {
+            apply()
+        }
+    }
+
+    var noneColor = KQColor.ink3 {
+        didSet {
+            apply()
+        }
+    }
+
+    /// The colour the mark is drawn in now, for words written beside it in the same colour.
+    var color: UIColor {
+        return state != .none ? liveColor : noneColor
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -106,7 +124,7 @@ final class AirLinkMarkView: UIView {
 
     private func apply() {
         let live = state != .none
-        let color = airCGColor(live ? KQColor.live : KQColor.ink3)
+        let color = airCGColor(self.color)
         nearDot.fillColor = color
         nearDot.strokeColor = UIColor.clear.cgColor
         line.strokeColor = color
@@ -119,154 +137,32 @@ final class AirLinkMarkView: UIView {
     }
 }
 
-// MARK: - Day strip
-
-/// 24 cells, one per clock hour: green for an hour the person was online, the current hour outlined
-/// (and solid green while they are online). The compact strip sits under the header, the tall one in
-/// the dossier with an axis under it.
-final class AirDayStripView: UIView {
-    enum Style {
-        case compact
-        case tall
-    }
-
-    private let style: Style
-    private var cells: [CALayer] = []
-    private let nowRing = CAShapeLayer()
-    private var strip = AirDayStrip(online: [Bool](repeating: false, count: 24), nowHour: 0)
-    private var nowOnline = false
-
-    init(style: Style) {
-        self.style = style
-        super.init(frame: .zero)
-        isAccessibilityElement = false
-        isUserInteractionEnabled = false
-        for _ in 0..<24 {
-            let cell = CALayer()
-            cell.cornerRadius = KQRadius.tick
-            layer.addSublayer(cell)
-            cells.append(cell)
-        }
-        nowRing.fillColor = UIColor.clear.cgColor
-        nowRing.lineWidth = KQStroke.strong
-        layer.addSublayer(nowRing)
-
-        snp.makeConstraints {
-            $0.height.equalTo(style == .compact ? KQSize.hourCell : KQSize.hourCellTall)
-            if style == .compact {
-                $0.width.equalTo(KQSize.hours)
-            }
-        }
-        apply()
-    }
-
-    required init?(coder aDecoder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func configure(strip: AirDayStrip, nowOnline: Bool) {
-        self.strip = strip
-        self.nowOnline = nowOnline
-        apply()
-        setNeedsLayout()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let gap = KQSpace.x2
-        let width = max(1, (bounds.width - gap * 23) / 24)
-        for hour in 0..<24 {
-            let slot = airIsRightToLeft ? 23 - hour : hour
-            cells[hour].frame = CGRect(x: CGFloat(slot) * (width + gap), y: 0, width: width, height: bounds.height)
-        }
-        let nowFrame = cells[min(max(strip.nowHour, 0), 23)].frame
-        let ringInset = -(1 + KQStroke.strong / 2)
-        nowRing.path = UIBezierPath(roundedRect: nowFrame.insetBy(dx: ringInset, dy: ringInset), cornerRadius: KQRadius.tick + 1).cgPath
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        apply()
-    }
-
-    private func apply() {
-        for hour in 0..<24 {
-            let isNow = hour == strip.nowHour
-            let color: UIColor
-            if isNow && nowOnline {
-                color = KQColor.live
-            }
-            else if hour < strip.online.count && strip.online[hour] {
-                color = KQColor.liveCell
-            }
-            else {
-                color = KQColor.sunken
-            }
-            cells[hour].backgroundColor = airCGColor(color)
-        }
-        nowRing.strokeColor = airCGColor(KQColor.ink)
-    }
-}
-
-/// 0, 6, 12, 18 and 24 under the tall strip, in tabular figures.
-final class AirDayAxisView: UIView {
-    private var labels: [UILabel] = []
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isAccessibilityElement = false
-        for value in stride(from: 0, through: 24, by: 6) {
-            let label = airLabel(.caption, color: KQColor.ink3)
-            label.font = KQFont.tabular(KQFont.font(.caption))
-            label.text = "\(value)"
-            addSubview(label)
-            labels.append(label)
-        }
-    }
-
-    required init?(coder aDecoder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var intrinsicContentSize: CGSize {
-        return CGSize(width: UIViewNoIntrinsicMetric, height: ceil(KQFont.lineHeight(.caption)))
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        for (index, label) in labels.enumerated() {
-            let size = label.intrinsicContentSize
-            let fraction = CGFloat(index) / CGFloat(labels.count - 1)
-            let position = airIsRightToLeft ? 1 - fraction : fraction
-            var x = position * bounds.width - size.width / 2
-            x = min(max(0, x), bounds.width - size.width)
-            label.frame = CGRect(x: x, y: 0, width: size.width, height: bounds.height)
-        }
-    }
-}
-
 // MARK: - Status mark
 
-extension KQColor {
-    /// KHANDAQ (0.2.57): two checks in this colour say the person has seen the message. The owner chose
-    /// read receipts in the brand teal (15.11), the one colour of a mark outside the Air palette, so it is
-    /// not in the generated tokens: #029B7D in light and #10B98F in dark, Android's khandaq_teal (values and
-    /// values-night) and the teal of AvatarManager, so the clients show the same seen.
-    static let seen = dynamic(light: 0x029B7DFF, dark: 0x10B98FFF)
+/// What the mark of a message stands on: it keeps its meaning and takes the inks of its ground.
+enum AirMarkGround: Equatable {
+    /// A row outside the log: the tray, a refused message.
+    case row
+    /// A bubble.
+    case bubble(AirBubbleFill)
+    /// The service plate under a large emoji.
+    case service
+    /// The plate over a picture.
+    case picture
 }
 
-/// The mark after one of our own messages: an amber clock in the tray, a faint clock while it leaves,
-/// one check when sent, two when delivered, two in teal once seen, a red alert when refused. A change
-/// cross-fades.
+/// The mark after one of our own messages: an amber clock in the tray, a faint clock while it leaves, one check when
+/// sent, two when delivered, two in teal once seen, a red alert when refused. A change cross-fades. In a bubble the marks
+/// are the same in every conversation, with a person and in a group (owner, 01.12.2026, bubbles): until then a group's
+/// were in ink.
 final class AirStatusMarkView: UIView {
     private let imageView = UIImageView()
     private(set) var status: AirEntryStatus = .none
-    /// KHANDAQ (0.2.57): the mark of an entry in a 1:1 conversation with a friend, whose read receipts can
-    /// turn it teal: sent and delivered are muted there. False, the marks of 0.2.56, for a group, a group
-    /// member's private chat and the Saved chat.
-    var takesReadReceipts = false {
+    var ground = AirMarkGround.row {
         didSet {
-            imageView.tintColor = AirStatusMarkView.color(for: status, takesReadReceipts: takesReadReceipts)
+            if ground != oldValue {
+                imageView.tintColor = AirStatusMarkView.color(for: status, on: ground)
+            }
         }
     }
 
@@ -276,17 +172,34 @@ final class AirStatusMarkView: UIView {
         isUserInteractionEnabled = false
         imageView.contentMode = .scaleAspectFit
         addSubview(imageView)
-        imageView.snp.makeConstraints {
-            $0.center.equalToSuperview()
-            $0.size.equalTo(KQSize.iconSmall)
-        }
-        snp.makeConstraints {
-            $0.size.equalTo(KQSize.mark)
+        for axis in [UILayoutConstraintAxis.horizontal, .vertical] {
+            setContentHuggingPriority(.required, for: axis)
+            setContentCompressionResistancePriority(.required, for: axis)
         }
     }
 
     required init?(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        return CGSize(width: KQSize.mark, height: KQSize.mark)
+    }
+
+    /// The meta keeps room for the mark only while it shows.
+    override var isHidden: Bool {
+        didSet {
+            if isHidden != oldValue {
+                superview?.invalidateIntrinsicContentSize()
+                superview?.setNeedsLayout()
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side = KQSize.iconSmall
+        imageView.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
     }
 
     func set(_ status: AirEntryStatus, animated: Bool) {
@@ -295,7 +208,7 @@ final class AirStatusMarkView: UIView {
         let update = {
             self.imageView.image = status.iconName.flatMap { AirIcon.image($0) }
             self.imageView.alpha = status == .sending ? 0.45 : 1
-            self.imageView.tintColor = AirStatusMarkView.color(for: status, takesReadReceipts: self.takesReadReceipts)
+            self.imageView.tintColor = AirStatusMarkView.color(for: status, on: self.ground)
         }
         if animated && changed && window != nil {
             UIView.transition(with: imageView,
@@ -310,164 +223,49 @@ final class AirStatusMarkView: UIView {
         isHidden = status == .none
     }
 
-    static func color(for status: AirEntryStatus, takesReadReceipts: Bool) -> UIColor {
+    static func color(for status: AirEntryStatus, on ground: AirMarkGround) -> UIColor {
         switch status {
             case .transit:
-                return KQColor.transit
-            case .sending, .none:
-                return KQColor.ink3
-            // KHANDAQ (0.2.57): in a 1:1 conversation sent and delivered take the muted ink of the time
-            // beside the mark, so the teal of seen is the one that stands out. A group and the Saved chat
-            // have no seen and keep the ink of 0.2.56 (SPEC: groups are unchanged).
-            case .sent, .delivered:
-                return takesReadReceipts ? KQColor.ink3 : KQColor.ink
-            case .seen:
-                return KQColor.seen
+                return ground == .picture ? KQColor.mediaTransit : KQColor.transit
             case .failed:
-                return KQColor.danger
-        }
-    }
-}
-
-// MARK: - Presence band
-
-/// Under the header: the link mark with "online since 9:40, direct" or "offline for 25 minutes", and
-/// the day strip with when the person is usually online. One tap target: it opens the dossier.
-final class AirPresenceBandView: UIControl {
-    let linkMark = AirLinkMarkView()
-    let presenceLabel = airLabel(.caption, color: KQColor.ink2)
-    let strip = AirDayStripView(style: .compact)
-    let stripHintLabel = airLabel(.caption, color: KQColor.ink3)
-    private let rule = UIView()
-    private let stripRow = UIStackView()
-    private var stripSpoken = ""
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = KQColor.surface
-        isAccessibilityElement = true
-        accessibilityTraits = UIAccessibilityTraitButton
-        accessibilityIdentifier = "air.chat.band"
-
-        // Two lines rather than a cut: the hours of the strip are the point of the line, and Arabic
-        // ("4:00 to 6:00") or a large text size do not fit one.
-        presenceLabel.font = KQFont.tabular(KQFont.font(.caption))
-        presenceLabel.numberOfLines = 2
-        presenceLabel.lineBreakMode = .byTruncatingTail
-        stripHintLabel.font = KQFont.tabular(KQFont.font(.caption))
-        stripHintLabel.numberOfLines = 2
-        stripHintLabel.lineBreakMode = .byTruncatingTail
-        rule.backgroundColor = KQColor.line
-
-        let presenceRow = UIStackView(arrangedSubviews: [linkMark, presenceLabel])
-        presenceRow.axis = .horizontal
-        presenceRow.alignment = .center
-        presenceRow.spacing = KQSpace.x8
-        stripRow.addArrangedSubview(strip)
-        stripRow.addArrangedSubview(stripHintLabel)
-        stripRow.axis = .horizontal
-        stripRow.alignment = .center
-        stripRow.spacing = KQSpace.x10
-        arrangeForTextSize()
-        let column = UIStackView(arrangedSubviews: [presenceRow, stripRow])
-        column.axis = .vertical
-        column.alignment = .leading
-        column.spacing = KQSpace.x6
-        column.isUserInteractionEnabled = false
-        addSubview(column)
-        addSubview(rule)
-
-        column.snp.makeConstraints {
-            $0.top.equalToSuperview().offset(KQSpace.x6)
-            $0.bottom.equalToSuperview().offset(-KQSpace.x10)
-            $0.leading.equalToSuperview().offset(KQSpace.x16)
-            $0.trailing.lessThanOrEqualToSuperview().offset(-KQSpace.x16)
-        }
-        rule.snp.makeConstraints {
-            $0.leading.trailing.bottom.equalToSuperview()
-            $0.height.equalTo(KQStroke.hairline)
-        }
-        presenceLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        stripHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        // Above the tray and the field: with a large text size and the keyboard up the log and the tray
-        // give way first, so the presence line is never cut in half.
-        let keepsHeight = UILayoutPriority(rawValue: 900)
-        presenceLabel.setContentCompressionResistancePriority(keepsHeight, for: .vertical)
-        stripHintLabel.setContentCompressionResistancePriority(keepsHeight, for: .vertical)
-    }
-
-    required init?(coder aDecoder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var isHighlighted: Bool {
-        didSet {
-            backgroundColor = isHighlighted ? KQColor.selected : KQColor.surface
+                return ground == .picture ? KQColor.mediaDanger : KQColor.danger
+            case .seen:
+                return ground == .picture ? KQColor.mediaSeen : KQColor.markSeen
+            case .sending, .none:
+                return AirStatusMarkView.metaInk(on: ground)
+            case .sent, .delivered:
+                // A row outside the log shows a message that has just left: its check is in ink.
+                return ground == .row ? KQColor.ink : AirStatusMarkView.metaInk(on: ground)
         }
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            arrangeForTextSize()
+    /// The ink of the time beside the mark.
+    static func metaInk(on ground: AirMarkGround) -> UIColor {
+        switch ground {
+            case .row:
+                return KQColor.ink3
+            case .bubble(let fill):
+                return fill.meta
+            case .service:
+                return KQColor.ink2
+            case .picture:
+                return KQColor.fixedWhite
         }
-    }
-
-    /// At the accessibility text sizes the band keeps the presence line, whole, and leaves the strip and
-    /// its hours to the dossier's Last day, a tap away; VoiceOver still reads them here. Beside the strip
-    /// two lines cut "for the day: 8 to 10, 21 to 23". Where the log is short of room the whole band
-    /// folds away (AirLogRoom).
-    private func arrangeForTextSize() {
-        let folded = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        presenceLabel.numberOfLines = folded ? 0 : 2
-        stripRow.isHidden = folded
-    }
-
-    /// `speaksLink` false when the presence line already names the link (`AirPresenceLine.namesLink`).
-    func configure(link: AirLinkState, presence: String, strip dayStrip: AirDayStrip, nowOnline: Bool, stripHint: String,
-                   stripSpoken: String, speaksLink: Bool = true) {
-        linkMark.configure(link)
-        presenceLabel.text = presence
-        strip.configure(strip: dayStrip, nowOnline: nowOnline)
-        stripHintLabel.text = stripHint
-        self.stripSpoken = stripSpoken
-        accessibilityLabel = [presence, speaksLink ? link.spokenText : "", String(localized: "air_day_title") + ": " + stripSpoken]
-            .filter { !$0.isEmpty }
-            .joined(separator: ". ")
-        accessibilityHint = String(localized: "air_chat_dossier_hint")
-    }
-}
-
-/// At the accessibility text sizes the log of a conversation keeps its share of the screen. At AX5 the
-/// band and a refused message had left it 45 points, and the open tray none (stage 5).
-enum AirLogRoom {
-    /// The share of the screen's height the log keeps before the presence band gives way.
-    static let share: CGFloat = 0.25
-
-    /// Whether the presence band folds away: always while the keyboard is up, and where the log would
-    /// have less than its share with the band. `log` is the log's height now; `band` is the band's height
-    /// on the screen, or the height it would take back while it is folded. A folded band comes back only
-    /// where the log keeps its share with it, so it does not come and go from one layout to the next.
-    static func bandFolds(accessible: Bool, keyboardUp: Bool, log: CGFloat, band: CGFloat, bandShown: Bool, screen: CGFloat) -> Bool {
-        guard accessible else {
-            return false
-        }
-        if keyboardUp {
-            return true
-        }
-        let logWithBand = bandShown ? log : log - band
-        return logWithBand < screen * share
     }
 }
 
 // MARK: - Pinned strip
 
-/// The pinned message as a quiet strip under the header: a pin, one line of text, a close button.
+/// The pinned message under the header. KHANDAQ (redesign v2, C03/C06, the kit's pinned line `.km-pin`; Android
+/// air_pinned_message_bar since 81d464f9e): the pin glyph and the title (at 500) in the action colour, the start of the
+/// message after the title on the same line in the second ink, the cross kept at its end; 12 in, at least a touch target
+/// high, a hairline under it. At the accessibility text sizes the words stand under the title, as the kit's line wraps.
 final class AirPinnedStripView: UIControl {
-    let textLabel = airLabel(.label, weight: 400, color: KQColor.ink)
+    let textLabel = airLabel(.caption, weight: 400, color: KQColor.ink2)
     let closeButton = AirIconButton(icon: "x", label: String(localized: "air_pin_remove"))
-    private let titleLabel = airLabel(.caption, weight: 500, color: KQColor.ink3)
+    private let titleLabel = airLabel(.caption, weight: 500, color: KQColor.accent)
     private let icon = UIImageView(image: AirIcon.image("pin"))
+    private let words = UIStackView()
     private let rule = UIView()
 
     override init(frame: CGRect) {
@@ -476,28 +274,34 @@ final class AirPinnedStripView: UIControl {
         isAccessibilityElement = false
         accessibilityIdentifier = "air.chat.pinned"
 
-        icon.tintColor = KQColor.ink3
+        icon.tintColor = KQColor.accent
         icon.contentMode = .scaleAspectFit
         titleLabel.text = String(localized: "chat_pinned_banner_title")
+        titleLabel.lineBreakMode = .byTruncatingTail
         textLabel.lineBreakMode = .byTruncatingTail
+        // On one line the title keeps its words and the message gives way.
+        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
+        textLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rule.backgroundColor = KQColor.line
 
-        let texts = UIStackView(arrangedSubviews: [titleLabel, textLabel])
-        texts.axis = .vertical
-        texts.spacing = 0
-        texts.isUserInteractionEnabled = false
+        words.addArrangedSubview(titleLabel)
+        words.addArrangedSubview(textLabel)
+        words.isUserInteractionEnabled = false
+        arrangeForTextSize()
         addSubview(icon)
-        addSubview(texts)
+        addSubview(words)
         addSubview(closeButton)
         addSubview(rule)
 
         icon.snp.makeConstraints {
-            $0.leading.equalToSuperview().offset(KQSpace.x16)
-            $0.centerY.equalTo(texts)
+            $0.leading.equalToSuperview().offset(KQSpace.x12)
+            // Level with the title, on one line and over the words alike.
+            $0.centerY.equalTo(titleLabel)
             $0.size.equalTo(KQSize.iconSmall)
         }
-        texts.snp.makeConstraints {
-            $0.leading.equalTo(icon.snp.trailing).offset(KQSpace.x10)
+        words.snp.makeConstraints {
+            $0.leading.equalTo(icon.snp.trailing).offset(KQSpace.x6)
             $0.top.equalToSuperview().offset(KQSpace.x6)
             $0.bottom.equalToSuperview().offset(-KQSpace.x6)
             $0.trailing.lessThanOrEqualTo(closeButton.snp.leading).offset(-KQSpace.x4)
@@ -519,13 +323,32 @@ final class AirPinnedStripView: UIControl {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            arrangeForTextSize()
+        }
+    }
+
+    /// The title and the words on one line, 6 apart (one size, so one baseline); one under the other at the accessibility
+    /// text sizes, where a line of both would leave the message no room.
+    private func arrangeForTextSize() {
+        let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        words.axis = stacked ? .vertical : .horizontal
+        words.alignment = stacked ? .leading : .center
+        words.spacing = stacked ? KQSpace.x2 : KQSpace.x6
+        textLabel.numberOfLines = stacked ? 2 : 1
+    }
+
     override var isHighlighted: Bool {
         didSet {
             backgroundColor = isHighlighted ? KQColor.selected : KQColor.surface
         }
     }
 
-    func configure(text: String) {
+    /// KHANDAQ (inbox #110): `title` says which of the pins of the chat this is, "Pinned Message 2 of 3" (ChatPins.title).
+    func configure(title: String, text: String) {
+        titleLabel.text = title
         textLabel.text = text
     }
 
@@ -533,7 +356,7 @@ final class AirPinnedStripView: UIControl {
     override var accessibilityElements: [Any]? {
         get {
             let strip = UIAccessibilityElement(accessibilityContainer: self)
-            strip.accessibilityLabel = String(localized: "chat_pinned_banner_title") + ": " + (textLabel.text ?? "")
+            strip.accessibilityLabel = (titleLabel.text ?? "") + ": " + (textLabel.text ?? "")
             strip.accessibilityTraits = UIAccessibilityTraitButton
             strip.accessibilityHint = String(localized: "air_pin_jump_hint")
             strip.accessibilityFrameInContainerSpace = bounds
@@ -550,25 +373,53 @@ final class AirPinnedStripView: UIControl {
 
 // MARK: - Entry rows outside the log
 
-/// One message laid out like a transcript entry: time column, text, status mark. At the accessibility
-/// text sizes the time stands above the text, as in the log (AirEntryMetrics.stacksTime).
+/// One message of the In transit tray: time column, text, status mark. At the accessibility text sizes the
+/// time stands above the text (AirEntryMetrics.stacksTime).
 final class AirEntryRowView: UIControl {
     let timeLabel = airLabel(.caption, color: KQColor.ink3)
     let textLabel = airLabel(.body, color: KQColor.ink, lines: 2)
     let mark = AirStatusMarkView()
+    /// KHANDAQ (redesign v2, C03 queue): the pencil at the end of an entry of the tray that can be edited
+    /// (showsTrayLook); a tap edits it as the sheet's Edit does.
+    let editButton = AirIconButton(icon: "pencil", label: String(localized: "chat_edit_action"))
+    var onEdit: (() -> Void)?
+    private var textTrailingToMark: Constraint?
+    private var textTrailingToEdit: Constraint?
+    private var textTrailingToEdge: Constraint?
+    /// KHANDAQ (16.12.2026, design/DESIGN.md "In transit tray"): the photo or the video of the entry, small before its
+    /// words; only an entry of a picture has it.
+    let pictureView = UIImageView()
     private var timeWidth: Constraint?
     private var textLeadingToTime: Constraint?
     private var textLeadingToEdge: Constraint?
     private var textTopToEdge: Constraint?
     private var textTopToTime: Constraint?
+    private var textBottom: Constraint?
+    private var pictureConstraints: [Constraint] = []
+    private var picturePath: String?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         timeLabel.font = KQFont.tabular(KQFont.font(.caption))
         textLabel.lineBreakMode = .byTruncatingTail
-        for view in [timeLabel, textLabel, mark] as [UIView] {
+        pictureView.contentMode = .scaleAspectFill
+        pictureView.clipsToBounds = true
+        pictureView.layer.cornerRadius = KQRadius.small
+        pictureView.backgroundColor = KQColor.sunken
+        pictureView.isHidden = true
+        for view in [timeLabel, textLabel, mark, pictureView] as [UIView] {
             view.isUserInteractionEnabled = false
             addSubview(view)
+        }
+        editButton.restingTint = KQColor.transit
+        editButton.isHidden = true
+        editButton.accessibilityIdentifier = "air.chat.tray.edit"
+        editButton.addTarget(self, action: #selector(editTapped), for: .touchUpInside)
+        addSubview(editButton)
+        editButton.snp.makeConstraints {
+            // The glyph at the end of the words' column, its target reaching past it.
+            $0.trailing.equalToSuperview().offset((KQSize.targetIos - KQSize.icon) / 2)
+            $0.centerY.equalToSuperview()
         }
         timeLabel.snp.makeConstraints {
             $0.leading.equalToSuperview()
@@ -581,9 +432,13 @@ final class AirEntryRowView: UIControl {
             textLeadingToEdge = $0.leading.equalToSuperview().constraint
             textTopToEdge = $0.top.equalToSuperview().offset(KQSpace.x4).constraint
             textTopToTime = $0.top.equalTo(timeLabel.snp.bottom).offset(KQSpace.x2).constraint
-            $0.bottom.equalToSuperview().offset(-KQSpace.x4)
-            $0.trailing.equalTo(mark.snp.leading).offset(-KQSpace.x10)
+            textBottom = $0.bottom.equalToSuperview().offset(-KQSpace.x4).constraint
+            textTrailingToMark = $0.trailing.equalTo(mark.snp.leading).offset(-KQSpace.x10).constraint
+            textTrailingToEdit = $0.trailing.equalTo(editButton.snp.leading).constraint
+            textTrailingToEdge = $0.trailing.equalToSuperview().constraint
         }
+        textTrailingToEdit?.deactivate()
+        textTrailingToEdge?.deactivate()
         mark.snp.makeConstraints {
             $0.trailing.equalToSuperview()
             $0.top.equalToSuperview().offset(KQSpace.x4 + KQSpace.x2)
@@ -592,6 +447,28 @@ final class AirEntryRowView: UIControl {
         timeLabel.adjustsFontSizeToFitWidth = true
         timeLabel.minimumScaleFactor = 0.7
         applyTimePlacement()
+    }
+
+    /// KHANDAQ (redesign v2, C03 queue; the kit's tray): an entry of the tray: the time in the colour of waiting, the
+    /// words in ink, no mark of its own (the heading says once that they wait; VoiceOver still hears it of each), and
+    /// the pencil at the end when it can be edited.
+    func showsTrayLook(editable: Bool) {
+        timeLabel.textColor = KQColor.transit
+        mark.isHidden = true
+        editButton.isHidden = !editable
+        textTrailingToMark?.deactivate()
+        if editable {
+            textTrailingToEdge?.deactivate()
+            textTrailingToEdit?.activate()
+        }
+        else {
+            textTrailingToEdit?.deactivate()
+            textTrailingToEdge?.activate()
+        }
+    }
+
+    @objc private func editTapped() {
+        onEdit?()
     }
 
     /// The time beside the text, or above it at the accessibility text sizes.
@@ -608,6 +485,61 @@ final class AirEntryRowView: UIControl {
             textLeadingToTime?.activate()
             textTopToEdge?.activate()
         }
+    }
+
+    /// The picture of an entry of a photo or a video, read small off the main thread; nil for any other entry.
+    func setPicture(_ picture: AirTrayPicture?) {
+        showPicture(picture != nil)
+        guard let picture = picture else {
+            picturePath = nil
+            pictureView.image = nil
+            return
+        }
+        guard picture.path != picturePath else {
+            return
+        }
+        picturePath = picture.path
+        pictureView.image = nil
+        AirTrayPictures.load(picture) { [weak self] image in
+            guard let self = self, self.picturePath == picture.path else {
+                return
+            }
+            self.pictureView.image = image
+        }
+    }
+
+    /// The picture stands where the words began and the words move after it; the entry is as tall as the taller.
+    private func showPicture(_ shows: Bool) {
+        guard shows == pictureView.isHidden else {
+            return
+        }
+        let room = shows ? KQSize.tilePhone + KQSpace.x8 : 0
+        textLeadingToTime?.update(offset: KQSpace.x10 + room)
+        textLeadingToEdge?.update(offset: room)
+        pictureView.isHidden = !shows
+        guard shows else {
+            pictureConstraints.forEach { $0.deactivate() }
+            textBottom?.activate()
+            return
+        }
+        textBottom?.deactivate()
+        guard pictureConstraints.isEmpty else {
+            pictureConstraints.forEach { $0.activate() }
+            return
+        }
+        var made: [Constraint] = []
+        pictureView.snp.makeConstraints {
+            made.append($0.size.equalTo(KQSize.tilePhone).constraint)
+            made.append($0.trailing.equalTo(textLabel.snp.leading).offset(-KQSpace.x8).constraint)
+            made.append($0.top.equalTo(textLabel.snp.top).constraint)
+            made.append($0.bottom.lessThanOrEqualToSuperview().offset(-KQSpace.x4).constraint)
+            made.append($0.bottom.equalToSuperview().offset(-KQSpace.x4).priority(.low).constraint)
+        }
+        textLabel.snp.makeConstraints {
+            made.append($0.bottom.lessThanOrEqualToSuperview().offset(-KQSpace.x4).constraint)
+            made.append($0.bottom.equalToSuperview().offset(-KQSpace.x4).priority(.low).constraint)
+        }
+        pictureConstraints = made
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -638,6 +570,62 @@ struct AirQueueItem: Equatable {
     let text: String
     let time: String
     let status: AirEntryStatus
+    /// What VoiceOver reads for it when its words alone do not say what it is: "Photo, Dunes at noon".
+    var spoken: String? = nil
+    /// KHANDAQ (16.12.2026, design/DESIGN.md "In transit tray"): the photo or the video it shows small before its
+    /// words.
+    var picture: AirTrayPicture? = nil
+    /// KHANDAQ (redesign v2, C03 queue): the entry can be edited where it waits (ChatMessageEditRules, asked when the
+    /// tray is made, never in the row): its row shows the pencil.
+    var editable = false
+}
+
+/// The file of a photo or a video an entry of the tray shows.
+struct AirTrayPicture: Equatable {
+    let path: String
+    let isVideo: Bool
+}
+
+/// The pictures of the tray's photos and videos, read small off the main thread and kept until another space opens.
+enum AirTrayPictures {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 60
+        return cache
+    }()
+
+    static func load(_ picture: AirTrayPicture, completion: @escaping (UIImage?) -> Void) {
+        let key = picture.path as NSString
+        if let cached = cache.object(forKey: key) {
+            completion(cached)
+            return
+        }
+        let done: (UIImage?) -> Void = { image in
+            if let image = image {
+                cache.setObject(image, forKey: key)
+            }
+            completion(image)
+        }
+        if picture.isVideo {
+            ChatFileMediaLoader.loadPreview(at: picture.path) { preview in
+                done(preview?.image)
+            }
+            return
+        }
+        // Cut to a square: the shorter side of the picture fills the tile.
+        let side = KQSize.tilePhone * UIScreen.main.scale * 2
+        DispatchQueue.global(qos: .userInitiated).async {
+            let image = ChatFileMediaLoader.downsampledImage(at: picture.path, maxPixelSide: side)
+            DispatchQueue.main.async {
+                done(image)
+            }
+        }
+    }
+
+    /// KHANDAQ (task 18, I9): another space opens: the pictures of its files go.
+    static func forget() {
+        cache.removeAllObjects()
+    }
 }
 
 // MARK: - The "On its way" tray
@@ -676,11 +664,14 @@ final class AirTrayView: UIView {
 
     private let box = UIView()
     private let header = UIControl()
-    private let clock = UIImageView(image: AirIcon.image("clock"))
+    private let headRow = UIStackView()
+    private let clock = UIImageView(image: AirIcon.image("clock-3"))
     /// Wraps at its words: at the large text sizes "In transit: 5 messages" lost its end on one line.
     private let titleLabel = airLabel(.label, color: KQColor.transit, lines: 0)
     private let chevron = UIImageView(image: AirIcon.image("chevron-down"))
-    private let subLabel = airLabel(.caption, color: KQColor.ink2, lines: 0)
+    /// KHANDAQ (redesign v2, C03 queue; the kit's tray): why they wait, on the heading's line in the colour of waiting,
+    /// folded and open; under the messages, scrolling with them, at the accessibility text sizes.
+    private let subLabel = airLabel(.caption, color: KQColor.transit, lines: 0)
     private let itemsScroll = UIScrollView()
     private let itemsStack = UIStackView()
     private let column = UIStackView()
@@ -692,18 +683,30 @@ final class AirTrayView: UIView {
         super.init(frame: frame)
         accessibilityIdentifier = "air.chat.tray"
 
+        // KHANDAQ (redesign v2, C03 queue; the kit's .tray): on honey (transit-tray) at the corners of a card of the
+        // phone, the clock and the heading (tray-title) in the colour of waiting with the reason after them on one
+        // line, the chevron at the end.
         box.backgroundColor = KQColor.transitTray
-        box.layer.cornerRadius = KQRadius.card
+        box.layer.cornerRadius = KQRadius.cardPhone
+        box.layer.cornerCurve = .continuous
         box.clipsToBounds = true
         addSubview(box)
 
         clock.tintColor = KQColor.transit
         clock.contentMode = .scaleAspectFit
-        chevron.tintColor = KQColor.ink3
+        chevron.tintColor = KQColor.transit
         chevron.contentMode = .scaleAspectFit
-        titleLabel.font = KQFont.tabular(KQFont.font(.label))
+        titleLabel.font = KQFont.tabular(KQFont.font(.trayTitle))
+        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        subLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        subLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let headRow = UIStackView(arrangedSubviews: [clock, titleLabel, UIView(), chevron])
+        // The room left goes to a spacer before the chevron, so the reason keeps its width and the chevron its end
+        // also while the reason is hidden.
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+        [clock, titleLabel, subLabel, spacer, chevron].forEach { headRow.addArrangedSubview($0) }
         headRow.axis = .horizontal
         headRow.alignment = .center
         headRow.spacing = KQSpace.x8
@@ -748,9 +751,7 @@ final class AirTrayView: UIView {
         column.axis = .vertical
         column.spacing = KQSpace.x2
         column.addArrangedSubview(header)
-        column.addArrangedSubview(subLabel)
         column.addArrangedSubview(itemsScroll)
-        column.setCustomSpacing(KQSpace.x4, after: subLabel)
         box.addSubview(column)
 
         box.snp.makeConstraints {
@@ -790,9 +791,8 @@ final class AirTrayView: UIView {
             itemsStack.insertArrangedSubview(subLabel, at: 0)
             itemsStack.setCustomSpacing(KQSpace.x4, after: subLabel)
         }
-        else if !scrolls, subLabel.superview !== column {
-            column.insertArrangedSubview(subLabel, at: 1)
-            column.setCustomSpacing(KQSpace.x4, after: subLabel)
+        else if !scrolls, subLabel.superview !== headRow {
+            headRow.insertArrangedSubview(subLabel, at: 2)
         }
         applyExpanded()
     }
@@ -810,10 +810,11 @@ final class AirTrayView: UIView {
             let row = rows[item.id] ?? makeRow(id: item.id)
             row.timeLabel.text = item.time
             row.textLabel.text = item.text
+            row.setPicture(item.picture)
             row.mark.set(item.status, animated: rows[item.id] != nil)
             row.alpha = 1
             row.transform = .identity
-            row.accessibilityLabel = item.text
+            row.accessibilityLabel = item.spoken ?? item.text
             row.accessibilityValue = [item.time, item.status.spokenText].compactMap { $0 }.joined(separator: ", ")
             row.accessibilityHint = String(localized: "air_tray_item_hint")
             row.accessibilityCustomActions = [
@@ -821,6 +822,11 @@ final class AirTrayView: UIView {
                 UIAccessibilityCustomAction(name: String(localized: "air_tray_cancel"), target: self, selector: #selector(cancelAction(_:))),
             ]
             row.accessibilityIdentifier = "air.chat.tray.item"
+            row.showsTrayLook(editable: item.editable)
+            let id = item.id
+            row.onEdit = { [weak self] in
+                self?.onItemAction?(id, .edit)
+            }
             kept[item.id] = row
             itemsStack.addArrangedSubview(row)
         }
@@ -891,13 +897,15 @@ final class AirTrayView: UIView {
     private func applyExpanded() {
         let count = items.count
         titleLabel.text = isExpanded ? expandedTitle : collapsedTitle
-        clock.isHidden = isExpanded
-        subLabel.isHidden = !isExpanded || hidesDetail || (subLabel.text ?? "").isEmpty
+        // The reason stands on the heading's line folded and open; under the messages (the accessibility sizes) only
+        // while they show.
+        let inHeading = subLabel.superview === headRow
+        subLabel.isHidden = hidesDetail || (subLabel.text ?? "").isEmpty || (!inHeading && !isExpanded)
         let detailScrolls = subLabel.superview === itemsStack && !subLabel.isHidden
         itemsScroll.isHidden = !isExpanded || (count == 0 && !detailScrolls)
         chevron.transform = isExpanded ? CGAffineTransform(rotationAngle: .pi) : .identity
         header.accessibilityLabel = titleLabel.text
-        header.accessibilityValue = isExpanded ? subLabel.text : nil
+        header.accessibilityValue = subLabel.isHidden ? nil : subLabel.text
         header.accessibilityHint = String(localized: isExpanded ? "air_tray_collapse_hint" : "air_tray_expand_hint")
     }
 
@@ -956,7 +964,9 @@ enum AirTrayAction {
 
 /// Messages the network refused, at the foot of the log: each with its red mark and "Not sent. Retry"
 /// under the text. They take their own height; where the screen gives them less (at the accessibility
-/// text sizes the log keeps half the room, ChatPrivateController), they scroll.
+/// text sizes the log keeps half the room, ChatPrivateController), they scroll. KHANDAQ (redesign v2, C03 delivery;
+/// mockup delivery-light): each on the kit's refused bubble, the failure fill (danger-soft) in the shape of a bubble
+/// of ours, the tail corner at its author's end, 12 from the sides as the log's bubbles.
 final class AirFailedListView: UIView {
     var onRetry: ((String) -> Void)?
     var onItemTap: ((String, UIView) -> Void)?
@@ -979,14 +989,24 @@ final class AirFailedListView: UIView {
             $0.edges.equalToSuperview()
             $0.width.equalToSuperview()
         }
+        stack.spacing = AirBubbleMetrics.gapInRun
         scroll.snp.makeConstraints {
             $0.top.equalToSuperview()
             $0.bottom.equalToSuperview().offset(-KQSpace.x6)
-            $0.leading.equalToSuperview().offset(KQSpace.x16)
-            $0.trailing.equalToSuperview().offset(-KQSpace.x16)
+            $0.leading.equalToSuperview().offset(KQSpacing.chat)
+            $0.trailing.equalToSuperview().offset(-KQSpacing.chat)
             $0.height.equalTo(stack).priority(.low)
         }
         isHidden = true
+    }
+
+    /// The corners of a refused bubble: round, the bottom one at its author's end the tail's, as the last bubble of a
+    /// run of ours (AirBubbleCorners.of).
+    static func refusedCorners(rightToLeft: Bool) -> AirBubbleCorners {
+        let round = KQRadius.bubble
+        let tail = KQRadius.tail
+        return rightToLeft ? AirBubbleCorners(topLeft: round, topRight: round, bottomLeft: tail, bottomRight: round)
+                           : AirBubbleCorners(topLeft: round, topRight: round, bottomLeft: round, bottomRight: tail)
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -1017,14 +1037,38 @@ final class AirFailedListView: UIView {
             rowIds[ObjectIdentifier(retry)] = item.id
             let retryRow = UIView()
             retryRow.addSubview(retry)
+            // The words on the failure fill: ink, the second ink and danger have their contrast on it (tokens.json).
+            row.timeLabel.textColor = KQColor.ink2
+
+            // The refused bubble under the entry and its Retry.
+            let bubble = UIView()
+            bubble.accessibilityIdentifier = "air.chat.failed.bubble"
+            let fill = AirBubbleFillView()
+            fill.show(KQColor.dangerSoft, corners: AirFailedListView.refusedCorners(
+                rightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft))
+            bubble.addSubview(fill)
+            bubble.addSubview(row)
+            bubble.addSubview(retryRow)
+            fill.snp.makeConstraints {
+                $0.edges.equalToSuperview()
+            }
+            row.snp.makeConstraints {
+                $0.top.equalToSuperview().offset(AirBubbleMetrics.paddingY)
+                $0.leading.equalToSuperview().offset(AirBubbleMetrics.paddingX)
+                $0.trailing.equalToSuperview().offset(-AirBubbleMetrics.paddingX)
+            }
+            retryRow.snp.makeConstraints {
+                $0.top.equalTo(row.snp.bottom)
+                $0.leading.trailing.equalTo(row)
+                $0.bottom.equalToSuperview().offset(-KQSpace.x4)
+            }
+            // Retry under the words, the quiet button's own inset before them.
             retry.snp.makeConstraints {
                 $0.top.bottom.equalToSuperview()
-                $0.leading.equalToSuperview().offset(max(0, AirEntryMetrics.textStart() - KQSpace.x16 - KQSpace.x4))
+                $0.leading.equalTo(row.textLabel).offset(-KQSpace.x4)
                 $0.trailing.lessThanOrEqualToSuperview()
             }
-
-            stack.addArrangedSubview(row)
-            stack.addArrangedSubview(retryRow)
+            stack.addArrangedSubview(bubble)
         }
         isHidden = items.isEmpty
     }
@@ -1051,7 +1095,9 @@ final class AirQuietButton: UIControl {
     private let color: UIColor
     private var title: String
 
-    init(title: String, color: UIColor = KQColor.ink2) {
+    /// KHANDAQ (redesign v2): a link of the kit by default, in the action colour and without a line under it; a caller's
+    /// own colour (ink, ink-2, danger) keeps the line, which tells it from plain words.
+    init(title: String, color: UIColor = KQColor.accent) {
         self.color = color
         self.title = title
         super.init(frame: .zero)
@@ -1100,12 +1146,23 @@ final class AirQuietButton: UIControl {
 
     private func apply() {
         let words = isHighlighted && color == KQColor.ink2 ? KQColor.ink : color
-        titleLabel.attributedText = NSAttributedString(string: title, attributes: [
+        let link = color == KQColor.accent
+        alpha = link && isHighlighted ? AirButton.pressedAlpha : 1
+        var attributes: [NSAttributedStringKey: Any] = [
             NSAttributedStringKey.font: KQFont.font(.label),
             NSAttributedStringKey.foregroundColor: words,
-            NSAttributedStringKey.underlineStyle: NSUnderlineStyle.styleSingle.rawValue,
-            NSAttributedStringKey.underlineColor: words,
-        ])
+        ]
+        if !link {
+            attributes[NSAttributedStringKey.underlineStyle] = NSUnderlineStyle.styleSingle.rawValue
+            attributes[NSAttributedStringKey.underlineColor] = words
+        }
+        titleLabel.attributedText = NSAttributedString(string: title, attributes: attributes)
+    }
+
+    /// For a row placed by frames: the words and the room around them, at most `size` wide.
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        let words = titleLabel.sizeThatFits(CGSize(width: max(0, size.width - 2 * KQSpace.x4), height: size.height))
+        return CGSize(width: min(size.width, ceil(words.width) + 2 * KQSpace.x4), height: max(KQSize.controlSmall, ceil(words.height)))
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -1446,120 +1503,122 @@ struct AirDossierContent {
     let initials: String
     let link: AirLinkState
     let linkText: String
-    let strip: AirDayStrip
-    let nowOnline: Bool
-    let stripSpoken: String
-    let bestHours: String
     let notifications: String
-    let muted: Bool
+    /// KHANDAQ (mute for a time, 30.11.2026): the value of the row Notifications (ChatNotifications.valueText).
+    let notifyValue: String
     let verification: String
     let isVerified: Bool
     let key: String
+    /// KHANDAQ (29.11.2026, DESIGN-contact-ids.md §2): the contact's whole ID once it is known (OCTFriend.address).
+    var address: String? = nil
+    /// KHANDAQ (task 16, stage 3, part 2): the value of the row Wallpaper (ChatWallpaperTarget.rowValue); nil: no row.
+    var wallpaper: String? = nil
+    /// KHANDAQ (task 31, docs/AUTO-DELETE.md 9 rule 1): the value of the row Auto-delete messages ("Off", "1 week");
+    /// nil: no row (Saved Messages, a blocked contact).
+    var autoDelete: String? = nil
+    /// The note under it while our change is not confirmed (section 11 rule 3): waiting, or not supported.
+    var autoDeleteNote: String? = nil
+    /// KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6): the words in place of Online and Offline while the person's
+    /// presence shows approximately, empty while our own node is not online; nil while it is exact. No link is said then.
+    var approximately: String? = nil
+
+    /// What Copy puts: the ID once it is known, else the key with the line that says the ID is to come.
+    var copy: AirContactCopy {
+        return AirContactCopy.of(address: address, publicKey: key)
+    }
 }
 
-/// The contact dossier, unfolded from the header over the conversation: the link, the last day, the
-/// notifications, the key check and the key itself, then "Block" and "Remove". Sections run in one
-/// column; the panel scrolls when it is taller than the screen.
+/// The contact dossier: the link, the notifications, the key check and the key itself, then "Clear history", "Block"
+/// and "Remove".
+///
+/// KHANDAQ (redesign v2, C08 `contact`, W1; Android 55b7b43e1): the kit's contact profile, a page over the whole
+/// conversation, log and composer included, and the chat's bar takes the page's: the way back, "Contact profile" and
+/// Rename as the pencil (takeBar). It slides in from the end of the line, and appears at once with Reduce Motion. The
+/// way back, Open chat, a swipe from the leading edge and Escape close it; VoiceOver cannot reach the conversation
+/// under it. In the kit's order:
+/// - the person: the photo or the initials at the portrait's size, the name, their own words in full, and Online with
+///   the live dot (Offline otherwise);
+/// - Open chat (filled), Call, Video call and Files, two by two;
+/// - Link on its card, in words: direct, through a relay, or none;
+/// - Notifications, Auto-delete and Wallpaper as rows of a card, the push note and the auto-delete notice under it;
+/// - Key on its card: the key in groups of four, its check, Copy key or Copy ID and Verify (Undo verification in its
+///   place), the note that the whole ID comes later, and the key's QR code;
+/// - Clear history, Block and Remove as rows in the danger colour.
+/// The pairs of buttons stand one above the other at the accessibility text sizes. Every action goes to the same
+/// handler of the conversation as before.
 final class AirDossierView: UIView, UIGestureRecognizerDelegate {
     var onClose: (() -> Void)?
-    var onMuteChange: ((Bool) -> Void)?
     var onVerify: (() -> Void)?
     var onUnverify: (() -> Void)?
     var onCopyKey: (() -> Void)?
     var onShowQR: (() -> Void)?
     var onRename: (() -> Void)?
     var onAttachments: (() -> Void)?
+    /// KHANDAQ (task 16, stage 3, part 2): the row Wallpaper, which opens the chat's screen.
+    var onWallpaper: (() -> Void)?
+    /// KHANDAQ (task 31): the row Auto-delete messages, which opens its choices.
+    var onAutoDelete: (() -> Void)?
+    /// KHANDAQ (task 19C, CNT-12): Clear history, which asks first.
+    var onClearHistory: (() -> Void)?
     var onRemove: (() -> Void)?
     var onBlock: (() -> Void)?
+    /// KHANDAQ (redesign v2): Call and Video call, the header's own calls.
+    var onCall: (() -> Void)?
+    var onVideoCall: (() -> Void)?
 
-    let scrim = UIView()
-    let panel = UIView()
     private let scroll = UIScrollView()
     private let content = UIStackView()
-    private let grip = UIView()
-    private let reveal = CAShapeLayer()
-    private var panelHeight: Constraint?
-    private let muteSwitch = UISwitch()
-    private var isOpen = false
+    /// KHANDAQ (mute for a time, 30.11.2026): the row Notifications, in place of the switch "Mute"; its owner gives
+    /// the items of its menu (menuProvider).
+    let notifyRow = AirNotifyRow(inset: KQSpacing.rowInline)
+    /// KHANDAQ (task 16, stage 3, part 2): the row Wallpaper: the chat's own wallpaper by its name, or "Same as all
+    /// chats".
+    /// KHANDAQ (redesign v2): the image, the glyph of the wallpaper's row everywhere in the app (Settings > Appearance).
+    let wallpaperRow = AirSettingRow(title: String(localized: "chat_wallpaper_item"), icon: "image")
+    /// KHANDAQ (task 31, docs/AUTO-DELETE.md 9 rule 1): the row Auto-delete messages.
+    let autoDeleteRow = AirSettingRow(title: String(localized: "air_autodelete_title"), icon: "timer")
+    private var actionRows: [UIStackView] = []
+    private(set) var isOpen = false
+    /// The chat's bar while the page stands over it, given back on close.
+    private var keptBar: (left: [UIBarButtonItem]?, right: [UIBarButtonItem]?, titleView: UIView?, hidesBack: Bool,
+                          drawn: AirHeaderActions?)?
+    private weak var barItem: UINavigationItem?
+    private let edgePan = UIScreenEdgePanGestureRecognizer()
+    /// Whether the stack's own swipe back was on before the page turned it off.
+    private var stackSwipeWasOn: Bool?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         accessibilityIdentifier = "air.chat.dossier"
+        accessibilityViewIsModal = true
+        backgroundColor = KQColor.bg
 
-        scrim.backgroundColor = KQColor.scrim
-        scrim.isAccessibilityElement = false
-        scrim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(closeTapped)))
-        addSubview(scrim)
-
-        panel.backgroundColor = KQColor.surface
-        panel.accessibilityViewIsModal = true
-        panel.accessibilityIdentifier = "air.chat.dossier.panel"
-        addSubview(panel)
-
-        scroll.alwaysBounceVertical = false
+        scroll.alwaysBounceVertical = true
         scroll.showsVerticalScrollIndicator = true
-        panel.addSubview(scroll)
-
+        addSubview(scroll)
         content.axis = .vertical
-        content.spacing = KQSpace.x24
+        content.spacing = KQSpace.x14
         content.isLayoutMarginsRelativeArrangement = true
-        content.layoutMargins = UIEdgeInsets(top: KQSpace.x16, left: KQSpace.x16, bottom: KQSpace.x16, right: KQSpace.x16)
+        content.layoutMargins = UIEdgeInsets(top: 0, left: KQSpace.x16, bottom: KQSpace.x24, right: KQSpace.x16)
         scroll.addSubview(content)
-
-        grip.backgroundColor = KQColor.lineStrong
-        grip.layer.cornerRadius = KQSize.gripHeight / 2
-        grip.isAccessibilityElement = false
-        let gripArea = UIView()
-        gripArea.addSubview(grip)
-        panel.addSubview(gripArea)
-
-        let rule = UIView()
-        rule.backgroundColor = KQColor.line
-        panel.addSubview(rule)
-
-        scrim.snp.makeConstraints {
-            $0.edges.equalToSuperview()
-        }
-        panel.snp.makeConstraints {
-            $0.top.leading.trailing.equalToSuperview()
-            $0.height.lessThanOrEqualToSuperview().offset(-KQSpace.x64)
-            panelHeight = $0.height.equalTo(0).priority(.high).constraint
-        }
         scroll.snp.makeConstraints {
-            $0.top.leading.trailing.equalToSuperview()
-            $0.bottom.equalTo(gripArea.snp.top)
+            $0.edges.equalToSuperview()
         }
         content.snp.makeConstraints {
             $0.edges.equalToSuperview()
             $0.width.equalToSuperview()
         }
-        gripArea.snp.makeConstraints {
-            $0.leading.trailing.equalToSuperview()
-            $0.bottom.equalTo(rule.snp.top)
-            $0.height.equalTo(KQSpace.x24)
-        }
-        grip.snp.makeConstraints {
-            $0.center.equalToSuperview()
-            $0.width.equalTo(KQSize.gripWidth)
-            $0.height.equalTo(KQSize.gripHeight)
-        }
-        rule.snp.makeConstraints {
-            $0.leading.trailing.bottom.equalToSuperview()
-            $0.height.equalTo(KQStroke.hairline)
-        }
 
-        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipedUp(_:)))
-        swipe.direction = .up
-        swipe.delegate = self
-        panel.addGestureRecognizer(swipe)
-        let gripPan = UIPanGestureRecognizer(target: self, action: #selector(gripPanned(_:)))
-        gripArea.addGestureRecognizer(gripPan)
+        // A swipe from the leading edge closes the page, as the way back does.
+        edgePan.addTarget(self, action: #selector(edgePanned(_:)))
+        edgePan.delegate = self
+        addGestureRecognizer(edgePan)
 
-        muteSwitch.onTintColor = KQColor.switchOn
-        muteSwitch.accessibilityIdentifier = "air.chat.dossier.mute"
-        muteSwitch.addTarget(self, action: #selector(muteChanged), for: .valueChanged)
-
-        panel.layer.mask = reveal
+        notifyRow.accessibilityIdentifier = "air.chat.dossier.notify"
+        wallpaperRow.accessibilityIdentifier = "air.chat.dossier.wallpaper"
+        wallpaperRow.addTarget(self, action: #selector(wallpaperTapped), for: .touchUpInside)
+        autoDeleteRow.accessibilityIdentifier = "air.chat.dossier.autodelete"
+        autoDeleteRow.addTarget(self, action: #selector(autoDeleteTapped), for: .touchUpInside)
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -1568,16 +1627,15 @@ final class AirDossierView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if !isAnimatingReveal {
-            reveal.path = UIBezierPath(rect: CGRect(x: 0, y: 0, width: panel.bounds.width, height: isOpen ? panel.bounds.height : 0)).cgPath
-        }
+        edgePan.edges = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
     }
-
-    private var isAnimatingReveal = false
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        scrim.backgroundColor = KQColor.scrim
+        backgroundColor = KQColor.bg
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            arrangeActions()
+        }
     }
 
     override func accessibilityPerformEscape() -> Bool {
@@ -1585,153 +1643,183 @@ final class AirDossierView: UIView, UIGestureRecognizerDelegate {
         return true
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        holdStackSwipe(window != nil && isOpen)
+    }
+
     // MARK: Content
 
     func configure(_ model: AirDossierContent) {
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        actionRows = []
 
-        content.addArrangedSubview(headBlock(model))
-        content.addArrangedSubview(section(title: String(localized: "air_dossier_link_title"), views: [
-            pathView(model),
-            bodyLabel(model.linkText),
-        ]))
+        content.addArrangedSubview(personBlock(model))
+        content.setCustomSpacing(KQSpace.x16, after: content.arrangedSubviews[0])
+        content.addArrangedSubview(actionsBlock())
 
-        let tall = AirDayStripView(style: .tall)
-        tall.configure(strip: model.strip, nowOnline: model.nowOnline)
-        let axis = AirDayAxisView()
-        let stripBlock = UIStackView(arrangedSubviews: [tall, axis])
-        stripBlock.axis = .vertical
-        stripBlock.spacing = KQSpace.x4
-        stripBlock.isAccessibilityElement = true
-        stripBlock.accessibilityLabel = String(localized: "air_day_title") + ": " + model.stripSpoken
-        stripBlock.accessibilityTraits = UIAccessibilityTraitImage
-        var dayViews: [UIView] = [stripBlock]
-        if !model.bestHours.isEmpty {
-            dayViews.append(bodyLabel(model.bestHours))
+        // Link, in words. KHANDAQ (PRS-02): not of somebody whose presence shows approximately, up or not.
+        if model.approximately == nil {
+            let linkWords = bodyLabel(model.linkText)
+            linkWords.accessibilityIdentifier = "air.chat.dossier.link"
+            content.addArrangedSubview(card(title: String(localized: "air_dossier_link_title"), views: [linkWords]))
         }
-        dayViews.append(noteLabel(String(localized: "air_day_note")))
-        content.addArrangedSubview(section(title: String(localized: "air_dossier_day_title"), views: dayViews))
 
-        muteSwitch.isOn = model.muted
-        let muteLabel = airLabel(.body, color: KQColor.ink)
-        muteLabel.text = String(localized: "air_dossier_mute")
-        muteLabel.isAccessibilityElement = false
-        muteSwitch.accessibilityLabel = muteLabel.text
-        let muteRow = UIStackView(arrangedSubviews: [muteLabel, muteSwitch])
-        muteRow.axis = .horizontal
-        muteRow.alignment = .center
-        muteRow.spacing = KQSpace.x12
-        muteRow.snp.makeConstraints {
-            $0.height.greaterThanOrEqualTo(KQSize.targetIos)
+        // Notifications, Auto-delete and Wallpaper as rows of one card; the notes under it.
+        notifyRow.setValue(model.notifyValue)
+        var rows: [UIView] = [notifyRow]
+        if let autoDelete = model.autoDelete {
+            autoDeleteRow.setValue(autoDelete)
+            autoDeleteRow.setDetail(nil)
+            rows.append(autoDeleteRow)
         }
-        content.addArrangedSubview(section(title: String(localized: "air_dossier_notifications_title"), views: [
-            bodyLabel(model.notifications),
-            muteRow,
-        ]))
-
-        let verifyButton: UIView
-        if model.isVerified {
-            let button = AirQuietButton(title: String(localized: "air_dossier_unverify"), color: KQColor.ink2)
-            button.accessibilityIdentifier = "air.chat.dossier.unverify"
-            button.addTarget(self, action: #selector(unverifyTapped), for: .touchUpInside)
-            verifyButton = leadingAligned(button)
+        if let wallpaper = model.wallpaper {
+            wallpaperRow.setValue(wallpaper)
+            rows.append(wallpaperRow)
         }
-        else {
-            let button = AirButton(style: .normal, title: String(localized: "air_dossier_verify"), icon: "eye")
-            button.accessibilityIdentifier = "air.chat.dossier.verify"
-            button.addTarget(self, action: #selector(verifyTapped), for: .touchUpInside)
-            verifyButton = leadingAligned(button)
+        let list = AirKit.column(rows, spacing: 0)
+        AirKit.addRowHairlines(rows)
+        let rowsCard = AirKit.card()
+        rowsCard.addSubview(list)
+        list.snp.makeConstraints {
+            $0.edges.equalToSuperview()
         }
-        content.addArrangedSubview(section(title: String(localized: "air_dossier_verify_title"), views: [
-            bodyLabel(model.verification),
-            verifyButton,
-        ]))
+        var notes: [UIView] = [rowsCard, noteLabel(model.notifications)]
+        if let notice = model.autoDeleteNote, !notice.isEmpty, model.autoDelete != nil {
+            let line = noteLabel(notice)
+            line.accessibilityIdentifier = "air.chat.dossier.autodelete.note"
+            notes.append(line)
+        }
+        content.addArrangedSubview(AirKit.column(notes, spacing: KQSpace.x6))
 
-        let keyLabel = airLabel(.mono, color: KQColor.ink, lines: 0)
-        keyLabel.text = AirKeyFormat.lines(model.key)
-        keyLabel.accessibilityLabel = String(localized: "air_dossier_key_title")
-        keyLabel.accessibilityValue = AirKeyFormat.groups(model.key).joined(separator: " ")
-        keyLabel.accessibilityIdentifier = "air.chat.dossier.key"
-        let copy = AirButton(style: .normal, title: String(localized: "air_dossier_copy_key"), icon: "copy")
-        copy.accessibilityIdentifier = "air.chat.dossier.copy"
-        copy.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
-        let qr = AirButton(style: .normal, title: String(localized: "air_dossier_qr"), icon: "scan")
-        qr.accessibilityIdentifier = "air.chat.dossier.qr"
-        qr.addTarget(self, action: #selector(qrTapped), for: .touchUpInside)
-        content.addArrangedSubview(section(title: String(localized: "air_dossier_key_title"), views: [
-            keyLabel,
-            buttonRow([copy, qr]),
-        ]))
+        content.addArrangedSubview(keyBlock(model))
 
-        let attachments = AirButton(style: .normal, title: String(localized: "attachments_title"), icon: "paperclip")
-        attachments.accessibilityIdentifier = "air.chat.dossier.attachments"
-        attachments.addTarget(self, action: #selector(attachmentsTapped), for: .touchUpInside)
-        content.addArrangedSubview(section(title: String(localized: "air_dossier_files_title"), views: [leadingAligned(attachments)]))
-
+        // KHANDAQ (task 19C, CNT-12): Clear history, as a group's dossier has it: this device's messages of the
+        // conversation go, the contact stays and the other person keeps theirs. It asks first.
+        let clear = AirSettingRow(title: String(localized: "air_dossier_clear_history"), opens: false, danger: true, icon: "message-square")
+        clear.accessibilityIdentifier = "air.chat.dossier.clear"
+        clear.addTarget(self, action: #selector(clearHistoryTapped), for: .touchUpInside)
         // Block is this device's own: the contact goes the way "Remove" takes it and requests from the key
         // stop showing (AirBlockGuard); nothing is sent to the other side.
-        let block = AirButton(style: .danger, title: String(localized: "air_dossier_block"))
+        let block = AirSettingRow(title: String(localized: "air_dossier_block"), opens: false, danger: true, icon: "ban")
         block.accessibilityIdentifier = "air.chat.dossier.block"
         block.accessibilityHint = String(localized: "air_dossier_block_hint")
         block.addTarget(self, action: #selector(blockTapped), for: .touchUpInside)
-        let remove = AirButton(style: .danger, title: String(localized: "air_dossier_remove"), icon: "trash")
+        let remove = AirSettingRow(title: String(localized: "air_dossier_remove"), opens: false, danger: true, icon: "trash-2")
         remove.accessibilityIdentifier = "air.chat.dossier.remove"
         remove.addTarget(self, action: #selector(removeTapped), for: .touchUpInside)
-        content.addArrangedSubview(buttonRow([block, remove]))
-
+        let dangerRows: [UIView] = [clear, block, remove]
+        let dangerList = AirKit.column(dangerRows, spacing: 0)
+        AirKit.addRowHairlines(dangerRows)
+        let dangerCard = AirKit.card()
+        dangerCard.addSubview(dangerList)
+        dangerList.snp.makeConstraints {
+            $0.edges.equalToSuperview()
+        }
+        content.addArrangedSubview(dangerCard)
+        arrangeActions()
         setNeedsLayout()
     }
 
-    func setMuted(_ muted: Bool) {
-        muteSwitch.setOn(muted, animated: true)
-    }
-
-    private func headBlock(_ model: AirDossierContent) -> UIView {
-        let tile = AirTileView(side: KQSize.tilePhone)
+    /// The person: their tile at the portrait's size, the name, their own words in full, and whether they are online.
+    private func personBlock(_ model: AirDossierContent) -> UIView {
+        let tile = AirTileView(side: KQSize.signinPortrait, initialsFont: KQFont.font(.display),
+                               cornerRadius: KQSize.signinPortrait * KQRatio.avatarCorner)
         tile.configure(style: model.tile, photo: model.photo)
-        let name = airLabel(.heading, color: KQColor.ink, lines: 2)
-        name.text = model.name
-        name.accessibilityTraits = UIAccessibilityTraitHeader
-        let status = airLabel(.caption, color: KQColor.ink2, lines: 2)
-        status.text = model.statusMessage
-        status.isHidden = model.statusMessage.isEmpty
-        let names = UIStackView(arrangedSubviews: [name, status])
-        names.axis = .vertical
-        names.spacing = KQSpace.x2
-        let rename = AirQuietButton(title: String(localized: "air_dossier_rename"), color: KQColor.ink)
-        rename.accessibilityIdentifier = "air.chat.dossier.rename"
-        rename.addTarget(self, action: #selector(renameTapped), for: .touchUpInside)
-        // At the accessibility text sizes "Rename" goes under the name, which then keeps the width.
-        let stacked = UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
-        if stacked {
-            names.addArrangedSubview(leadingAligned(rename))
-        }
-        let row = UIStackView(arrangedSubviews: stacked ? [tile, names] : [tile, names, rename])
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = KQSpace.x12
-        tile.snp.makeConstraints {
-            $0.size.equalTo(KQSize.tilePhone)
-        }
-        rename.setContentCompressionResistancePriority(.required, for: .horizontal)
-        rename.setContentHuggingPriority(.required, for: .horizontal)
-        return row
+        tile.accessibilityIdentifier = "air.chat.dossier.tile"
+        // KHANDAQ (inbox #62): the person's own words in full, on as many lines as they take.
+        let hero = AirHeroView(top: tile, title: model.name, message: model.statusMessage)
+        hero.titleLabel.accessibilityIdentifier = "air.chat.dossier.name"
+        hero.messageLabel.accessibilityIdentifier = "air.chat.dossier.status"
+        let online = model.link != .none
+        let presence = AirReachView()
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6): the approximate words in the second ink, without the dot.
+        let words = model.approximately ?? String(localized: online ? "air_you_presence_online" : "air_you_presence_offline")
+        presence.configure(text: words, isLive: model.approximately == nil && online)
+        presence.wraps = true
+        presence.isAccessibilityElement = true
+        presence.accessibilityLabel = words
+        presence.accessibilityIdentifier = "air.chat.dossier.presence"
+        let column = AirKit.column([hero, AirKit.centred(presence)], spacing: 0)
+        return column
     }
 
-    private func pathView(_ model: AirDossierContent) -> UIView {
-        let path = AirPathView()
-        path.configure(state: model.link, initials: model.initials, name: model.name)
-        return path
+    /// Open chat (filled), Call, Video call and Files, two by two.
+    private func actionsBlock() -> UIView {
+        let openChat = AirButton(style: .ink, title: String(localized: "air_nc_open_chat"), icon: "message-circle")
+        openChat.accessibilityIdentifier = "air.chat.dossier.openChat"
+        openChat.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        let call = AirButton(style: .normal, title: String(localized: "air_chat_call"), icon: "phone")
+        call.accessibilityIdentifier = "air.chat.dossier.call"
+        call.addTarget(self, action: #selector(callTapped), for: .touchUpInside)
+        let video = AirButton(style: .normal, title: String(localized: "air_chat_video"), icon: "video")
+        video.accessibilityIdentifier = "air.chat.dossier.video"
+        video.addTarget(self, action: #selector(videoCallTapped), for: .touchUpInside)
+        let attachments = AirButton(style: .normal, title: String(localized: "attachments_title"), icon: "paperclip")
+        attachments.accessibilityIdentifier = "air.chat.dossier.attachments"
+        attachments.addTarget(self, action: #selector(attachmentsTapped), for: .touchUpInside)
+        actionRows = [buttonRow([openChat, call]), buttonRow([video, attachments])]
+        return AirKit.column(actionRows, spacing: KQSpace.x10)
     }
 
-    private func section(title: String, views: [UIView]) -> UIView {
-        let heading = airLabel(.label, color: KQColor.ink3)
+    /// Key on its card: the key, its check, Copy and Verify, the note of the ID to come, the key's QR code.
+    private func keyBlock(_ model: AirDossierContent) -> UIView {
+        let keyLabel = airLabel(.monoEntry, color: KQColor.ink, lines: 0)
+        keyLabel.text = AirKeyFormat.lines(model.key)
+        keyLabel.semanticContentAttribute = .forceLeftToRight
+        keyLabel.textAlignment = .left
+        keyLabel.accessibilityLabel = String(localized: "air_dossier_key_title")
+        keyLabel.accessibilityValue = AirKeyFormat.groups(model.key).joined(separator: " ")
+        keyLabel.accessibilityIdentifier = "air.chat.dossier.key"
+        let check = bodyLabel(model.verification)
+        check.accessibilityIdentifier = "air.chat.dossier.check"
+        // "Copy ID" once the contact's whole ID is known, else "Copy key" with the line below; the QR code stays on
+        // the key (DESIGN-contact-ids.md §2).
+        let copyModel = model.copy
+        let copy = AirButton(style: .normal, title: copyModel.button, icon: "copy")
+        copy.accessibilityIdentifier = "air.chat.dossier.copy"
+        copy.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
+        let verify: AirButton
+        if model.isVerified {
+            verify = AirButton(style: .normal, title: String(localized: "air_dossier_unverify"))
+            verify.accessibilityIdentifier = "air.chat.dossier.unverify"
+            verify.addTarget(self, action: #selector(unverifyTapped), for: .touchUpInside)
+        }
+        else {
+            verify = AirButton(style: .normal, title: String(localized: "air_dossier_verify"), icon: "eye")
+            verify.accessibilityIdentifier = "air.chat.dossier.verify"
+            verify.addTarget(self, action: #selector(verifyTapped), for: .touchUpInside)
+        }
+        let pair = buttonRow([copy, verify])
+        actionRows.append(pair)
+        var views: [UIView] = [keyLabel, check, pair]
+        if let note = copyModel.note {
+            let line = noteLabel(note)
+            line.accessibilityIdentifier = "air.chat.dossier.copy.note"
+            views.append(line)
+        }
+        let qr = AirGlyphLink(title: String(localized: "air_dossier_qr"), icon: "qr-code")
+        qr.accessibilityIdentifier = "air.chat.dossier.qr"
+        qr.addTarget(self, action: #selector(qrTapped), for: .touchUpInside)
+        views.append(AirKit.centred(qr))
+        return card(title: String(localized: "air_dossier_key_title"), views: views)
+    }
+
+    /// A card of the kit with its heading.
+    private func card(title: String, views: [UIView]) -> UIView {
+        let heading = airLabel(.heading, color: KQColor.ink, lines: 0)
         heading.text = title
         heading.accessibilityTraits = UIAccessibilityTraitHeader
         let stack = UIStackView(arrangedSubviews: [heading] + views)
         stack.axis = .vertical
-        stack.spacing = KQSpace.x8
-        return stack
+        stack.spacing = KQSpace.x10
+        let plate = AirKit.card()
+        plate.addSubview(stack)
+        stack.snp.makeConstraints {
+            $0.top.leading.trailing.equalToSuperview().inset(KQSpace.x14)
+            $0.bottom.equalToSuperview().inset(KQSpace.x14)
+        }
+        return plate
     }
 
     private func bodyLabel(_ text: String) -> UILabel {
@@ -1741,117 +1829,135 @@ final class AirDossierView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func noteLabel(_ text: String) -> UILabel {
-        let label = airLabel(.caption, color: KQColor.ink3, lines: 0)
+        let label = airLabel(.caption, color: KQColor.ink2, lines: 0)
         label.text = text
+        label.isHidden = text.isEmpty
         return label
     }
 
-    private func leadingAligned(_ view: UIView) -> UIView {
-        let wrapper = UIView()
-        wrapper.addSubview(view)
-        view.snp.makeConstraints {
-            $0.top.bottom.leading.equalToSuperview()
-            $0.trailing.lessThanOrEqualToSuperview()
-        }
-        return wrapper
+    private func buttonRow(_ buttons: [UIView]) -> UIStackView {
+        let row = UIStackView(arrangedSubviews: buttons)
+        row.distribution = .fillEqually
+        row.spacing = KQSpace.x10
+        return row
     }
 
-    private func buttonRow(_ buttons: [UIView]) -> UIView {
-        let row = UIStackView(arrangedSubviews: buttons)
-        row.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
-        row.distribution = .fillEqually
-        row.spacing = KQSpace.x8
-        return row
+    /// The pairs side by side, one above the other at the accessibility text sizes.
+    private func arrangeActions() {
+        let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        for row in actionRows {
+            row.axis = stacked ? .vertical : .horizontal
+        }
+    }
+
+    // MARK: The bar of the page
+
+    /// The chat's bar becomes the page's: the way back, "Contact profile" at the leading side and Rename as the pencil.
+    /// The chat's own items are kept and given back by `giveBarBack`.
+    func takeBar(of item: UINavigationItem) {
+        guard keptBar == nil else {
+            return
+        }
+        // The chat's own leading items: the stack's back item comes back by itself (StackBack).
+        keptBar = (Optional(item.ownLeftItems), item.rightBarButtonItems, item.titleView, item.hidesStackBack,
+                   item.drawnTrailingActions)
+        barItem = item
+        // KHANDAQ (iOS 27, 19.12.2026): the kit's back chevron, as the stack's way back (StackBack), closing the page.
+        let back = StackBack.makeItem(target: self, action: #selector(closeTapped))
+        back.accessibilityIdentifier = "air.chat.dossier.close"
+        let rename = UIBarButtonItem(image: AirIcon.image("pencil"), style: .plain, target: self, action: #selector(renameTapped))
+        rename.accessibilityLabel = String(localized: "air_dossier_rename")
+        rename.accessibilityIdentifier = "air.chat.dossier.rename"
+        let title = AirBarTitle()
+        title.text = String(localized: "air_dossier_page_title")
+        item.hidesStackBack = true
+        item.leftBarButtonItems = [back]
+        item.titleView = title
+        // KHANDAQ (iOS 27, 20.12.2026): the chat's actions drawn on the bar (the call, "⋯") give way to Rename too.
+        item.drawnTrailingActions = nil
+        item.rightBarButtonItems = [rename]
+    }
+
+    /// The chat's own bar again.
+    func giveBarBack() {
+        guard let kept = keptBar, let item = barItem else {
+            return
+        }
+        keptBar = nil
+        item.leftBarButtonItems = kept.left
+        item.rightBarButtonItems = kept.right
+        item.drawnTrailingActions = kept.drawn
+        item.titleView = kept.titleView
+        item.hidesStackBack = kept.hidesBack
+    }
+
+    /// While the page stands on the screen the stack's own swipe back is off: from the leading edge it closes the
+    /// page, not the conversation.
+    private func holdStackSwipe(_ hold: Bool) {
+        var responder: UIResponder? = self
+        while let next = responder, !(next is UIViewController) {
+            responder = next.next
+        }
+        guard let swipe = (responder as? UIViewController)?.navigationController?.interactivePopGestureRecognizer else {
+            return
+        }
+        if hold {
+            if stackSwipeWasOn == nil {
+                stackSwipeWasOn = swipe.isEnabled
+            }
+            swipe.isEnabled = false
+        }
+        else if let was = stackSwipeWasOn {
+            swipe.isEnabled = was
+            stackSwipeWasOn = nil
+        }
     }
 
     // MARK: Opening and closing
 
-    /// New content while the dossier is open (a key just verified, a new name): the panel stays where it
-    /// is, keeps its scroll position and takes the new height without unfolding again.
+    /// New content while the page is open (a key just verified, a new name): it keeps its scroll position.
     func update(_ model: AirDossierContent) {
         let offset = scroll.contentOffset
         configure(model)
-        guard isOpen else {
-            return
-        }
-        layoutIfNeeded()
-        panelHeight?.update(offset: fittingPanelHeight())
         layoutIfNeeded()
         let maxOffset = max(0, scroll.contentSize.height - scroll.bounds.height)
-        scroll.contentOffset = CGPoint(x: 0, y: min(offset.y, maxOffset))
-        reveal.path = UIBezierPath(rect: panel.bounds).cgPath
+        scroll.contentOffset = CGPoint(x: 0, y: min(max(0, offset.y), maxOffset))
     }
 
-    private func fittingPanelHeight() -> CGFloat {
-        let fitting = content.systemLayoutSizeFitting(CGSize(width: bounds.width, height: 0),
-                                                      withHorizontalFittingPriority: .required,
-                                                      verticalFittingPriority: .fittingSizeLevel).height
-        return min(fitting + KQSpace.x24 + KQStroke.hairline, bounds.height - KQSpace.x64)
-    }
-
-    /// Unfolds from the top over 440 ms while the conversation dims; a fade with Reduce Motion.
+    /// Slides in from the end of the line; at once with Reduce Motion.
     func open() {
         isOpen = true
+        holdStackSwipe(window != nil)
         layoutIfNeeded()
-        panelHeight?.update(offset: fittingPanelHeight())
-        layoutIfNeeded()
-
-        if UIAccessibilityIsReduceMotionEnabled() {
-            reveal.path = UIBezierPath(rect: panel.bounds).cgPath
-            scrim.alpha = 0
-            panel.alpha = 0
-            UIView.animate(withDuration: KQMotion.duration(KQMotion.reveal)) {
-                self.scrim.alpha = 1
-                self.panel.alpha = 1
-            }
-        }
-        else {
-            animateReveal(to: panel.bounds.height, from: 0)
-            scrim.alpha = 0
+        if !UIAccessibilityIsReduceMotionEnabled() && window != nil {
+            transform = CGAffineTransform(translationX: travel, y: 0)
             UIView.animate(withDuration: KQMotion.reveal, delay: 0, options: [.curveEaseOut], animations: {
-                self.scrim.alpha = 1
+                self.transform = .identity
             }, completion: nil)
         }
         UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, content.arrangedSubviews.first)
     }
 
-    /// Folds back up the same way, then calls `completion` to remove the view.
+    /// Slides back out the same way (at once with Reduce Motion), then calls `completion` to remove the view.
     func close(completion: @escaping () -> Void) {
         isOpen = false
-        if UIAccessibilityIsReduceMotionEnabled() {
-            UIView.animate(withDuration: KQMotion.duration(KQMotion.reveal), animations: {
-                self.scrim.alpha = 0
-                self.panel.alpha = 0
-            }, completion: { _ in
-                completion()
-            })
+        holdStackSwipe(false)
+        giveBarBack()
+        guard !UIAccessibilityIsReduceMotionEnabled() && window != nil else {
+            completion()
             return
         }
-        animateReveal(to: 0, from: panel.bounds.height)
-        UIView.animate(withDuration: KQMotion.layout, delay: 0, options: [.curveEaseOut], animations: {
-            self.scrim.alpha = 0
+        UIView.animate(withDuration: KQMotion.layout, delay: 0, options: [.curveEaseIn], animations: {
+            self.transform = CGAffineTransform(translationX: self.travel, y: 0)
         }, completion: { _ in
             completion()
         })
     }
 
-    private func animateReveal(to height: CGFloat, from start: CGFloat) {
-        let width = panel.bounds.width
-        let from = UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: start)).cgPath
-        let to = UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: height)).cgPath
-        let animation = CABasicAnimation(keyPath: "path")
-        animation.fromValue = from
-        animation.toValue = to
-        animation.duration = height > start ? KQMotion.reveal : KQMotion.layout
-        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-        isAnimatingReveal = true
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            self?.isAnimatingReveal = false
-        }
-        reveal.path = to
-        reveal.add(animation, forKey: "reveal")
-        CATransaction.commit()
+    /// From the end of the line: the right edge, or the left one right to left.
+    private var travel: CGFloat {
+        let width = max(bounds.width, UIScreen.main.bounds.width)
+        return effectiveUserInterfaceLayoutDirection == .rightToLeft ? -width : width
     }
 
     // MARK: Actions
@@ -1860,30 +1966,23 @@ final class AirDossierView: UIView, UIGestureRecognizerDelegate {
         onClose?()
     }
 
-    @objc private func swipedUp(_ gesture: UISwipeGestureRecognizer) {
-        let atEnd = scroll.contentOffset.y >= scroll.contentSize.height - scroll.bounds.height - 1
-        if atEnd {
-            onClose?()
-        }
-    }
-
-    @objc private func gripPanned(_ gesture: UIPanGestureRecognizer) {
+    @objc private func edgePanned(_ gesture: UIScreenEdgePanGestureRecognizer) {
         guard gesture.state == .ended else {
             return
         }
-        let movement = gesture.translation(in: self).y
-        let speed = gesture.velocity(in: self).y
-        if movement < -KQSpace.x16 || speed < -300 {
+        let movement = gesture.translation(in: self).x
+        let forward = effectiveUserInterfaceLayoutDirection == .rightToLeft ? -movement : movement
+        if forward > KQSpace.x48 || abs(gesture.velocity(in: self).x) > 500 {
             onClose?()
         }
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        return true
+    @objc private func callTapped() {
+        onCall?()
     }
 
-    @objc private func muteChanged() {
-        onMuteChange?(muteSwitch.isOn)
+    @objc private func videoCallTapped() {
+        onVideoCall?()
     }
 
     @objc private func verifyTapped() {
@@ -1910,6 +2009,18 @@ final class AirDossierView: UIView, UIGestureRecognizerDelegate {
         onAttachments?()
     }
 
+    @objc private func wallpaperTapped() {
+        onWallpaper?()
+    }
+
+    @objc private func autoDeleteTapped() {
+        onAutoDelete?()
+    }
+
+    @objc private func clearHistoryTapped() {
+        onClearHistory?()
+    }
+
     @objc private func removeTapped() {
         onRemove?()
     }
@@ -1921,8 +2032,8 @@ final class AirDossierView: UIView, UIGestureRecognizerDelegate {
 
 // MARK: - Jump to the latest messages
 
-/// The button over the foot of the log that brings back the newest messages: a plate of the design
-/// system's normal button with the chevron, 44 by 44.
+/// The button over the foot of the log that brings back the newest messages: the chevron on a round plate of 44.
+/// KHANDAQ (redesign v2, C03, client only): the kit's nearest, a round plate on the surface with a hairline.
 final class AirJumpButton: UIControl {
     private let icon = UIImageView(image: AirIcon.image("chevron-down"))
 
@@ -1933,8 +2044,8 @@ final class AirJumpButton: UIControl {
         accessibilityLabel = String(localized: "air_chat_jump_latest")
         accessibilityIdentifier = "air.chat.jump"
 
-        backgroundColor = KQColor.raised
-        layer.cornerRadius = KQRadius.control
+        backgroundColor = KQColor.surface
+        layer.cornerRadius = KQSize.targetIos / 2
         layer.borderWidth = KQStroke.hairline
         icon.tintColor = KQColor.ink2
         icon.contentMode = .scaleAspectFit
@@ -1966,8 +2077,158 @@ final class AirJumpButton: UIControl {
     }
 
     private func applyColors() {
-        backgroundColor = isHighlighted ? KQColor.selected : KQColor.raised
+        backgroundColor = isHighlighted ? KQColor.selected : KQColor.surface
         icon.tintColor = isHighlighted ? KQColor.ink : KQColor.ink2
-        layer.borderColor = airCGColor(KQColor.lineStrong)
+        layer.borderColor = airCGColor(KQColor.line)
+    }
+}
+
+// MARK: - Select
+
+/// KHANDAQ (redesign v2, C03, client only: no mockup; the registry's ios-C03 Select): the bar of the messages picked in a
+/// chat, in the place of the field. It stands as the composer it covers does: on the surface with a hairline of line
+/// over it. Forward, Copy and Delete have the glyphs of the message menu (ChatReactionPopup.sharedGlyph, Android's
+/// chat_select_bar), Forward and Copy in ink and Delete in danger as the menu has them, and between them the count of
+/// the messages picked in the words of the list's Select (air_selected_format), as Android's bar counts them.
+/// Its buttons stand on the bar itself, without the glass plates iOS 26 gives the items of a bar, as the header's do
+/// (KhandaqNavigationBar). KHANDAQ (21.12.2026): the bar is the same in a chat with a person and in a group, as on
+/// Android; a person's had no Copy (ChatSelectCopy says what it takes).
+final class ChatSelectBar: UIToolbar {
+    let forwardItem: UIBarButtonItem
+    let deleteItem: UIBarButtonItem
+    /// Copy, after Forward. A button of a target's size in its item, so that the blank of balanceItem is as wide.
+    let copyButton = UIButton(type: .system)
+    let copyItem: UIBarButtonItem
+    /// At the end edge, before Delete, as wide as Copy and drawing nothing, so the count stands in the middle of the
+    /// bar: a plain view, no button, which VoiceOver passes by.
+    let balanceItem: UIBarButtonItem
+    let countLabel = AirKit.label(.label, weight: 600, color: KQColor.ink, lines: 1)
+    private let countItem: UIBarButtonItem
+    /// Which way Forward points (pointForward): right to left or not.
+    private var forwardPointsRightToLeft: Bool
+
+    /// `identifiers` begins the identifiers of the bar's parts: "chat.select" in a person's chat, "group.select" in a
+    /// group.
+    init(target: AnyObject, forward: Selector, copy: Selector, delete: Selector, identifiers: String) {
+        // Pointing the way the app's language reads until the bar points it its own way (pointForward).
+        forwardPointsRightToLeft = AppLanguage.isRightToLeft(AppLanguage.inEffect)
+        forwardItem = UIBarButtonItem(image: ChatSelectBar.forwardGlyph(rightToLeft: forwardPointsRightToLeft),
+                                      style: .plain, target: target, action: forward)
+        deleteItem = UIBarButtonItem(image: ChatSelectBar.glyph("trash"), style: .plain, target: target, action: delete)
+        copyButton.setImage(ChatSelectBar.glyph("doc.on.doc"), for: .normal)
+        copyButton.addTarget(target, action: copy, for: .touchUpInside)
+        copyItem = UIBarButtonItem(customView: ChatSelectBar.sized(copyButton))
+        let blank = UIView()
+        balanceItem = UIBarButtonItem(customView: ChatSelectBar.sized(blank))
+        countItem = UIBarButtonItem(customView: countLabel)
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: KQSize.targetIos))
+
+        // Named in our words: the glyph alone gives VoiceOver nothing to read, and a walk of the app no button to find
+        // (16.12.2026).
+        forwardItem.accessibilityLabel = String(localized: "chat_forward_action")
+        forwardItem.accessibilityIdentifier = identifiers + ".forward"
+        forwardItem.tintColor = KQColor.ink
+        deleteItem.accessibilityLabel = String(localized: "alert_delete")
+        deleteItem.accessibilityIdentifier = identifiers + ".delete"
+        deleteItem.tintColor = KQColor.danger
+        copyButton.accessibilityLabel = String(localized: "group_messages_copy_action")
+        copyButton.accessibilityIdentifier = identifiers + ".copy"
+        copyButton.tintColor = KQColor.ink
+        blank.isAccessibilityElement = false
+        blank.isUserInteractionEnabled = false
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.textAlignment = .center
+        countLabel.accessibilityIdentifier = identifiers + ".count"
+        countLabel.accessibilityTraits = UIAccessibilityTraitStaticText | UIAccessibilityTraitUpdatesFrequently
+        let start = [forwardItem, copyItem]
+        let end = [balanceItem, deleteItem]
+        if #available(iOS 26.0, *) {
+            for item in start + [countItem] + end {
+                item.hidesSharedBackground = true
+            }
+        }
+        items = start + [
+            UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+            countItem,
+            UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+        ] + end
+
+        tintColor = KQColor.ink
+        let look = UIToolbarAppearance()
+        look.configureWithOpaqueBackground()
+        look.backgroundColor = KQColor.surface
+        look.shadowColor = nil
+        standardAppearance = look
+        compactAppearance = look
+        scrollEdgeAppearance = look
+        compactScrollEdgeAppearance = look
+        // iOS 27 draws a toolbar on glass whatever its appearance asks: the composer under the bar showed through it
+        // (27.2, 19.12.2026). The ground is a view of its own, under the items.
+        let ground = UIView(frame: bounds)
+        ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        ground.backgroundColor = KQColor.surface
+        ground.isUserInteractionEnabled = false
+        ground.accessibilityIdentifier = ChatSelectBar.groundIdentifier
+        insertSubview(ground, at: 0)
+        AirRowHairline.rule(self)
+        setCount(0)
+    }
+
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The view the bar's ground is drawn by.
+    static let groundIdentifier = "chat.select.ground"
+
+    /// How many messages are picked: the count says it, and Forward, Copy and Delete wait for one.
+    private(set) var count = 0
+
+    func setCount(_ count: Int) {
+        self.count = count
+        countLabel.text = count > 0 ? String(localized: "air_selected_format", count) : nil
+        forwardItem.isEnabled = count > 0
+        copyButton.isEnabled = count > 0
+        deleteItem.isEnabled = count > 0
+    }
+
+    /// `view` the size of a target (44), the custom view of an item: Copy and the blank that balances it are as wide.
+    private static func sized(_ view: UIView) -> UIView {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            view.widthAnchor.constraint(equalToConstant: KQSize.targetIos),
+            view.heightAnchor.constraint(equalToConstant: KQSize.targetIos),
+        ])
+        return view
+    }
+
+    /// The glyph of the message menu at the size of an icon of a bar (AirBarItem), in the colour of its item.
+    private static func glyph(_ symbol: String) -> UIImage? {
+        return ChatReactionPopup.sharedGlyph(for: symbol, side: KQSize.icon) ?? UIImage(systemName: symbol)
+    }
+
+    /// Forward, the glyph of the message menu's, pointing the way a message goes on in a layout `rightToLeft` or not,
+    /// as in the menu (19.12.2026, the RTL audit). KHANDAQ (20.12.2026): mirrored as it is drawn
+    /// (AirIcon.image(_:side:rightToLeft:)): marked to mirror in its view, it pointed the way of the language the app
+    /// started in, as the ways back of the navigation bars did (StackBack.glyph).
+    private static func forwardGlyph(rightToLeft: Bool) -> UIImage? {
+        let symbol = "arrowshape.turn.up.right"
+        return ChatReactionPopup.sharedGlyph(for: symbol, side: KQSize.icon, rightToLeft: rightToLeft)
+            ?? UIImage(systemName: symbol)
+    }
+
+    override func layoutSubviews() {
+        pointForward()
+        super.layoutSubviews()
+    }
+
+    /// Forward points the way this bar lays its items out: drawn again only when it pointed the other way.
+    private func pointForward() {
+        let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        guard forwardPointsRightToLeft != rightToLeft else {
+            return
+        }
+        forwardPointsRightToLeft = rightToLeft
+        forwardItem.image = ChatSelectBar.forwardGlyph(rightToLeft: rightToLeft)
     }
 }

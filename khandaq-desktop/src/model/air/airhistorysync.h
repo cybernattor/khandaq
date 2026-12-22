@@ -44,6 +44,11 @@ struct SyncedText
     QByteArray author;
     quint32 time = 0;
     QString text;
+    /**
+     * KHANDAQ (inbox #74): the words as the packet carries them, byte for byte: what the ledger of
+     * the texts we sent hashed (classifyRelayedText).
+     */
+    QByteArray words;
 };
 
 /** Whether a private packet of a group is a text of its history, version 1, of any length. */
@@ -54,6 +59,18 @@ bool isSyncTextPacket(const uint8_t* data, size_t length);
  * is not one. Whose key the author is, and the time, are for the caller (syncTimeAccepted).
  */
 bool readSyncText(const QByteArray& packet, SyncedText* text);
+/**
+ * KHANDAQ (30.11.2026): whether a private packet of a group is a delivery receipt (0x04 of version
+ * 1), of any length: a member tells the author of a text that it came.
+ */
+bool isDeliveryReceiptPacket(const uint8_t* data, size_t length);
+/**
+ * Reads a delivery receipt as the phones and Core::sendGroupDeliveryReceipt send it: exactly 12
+ * bytes, the magic, 01 04, then the id toxcore gave the text, big-endian. False, and nothing
+ * read, for another magic, version, packet or length, and for the id 0. Who sent it is for the
+ * caller: the key toxcore gives the peer it came from.
+ */
+bool readDeliveryReceipt(const QByteArray& packet, quint32* messageId);
 /**
  * Whether a relayed record of this time may be taken at nowSecs: from 200 minutes before to 5
  * minutes after, as the phones take it, and the files of the history (0x03) here. The members
@@ -83,21 +100,108 @@ bool groupEntryNotifies(bool relayed, bool mentionsUs, bool alwaysNotify);
 
 /** The request for the history of a group, packet 0x01 of version 1: 8 bytes, nothing after. */
 QByteArray historyRequestPacket();
+/**
+ * KHANDAQ (inbox #137, 04.12.2026): whether a private packet of a group is that request, exactly 8
+ * bytes (docs/DESIGN-history-new-members.md rule 37: the desktop answers it now).
+ */
+bool isHistoryRequestPacket(const uint8_t* data, size_t length);
+/** The most bytes of words a text of the history carries (01 02), as readSyncText takes them. */
+constexpr int syncTextMaxBytes = 37000;
+/**
+ * KHANDAQ (inbox #137, 04.12.2026): a text of the history as this device serves it, packet 0x02
+ * of version 1, the layout readSyncText reads: the id the group gave it, its author's key in the
+ * group, its time (seconds since 1970), the author's name as this device knows it, cut to 25 bytes
+ * and padded with zeros, then the words. Empty when the words are empty or over syncTextMaxBytes,
+ * the id is 0 or the key is not 32 bytes: such a row is not served. The desktop does not sign:
+ * its own texts go as this packet only (rule 37).
+ */
+QByteArray syncTextPacket(quint32 messageId, const QByteArray& author, quint32 time,
+                          const QString& name, const QString& text);
+/** The most bytes of a file the history carries whole in one packet (01 03, 0x11). */
+constexpr int syncFileMaxBytes = 36701;
+/**
+ * KHANDAQ (inbox #137, 04.12.2026): a file of the history as this device serves it, packet 0x03 of
+ * version 1, as Core reads it: the 32-byte id the file had in the group, its author's key, its time
+ * (seconds since 1970), the author's name (25 bytes), the file's name (255 bytes, both cut and
+ * padded with zeros), then its bytes, 1 to syncFileMaxBytes. Empty for anything else.
+ */
+QByteArray syncFilePacket(const QByteArray& fileId, const QByteArray& author, quint32 time,
+                          const QString& name, const QString& fileName, const QByteArray& data);
+
+/**
+ * KHANDAQ (K-01, 29.11.2026, inbox #72): whether a relayed record proves who wrote it: only when
+ * the member who relayed it is the author it names, as on Android (syncerIsAuthor). toxcore vouches
+ * for the member a packet comes from, never for the key a record names. relayer: that member's key
+ * in the group, empty when toxcore did not know them.
+ */
+bool relayProvesAuthor(const QByteArray& relayer, const QByteArray& author);
+
+/**
+ * KHANDAQ (K-01, 29.11.2026, inbox #72): what the history keeps of a relayed text whose author
+ * nothing proved, in the msgv3_id of its row, which every other text of a group leaves NULL:
+ * "K01U" and the id the group gave it (Air::groupWireId), 8 bytes, never the 32 of a msgV3 id.
+ * The author's own copy clears it (History::confirmGroupTextAuthor).
+ */
+QByteArray unconfirmedAuthorStamp(const QByteArray& wireId);
+/** Whether a msgv3_id of a group's text is such a stamp; wireId takes the id it keeps. */
+bool readUnconfirmedAuthorStamp(const QByteArray& stamp, QByteArray* wireId);
 
 /**
  * The texts of groups seen in this session, live or relayed, by group, author, id and words: a
  * relayed copy of one that came is dropped, and so is a live one after its relayed copy. The
  * words are part of the key, as on the phones, so that a record a member forges with someone
  * else's id takes nothing away from the real one. The newest `limit` are kept.
+ *
+ * KHANDAQ (K-01, 29.11.2026, inbox #72): each text also keeps whether a copy from its author came,
+ * live or relayed by the author (relayProvesAuthor). The first such copy of a text shown under
+ * "Author not confirmed" proves it: the entry takes the author's name, and nothing else is shown.
  */
 class SyncedTextLedger
 {
 public:
     static constexpr int limit = 8192;
 
-    /** Whether that text was seen already; it is seen from now on either way. */
-    bool seen(const QByteArray& groupChatId, const QByteArray& author, quint32 messageId,
-              const QString& text);
+    /** What a copy of a text is, given the copies seen before it. */
+    enum class Copy
+    {
+        /** The first copy of the text: it is shown. */
+        New,
+        /** A copy of a text shown already that proves nothing new: it is dropped. */
+        Again,
+        /** The first copy from its author of a text shown without its author proved. */
+        Proves,
+    };
+
+    /**
+     * Takes a copy of a text: fromAuthor when it came from the author's own peer, live or relayed.
+     * The text is seen from now on either way, and proved once a copy from its author came.
+     */
+    Copy take(const QByteArray& groupChatId, const QByteArray& author, quint32 messageId,
+              const QString& text, bool fromAuthor);
+
+private:
+    /** By the key of each text: whether a copy from its author came. */
+    QHash<QByteArray, bool> proved;
+    QList<QByteArray> order;
+};
+
+/**
+ * KHANDAQ (29.11.2026, P0): the private messages members of groups sent us, by group, author and
+ * words. A record of the history carries no private mark, so a client that serves private rows
+ * (iOS before 0.2.40 did) relays one as a message of the group; shown so, its Reply and Quote sent
+ * the private words to every member. A relayed text that is one of these is dropped
+ * (Core::handleSyncedGroupText). The newest `limit` are kept: a relayed text is at most
+ * syncedTextKnownMs old (syncTimeAccepted), and that many private messages do not come in that time.
+ */
+class PrivateTextLedger
+{
+public:
+    static constexpr int limit = 8192;
+
+    /** Keeps a private message the author sent us in that group; nothing for an empty part. */
+    void note(const QByteArray& groupChatId, const QByteArray& author, const QString& text);
+    /** Whether the author sent us these very words privately in that group. */
+    bool knows(const QByteArray& groupChatId, const QByteArray& author, const QString& text) const;
 
 private:
     QSet<QByteArray> keys;

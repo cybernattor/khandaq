@@ -7,7 +7,6 @@
     <string name="air_new_contact">New contact</string>
     <string name="air_you">You</string>
     <string name="air_you_hint">Opens your profile</string>
-    <string name="air_you_share">Share ID</string>
     <string name="air_you_copy">Copy ID</string>
     <string name="air_you_copied">ID copied</string>
     <string name="air_you_qr">QR code of your ID</string>
@@ -17,16 +16,19 @@
     <string name="air_you_name">Name</string>
     <string name="air_you_name_placeholder">Your name</string>
     <string name="air_you_status">Status</string>
+    <!-- KHANDAQ (task 19C, CNT-11): My profile, Status: your status for your contacts. -->
+    <string name="air_you_own_status">Status</string>
+    <string name="air_you_own_status_online">Online</string>
+    <string name="air_you_own_status_away">Away</string>
+    <string name="air_you_own_status_busy">Busy</string>
     <string name="air_you_status_placeholder">A line your contacts see</string>
     <string name="air_you_details">Details</string>
+    <string name="air_you_presence_online">Online</string>
+    <string name="air_you_presence_offline">Offline</string>
+    <string name="air_you_connection">Connection</string>
     <string name="air_you_part_key">Key</string>
     <string name="air_you_part_antispam">Antispam</string>
     <string name="air_you_part_check">Check</string>
-    <string name="air_you_antispam">Change antispam</string>
-    <string name="air_you_antispam_title">Change antispam?</string>
-    <string name="air_you_antispam_message">Your old ID will stop taking new requests. Contacts stay; the ID and the QR code change.</string>
-    <string name="air_you_antispam_action">Change</string>
-    <string name="air_you_antispam_done">Antispam changed: share the new ID</string>
     <string name="air_you_security">Password and PIN</string>
     <string name="air_you_logout">Log out</string>
     <string name="air_you_logout_title">Log out of the profile?</string>
@@ -39,15 +41,28 @@
     <string name="air_you_photo_remove">Remove the photo</string>
     <string name="air_you_logout_message_no_password">The profile stays on this device. It has no password, so anyone who opens the app on this phone can get back into it.</string>
     <string name="air_you_saved">Saved</string>
+    <!-- KHANDAQ (task 20, docs/DESIGN-my-profile.md section 6): My profile. -->
+    <string name="air_you_page_title">My profile</string>
+    <string name="air_you_qr_title">My QR code</string>
+    <string name="air_you_qr_scan">Scan to add me</string>
+    <string name="air_you_qr_bigger">Make bigger</string>
+    <string name="air_you_qr_opens">Opens the code full screen</string>
+    <string name="air_you_more">More</string>
+    <string name="air_you_edit_name">Edit name</string>
+    <string name="air_you_edit_status">Edit status</string>
+    <string name="air_you_change_photo">Change photo</string>
+    <string name="air_you_qr_close">Close</string>
     <string name="air_net_direct">online, direct</string>
     <string name="air_net_relay">online, via a relay</string>
     <string name="air_net_connecting">connecting</string>
     <string name="air_net_offline">no network: messages wait</string>
+    <!-- KHANDAQ (RU 2026-11, C5): the Air line on a network that let nothing through for 3 minutes. -->
+    <string name="air_net_restricted">no connection through this internet</string>
     <string name="air_filter_all">All</string>
+    <string name="air_filter_online">Online</string>
     <string name="air_filter_requests">Requests</string>
     <string name="air_filter_transit">In transit</string>
     <string name="air_section_live">Online now</string>
-    <string name="air_section_away">Offline</string>
     <string name="air_section_saved">Just for you</string>
     <string name="air_section_messages">Messages</string>
     <string name="air_request_tag">Incoming request</string>
@@ -59,9 +74,18 @@
     <string name="air_reach_group_online">%1$d online</string>
     <string name="air_reach_group_none">nobody online</string>
     <string name="air_reach_just_now">just now</string>
-    <string name="air_reach_minutes">%1$d min ago</string>
-    <string name="air_reach_hours">%1$d h ago</string>
-    <string name="air_reach_days">%1$d d ago</string>
+    <plurals name="air_reach_minutes">
+        <item quantity="one">%1$d min ago</item>
+        <item quantity="other">%1$d min ago</item>
+    </plurals>
+    <plurals name="air_reach_hours">
+        <item quantity="one">%1$d h ago</item>
+        <item quantity="other">%1$d h ago</item>
+    </plurals>
+    <plurals name="air_reach_days">
+        <item quantity="one">%1$d d ago</item>
+        <item quantity="other">%1$d d ago</item>
+    </plurals>
     <string name="air_reach_long_ago">a while ago</string>
     <string name="air_delivery_transit">in transit</string>
     <string name="air_delivery_sent">sent</string>
@@ -72,9 +96,6 @@
     <string name="air_hint_request_sent">request sent</string>
     <string name="air_hint_saved">only on this device</string>
     <string name="air_hint_no_messages">no messages yet</string>
-    <string name="air_menu_select">Select</string>
-    <string name="air_menu_remove_contact">Remove contact</string>
-    <string name="air_selected_format">Selected: %1$d</string>
     <string name="air_empty_nothing_title">Nobody here yet</string>
     <string name="air_empty_nothing_body">Paste a person’s ID into the line at the top or open “New contact”.</string>
     <string name="air_empty_no_match_title">Nothing found</string>
@@ -85,6 +106,12 @@
     <string name="air_empty_no_transit_body">Messages waiting for someone to come online gather here.</string>
     <string name="air_empty_no_favorites_title">No favorites yet</string>
     <string name="air_empty_no_favorites_body">Mark a chat in its menu and it will be here.</string>
+    <string name="air_empty_no_online_title">Nobody online</string>
+    <string name="air_empty_no_online_body">Contacts appear here while they are online.</string>
+    <!-- PRS-02, docs/DESIGN-online-badge.md 12.8: the filter Online while "Who sees that I'm online" is Nobody. -->
+    <string name="air_empty_presence_hidden_title">You don\'t see who is online</string>
+    <string name="air_empty_presence_hidden_body">In \"Who sees that I\'m online\" you chose Nobody. It is mutual: you don\'t see who is online either.</string>
+    <string name="air_empty_presence_hidden_open">Open the setting</string>
     <string name="air_empty_show_all">Show all chats</string>
     <string name="air_request_declined">Request declined</string>
     <string name="air_undo">Undo</string>
@@ -92,11 +119,8 @@
     <!-- The conversation with one person (02-plan.md, screens 5, 6, 7, 10 and 16). Keys and wording
          as on iOS where the screen is the same. -->
     <string name="air_presence_typing">typing</string>
-    <string name="air_presence_direct">online, direct link</string>
-    <string name="air_presence_direct_since_format">online since %1$s, direct link</string>
-    <string name="air_presence_relay">online, via a relay</string>
-    <string name="air_presence_relay_since_format">online since %1$s, via a relay</string>
     <string name="air_presence_pending">waiting for a reply to the request</string>
+    <string name="air_presence_in_group_format">online in «%1$s»</string>
     <string name="air_presence_away_just_now">offline for under a minute</string>
     <plurals name="air_presence_away_minutes">
         <item quantity="one">offline for %1$d minute</item>
@@ -111,26 +135,21 @@
         <item quantity="other">offline for %1$d days</item>
     </plurals>
     <string name="air_presence_away_long">offline for over a week</string>
-    <string name="air_link_direct">direct link</string>
-    <string name="air_link_relay">link via a relay</string>
-    <string name="air_link_none">no link</string>
+    <!-- PRS-02, docs/DESIGN-online-badge.md 12.7: in place of "online" and of any time, of somebody who asked not to be
+         shown online: up to 3 days, 7 days and 30 days ago, then longer or never. -->
+    <string name="air_seen_recently">last seen recently</string>
+    <string name="air_seen_week">last seen within a week</string>
+    <string name="air_seen_month">last seen within a month</string>
+    <string name="air_seen_long_ago">last seen a long time ago</string>
     <string name="air_path_relay">relay</string>
-    <string name="air_day_title">Last 24 hours</string>
     <string name="air_day_today">Today</string>
     <string name="air_day_yesterday">Yesterday</string>
-    <string name="air_day_range_format">%1$d:00 to %2$d:00</string>
-    <string name="air_day_a11y_format">online %1$s</string>
-    <string name="air_day_a11y_none">no marks</string>
-    <string name="air_day_now_online">Online now</string>
-    <string name="air_day_best_format">usually online %1$d:00 to %2$d:00</string>
-    <string name="air_day_empty">no marks yet</string>
-    <string name="air_day_hint_ranges_format">online in the past day: %1$s</string>
-    <string name="air_day_note">This phone marks the hours it sees the person online. The marks stay only here, for seven days.</string>
     <string name="air_delivery_sending">sending</string>
     <string name="air_delivery_failed">not sent</string>
     <string name="air_compose_placeholder">Message</string>
-    <string name="air_compose_hint_live_format">Goes right away: %1$s is online</string>
-    <string name="air_compose_hint_wait_format">Waits in transit: %1$s is offline. It will go on its own</string>
+    <!-- KHANDAQ (UX-1, 02.12.2026): our own node is not connected; as iOS and the desktop say it. -->
+    <string name="air_compose_hint_self_connecting">Waits in transit: the app is connecting. It will go on its own</string>
+    <string name="air_compose_hint_self_offline">Waits in transit: this phone has no network. It will go on its own</string>
     <string name="air_compose_hint_saved">The note stays only on this device</string>
     <plurals name="air_compose_bytes_left">
         <item quantity="one">%1$d byte left</item>
@@ -145,8 +164,9 @@
         <item quantity="other">%1$d bytes over the limit: too long to save</item>
     </plurals>
     <string name="air_compose_send">Send</string>
-    <string name="air_compose_voice">Voice message: hold to record</string>
     <string name="air_compose_attach">Attach a file</string>
+    <string name="air_attach_show_recent">Show recent photos</string>
+    <string name="air_attach_select_more">Select more</string>
     <plurals name="air_tray_head_format">
         <item quantity="one">In transit: %1$d message</item>
         <item quantity="other">In transit: %1$d messages</item>
@@ -159,7 +179,6 @@
     <string name="air_tray_item_hint">You can edit or cancel it until it goes</string>
     <string name="air_tray_edit">Edit</string>
     <string name="air_tray_cancel">Cancel sending</string>
-    <string name="air_tray_edit_title">Edit message</string>
     <string name="air_tray_save">Save</string>
     <string name="air_tray_already_left">It has already left and cannot be changed here</string>
     <string name="air_failed_retry">Not sent. Retry</string>
@@ -168,18 +187,15 @@
     <string name="air_entry_read_more">Read more</string>
     <string name="air_entry_read_more_hint">Opens the whole message</string>
     <string name="air_long_text_title">Message</string>
-    <string name="air_chat_dossier_hint">Opens the dossier: link, last 24 hours, key</string>
+    <string name="air_chat_dossier_hint">Opens the dossier: link, key</string>
     <string name="air_dossier_close_hint">Closes the dossier</string>
     <string name="air_dossier_link_title">Link</string>
     <string name="air_dossier_link_direct">Direct, with no relay.</string>
     <string name="air_dossier_link_relay">Via a relay. It passes on encrypted messages and cannot see what they say.</string>
     <string name="air_dossier_link_none">No link right now. Messages wait in transit and go on their own.</string>
-    <string name="air_dossier_day_title">Last 24 hours</string>
-    <string name="air_dossier_best_format">Best time to write: %1$d:00 to %2$d:00, when they are online most often.</string>
     <string name="air_dossier_notifications_title">Notifications</string>
     <string name="air_dossier_push_on_format">Notifications get through. When %1$s is offline, the phone gets a signal with no text and fetches the messages itself.</string>
     <string name="air_dossier_push_off">No notifications: the other person\'s app has not turned them on. Messages arrive when they open Khandaq.</string>
-    <string name="air_dossier_mute">Mute</string>
     <string name="air_dossier_verify_title">Key check</string>
     <string name="air_dossier_not_verified">The key is not verified.</string>
     <string name="air_dossier_verified_format">Key verified on %1$s.</string>
@@ -191,12 +207,15 @@
     <string name="air_dossier_key_title">Key</string>
     <string name="air_dossier_copy_key">Copy key</string>
     <string name="air_dossier_key_copied">Key copied</string>
+    <string name="air_dossier_id_later">Their full ID comes when they are online with an up-to-date Khandaq.</string>
     <string name="air_dossier_qr">QR code</string>
     <string name="air_qr_key_heading_format">Key: %1$s</string>
     <string name="air_qr_key_subtitle">Compare it with the ID in their profile: the first 64 characters must match.</string>
     <string name="air_dossier_rename">Rename</string>
     <string name="air_dossier_rename_title">Nickname</string>
     <string name="air_dossier_files_title">Files</string>
+    <string name="air_dossier_page_title">Contact profile</string>
+    <string name="air_chat_call">Call</string>
     <string name="air_dossier_files">Attachments</string>
     <string name="air_dossier_block">Block</string>
     <string name="air_dossier_block_title_format">Block %1$s?</string>
@@ -207,22 +226,141 @@
     <string name="air_blocked_section_note">Requests from blocked keys are not shown. The list is kept on this device only.</string>
     <string name="air_blocked_empty">Keys you block from a contact\'s dossier appear here.</string>
     <string name="air_blocked_note">Requests from these keys are not shown. Unblocking does not bring the contact back: that takes a new request.</string>
+    <string name="air_hidden_title">Hidden in groups</string>
+    <string name="air_hidden_section_note">Their messages are not shown in any group. The list is kept on this device only.</string>
+    <string name="air_hidden_empty">Members whose messages you hide from a group\'s dossier appear here.</string>
+    <string name="air_hidden_shown">Messages shown again</string>
     <string name="air_blocked_unblock">Unblock</string>
     <string name="air_blocked_unblocked">Key unblocked</string>
     <string name="air_settings_appearance">Appearance</string>
     <string name="air_settings_theme">Theme</string>
-    <string name="air_theme_system">As in system</string>
+    <string name="air_theme_system">Match system</string>
     <string name="air_theme_light">Light</string>
     <string name="air_theme_dark">Dark</string>
+    <!-- Task 16, stage 2b, part 2: the themes (design/DESIGN.md "Themes on the clients"); the Arabic and Chinese wait for proof-reading (PARITY APP-01). -->
+    <string name="air_settings_mode">Mode</string>
+    <string name="air_theme_card_said">Theme: %1$s</string>
+    <string name="air_settings_black">Black background in the dark theme</string>
+    <string name="air_theme_apply">Apply</string>
+    <string name="air_settings_restore_appearance">Restore default appearance</string>
+    <string name="air_settings_restore_appearance_question">Restore default appearance?</string>
+    <string name="air_settings_restore_appearance_note">The theme, your colours, the chat backgrounds and the text settings go back to how Khandaq looks at first.</string>
+    <string name="air_settings_restore_appearance_verb">Restore</string>
+    <!-- Task 16, stage 2b, part 3: Your colours (design/DESIGN.md "Your colours"); the Arabic and Chinese wait for proof-reading (PARITY APP-02). -->
+    <string name="air_colours_title">Your colours</string>
+    <string name="air_colours_on">On</string>
+    <string name="air_colours_side_light">light</string>
+    <string name="air_colours_side_dark">dark</string>
+    <string name="air_colours_accent">Accent</string>
+    <string name="air_colours_own">Your messages</string>
+    <string name="air_colours_other">Their messages</string>
+    <string name="air_colours_ground">Chat background</string>
+    <string name="air_colours_themes">Theme\'s</string>
+    <string name="air_colours_other_colour">Other colour</string>
+    <string name="air_colours_reset">Reset colours</string>
+    <string name="air_colours_warning">%1$s: %2$s</string>
+    <string name="air_colours_warning_side">%1$s, %2$s: %3$s</string>
+    <string name="air_colours_fix">Fix</string>
+    <string name="air_colours_keep">Keep</string>
+    <string name="air_colours_fix_first">Fix the warning first</string>
+    <string name="air_colours_unreadable">Text on this colour can\'t be read</string>
+    <string name="air_colours_hard_to_read">Text on this colour is hard to read</string>
+    <string name="air_colours_blends">Messages blend into the background</string>
+    <string name="air_colours_sides">Your messages look like theirs</string>
+    <string name="air_colours_meaning_private">Looks like a private message</string>
+    <string name="air_colours_meaning_transit">Looks like a message on its way</string>
+    <string name="air_colours_meaning_danger">Looks like a message that was not sent</string>
+    <string name="air_colours_accent_live">Looks like the colour of online</string>
+    <string name="air_colours_accent_transit">Looks like the colour of a message on its way</string>
+    <string name="air_colours_accent_danger">Looks like the colour of an error</string>
+    <string name="air_colours_accent_private">Looks like the colour of a private message</string>
+    <string name="air_colours_accent_focus">Looks like the colour of the keyboard focus</string>
+    <string name="air_colours_marks">Marks on this colour are hard to see</string>
+    <string name="air_colours_hue">Hue</string>
+    <string name="air_colours_chroma">Colour</string>
+    <string name="air_colours_lightness">Lightness</string>
+    <string name="air_colours_hex_hint">#rrggbb</string>
+    <!-- Task 16, stage 3, part 1: Chat wallpaper (design/DESIGN.md "Chat backgrounds"); the names of the
+         patterns are kq_pattern_names.xml. "Messages blend into the background" is air_colours_blends; the lines and warnings
+         of one side name it (#886). -->
+    <string name="air_wallpaper_title">Chat wallpaper</string>
+    <string name="air_wallpaper_none">None</string>
+    <string name="air_wallpaper_gradient">Gradient</string>
+    <string name="air_wallpaper_radial">Radial</string>
+    <string name="air_wallpaper_intensity">Intensity</string>
+    <string name="air_wallpaper_scale">Scale</string>
+    <string name="air_wallpaper_brightness">Brightness</string>
+    <string name="air_wallpaper_moved">%1$s moved to %2$s so messages stand out</string>
+    <string name="air_wallpaper_set_back">Set back</string>
+    <string name="air_wallpaper_solid">Solid colour</string>
+    <string name="air_wallpaper_moved_light">%1$s moved to %2$s so messages stand out in the light theme</string>
+    <string name="air_wallpaper_moved_dark">%1$s moved to %2$s so messages stand out in the dark theme</string>
+    <string name="air_wallpaper_blends_light">Messages blend into the background in the light theme</string>
+    <string name="air_wallpaper_blends_dark">Messages blend into the background in the dark theme</string>
+    <!-- Task 16, stage 3, part 2: a wallpaper for one chat (design/DESIGN.md "A wallpaper for one chat, in detail"). -->
+    <string name="air_wallpaper_chat">Wallpaper</string>
+    <string name="air_wallpaper_reset_chat">Reset for this chat</string>
+    <string name="air_wallpaper_same_as_all">Same as all chats</string>
+    <!-- Task 16, stage 3, part 3: Your photo (design/DESIGN.md "Your photo"). -->
+    <string name="air_wallpaper_photo">Your photo</string>
+    <string name="air_wallpaper_choose_another">Choose another photo</string>
+    <string name="air_wallpaper_photo_failed">This picture could not be opened</string>
+    <string name="air_wallpaper_dim">Dim</string>
+    <string name="air_wallpaper_blur">Blur</string>
+    <string name="air_wallpaper_blur_again">To change the blur, choose the photo again</string>
+    <!-- Task 16, stage 4: the chat list (design/DESIGN.md "Chat list"). -->
+    <string name="air_settings_chat_list">Chat list</string>
+    <string name="air_chat_list_regular">Regular</string>
+    <string name="air_chat_list_compact">Compact</string>
+    <!-- Task 16, stage 4: the faces of message text per script (design/DESIGN.md "Font settings"). -->
+    <string name="air_settings_font_per_script">Font per script</string>
+    <string name="air_font_latin">Latin and Cyrillic</string>
+    <string name="air_font_arabic">Arabic</string>
+    <string name="air_font_plex">Plex</string>
+    <string name="air_font_naskh">Naskh</string>
+    <string name="air_font_system">System</string>
+    <string name="air_font_plex_spoken">IBM Plex</string>
+    <string name="air_font_naskh_spoken">Noto Naskh</string>
+    <string name="air_font_system_spoken">System font</string>
+    <!-- Task 16, stage 4: the text settings (design/DESIGN.md "Font settings"). -->
+    <string name="air_settings_message_size">Message size</string>
+    <string name="air_settings_message_size_exact">Exact size</string>
+    <string name="air_settings_interface_size">Interface size</string>
+    <string name="air_settings_interface_size_exact">Exact interface size</string>
+    <string name="air_size_xs_spoken">Extra small</string>
+    <string name="air_size_s_spoken">Small</string>
+    <string name="air_size_m_spoken">Medium</string>
+    <string name="air_size_l_spoken">Large</string>
+    <string name="air_size_xl_spoken">Extra large</string>
+    <string name="air_settings_heavier">Heavier text</string>
+    <string name="air_settings_heavier_detail">Bold text in the system makes it heavier too.</string>
+    <string name="air_settings_line_spacing">Line spacing</string>
+    <string name="air_line_compact">Compact</string>
+    <string name="air_line_normal">Normal</string>
+    <string name="air_line_relaxed">Relaxed</string>
+    <string name="air_settings_text_default">Default</string>
+    <string name="air_settings_text_preview">Preview</string>
+    <!-- KHANDAQ (19.12.2026): the words of the preview of the text settings (AirTextPreview, as AirTypePreview on
+         iOS), after Amina's line in Arabic: our answer quoting it and our next message, as in the site's chat scene. -->
+    <string name="air_settings_text_preview_reply">Fine, thanks!</string>
+    <string name="air_settings_text_preview_ask">And remind me how much water to take</string>
     <string name="air_settings_notifications">Notifications</string>
     <string name="air_settings_transfer">Profile transfer</string>
     <string name="air_settings_network">Network</string>
     <string name="air_settings_connection">Connection</string>
+    <!-- KHANDAQ (task 19C, NET-06): Settings, Network: Restore default network settings, as on iOS and the desktop. -->
+    <string name="air_settings_restore_network">Restore default network settings</string>
+    <string name="air_settings_restore_network_question">Restore default network settings?</string>
+    <string name="air_settings_restore_network_note">UDP, IPv6, the local network, Tor, your own proxy and Direct connections only go back to the values of a new profile. They take effect the next time Khandaq starts.</string>
+    <string name="air_settings_restore_network_verb">Restore</string>
+    <string name="air_settings_network_restored">Network settings restored</string>
     <string name="air_settings_about">About</string>
     <string name="air_dossier_remove">Remove</string>
     <string name="air_dossier_remove_title_format">Remove %1$s from contacts?</string>
     <string name="air_dossier_remove_message">The conversation is deleted from this device. To write to each other again, you will need a new request.</string>
     <string name="air_chat_jump_latest">To the latest messages</string>
+    <string name="air_chat_jump_latest_new">To the latest messages, new: %1$s</string>
+    <string name="air_chat_back_to_reply">Back to the reply</string>
     <string name="air_nc_greeting">Hello! Could you please add me to your contact list?</string>
     <string name="air_nc_id_label">Their ID</string>
     <string name="air_nc_id_placeholder">Paste the ID: 76 characters, digits and letters A to F</string>
@@ -236,6 +374,7 @@
         <item quantity="other">%1$d characters left.</item>
     </plurals>
     <string name="air_nc_verdict_bad">The check does not match: the ID has a typo or was not copied whole. Copy it again.</string>
+    <string name="id_not_valid">The ID is not valid: it has a typo or was not copied whole.</string>
     <string name="air_nc_verdict_own">This is your own ID: you send it to others, you do not add it.</string>
     <string name="air_nc_verdict_contact_format">%1$s is already in your contacts.</string>
     <string name="air_nc_verdict_they_asked">This person has already sent you a request. It is waiting in Requests.</string>
@@ -258,7 +397,6 @@
     <string name="air_nc_send">Send request</string>
     <string name="air_nc_own_title">Your ID</string>
     <string name="air_nc_own_note">Send it to people who want to add you.</string>
-    <string name="air_nc_copy">Copy</string>
     <string name="air_nc_copied">ID copied</string>
     <string name="air_nc_sent_title">Request on its way</string>
     <string name="air_nc_sent_text">The request goes as soon as they are online. Their name becomes known once they accept it. Until then they are in the list as waiting for reply.</string>
@@ -276,6 +414,7 @@
     </plurals>
     <string name="air_cmd_id_own">this is your ID</string>
     <string name="air_cmd_id_bad">the check does not match</string>
+    <string name="air_cmd_id_not_valid">the ID is not valid</string>
     <string name="air_cmd_id_contact">already in contacts</string>
     <string name="air_nc_clear">Clear</string>
     <string name="air_invite_tag">Group invitation</string>
@@ -289,7 +428,7 @@
     <string name="air_group_role_moderator">moderator</string>
     <string name="air_group_role_user">member</string>
     <string name="air_group_role_observer">observer</string>
-    <string name="air_group_you_founder">You founded the group. You name moderators, make anyone a member or an observer, remove members and change the group settings.</string>
+    <string name="air_group_you_founder">You founded the group. You manage its members, moderators and settings.</string>
     <string name="air_group_you_moderator">You are a moderator. You make members observers and observers members, and you can remove them from the group.</string>
     <string name="air_group_you_user">You are a member. You write in the group; the founder and the moderators manage it.</string>
     <string name="air_group_you_observer">You are an observer. You read the group but cannot write; a moderator can give you the right to write.</string>
@@ -297,24 +436,15 @@
         <item quantity="one">%1$d member</item>
         <item quantity="other">%1$d members</item>
     </plurals>
-    <string name="air_group_header_format">%1$s, %2$d online now</string>
-    <string name="air_group_header_none_format">%1$s, only you online now</string>
+    <string name="air_group_header_format">%1$s, %2$d online</string>
+    <string name="air_group_header_none_format">%1$s, only you online</string>
     <string name="air_group_header_offline_format">%1$s, not connected to the group</string>
+    <!-- KHANDAQ (inbox #105): a public group says no total; with somebody online it says air_reach_group_online -->
+    <string name="air_group_header_open_none">only you online</string>
+    <string name="air_group_header_open_offline">not connected to the group</string>
     <string name="air_group_hint_offline">No connection to the group: messages wait on this device and go once it connects</string>
     <string name="air_group_hint_alone">Only you are in the group so far: invite people from the group dossier</string>
     <string name="air_group_hint_none">Nobody is online: members get it when they come online</string>
-    <plurals name="air_group_hint_all_format">
-        <item quantity="one">All %1$d get it now: everyone is online</item>
-        <item quantity="other">All %1$d get it now: everyone is online</item>
-    </plurals>
-    <plurals name="air_group_hint_format">
-        <item quantity="one">%1$d of %2$d gets it now, the rest when they come online</item>
-        <item quantity="other">%1$d of %2$d get it now, the rest when they come online</item>
-    </plurals>
-    <string name="air_group_hint_one_other">The other member is online and gets it now</string>
-    <string name="air_group_get_now">Get it now</string>
-    <string name="air_group_get_now_spoken_format">Get it now: %1$s</string>
-    <string name="air_group_dossier_hint">Opens the group dossier</string>
     <string name="air_group_read_only_observer">Read only. You are an observer: a moderator can give you the right to write.</string>
     <string name="air_group_read_only_moderators">Read only. Here only the moderators and the founder write.</string>
     <string name="air_group_read_only_founder">Read only. Here only the founder writes.</string>
@@ -325,11 +455,14 @@
     <string name="air_group_member_status_format">%1$s, %2$s</string>
     <string name="air_group_member_offline">offline</string>
     <string name="air_group_your_role">Your role</string>
-    <string name="air_group_write_privately">Write privately</string>
     <string name="air_group_member_mute">Mute in this group</string>
     <string name="air_group_member_unmute">Unmute in this group</string>
     <string name="air_group_member_muted_format">%1$s muted in this group</string>
     <string name="air_group_member_unmuted_format">%1$s unmuted</string>
+    <string name="air_group_member_hide">Hide their messages</string>
+    <string name="air_group_member_show">Show their messages</string>
+    <string name="air_group_member_hidden_format">%1$s: messages hidden on this device</string>
+    <string name="air_group_member_shown_format">%1$s: messages shown again</string>
     <string name="air_group_make_moderator">Make moderator</string>
     <string name="air_group_make_user">Make member</string>
     <string name="air_group_make_observer">Make observer</string>
@@ -363,6 +496,7 @@
     <string name="air_new_group_name_first">Name the group to create it</string>
     <string name="air_new_group_name_too_long">The name is too long for a group: shorten it</string>
     <string name="air_invite_already_member">already in the group</string>
+    <string name="air_invite_already_in_group_format">«%1$s» is already in the group</string>
     <string name="air_invite_when_online">gets the invitation once online</string>
     <string name="air_invite_no_contacts">No contacts yet: add someone first.</string>
     <string name="air_invite_search">Find a contact</string>
@@ -380,14 +514,18 @@
     <string name="air_network_title_relay">Online, via a relay</string>
     <string name="air_network_title_connecting">Connecting</string>
     <string name="air_network_title_offline">No network</string>
+    <string name="air_network_title_restricted">No connection through this internet</string>
     <!-- KHANDAQ (0.2.57, SPEC-network part 2): the band under the header of the chat list and of a chat while the phone
          has no network (AirNoNetworkBand); its other titles are air_network_title_offline and _connecting. -->
     <string name="air_no_network_note" tools:ignore="TypographyQuotes">Messages and files will wait and go on their own once you\'re back online.</string>
+    <string name="air_no_network_note_saved">Notes stay only on this device and need no network.</string>
     <string name="air_no_network_back">Back online</string>
     <string name="air_network_meaning_direct">Messages go at once, straight to the other phone.</string>
     <string name="air_network_meaning_relay">Messages go at once through a relay: this network closes the direct path, and delivery does not suffer.</string>
     <string name="air_network_meaning_connecting">The phone has internet and the app is looking for the network. New messages wait in transit and go on their own.</string>
     <string name="air_network_meaning_offline">The phone has no internet. New messages wait in transit and go once it is back.</string>
+    <!-- KHANDAQ (RU 2026-11, C5): the one hint of a restricted-network episode (RestrictedNetworkMode). -->
+    <string name="air_network_meaning_restricted">No connection to the Khandaq network through this internet. On mobile internet in Russia this usually means restrictions; Khandaq reconnects by itself on Wi-Fi or home internet.</string>
     <string name="air_network_internet">Internet</string>
     <string name="air_network_internet_yes">Available</string>
     <string name="air_network_internet_no">None</string>
@@ -395,6 +533,14 @@
     <string name="air_network_link_direct">Direct</string>
     <string name="air_network_link_relay">Via a relay</string>
     <string name="air_network_link_none">Not yet</string>
+    <!-- KHANDAQ (RU 2026-11, C7): the proxy row of the Network screen, while Tox talks through one -->
+    <string name="air_network_proxy">Proxy</string>
+    <string name="air_network_proxy_tor">Tor (Orbot)</string>
+    <string name="air_network_proxy_own">Your own SOCKS5 proxy</string>
+    <string name="air_network_proxy_checking">Checking</string>
+    <string name="air_network_proxy_ok">Answers</string>
+    <string name="air_network_proxy_none">Not answering</string>
+    <string name="air_network_proxy_unusable">Not usable</string>
     <string name="air_network_reconnect">Connect again</string>
     <string name="air_network_reconnect_toast">Connecting again</string>
     <string name="air_network_log">Log for support</string>
@@ -430,12 +576,13 @@
     <string name="air_group_author_unconfirmed">Author not confirmed</string>
     <string name="air_group_author_unknown">A member</string>
     <string name="air_group_mentions_you">Mentions you</string>
-    <string name="air_group_private_to_you">Private message to you</string>
     <string name="air_group_private_to_format">Private message to %1$s</string>
     <!-- The group dossier (redesign, stage 3b), the iOS keys and words -->
     <string name="air_group_dossier_title">Group</string>
     <string name="air_group_who_gets_now">Who gets a message now</string>
     <string name="air_group_members">Members</string>
+    <string name="air_group_members_seen_format">Members this device has seen: %1$d</string>
+    <string name="air_group_members_old">Not seen for a long time</string>
     <string name="air_group_search_members">Find a member</string>
     <string name="air_group_key">Group key</string>
     <string name="air_group_copy_key">Copy</string>
@@ -446,11 +593,16 @@
     <string name="air_group_settings_detail">Your name in the group, the topic, who joins and who writes</string>
     <string name="air_group_settings_detail_name">Your name in the group, the group\'s name, who joins and who writes</string>
     <string name="air_group_nobody_found">Nobody with that name</string>
-    <string name="air_group_who_gets_now_note_format">Online now: %1$d of %2$d. The others get messages when they come online.</string>
+    <string name="air_group_who_gets_now_note_format">Online now: %1$d of %2$d, not counting you. The others get messages when they come online.</string>
+    <string name="air_group_who_gets_now_open_note_format">Online now: %1$d, not counting you. The others get messages when they come online.</string>
     <string name="air_group_key_copied">Group key copied</string>
     <string name="air_group_clear_history">Clear history</string>
     <string name="air_group_clear_history_title">Clear the history of this group?</string>
     <string name="air_group_clear_history_message">The messages are removed from this device only; the members keep theirs.</string>
+    <!-- KHANDAQ (task 19C, CNT-12): the contact dossier's Clear history, as a group's. -->
+    <string name="air_dossier_clear_history">Clear history</string>
+    <string name="air_dossier_clear_history_title">Clear the history of this chat?</string>
+    <string name="air_dossier_clear_history_message">The messages and their files are removed from this device only; the other person keeps theirs.</string>
     <string name="air_group_remove_system_format">Remove service messages: %d</string>
     <string name="air_group_remove_system_message">Notes about joins, leaves and changes of the group are removed from this device.</string>
     <string name="air_group_remove_system_action">Remove</string>
@@ -461,22 +613,74 @@
     <!-- Group dossier (stage 3b): your own row and the member rows (from iOS). -->
     <string name="air_group_member_you_format">%s (you)</string>
     <string name="air_group_member_hint">Opens the actions for this member</string>
-    <!-- E21 (stage 3b): a large group file goes all the same; the line under the field says it may be slow. -->
-    <string name="air_group_file_slow_format">A file of %1$s can take a long time to reach the members.</string>
     <!-- E21 (stage 3b): deleting a group from the list asks from below, with its consequence. -->
     <string name="air_group_delete_title_format">Delete %1$s?</string>
     <string name="air_group_delete_message">The group, its messages and its files are deleted from this device. If you are still in the group, you leave it.</string>
     <!-- Testers' ideas (0.2.67): over the first message that came while the chat was closed (AirUnreadMark); iOS unread_messages_separator -->
     <string name="air_unread_mark">Unread messages</string>
     <!-- KHANDAQ (testers' ideas, 0.2.67): Settings, Notifications: the row that opens the phone's settings of the background channel, where its notification can be hidden. -->
+    <!-- KHANDAQ (task 19C, NOT-05): the switches of Settings > Notifications, as the desktop names them. -->
+    <string name="air_settings_notify">Notify about new messages</string>
+    <string name="air_settings_notification_sound">Sound</string>
+    <!-- KHANDAQ (task 19C, NOT-09): Settings, Notifications, as on the desktop. -->
+    <string name="air_settings_busy_sound">Sound while Busy</string>
+    <string name="air_settings_busy_sound_note">While your status is Busy (My profile, Status) messages come without a sound, unless this is on.</string>
+    <string name="air_settings_groups_title">Groups</string>
+    <string name="air_settings_mentions_only">Only when someone mentions you</string>
+    <string name="air_settings_mentions_only_note">Other group messages are counted without a sound or a notification.</string>
     <string name="air_settings_background_notification">Background notification</string>
     <string name="air_settings_background_notification_note">Khandaq keeps running in the background to receive messages. You can hide this notification, and the app keeps working.</string>
     <string name="air_settings_background_notification_failed">The phone did not open its notification settings. They are in the phone\'s Settings: Apps, Khandaq, Notifications.</string>
+    <!-- KHANDAQ (10.12.2026): Settings, Notifications, while Android does not show the notifications of Khandaq (the permission refused, or turned off in the phone's settings): a tap asks again or opens the phone's page of them. -->
+    <string name="air_settings_allow_notifications">Allow notifications</string>
+    <string name="air_settings_allow_notifications_note">Android does not show notifications from Khandaq.</string>
+    <!-- KHANDAQ (sounds, 29.11): docs/SOUNDS.md, rule 8. -->
+    <string name="air_settings_chat_sounds">Sounds in chat</string>
+    <string name="air_settings_chat_sounds_note">A sound when you send or receive a message in an open chat</string>
+    <!-- KHANDAQ (sounds v2, 30.11): sound sets, docs/SOUNDS.md rules 9 and 16. -->
+    <string name="air_settings_sounds">Sounds</string>
+    <string name="air_sound_set">Sound set</string>
+    <string name="air_sound_set_note">Tap a set to hear its notification</string>
+    <string name="air_sound_set_phone">Set in phone settings: %1$s</string>
+    <string name="air_sound_set_drops">Drops</string>
+    <string name="air_sound_set_clicks">Clicks</string>
+    <string name="air_sound_set_wood">Wood</string>
+    <string name="air_sound_set_paper">Paper</string>
+    <string name="air_sound_set_bubbles">Bubbles</string>
+    <!-- KHANDAQ (sounds v2, 30.11): vibration, docs/SOUNDS.md rules 12 and 16. -->
+    <string name="air_vibration">Vibration</string>
+    <string name="air_vibration_always">Always</string>
+    <string name="air_vibration_silent">Only in silent mode</string>
+    <string name="air_vibration_never">Never</string>
+    <!-- KHANDAQ (sounds v2, 30.11): muting a chat, docs/SOUNDS.md rules 11 and 16. -->
+    <string name="air_mute_menu">Mute notifications</string>
+    <string name="air_mute_unmute">Unmute</string>
+    <string name="air_mute_for_1h">For 1 hour</string>
+    <string name="air_mute_for_8h">For 8 hours</string>
+    <string name="air_mute_for_12h">For 12 hours</string>
+    <string name="air_mute_for_1d">For 1 day</string>
+    <string name="air_mute_for_3d">For 3 days</string>
+    <string name="air_mute_until_date">Until a date and time</string>
+    <string name="air_mute_forever">Forever</string>
+    <string name="air_mute_picker_title">Mute until</string>
+    <string name="air_mute_picker_button">Mute</string>
+    <string name="air_mute_picker_error">Pick a time later than now</string>
+    <string name="air_mute_state_on">On</string>
+    <string name="air_mute_state_until">Muted until %1$s</string>
+    <string name="air_mute_state_muted">Muted</string>
+    <!-- KHANDAQ (sounds v2, 30.11): a chat's own sound, docs/SOUNDS.md rules 10, 12 and 16. -->
+    <string name="air_chat_sound_choose">Choose sound</string>
+    <string name="air_chat_sound_off">Turn off sound</string>
+    <string name="air_chat_sound_on">Turn on sound</string>
+    <string name="air_chat_sound_vibrate">Vibrate only</string>
+    <string name="air_chat_sound_default">Default (%1$s)</string>
+    <string name="air_chat_sound_none">No sound</string>
+    <string name="air_mute_state_sound_off">Sound off</string>
     <!-- KHANDAQ (26.11.2026): a member of a group to contacts, private messages in the feed. -->
     <string name="air_group_private_note_to_format">Privately to %1$s: other members don\'t see this</string>
     <string name="air_group_private_note_to_you">Privately to you: other members don\'t see this</string>
     <string name="air_group_contact_sent_format">Request sent: %1$s will be in your contacts once they accept it</string>
-    <string name="air_group_contact_offline_format">%1$s is offline in this group: ask again when they are back</string>
+    <string name="air_group_contact_waiting_format">The request goes when «%1$s» is back in «%2$s».</string>
     <string name="air_group_contact_failed">The request did not leave. Try again.</string>
     <string name="air_group_contact_added_format">%1$s is now in your contacts</string>
     <string name="air_group_contact_from_format">From the group %1$s</string>
@@ -487,8 +691,87 @@
     <string name="air_group_contact_request_words">I accepted your request from our group</string>
     <string name="air_group_member_key_title">Key in this group</string>
     <string name="air_group_member_key_note">This key is theirs in this group only and does not add them as a contact. Use Add to contacts.</string>
+    <string name="air_group_member_kept_link">This member was linked to one of your contacts. The link comes back when that contact confirms it in an updated Khandaq.</string>
     <string name="air_nc_verdict_member_format">This is the key of %1$s in the group %2$s, not an ID</string>
     <string name="air_nc_verdict_member_unnamed_format">This is the key of %1$s in one of your groups, not an ID</string>
     <string name="air_nc_send_member_request">Send a contact request through the group</string>
     <string name="air_cmd_member_format">%1$s in the group %2$s</string>
+    <string name="air_nc_verdict_own_key">This is your own key.</string>
+    <string name="air_nc_verdict_key_contact_format">«%1$s» is in your contacts.</string>
+    <string name="air_nc_verdict_key_only">This is a key, not an ID: a Khandaq ID has 76 characters. Ask them for their ID, or use Add to contacts on them in a group.</string>
+    <!-- KHANDAQ (wave 1, 30.11.2026): pinned chats (ChatPins). -->
+    <string name="air_chat_pin">Pin</string>
+    <string name="air_chat_unpin">Unpin</string>
+    <string name="air_chat_pin_limit">You can pin up to %1$d chats</string>
+    <string name="air_row_pinned">pinned</string>
+    <string name="air_row_muted">muted</string>
+    <string name="air_search_close">Close</string>
+    <!-- KHANDAQ (wave 1, 30.11.2026): the menu of a message, its footer, the pinned message, Forward. -->
+    <string name="air_msg_menu_title">Message actions</string>
+    <string name="air_msg_copy_text">Copy Text</string>
+    <string name="air_msg_copy_link">Copy Link</string>
+    <string name="air_msg_copy_photo">Copy Photo</string>
+    <string name="air_msg_translate">Translate</string>
+    <string name="air_msg_forward">Forward</string>
+    <string name="air_msg_save_to_saved">Save to Saved Messages</string>
+    <string name="air_msg_saved_to_saved">Saved to Saved Messages</string>
+    <string name="air_msg_select">Select</string>
+    <string name="air_msg_pinned_title">Pinned Message</string>
+    <string name="air_msg_pinned_count_format">Pinned Message %1$d of %2$d</string>
+    <string name="air_msg_pinned_not_loaded">The pinned message is not in the loaded part of the chat</string>
+    <string name="air_msg_read_today">today at %1$s</string>
+    <string name="air_msg_read_yesterday">yesterday at %1$s</string>
+    <string name="air_msg_read_on">%1$s at %2$s</string>
+    <string name="air_msg_delivered_today">delivered at %1$s</string>
+    <string name="air_msg_delivered_yesterday">delivered yesterday at %1$s</string>
+    <string name="air_msg_delivered_on">delivered %1$s at %2$s</string>
+    <string name="air_msg_read">read</string>
+    <string name="air_forward_title">Forward to</string>
+    <string name="air_forward_search">Search chats</string>
+    <string name="air_forward_none">No chat by that name</string>
+    <string name="air_forward_comment_hint">Add a comment</string>
+    <string name="air_forward_send_format">Send (%d)</string>
+    <string name="air_forward_send_spoken">Send to chats: %d</string>
+    <string name="air_forward_full">You can choose up to 20 chats</string>
+    <string name="air_forward_done_many">Forwarded to chats: %d</string>
+    <string name="air_forward_not_sent">Not sent to %1$s: %2$s</string>
+    <string name="air_forward_deleted">A deleted message was not forwarded</string>
+    <string name="air_forward_read_only">Read only</string>
+    <string name="air_forward_files_away">Files that are not on this device yet can\'t be forwarded</string>
+    <!-- KHANDAQ (task 19 B): the marks of the chat list and the jump buttons (docs/DESIGN-chatlist-badges.md §7). -->
+    <string name="air_badge_reactions_a11y">new reactions: %1$d</string>
+    <string name="air_badge_mentions_a11y">mentions of you: %1$d</string>
+    <string name="air_badge_next_mention">Next mention, %1$d</string>
+    <string name="air_badge_next_reaction">Next reaction, %1$d</string>
+    <string name="air_badge_mark_all_read">Mark all as read</string>
+    <!-- KHANDAQ (redesign v2, C02): Join a group, the third way of the create sheet, with iOS's keys and words. -->
+    <string name="air_join_title">Join a group</string>
+    <string name="air_join_key_placeholder">A key of 64 characters</string>
+    <string name="air_join_key_hint">The group key is in its dossier: ask a member to tap Copy there or show the QR code.</string>
+    <string name="air_join_key_partial_format">%1$d of 64 characters</string>
+    <string name="air_join_key_not_key">This is not a group key: a key has 64 characters, digits and the letters A to F.</string>
+    <string name="air_join_key_person">This is a person\'s ID, not a group key. A person is added with New contact.</string>
+    <string name="air_join_key_member">You are already in this group.</string>
+    <string name="air_join_open_group">Open the group</string>
+    <string name="air_join_password_placeholder">If the founder set one</string>
+    <string name="air_join_password_note">Leave it empty if the group has none.</string>
+    <string name="air_join_how">The group is found once one of its members is online. If a contact of yours is among them, Khandaq asks them to send you an invitation.</string>
+    <string name="air_join_why_key">The group key first</string>
+    <!-- KHANDAQ (inbox #172, 21.12.2026): the title of the sheet a long press on a reaction of a group's message
+         opens (the members and their reactions); TalkBack says the long press on a chip with it. -->
+    <string name="air_reaction_who_reacted">Who reacted</string>
+    <!-- KHANDAQ (inbox #185, 21.12.2026): the sheet a tap on the "edited" mark of a message opens: its title, which
+         TalkBack says of the mark too; the moment of the first words, "Original, today at 07:00"; the line where
+         versions in between went past what a message keeps; and the line for a message edited before this version. -->
+    <string name="air_edit_history_title">Edit history</string>
+    <string name="air_edit_history_original">Original, %1$s</string>
+    <string name="air_edit_history_gap">Some versions in between were not kept.</string>
+    <string name="air_edit_history_not_kept">Earlier versions of this message were not kept on this device.</string>
+    <!-- KHANDAQ (accessibility B, 22.12.2026, docs/SPOKEN.md): what a screen reader hears between the parts of one
+         text of the app, taken from these formats as the text between their two parts (SpokenJoin): between the
+         parts of a list ("Amina, online"), between a label and its value ("Key: 5A3F"), and between two sentences.
+         Each language writes them with its own punctuation, as it writes its other formats of two parts. -->
+    <string name="air_spoken_parts_format">%1$s, %2$s</string>
+    <string name="air_spoken_label_format">%1$s: %2$s</string>
+    <string name="air_spoken_sentences_format">%1$s. %2$s</string>
 </resources>

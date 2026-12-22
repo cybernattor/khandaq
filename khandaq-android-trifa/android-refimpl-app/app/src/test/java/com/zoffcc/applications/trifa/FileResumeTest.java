@@ -1,5 +1,6 @@
 package com.zoffcc.applications.trifa;
 
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.io.File;
@@ -25,6 +26,10 @@ import static org.junit.Assert.assertTrue;
  */
 public class FileResumeTest
 {
+    /** The folders of the app are those of the test (DeleteGuard). */
+    @Rule
+    public final OwnFolders own = new OwnFolders();
+
     private static final String JAVA = "src/main/java/com/zoffcc/applications/trifa/";
     private static final String ID = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
     private static final long SIZE = 52_428_800L;
@@ -504,8 +509,11 @@ public class FileResumeTest
         // Written before a cancel deletes its bytes by the row (delete_filetransfer_tmpfile reads the row).
         assertTrue(resume.indexOf("delete_filetransfer_tmpfile(f.id);") > resumeWritten);
         assertTrue(resume.indexOf("update_filetransfer_db_full(f);") > resumeWritten);
-        // Its bytes are deleted where its row says.
+        // Its bytes are deleted where its row says (the path read apart from their removal, which a cancel on the
+        // main thread leaves to IncomingTempDeletes, 17.12.2026).
         assertTrue(bare(method(helper, "public static void delete_filetransfer_tmpfile(long filetransfer_id)")).contains(
+                "delete_tmpfile_at(filetransfer_tmpfile_path(filetransfer_id));"));
+        assertTrue(bare(method(helper, "static String filetransfer_tmpfile_path(final long filetransfer_id)")).contains(
                 "((ft.direction==TRIFA_FT_DIRECTION_INCOMING.value)&&(ft.path_name!=null))?ft.path_name:"));
         // Its end never moves it over a finished file: it takes a free name.
         final String chunk = bare(method(main, "static void android_tox_callback_file_recv_chunk_cb_method("));
@@ -524,7 +532,7 @@ public class FileResumeTest
     @Test
     public void the_cleanup_at_start_leaves_the_bytes_of_a_file_under_way_and_takes_the_rest() throws IOException
     {
-        final File temp = Files.createTempDirectory("khandaq-tempdir").toFile();
+        final File temp = own.newFolder("khandaq-tempdir");
         try
         {
             final File friend = new File(temp, "KEY");
@@ -564,7 +572,7 @@ public class FileResumeTest
     @Test
     public void the_cleanup_at_start_keeps_the_folder_of_a_row_under_way_and_takes_the_others() throws IOException
     {
-        final File temp = Files.createTempDirectory("khandaq-tempdir").toFile();
+        final File temp = own.newFolder("khandaq-tempdir");
         try
         {
             // Two files of one friend with the same name, each in its row's folder, and the empty folder a

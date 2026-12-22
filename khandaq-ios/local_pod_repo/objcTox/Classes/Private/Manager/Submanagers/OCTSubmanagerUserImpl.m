@@ -3,8 +3,10 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 #import "OCTSubmanagerUserImpl.h"
+#import "OCTContactIdPacket.h"
 #import "OCTTox.h"
 #import "OCTManagerConstants.h"
+#import "OCTOnlineSeen.h"
 #import "OCTRealmManager.h"
 #import "OCTSettingsStorageObject.h"
 #import "OCTSubmanagerDataSource.h"
@@ -59,8 +61,22 @@
 
 - (void)setNospam:(OCTToxNoSpam)nospam
 {
-    [self.dataSource managerGetTox].nospam = nospam;
+    OCTTox *tox = [self.dataSource managerGetTox];
+    const BOOL changed = tox.nospam != nospam;
+    tox.nospam = nospam;
     [self.dataSource managerSaveTox];
+
+    // KHANDAQ (29.11.2026, DESIGN-contact-ids.md §1): a new antispam is a new ID: it goes to every contact online now;
+    // the others get it at their next connection.
+    if (! changed) {
+        return;
+    }
+    for (NSNumber *number in [tox friendsArray]) {
+        OCTToxFriendNumber friendNumber = number.unsignedIntValue;
+        if ([tox friendConnectionStatusWithFriendNumber:friendNumber error:nil] != OCTToxConnectionStatusNone) {
+            [OCTContactIdPacket sendOwnAddressWithTox:tox toFriendNumber:friendNumber];
+        }
+    }
 }
 
 - (OCTToxUserStatus)userStatus
@@ -74,9 +90,54 @@
     [self.dataSource managerSaveTox];
 }
 
+- (NSString *)onlineSeenBy
+{
+    return [OCTOnlineSeen settingIn:[self.dataSource managerGetRealmManager]];
+}
+
+- (void)setOnlineSeenBy:(NSString *)onlineSeenBy
+{
+    NSString *setting = [OCTOnlineSeen settingOf:onlineSeenBy];
+    NSString *before = [OCTOnlineSeen choose:setting in:[self.dataSource managerGetRealmManager]];
+
+    if (before == nil) {
+        return;
+    }
+
+    // KHANDAQ (PRS-02, 12.1 and 12.2): the friends and the groups submanagers send what the change asks for.
+    [[self.dataSource managerGetNotificationCenter] postNotificationName:kOCTOnlineSeenChangedNotification
+                                                                  object:nil
+                                                                userInfo:@{
+        kOCTOnlineSeenBeforeKey: before,
+        kOCTOnlineSeenAfterKey: setting,
+    }];
+}
+
+- (BOOL)onlineSeenByChanged
+{
+    return [OCTOnlineSeen changedIn:[self.dataSource managerGetRealmManager]];
+}
+
+- (NSTimeInterval)onlineSeenRestoredAt
+{
+    return [OCTOnlineSeen restoredAtIn:[self.dataSource managerGetRealmManager]];
+}
+
 - (BOOL)setUserName:(NSString *)name error:(NSError **)error
 {
-    if ([[self.dataSource managerGetTox] setNickname:name error:error]) {
+    // KHANDAQ (names, docs/NAMES.md §3.3): the core refuses an own name that breaks a rule; the screens never send one.
+    NSString *valid = OCTValidatedOwnName(name);
+
+    if (name && ! valid) {
+        if (error) {
+            *error = [NSError errorWithDomain:kOCTManagerErrorDomain
+                                         code:OCTOwnNameErrorRefused
+                                     userInfo:@{NSLocalizedDescriptionKey : @"The name breaks a rule of an own name"}];
+        }
+        return NO;
+    }
+
+    if ([[self.dataSource managerGetTox] setNickname:valid error:error]) {
         [self.dataSource managerSaveTox];
         return YES;
     }

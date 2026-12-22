@@ -572,6 +572,16 @@ extern const OCTToxGroupNumber kOCTToxGroupNumberFailure;
 extern const NSUInteger kOCTToxGroupChatIdLength;
 extern const NSUInteger kOCTToxGroupChatIdHexLength;
 extern const NSUInteger kOCTToxGroupMaxMessageLength;
+/**
+ * KHANDAQ (30.11.2026): the longest text of a private message to one member of a group, in UTF-8 bytes: a byte less
+ * than kOCTToxGroupMaxMessageLength. handle_gc_private_message of every toxcore released so far counts the type byte in
+ * front of the text against TOX_GROUP_MAX_MESSAGE_LENGTH, so a receiver refuses a private text of exactly that length:
+ * no ack comes back, the sender repeats the packet, the receiver's lossless queue takes nothing after it, and about
+ * 58 s later the sender drops the member with everything sent to them meanwhile. Our own toxcore takes that length
+ * since 30.11.2026, but the receivers released before it stay in use, so a private text keeps to this one. A message
+ * to the whole group is not affected.
+ */
+extern const NSUInteger kOCTToxGroupMaxPrivateMessageLength;
 extern const NSUInteger kOCTToxGroupMaxGroupNameLength;
 extern const NSUInteger kOCTToxGroupMaxPartLength;
 
@@ -779,3 +789,21 @@ typedef NS_ENUM(NSInteger, OCTToxErrorGroupSendCustomPacket) {
     OCTToxErrorGroupSendCustomPacketPermissions,
     OCTToxErrorGroupSendCustomPacketDisconnected,
 };
+
+/**
+ * KHANDAQ (RU wave 1): how tox_iterate has run (OCTTox iterateTimes), for the log of a push wake: after a long sleep
+ * toxcore can still say online, as its timeouts run on a clock that stops while the device sleeps. In seconds on a
+ * clock that counts the sleep.
+ */
+typedef struct {
+    /// Since tox_iterate last ran; -1 before it ever ran.
+    NSTimeInterval sinceLast;
+    /// The last time it did not run for a second or more (the app suspended, the device asleep): how long; 0 when it
+    /// never did. The loop runs again as soon as the app thaws, before a push wake gets to look, so sinceLast alone
+    /// reads near 0 then.
+    NSTimeInterval lastPause;
+    /// How much of that pause toxcore's own clock counted, and its timeouts with it.
+    NSTimeInterval lastPauseOnToxcoreClock;
+    /// How long ago tox_iterate ran again after that pause.
+    NSTimeInterval sinceLastPause;
+} OCTToxIterateTimes;

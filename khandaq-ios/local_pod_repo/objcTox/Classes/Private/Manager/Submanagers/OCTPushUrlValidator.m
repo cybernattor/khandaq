@@ -3,6 +3,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 #import "OCTPushUrlValidator.h"
+#import "OCTProfileDefaults.h"
 #import <Security/Security.h>
 
 /**
@@ -12,6 +13,8 @@
 static NSString *const kKhandaqRelayHost = @"push.khandaq.org";
 static NSString *const kLegacyRelayHost = @"tox.zoff.xyz";
 static NSString *const kWakePath = @"/toxfcm/fcm.php";
+/// KHANDAQ (task 18 R1): a route address, https://push.khandaq.org/wake?r=<route id>.
+static NSString *const kRouteAddressStart = @"https://push.khandaq.org/wake?";
 
 /// Where the app target leaves a registered capability. Must match KhandaqPush.swift.
 static NSString *const kCapabilityDefaultsPrefix = @"khandaq_pushcap_";
@@ -28,6 +31,12 @@ static NSString *khandaqCapabilityValue(NSString *account)
 {
     if (account.length == 0) {
         return nil;
+    }
+    // KHANDAQ (SEC-05, R2 I4): the second space keeps its contacts' capabilities in its own sealed store, never in the
+    // Keychain the main space reads (a contact's key is in the name of each).
+    if (OCTProfileDefaults.spaceStore != nil) {
+        id value = [OCTProfileDefaults objectForKey:account];
+        return ([value isKindOfClass:[NSString class]] && [value length] > 0) ? value : nil;
     }
     NSDictionary *query = @{
         (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
@@ -55,14 +64,11 @@ static NSString *khandaqCapabilityValue(NSString *account)
     return legacy.length > 0 ? legacy : nil;
 }
 
-@implementation OCTPushUrlValidator
-
-+ (NSString *)ownWakeURLForToken:(NSString *)fcmToken friendPublicKey:(nullable NSString *)friendPublicKey
+/// The capability this device issued to the contact for `fcmToken`, or nil.
+static NSString *khandaqOwnCapability(NSString *fcmToken, NSString *friendPublicKey)
 {
-    NSString *base = [NSString stringWithFormat:@"https://%@%@?id=%@&type=1",
-                                                kKhandaqRelayHost, kWakePath, fcmToken ?: @""];
     if (fcmToken.length == 0 || friendPublicKey.length == 0) {
-        return base;
+        return nil;
     }
 
     NSString *registeredFor = khandaqCapabilityValue(kCapabilityTokenKey);
@@ -71,19 +77,76 @@ static NSString *khandaqCapabilityValue(NSString *account)
         // never be used again, so publishing one would be worse than publishing none: the relay
         // would be handed a capability it does not recognise. The app re-registers against the new
         // token and the next publish carries the new capability.
-        return base;
+        return nil;
     }
 
     NSString *key = [kCapabilityDefaultsPrefix stringByAppendingString:friendPublicKey.uppercaseString];
     NSString *cap = khandaqCapabilityValue(key);
-    if (cap.length == 0) {
-        return base;
+    return cap.length > 0 ? cap : nil;
+}
+
+@implementation OCTPushUrlValidator
+
++ (NSString *)ownWakeURLForToken:(NSString *)fcmToken friendPublicKey:(nullable NSString *)friendPublicKey
+{
+    NSString *base = [NSString stringWithFormat:@"https://%@%@?id=%@&type=1",
+                                                kKhandaqRelayHost, kWakePath, fcmToken ?: @""];
+    NSString *cap = khandaqOwnCapability(fcmToken, friendPublicKey);
+    return cap == nil ? base : [NSString stringWithFormat:@"%@&cap=%@", base, cap];
+}
+
++ (NSString *)ownWakeURLForRouteAddress:(NSString *)routeAddress
+                                  token:(NSString *)fcmToken
+                        friendPublicKey:(nullable NSString *)friendPublicKey
+{
+    NSString *cap = khandaqOwnCapability(fcmToken, friendPublicKey);
+    return cap == nil ? routeAddress : [NSString stringWithFormat:@"%@&cap=%@", routeAddress, cap];
+}
+
++ (nullable NSString *)routeIdInPushURL:(nullable NSString *)pushUrl
+{
+    // The exact start, as written: a host in other letters is a URL this client never publishes, and the wake
+    // builder matches the same text.
+    if (pushUrl == nil || ! [pushUrl hasPrefix:kRouteAddressStart]) {
+        return nil;
     }
-    return [NSString stringWithFormat:@"%@&cap=%@", base, cap];
+    NSCharacterSet *forbidden = [NSCharacterSet characterSetWithCharactersInString:@"@\\#"];
+    if ([pushUrl rangeOfCharacterFromSet:forbidden].location != NSNotFound
+        || [pushUrl rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) {
+        return nil;
+    }
+    NSURLComponents *components = [NSURLComponents componentsWithString:pushUrl];
+    if (components == nil || ! [components.path isEqualToString:@"/wake"]) {
+        return nil;
+    }
+    NSString *route = nil;
+    for (NSURLQueryItem *item in components.queryItems) {
+        if ([item.name isEqualToString:@"id"]) {
+            return nil;
+        }
+        if ([item.name isEqualToString:@"r"]) {
+            if (route != nil) {
+                return nil;
+            }
+            route = item.value ?: @"";
+        }
+    }
+    if (route.length != 32) {
+        return nil;
+    }
+    NSCharacterSet *notHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
+    if ([route rangeOfCharacterFromSet:notHex].location != NSNotFound) {
+        return nil;
+    }
+    return [NSURL URLWithString:pushUrl] != nil ? route : nil;
 }
 
 + (BOOL)isAllowedPushURL:(nullable NSString *)pushUrl
 {
+    // KHANDAQ (task 18 R1): a route address of our relay is a wake URL too.
+    if ([self routeIdInPushURL:pushUrl] != nil) {
+        return YES;
+    }
     if (pushUrl == nil || pushUrl.length < 12) {
         return NO;
     }

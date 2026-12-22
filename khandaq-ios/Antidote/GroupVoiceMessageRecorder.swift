@@ -11,10 +11,58 @@ final class GroupVoiceMessageRecorder: NSObject, AVAudioRecorderDelegate {
     private var outputURL: URL?
     private var finishCompletion: ((URL?) -> Void)?
 
+    /// KHANDAQ (task 15): the recordings going on in the app, those of conversations (ChatInputViewManager) and of
+    /// groups (ChatGroupInputViewManager) alike, for UpdateBusy: one more for a recording that started, one less when
+    /// it ends (cancelled, finished, or its recorder gone), once each.
+    private static let recordingLock = NSLock()
+    private static var recordingCount = 0
+    /// This recorder's recording is in recordingCount.
+    private var counted = false
+
+    /// A voice note is being recorded somewhere in the app. Any thread.
+    static var isRecording: Bool {
+        recordingLock.lock()
+        defer {
+            recordingLock.unlock()
+        }
+        return recordingCount > 0
+    }
+
+    /// One recording more (started) or less in recordingCount. Any thread.
+    static func noteRecording(_ started: Bool) {
+        recordingLock.lock()
+        recordingCount = started ? recordingCount + 1 : max(0, recordingCount - 1)
+        recordingLock.unlock()
+    }
+
+    private func countStarted() {
+        guard !counted else {
+            return
+        }
+        counted = true
+        GroupVoiceMessageRecorder.noteRecording(true)
+    }
+
+    private func countEnded() {
+        guard counted else {
+            return
+        }
+        counted = false
+        GroupVoiceMessageRecorder.noteRecording(false)
+    }
+
+    deinit {
+        countEnded()
+    }
+
     /// KHANDAQ (#15): persistent staging dir for voice recordings. NSTemporaryDirectory() is purged
     /// by iOS, so a recording left there (e.g. if the move-to-uploads is skipped/edge-cased) becomes
     /// unplayable "after a while". Application Support survives restarts and isn't user-visible.
     private static func recordingsDirectory() -> URL {
+        // KHANDAQ (task 18, I8; DESIGN-spaces.md 3.1): the second space stages them in its temporary folder.
+        if OpenSpace.current != nil {
+            return SpaceFiles.appFolder("KhandaqVoice", staging: true)
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("KhandaqVoice", isDirectory: true)
@@ -30,8 +78,8 @@ final class GroupVoiceMessageRecorder: NSObject, AVAudioRecorderDelegate {
         cancelRecording()
 
         // KHANDAQ (Android parity): starting a recording pauses any playing voice note,
-        // keeping its resume position.
-        ChatVoiceMessagePlayer.shared.pauseActive()
+        // keeping its resume position. KHANDAQ (task 29): and a circle that plays with sound; nothing follows either.
+        PlayNext.recordingStarts()
 
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(
@@ -58,6 +106,8 @@ final class GroupVoiceMessageRecorder: NSObject, AVAudioRecorderDelegate {
 
         let audioRecorder = try AVAudioRecorder(url: url, settings: settings)
         audioRecorder.delegate = self
+        // KHANDAQ (redesign v2, C04): the levels of the live wave (currentLevel); the recorded file is the same.
+        audioRecorder.isMeteringEnabled = true
         audioRecorder.prepareToRecord()
 
         let started = audioRecorder.record()
@@ -71,6 +121,7 @@ final class GroupVoiceMessageRecorder: NSObject, AVAudioRecorderDelegate {
 
         recorder = audioRecorder
         outputURL = url
+        countStarted()
     }
 
     /// KHANDAQ (#voice-iphone11): discard the in-progress recording synchronously (slide-to-cancel or
@@ -82,6 +133,7 @@ final class GroupVoiceMessageRecorder: NSObject, AVAudioRecorderDelegate {
             rec.stop()
         }
         recorder = nil
+        countEnded()
         try? AVAudioSession.sharedInstance().setActive(false)
         if let url = outputURL {
             try? FileManager.default.removeItem(at: url)
@@ -101,6 +153,16 @@ final class GroupVoiceMessageRecorder: NSObject, AVAudioRecorderDelegate {
         guard let rec = recorder, !rec.isRecording else { return }
         let resumed = rec.record()
         VoiceDebugHUD.shared.log("▶︎ resumed ok=\(resumed ? "Y" : "N")")
+    }
+
+    /// KHANDAQ (redesign v2, C04): the level now for the live wave, 0...1 (VoiceRecordingLevels.level); nil while
+    /// paused or with no recording, so the wave stands still. Read on the recording timer's tick, on the main thread.
+    func currentLevel() -> Float? {
+        guard let rec = recorder, rec.isRecording else {
+            return nil
+        }
+        rec.updateMeters()
+        return VoiceRecordingLevels.level(decibels: rec.averagePower(forChannel: 0))
     }
 
     /// KHANDAQ (#voice-iphone11): finish the recording and deliver the FINALIZED file URL via the
@@ -124,6 +186,7 @@ final class GroupVoiceMessageRecorder: NSObject, AVAudioRecorderDelegate {
         let url = outputURL
         outputURL = nil
         self.recorder = nil
+        countEnded()
         let completion = finishCompletion
         finishCompletion = nil
 
@@ -221,6 +284,15 @@ struct VoiceRecordingClock {
         let end = pausedAt ?? date
         return max(0, end.timeIntervalSince(start) - pausedTotal)
     }
+
+    /// KHANDAQ (task 10, power P9): the longest hands-free recording. One forgotten in a pocket kept the microphone
+    /// and the app running for as long as the battery lasted; at the cap it pauses, with nothing lost or sent, and
+    /// goes no further.
+    static let handsFreeCap: TimeInterval = 15 * 60
+
+    func reachedHandsFreeCap(at date: Date) -> Bool {
+        return (elapsed(at: date) ?? 0) >= VoiceRecordingClock.handsFreeCap
+    }
 }
 
 /// TEMPORARY on-screen diagnostic overlay for voice-note send failures on real devices
@@ -252,7 +324,7 @@ final class VoiceDebugHUD {
     private lazy var titleLabel: UILabel = {
         let l = UILabel()
         l.text = "KHQVoice diag — tap to copy"
-        l.font = UIFont.boldSystemFont(ofSize: 10)
+        l.font = KQFont.font(.caption, weight: 600)
         l.textColor = UIColor(red: 0.2, green: 0.85, blue: 0.4, alpha: 1)
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
@@ -261,7 +333,7 @@ final class VoiceDebugHUD {
     private lazy var label: UILabel = {
         let l = UILabel()
         l.numberOfLines = 0
-        l.font = UIFont(name: "Menlo", size: 11) ?? UIFont.systemFont(ofSize: 11, weight: .medium)
+        l.font = KQFont.font(.mono)
         l.textColor = .white
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
@@ -327,7 +399,7 @@ final class VoiceDebugHUD {
     }
 
     @objc private func copyAndHide() {
-        UIPasteboard.general.string = lines.joined(separator: "\n")
+        AppPasteboard.current.string = lines.joined(separator: "\n")
         titleLabel.text = "copied ✓"
         hideWork?.cancel()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in

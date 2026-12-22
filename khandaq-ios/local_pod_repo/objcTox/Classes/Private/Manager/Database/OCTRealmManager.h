@@ -91,6 +91,15 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
  */
 - (void)removeNgcValueForKey:(NSString *)key;
 
+/**
+ * KHANDAQ (inbox #74): writes `values` and deletes `removedKeys` in ONE write transaction (a key in both is written), so
+ * the rows of an entry of the ledger of our group texts and of the ring that indexes it (OCTGroupOwnSentLedger) are all
+ * there or none is.
+ *
+ * @return YES only when the transaction committed and every row written reads back as written.
+ */
+- (BOOL)applyNgcValues:(NSDictionary<NSString *, NSString *> *)values removingKeys:(NSArray<NSString *> *)removedKeys;
+
 - (RLMResults *)objectsWithClass:(Class)class predicate:(NSPredicate *)predicate;
 
 - (void)addObject:(OCTObject *)object;
@@ -117,10 +126,23 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
 // locally only — never sent over Tox.
 - (OCTChat *)getOrCreateSavedMessagesChat;
 - (OCTMessageAbstract *)addSavedTextMessage:(NSString *)text toChat:(OCTChat *)chat;
+// KHANDAQ (16.12.2026): as above, kept under the msgV3 id `msgv3HashHex` (64 hex, the tag of an album's caption);
+// any other text keeps no id.
+- (OCTMessageAbstract *)addSavedTextMessage:(NSString *)text
+                               msgv3HashHex:(nullable NSString *)msgv3HashHex
+                                     toChat:(OCTChat *)chat;
 - (OCTMessageAbstract *)addSavedFileMessageWithPath:(NSString *)filePath
                                            fileName:(NSString *)fileName
                                            fileSize:(OCTToxFileSize)fileSize
                                             fileUTI:(nullable NSString *)fileUTI
+                                               toChat:(OCTChat *)chat;
+// KHANDAQ (task 30, docs/VIDEO-MESSAGES.md section 4): as above, kept under the 32-byte id `fileIdHex` (64 hex, a circle's
+// tag), as a file sent with that id keeps it; any other text keeps no id.
+- (OCTMessageAbstract *)addSavedFileMessageWithPath:(NSString *)filePath
+                                           fileName:(NSString *)fileName
+                                           fileSize:(OCTToxFileSize)fileSize
+                                            fileUTI:(nullable NSString *)fileUTI
+                                          fileIdHex:(nullable NSString *)fileIdHex
                                                toChat:(OCTChat *)chat;
 - (void)markMessageAsCaption:(OCTMessageAbstract *)message;
 - (nullable OCTChat *)chatWithGroupChatIdHex:(NSString *)chatIdHex;
@@ -168,6 +190,19 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
                                     tsrcvd:(UInt32)tsrcvd;
 
 /**
+ * KHANDAQ (16.12.2026, docs/MESSAGE-TIME-AND-EDITS.md 2.4.3): where a person's text stands in its chat, its
+ * sortTimestamp. One that came no later than 2 s after the start of the whole second it says it was written in
+ * (tssent, msgV3) came live and stands where it came; one that came later stands at that second (#H5), never later
+ * than it came. A text that says no second stands where it came.
+ *
+ * @param afterALiveRow The chat holds a text of the same person written in the same second that came live: a part of
+ *        a long text then stands after it, though it came past the window.
+ */
++ (NSTimeInterval)sortTimestampOfTextWrittenInSecond:(UInt32)tssent
+                                           arrivedAt:(NSTimeInterval)arrival
+                                       afterALiveRow:(BOOL)afterALiveRow;
+
+/**
  * KHANDAQ (caption above its own photo): a text this device sends, sorted at the moment it was sent.
  *
  * @param sentDateInterval The moment the text was sent, to the fraction of a second. tssent is the same
@@ -200,6 +235,19 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
 - (void)markGroupPendingMessageSent:(OCTMessageAbstract *)message messageId:(uint32_t)messageId;
 
 - (OCTMessageAbstract *)addGroupSystemMessageWithText:(NSString *)text inChat:(OCTChat *)chat;
+
+/// KHANDAQ (30.11.2026): a system row with the members it names and their keys (OCTMessageText.groupSystemPayload);
+/// nil or empty `payload` for a row that names no member.
+- (OCTMessageAbstract *)addGroupSystemMessageWithText:(NSString *)text
+                                              payload:(nullable NSString *)payload
+                                               inChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (task 31, docs/AUTO-DELETE.md 5.1 rule 8 and 5.2 rule 3): a service line of a timer in a chat with a person or
+ * a group: a system row (groupSystemMessage) that is never sent, never ends and names the change in `payload`
+ * (OCTAutoDeleteBook lineKey...); `text` is the line in English, for a reader that does not know the payload.
+ */
+- (OCTMessageAbstract *)addAutoDeleteLineWithText:(NSString *)text payload:(NSString *)payload inChat:(OCTChat *)chat;
 
 - (OCTMessageAbstract *)addGroupMessageWithFileName:(NSString *)fileName
                                            fileSize:(uint64_t)fileSize
@@ -287,10 +335,40 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
 - (NSArray<NSData *> *)groupHistorySyncPacketsForGroupNumber:(uint32_t)groupNumber
                                          packetFromMessage:(NSData *(^)(OCTMessageAbstract *message))packetBlock;
 
+/**
+ * KHANDAQ (inbox #137, docs/DESIGN-history-new-members.md): the text and file rows of the group from `since` on (Unix
+ * seconds), private and system rows included for the rules to leave out, in the order the chat shows them, each made
+ * into what `rowBlock` gives on the queue of the realm (nil leaves a row out). `rowBlock` reads the message only: it may
+ * not call back into the realm manager.
+ */
+- (NSArray *)groupNewMemberHistoryRowsForGroupNumber:(uint32_t)groupNumber
+                                               since:(NSTimeInterval)since
+                                      rowFromMessage:(id _Nullable (^)(OCTMessageAbstract *message))rowBlock;
+
+/// KHANDAQ (inbox #137, rule 21): the time of the oldest first-hand text or file of the group here; 0 when it has none.
+- (NSTimeInterval)oldestFirstHandGroupMessageDateForGroupNumber:(uint32_t)groupNumber;
+
+/**
+ * KHANDAQ (inbox #137): what `packetsBlock` makes of the message with this unique identifier, on the queue of the realm,
+ * as groupHistorySyncPacketsForGroupNumber:packetFromMessage: does for every row; empty when the message is gone.
+ */
+- (NSArray<NSData *> *)groupHistoryPacketsForMessageWithUniqueIdentifier:(NSString *)uniqueIdentifier
+                                                       packetsFromMessage:(NSArray<NSData *> *(^)(OCTMessageAbstract *message))packetsBlock;
+
 - (BOOL)groupTextMessageExistsInChat:(OCTChat *)chat
                            messageId:(uint32_t)messageId
                               peerId:(uint32_t)peerId
                                 text:(NSString *)text;
+
+/**
+ * KHANDAQ (29.11.2026): YES when the chat keeps a private message the member with `authorPubkeyHex` sent us with this
+ * very text. A history-sync record carries no private marker, so a client that serves its private rows (iOS before
+ * 0.2.40 did, f464d622) hands such a message out as group history; stored as a public row, its Reply and Quote would
+ * send the private words to every member.
+ */
+- (BOOL)groupPrivateTextMessageExistsInChat:(OCTChat *)chat
+                               authorPubkey:(NSString *)authorPubkeyHex
+                                       text:(NSString *)text;
 
 // KHANDAQ (#114): peer-agnostic dedup by (chat + messageId + text). NGC relays/re-delivers the same
 // logical message with the SAME messageId but a DIFFERENT (volatile) peerId, so the peerId-scoped
@@ -299,6 +377,15 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
 - (BOOL)groupTextMessageExistsInChat:(OCTChat *)chat
                            messageId:(uint32_t)messageId
                                 text:(NSString *)text;
+
+/**
+ * KHANDAQ (#48 packet copies): the public texts of the group kept under this message id that name `authorKeyHex` as
+ * their author, whatever their words: on the text as the history brought it (messageText.groupSenderPubkey), or on
+ * the row as toxcore gave it to a live one (groupPrivatePeerPubkey). Empty for an id of 0 or a key not of 64 digits.
+ */
+- (RLMResults *)groupPublicTextRowsInChat:(OCTChat *)chat
+                                messageId:(uint32_t)messageId
+                             authorKeyHex:(NSString *)authorKeyHex;
 
 // KHANDAQ (#42): persistent dedup that survives an app restart. History-sync re-delivers a message
 // with its ORIGINAL timestamp; matching chat + identical text + (near) the same dateInterval catches
@@ -338,6 +425,28 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
                                        groupMsgIdHashHex:(nullable NSString *)groupMsgIdHashHex
                                              dateInterval:(NSTimeInterval)dateInterval;
 
+/**
+ * KHANDAQ (inbox #74, spec B2): a text of ours that the group's history brought back under a key we had in the group
+ * before, which the ledger of what we sent proves ours (OCTGroupOwnSentLedger). It is stored as our own sent text: no
+ * sender, peer 0, delivered, not of the history, never waiting to go. `dateInterval` is when it went (the ledger's time,
+ * never later than now). `authorPubkeyHex`, the key it went under, stays on messageText.groupSenderPubkey: no other row
+ * of ours keeps one there, and the history sync never serves such a row (OCTNgcGroupHistSync).
+ */
+- (OCTMessageAbstract *)addGroupOwnRelayedMessageWithText:(NSString *)text
+                                                     type:(OCTToxMessageType)type
+                                                     chat:(OCTChat *)chat
+                                          authorPubkeyHex:(NSString *)authorPubkeyHex
+                                                messageId:(OCTToxMessageId)messageId
+                                             dateInterval:(NSTimeInterval)dateInterval;
+
+/**
+ * KHANDAQ (inbox #74, spec B2): a copy of a text of ours that a member's history brought before this device knew it as
+ * ours, stored as that member's, made ours where it is, as -addGroupOwnRelayedMessageWithText:... stores one.
+ */
+- (void)makeGroupSyncedMessageOwn:(OCTMessageAbstract *)message
+                  authorPubkeyHex:(NSString *)authorPubkeyHex
+                     dateInterval:(NSTimeInterval)dateInterval;
+
 - (RLMResults *)groupPeersForChatUniqueIdentifier:(NSString *)chatUniqueIdentifier;
 - (void)upsertGroupPeerForChat:(OCTChat *)chat peerId:(uint32_t)peerId peerName:(nullable NSString *)peerName;
 - (void)upsertGroupPeerForChat:(OCTChat *)chat peerId:(uint32_t)peerId peerName:(nullable NSString *)peerName peerRole:(OCTToxGroupRole)peerRole;
@@ -349,12 +458,71 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
 
 - (NSSet<NSString *> *)knownGroupMemberPublicKeyHexesForChat:(OCTChat *)chat;
 
+/**
+ * KHANDAQ (inbox #50): the members of a group as this device knew them, by key (OCTGroupMember).
+ */
+- (RLMResults *)groupMembersForChatUniqueIdentifier:(NSString *)chatUniqueIdentifier;
+
+/**
+ * KHANDAQ (inbox #50): keeps the members toxcore lists now, by key, in one write, and only what changed. Each entry
+ * has @"publicKeyHex" (64 hex) and, when known, @"name" (an empty one is no name), @"role" (`OCTToxGroupRole`) and
+ * @"online" (seen at `dateInterval` when YES). A member not kept yet is added.
+ */
+- (void)rememberGroupMembers:(NSArray<NSDictionary *> *)members forChat:(OCTChat *)chat at:(NSTimeInterval)dateInterval;
+
+/**
+ * KHANDAQ (inbox #50): the member was online until `dateInterval` (toxcore no longer lists them, they did not leave).
+ */
+- (void)noteGroupMemberSeenWithPublicKeyHex:(nullable NSString *)publicKeyHex
+                                    forChat:(OCTChat *)chat
+                                         at:(NSTimeInterval)dateInterval;
+
+/**
+ * KHANDAQ (inbox #50): the member left the group (said so, or was kicked): not one of its members any more.
+ */
+- (void)forgetGroupMemberWithPublicKeyHex:(nullable NSString *)publicKeyHex forChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.5, rule 2): writes into the row of the member with `publicKeyHex`
+ * in the chat whether they ask not to be shown online, when it changes. NO when the member has no row: nothing is
+ * written then.
+ */
+- (BOOL)setGroupMemberHidesOnline:(BOOL)hidesOnline
+          forChatUniqueIdentifier:(NSString *)chatUniqueIdentifier
+                     publicKeyHex:(NSString *)publicKeyHex;
+
+/// What the row of that member says; nil when the member has no row.
+- (nullable NSNumber *)groupMemberHidesOnlineForChatUniqueIdentifier:(NSString *)chatUniqueIdentifier
+                                                         publicKeyHex:(NSString *)publicKeyHex;
+
+/// KHANDAQ (PRS-02): the keys (64 hex, lower case, as the rows keep them) of the members of the chat whose rows say
+/// that they ask not to be shown online, in one read.
+- (NSArray<NSString *> *)groupMemberKeysHidingOnlineForChatUniqueIdentifier:(NSString *)chatUniqueIdentifier;
+
 - (NSUInteger)removeGroupSystemMessagesInChat:(OCTChat *)chat;
 
 - (NSUInteger)groupSystemMessageCountForChat:(OCTChat *)chat;
 - (void)setGroupPeerRole:(OCTToxGroupRole)peerRole peerId:(uint32_t)peerId chat:(OCTChat *)chat;
 - (void)setGroupNotificationsSilent:(BOOL)silent forChat:(OCTChat *)chat;
 - (void)setGroupPeerNotificationsSilent:(BOOL)silent peerId:(uint32_t)peerId chat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 7, rule 2): the members muted in a group, by their key in it (lowercase
+ * hex), kept with the profile. Every row of a peer with a muted key says it (peerNotificationsSilent), whichever peer
+ * number it has, and a row whose number another member takes says it no more. The first time a group is read, its
+ * mutes come from the rows that had them (kept by the peer number before).
+ */
+- (BOOL)isGroupMemberMutedWithPublicKeyHex:(NSString *)publicKeyHex chat:(OCTChat *)chat;
+- (void)setGroupMemberMuted:(BOOL)muted publicKeyHex:(NSString *)publicKeyHex chat:(OCTChat *)chat;
+- (NSSet<NSString *> *)groupMutedMemberKeysForChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8, rule 2): the chat of a group left with its history: it loses its
+ * group number (toxcore gives it to the next group) and is marked as left, in one write. -getOrCreateGroupChat... takes
+ * the mark off when the group is joined again.
+ */
+- (void)markGroupLeftKeepingHistoryForChat:(OCTChat *)chat;
+- (BOOL)isGroupLeftForChat:(OCTChat *)chat;
 - (void)setGroupPeerPrivateLastReadDateInterval:(NSTimeInterval)interval peerId:(uint32_t)peerId chat:(OCTChat *)chat;
 // KHANDAQ (#54): clear in-group private-message unread across the whole chat (all peer rows).
 - (void)markAllGroupPrivateThreadsReadForChat:(OCTChat *)chat dateInterval:(NSTimeInterval)interval;
@@ -362,7 +530,41 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
 - (nullable OCTGroupPeer *)groupPeerForChat:(OCTChat *)chat peerId:(uint32_t)peerId;
 - (void)removeGroupPeersForChat:(OCTChat *)chat notInPeerIds:(NSSet<NSNumber *> *)peerIds;
 - (void)updateGroupPeerCount:(int32_t)peerCount forChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (task 19A, PWR-02): the peers toxcore lists now, stored in one write that touches only what changed: a peer row
+ * that is new, renamed, given another role or key, or online over a minute after its last mark; the rows of the peers
+ * toxcore no longer lists; the count. A refresh that found the group as it was writes nothing, so it makes no new
+ * version of the profile and wakes no screen. Each entry has @"peerId", @"name", @"role" (`OCTToxGroupRole`),
+ * @"peerPublicKeyHex" and @"online"; a new row for a key takes the last name the key had in the chat (#101).
+ * Returns whether anything was written.
+ */
+- (BOOL)storeGroupPeers:(NSArray<NSDictionary *> *)entries
+                forChat:(OCTChat *)chat
+              peerCount:(int32_t)peerCount
+                 seenAt:(NSTimeInterval)dateInterval;
+
+/**
+ * KHANDAQ (task 19A, PWR-02): the topic, name, password, topic lock, peer limit, privacy and voice state toxcore has for
+ * the group, in one write and only when one of them changed, with the rules of the single updates above (a topic
+ * names a group that has no name yet; an empty name is no name).
+ */
+- (void)updateGroupMetadataForChat:(OCTChat *)chat
+                             topic:(nullable NSString *)topic
+                              name:(nullable NSString *)groupName
+                          password:(nullable NSString *)password
+                  topicLockEnabled:(BOOL)topicLockEnabled
+                         peerLimit:(int32_t)peerLimit
+                      privacyState:(OCTToxGroupPrivacyState)privacyState
+                        voiceState:(OCTToxGroupVoiceState)voiceState;
 - (void)updateGroupTopic:(nullable NSString *)topic forChat:(OCTChat *)chat;
+/// KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 29): the state of a group's photo and its JPEG (nil: none), written
+/// together in place of what the chat held. NO when the chat is gone or Realm did not take it.
+- (BOOL)setGroupPhotoSetAt:(uint64_t)setAt
+                      size:(uint32_t)size
+                      hash:(NSData *)hash
+                      jpeg:(nullable NSData *)jpeg
+                   forChat:(OCTChat *)chat;
 - (void)updateGroupName:(nullable NSString *)groupName forChat:(OCTChat *)chat;
 - (void)updateGroupPassword:(nullable NSString *)password forChat:(OCTChat *)chat;
 - (void)updateGroupTopicLockEnabled:(BOOL)enabled forChat:(OCTChat *)chat;
@@ -398,5 +600,33 @@ FOUNDATION_EXTERN NSString *OCTGroupFileBaseName(NSString *fileName);
                                           sender:(OCTFriend *)sender;
 
 - (OCTMessageAbstract *)addMessageCall:(OCTCall *)call;
+
+#pragma mark -  KHANDAQ (task 19 B) the marks of the chat list (OCTChatBadge, docs/DESIGN-chatlist-badges.md)
+
+/**
+ * The reaction mark of actor on message: replaced by one with emoji, or taken away when emoji is nil. A reaction that
+ * does not count (OCTChatBadgeRules) is passed with nil, so a mark it replaced goes.
+ */
+- (void)setChatBadgeReactionOnMessage:(OCTMessageAbstract *)message
+                                actor:(NSString *)actor
+                                emoji:(nullable NSString *)emoji;
+
+/// The mention mark of message, written by author; one per message.
+- (void)addChatBadgeMentionOnMessage:(OCTMessageAbstract *)message author:(NSString *)author;
+
+- (void)removeChatBadgeMentionOfMessage:(OCTMessageAbstract *)message;
+
+- (BOOL)hasChatBadgeMentionOnMessage:(OCTMessageAbstract *)message;
+
+/**
+ * Takes the marks of a chat away: those of the messages named (nil: of every message), of kind (0: of both kinds).
+ * Seen on the screen, Mark all as read, a message the log no longer has.
+ */
+- (void)removeChatBadgesInChatWithUniqueIdentifier:(NSString *)chatUniqueIdentifier
+                          messageUniqueIdentifiers:(nullable NSArray<NSString *> *)messageUniqueIdentifiers
+                                              kind:(NSInteger)kind;
+
+/// §2.3: a key blocked takes its marks, reactions and mentions, in every chat. actor in upper case.
+- (void)removeChatBadgesOfActor:(NSString *)actor;
 
 @end

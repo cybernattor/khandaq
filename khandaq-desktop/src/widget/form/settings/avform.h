@@ -47,10 +47,6 @@ public:
     AVForm(IAudioControl& audio_, CoreAV* coreAV_, CameraSource& camera_,
            IAudioSettings* audioSettings_, IVideoSettings* videoSettings_, Style& style);
     ~AVForm() override;
-    QString getFormName() final
-    {
-        return tr("Audio/Video");
-    }
 
 private:
     void getAudioInDevices();
@@ -62,6 +58,8 @@ private:
     void fillCameraModesComboBox();
     void fillScreenModesComboBox();
     void fillAudioQualityComboBox();
+    /** KHANDAQ (K5, X-2): High, Medium and Low in the language of the interface. */
+    void nameAudioQualities();
     int searchPreferredIndex();
 
     void createVideoSurface();
@@ -77,6 +75,9 @@ private slots:
     void on_playbackSlider_valueChanged(int sliderSteps);
     void on_cbEnableTestSound_stateChanged();
     void on_cbEnableMicTest_stateChanged();
+    void on_cbEchoCancellation_stateChanged();
+    void on_cbNoiseReduction_stateChanged();
+    void on_cbAutoMicLevel_stateChanged();
     void on_microphoneSlider_valueChanged(int sliderSteps);
     void on_audioThresholdSlider_valueChanged(int sliderSteps);
     void on_audioQualityComboBox_currentIndexChanged(int index);

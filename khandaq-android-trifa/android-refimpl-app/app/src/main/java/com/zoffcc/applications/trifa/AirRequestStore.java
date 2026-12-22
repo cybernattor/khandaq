@@ -51,6 +51,14 @@ final class AirRequestStore
     static final long NOT_ACCEPTED = -1L;
     /** TOX_MAX_FRIEND_REQUEST_LENGTH: toxcore never delivers more, the cap only guards the store. */
     static final int MAX_MESSAGE_LENGTH = 1016;
+    /**
+     * KHANDAQ (01.12.2026): the offers of members of groups answered on this device, declined or accepted, as
+     * {@link #offerKey}, oldest first. toxcore may hand an offer over again later, also after a restart: one answered
+     * asks nothing again (GroupContactExchange.onOffer).
+     */
+    static final String ANSWERED_OPTS_KEY = "air_answered_group_offers";
+    /** As many as the desktop keeps (LocalStore::answeredOfferLimit): the oldest answer goes first. */
+    static final int MAX_ANSWERED = 256;
 
     private static final String FIELD_PUBLIC_KEY = "public_key";
     private static final String FIELD_MESSAGE = "message";
@@ -245,6 +253,9 @@ final class AirRequestStore
     /** The requests we accepted, as Pending without their words; newest first, null until read. */
     private static List<Pending> acceptedCache = null;
     private static Object acceptedSource = null;
+    /** The offers answered (ANSWERED_OPTS_KEY), oldest first; null until read. */
+    private static List<String> answeredCache = null;
+    private static Object answeredSource = null;
     private static final CopyOnWriteArrayList<Listener> LISTENERS = new CopyOnWriteArrayList<>();
     private static ExecutorService writer = null;
     private static Handler mainHandler = null;
@@ -337,6 +348,29 @@ final class AirRequestStore
         }
     }
 
+    /**
+     * KHANDAQ (CNT-11, inbox #141): the offer from this key takes {@code name} for its member when it kept none (no name,
+     * or the label of the member's key): a name learned after the offer came. Kept and told like any other change;
+     * nothing happens when the offer is gone, has a name already, or {@code name} is none.
+     */
+    static void nameMember(String publicKey, String name)
+    {
+        final String json;
+        synchronized (LOCK)
+        {
+            final List<Pending> current = loadedLocked();
+            final List<Pending> named = withMemberNamed(current, publicKey, name);
+            if (named == current)
+            {
+                return;
+            }
+            cache = named;
+            json = encode(named);
+        }
+        persist(json);
+        notifyListeners();
+    }
+
     /** Drops requests from keys that are already contacts, such as one accepted on another path. */
     static void forget(Collection<String> knownPublicKeys)
     {
@@ -415,6 +449,54 @@ final class AirRequestStore
         persist(ACCEPTED_OPTS_KEY, json);
     }
 
+    /**
+     * KHANDAQ (01.12.2026): Decline on a card. The request goes as with {@link #remove}, and an offer of a member of a
+     * group is kept as answered: the same offer handed over again later waits for nothing ({@link #isAnswered}).
+     */
+    static Pending decline(String publicKey)
+    {
+        final Pending declined = remove(publicKey);
+        if (declined != null && declined.group != null)
+        {
+            markAnswered(declined.group);
+        }
+        return declined;
+    }
+
+    /** KHANDAQ (01.12.2026): keeps the offer of a member of a group as answered, declined or accepted. */
+    static void markAnswered(GroupOffer offer)
+    {
+        final String key = offer == null ? null : offerKey(offer.groupId, offer.memberKey, offer.nonce);
+        if (key == null)
+        {
+            return;
+        }
+        final String json;
+        synchronized (LOCK)
+        {
+            answeredCache = withAnswered(answeredLoadedLocked(), key, MAX_ANSWERED);
+            json = encodeAnswered(answeredCache);
+        }
+        persist(ANSWERED_OPTS_KEY, json);
+    }
+
+    /**
+     * KHANDAQ (01.12.2026): whether the offer of this member of the group with this nonce was answered on this device.
+     * Reads the database the first time; call it off the main thread.
+     */
+    static boolean isAnswered(String groupId, String memberKey, String nonce)
+    {
+        final String key = offerKey(groupId, memberKey, nonce);
+        if (key == null)
+        {
+            return false;
+        }
+        synchronized (LOCK)
+        {
+            return answeredLoadedLocked().contains(key);
+        }
+    }
+
     static void addListener(Listener listener)
     {
         if (listener != null)
@@ -457,6 +539,21 @@ final class AirRequestStore
             acceptedSource = source;
         }
         return acceptedCache;
+    }
+
+    private static List<String> answeredLoadedLocked()
+    {
+        final Object source = TrifaToxService.orma;
+        if (source == null)
+        {
+            return answeredCache == null ? Collections.<String>emptyList() : answeredCache;
+        }
+        if (answeredCache == null || answeredSource != source)
+        {
+            answeredCache = decodeAnswered(HelperGeneric.get_g_opts(ANSWERED_OPTS_KEY), MAX_ANSWERED);
+            answeredSource = source;
+        }
+        return answeredCache;
     }
 
     private static void persist(final String jsonOrNull)
@@ -516,6 +613,56 @@ final class AirRequestStore
 
     // ---- pure list rules (unit tested) ----
 
+    /** Whether {@code name} names the member of this key: something is left of it once cleaned, and not their key's label. */
+    static boolean isMemberName(String name, String memberKey)
+    {
+        // The label first: cleaning takes its "#" away, and what is left of it would pass for a name.
+        if (name == null || NameRules.isKeyLabel(name, memberKey))
+        {
+            return false;
+        }
+        final String cleaned = NameRules.sanitizeIncomingName(name);
+        return !cleaned.isEmpty() && !NameRules.isKeyLabel(cleaned, memberKey);
+    }
+
+    /** Whether an offer kept no name for its member (none, or the label of their key: the card shows the label then). */
+    static boolean memberUnnamed(GroupOffer offer)
+    {
+        return offer != null && !isMemberName(offer.memberName, offer.memberKey);
+    }
+
+    /**
+     * The list with the offer from this key naming its member {@code name} (cleaned), when it kept none; the same list
+     * when nothing changes: no such offer, a name kept already, or {@code name} is none.
+     */
+    static List<Pending> withMemberNamed(List<Pending> current, String publicKey, String name)
+    {
+        final Pending probe = Pending.of(publicKey, "", 0);
+        if (current == null || probe == null)
+        {
+            return current;
+        }
+        for (int i = 0; i < current.size(); i++)
+        {
+            final Pending existing = current.get(i);
+            if (!existing.publicKey.equals(probe.publicKey))
+            {
+                continue;
+            }
+            final GroupOffer offer = existing.group;
+            if (offer == null || !memberUnnamed(offer) || !isMemberName(name, offer.memberKey))
+            {
+                return current;
+            }
+            final List<Pending> next = new ArrayList<>(current);
+            next.set(i, new Pending(existing.publicKey, existing.message, existing.receivedMs,
+                                    new GroupOffer(offer.address, offer.groupId, offer.memberKey, offer.nonce,
+                                                   NameRules.sanitizeIncomingName(name), offer.groupName)));
+            return Collections.unmodifiableList(next);
+        }
+        return current;
+    }
+
     /** The list with the request added: one entry per key, newest first, at most MAX_REQUESTS. */
     static List<Pending> withAdded(List<Pending> current, Pending incoming)
     {
@@ -573,6 +720,93 @@ final class AirRequestStore
         final Pending probe = Pending.of(publicKey, "", 0);
         final Pending mark = probe == null ? null : find(accepted, probe.publicKey);
         return mark == null ? NOT_ACCEPTED : mark.receivedMs;
+    }
+
+    /**
+     * KHANDAQ (01.12.2026): one offer of a member of a group, the same in every copy of it: "group:member:nonce", the
+     * group's id in lower case, the member's key in upper case, the nonce in lower case. Null when one is not whole.
+     */
+    static String offerKey(String groupId, String memberKey, String nonce)
+    {
+        if (groupId == null || memberKey == null || nonce == null)
+        {
+            return null;
+        }
+        final String group = groupId.trim().toLowerCase(Locale.ROOT);
+        final String member = memberKey.trim().toUpperCase(Locale.ROOT);
+        final String marker = nonce.trim().toLowerCase(Locale.ROOT);
+        if (group.isEmpty() || group.indexOf(':') >= 0 || !PUBLIC_KEY.matcher(member).matches()
+            || !NONCE.matcher(marker).matches())
+        {
+            return null;
+        }
+        return group + ":" + member + ":" + marker;
+    }
+
+    /** KHANDAQ (01.12.2026): the answered offers with this one last, at most {@code max}: the oldest go first. */
+    static List<String> withAnswered(List<String> current, String key, int max)
+    {
+        final List<String> next = new ArrayList<>(current.size() + 1);
+        for (String kept : current)
+        {
+            if (!kept.equals(key))
+            {
+                next.add(kept);
+            }
+        }
+        next.add(key);
+        while (next.size() > max)
+        {
+            next.remove(0);
+        }
+        return Collections.unmodifiableList(next);
+    }
+
+    static String encodeAnswered(List<String> answered)
+    {
+        final JsonArray array = new JsonArray();
+        for (String key : answered)
+        {
+            array.add(key);
+        }
+        return array.toString();
+    }
+
+    /** Reads what {@link #encodeAnswered} wrote, at most {@code max}. Damaged entries are skipped, never fatal. */
+    static List<String> decodeAnswered(String json, int max)
+    {
+        List<String> result = Collections.emptyList();
+        if (json == null || json.trim().isEmpty())
+        {
+            return result;
+        }
+        final JsonElement root;
+        try
+        {
+            root = JsonParser.parseString(json);
+        }
+        catch (RuntimeException e)
+        {
+            return result;
+        }
+        if (!root.isJsonArray())
+        {
+            return result;
+        }
+        for (JsonElement element : root.getAsJsonArray())
+        {
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
+            {
+                continue;
+            }
+            final String[] parts = element.getAsString().split(":", -1);
+            final String key = parts.length == 3 ? offerKey(parts[0], parts[1], parts[2]) : null;
+            if (key != null)
+            {
+                result = withAnswered(result, key, max);
+            }
+        }
+        return result;
     }
 
     static List<Pending> without(List<Pending> current, Collection<String> publicKeys)

@@ -7,4 +7,18 @@
 
 @interface OCTSubmanagerBootstrapImpl : NSObject <OCTSubmanagerBootstrap, OCTSubmanagerProtocol>
 
+/// KHANDAQ (NET-04, docs/NETWORK.md rule 7): toxcore runs with an IPv6 socket (Use IPv6, OCTToxOptions.ipv6Enabled).
+/// Off, a pass hands it IPv4 addresses alone, as the desktop and Android do. YES until the manager sets it, before its
+/// first pass.
+@property (assign, atomic) BOOL ipv6Enabled;
+
+/// KHANDAQ (docs/NETWORK.md rule 7): toxcore goes through a proxy, SOCKS5 or HTTP (OCTToxOptions.proxyType). A pass
+/// then hands it each node's IPv4 address, and its IPv6 one only for a node without IPv4. NO until the manager sets it,
+/// before its first pass.
+@property (assign, atomic) BOOL proxied;
+
+/// KHANDAQ (NET-02, docs/NETWORK.md rule 48): the manager holds the network (a proxy switched on that cannot be used):
+/// no pass runs, whatever asks for one. NO until the manager sets it, before its first pass.
+@property (assign, atomic) BOOL networkHeld;
+
 @end

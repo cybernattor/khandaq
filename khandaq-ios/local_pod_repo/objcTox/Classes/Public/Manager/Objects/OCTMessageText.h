@@ -57,8 +57,23 @@
  * lookup can legitimately answer with a different person. On a history-synced row this is an
  * UNSIGNED claim made by the peer that relayed it — it is what the signature check is checked
  * AGAINST, never evidence on its own.
+ *
+ * KHANDAQ (inbox #74): one row of ours has it too, a text of ours the group's history brought back under a key we had
+ * in the group before, as the ledger of what we sent proves (OCTRealmManager -addGroupOwnRelayedMessageWithText:...):
+ * the key it went under. Our rows sent from here keep none.
  */
 @property (nullable) NSString *groupSenderPubkey;
+
+/**
+ * KHANDAQ (30.11.2026, system rows): on a local system row of a group (OCTMessageAbstract.groupSystemMessage) that names
+ * members, what the row is made of, as JSON (OCTSubmanagerGroupsImpl +groupSystemPayloadWithFormatKey:names:publicKeys:):
+ * {"format": "<key in Localizable.strings>", "names": [{"key": "<public key in the group, upper-case hex, or empty>",
+ * "name": "<the name then>"}], "v": 1}, one name per placeholder, in the order of the arguments. The app draws the row
+ * from it, each name where its placeholder stands and opening that member by the key; `text` keeps the row as words
+ * for everything else. nil on older rows and on rows that name no member. Written on this device only: the group's
+ * history never carries a system row.
+ */
+@property (nullable) NSString *groupSystemPayload;
 
 /**
  * Count of hist-sync delivery confirmations for outgoing group messages.

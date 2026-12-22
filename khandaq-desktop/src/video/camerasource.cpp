@@ -26,6 +26,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 #pragma GCC diagnostic pop
 }
+#include "callvideomode.h"
 #include "cameradevice.h"
 #include "camerasource.h"
 #include "videoframe.h"
@@ -127,6 +128,10 @@ CameraSource::CameraSource(Settings& settings_)
  */
 void CameraSource::setupDefault()
 {
+    // KHANDAQ (CALL-04, 13.12.2026): a stand-in lists no device.
+    if (standIn.load()) {
+        return;
+    }
     QString deviceName_ = CameraDevice::getDefaultDeviceName(settings);
     bool isScreen = CameraDevice::isScreen(deviceName_);
     VideoMode mode_ = VideoMode(settings.getScreenRegion());
@@ -135,6 +140,16 @@ void CameraSource::setupDefault()
     } else {
         mode_ = VideoMode(settings.getCamVideoRes());
         mode_.FPS = settings.getCamVideoFPS();
+        // KHANDAQ (calls video, 30.11.2026): the user chose no mode (Settings > Video): not what
+        // the device gives, often 1080p, but 640x480 or 720p at 30 fps (CallVideoMode).
+        // A camera that lists no modes opens as before.
+        if (mode_.width <= 0 || mode_.height <= 0) {
+            const VideoMode preferred =
+                CallVideoMode::preferred(CameraDevice::getVideoModes(deviceName_));
+            if (preferred.width > 0 && preferred.height > 0) {
+                mode_ = preferred;
+            }
+        }
     }
 
     setupDevice(deviceName_, mode_);
@@ -177,7 +192,23 @@ void CameraSource::setupDevice(const QString& deviceName_, const VideoMode& mode
 
 bool CameraSource::isNone() const
 {
-    return isNone_;
+    return isNone_ && !standIn.load();
+}
+
+void CameraSource::setStandIn(VideoSource* standIn_)
+{
+    QWriteLocker locker{&deviceMutex};
+    QObject::disconnect(standInFrames);
+    QObject::disconnect(standInStops);
+    standIn = standIn_;
+    if (!standIn_) {
+        return;
+    }
+    // Direct: the frames come out on the thread the stand-in sends them on, as a device's on its
+    // stream's.
+    standInFrames = connect(standIn_, &VideoSource::frameAvailable,
+                            [this](std::shared_ptr<VideoFrame> frame) { emit frameAvailable(frame); });
+    standInStops = connect(standIn_, &VideoSource::sourceStopped, [this]() { emit sourceStopped(); });
 }
 
 CameraSource::~CameraSource()
@@ -225,6 +256,14 @@ void CameraSource::subscribe()
     QWriteLocker locker{&deviceMutex};
 
     ++subscriptions;
+    if (VideoSource* const made = standIn.load()) {
+        if (subscriptions == 1) {
+            // On the stand-in's own thread, which a call that comes in is not on: a camera of the
+            // walks starts a timer there.
+            QMetaObject::invokeMethod(made, [made] { made->subscribe(); }, Qt::AutoConnection);
+        }
+        return;
+    }
     openDevice();
 }
 
@@ -233,6 +272,12 @@ void CameraSource::unsubscribe()
     QWriteLocker locker{&deviceMutex};
 
     --subscriptions;
+    if (VideoSource* const made = standIn.load()) {
+        if (subscriptions == 0) {
+            QMetaObject::invokeMethod(made, [made] { made->unsubscribe(); }, Qt::AutoConnection);
+        }
+        return;
+    }
     if (subscriptions == 0) {
         closeDevice();
     }
@@ -250,7 +295,8 @@ void CameraSource::openDevice()
     }
 
     QWriteLocker locker{&streamMutex};
-    if (subscriptions == 0) {
+    // KHANDAQ (CALL-04, 13.12.2026): never a device while a stand-in is set.
+    if (subscriptions == 0 || standIn.load()) {
         return;
     }
 

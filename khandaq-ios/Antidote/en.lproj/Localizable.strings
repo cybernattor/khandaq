@@ -7,23 +7,8 @@
 */
 
 /* Login screen text */
-"login_or_label" = "or";
-/* Login screen text */
-"create_account" = "Create account";
-/* Login screen text */
 "import_profile" = "Import profile";
-/* Import profile instruction steps (Figma) */
-"import_step_1" = "Send the .tox file to your device (using email, Dropbox, or another method)";
-"import_step_2" = "Tap \"Open\"";
-"import_step_3" = "Choose Khandaq from the list of available apps";
-"import_step_4" = "Check the new profile name and tap OK";
 /* Onboarding walkthrough (Figma) */
-"onboarding_no_number_title" = "No phone number";
-"onboarding_no_number_subtitle" = "Sign up for the messenger with no need to link a phone number";
-"onboarding_encryption_title" = "Strong encryption";
-"onboarding_encryption_subtitle" = "All messages are encrypted with the Tox protocol and are accessible to no one but you and the recipient";
-"onboarding_decentralized_title" = "Just you and the recipient";
-"onboarding_decentralized_subtitle" = "Your messages are not stored on servers. Enjoy full decentralization";
 "onboarding_next" = "Next";
 "onboarding_create_account" = "Create account";
 "contacts_copy_myid" = "Copy ID";
@@ -32,83 +17,34 @@
 /* Password field */
 "password" = "Password";
 /* Login button */
-"log_in" = "Log in";
-/* Login screen text */
-"create_profile" = "Create profile";
-"create_account_screen_title" = "Create profile";
-/* Login screen text */
-"import_to_khandaq" = "Import to Khandaq";
-/* Login screen text */
-"create_account_username_title" = "How contacts will see you?";
-/* Login screen text */
-"create_account_username_placeholder" = "Username";
-/* Login screen text */
-"create_account_profile_title" = "How to call this profile?";
-/* Login screen text */
-"create_account_profile_placeholder" = "Profile name";
-/* Login screen text */
-"create_account_profile_hint" = "e.g. Home, iPhone";
-/* Login screen text */
-"set_password_title" = "Set Password";
-/* Login screen text */
-"set_password_hint" = "Password is required to protect your data. Use at least 8 characters with letters and numbers. Keep it safe: once lost, it cannot be restored.";
-/* Login button */
 "create_account_next_button" = "Next";
 /* Login button */
 "create_account_go_button" = "Go";
-/* Default status message */
-"default_user_status_message" = "Khandaq is Tox";
 
 /* PIN screen text */
-"pin_enter_to_unlock" = "Enter your PIN to unlock";
+"pin_enter_to_unlock" = "Enter your PIN";
 /* PIN screen text */
-"pin_set" = "Set PIN";
+"pin_set" = "Set a PIN";
 /* PIN screen text */
-"pin_confirm" = "Confirm PIN";
+"pin_confirm" = "Repeat the PIN";
 /* PIN screen error */
-"pin_do_not_match" = "PINs did not match. Try again";
+"pin_do_not_match" = "The PINs do not match. Set it again.";
 /* PIN screen error */
-"pin_incorrect" = "Incorrect PIN";
+"pin_incorrect" = "Wrong PIN.";
 /* PIN pad delete key */
 "pin_delete" = "Delete";
-/* PIN screen error details */
-"pin_failed_attempts" = "Failed attempts: %@";
 /* PIN screen message shown on log out */
 "pin_logout_message" = "Too many failed attempts. You have been logged out.";
-/* PIN screen text shown while entering is blocked after too many failed attempts */
-"pin_locked_out" = "PIN entry is blocked";
-/* PIN screen details, %@ is the remaining time */
-"pin_locked_out_remaining" = "Try again in %@";
 /* PIN screen screen */
 "pin_enabled" = "Enable PIN";
 /* PIN screen screen */
-"pin_touch_id_enabled" = "Enable Touch ID";
-"pin_face_id_enabled" = "Enable Face ID";
 "pin_biometrics_unavailable" = "Biometric unlock is not available on this device.";
 "pin_biometrics_failed" = "Biometric authentication failed. Try again or use your PIN.";
 /* PIN screen screen */
-"pin_description" = "Prevent unauthorized access to Khandaq with a PIN.";
-/* PIN screen screen */
 "pin_touch_id_description" = "Use your fingerprint as an alternative to entering a PIN.";
-/* PIN screen screen */
-"pin_lock_timeout" = "Lock Timeout";
-/* PIN screen screen */
-"pin_lock_immediately" = "Immediately";
-/* PIN screen screen */
-"pin_lock_30_seconds" = "30 Seconds";
-/* PIN screen screen */
-"pin_lock_1_minute" = "1 Minute";
-/* PIN screen screen */
-"pin_lock_2_minutes" = "2 Minutes";
-/* PIN screen screen */
-"pin_lock_5_minutes" = "5 Minutes";
 
 /* Label shown when connecting to Tox network */
 "connecting_label" = "Connecting...";
-"conn_state_offline" = "No connection";
-"conn_state_connected" = "Online";
-"conn_state_weak" = "Weak connection";
-"conn_state_stable" = "Connection stable";
 "conn_quality_strong" = "strong";
 "conn_quality_medium" = "medium";
 "conn_quality_weak" = "weak";
@@ -118,21 +54,16 @@
 "contacts_title" = "Contacts";
 /* Tab name and screen name */
 "chats_title" = "Chats";
-"chat_filter_groups" = "Groups";
 "chat_filter_favorites" = "Favorites";
 "chat_filter_add_favorite" = "Add to favorites";
 "chat_filter_remove_favorite" = "Remove from favorites";
-"theme_toggle_accessibility" = "Toggle dark mode";
 "voice_recording_cancel" = "Cancel";
 "voice_recording_send" = "Send voice message";
 "voice_recording_pause" = "Pause recording";
 "voice_recording_resume" = "Resume recording";
-"voice_recording_slide_to_cancel" = "‹ slide to cancel";
+"voice_recording_lock" = "Lock";
 "voice_recording_slide_hint" = "‹ cancel   ⌃ lock";
 "voice_recording_release_to_cancel" = "Release to cancel";
-"global_search_placeholder" = "Search all chats and messages";
-"global_search_section_chats" = "Contacts and groups:";
-"global_search_section_messages" = "Messages:";
 "global_search_no_results" = "Nothing found";
 /* Tab name and screen name */
 "settings_title" = "Settings";
@@ -180,7 +111,6 @@
 "add_contact_use_qr_gallery" = "QR code from gallery";
 "add_contact_paste" = "Paste from clipboard";
 "add_contact_paste_short" = "Paste";
-"add_contact_help_text" = "Paste your friend's ID in the field above, or tap a QR-code button to scan their code with the camera.";
 /* Add contat placeholder text */
 "add_contact_default_message_title" = "Message";
 /* Add contat default text sended to contact */
@@ -207,41 +137,27 @@
 "qr_my_id_subtitle" = "Friends can message you by scanning your QR code";
 /* User public key text */
 "public_key" = "Public Key";
-/* Share Tox ID text */
-"show_qr" = "Show QR";
 /* Profile menu item / screen name */
 "profile_details" = "Profile Details";
-/* Profile button */
-"logout_button" = "Log Out";
 
 /* QR code screen button */
 "qr_close_button" = "Close";
 
-/* Chat screen placeholder */
-"chat_no_chats" = "Your chats will appear here. Write first or reply to a message to start chatting.";
+/* Scan QR: the line under the camera, as on Android (qr_scan_hint) */
+"qr_scan_hint" = "Point the camera at a QR code";
+
 /* Chats screen message text */
 "chat_outgoing_file" = "Outgoing file:";
 /* Chats screen message text */
 "chat_incoming_file" = "Incoming file:";
-/* Chats screen message text */
-"chat_call_finished" = "Call finished";
-/* Chats screen message text */
-"chat_unanwered_call" = "Unanswered call";
 /* Chat button */
 "chat_send_button" = "Send";
-/* Chat notification toast */
-"chat_new_messages" = "New messages";
-/* Chat call information */
-"chat_call_message" = "Call, ";
-/* Chat call information */
-"chat_missed_call_message" = "Missed call";
 /* Item present in the menu on long press on message */
 "chat_more_menu_item" = "More";
 /* Message shown on chat list when contact is typing */
 "chat_is_typing_text" = "is typing...";
 "chat_draft_prefix" = "Draft: %@";
 /* Text shown in chat when there are undelivered faux offline messages */
-"chat_pending_faux_offline_messages" = "Messages and files will be delivered when your contact comes online. A push notification was sent to wake their device.";
 
 /* Status message */
 "status_offline" = "Offline";
@@ -269,62 +185,57 @@
 "settings_about" = "About";
 /* Settings menu / screen name */
 "settings_faq" = "FAQ";
-/* Settings menu / screen name */
-"settings_advanced_settings" = "Advanced Settings";
 /* About screen menu */
-"settings_khandaq_version" = "Khandaq Version";
+"settings_khandaq_version" = "Version";
 /* About screen menu */
-"settings_khandaq_build" = "Khandaq Build";
+"settings_khandaq_build" = "Build";
 /* About screen menu */
 "settings_website" = "Website";
 /* About screen menu */
-"settings_toxcore_version" = "Toxcore Version";
+"settings_toxcore_version" = "Toxcore version";
 /* About screen menu */
-"settings_acknowledgements" = "Acknowledgements";
+"settings_acknowledgements" = "Licenses";
 /* Settings screen menu */
 "settings_autodownload_images" = "Download attachments";
 /* Settings screen menu */
-"settings_autodownload_images_description" = "Automatically download incoming files.";
 "settings_longer_bg_mode" = "Longer background mode";
-"settings_longer_bg_mode_description" = "Messages get more time to go out after you leave the app, but the notification server learns which network this phone is on.";
-"settings_profile_backup_description" = "Export or import your Tox profile (.tox). Only your ID and contacts are included; chat history is not transferred.";
+"settings_longer_bg_mode_description" = "Messages get more time to go out after you leave the app, but the notification server learns which network this device is on.";
 "settings_import_profile_invalid_file" = "The selected file is not a valid Tox profile (.tox).";
 /* Settings screen menu */
-"settings_dark_theme" = "Dark theme";
-"settings_notifications_message_preview" = "Notification Preview";
 "settings_group_system_messages" = "Group system messages";
-"settings_group_system_messages_description" = "Show join/leave and other system lines in group chats.";
-/* Settings screen menu */
-"settings_notifications_description" = "When application goes to background, you will still receive notifications up to 10 minutes.";
 /* Settings screen menu */
 "settings_udp_enabled" = "Use UDP";
-"settings_call_audio_vpio" = "Echo and volume correction";
+"settings_call_on_top" = "Keep the call on top";
+"settings_call_on_top_detail" = "A video call stays on the screen in picture in picture while you use other apps.";
+"settings_call_audio_vpio" = "Echo and noise reduction";
+"settings_call_audio_vpio_detail" = "Apple's voice processing takes the sound of the speaker and steady noise out of your microphone. Applies from the next call.";
+"settings_call_agc" = "Automatic microphone level";
+"settings_call_agc_detail" = "Raises a quiet voice and lowers a loud one. Works with echo cancellation on. Applies from the next call.";
+"settings_call_quality" = "Audio quality";
+"settings_call_quality_high" = "High";
+"settings_call_quality_medium" = "Medium";
+"settings_call_quality_low" = "Low";
+"settings_call_quality_note" = "Higher quality sounds clearer and uses more data. Applies from the next call.";
+"settings_call_camera" = "Camera resolution";
+"settings_call_camera_standard" = "Standard";
+"settings_call_camera_hd" = "HD";
+"settings_call_camera_note" = "How sharp your picture is in video calls. HD needs a faster connection.";
 /* Advanced settings, UDP restart confirmation */
 "settings_udp_restart_title" = "Restart Required";
 "settings_udp_restart_enable_message" = "UDP is experimental on iOS and may cause crashes. The app will restart to apply this setting. Stay in Khandaq until restart completes.";
 "settings_udp_restart_disable_message" = "The app will restart to apply network settings. Stay in Khandaq until restart completes.";
 "settings_udp_restart_confirm" = "Restart";
 "settings_udp_restart_failed_message" = "Could not restart the network stack. Tap OK to try again.";
-/* Settings screen menu */
-"settings_restore_default" = "Restore default settings";
+/* KHANDAQ (task 19C, NET-06): Settings, Network: Restore default network settings, done. */
+"air_settings_network_restored" = "Network settings restored";
 /* Settings screen autodownload images option */
 "settings_never" = "Never";
 /* Settings screen autodownload images option */
-"settings_wifi" = "Wi-Fi";
-/* Settings screen autodownload images option */
-"settings_using_wifi" = "Using Wi-Fi";
+"settings_using_wifi" = "Wi-Fi only";
 /* Settings screen autodownload images option */
 "settings_always" = "Always";
 /* Profile settings menu */
 "change_password" = "Change Password";
-/* Profile settings menu */
-"delete_password" = "Delete Password";
-/* Profile settings menu */
-"old_password" = "Old Password";
-/* Change password text */
-"new_password" = "New Password";
-/* Change password text */
-"repeat_password" = "Repeat Password";
 /* Change password button */
 "change_password_done" = "Done";
 /* Change password error */
@@ -342,7 +253,6 @@
 "photo_from_photo_library" = "Photo Library";
 /* Attachment menu items (Figma) */
 "attach_gallery" = "Gallery";
-"attach_audio" = "Audio";
 "attach_file" = "File";
 "attach_location" = "Location";
 /* Error while converting avatar image */
@@ -351,35 +261,9 @@
 "file_send_to_contact" = "Send to contact";
 "file_send_to_group" = "Send to group";
 "group_select_no_groups" = "No groups yet";
-"share_extension_preparing" = "Preparing share...";
-"share_extension_open_app" = "Opening Khandaq...";
-"share_extension_failed" = "Could not share to Khandaq";
 
 /* Profile menu item */
 "export_profile" = "Export profile";
-/* Profile menu item */
-"delete_profile" = "Delete Profile";
-/* Delete profile confirmation */
-"delete_profile_confirmation_title_1" = "Delete this profile?";
-/* Delete profile confirmation */
-"delete_profile_confirmation_title_2" = "Are you sure?";
-/* Delete profile confirmation */
-"delete_profile_confirmation_message" = "This operation cannot be undone";
-
-/* Call screen text */
-"call_incoming" = "Incoming call";
-/* Call screen text */
-"call_ended" = "Call ended";
-/* Call screen text */
-"call_reaching" = "Reaching...";
-
-/* File message text */
-"chat_file_cancelled" = "Cancelled";
-"chat_file_download_failed" = "Download failed";
-/* File message text */
-"chat_waiting" = "Waiting...";
-/* File message text */
-"chat_paused" = "Paused";
 
 /* Deleting chat confirmation */
 "delete_chat_title" = "Delete this chat and message history?";
@@ -405,7 +289,15 @@
 "nav_edit_done" = "Done";
 "message_edit_save" = "Save";
 "chat_edit_too_long" = "Too long to change: shorten the text, or send it as a new message.";
+"chat_edit_expired" = "Too late to change: a message can be changed for 48 hours after it is sent. Your words stay in the field to send as a new message.";
+"chat_edit_gone" = "This message was deleted. Your words stay in the field to send as a new message.";
+"chat_edit_bar_title" = "Editing";
 "message_edited_marker" = "edited";
+"air_edit_history_title" = "Edit history";
+"air_edit_history_original" = "Original, %@";
+"air_edit_history_gap" = "Some versions in between were not kept.";
+"air_edit_history_not_kept" = "Earlier versions of this message were not kept on this device.";
+"air_edit_history_copied" = "Copied to clipboard";
 "group_msg_sender_unverified" = "Relayed from history, sender not verified";
 /* Delete button */
 "alert_delete" = "Delete";
@@ -413,11 +305,6 @@
 "alert_cancel" = "Cancel";
 /* OK button */
 "alert_ok" = "OK";
-
-/* Error while creating new profile */
-"login_enter_username_and_profile" = "Please enter both username and profile name.";
-/* Error while creating new profile */
-"login_profile_already_exists" = "Profile with given name already exists";
 
 /* General error title */
 "error_title" = "Error";
@@ -435,18 +322,36 @@
 "video_send_preparing" = "Preparing video...";
 "media_pick_loading" = "Getting the files from the library...";
 "video_send_preparation_failed" = "Could not prepare video for sending.";
-"video_send_too_large" = "Video is too large (max 500 MB).";
 "video_send_busy" = "Another video is still being prepared. Please wait.";
 "video_send_too_long" = "Video is too long (max 10 minutes).";
 "video_send_cancel" = "Cancel";
 "file_transfer_stalled" = "File transfer stalled. You can cancel and try again.";
-"media_send_button" = "Send";
 "media_send_caption_hint" = "Add a caption...";
 "media_send_counter_format" = "%1$d / %2$d";
+"media_send_chosen_format" = "Chosen: %1$d of %2$d";
 /* KHANDAQ (tester 8264/8265): the send preview: more items, and the pencil's menu for a photo */
 "media_send_add_more" = "Add photos or videos";
 "media_edit_crop" = "Crop and rotate";
 "media_edit_markup" = "Draw and add text";
+/* KHANDAQ (09.12.2026): the crop editor of a photo to send (TOCropViewController) in our words: Original is the
+   photo's own proportions in its sheet of aspect ratios; Set back names its button that puts the crop back as it was */
+"media_crop_original" = "Original";
+"media_crop_set_back" = "Set back";
+/* KHANDAQ (media albums, DESIGN-media-albums.md): the send preview, the grid, its menu and the viewer */
+"media_album_group_switch" = "Group";
+"media_album_limit" = "Up to 20 photos and videos at once";
+"media_album_caption_too_long" = "The caption is too long: shorten it";
+"media_album_counter_format" = "%1$d of %2$d";
+"media_album_sending_format" = "Sending: %1$d of %2$d, %3$d%%";
+"media_album_received_format" = "Received: %1$d of %2$d";
+"media_album_not_sent_format" = "Not sent: %1$d";
+"media_album_copy_caption" = "Copy caption";
+"media_album_save_all" = "Save all";
+"media_album_download_all" = "Download all";
+"media_album_show_all" = "Show all";
+"media_send_remove" = "Remove";
+"media_send_reorder_hint" = "Drag to change the order";
+"media_send_summary_format" = "%1$@, %2$@";
 /* Error */
 "error_wrong_password_title" = "Wrong password";
 /* Error */
@@ -488,15 +393,11 @@
 "error_status_message_too_long" = "Status message is too long";
 
 /* Error */
-"error_contact_request_too_long" = "Message is too long";
-/* Error */
 "error_contact_request_no_message" = "No message specified";
 /* Error */
 "error_contact_request_own_key" = "Cannot add myself to contact list";
 /* Error */
 "error_contact_request_already_sent" = "Request already sent. If the other person did not receive it, ensure both are online and try again";
-/* Error */
-"error_contact_request_bad_checksum" = "The ID has a typo or was not copied whole. Copy it again.";
 /* Error */
 "error_contact_request_new_nospam" = "This contact has a new antispam: check the ID again";
 
@@ -524,8 +425,6 @@
 /* Error while using color theme */
 "theme_error_cannot_open" = "Cannot open theme, wrong format";
 
-/* Tab chats badge ending */
-"accessibility_chats_ending" = "unread chats";
 /* Avatar button label in settings */
 "accessibility_avatar_button_label" = "Avatar";
 /* Avatar button hint in settings */
@@ -546,33 +445,20 @@
 "accessibility_show_copy_hint" = "Shows copy menu.";
 /* Tap to edit value hint */
 "accessibility_edit_value_hint" = "Edits value.";
-/* Incoming message label */
-"accessibility_incoming_message_label" = "Message";
-/* Outgoing message label */
-"accessibility_outgoing_message_label" = "Your message";
 
 /* NGC groups */
-"group_add_button" = "Add group";
 "group_create_public" = "Create public group";
 "group_create_private" = "Create private group";
 "group_create_private_hint" = "Set a password so only invited members can join.";
 "group_create_private_failed" = "Could not create private group.";
-"group_join_by_id" = "Join by chat ID";
 "group_name_placeholder" = "Group name";
-"group_chat_id_placeholder" = "64-character chat ID";
-"group_join_hint" = "Paste the group chat ID from another device.";
-"group_join_clipboard_prompt" = "A group chat ID was found in your clipboard. Join this group?";
-"group_join_action" = "Join";
-"group_join_invalid_id" = "Chat ID must be 64 hex characters.";
 "group_create_failed" = "Could not create group.";
 "group_create_in_progress" = "Creating group...";
 "launch_loading" = "Loading...";
 "group_join_failed" = "Could not join group.";
 "group_join_fail_peer_limit" = "This group is full. The peer limit has been reached.";
 "group_join_fail_invalid_password" = "Invalid group password.";
-"group_join_password_hint" = "Enter the group password if required.";
 "group_join_invalid_qr" = "This QR code does not contain a valid group chat ID.";
-"group_scan_qr" = "Scan group QR";
 "group_chat_default_title" = "Group";
 "group_chat_list_subtitle" = "Group chat";
 "group_chat_list_private" = "Private";
@@ -583,53 +469,57 @@
 "group_member_count_format" = "%d members";
 "group_member_online_count_format" = "%d members, %d online";
 "group_send_observer_role" = "You are an observer in this group and cannot send messages. Ask a moderator to change your role to Member.";
-"group_my_peer_name_header" = "Your name in group";
-"group_my_peer_name_placeholder" = "Enter display name";
 "group_my_peer_name_set_failed" = "Could not update your group name.";
 "group_system_peer_renamed" = "%@ changed their name";
 "group_system_privacy_changed" = "Privacy changed to: %@";
 "group_system_privacy_public" = "Public";
 "group_system_privacy_private" = "Private";
 "group_info_button" = "Info";
-"group_info_title" = "Group info";
-"group_chat_id_header" = "Chat ID";
-"group_chat_id_footer" = "Share this ID so others can join the group.";
-"group_chat_id_loading" = "Loading...";
-"group_members_header" = "Members";
-"group_members_header_format" = "Members (%d)";
-"group_members_header_online_format" = "Members: %1$d, online: %2$d";
-"group_members_empty" = "No members yet";
-"group_member_list_title" = "Members";
 "group_member_status_offline" = "Offline";
-"group_member_action_private_msg" = "Private group message";
-"group_member_action_open_chat" = "Open direct chat";
 "group_member_action_add_friend_sent" = "Friend request sent.";
 "group_member_action_copy_id" = "Copy ID";
 "group_member_action_copy_done" = "ID copied";
 "group_messages_search_placeholder" = "Search messages";
-"group_messages_quote_action" = "Quote";
+"chat_search_counter_format" = "%1$d of %2$d";
+"chat_search_older" = "Earlier result";
+"chat_search_newer" = "Later result";
+"chat_search_show_list" = "Show as list";
+"chat_search_show_chat" = "Show in chat";
 "chat_reply_action" = "Reply";
 "chat_forward_action" = "Forward";
 "chat_pin_action" = "Pin";
 "chat_report_action" = "Report";
-"chat_pinned_banner_title" = "Pinned message";
-"chat_copy_action" = "Copy";
+"chat_pinned_banner_title" = "Pinned Message";
+"chat_pinned_banner_title_format" = "Pinned Message %1$d of %2$d";
 "chat_select_action" = "Select";
+"chat_copy_text_action" = "Copy Text";
+"chat_copy_photo_action" = "Copy Photo";
+"chat_copy_link_action" = "Copy Link";
+"chat_translate_action" = "Translate";
+"chat_menu_read" = "read";
+"chat_menu_delivered" = "delivered";
+"chat_menu_delivered_at" = "delivered at %@";
+"chat_menu_delivered_on" = "delivered %@";
+"chat_menu_sent" = "sent";
+"chat_menu_sending" = "sending";
+"chat_menu_today_at" = "today at %@";
+"chat_menu_yesterday_at" = "yesterday at %@";
+"chat_menu_day_at" = "%1$@ at %2$@";
 "chat_forwarded_from_format" = "Forwarded from %@";
 "chat_forwarded_noname" = "Forwarded";
 "saved_messages_title" = "Saved Messages";
-"chat_reply_cancel" = "Cancel reply";
 "chat_reply_header" = "In reply to %@";
 "chat_reply_self_name" = "You";
 "chat_reply_header_self" = "In reply to yourself";
+"chat_reply_header_message" = "Reply to a message";
 "chat_reply_unknown_sender" = "Unknown";
 "chat_reply_deleted" = "Deleted message";
+"chat_reply_target_missing" = "This message is not on this device";
 "chat_location_title" = "Location";
 "chat_location_failed" = "Couldn't determine your location. Try again.";
 "group_messages_select_action" = "Select messages";
 "group_messages_copy_action" = "Copy";
-"network_connections_title" = "Network connections";
-"network_connections_summary" = "DHT, relays, reconnect log";
+"network_connections_title" = "Log for support";
 "network_connections_loading" = "Loading network status...";
 "network_connections_beta_notice" = "Connection event log and runtime quality metrics. Full UDP/TCP dump is not available on iOS yet.";
 "group_peer_fallback_format" = "Peer %d";
@@ -643,17 +533,9 @@
 "group_invite_accept_failed" = "Could not join the group.";
 "group_invite_accept_bad_invite" = "The invite is invalid or has expired.";
 "group_invite_unknown_friend" = "A contact";
-"group_invite_friend_action" = "Invite friend";
-"group_invite_friend_success" = "Invite sent.";
 "group_invite_friend_failed" = "Could not invite friend.";
 "group_invite_friend_not_found" = "Friend not found.";
-"group_invite_friends_empty" = "No connected friends to invite.";
-"group_invite_picker_title" = "Invite friends";
-"group_invite_confirm_format" = "Invite (%d)";
-"group_invite_multi_success_format" = "Invites sent: %d";
 "group_error_password" = "Invalid group password.";
-"group_file_attach" = "File";
-"group_share_location" = "Share location";
 "group_live_audio_toggle" = "Live audio";
 "group_live_video_toggle" = "Live video";
 "group_live_video_quality_toggle" = "Video quality";
@@ -666,17 +548,6 @@
 "group_video_join_title" = "Join group video?";
 "group_video_join_message" = "Send your video and audio to everyone in this group?";
 "group_video_join_confirm" = "Yes, start video";
-"group_video_join_decline" = "No";
-"group_send_voice_confirm_title" = "Send voice message?";
-"group_send_voice_confirm_message" = "Send this voice message to the group?";
-"group_incoming_message_error" = "Could not process incoming group message.";
-"group_image_shrink_failed" = "Could not prepare image for sending.";
-"group_incoming_file_error" = "Could not process incoming group file.";
-"chat_file_too_large" = "File is too large.";
-"chat_incoming_file_too_large" = "Incoming file is too large.";
-"chat_opening_file_failed" = "Could not open file.";
-"group_file_prepare_failed" = "Could not prepare file for sending.";
-"group_peer_unknown" = "Unknown";
 "group_live_video_stream_unknown_peer" = "Unknown";
 "group_live_media_not_connected" = "Group is not connected. Wait until the group is online, then try again.";
 "group_live_media_start_failed" = "Could not start live media in this group.";
@@ -687,34 +558,22 @@
 "group_live_audio_simulator_unavailable" = "Group live audio is not available in the simulator. Use a real device.";
 "group_voice_hold_to_record" = "Hold the microphone button to record a voice message";
 "voice_message_label" = "Voice message";
+"media_label_photo" = "Photo";
+"media_label_video" = "Video";
+"media_label_audio" = "Audio";
+"media_label_file" = "File";
 "group_file_too_large" = "File is too large (max 200 MB).";
 "group_file_send_failed" = "Could not send the file.";
-"group_notifications_header" = "Notifications";
-"group_notifications_mute" = "Mute group notifications";
 "group_peer_notifications_mute" = "Mute notifications from member";
 "group_peer_notifications_unmute" = "Unmute notifications from member";
 "group_peer_notifications_muted" = "Muted";
 "group_peer_kick" = "Remove from group";
-"group_peer_kick_confirm_format" = "Remove %@ from this group?";
 "group_peer_kick_failed" = "Could not remove member.";
 "group_peer_kick_not_found" = "Member not found in group.";
-"group_leave_action" = "Leave group";
-"group_leave_confirm_message" = "You will leave this group and the chat will be removed from your list.";
-"group_leave_part_message_placeholder" = "Goodbye message (optional)";
-"group_leave_footer" = "You can rejoin later using the chat ID.";
 "group_leave_failed" = "Could not leave group.";
-"group_clear_history_action" = "Clear chat history";
-"group_clear_history_confirm_message" = "All messages in this group will be deleted on this device. You will stay in the group.";
-"group_delete_chat_title" = "Delete group chat";
-"group_delete_chat_message" = "Clear local messages or leave the group entirely?";
-"group_danger_header" = "Chat actions";
-"group_danger_footer" = "Clear history removes messages locally. Leaving removes the chat from your list; you can rejoin with the chat ID.";
 "group_danger_footer_with_system_format" = "Clear history removes messages locally. %ld system messages can be deleted separately.";
-"group_delete_system_msgs_action" = "Delete system messages";
 "group_delete_system_msgs_count_format" = "%ld messages";
 "group_delete_system_msgs_title" = "Delete system messages";
-"group_delete_system_msgs_message" = "Delete all system messages (join/leave) in this group permanently?";
-"group_delete_system_msgs_confirm" = "Delete";
 "group_info_member_online" = "Online";
 "group_member_last_seen_just_now" = "Last seen just now";
 "group_member_last_seen_minutes_format" = "Last seen %d min ago";
@@ -723,8 +582,11 @@
 "group_system_peer_joined" = "%@ joined the group";
 "group_system_peer_left" = "%@ left the group";
 "group_system_peer_kicked" = "%@ was removed from the group";
+"group_system_peer_changed_photo" = "%@ changed the group photo";
+"group_system_peer_removed_photo" = "%@ removed the group photo";
 "group_system_group_created" = "Group created";
 "group_system_you_joined" = "You joined the group";
+"air_system_line_open_member_format" = "Open menu for %@";
 "group_role_founder" = "Founder";
 "group_role_moderator" = "Moderator";
 "group_role_user" = "Member";
@@ -735,12 +597,6 @@
 "group_role_set_failed" = "Could not change member role.";
 "group_role_set_invalid" = "Invalid role for this member.";
 "group_role_set_self" = "You cannot change your own role.";
-"group_topic_header" = "Group topic";
-"group_topic_placeholder" = "Enter group topic";
-"group_topic_footer" = "Visible to all members. Saved when you confirm.";
-"group_topic_footer_locked" = "Topic lock is on. Regular members cannot change the topic.";
-"group_topic_footer_locked_moderator" = "Topic lock is on. You can change the topic as a moderator.";
-"group_topic_footer_no_permission" = "Only founder and moderators can change the topic.";
 "group_peer_private_unread_format" = "%d unread PM";
 "group_private_message_unread_action_format" = "Private message (%d unread)";
 "group_topic_set_failed" = "Could not update group topic.";
@@ -748,31 +604,15 @@
 "group_name_too_long" = "The name is too long.";
 "group_password_header" = "Group password";
 "group_password_placeholder" = "Set or change password";
-"group_password_footer" = "Founder only. Leave empty to remove password.";
 "group_password_set_failed" = "Could not update group password.";
 "group_password_too_long" = "Password is too long.";
-"group_topic_lock_header" = "Topic lock";
-"group_topic_lock_label" = "Only founder and moderators can set topic";
-"group_topic_lock_footer" = "When enabled, regular members cannot change the group topic.";
 "group_topic_lock_set_failed" = "Could not update topic lock.";
-"group_peer_limit_header" = "Peer limit";
-"group_peer_limit_label" = "Maximum members";
-"group_peer_limit_value_format" = "Limit: %d";
-"group_peer_limit_placeholder" = "100";
-"group_peer_limit_footer" = "Founder only. Maximum number of peers allowed in the group.";
-"group_peer_limit_at_capacity_footer" = "The group is at its peer limit. New members may not be able to join.";
 "group_peer_limit_set_failed" = "Could not update peer limit.";
-"group_privacy_header" = "Privacy";
-"group_privacy_private_label" = "Private group";
-"group_privacy_footer" = "Private groups require a password to join.";
 "group_privacy_set_failed" = "Could not update privacy state.";
-"group_voice_header" = "Voice permissions";
-"group_voice_footer" = "Controls who may send voice messages in the group.";
 "group_voice_all" = "All members";
 "group_voice_moderator" = "Moderators and founder";
 "group_voice_founder" = "Founder only";
-"group_voice_set_failed" = "Could not update voice state.";
-"group_show_invite_qr" = "Show invite QR code";
+"group_voice_set_failed" = "Could not change who can write.";
 "group_peer_limit_invalid" = "Enter a number greater than zero.";
 "group_private_message_action" = "Private message";
 "group_private_message_failed" = "Could not send private message.";
@@ -782,8 +622,12 @@
 "media_file_unavailable" = "File unavailable";
 
 "chat_react_action" = "React";
+/* KHANDAQ (inbox #172): the title of the sheet a long press on a reaction in a group opens, and the screen reader's action of an entry with reactions that opens it. */
+"air_reaction_who_reacted" = "Who reacted";
 "settings_language" = "Language";
 "settings_language_title" = "App language";
+/* KHANDAQ (task 19C, SET-07): the first choice of the language, as on Android and the desktop. */
+"settings_language_system" = "Match system";
 
 /* KHANDAQ (user request 17.08): the attachments screen, files / audio / voice notes */
 "attachments_title" = "Attachments";
@@ -791,6 +635,10 @@
 "attachments_audio" = "Audio";
 "attachments_voice" = "Voice";
 "attachments_empty" = "Nothing here yet";
+"chat_gallery_tab_media" = "Photos and videos";
+"chat_gallery_tab_voice" = "Voice messages";
+"chat_gallery_read_failed" = "The attachments could not be read.";
+"chat_gallery_show_in_chat" = "Show in chat";
 "attachments_not_downloaded" = "This file has not been downloaded yet.";
 
 /* KHANDAQ (18.08): About screen, owner/developer credit, links to https://1sa.me/ */
@@ -798,13 +646,123 @@
 
 /* KHANDAQ (re-review 2026-08-22, KQ-03): shown INSTEAD of the sender name when relayed
    history names an author whose signing key is stale. The row is kept; the identity is not. */
-"group_msg_relayed_unattributed" = "Relayed history, author not verified";
 
 /* KHANDAQ redesign (B): the theme is a choice of three; a sheet names the current choice. */
 "settings_theme" = "Theme";
+/* KHANDAQ (task 16, stage 4): the text settings in Settings > Appearance. */
+"settings_message_size" = "Message size";
+"settings_message_size_exact" = "Exact size";
+"settings_interface_size" = "Interface size";
+"settings_interface_size_exact" = "Exact interface size";
+"settings_size_xs" = "Extra small";
+"settings_size_s" = "Small";
+"settings_size_m" = "Medium";
+"settings_size_l" = "Large";
+"settings_size_xl" = "Extra large";
+"settings_heavier" = "Heavier text";
+"settings_heavier_detail" = "Bold Text in the system turns it on too.";
+"settings_line_spacing" = "Line spacing";
+"settings_line_compact" = "Compact";
+"settings_line_normal" = "Normal";
+"settings_line_relaxed" = "Relaxed";
+"settings_text_default" = "Default";
+"settings_font_per_script" = "Font per script";
+"settings_font_latin" = "Latin and Cyrillic";
+"settings_font_arabic" = "Arabic";
+"settings_font_plex" = "Plex";
+"settings_font_naskh" = "Naskh";
+"settings_font_system" = "System";
+"settings_font_plex_spoken" = "IBM Plex";
+"settings_font_naskh_spoken" = "Noto Naskh";
+"settings_font_system_spoken" = "System font";
+"settings_chat_list" = "Chat list";
+"settings_chat_list_regular" = "Regular";
+"settings_chat_list_compact" = "Compact";
+"settings_text_preview" = "Preview";
+/* KHANDAQ (19.12.2026): the words of the preview of the text settings (AirTypePreview, as AirTextPreview on Android), after Amina's line in Arabic: our answer quoting it and our next message, as in the site's chat scene. */
+"settings_text_preview_reply" = "Fine, thanks!";
+"settings_text_preview_ask" = "And remind me how much water to take";
 "settings_theme_system" = "Match system";
 "settings_theme_light" = "Light";
 "settings_theme_dark" = "Dark";
+/* KHANDAQ (task 16, stage 2b): Settings > Appearance: the mode, the theme cards, black, the preview and Restore. */
+"settings_mode" = "Mode";
+"settings_theme_card" = "Theme: %@";
+"settings_black" = "Black background in the dark theme";
+"settings_theme_apply" = "Apply";
+"settings_preview_cancel" = "Cancel";
+"settings_restore_appearance" = "Restore default appearance";
+"settings_restore_appearance_question" = "Restore default appearance?";
+"settings_restore_appearance_message" = "The theme, your colours, the chat backgrounds and the text settings go back to how Khandaq looks at first.";
+"settings_restore_appearance_verb" = "Restore";
+"settings_your_colours" = "Your colours";
+"settings_your_colours_on" = "On";
+"settings_colours_side_light" = "light";
+"settings_colours_side_dark" = "dark";
+"settings_colours_accent" = "Accent";
+"settings_colours_own" = "Your messages";
+"settings_colours_their" = "Their messages";
+"settings_colours_ground" = "Chat background";
+"settings_colours_theme" = "Theme's";
+"settings_colours_other" = "Other colour";
+"settings_colours_reset" = "Reset colours";
+"settings_colours_warning" = "%1$@: %2$@";
+"settings_colours_warning_side" = "%1$@, %2$@: %3$@";
+"settings_colours_fix" = "Fix";
+"settings_colours_keep" = "Keep";
+"settings_colours_fix_first" = "Fix the warning first";
+"settings_colours_unreadable" = "Text on this colour can't be read";
+"settings_colours_hard_to_read" = "Text on this colour is hard to read";
+"settings_colours_blends" = "Messages blend into the background";
+"settings_colours_sides" = "Your messages look like theirs";
+"settings_colours_meaning_private" = "Looks like a private message";
+"settings_colours_meaning_transit" = "Looks like a message on its way";
+"settings_colours_meaning_danger" = "Looks like a message that was not sent";
+"settings_colours_accent_live" = "Looks like the colour of online";
+"settings_colours_accent_transit" = "Looks like the colour of a message on its way";
+"settings_colours_accent_danger" = "Looks like the colour of an error";
+"settings_colours_accent_private" = "Looks like the colour of a private message";
+"settings_colours_accent_focus" = "Looks like the colour of the keyboard focus";
+"settings_colours_marks" = "Marks on this colour are hard to see";
+/* KHANDAQ (task 16, stage 3): Settings > Appearance > Chat wallpaper. */
+"settings_chat_wallpaper" = "Chat wallpaper";
+"settings_wallpaper_none" = "None";
+"settings_wallpaper_gradient" = "Gradient";
+"settings_wallpaper_radial" = "Radial";
+"settings_wallpaper_solid" = "Solid colour";
+"settings_wallpaper_intensity" = "Intensity";
+"settings_wallpaper_scale" = "Scale";
+"settings_wallpaper_brightness" = "Brightness";
+"settings_wallpaper_moved" = "%1$@ moved to %2$@ so messages stand out";
+"settings_wallpaper_moved_light" = "%1$@ moved to %2$@ so messages stand out in the light theme";
+"settings_wallpaper_moved_dark" = "%1$@ moved to %2$@ so messages stand out in the dark theme";
+"settings_wallpaper_blends_light" = "Messages blend into the background in the light theme";
+"settings_wallpaper_blends_dark" = "Messages blend into the background in the dark theme";
+"settings_wallpaper_set_back" = "Set back";
+"settings_wallpaper_same_as_all" = "Same as all chats";
+"chat_wallpaper_item" = "Wallpaper";
+"chat_wallpaper_reset" = "Reset for this chat";
+"settings_wallpaper_photo" = "Your photo";
+"settings_wallpaper_photo_another" = "Choose another photo";
+"settings_wallpaper_photo_failed" = "This picture could not be opened";
+"settings_wallpaper_dim" = "Dim";
+"settings_wallpaper_blur" = "Blur";
+"settings_wallpaper_photo_blur_note" = "To change the blur, choose the photo again";
+/* KHANDAQ (task 16, stage 5): Settings > Appearance, Export appearance and Import appearance. */
+"settings_appearance_export" = "Export appearance";
+"settings_appearance_import" = "Import appearance";
+"settings_appearance_include_photo" = "Include my photo (%@)";
+"settings_appearance_save_file" = "Save as a file";
+"settings_appearance_show_code" = "Show code";
+"settings_appearance_too_large_for_code" = "This appearance is too large for a code. Export it as a file.";
+"settings_appearance_scan_code" = "Scan a code";
+"settings_appearance_apply_replaces" = "Apply replaces your theme, colours, wallpaper and text settings. Wallpapers of single chats stay.";
+"settings_appearance_photo_not_included" = "The photo is not included: your wallpaper stays as it is.";
+"settings_appearance_refused_too_large" = "This file is too large to be a Khandaq appearance.";
+"settings_appearance_refused_not_appearance" = "This is not a Khandaq appearance file.";
+"settings_appearance_refused_damaged" = "This appearance is damaged and cannot be imported.";
+"settings_appearance_refused_newer" = "This appearance was made by a newer Khandaq. Update the app to import it.";
+"settings_appearance_refused_photo" = "The photo in this file could not be opened.";
 "settings_choice_current" = "Now: %@";
 
 /* KHANDAQ redesign (B): the Air screen, one list for people, groups and requests. */
@@ -817,16 +775,18 @@
 "air_net_relay" = "online, via a relay";
 "air_net_connecting" = "connecting";
 "air_net_offline" = "no network: messages wait";
+"air_net_restricted" = "no connection through this internet";
 /* KHANDAQ (0.2.57): the band of no network under the header of the chat list and of a conversation. */
 "air_net_band_offline" = "No network";
 "air_net_band_offline_line" = "Messages and files will wait and go on their own once you're back online.";
+"air_net_band_offline_line_saved" = "Notes stay only on this device and need no network.";
 "air_net_band_connecting" = "Connecting";
 "air_net_band_back" = "Back online";
 "air_filter_all" = "All";
+"air_filter_online" = "Online";
 "air_filter_requests" = "Requests";
 "air_filter_transit" = "In transit";
 "air_section_live" = "Online now";
-"air_section_away" = "Offline";
 "air_section_saved" = "Just for you";
 "air_section_messages" = "Messages";
 "air_request_tag" = "Incoming request";
@@ -849,6 +809,12 @@
 "air_delivery_seen" = "seen";
 "air_transit_format" = "%d in transit";
 "air_unread_a11y" = "unread: %d";
+/* KHANDAQ (task 19 B, docs/DESIGN-chatlist-badges.md §7): the marks of the chat list. */
+"air_badge_reactions_a11y" = "new reactions: %d";
+"air_badge_mentions_a11y" = "mentions of you: %d";
+"air_badge_next_mention" = "Next mention, %d";
+"air_badge_next_reaction" = "Next reaction, %d";
+"air_badge_mark_all_read" = "Mark all as read";
 "air_hint_request_sent" = "request sent";
 "air_hint_saved" = "only on this device";
 "air_hint_no_messages" = "no messages yet";
@@ -865,49 +831,48 @@
 "air_empty_no_transit_body" = "Messages waiting for someone to come online gather here.";
 "air_empty_no_favorites_title" = "No favorites yet";
 "air_empty_no_favorites_body" = "Mark a chat in its menu and it will be here.";
+"air_empty_no_online_title" = "Nobody online";
+"air_empty_no_online_body" = "Contacts appear here while they are online.";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): the filter Online while "Who sees that I'm online" is Nobody. */
+"air_empty_presence_hidden_title" = "You don't see who is online";
+"air_empty_presence_hidden_body" = "In \"Who sees that I'm online\" you chose Nobody. It is mutual: you don't see who is online either.";
+"air_empty_presence_hidden_open" = "Open the setting";
 "air_empty_show_all" = "Show all chats";
 
 /* KHANDAQ redesign (B), stage 2: the conversation, the tray, the composer and the dossier. */
+"air_chat_back_to_reply" = "Back to the reply";
+"air_back" = "Back";
 "air_chat_call" = "Call";
 "air_chat_dossier_hint" = "Opens the dossier: link, last 24 hours, key";
 "air_chat_jump_latest" = "To the latest messages";
+"air_chat_jump_latest_new" = "To the latest messages, new: %@";
 "air_chat_search" = "Search the conversation";
 "air_chat_video" = "Video call";
 "air_compose_attach" = "Attach a file";
 "air_compose_bytes_left" = "%d bytes left";
 "air_compose_bytes_over" = "%d bytes over the limit";
-"air_compose_hint_live_format" = "Goes right away: %@ is online";
+"air_compose_emoji" = "Emoji";
 "air_compose_hint_saved" = "The note stays only on this device";
-"air_compose_hint_wait_format" = "Waits in transit: %@ is offline. It will go on its own";
 "air_compose_parts_format" = "Goes as %d messages";
 "air_compose_placeholder" = "Message";
 "air_compose_send" = "Send";
 "air_compose_send_blocked" = "It cannot be sent right now: the line under the field says why";
 "air_compose_voice" = "Voice message";
-"air_day_a11y_format" = "online %@";
-"air_day_a11y_none" = "no marks";
-"air_day_best_format" = "usually online %d:00 to %d:00";
-"air_day_empty" = "no marks yet";
-"air_day_hint_ranges_format" = "online in the past day: %@";
-"air_day_note" = "This phone marks the hours it sees the person online. The marks stay only here, for seven days.";
-"air_day_now_online" = "Online now";
-"air_day_range_format" = "%d:00 to %d:00";
-"air_day_title" = "Last 24 hours";
+"air_compose_voice_hint" = "Hold to record, or tap to record hands-free";
+"voice_recording_too_short" = "Too short. Hold longer, or slide up to record hands-free.";
 "air_delivery_failed" = "not sent";
 "air_delivery_sending" = "sending";
-"air_dossier_best_format" = "Best time to write: %d:00 to %d:00, when they are online most often.";
 "air_dossier_block" = "Block";
 "air_dossier_close_hint" = "Closes the dossier";
 "air_dossier_copy_key" = "Copy key";
-"air_dossier_day_title" = "Last 24 hours";
 "air_dossier_files_title" = "Files";
 "air_dossier_key_copied" = "Key copied";
+"air_dossier_full_id_note" = "Their full ID comes when they are online with an up-to-date Khandaq.";
 "air_dossier_key_title" = "Key";
 "air_dossier_link_direct" = "Direct, with no relay.";
 "air_dossier_link_none" = "No link right now. Messages wait in transit and go on their own.";
 "air_dossier_link_relay" = "Via a relay. It passes on encrypted messages and cannot see what they say.";
 "air_dossier_link_title" = "Link";
-"air_dossier_mute" = "Mute";
 "air_dossier_not_verified" = "The key is not verified.";
 "air_dossier_notifications_title" = "Notifications";
 "air_dossier_push_off" = "No notifications: the other person's app has not turned them on. Messages arrive when they open Khandaq.";
@@ -924,23 +889,25 @@
 "air_failed_item_hint" = "Opens actions for the message";
 "air_failed_retry" = "Not sent. Retry";
 "air_failed_retry_hint" = "Sends the message again";
-"air_link_direct" = "direct link";
-"air_link_none" = "no link";
-"air_link_relay" = "link via a relay";
 "air_path_relay" = "relay";
 "air_pin_jump_hint" = "Shows the pinned message in the conversation";
 "air_pin_remove" = "Unpin";
+"air_pin_limit" = "You can pin up to %d chats";
+"air_pinned_a11y" = "Pinned";
+"air_row_muted" = "muted";
 "air_presence_away_days" = "offline for %d days";
 "air_presence_away_hours" = "offline for %d hours";
 "air_presence_away_just_now" = "offline for under a minute";
 "air_presence_away_long" = "offline for over a week";
 "air_presence_away_minutes" = "offline for %d minutes";
-"air_presence_direct" = "online, direct link";
-"air_presence_direct_since_format" = "online since %@, direct link";
+"air_presence_in_group_format" = "online in «%@»";
 "air_presence_pending" = "waiting for a reply to the request";
-"air_presence_relay" = "online, via a relay";
-"air_presence_relay_since_format" = "online since %@, via a relay";
 "air_presence_typing" = "typing";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.7): in place of "online" and of any time, of somebody whose presence is approximate: up to 3 days, 7 days and 30 days ago, then longer or never. */
+"air_seen_recently" = "last seen recently";
+"air_seen_week" = "last seen within a week";
+"air_seen_month" = "last seen within a month";
+"air_seen_long_ago" = "last seen a long time ago";
 "air_qr_key_heading_format" = "Key: %@";
 "air_qr_key_subtitle" = "Compare it with the ID in their profile: the first 64 characters must match.";
 "air_retry" = "Retry";
@@ -967,6 +934,12 @@
 "air_privacy_read_receipts" = "Send read receipts";
 "air_privacy_read_receipts_detail" = "Turned off, others don't see that you have read their messages.";
 "air_privacy_typing" = "Show that I'm typing";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md sections 6 and 8): a request the other Khandaq apps honour; the note stands under the setting whatever is chosen. */
+"air_privacy_online_seen" = "Who sees that I'm online";
+"air_privacy_online_seen_everyone" = "Everyone";
+"air_privacy_online_seen_contacts" = "My contacts";
+"air_privacy_online_seen_nobody" = "Nobody";
+"air_privacy_online_seen_note" = "Khandaq apps of your contacts and group members won't show that you're online. Your contacts still see when their messages reach you, and older versions of Khandaq and other Tox apps may still show it. It is mutual: you won't see when the people you hide it from are online either.";
 "air_blocked_title" = "Blocked";
 "air_blocked_none" = "None";
 "air_blocked_count_format" = "%d";
@@ -975,6 +948,10 @@
 "air_blocked_note" = "Requests from these keys are not shown. Unblocking does not bring the contact back: that takes a new request.";
 "air_blocked_unblock" = "Unblock";
 "air_blocked_unblocked" = "Key unblocked";
+"air_hidden_title" = "Hidden in groups";
+"air_hidden_section_note" = "Their messages are not shown in any group. The list is kept on this device only.";
+"air_hidden_empty" = "Members whose messages you hide from a group's dossier appear here.";
+"air_hidden_shown" = "Messages shown again";
 
 /* KHANDAQ redesign (B), stage 3: new contact and the command line. */
 "air_nc_id_label" = "Their ID";
@@ -986,7 +963,11 @@
 "air_nc_verdict_empty" = "Spaces, line breaks and a tox: prefix can stay: the field cleans them up.";
 "air_nc_verdict_left" = "%d characters left.";
 "air_nc_verdict_bad" = "The check does not match: the ID has a typo or was not copied whole. Copy it again.";
+"air_nc_id_not_valid" = "The ID is not valid: it has a typo or was not copied whole.";
 "air_nc_verdict_own" = "This is your own ID: you send it to others, you do not add it.";
+"air_nc_key_own" = "This is your own key.";
+"air_nc_key_contact_format" = "«%@» is in your contacts.";
+"air_nc_key_unknown" = "This is a key, not an ID: a Khandaq ID has 76 characters. Ask them for their ID, or use Add to contacts on them in a group.";
 "air_nc_verdict_contact_format" = "%@ is already in your contacts.";
 "air_nc_verdict_they_asked" = "This person has already sent you a request. It is waiting in Requests.";
 "air_nc_verdict_blocked" = "This key is blocked on this device. Sending the request lifts the block.";
@@ -1023,6 +1004,7 @@
 "air_cmd_id_left" = "%d characters missing";
 "air_cmd_id_own" = "this is your ID";
 "air_cmd_id_bad" = "the check does not match";
+"air_cmd_id_not_valid" = "the ID is not valid";
 "air_cmd_id_contact" = "already in contacts";
 "air_nc_clear" = "Clear";
 
@@ -1040,22 +1022,29 @@
 "air_group_role_moderator" = "moderator";
 "air_group_role_user" = "member";
 "air_group_role_observer" = "observer";
-"air_group_you_founder" = "You founded the group. You name moderators, make anyone a member or an observer, remove members and change the group settings.";
+"air_group_you_founder" = "You founded the group. You manage its members, moderators and settings.";
 "air_group_you_moderator" = "You are a moderator. You make members observers and observers members, and you can remove them from the group.";
 "air_group_you_user" = "You are a member. You write in the group; the founder and the moderators manage it.";
 "air_group_you_observer" = "You are an observer. You read the group but cannot write; a moderator can give you the right to write.";
+/* KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rules 2, 6, 7 and 35; redesign v2, C06): the group photo in the dossier: the name of its tile when a tap opens it, what a picture refused says, and why its rows are off while the group is not connected */
+"air_group_photo" = "Group photo";
+"air_group_photo_too_small" = "This picture is too small.";
+"air_group_photo_unusable" = "This picture could not be used.";
+"air_group_photo_offline" = "The group is not connected. You can change its photo once it connects.";
 "air_group_members_count" = "%d members";
-"air_group_header_format" = "%1$@, %2$d online now";
-"air_group_header_none_format" = "%@, only you online now";
+"air_group_header_format" = "%1$@, %2$d online";
+"air_group_header_none_format" = "%@, only you online";
 "air_group_header_offline_format" = "%@, not connected to the group";
 "air_group_hint_offline" = "No connection to the group: messages wait on this device and go once it connects";
+// KHANDAQ (inbox #105, docs/MEMBERS.md): a public group says who is online and no total; the members not seen for
+// a long time stand apart.
+"air_group_header_open_none" = "only you online";
+"air_group_header_open_offline" = "not connected to the group";
+"air_group_members_seen_format" = "Members this device has seen: %d";
+"air_group_members_old" = "Not seen for a long time";
+"air_group_who_gets_now_open_note_format" = "Online now: %d, not counting you. The others get messages when they come online.";
 "air_group_hint_alone" = "Only you are in the group so far: invite people from the group dossier";
 "air_group_hint_none" = "Nobody is online: members get it when they come online";
-"air_group_hint_all_format" = "All %d get it now: everyone is online";
-"air_group_hint_format" = "%1$d of %2$d get it now, the rest when they come online";
-"air_group_get_now" = "Get it now";
-"air_group_get_now_spoken_format" = "Get it now: %@";
-"air_group_dossier_hint" = "Opens the group dossier";
 "air_group_read_only_observer" = "Read only. You are an observer: a moderator can give you the right to write.";
 "air_group_read_only_moderators" = "Read only. Here only the moderators and the founder write.";
 "air_group_read_only_founder" = "Read only. Here only the founder writes.";
@@ -1071,7 +1060,7 @@
 "air_group_dossier_original_name_format" = "Originally “%@”";
 "air_group_your_role" = "Your role";
 "air_group_who_gets_now" = "Who gets a message now";
-"air_group_who_gets_now_note_format" = "Online now: %1$d of %2$d. The others get messages when they come online.";
+"air_group_who_gets_now_note_format" = "Online now: %1$d of %2$d, not counting you. The others get messages when they come online.";
 "air_group_members" = "Members";
 "air_group_search_members" = "Find a member";
 "air_group_nobody_found" = "Nobody with that name";
@@ -1091,27 +1080,54 @@
 "air_group_clear_history" = "Clear history";
 "air_group_clear_history_title" = "Clear the history of this group?";
 "air_group_clear_history_message" = "The messages are removed from this device only; the members keep theirs.";
+"air_dossier_clear_history" = "Clear history";
+"air_dossier_clear_history_title" = "Clear the history of this chat?";
+"air_dossier_clear_history_message" = "The messages and their files are removed from this device only; the other person keeps theirs.";
+"air_dossier_page_title" = "Contact profile";
 "air_group_settings" = "Group settings";
 "air_group_settings_detail" = "Your name in the group, the topic, who joins and who writes";
 "air_group_settings_detail_group_name" = "Your name in the group, the group's name, who joins and who writes";
 "air_group_leave" = "Leave the group";
-"air_group_leave_note" = "Its messages stop coming, and the history leaves this device.";
 "air_group_leave_title_format" = "Leave %@?";
 "air_group_leave_message" = "The members see that you left. To come back you need an invitation or the group key.";
 "air_group_write_privately" = "Write privately";
 "air_group_add_contact" = "Add to contacts";
 "air_group_member_key_copied" = "Key copied";
-"air_group_contact_offline_format" = "%@ is offline in this group: ask again when they are back";
+"air_group_contact_waiting_format" = "The request goes when «%1$@» is back in «%2$@».";
 "air_group_contact_request_sent_format" = "Request sent: %@ will be in your contacts once they accept";
 "air_group_contact_now_format" = "%@ is now in your contacts";
 "air_group_contact_failed" = "The request did not go out: try again";
 "air_group_member_key_title" = "Key in this group";
 "air_group_member_key_note" = "This key is theirs only in this group: it does not add them as a contact. Use Add to contacts.";
+"air_group_member_kept_link" = "This member was linked to one of your contacts. The link comes back when that contact confirms it in an updated Khandaq.";
 "air_group_contact_accept_message_format" = "I accepted your request from the group «%@»";
 "air_group_member_mute" = "Mute in this group";
 "air_group_member_unmute" = "Unmute in this group";
 "air_group_member_muted_format" = "%@ muted in this group";
 "air_group_member_unmuted_format" = "%@ unmuted";
+"air_group_member_hide" = "Hide their messages";
+"air_group_member_show" = "Show their messages";
+/* KHANDAQ (X-3, docs/GROUP-SETTINGS.md sections 7 and 8): the member menu (Key and link and its page, What is this bot?), and leaving a group with its history kept or deleted. */
+"air_group_member_details" = "Key and link";
+"air_group_member_bot_info" = "What is this bot?";
+"air_group_bot_title" = "Automated client";
+"air_group_bot_body_format" = "Not a human tester: a headless TRIfA/CI client in the public group. Names like Cameron Willis come from RandomNameGenerator in TRIfA. Its key in this group: %@";
+"air_group_member_copy_key" = "Copy key";
+"air_group_member_title" = "Group member";
+"air_group_member_muted" = "muted";
+"air_group_leave_message_invite_only" = "The members see that you left. To come back you need a new invitation.";
+"air_group_leave_keep" = "Leave and keep the history";
+"air_group_leave_delete" = "Leave and delete the history";
+"air_group_leave_choice_note" = "Its messages stop coming. You choose whether its history stays on this device.";
+"air_group_left_bar" = "You left this group.";
+/* Khandaq Community explains itself (task 32, docs/COMMUNITY-HINT.md section 4): the title of the card at the top of its chat and the heading of the section of its dossier; the card's words (%@ is the name Khandaq Community, never translated; the group's info is its dossier, which a tap on its name at the top of the chat opens); the words of the section of the dossier (here: in this dossier, where its mute and Leave the group are); the card's button, which takes it away for good */
+"air_community_hint_title" = "What is this group?";
+"air_community_hint_card" = "%@ is where the people of Khandaq meet: news of the app, questions and help. Every new profile joins it by itself. You can mute it or leave it in the group's info: tap its name at the top. An invitation or its link brings you back.";
+"air_community_hint_info" = "%@ is where the people of Khandaq meet: news of the app, questions and help. Every new profile joins it by itself. You can mute it or leave it here. An invitation or its link brings you back.";
+"air_community_hint_got_it" = "Got it";
+"air_group_delete" = "Delete";
+"air_group_member_hidden_format" = "%@: messages hidden on this device";
+"air_group_member_shown_format" = "%@: messages shown again";
 "air_group_make_moderator" = "Make moderator";
 "air_group_make_user" = "Make member";
 "air_group_make_observer" = "Make observer";
@@ -1135,10 +1151,12 @@
 "air_invite_sent" = "%d invitations sent";
 "air_invite_later" = "%d invitations will go once the contacts are online";
 "air_invite_already_member" = "already in the group";
+"air_invite_already_member_format" = "«%@» is already in the group";
 "air_invite_when_online" = "gets the invitation once online";
 "air_invite_no_contacts" = "No contacts yet: add someone first.";
 "air_invite_nobody_found" = "No contact with that name";
 "air_invite_search" = "Find a contact";
+"air_contacts_search" = "Search";
 "air_new_group_title" = "New group";
 "air_new_group_name" = "Name";
 "air_new_group_name_placeholder" = "For example, Book club";
@@ -1157,13 +1175,14 @@
 "air_group_author_unconfirmed" = "Author not confirmed";
 "air_group_mentions_you" = "Mentions you";
 "air_group_live_on" = "on";
-"air_group_hint_one_other" = "The other member is online and gets it now";
 "air_group_open_chat" = "Open the conversation";
 "air_group_author_unknown" = "A member";
 "air_group_author_not_here_format" = "%@ is not in the group now";
 
 /* Redesign stage 3: files, photos and voice notes in the transcript (E8) */
 "air_file_accept" = "Accept";
+"air_file_show" = "Show";
+"air_file_waits_tap" = "The file waits for your tap";
 "air_file_decline" = "Decline";
 "air_file_pause" = "Pause";
 "air_file_resume" = "Resume";
@@ -1171,22 +1190,60 @@
 "air_file_retry_incoming" = "Download again";
 "air_file_retry_outgoing" = "Send again";
 "air_file_left_format" = "%@ left";
+"air_large_file_notice_format" = "%1$@ (%2$@): update Khandaq to get this file.";
+"air_long_send_title" = "Send to the group?";
+"air_long_send_about_format" = "About %@ to reach everyone.";
+"air_long_send_more_than_day" = "More than a day to reach everyone.";
+"air_long_send_personal" = "Send in a personal chat";
+"air_long_send_personal_cap_format" = "A personal chat takes files up to %@.";
+"air_long_send_blocked_format" = "%@ is blocked on this device: the files were not sent.";
+"air_file_moving_format" = "%1$@ of %2$@, %3$@/s, %4$@ left";
+"air_eta_less_than_minute" = "less than a minute";
+"air_eta_minutes_format" = "%d min";
+"air_eta_hours_format" = "%d h";
+"air_eta_hours_minutes_format" = "%1$@ %2$@";
+"air_eta_more_than_day" = "more than a day";
 "air_file_paused" = "Paused";
 "air_file_failed_incoming" = "The download stopped";
+/* KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): no offer answered Download again in 30 s; %@ is the person. */
+"air_file_not_sent_again_format" = "%@ did not send it again. It may no longer be on their device.";
+/* KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): why a file of theirs stopped coming. */
+"air_file_stopped_by_you" = "You stopped the download.";
+"air_file_stopped_app_closed" = "The download stopped when Khandaq was closed.";
+"air_file_stopped_sender_offline_format" = "%@ is offline. Download it again when they are back.";
+"air_file_stopped_silence_format" = "Nothing came from %@ for a minute.";
 "air_file_failed_outgoing" = "Not sent";
 "air_file_waits_accept_format" = "Waits for %@ to accept it";
 "air_file_waits_online_format" = "Goes when %@ is online";
 "air_file_waits_connection" = "Waiting for the connection";
+/* KHANDAQ (35b, docs/LARGE-FILES.md section 11.1): what a screen reader hears, after what it is saying, when a video the person asked for is all here and its bubble is on the screen. */
+"air_file_video_downloaded" = "Video downloaded";
 "air_size_bytes_format" = "%@ B";
 "air_size_kb_format" = "%@ KB";
 "air_size_mb_format" = "%@ MB";
 "air_size_gb_format" = "%@ GB";
 "air_group_file_limit_format" = "A group takes files up to %@";
+"air_file_too_large_format" = "%1$@ (%2$@) is too large: a file can be up to %3$@.";
+"air_file_too_large_unnamed_format" = "The file is too large: a file can be up to %@.";
+"air_file_their_limit_format" = "Their Khandaq takes files up to %@.";
+"air_file_no_space_format" = "Not enough space: %1$@ needs %2$@, %3$@ free.";
+"air_file_keep_open" = "Keep Khandaq open until the file is sent";
+"air_video_not_small_enough_format" = "The video could not be made smaller than %@. Send a shorter one.";
+"air_media_not_taken_format" = "Couldn't take %@ from the library. If a file is in iCloud, check the connection and try again.";
+"air_media_no_room_format" = "Not enough space on this device for %@.";
+/* KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 6): the question after a photo or a video that could not be cleaned, as Android asks it (AirFileSendQuestion): its title, and a file's name and size */
+"air_file_send_title" = "Send the file?";
+"air_file_send_what_format" = "%1$@, %2$@";
+/* KHANDAQ (task 14, part 2): a copy into Saved Messages still running after 1 s, and the copies that failed */
+"air_saved_saving" = "Saving to Saved Messages";
+"air_saved_failed_format" = "Could not save %1$d of %2$d files to Saved Messages";
 "air_voice_listen" = "Listen";
 "air_voice_pause" = "Pause";
 "air_voice_spoken" = "Voice message";
 "air_voice_speed" = "Playback speed";
 "air_voice_speed_format" = "%@x";
+"air_voice_position" = "Playback position";
+"air_voice_position_format" = "%1$@ of %2$@";
 "air_tray_file_format" = "%1$@, %2$@";
 
 /* Redesign stage 3: calls, their screens and their entries in the transcript (E9) */
@@ -1209,6 +1266,9 @@
 "air_call_audio_only" = "Call without video";
 "air_call_calling" = "Calling";
 "air_call_incoming" = "Incoming call";
+"air_call_outgoing" = "Outgoing call";
+"air_calls_empty" = "No calls yet";
+"air_call_new" = "New call";
 "air_call_ended" = "Call ended";
 "air_call_line_direct" = "Direct link";
 "air_call_line_relay" = "Via a relay";
@@ -1217,6 +1277,10 @@
 "air_call_answer" = "Answer";
 "air_call_answer_video" = "With video";
 "air_call_end" = "End";
+/* The kit's minimise of the group call (its chevron down at the start of the top bar): the chat again, the video going on. */
+"air_call_minimize" = "Minimise";
+"air_group_video_stop_name" = "Stop group video";
+"air_group_video_next" = "Next video";
 "air_call_mic" = "Microphone";
 "air_call_mic_on" = "on";
 "air_call_mic_off" = "off";
@@ -1229,34 +1293,75 @@
 "air_call_switch_camera" = "Switch camera";
 
 /* Redesign stage 3, E17: You */
-"air_you_share" = "Share ID";
+"air_you_share" = "Share profile";
 "air_you_copy" = "Copy ID";
 "air_you_copied" = "ID copied";
-"air_you_qr" = "QR code of your ID";
-"air_you_qr_hint" = "Scanned in New contact on another phone";
+"air_you_copy_link" = "Copy link";
+"air_you_link_copied" = "Link copied";
+"air_you_qr" = "QR code of your link";
+"air_you_qr_hint" = "Scanned with a phone's camera or in New contact";
 "air_you_photo" = "Profile photo";
 "air_you_photo_hint" = "Changes the photo";
 "air_you_name" = "Name";
 "air_you_name_placeholder" = "Your name";
 "air_you_status" = "Status";
+"air_you_own_status" = "Status";
+"air_you_own_status_online" = "Online";
+"air_you_own_status_away" = "Away";
+"air_you_own_status_busy" = "Busy";
 "air_you_status_placeholder" = "A line your contacts see";
 "air_you_saved" = "Saved";
 "air_you_details" = "Details";
+"air_you_presence_online" = "Online";
+"air_you_presence_offline" = "Offline";
+"air_you_connection" = "Connection";
 "air_you_part_key" = "Key";
 "air_you_part_antispam" = "Antispam";
 "air_you_part_check" = "Check";
-"air_you_antispam" = "Change antispam";
-"air_you_antispam_title" = "Change antispam?";
-"air_you_antispam_message" = "Your old ID will stop taking new requests. Contacts stay; the ID and the QR code change.";
-"air_you_antispam_action" = "Change";
-"air_you_antispam_done" = "Antispam changed: share the new ID";
+"air_you_reset_link" = "Reset link";
+"air_you_reset_link_title" = "Reset link?";
+"air_you_reset_link_message" = "Old links, QR codes and your old ID will stop taking new requests. Your contacts stay.";
+"air_you_reset_link_action" = "Reset";
+"air_you_reset_link_done" = "Link reset: share the new one";
+/* KHANDAQ (task 20, docs/DESIGN-my-profile.md section 6): My profile. */
+"air_you_page_title" = "My profile";
+"air_you_qr_scan" = "Scan to add me";
+"air_you_qr_opens" = "Opens the code full screen";
+
+/* My profile: the QR card's link to the code full screen, after the maximize glyph, as on Android */
+"air_you_qr_bigger" = "Make bigger";
+"air_you_more" = "More";
+"air_you_edit_name" = "Edit name";
+"air_you_edit_status" = "Edit status";
+"air_you_change_photo" = "Change photo";
+"air_you_show_qr" = "Show QR code";
+"air_you_loading_id" = "Loading your ID";
+"link_share_text_format" = "Add me on Khandaq: %@";
+"link_error_damaged" = "The link is damaged or cut short. Ask for it to be sent again.";
+"link_error_update" = "This link needs a newer version of Khandaq. Update the app.";
+"link_error_not_khandaq" = "This is not a Khandaq link.";
+"link_error_enter_id" = "Enter an ID yourself";
+"link_error_update_action" = "Update";
+"link_card_title" = "Invitation";
+"link_card_name_from_link" = "Name given in the link";
+"link_card_status_self" = "This is your own link.";
+"link_card_status_blocked" = "You blocked this person.";
+"link_card_status_request_sent" = "Request sent, waiting for a reply.";
+"link_card_status_request_received" = "This person has already sent you a request.";
+"link_card_unblock" = "Unblock";
+"link_card_send_message" = "Send a message";
+"link_card_open_chat" = "Open chat";
+"link_card_accept" = "Accept request";
+"link_card_add" = "Add to contacts";
+"link_card_show_id" = "Show the whole ID";
+"link_card_hide_id" = "Hide the ID";
 "air_you_security" = "Password and PIN";
 "air_you_logout" = "Log out";
 "air_you_logout_title" = "Log out of the profile?";
 "air_you_logout_message" = "The profile stays on this device; you can log in again with its password.";
 "air_you_delete" = "Delete the profile from this device";
 "air_you_delete_title" = "Delete the profile from this device?";
-"air_you_delete_message_format" = "%@: the profile, its contacts and history are erased from this phone. Without an exported copy they cannot be brought back.";
+"air_you_delete_message_format" = "%@: the profile, its contacts and history are erased from this device. Without an exported copy they cannot be brought back.";
 "air_you_delete_action" = "Delete";
 
 /* Settings by task (redesign stage 3, E18) */
@@ -1266,23 +1371,154 @@
 "air_settings_network" = "Network";
 "air_settings_debug" = "Debugging";
 "air_settings_group_events_detail" = "Who joined, left or changed their name";
-"air_settings_preview" = "Show message text";
-"air_settings_preview_note" = "Message text and file names show on the lock screen. Turned off, a notification says only “New message”.";
+"air_settings_hide_living_emoji" = "Hide emoji of living beings";
+"air_settings_hide_living_emoji_detail" = "Hides faces, people, animals and figures in the emoji panel, reactions and messages. Hands, hearts and plants stay. Alcohol, idols, sorcery, devils, LGBT symbols and symbols of other religions are always hidden. The system emoji keyboard cannot be filtered by an app.";
+/* KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 1): Settings > Chats, after Hide emoji of living beings: a segment of three short choices, then a switch. */
+"air_text_formatting" = "Text formatting";
+"air_text_formatting_off" = "Off";
+"air_text_formatting_keep" = "Keep the marks";
+"air_text_formatting_hide" = "Hide the marks";
+"air_colored_names_in_groups" = "Colored names in groups";
+"air_emoji_hidden" = "Emoji hidden";
+/* KHANDAQ (C04, 22.12.2026): the tabs of the emoji panel, and its recents while there are none. */
+"air_emoji_recent" = "Recent";
+"air_emoji_smileys" = "Smileys and people";
+"air_emoji_animals" = "Animals and nature";
+"air_emoji_food" = "Food and drink";
+"air_emoji_activities" = "Activities";
+"air_emoji_travel" = "Travel and places";
+"air_emoji_objects" = "Objects";
+"air_emoji_symbols" = "Symbols";
+"air_emoji_flags" = "Flags";
+"air_emoji_recent_empty" = "You have not used emoji yet.";
+"air_emoji_all" = "All emoji";
+/* KHANDAQ (task 19C, NOT-05): Settings, Notifications: the rows that show the system state. */
+"air_settings_notify" = "Notify about new messages";
+"air_settings_notification_sound" = "Sound";
+"air_settings_busy_sound" = "Sound while Busy";
+"air_settings_busy_sound_note" = "While your status is Busy (My profile, Status) messages come without a sound, unless this is on.";
+"air_settings_groups_title" = "Groups";
+"air_settings_mentions_only" = "Only when someone mentions you";
+"air_settings_mentions_only_detail" = "Other group messages are counted without a sound or a notification.";
+"air_settings_system_on" = "On";
+"air_settings_system_off" = "Off";
+"air_settings_notify_system_note" = "iOS turns the notifications of Khandaq on and off: a tap opens their page in its settings.";
+"air_settings_notify_level" = "Notification content";
+"air_notify_level_off" = "Off";
+"air_notify_level_no_text" = "No text";
+"air_notify_level_no_sender" = "No sender name";
+"air_notify_level_normal" = "Normal";
+"air_settings_notify_level_note" = "No text names who wrote and keeps the words out. No sender name shows the words without the name, the group or the photo, though the words themselves can tell who wrote them. Off shows nothing for this profile.";
+"air_settings_chat_sounds" = "Sounds in chat";
+"air_settings_chat_sounds_note" = "A sound when you send or receive a message in an open chat";
+/* KHANDAQ (sound sets, 30.11.2026): docs/SOUNDS.md, rule 9 and "Sound sets" */
+"air_settings_sounds" = "Sounds";
+"air_settings_sound_set" = "Sound set";
+"air_settings_sound_set_note" = "Tap a set to hear its notification";
+"sound_set_drops" = "Drops";
+"sound_set_clicks" = "Clicks";
+"sound_set_wood" = "Wood";
+"sound_set_paper" = "Paper";
+"sound_set_bubbles" = "Bubbles";
+/* KHANDAQ (mute for a time, 30.11.2026): docs/SOUNDS.md, rules 11 and 16 */
+"chat_notify_mute" = "Mute notifications";
+"chat_notify_unmute" = "Unmute";
+"chat_notify_for_hour" = "For 1 hour";
+"chat_notify_for_8_hours" = "For 8 hours";
+"chat_notify_for_12_hours" = "For 12 hours";
+"chat_notify_for_day" = "For 1 day";
+"chat_notify_for_3_days" = "For 3 days";
+"chat_notify_until_date" = "Until a date and time";
+"chat_notify_forever" = "Forever";
+"chat_notify_picker_title" = "Mute until";
+"chat_notify_picker_mute" = "Mute";
+"chat_notify_picker_error" = "Pick a time later than now";
+"chat_notify_row" = "Notifications";
+"chat_notify_value_on" = "On";
+"chat_notify_value_muted_until_format" = "Muted until %@";
+"chat_notify_value_muted" = "Muted";
+/* KHANDAQ (a chat's own sound, 30.11.2026): docs/SOUNDS.md, rules 10 and 16 */
+"chat_notify_choose_sound" = "Choose sound";
+"chat_notify_sound_off" = "Turn off sound";
+"chat_notify_sound_on" = "Turn on sound";
+"chat_sound_default_format" = "Default (%@)";
+"chat_sound_none" = "No sound";
+"chat_notify_value_sound_off" = "Sound off";
 "air_settings_transfer_note" = "The profile file holds your ID and contacts. Chat history stays on this device.";
 "air_settings_import_message" = "The app logs out of this profile and opens the one from the file. This profile stays on the device; you can log in again with its password.";
 "air_settings_import_action" = "Choose a file";
 "air_settings_attachments_note" = "Files that do not download by themselves wait for Accept in the chat.";
 "air_settings_calls" = "Calls";
+/* KHANDAQ (task 19C, SET-06): sections of Settings, as on Android and the desktop; the reset of Network named for what it restores. */
+"air_settings_chats" = "Chats";
+"air_settings_data_storage" = "Data and storage";
+"air_settings_help" = "Help";
+"air_settings_report_problem" = "Report a problem";
+"air_report_no_mail_app" = "No mail app is set up. The address of support and the details are copied.";
+"air_settings_restore_network" = "Restore default network settings";
+/* KHANDAQ (task 19C, NET-02): Settings, Network: the own SOCKS5 proxy. */
+"air_settings_own_proxy" = "Connect through your own proxy";
+"air_settings_proxy_host" = "Proxy address";
+"air_settings_proxy_port" = "Proxy port";
+"air_settings_proxy_note" = "Khandaq connects through the proxy at this address, and then only by relays: UDP does not go through it. The proxy must not ask for a password. The network restarts to apply it.";
+/* KHANDAQ (X-2, docs/PARITY-settings.md "Network"): Connection, Proxy type and the line of Log for support. */
+"air_settings_connection" = "Connection";
+"air_settings_proxy_type" = "Proxy type";
+"air_settings_log_note" = "Technical details of the connection, if support asks for them.";
+"air_settings_proxy_bad_host" = "That is not an IP address. Enter one such as 127.0.0.1 or ::1: a name is not accepted, because looking it up would go past the proxy.";
+"air_settings_proxy_bad_port" = "Enter a port from 1 to 65535.";
+/* KHANDAQ (NET-03, NET-04, docs/PARITY-settings.md "Network"): Use IPv6 and Find contacts on the local network under Use UDP, the line of Use UDP while a proxy is set, and the question of Restore default network settings, which names what goes back. */
+"air_settings_ipv6" = "Use IPv6";
+"air_settings_local_network" = "Find contacts on the local network";
+"air_settings_udp_proxy" = "Off while a proxy is set: a proxy carries TCP only.";
+"air_settings_restore_network_question" = "Restore default network settings?";
+"air_settings_restore_network_note" = "UDP, IPv6, the local network and the proxy go back to the values of a new profile. The app will restart to apply network settings. Stay in Khandaq until restart completes.";
+"air_settings_restore_network_verb" = "Restore";
+/* KHANDAQ (task 45, NET-08, docs/NETWORK.md rules 53 to 61): the person's own bootstrap nodes, Settings > Network, row 6: its value, the screen it opens (the note, Only my nodes, the nodes with their states, Add a node), the sheet of a node with the refusals of its fields, and the questions of Delete. */
+"air_own_nodes_title" = "Bootstrap nodes";
+"air_own_nodes_value_built_in" = "Built-in";
+"air_own_nodes_value_yours_first" = "Yours, then built-in";
+"air_own_nodes_value_yours_only" = "Yours only";
+"air_own_nodes_note" = "Khandaq enters the Tox network through your nodes before the built-in ones. Once in, it talks to other nodes and to your contacts' relays, as Tox does.";
+"air_own_nodes_only_mine" = "Only my nodes";
+"air_own_nodes_only_mine_line" = "Khandaq enters the network only through your nodes, never through the built-in ones. If none of yours answers, Khandaq stays offline. Applies the next time Khandaq starts.";
+"air_own_nodes_add" = "Add a node";
+"air_own_nodes_address" = "Address";
+"air_own_nodes_address_hint" = "IPv4, IPv6 or a name";
+"air_own_nodes_port" = "Port";
+"air_own_nodes_key" = "Public key";
+"air_own_nodes_key_hint" = "64 characters, 0 to 9 and A to F";
+"air_own_nodes_tcp_port" = "TCP port";
+"air_own_nodes_tcp_port_hint" = "Empty: the same as Port";
+"air_own_nodes_bad_address" = "Enter an IP address or a name, such as 203.0.113.5 or node.example.org.";
+"air_own_nodes_address_name" = "Through your own proxy, enter an IP address: a name would be looked up past the proxy.";
+"air_own_nodes_bad_port" = "Enter a port from 1 to 65535.";
+"air_own_nodes_bad_key" = "Enter the key: 64 characters, 0 to 9 and A to F.";
+"air_own_nodes_same" = "This node is already in the list.";
+"air_own_nodes_full" = "Up to 8 nodes. Delete one to add another.";
+"air_own_nodes_state_connected" = "Connected";
+"air_own_nodes_state_trying" = "Connecting";
+"air_own_nodes_state_no_answer" = "Does not answer";
+"air_own_nodes_state_name_not_found" = "Name not found";
+"air_own_nodes_state_udp" = "Used for UDP";
+"air_own_nodes_state_ipv6_off" = "Not used: IPv6 is off.";
+"air_own_nodes_state_name_proxy" = "Not used: a name does not go through your own proxy.";
+"air_own_nodes_delete_question" = "Delete this node?";
+"air_own_nodes_delete_last_question" = "Delete your last node? Khandaq goes back to the built-in nodes.";
+"air_own_nodes_none_answers" = "None of your nodes answers, and Khandaq uses only them. Check the nodes or turn off Only my nodes.";
 
 /* Network state and in-app band (redesign stage 3, E4 and E22) */
 "air_network_title_direct" = "Online, direct";
 "air_network_title_relay" = "Online, via a relay";
 "air_network_title_connecting" = "Connecting";
 "air_network_title_offline" = "No network";
+"air_network_title_restricted" = "No connection through this internet";
 "air_network_meaning_direct" = "Messages go at once, straight to the other phone.";
 "air_network_meaning_relay" = "Messages go at once through a relay: this network closes the direct path, and delivery does not suffer.";
-"air_network_meaning_connecting" = "The phone has internet and the app is looking for the network. New messages wait in transit and go on their own.";
-"air_network_meaning_offline" = "The phone has no internet. New messages wait in transit and go once it is back.";
+"air_network_meaning_connecting" = "This device has internet and the app is looking for the network. New messages wait in transit and go on their own.";
+"air_network_meaning_offline" = "This device has no internet. New messages wait in transit and go once it is back.";
+/* KHANDAQ (RU wave 1, C5): the one hint of a restricted-network episode (RestrictedNetworkMode). */
+"air_network_meaning_restricted" = "No connection to the Khandaq network through this internet. On mobile internet in Russia this usually means restrictions; Khandaq reconnects by itself on Wi-Fi or home internet.";
 "air_network_internet" = "Internet";
 "air_network_internet_yes" = "Available";
 "air_network_internet_no" = "None";
@@ -1294,9 +1530,11 @@
 "air_network_reconnect_toast" = "Connecting again";
 "air_network_log" = "Log for support";
 "air_network_log_note" = "Technical details of the connection, if support asks for them.";
+"air_network_copy_diagnostics" = "Copy diagnostics";
+"air_network_diagnostics_copied" = "Diagnostics copied. Nothing was sent anywhere.";
 "air_net_hint" = "Opens the state of the network";
 "air_compose_hint_self_connecting" = "Waits in transit: the app is connecting. It will go on its own";
-"air_compose_hint_self_offline" = "Waits in transit: this phone has no network. It will go on its own";
+"air_compose_hint_self_offline" = "Waits in transit: this device has no network. It will go on its own";
 "air_banner_hint" = "Opens the chat";
 "air_banner_hint_request" = "Opens the request";
 "notification_group_invite" = "Invites you to a group";
@@ -1368,7 +1606,7 @@
 "air_first_password_set" = "Set a password";
 "air_first_password_set_detail" = "The profile opens only with the password. With it, the profile can be moved to another device.";
 "air_first_password_skip" = "Continue without a password";
-"air_first_password_skip_detail" = "The profile is still encrypted: its key is kept in this iPhone's keychain. It opens without a password, but only here. To move it, set a password first.";
+"air_first_password_skip_detail" = "The profile is still encrypted: its key is kept in this device's keychain. It opens without a password, but only here. To move it, set a password first.";
 "air_first_password_placeholder" = "Password";
 "air_first_repeat_placeholder" = "Password again";
 "air_first_password_rule" = "At least 8 characters, with a letter and a digit.";
@@ -1380,18 +1618,23 @@
 "air_first_create" = "Create profile";
 "air_first_creating" = "Creating the profile";
 "air_first_create_failed" = "The profile was not created. Try again.";
-"air_first_keychain_failed" = "This iPhone's keychain did not take the key. Set a password: with it, the profile can be created.";
+"air_first_keychain_failed" = "This device's keychain did not take the key. Set a password: with it, the profile can be created.";
 "air_first_id_title" = "Your ID is ready";
 "air_first_id_body" = "Send your ID to the people you want to write to, or show them the QR code.";
+"air_id_card_title" = "ID";
 "air_first_share" = "Share";
 "air_first_add_person" = "Add the first person";
+"air_first_invite_title" = "Have an invitation link?";
+"air_first_invite_paste" = "Paste link";
+"air_first_invite_note" = "Paste the link you were sent: it opens as soon as you are in.";
 "air_field_show_password" = "Show password";
 "air_field_hide_password" = "Hide password";
 "air_signin_go" = "Log in";
 "air_signin_opening" = "Opening the profile";
 "air_signin_enter_password" = "Enter the password first.";
-"air_signin_no_password" = "This profile opens without a password, on this iPhone only.";
+"air_signin_no_password" = "This profile opens without a password, on this device only.";
 "air_signin_no_password_short" = "No password";
+"air_signin_screen_title" = "%@. %@";
 "air_signin_profiles" = "Profiles on this device";
 "air_signin_profiles_note" = "Touch and hold a profile to delete it.";
 "air_signin_forgot" = "Forgot the password?";
@@ -1402,7 +1645,7 @@
 "air_signin_delete_short" = "Delete";
 "air_signin_wrong_password" = "Wrong password. Check the keyboard language and Caps Lock.";
 "air_signin_damaged" = "The profile file is damaged. If you have an exported copy, move the profile in from it.";
-"air_signin_no_access" = "No access to the profile file. Unlock the iPhone and try again.";
+"air_signin_no_access" = "No access to the profile file. Unlock the device and try again.";
 "air_signin_failed_title" = "The profile did not open";
 "air_import_title" = "Move a profile";
 "air_import_password_body_format" = "The file \"%@\" is protected by a password. Enter the password the profile was saved with.";
@@ -1428,21 +1671,21 @@
 "air_share_ext_failed" = "This could not be passed to Khandaq.";
 "air_settings_import_message_device" = "The app logs out of this profile and opens the one from the file. This profile stays on the device and opens again without a password.";
 "air_password_set_title" = "Set a password";
-"air_password_set_body" = "The profile opens now with a key from this iPhone's keychain. With a password, it can be moved to another device. A password cannot be recovered: there are no servers.";
+"air_password_set_body" = "The profile opens now with a key from this device's keychain. With a password, it can be moved to another device. A password cannot be recovered: there are no servers.";
 "air_password_set_action" = "Set password";
 "air_password_change_action" = "Change password";
 "air_password_old_first" = "Enter the old password first.";
 "air_password_saving" = "Saving the password";
 "air_password_wrong_old" = "The old password is wrong.";
-"air_password_set_failed" = "The password was not set: this iPhone's key did not open the profile. Try again.";
+"air_password_set_failed" = "The password was not set: this device's key did not open the profile. Try again.";
 "air_password_changed" = "Password changed";
 "air_password_set_done" = "Password set";
 "air_password_old_placeholder" = "Old password";
 "air_password_new_placeholder" = "New password";
 "air_export_needs_password_title" = "Set a password first";
-"air_export_needs_password_message" = "A profile without a password opens only with this iPhone's key, so its file would not open on another device. Set a password, and the file opens with it.";
-"air_you_logout_message_device" = "The profile stays on this device and opens again without a password, on this iPhone only.";
-"air_pin_set_note" = "A PIN cannot be recovered. After ten wrong tries, entry is closed for a while, longer each time.";
+"air_export_needs_password_message" = "A profile without a password opens only with this device's key, so its file would not open on another device. Set a password, and the file opens with it.";
+"air_you_logout_message_device" = "The profile stays on this device and opens again without a password, here only.";
+"air_pin_set_note" = "Choose a PIN of %1$ld digits. Later you can make it %2$ld digits or a password.";
 "air_pin_entered_format" = "%1$ld of %2$ld entered";
 
 /* Redesign stage 5: group settings, joining by key, private messages in a group */
@@ -1475,6 +1718,14 @@
 "air_group_voice_all_note" = "Everyone except observers.";
 "air_group_settings_founder_only" = "The group's founder changes this.";
 "air_group_settings_saved" = "Saved";
+/* KHANDAQ (inbox #137, docs/DESIGN-history-new-members.md section 6): the founder's choice History for new members, and a picture a new member got as a preview. %1$d is the most messages (500), %2$d the days (7). */
+"air_group_settings_history" = "History for new members";
+"air_group_settings_history_visible" = "Visible";
+"air_group_settings_history_hidden" = "Hidden";
+"air_group_settings_history_visible_note" = "New members get up to %1$d messages of the last %2$d days from a member who is online.";
+"air_group_settings_history_hidden_note_public" = "New members get only the messages of about the last 2 hours.";
+"air_group_settings_history_hidden_note_private" = "New members get no earlier messages.";
+"air_history_preview_only" = "Preview only: the picture was sent before you joined.";
 "air_group_password_remove" = "Remove the password";
 "air_group_password_removed" = "Password removed";
 "air_group_name_empty" = "The name cannot be empty.";
@@ -1497,25 +1748,453 @@
 "air_cmd_member_note" = "Send a contact request";
 
 /* Stage 5: Password and PIN */
-"air_security_pin_section" = "PIN";
-"air_security_pin" = "Ask for a PIN";
-"air_security_pin_note" = "Khandaq asks for the PIN when you come back to it. A PIN cannot be recovered.";
+"air_security_pin" = "App lock";
+"air_security_pin_note" = "Khandaq asks for a PIN or a password when it opens, when you lock it and after the time below.";
 "air_security_lock" = "Lock";
-"air_security_lock_now" = "At once";
-"air_security_lock_30s" = "After 30 seconds";
+"air_security_lock_now" = "Immediately";
 "air_security_lock_1m" = "After 1 minute";
-"air_security_lock_2m" = "After 2 minutes";
 "air_security_lock_5m" = "After 5 minutes";
+"air_security_lock_15m" = "After 15 minutes";
+"air_security_lock_30m" = "After 30 minutes";
+"air_security_lock_1h" = "After 1 hour";
+"air_security_lock_timeout" = "Lock timeout";
+"air_lock_now" = "Lock now";
+"air_lock_switcher_note" = "While the lock is on, the app switcher shows Khandaq covered, during calls too.";
+"air_lock_level2_row" = "Open the profile only with the PIN";
+"air_lock_level2_note" = "After a restart, Khandaq stays offline until you enter the PIN. A copy of this phone's data cannot open the profile without the PIN.";
+"air_lock_level2_question" = "Open the profile only with the PIN?";
+"air_lock_level2_warning" = "If you forget the PIN, the profile opens only with its recovery key, or with its password where it has one. Without them, it is lost.";
+"air_lock_level2_verb" = "Turn on";
+"air_lock_open_failed" = "The profile did not open. Try again.";
+"air_level2_no_password_change" = "While the profile opens only with the PIN, its password cannot be changed. Turn that off in Settings, Privacy, Lock first.";
+"air_lock_level2_first_question" = "Open the profile without the PIN first?";
+"air_lock_level2_first_note" = "The profile opens only with the PIN, so the lock stays on until that is turned off. Then you can turn the lock off.";
+"air_lock_level2_off_verb" = "Turn off";
+"air_lock_forgot" = "Forgot PIN?";
+"air_lock_forgot_message" = "Open with your recovery key, or with your profile's password where it has one. Then choose a new PIN.";
+"air_lock_use_recovery" = "Use a recovery key";
+"air_lock_use_password" = "Use the profile password";
+"air_lock_recovery_field" = "The 28 characters of the recovery key";
+"air_lock_not_recovery" = "This is not a recovery key. Check its 28 characters.";
+"air_lock_set_new_title" = "Set a new PIN";
+"air_lock_set_new_message" = "You opened Khandaq without the PIN. Choose a new one; you also get a new recovery key.";
+"air_lock_recovery_title" = "Your recovery key";
+"air_lock_recovery_message" = "Write it down and keep it away from this device. If you forget the PIN, it opens Khandaq. It is shown only now.";
+"air_lock_recovery_kept" = "I wrote it down";
+"air_lock_recovery_declined_title" = "No recovery key";
+"air_lock_recovery_declined" = "Without the key, a forgotten PIN is passed only with the profile's password, where it has one, or by erasing everything.";
+"air_lock_new_recovery" = "New recovery key";
+"air_lock_new_recovery_detail" = "Any earlier key will open nothing.";
+"air_lock_erase" = "Erase everything";
+"air_lock_erase_detail" = "Every profile on this device goes, with its chats, contacts, files and settings, and the lock.";
+"air_lock_erase_title" = "Erase everything on this device?";
+"air_lock_erase_message" = "Every profile on this device goes, with its chats, contacts, files and settings, and the lock. This cannot be undone.";
+"air_lock_erase_hold" = "To erase, hold Erase everything for %@ seconds.";
+"air_lock_erase_failed_title" = "Nothing was erased";
+"air_lock_erase_failed" = "Khandaq could not start the erase. Try again.";
 "air_security_lock_note" = "Counted from the moment you leave Khandaq.";
 "air_security_face_id" = "Unlock with Face ID";
 "air_security_touch_id" = "Unlock with Touch ID";
 "air_security_biometrics_note" = "Instead of the PIN. The PIN opens Khandaq too.";
+"air_lock_biometric_note" = "Your fingerprint or face, as the phone knows it, opens Khandaq. Khandaq never sees or keeps it.";
+"air_lock_biometric_title" = "Unlock Khandaq";
+"air_lock_biometric_turn_on" = "Turn on biometric unlock";
+"air_lock_biometric_use_pin" = "Use PIN";
+"air_lock_biometric_invalidated" = "A new fingerprint or face was added to this phone, so biometric unlock is off. Enter the PIN, then turn it on again.";
 "air_security_password_section" = "Profile password";
-"air_security_password_note" = "The profile on this iPhone is encrypted with it. A password cannot be recovered: there are no servers.";
-"air_security_device_key_note" = "The profile opens with a key from this iPhone's keychain. With a password, it can be moved to another device.";
+"air_security_password_note" = "The profile on this device is encrypted with it. A password cannot be recovered: there are no servers.";
+"air_security_device_key_note" = "The profile opens with a key from this device's keychain. With a password, it can be moved to another device.";
 
-/* Stage 5: a profile whose key is not on this iPhone */
-"air_signin_key_missing" = "This profile opened without a password, with the key of the iPhone it was made on. That key is not on this iPhone, so the profile will not open here.";
-"air_signin_key_missing_note" = "If that iPhone is at hand, set a password there in Password and PIN, export the profile and move the file here.";
-"air_signin_key_missing_short" = "No key on this iPhone";
+/* Stage 5: a profile whose key is not on this device */
+"air_signin_key_missing" = "This profile opened without a password, with the key of the device it was made on. That key is not on this device, so the profile will not open here.";
+"air_signin_key_missing_note" = "If that device is at hand, set a password there in Password and PIN, export the profile and move the file here.";
+"air_signin_key_missing_short" = "No key on this device";
 "air_signin_key_missing_move" = "Move a profile";
+
+/* KHANDAQ (names, docs/NAMES.md §3.5): an own name that breaks a rule of names. */
+"own_name_not_allowed" = "Your name contains characters that are not allowed";
+"own_name_fix" = "Fix";
+"own_name_banner_close" = "Close";
+"own_name_not_saved" = "The name was not saved. Try again.";
+"own_name_title" = "Your name";
+"own_name_group_title" = "Your name in the group";
+
+/* KHANDAQ (task 15, docs/UPDATES.md section 8): the update window, the required screen and About. %@ is a version, "1.4.35 (143040)", or the name of a store. */
+"update_title" = "A new update is available";
+"update_title_important" = "An important update is available";
+"update_title_required" = "Update Khandaq to continue";
+"update_current" = "Your version: %@";
+"update_new" = "New version: %@";
+"update_whats_new" = "What's new";
+"update_more" = "More on khandaq.org";
+"update_update" = "Update";
+"update_later" = "Later";
+"update_reason_security" = "This version has a serious security problem. Update to keep your conversations safe.";
+"update_reason_compatibility" = "This version no longer works with current versions of Khandaq. Update to stay in touch.";
+"update_busy" = "You can update when the call, the voice recording or the file transfer ends.";
+"update_store_failed" = "Could not open %@. Open it yourself and update Khandaq there.";
+"update_continue" = "Continue for now";
+"update_check" = "Check for updates";
+"update_auto" = "Check for updates automatically";
+"update_checking" = "Checking";
+"update_latest" = "You have the latest version";
+"update_failed" = "Could not check. Try again later.";
+"update_offline" = "No network. Check again when you are online.";
+"update_available" = "Version %@ is available";
+
+/* KHANDAQ (inbox #122): the picker of a forward to several chats (docs/DESIGN-forward-multi.md section 9). */
+"air_forward_title" = "Forward to";
+"air_forward_search" = "Search chats";
+"air_forward_none" = "No chat by that name";
+"air_forward_comment_hint" = "Add a comment";
+"air_forward_send_format" = "Send (%d)";
+"air_forward_send_spoken" = "Send to chats: %d";
+"air_forward_full" = "You can choose up to 20 chats";
+"air_forward_done_many" = "Forwarded to chats: %d";
+"air_forward_not_sent" = "Not sent to %1$@: %2$@";
+"air_forward_deleted" = "A deleted message was not forwarded";
+"air_forward_read_only" = "Read only";
+"air_forward_files_away" = "Files that are not on this device yet can't be forwarded";
+/* KHANDAQ (16.12.2026, docs/MESSAGE-MENU.md version 2, 2.1 item 9 and 2.2): Save to Saved Messages of the menu of a message, and its toast. */
+"air_msg_save_to_saved" = "Save to Saved Messages";
+"air_msg_saved_to_saved" = "Saved to Saved Messages";
+"air_file_save" = "Save to the phone";
+"air_file_export_title" = "Save a copy to the phone?";
+"air_file_export_message" = "The copy is kept outside Khandaq and is not encrypted.";
+"air_file_export_action" = "Save";
+
+/* KHANDAQ (task 18, I3): the lock over the vault, its waits and a PIN change (docs/DESIGN-spaces.md 7). */
+"air_lock_enter_password" = "Enter your password";
+"air_lock_wrong_password" = "Wrong password.";
+"air_lock_wait" = "Too many tries. Try again in %@.";
+"air_lock_no_answer" = "The device's key store did not answer. Try again.";
+"air_lock_cannot_use_pin" = "This PIN cannot be used. Choose another.";
+"air_lock_cannot_use_password" = "This password cannot be used. Choose another.";
+"air_lock_not_written" = "Nothing was written. Try again.";
+"air_space_create" = "Create a second space";
+"air_space_create_detail" = "Its own chats, contacts and Khandaq ID, opened by its own PIN on the same lock screen.";
+"air_space_replace_warning" = "This erases any other space on this device, with its chats, contacts, files and settings. Your current space is not touched.";
+"air_space_create_verb" = "Continue";
+"air_space_new_pin" = "PIN of the second space";
+"air_space_new_pin_note" = "Typed on the lock screen, it opens the second space. It must differ from the PIN of this space.";
+"air_space_created" = "The second space is ready. Lock Khandaq and enter its PIN to open it.";
+"air_space_delete" = "Delete this space";
+"air_space_delete_detail" = "Its chats, contacts, files and settings are erased, and Khandaq returns to your other space, locked.";
+"air_space_delete_warning" = "This erases this space, with its chats, contacts, files and settings. Your other space is not touched.";
+"air_space_delete_verb" = "Delete";
+"air_space_lock_off_question" = "Turn the lock off?";
+"air_space_lock_off_verb" = "Turn off";
+"air_space_biometric" = "Unlock this space with biometrics";
+"air_space_biometric_warning" = "Anyone who can unlock this phone with your face or fingerprint will open this space, and will see that it exists.";
+"air_space_biometric_verb" = "Turn on";
+"air_lock_change_pin" = "Change the PIN";
+"air_lock_current_pin" = "Enter the current PIN";
+"air_lock_new_pin" = "New PIN";
+"air_lock_changed" = "The lock was changed.";
+/* KHANDAQ (SEC-01, docs/DESIGN-spaces.md 6, 7.2, 13.3): PIN or password, erasing after ten wrong tries and the tries left, Forgot password?, a lock that takes a password. */
+"air_lock_format_row" = "PIN or password";
+"air_lock_format_six" = "%ld digits";
+"air_lock_format_four" = "%ld digits";
+"air_lock_format_password" = "Password";
+"air_lock_format_title" = "Change to: %@";
+"air_lock_format_message" = "You get a new recovery key; any earlier key will open nothing.";
+"air_lock_change" = "Change";
+"air_lock_change_password" = "Change the lock password";
+"air_lock_new_password" = "New password";
+"air_lock_repeat_password" = "Repeat the password";
+"air_lock_password_mismatch" = "The passwords do not match. Set it again.";
+"air_lock_forgot_password" = "Forgot password?";
+"air_lock_set_password" = "Set a password";
+"air_lock_current_password" = "Enter the current password";
+"air_lock_erase_after_ten" = "Erase after %ld wrong tries";
+"air_lock_erase_after_ten_detail" = "After ten wrong tries in a row, everything Khandaq keeps on this device is erased.";
+"air_lock_remaining" = "Tries left before everything on this device is erased: %ld.";
+
+/* KHANDAQ (task 25): the words of a notification (PushPreviewText, the push extension and the app alike); the marks before them stay in the code. {e} is the emoji of a reaction, {b} the words reacted to. */
+"push_preview_new_message" = "New message";
+"push_preview_new_reaction" = "New reaction";
+"push_preview_new_file" = "New file";
+"push_preview_voice" = "Voice message";
+"push_preview_video" = "Video";
+"push_preview_photo" = "Photo";
+"push_preview_file" = "File";
+"push_preview_reacted_text" = "Reacted {e} to \"{b}\"";
+"push_preview_reacted_voice" = "Reacted {e} to your voice message";
+"push_preview_reacted_video" = "Reacted {e} to your video";
+"push_preview_reacted_photo" = "Reacted {e} to your photo";
+"push_preview_reacted_file" = "Reacted {e} to your file";
+"push_preview_reacted_message" = "Reacted {e} to your message";
+"push_preview_location" = "Location";
+"push_preview_reacted_location" = "Reacted {e} to your location";
+"push_preview_emoji_hidden" = "Emoji hidden";
+/* What an album holds, and its title: in a notification, over the album, and in the quote of a reply to it, which travels (written in English by a device in a language other than en, ru, ar and zh). */
+"push_album_photos" = "%d photos";
+"push_album_videos" = "%d videos";
+"push_album_holds_format" = "%1$@, %2$@";
+"push_album_title_format" = "Album: %@";
+
+/* KHANDAQ (names, docs/NAMES.md 3.2 and 5.2; task 25): what a name that breaks a rule is told (name_error_<code>, the codes of tools/names/name_vectors.json; {remove}, {max}, {char} and {word} are put in, a text bidi-isolated), and the label of a key whose owner has no name (name_fallback_*, followed by " #" and the key's last 6 hex digits). */
+"name_error_empty" = "Enter a name.";
+"name_error_too_long" = "The name is too long. Shorten it by {remove} character(s).";
+"name_error_markup" = "HTML and code are not allowed in a name. Use letters and digits only.";
+"name_error_digit" = "This number sign is not allowed in a name: “{char}”. Use regular letters and digits.";
+"name_error_punctuation" = "A hyphen or an apostrophe can only stand between two letters; other punctuation is not allowed: “{char}”.";
+"name_error_symbol" = "Symbols are not allowed in a name: “{char}”. Use letters and digits only.";
+"name_error_emoji" = "Emoji are not allowed in a name. Remove them.";
+"name_error_space" = "Separate words with a regular space only, not with tabs or line breaks.";
+"name_error_double_space" = "Use a single space between words.";
+"name_error_invisible" = "The name contains invisible characters. Delete them or type the name again.";
+"name_error_unsupported" = "The name contains an unsupported character. Type the name again.";
+"name_error_mark_without_letter" = "An accent or vowel mark must follow a letter.";
+"name_error_too_many_marks" = "Too many marks on one letter: keep at most {max} different ones.";
+"name_error_compat_char" = "Use regular letters and digits instead of styled ones: “{char}”.";
+"name_error_mixed_script" = "The word “{word}” mixes alphabets. Type each word in one alphabet.";
+"name_error_no_letter" = "A name needs at least one letter.";
+"name_error_mixed_digits" = "The name mixes digits of different writing systems: “{char}”. Type all digits the same way.";
+"name_error_username_space" = "A username cannot contain spaces.";
+"name_fallback_member" = "Member";
+"name_fallback_contact" = "Contact";
+
+/* KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 8): video messages, the circles */
+"video_message_label" = "Video message";
+"video_message_list_format" = "Video message, %@";
+"video_message_record" = "Record a video message";
+"voice_message_record" = "Record a voice message";
+"video_message_switch_to_video" = "Switch to video messages";
+"video_message_switch_to_voice" = "Switch to voice messages";
+"video_message_slide_to_cancel" = "Slide to cancel";
+"video_message_switch_camera" = "Switch camera";
+"video_message_stop" = "Stop";
+"video_message_access" = "Khandaq needs the camera and the microphone to record a video message.";
+"video_message_failed" = "The video message could not be recorded.";
+"video_message_spoken_from_format" = "Video message, %1$@, from %2$@";
+"video_message_not_played" = "Not played yet";
+/* KHANDAQ (task 43, SET-16): Settings > Chats, the phones; the line is the note under its card. */
+"video_message_mirror_setting" = "Mirror video messages";
+"video_message_mirror_setting_note" = "Video messages from the front camera are sent mirrored, as you see yourself while recording. Writing behind you then reads backwards.";
+
+/* KHANDAQ (task 29, docs/PLAY-NEXT.md section 10): said to a screen reader when the next voice note or circle starts by itself. */
+"play_next_voice_spoken" = "Next voice message";
+"play_next_circle_spoken" = "Next video message";
+
+/* GRP-10 (docs/GROUP-SETTINGS.md section 4, rules 6 and 9): an invitation to a group with a password, Enter password after a refusal for it, and the line while the join by the group's ID waits. */
+"air_invite_join_password" = "Join with a password";
+
+"air_group_password_if_set" = "If the founder set one";
+
+"air_group_enter_password" = "Enter password";
+
+"air_group_rejoin_new_member" = "You join the group again as a new member: its history stays on this device, your role in it does not.";
+
+"air_group_ask_inviter_format" = "If the group does not open, ask %@ to invite you again.";
+
+"air_group_ask_member" = "If the group does not open, ask a member to invite you again.";
+
+/* X-1 (docs/MESSAGE-MENU.md section 5): the menu of a chat's row, Invite to group (To new group, then each group; %@ is the group's name, then that item for a group the contact is in already) and Copy Group ID; Delete of a group (docs/GROUP-SETTINGS.md section 8, rule 5), %@ the group's name. */
+"air_menu_invite_to_group" = "Invite to group";
+
+"air_menu_invite_new_group" = "To new group";
+
+"air_menu_invite_to_group_format" = "Invite to group '%@'";
+
+"air_menu_invite_already_member_format" = "%@ (already in the group)";
+
+"air_menu_copy_group_id" = "Copy Group ID";
+
+"air_group_delete_title_format" = "Delete %@?";
+
+"air_group_delete_message" = "The group, its messages and its files are deleted from this device. If you are still in the group, you leave it.";
+
+/* KHANDAQ (PRF-02, docs/PROFILE-BACKUP.md section 8): Export profile's encrypted backup and its restore. */
+
+/* Export profile: the line of its sheet */
+"air_backup_export_line" = "An encrypted backup carries the whole profile with its chats and files, under a password you choose. The .tox file carries only your ID and contacts, for moving to another Tox app.";
+
+/* Export profile: the main button, opens the sheet of a backup */
+"air_backup_make" = "Make an encrypted backup";
+
+/* Export profile: the button under the backup's, the profile file as before */
+"air_backup_export_tox" = "Export the .tox file";
+
+/* the sheet of a backup: its title */
+"air_backup_title" = "Encrypted backup";
+
+/* the sheet of a backup: the line under the title */
+"air_backup_warning" = "This password protects the whole profile: messages, media and identity. If you lose it, the backup cannot be opened; there is no recovery.";
+
+/* the sheet of a backup, and restoring one: the password's field */
+"air_backup_password" = "Backup password";
+
+/* the sheet of a backup: the field that repeats the password */
+"air_backup_repeat" = "Repeat password";
+
+/* the sheet of a backup: a switch, on by default; %@ the size of the files, such as 2.25 GB */
+"air_backup_include_files_format" = "Include files (%@)";
+
+/* the sheet of a backup: under Include files */
+"air_backup_include_files_note" = "Photos, videos, voice messages and files of every chat that are on this device.";
+
+/* the sheet of a backup: a switch, off by default, shown only while a photo of a wallpaper is here; %@ its size */
+"air_backup_include_photos_format" = "Include my photos (%@)";
+
+/* the sheet of a backup: its verb, writes the backup and asks where to keep it */
+"air_backup_choose_place" = "Choose where to save";
+
+/* while a backup is written */
+"air_backup_creating" = "Creating an encrypted backup";
+
+/* a toast once a backup is written */
+"air_backup_created" = "Backup created.";
+
+/* a backup that failed for the space */
+"air_backup_no_space" = "The backup was not made: there is not enough free space where it was to be saved.";
+
+/* a backup that failed otherwise */
+"air_backup_not_written" = "The backup was not made: the file could not be written there.";
+
+/* restoring a backup: the title of its password page */
+"air_restore_title" = "Restore backup";
+
+/* restoring a backup: the verb under its password */
+"air_restore_open" = "Open";
+
+/* restoring a backup: the title of the page that says what it holds */
+"air_restore_question" = "Restore this backup?";
+
+/* restoring a backup: %1$@ the day, %2$@ Android, iPhone or a computer, %3$@ the chats, %4$@ the files, %5$@ the size */
+"air_restore_summary_format" = "Made %1$@ on %2$@: %3$@, %4$@ (%5$@).";
+
+/* restoring a backup: %d the chats it holds, in the line of what it holds (Localizable.stringsdict has its forms) */
+"air_restore_chats" = "%d chats";
+
+/* restoring a backup: %d the files it holds, in the line of what it holds (Localizable.stringsdict has its forms) */
+"air_restore_files" = "%d files";
+
+/* once a backup is restored: %d messages of a newer kind left out (Localizable.stringsdict has its forms) */
+"air_restore_newer_messages" = "%d messages of a newer kind were left out.";
+
+/* restoring a backup: after what it holds, for a profile not here */
+"air_restore_beside" = "It comes as a profile of its own; the profiles here stay.";
+
+/* restoring a backup: where it was made, in the line of what it holds */
+"air_restore_on_computer" = "a computer";
+
+/* restoring a backup: the main button that restores it */
+"air_restore_verb" = "Restore";
+
+/* restoring a backup of a profile that is here */
+"air_restore_same_id" = "This profile is already on this device. Replace it with the backup?";
+
+/* restoring a backup of a profile that is here: its verb */
+"air_restore_replace" = "Replace";
+
+/* while a backup is restored */
+"air_restore_running" = "Restoring the backup";
+
+/* once a backup is restored */
+"air_restore_done" = "Profile restored.";
+
+/* once a backup is restored: what did not come */
+"air_restore_look_newer" = "Your appearance was not restored: it was made by a newer version of Khandaq.";
+
+/* once a backup is restored: what did not come */
+"air_restore_no_files" = "Some files were not in the backup; they show as not on this device.";
+
+/* restoring a backup: why one made by an older Android app is refused */
+"air_restore_android_v1" = "This backup was made by an older Khandaq for Android. Restore it on Android, then make a new backup there.";
+
+/* restoring a backup: why one of a newer version is refused */
+"air_restore_newer" = "This backup was made by a newer version of Khandaq. Update the app first.";
+
+/* restoring a backup: why a damaged one is refused */
+"air_restore_damaged" = "The backup is damaged and cannot be restored.";
+
+/* restoring a backup: %1$@ the space it needs, %2$@ the space there is */
+"air_restore_no_room_format" = "Not enough space: the backup needs %1$@, %2$@ free.";
+
+/* auto-delete (docs/AUTO-DELETE.md 9): the row of a chat with a person, its choices, and the default under Settings > Privacy */
+"air_autodelete_title" = "Auto-delete messages";
+
+/* auto-delete: the row of our own timer in a group's settings */
+"air_autodelete_title_own" = "Auto-delete my messages";
+
+/* auto-delete: the value of no timer */
+"air_autodelete_off" = "Off";
+
+/* auto-delete: the choice that opens the longer list of periods */
+"air_autodelete_other" = "Other period";
+
+/* auto-delete: a period of 365 days */
+"air_autodelete_year" = "1 year";
+
+/* auto-delete: the line under the menu of a message: %@ the time left, a period's name ("6 days") */
+"air_autodelete_remaining" = "Deletes in %@";
+
+/* auto-delete: what a screen reader says of the small timer at the picture of a chat's header: %@ a period's name */
+"air_autodelete_spoken" = "Auto-delete: %@";
+
+/* auto-delete: the note under the choices of a chat with a person */
+"air_autodelete_note_person" = "Applies to new messages in this chat, for both of you. Messages sent before stay.";
+
+/* auto-delete: the note under the choices of our own timer in a group */
+"air_autodelete_note_own" = "Applies to the messages you send in this group from now on, for every member. Messages sent before stay.";
+
+/* auto-delete: the note under every list of choices */
+"air_autodelete_note_old" = "Older versions of Khandaq and other Tox apps keep the messages.";
+
+/* auto-delete: our change has not reached the person yet: %@ the person's name */
+"air_autodelete_waiting" = "%@ gets this when they are online.";
+
+/* auto-delete: the person's app took no timer: %@ the person's name */
+"air_autodelete_unsupported" = "%@'s app does not support auto-delete: messages stay on their device.";
+
+/* auto-delete: the note of the default timer under Settings > Privacy */
+"air_autodelete_default_note" = "Applies to new chats with a person and to your messages in groups you create or join. Chats you have now stay as they are.";
+
+/* auto-delete: under the default timer, makes it the timer of the chats chosen */
+"air_autodelete_apply" = "Apply to chats";
+
+/* auto-delete: a service line: %@ a period's name */
+"air_autodelete_line_our_set" = "You set messages to auto-delete after %@.";
+
+/* auto-delete: a service line */
+"air_autodelete_line_our_off" = "You turned off auto-delete.";
+
+/* auto-delete: a service line: %@ a period's name */
+"air_autodelete_line_our_default" = "Your default timer applies here: new messages are deleted %@ after they are sent.";
+
+/* auto-delete: a service line: %1$@ the person's name, %2$@ a period's name */
+"air_autodelete_line_their_set" = "%1$@ set messages to auto-delete after %2$@.";
+
+/* auto-delete: a service line: %@ the person's name */
+"air_autodelete_line_their_off" = "%@ turned off auto-delete.";
+
+/* auto-delete: a service line: %1$@ the person's name, %2$@ a period's name */
+"air_autodelete_line_their_default" = "%1$@ has auto-delete on for new chats: new messages here are deleted %2$@ after they are sent.";
+
+/* auto-delete: a service line of our own timer in a group: %@ a period's name */
+"air_autodelete_line_own_set" = "Your messages in this group are deleted %@ after they are sent.";
+
+/* auto-delete: a service line of our own timer in a group */
+"air_autodelete_line_own_off" = "You turned off auto-delete for your messages in this group.";
+
+/* auto-delete: a service line of our own timer in a group: %@ a period's name */
+"air_autodelete_line_own_default" = "Your default timer applies here: your messages in this group are deleted %@ after they are sent.";
+
+/* auto-delete: a period of %d minutes (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_minutes" = "%d minutes";
+
+/* auto-delete: a period of %d hours (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_hours" = "%d hours";
+
+/* auto-delete: a period of %d days (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_days" = "%d days";
+
+/* auto-delete: a period of %d weeks (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_weeks" = "%d weeks";
+
+/* auto-delete: a period of %d months (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_months" = "%d months";
+
+/* auto-delete: after a restore, how many messages had ended (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_restored" = "%d messages had been auto-deleted.";

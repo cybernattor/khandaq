@@ -78,6 +78,10 @@ AirController::AirController(AirSource& source_, AirBand& band_, AirListView& li
             &AirController::backgroundMenuRequested);
     connect(&list, &AirListView::requestAccepted, this, &AirController::requestAccepted);
     connect(&list, &AirListView::requestDeclined, this, &AirController::requestDeclined);
+    connect(&list, &AirListView::requestJoinWithPassword, this,
+            &AirController::requestJoinWithPassword);
+    connect(&list, &AirListView::deleteChosenRequested, this,
+            &AirController::chosenChatsDeleteRequested);
     connect(&list, &AirListView::emptyActionTriggered, this, [this](Air::EmptyState state) {
         if (state == Air::EmptyState::NothingYet) {
             emit newContactRequested({});
@@ -90,6 +94,7 @@ AirController::AirController(AirSource& source_, AirBand& band_, AirListView& li
     list.setAvatarProvider([this](const QString& photoKey) { return source.avatar(photoKey); });
     connect(&settings, &Settings::compactLayoutChanged, &list, &AirListView::setCompact);
     connect(&settings, &Settings::favoriteChatsChanged, this, &AirController::refresh);
+    connect(&settings, &Settings::pinnedChatsChanged, this, &AirController::refresh);
 
     // Hints, times and section words are built in the current language.
     Translator::registerHandler([this] { refresh(); }, this);
@@ -180,13 +185,16 @@ void AirController::refreshNow()
 
 void AirController::rebuild()
 {
+    const Air::NetworkState network = source.networkState();
     const QVector<Air::Entry> entries = source.entries();
     const QVector<Air::MessageHit> hits =
         query.isEmpty() ? QVector<Air::MessageHit>{} : source.search(query);
-    const Air::Snapshot snapshot = Air::build(entries, source.requests(), hits, filter, query);
+    // KHANDAQ (UX-1, 03.12.2026): no sections by presence while our own node is not online.
+    const Air::Snapshot snapshot =
+        Air::build(entries, source.requests(), hits, filter, query, Air::nodeOnline(network));
     list.setSnapshot(snapshot, query);
     band.setCounts(snapshot.counts);
-    band.setNetwork(source.networkState());
+    band.setNetwork(network);
 
     // The rows that say "connecting" right after we come online change back when that ends.
     const int settling = source.settlingLeft();

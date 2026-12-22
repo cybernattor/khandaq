@@ -24,7 +24,6 @@ import org.khandaq.messenger.R;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.util.TypedValue;
@@ -99,10 +98,11 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
 
     public void bindMessageList(GroupMessage m)
     {
-        // KHANDAQ (#192): reaction chips under the bubble
+        // KHANDAQ (#192): reaction chips under the bubble; KHANDAQ (parity GRP-09): not those of members hidden here
         final GroupMessage m_react = m;
-        ChatReactionsUiHelper.bind_reactions_row(itemView, m_react.reactions,
-                emoji -> HelperMessageReaction.toggleOwnGroupReaction(m_react, emoji));
+        // KHANDAQ (inbox #172): with the group's id, for the faces on a chip and who reacted on a long press.
+        ChatReactionsUiHelper.bind_reactions_row(itemView, GroupHiddenMembers.shownReactions(m_react),
+                m_react.group_identifier, emoji -> HelperMessageReaction.toggleOwnGroupReaction(m_react, emoji));
 
         message_ = m;
 
@@ -113,7 +113,7 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
             return;
         }
 
-        // KHANDAQ (redesign, stage 3b): as in a conversation with one person, no bubble and our mark.
+        // KHANDAQ (01.12.2026, #102): as in a conversation with one person, a bubble with our mark.
         if (AirTranscript.isEntry(itemView))
         {
             bindEntry(m);
@@ -159,7 +159,7 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
                             }
                         }
 
-                        display_peer_name = peer_name_name_part + " / " + peer_name_pubkey_part;
+                        display_peer_name = NameRules.isolate(peer_name_name_part) + " / " + peer_name_pubkey_part;
                     }
                     catch (Exception e)
                     {
@@ -185,15 +185,6 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
         else
         {
             is_selected = selected_group_messages.contains(m.id);
-        }
-
-        if (is_selected)
-        {
-            layout_message_container.setBackgroundResource(R.drawable.bg_message_selection);
-        }
-        else
-        {
-            layout_message_container.setBackgroundColor(Color.TRANSPARENT);
         }
 
         layout_message_container.setOnClickListener(onclick_listener);
@@ -252,9 +243,9 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
     }
 
     /**
-     * KHANDAQ (redesign, stage 3b): this row as an entry of the transcript (AirTranscript.bindGroupText):
-     * "You" over a run, the line naming the member a private message went to, and our mark: the transit
-     * mark while the group is not connected, a clock while it leaves, one check sent, two confirmed.
+     * KHANDAQ (redesign, stage 3b): this row as a bubble of the conversation (AirTranscript.bindGroupText): the
+     * line naming the member a private message went to, and our mark: the transit mark while the group is not
+     * connected, a clock while it leaves, one check sent, two confirmed. "You" is spoken, and drawn nowhere.
      */
     private void bindEntry(final GroupMessage m)
     {
@@ -284,6 +275,7 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
         final GroupMentionHelper.ParsedGroupText parsedGroup = GroupMentionHelper.parse(m.text);
         // KHANDAQ (inbox #10, 27.11): the quote of a message deleted here says so.
         HelperReply.markDeletedTarget(parsedGroup.reply, m);
+        AirTranscript.beforeGroupText(textView, m, parsedGroup, false, false);
         final boolean locationBound = HelperLocationMessage.bind(itemView, textView, parsedGroup.bodyText, true);
         if (!locationBound)
         {
@@ -298,50 +290,54 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
 
         final AirTranscript.GroupEntry entry = new AirTranscript.GroupEntry();
         entry.author = context.getString(R.string.air_you);
-        entry.authorColor = AirUi.youColor(context); // KHANDAQ (0.2.60): tone-5, as everywhere
         if (m.private_message == 1)
         {
-            entry.privateNote = context.getString(R.string.air_group_private_note_to_format, privateRecipientName(m));
+            entry.privateNote = context.getString(R.string.air_group_private_note_to_format, NameRules.isolate(privateRecipientName(m)));
         }
         final boolean leaving = MessageStatusHelper.resolveGroupOutgoing(m) == MessageStatusHelper.OutgoingStatus.SENDING;
         entry.status = AirTranscript.groupStatus(m, !leaving || groupTakesMessageNow(m.group_identifier));
-        AirTranscript.bindGroupText(itemView, position, m, parsedGroup, locationBound, is_selected, entry);
+        AirTranscript.bindGroupText(itemView, m, parsedGroup, locationBound, entry);
     }
 
-    /** The member a private message of ours went to, by the name the group knows, else "A member". */
+    /**
+     * The member a private message of ours went to, by the name the group knows, else by the label of their key
+     * (KHANDAQ 02.12.2026, inbox #115), else "A member".
+     */
     private String privateRecipientName(final GroupMessage m)
     {
         final String key = m.sent_privately_to_tox_group_peer_pubkey;
+        String name = null;
         if ((key != null) && (key.length() >= 10))
         {
             try
             {
-                final String name = resolve_name_for_pubkey(key, tox_group_peer_get_name__wrapper(m.group_identifier, key));
-                if ((name != null) && !name.trim().isEmpty() && !"-1".equals(name))
-                {
-                    return name;
-                }
+                name = resolve_name_for_pubkey(key, tox_group_peer_get_name__wrapper(m.group_identifier, key));
             }
             catch (Exception ignored)
             {
                 // No name for that key now.
             }
         }
-        return context.getString(R.string.air_group_author_unknown);
+        final String shown = HelperGroup.group_entry_author_label(
+                (name != null) && !name.trim().isEmpty() && !"-1".equals(name) ? name : null, key);
+        return shown != null ? shown : context.getString(R.string.air_group_author_unknown);
     }
 
     /**
      * Whether our waiting message leaves now (a clock) or waits for the group (the transit mark). KHANDAQ (0.2.56): a
      * group connected with nobody else in it keeps the message until a member joins
-     * (HelperGroup.is_group_text_send_ready), so it is waiting, not on its way.
+     * (HelperGroup.is_group_text_send_ready), so it is waiting, not on its way. KHANDAQ (UX-1, 02.12.2026): and so
+     * does our own node while it is not online (HelperGroup.own_node_online_now), with the group still counted
+     * connected.
      */
     private static boolean groupTakesMessageNow(final String groupId)
     {
         try
         {
             final long groupNum = HelperGroup.tox_group_by_groupid__wrapper(groupId);
-            return (groupNum >= 0) && HelperGroup.is_group_text_send_ready(MainActivity.tox_group_is_connected(groupNum),
-                                                                           MainActivity.tox_group_peer_count(groupNum));
+            return (groupNum >= 0) && HelperGroup.own_node_online_now()
+                   && HelperGroup.is_group_text_send_ready(MainActivity.tox_group_is_connected(groupNum),
+                                                           MainActivity.tox_group_peer_count(groupNum));
         }
         catch (Throwable ignored)
         {
@@ -373,7 +369,7 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
         }
         final String url = url2;
 
-        final AlertDialog.Builder builder = new AlertDialog.Builder(this.context);
+        final AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(this.context);
         builder.setMessage(url).setTitle(title).
                 setCancelable(false).
                 setPositiveButton("OK", new DialogInterface.OnClickListener()
@@ -404,7 +400,7 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
 
     private void showDialog_email(final Context c, final String title, final String email_addr)
     {
-        final AlertDialog.Builder builder = new AlertDialog.Builder(this.context);
+        final AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(this.context);
         builder.setMessage(email_addr).setTitle(title).
                 setCancelable(false).
                 setPositiveButton("OK", new DialogInterface.OnClickListener()
@@ -439,7 +435,7 @@ public class GroupMessageListHolder_text_outgoing_read extends RecyclerView.View
 
     private void showDialog_tox(final Context c, final String title, final String toxid)
     {
-        final AlertDialog.Builder builder = new AlertDialog.Builder(this.context);
+        final AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(this.context);
         builder.setMessage(toxid.toUpperCase()).setTitle(title).
                 setCancelable(false).
                 setPositiveButton("OK", new DialogInterface.OnClickListener()

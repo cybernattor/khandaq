@@ -49,10 +49,12 @@ EmoticonsWidget::EmoticonsWidget(SmileyPack& smileyPack, Settings& settings,
     const int maxRows = 8;
     const int itemsPerPage = maxRows * maxCols;
 
-    // KHANDAQ (owner, 2026-11-14): what Android's picker does not offer is not offered here either.
+    // KHANDAQ (owner, 2026-11-14; task 27, docs/DESIGN-emoji.md): what the rules every client shares
+    // remove is not offered, nor, while Hide emoji of living beings is on, a living being.
+    const bool hideLiving = settings.getHideLivingEmoji();
     QList<QStringList> emoticons;
     for (const QStringList& set : smileyPack.getEmoticons()) {
-        if (SmileyPack::isOfferedInPicker(set)) {
+        if (SmileyPack::isOfferedInPicker(set, hideLiving)) {
             emoticons.append(set);
         }
     }

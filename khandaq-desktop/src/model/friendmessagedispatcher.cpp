@@ -75,6 +75,26 @@ FriendMessageDispatcher::sendExtendedMessage(const QString& content, ExtensionSe
 }
 
 /**
+ * @see IMessageDispatcher::sendAlbumCaption
+ * @note KHANDAQ (30.11.2026): the caption keeps its tag as its id in its row, so that a resend
+ * (resendMessage) goes with it again. One that no longer fits one message goes as words of their
+ * own, each part with an id of its own.
+ */
+std::pair<DispatchedMessageId, DispatchedMessageId>
+FriendMessageDispatcher::sendAlbumCaption(const QString& content, const QByteArray& captionId,
+                                          const QByteArray& lastItemId)
+{
+    std::ignore = lastItemId;
+    auto parts = processor.processOutgoingMessage(false, content,
+                                                  coreOnlyExtensions(f.getSupportedExtensions()));
+    stampParts(parts);
+    if (parts.size() == 1 && captionId.size() == MsgV3::idLength) {
+        parts.front().wireId = captionId;
+    }
+    return dispatchParts(parts);
+}
+
+/**
  * @see IMessageDispatcher::resendMessage
  * @note A message without an id, one queued before 0.2.57, goes again as it would have then: as a
  * plain text, never with an id that the next launch would not know.
@@ -150,6 +170,22 @@ bool FriendMessageDispatcher::cancelMessage(DispatchedMessageId id)
     return true;
 }
 
+bool FriendMessageDispatcher::isWaiting(DispatchedMessageId id)
+{
+    return offlineMsgEngine.isUnsent(tagOf(id));
+}
+
+bool FriendMessageDispatcher::changeWaiting(DispatchedMessageId id, const QString& content)
+{
+    if (!offlineMsgEngine.isUnsent(tagOf(id))) {
+        return false;
+    }
+    // The text of one message, as processOutgoingMessage would make it now.
+    const auto parts = processor.processOutgoingMessage(
+        false, content, coreOnlyExtensions(f.getSupportedExtensions()));
+    return parts.size() == 1 && offlineMsgEngine.changeUnsent(tagOf(id), parts.front().content);
+}
+
 /**
  * @brief The tag of a message in the offline message engine: never 0, which the engine keeps for
  * untagged messages.
@@ -165,10 +201,14 @@ uint64_t FriendMessageDispatcher::tagOf(DispatchedMessageId messageId)
  * @param[in] content Unprocessed toxcore message
  */
 void FriendMessageDispatcher::onMessageReceived(bool isAction, const QString& content,
-                                                const QByteArray& msgV3Id)
+                                                const QByteArray& msgV3Id, quint32 msgV3Time)
 {
     Message message = processor.processIncomingCoreMessage(isAction, content);
     message.wireId = msgV3Id;
+    // KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md 2.4): when it says it was sent.
+    if (msgV3Time > 0) {
+        message.sentAt = QDateTime::fromSecsSinceEpoch(static_cast<qint64>(msgV3Time));
+    }
     emit messageReceived(f.getPublicKey(), message);
 }
 
@@ -203,11 +243,42 @@ void FriendMessageDispatcher::onExtReceiptReceived(uint64_t receiptId)
 void FriendMessageDispatcher::onFriendOnlineOfflineChanged(const ToxPk& friendPk, bool isOnline)
 {
     std::ignore = friendPk;
-    if (isOnline) {
-        auto messagesToResend = offlineMsgEngine.removeAllMessages();
-        for (auto const& message : messagesToResend) {
-            sendProcessedMessage(message.message, message.callback, message.tag);
-        }
+    if (isOnline && selfOnline) {
+        resendWaiting();
+    }
+}
+
+void FriendMessageDispatcher::setSelfOnline(bool online)
+{
+    const bool back = online && !selfOnline;
+    selfOnline = online;
+    if (back && Status::isOnline(f.getStatus())) {
+        // The friend stayed online for toxcore while our node was away: no reconnect of theirs
+        // sends what waited.
+        resendWaiting();
+    }
+}
+
+qint64 FriendMessageDispatcher::newestWaitingMs()
+{
+    return offlineMsgEngine.newestWaitingMs();
+}
+
+void FriendMessageDispatcher::setBeforeSend(std::function<void(const Message& message)> before)
+{
+    beforeSend = std::move(before);
+}
+
+bool FriendMessageDispatcher::reachable() const
+{
+    return selfOnline && Status::isOnline(f.getStatus());
+}
+
+void FriendMessageDispatcher::resendWaiting()
+{
+    auto messagesToResend = offlineMsgEngine.removeAllMessages();
+    for (auto const& message : messagesToResend) {
+        sendProcessedMessage(message.message, message.callback, message.tag);
     }
 }
 
@@ -224,8 +295,9 @@ void FriendMessageDispatcher::sendProcessedMessage(Message const& message,
         return;
     }
 
-    if (!Status::isOnline(f.getStatus())) {
+    if (!reachable()) {
         offlineMsgEngine.addUnsentMessage(message, onOfflineMsgComplete, tag);
+        emit messageWaits();
         return;
     }
 
@@ -305,6 +377,9 @@ void FriendMessageDispatcher::sendCoreProcessedMessage(Message const& message,
     auto sendFn = message.isAction ? std::mem_fn(&ICoreFriendMessageSender::sendAction)
                                    : std::mem_fn(&ICoreFriendMessageSender::sendMessage);
 
+    if (beforeSend) {
+        beforeSend(message);
+    }
     // The same id and time on every send of the message: a receipt that did not come, a reconnect
     // or a later launch sends it again as itself, and the friend keeps one copy.
     const auto messageSent =
@@ -319,6 +394,7 @@ void FriendMessageDispatcher::sendCoreProcessedMessage(Message const& message,
                                             tag);
     } else {
         offlineMsgEngine.addUnsentMessage(message, onOfflineMsgComplete, tag);
+        emit messageWaits();
     }
 }
 
@@ -340,7 +416,7 @@ OfflineMsgEngine::CompletionFn FriendMessageDispatcher::wrapWithReceiptTimeout(
                                return;
                            }
 
-                           if (!Status::isOnline(f.getStatus())) {
+                           if (!reachable()) {
                                // The engine keeps waiting for this receipt; the reconnect sends
                                // the message again under a new receipt, with a wait of its own.
                                return;

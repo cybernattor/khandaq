@@ -2,9 +2,34 @@
 <!-- The Air screen as a main-screen id next to the old bottom-navigation tabs (MainActivity.currentMainTab). -->
 <resources>
     <item name="main_screen_air" type="id" />
+    <!-- Redesign v2 (owner, 16.12.2026): the main-screen ids of the Contacts and Calls tabs (AirTabs.Tab). -->
+    <item name="air_tab_contacts" type="id" />
+    <item name="air_tab_calls" type="id" />
+    <!-- KHANDAQ (redesign v2, C11): the action of a header as a glyph (AirScreenKit.putBarIcon). -->
+    <item name="air_bar_action" type="id" />
+    <!-- KHANDAQ (redesign v2, W4): the two actions of the bar of a group's Members (AirGroupDossierActivity). -->
+    <item name="air_members_invite" type="id" />
+    <item name="air_members_settings" type="id" />
+    <item name="air_group_members_row" type="id" />
+    <!-- KHANDAQ (inbox #184): the rows above Members on the group's dossier, Attachments and Group settings. -->
+    <item name="air_group_files_row" type="id" />
+    <item name="air_group_settings_row" type="id" />
+    <!-- KHANDAQ (redesign v2, C02): the rows of the create sheet (AirFragment.showCreateSheet). -->
+    <item name="air_create_contact" type="id" />
+    <!-- KHANDAQ (redesign v2, C02): Join a group, the third row of the create sheet, and its screen. -->
+    <item name="air_create_join" type="id" />
+    <item name="air_join_key_field" type="id" />
+    <item name="air_join_button" type="id" />
+    <!-- KHANDAQ (redesign v2, C03): whether a reaction chip holds ours (AirTranscript.styleReactionChip). -->
+    <item name="air_reaction_own" type="id" />
+    <item name="air_create_group" type="id" />
+    <!-- KHANDAQ (redesign v2, C12): the close button of the in-app band (AirBandView). -->
+    <item name="air_band_close" type="id" />
     <!-- The conversation: the mic tint a chat asks of ChatInputBarHelper, and the mark an entry shows. -->
     <item name="air_mic_tint" type="id" />
     <item name="air_entry_status" type="id" />
+    <!-- The words last put on the line an entry's meta may end (AirEntryMetaLayout.setAnchorWords). -->
+    <item name="air_entry_anchor_words" type="id" />
     <!-- The message an entry is rising in for, and the reply bar that takes the design-system colours. -->
     <item name="air_entry_arrival" type="id" />
     <item name="air_reply_style" type="id" />
@@ -12,6 +37,12 @@
     <item name="air_entry_views" type="id" />
     <!-- Tester 21.11 (8255): what the tile beside a group entry stands for, kept to put it again when a neighbour changes. -->
     <item name="air_entry_tile_model" type="id" />
+    <!-- Owner 30.11.2026: the buttons TalkBack has over the members' names of a group's service line. -->
+    <item name="air_system_line_buttons" type="id" />
+    <!-- Issue #102: the length of a video, over its picture. -->
+    <item name="air_media_length" type="id" />
+    <!-- Issue #102: the plate under a voice note's Play and under its speed, which takes its bubble's colour. -->
+    <item name="air_voice_disc" type="id" />
     <!-- The accessibility actions (edit, cancel) a tray row carries, kept to replace them on a rebind. -->
     <item name="air_tray_actions" type="id" />
     <!-- The fields of New contact, so their text survives a recreate and their headings can label them. -->
@@ -23,4 +54,13 @@
     <item name="air_ng_mark" type="id" />
     <!-- E21: the line AirUi.sayUnder puts under a field or button of an older screen, found again by it. -->
     <item name="air_note_under" type="id" />
+    <!-- KHANDAQ (task 20): More in the toolbar over My profile, and its five items. -->
+    <item name="air_you_more" type="id" />
+    <item name="air_you_more_edit_name" type="id" />
+    <item name="air_you_more_edit_status" type="id" />
+    <item name="air_you_more_change_photo" type="id" />
+    <item name="air_you_more_show_qr" type="id" />
+    <item name="air_you_more_logout" type="id" />
+    <!-- KHANDAQ (accessibility A-20, A-21, A-22): the key of a control the focus comes back to (AirFocusKeep). -->
+    <item name="kq_focus_key" type="id" />
 </resources>

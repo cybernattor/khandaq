@@ -19,17 +19,27 @@
 */
 
 #include "settings.h"
+#include "emojishown.h"
 #include "src/core/core.h"
 #include "src/core/corefile.h"
+#include "src/model/air/airautodelete.h"
+#include "src/model/air/airexchange.h"
+#include "src/model/air/airphoto.h"
+#include "src/model/air/airplaybackspeed.h"
 #include "src/model/air/airpreferences.h"
+#include "src/model/air/airsounds.h"
+#include "src/model/air/airtypescale.h"
 #include "src/nexus.h"
+#include "src/persistence/locktries.h"
 #include "src/persistence/profile.h"
 #include "src/persistence/profilelocker.h"
 #include "src/persistence/settingsserializer.h"
 #include "src/persistence/globalsettingsupgrader.h"
 #include "src/persistence/personalsettingsupgrader.h"
 #include "src/persistence/smileypack.h"
+#include "src/persistence/spaces.h"
 #include "src/platform/interfacescale.h"
+#include "src/widget/air/airtokens.h"
 #include "src/widget/style.h"
 #include "src/widget/tool/imessageboxmanager.h"
 #ifdef QTOX_PLATFORM_EXT
@@ -46,9 +56,13 @@
 #include <QErrorMessage>
 #include <QFile>
 #include <QFont>
+#include <QFontInfo>
+#include <QJsonObject>
 #include <QList>
+#include <QLocale>
 #include <QMutexLocker>
 #include <QNetworkProxy>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStyleFactory>
 #include <QThread>
@@ -96,6 +110,84 @@ bool isDarkLegacyThemeColor(int themeColor)
 {
     return themeColor >= 5 && themeColor <= 9;
 }
+
+/** The mode khandaq.ini held for every profile before the appearance moved into each one. */
+Settings::ThemeMode legacyThemeModeOf(const QVariant& stored, int themeColor)
+{
+    if (stored.isValid()) {
+        return themeModeFromValue(stored.toInt());
+    }
+    // Before the theme mode existed, one list held the light and the dark themes. A dark one
+    // chosen by hand stays dark; everything else follows the system.
+    return isDarkLegacyThemeColor(themeColor) ? Settings::ThemeMode::Dark
+                                              : Settings::ThemeMode::System;
+}
+
+Settings::ThemeMode themeModeOf(AppearanceDocument::Mode mode)
+{
+    switch (mode) {
+    case AppearanceDocument::Mode::Light:
+        return Settings::ThemeMode::Light;
+    case AppearanceDocument::Mode::Dark:
+        return Settings::ThemeMode::Dark;
+    case AppearanceDocument::Mode::System:
+        break;
+    }
+    return Settings::ThemeMode::System;
+}
+
+AppearanceDocument::Mode documentModeOf(Settings::ThemeMode mode)
+{
+    switch (mode) {
+    case Settings::ThemeMode::Light:
+        return AppearanceDocument::Mode::Light;
+    case Settings::ThemeMode::Dark:
+        return AppearanceDocument::Mode::Dark;
+    case Settings::ThemeMode::System:
+        break;
+    }
+    return AppearanceDocument::Mode::System;
+}
+
+// KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md): K of a friend's previews as kept (64 hex), and their group hashes (32 hex
+// each, comma-joined); anything else reads as none.
+constexpr int pushPreviewKeyBytes = 32;
+constexpr int groupHashBytes = 16;
+constexpr int groupHashesMost = 64;
+
+QByteArray pushPreviewKeyOf(const QString& text)
+{
+    const QByteArray key = QByteArray::fromHex(text.toLatin1());
+    return key.size() == pushPreviewKeyBytes && text.size() == 2 * pushPreviewKeyBytes ? key : QByteArray();
+}
+
+QVector<QByteArray> groupHashesOf(const QString& text)
+{
+    QVector<QByteArray> hashes;
+    // split() and skipping empty parts rather than Qt::SkipEmptyParts, which Qt 5.12 lacks.
+    for (const QString& part : text.split(QLatin1Char(','))) {
+        if (part.isEmpty()) {
+            continue;
+        }
+        const QByteArray hash = QByteArray::fromHex(part.toLatin1());
+        if (part.size() != 2 * groupHashBytes || hash.size() != groupHashBytes) {
+            return QVector<QByteArray>();
+        }
+        if (!hashes.contains(hash) && hashes.size() < groupHashesMost) {
+            hashes.append(hash);
+        }
+    }
+    return hashes;
+}
+
+QString groupHashesText(const QVector<QByteArray>& hashes)
+{
+    QStringList parts;
+    for (const QByteArray& hash : hashes) {
+        parts.append(QString::fromLatin1(hash.toHex()));
+    }
+    return parts.join(QLatin1Char(','));
+}
 } // namespace
 
 Settings::Settings(IMessageBoxManager& messageBoxManager_)
@@ -118,6 +210,17 @@ Settings::~Settings()
     settingsThread->exit(0);
     settingsThread->wait();
     delete settingsThread;
+}
+
+void Settings::reloadGlobal()
+{
+    {
+        QMutexLocker locker{&bigLock};
+        loaded = false;
+        currentProfile.clear();
+        currentProfileId = 0;
+    }
+    loadGlobal();
 }
 
 void Settings::loadGlobal()
@@ -172,10 +275,13 @@ void Settings::loadGlobal()
 
     s.beginGroup("General");
     {
-        translation = s.value("translation", "en").toString();
+        // KHANDAQ (task 19C, SET-07): a new install follows the system's language; an older one
+        // keeps the language it holds.
+        translation = s.value("translation", QString()).toString();
         showSystemTray = s.value("showSystemTray", true).toBool();
         autostartInTray = s.value("autostartInTray", false).toBool();
         closeToTray = s.value("closeToTray", false).toBool();
+        lockErase = s.value("lockErase", false).toBool();
         if (currentProfile.isEmpty()) {
             currentProfile = s.value("currentProfile", "").toString();
             currentProfileId = makeProfileId(currentProfile);
@@ -190,6 +296,8 @@ void Settings::loadGlobal()
         notifySound = s.value("notifySound", true).toBool();
         notifyHide = s.value("notifyHide", false).toBool();
         busySound = s.value("busySound", false).toBool();
+        inChatSounds = s.value("inChatSounds", true).toBool();
+        soundSet = s.value("soundSet", QString::fromLatin1(Air::Sounds::defaultSet)).toString();
         autoSaveEnabled = s.value("autoSaveEnabled", Air::autoSaveDefault).toBool();
         globalAutoAcceptDir = s.value("globalAutoAcceptDir",
                                       QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))
@@ -219,6 +327,16 @@ void Settings::loadGlobal()
     }
     s.endGroup();
 
+    // KHANDAQ (task 15): what the update of every platform keeps.
+    s.beginGroup("Update");
+    {
+        updateState.clear();
+        for (const QString& key : s.childKeys()) {
+            updateState.insert(key, s.value(key).toString());
+        }
+    }
+    s.endGroup();
+
     s.beginGroup("Advanced");
     {
         paths.setPortable(s.value("makeToxPortable", false).toBool());
@@ -241,7 +359,9 @@ void Settings::loadGlobal()
         showWindow = s.value(openWindowOnMessageKey, false).toBool();
         notify = s.value("notify", true).toBool();
         desktopNotify = s.value("desktopNotify", true).toBool();
-        groupAlwaysNotify = s.value("groupAlwaysNotify", true).toBool();
+        // KHANDAQ (GRP-08, 10.12.2026): the computer's, from before each profile kept its own.
+        legacyGroupAlwaysNotify = s.value("groupAlwaysNotify");
+        groupAlwaysNotify = legacyGroupAlwaysNotify.isValid() ? legacyGroupAlwaysNotify.toBool() : true;
         groupchatPosition = s.value("groupchatPosition", true).toBool();
         separateWindow = s.value("separateWindow", false).toBool();
         dontGroupWindows = s.value("dontGroupWindows", false).toBool();
@@ -262,17 +382,17 @@ void Settings::loadGlobal()
         minimizeToTray = s.value("minimizeToTray", false).toBool();
         lightTrayIcon = s.value("lightTrayIcon", false).toBool();
         useEmoticons = s.value("useEmoticons", true).toBool();
-        statusChangeNotificationEnabled = s.value("statusChangeNotificationEnabled", false).toBool();
+        hideLivingEmoji = s.value("hideLivingEmoji", false).toBool();
+        // KHANDAQ (task 27): whatever draws without Settings of its own reads it there.
+        EmojiShown::setHidesLivingBeings(hideLivingEmoji);
         showGroupJoinLeaveMessages = s.value("showGroupJoinLeaveMessages", false).toBool();
         spellCheckingEnabled = s.value("spellCheckingEnabled", true).toBool();
         themeColor = s.value("themeColor", 0).toInt();
-        if (s.contains("themeMode")) {
-            themeMode = themeModeFromValue(s.value("themeMode").toInt());
-        } else {
-            // Before the theme mode existed, one list held the light and the dark themes. A dark
-            // one chosen by hand stays dark; everything else now follows the system.
-            themeMode = isDarkLegacyThemeColor(themeColor) ? ThemeMode::Dark : ThemeMode::System;
-        }
+        // KHANDAQ (task 16): the mode belongs to each profile (loadPersonal). Until one opens, the
+        // app follows the system; the mode of before stays here for the profiles that take it
+        // when they first open.
+        legacyThemeMode = s.value("themeMode");
+        themeMode = ThemeMode::System;
         style = s.value("style", "").toString();
         if (style == "") // Default to Fusion if available, otherwise no style
         {
@@ -281,14 +401,26 @@ void Settings::loadGlobal()
             else
                 style = "None";
         }
-        nameColors = s.value("nameColors", false).toBool();
-        interfaceScale = InterfaceScale::normalized(s.value("interfaceScale", 100).toInt());
+        // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 1): Colored names in groups, on by default, as
+        // every client draws the names of a group. The old "nameColors" is not read: nothing drew from
+        // it since the redesign, and nearly every file holds the false written by default.
+        nameColors = s.value("coloredNamesInGroups", true).toBool();
+        // KHANDAQ (K5, X-2): a whole number until 0.2.109, a decimal since (87.5 is XS); both read as they were kept.
+        bool number = false;
+        const double storedScale = s.value("interfaceScale", 100).toDouble(&number);
+        interfaceScale = number ? InterfaceScale::normalized(storedScale) : 100;
+        voiceSpeed = Air::PlaybackSpeed::valid(
+            s.value("voiceSpeed", Air::PlaybackSpeed::normal).toInt());
+        recordsCircles = s.value("recordsCircles", false).toBool();
+        recordSwitchSaid = s.value("recordSwitchSaid", false).toBool();
     }
     s.endGroup();
 
     s.beginGroup("Chat");
     {
-        chatMessageFont = s.value("chatMessageFont", Style::getFont(Style::Font::Big)).value<QFont>();
+        // KHANDAQ (task 16): the message font of before belongs to each profile too, as the mode;
+        // a profile turns it into its message size (stage 4, loadPersonal).
+        legacyChatMessageFont = s.value("chatMessageFont");
     }
     s.endGroup();
 
@@ -313,7 +445,10 @@ void Settings::loadGlobal()
         audioThreshold = s.value("audioThreshold", 0).toReal();
         outVolume = s.value("outVolume", 100).toInt();
         enableTestSound = s.value("enableTestSound", true).toBool();
-        audioBitrate = s.value("audioBitrate", 64).toInt();
+        audioBitrate = Settings::audioQualityOf(s.value("audioBitrate", 64).toInt());
+        echoCancellation = s.value("echoCancellation", true).toBool();
+        noiseReduction = s.value("noiseReduction", true).toBool();
+        autoMicLevel = s.value("autoMicLevel", true).toBool();
     }
     s.endGroup();
 
@@ -324,6 +459,19 @@ void Settings::loadGlobal()
         screenRegion = s.value("screenRegion", QRect()).toRect();
         screenGrabbed = s.value("screenGrabbed", false).toBool();
         camVideoFPS = static_cast<quint16>(s.value("camVideoFPS", 0).toUInt());
+        // KHANDAQ (CALL-04, 13.12.2026): the small window of a call.
+        callOnTop = s.value("callOnTop", true).toBool();
+        callWindowScreen = s.value("callWindowScreen", QString()).toString();
+        callWindowPlaces.clear();
+        const int places = s.beginReadArray("callWindowPlaces");
+        for (int i = 0; i < places; ++i) {
+            s.setArrayIndex(i);
+            const QString screen = s.value("screen").toString();
+            if (!screen.isEmpty()) {
+                callWindowPlaces.insert(screen, QPoint(s.value("x").toInt(), s.value("y").toInt()));
+            }
+        }
+        s.endArray();
     }
     s.endGroup();
 
@@ -332,18 +480,27 @@ void Settings::loadGlobal()
 
 void Settings::updateProfileData(Profile* profile, const QCommandLineParser* parser, bool newProfile)
 {
-    QMutexLocker locker{&bigLock};
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker{&bigLock};
 
-    if (profile == nullptr) {
-        qWarning() << QString("Could not load new settings (profile change to nullptr)");
-        return;
+        if (profile == nullptr) {
+            qWarning() << QString("Could not load new settings (profile change to nullptr)");
+            return;
+        }
+        // KHANDAQ (task 18, D7; DESIGN-spaces.md 3.3): a space is never the profile a start opens.
+        if (!Spaces::isSpaceName(profile->getName())) {
+            setCurrentProfile(profile->getName());
+            saveGlobal();
+        }
+        loadPersonal(*profile, newProfile);
+        if (parser) {
+            applyCommandLineOptions(*parser);
+        }
     }
-    setCurrentProfile(profile->getName());
-    saveGlobal();
-    loadPersonal(*profile, newProfile);
-    if (parser) {
-        applyCommandLineOptions(*parser);
-    }
+    // KHANDAQ (task 16): the profile's appearance takes over before the main window is made;
+    // told outside the lock, as AirStyle repaints the start window into it.
+    announceAppearance(before);
 }
 
 /**
@@ -429,7 +586,15 @@ bool Settings::verifyProxySettings(const QCommandLineParser& parser)
 
         int portNumber = proxySettingStrings[2].toInt();
         if (!(portNumber > 0 && portNumber < 65536)) {
+            // KHANDAQ (NET-02): it was said and taken anyway, and a port 0 stored this way sent Tox past the proxy.
             qCritical() << "Invalid port number range.";
+            return false;
+        }
+        // KHANDAQ (NET-02, docs/NETWORK.md rule 47): an address no proxy can be at is refused here too.
+        if (ToxOptions::proxyFault(proxySettingStrings[1], static_cast<quint16>(portNumber))
+            != ToxOptions::ProxyFault::None) {
+            qCritical() << "Invalid proxy address.";
+            return false;
         }
     }
     return true;
@@ -534,18 +699,27 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
     QMutexLocker locker{&bigLock};
 
     loadedProfile = &profile;
+    loadPersonal(profile.getName(), profile.getPasskey(), newProfile);
+}
+
+void Settings::loadPersonal(QString profileName, const ToxEncrypt* passkey, bool newProfile)
+{
+    QMutexLocker locker{&bigLock};
+
     QDir dir(paths.getSettingsDirPath());
     QString filePath = dir.filePath(globalSettingsFile);
 
     // load from a profile specific friend data list if possible
-    QString tmp = dir.filePath(profile.getName() + ".ini");
-    if (QFile(tmp).exists()) { // otherwise, filePath remains the global file
+    QString tmp = dir.filePath(profileName + ".ini");
+    // KHANDAQ (task 18, D7): a space reads only its own file, never the global one, which the main space writes.
+    const bool space = Spaces::isSpaceName(profileName);
+    if (space || QFile(tmp).exists()) { // otherwise, filePath remains the global file
         filePath = tmp;
     }
 
     qDebug() << "Loading personal settings from" << filePath;
 
-    SettingsSerializer ps(filePath, profile.getPasskey());
+    SettingsSerializer ps(filePath, passkey);
     ps.load();
     friendLst.clear();
 
@@ -571,8 +745,46 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
     {
         typingNotification = ps.value("typingNotification", true).toBool();
         sendReadReceipts = ps.value("sendReadReceipts", true).toBool();
+        const qint64 autoDelete = ps.value("autoDeleteDefault", 0).toLongLong();
+        autoDeleteDefault = Air::AutoDelete::validPeriod(autoDelete) ? autoDelete : 0;
+        // KHANDAQ (task 18, D7; DESIGN-spaces.md 9.7, F17): on in a new second space, off in the main one.
+        blockScreenshots = ps.value("blockScreenshots", space).toBool();
+        const int interval = ps.value("lockInterval", 60).toInt();
+        lockInterval = LockTries::autolockIntervals().contains(interval) ? interval : 60;
         enableLogging = ps.value("enableLogging", true).toBool();
-        blackList = ps.value("blackList").toString().split('\n');
+        // KHANDAQ (GRP-09, 10.12.2026): the members hidden here; the keys of blackList, which
+        // dropped what they sent, stay hidden (docs/DESIGN-group-mentions-hidden.md 3.1).
+        const QVariant hidden = ps.value("hiddenMembers");
+        hiddenMembers = Air::hiddenKeys(
+            (hidden.isValid() ? hidden : ps.value("blackList")).toString().split('\n'));
+    }
+    ps.endGroup();
+
+    // KHANDAQ (task 18, D6; DESIGN-spaces.md 9.2): a profile without a level takes the one Hide message text maps
+    // to, and with it on, the system notification stays without the name until a level is picked.
+    ps.beginGroup("Notifications");
+    {
+        const QVariant stored = ps.value("notifyLevel");
+        if (stored.isValid()) {
+            notifyLevel = Air::Notify::levelOf(stored.toInt());
+            notifyNameless = ps.value("notifyNameless", false).toBool();
+        } else if (space) {
+            // KHANDAQ (task 18, D7; DESIGN-spaces.md 9.2, F9): a second space starts at Off.
+            notifyLevel = Air::Notify::Level::Off;
+            notifyNameless = false;
+        } else {
+            notifyLevel = Air::Notify::levelOfHide(notifyHide);
+            notifyNameless = notifyHide;
+        }
+        // KHANDAQ (GRP-08, 10.12.2026): Only when someone mentions you is the profile's; one
+        // without it takes what khandaq.ini held for every profile, a new one starts with it off.
+        const QVariant mentionsOnly = ps.value("groupMentionsOnly");
+        if (mentionsOnly.isValid()) {
+            groupAlwaysNotify = !mentionsOnly.toBool();
+        } else {
+            groupAlwaysNotify = newProfile || !legacyGroupAlwaysNotify.isValid()
+                                || legacyGroupAlwaysNotify.toBool();
+        }
     }
     ps.endGroup();
 
@@ -597,6 +809,12 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
 
             if (getEnableLogging())
                 fp.activity = ps.value("activity", QDateTime()).toDateTime();
+            fp.wakeAddress = ps.value("wakeAddress").toString();
+            fp.wakeAddressMs = ps.value("wakeAddressMs", 0).toLongLong();
+            fp.wakeAddressDead = ps.value("wakeAddressDead", false).toBool();
+            fp.pushPreviewKey = pushPreviewKeyOf(ps.value("pushPreviewKey").toString());
+            fp.groupPresence = groupHashesOf(ps.value("groupPresence").toString());
+            fp.groupWake = groupHashesOf(ps.value("groupWake").toString());
             friendLst.insert(ToxPk(fp.addr).getByteArray(), fp);
         }
         ps.endArray();
@@ -620,15 +838,54 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
     }
     ps.endGroup();
 
+    bool compactBefore = true;
     ps.beginGroup("GUI");
     {
-        compactLayout = ps.value("compactLayout", true).toBool();
+        compactBefore = ps.value("compactLayout", true).toBool();
         // split() and removeAll() rather than Qt::SkipEmptyParts, which Qt 5.12 lacks.
         favoriteChats = ps.value("favoriteChats", QString()).toString().split('\n');
         favoriteChats.removeAll(QString());
+        pinnedChats = ps.value("pinnedChats", QString()).toString().split('\n');
+        pinnedChats.removeAll(QString());
+        savedUnpinned = ps.value("savedUnpinned", false).toBool();
         airLocalStore = ps.value("airLocalStore", QString()).toString().toUtf8();
         sortingMode = static_cast<FriendListSortingMode>(
             ps.value("friendSortingMethod", static_cast<int>(FriendListSortingMode::Name)).toInt());
+    }
+    ps.endGroup();
+
+    // KHANDAQ (task 16): the appearance of the profile (design/DESIGN.md, "One appearance
+    // document"). One that holds none yet shows what it showed before: the mode and the message
+    // font of khandaq.ini and the density of its own list; a new one the defaults.
+    ps.beginGroup("Appearance");
+    {
+        AppearanceDocument stored;
+        const bool kept = stored.read(ps.value("document").toString().toUtf8());
+        appearance = stored;
+        // KHANDAQ (task 16, stage 4): a message font chosen before stage 4, kept beside the
+        // document or in khandaq.ini, becomes the message size nearest to its pixels; its family
+        // is dropped (design/DESIGN.md, "Migration").
+        QVariant chosenFont;
+        if (kept) {
+            themeMode = themeModeOf(appearance.mode());
+            chosenFont = ps.value("messageFont");
+        } else if (newProfile) {
+            themeMode = ThemeMode::System;
+        } else {
+            themeMode = legacyThemeModeOf(legacyThemeMode, themeColor);
+            chosenFont = legacyChatMessageFont;
+        }
+        if (!appearance.hasMessageSize()) {
+            const double size = messageSizeOfChosenFont(chosenFont);
+            if (size != AppearanceDocument::Text().messageSize) {
+                AppearanceDocument::Text text = appearance.text();
+                text.messageSize = size;
+                appearance.setText(text);
+            }
+        }
+        const auto densityBefore = compactBefore ? AppearanceDocument::Density::Compact
+                                                 : AppearanceDocument::Density::Regular;
+        compactLayout = appearance.density(densityBefore) == AppearanceDocument::Density::Compact;
     }
     ps.endGroup();
 
@@ -636,6 +893,8 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
     {
         pendingGroupLeaves = ps.value("pendingLeaves", QString()).toString();
         unsyncedGroupJoins = ps.value("unsyncedJoins", QString()).toString();
+        unsyncedGroupPasswords = ps.value("unsyncedPasswords", QString()).toString();
+        waitingGroupJoins = ps.value("waitingJoins", QString()).toString();
         groupSelfNames = ps.value("selfNames", QString()).toString();
     }
     ps.endGroup();
@@ -675,9 +934,67 @@ void Settings::loadPersonal(const Profile& profile, bool newProfile)
  */
 void Settings::unloadPersonal(const Profile& profile)
 {
-    QMutexLocker locker{&bigLock};
-    if (loadedProfile == &profile) {
+    {
+        QMutexLocker locker{&bigLock};
+        if (loadedProfile != &profile) {
+            return;
+        }
         loadedProfile = nullptr;
+    }
+    // KHANDAQ (task 16, stage 3, part 3): no folder of photos until the next profile opens.
+    wallpaperPhotos.close();
+    leaveProfileAppearance();
+}
+
+/**
+ * @brief KHANDAQ (task 16): the start window and the choice of a profile follow the system in the
+ * app's font, whatever the profile that closed chose (design/DESIGN.md, "Before a profile is
+ * open"). The profile's own values are saved before it closes.
+ */
+void Settings::leaveProfileAppearance()
+{
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker{&bigLock};
+        themeMode = ThemeMode::System;
+        appearance = AppearanceDocument();
+    }
+    announceAppearance(before);
+}
+
+Settings::AppearanceInForce Settings::appearanceInForce() const
+{
+    QMutexLocker locker{&bigLock};
+    const bool custom = appearance.themeChoice() == QLatin1String("custom");
+    return AppearanceInForce{themeMode,
+                             appearance.text(),
+                             compactLayout,
+                             appearance.theme(false).base,
+                             appearance.black(),
+                             custom,
+                             custom ? appearance.colours() : AppearanceDocument::Colours(),
+                             appearance.background(),
+                             appearance.chatBackgrounds()};
+}
+
+void Settings::announceAppearance(const AppearanceInForce& before)
+{
+    const AppearanceInForce now = appearanceInForce();
+    if (now.mode != before.mode) {
+        emit themeModeChanged(static_cast<int>(now.mode));
+    }
+    if (now.text != before.text) {
+        emit messageTextChanged();
+    }
+    if (now.compact != before.compact) {
+        emit compactLayoutChanged(now.compact);
+    }
+    if (now.base != before.base || now.black != before.black || now.custom != before.custom
+        || now.colours != before.colours) {
+        emit appearancePaletteChanged();
+    }
+    if (now.wallpaper != before.wallpaper || now.chatWallpapers != before.chatWallpapers) {
+        emit chatWallpaperChanged();
     }
 }
 
@@ -699,6 +1016,10 @@ void Settings::resetToDefault()
  */
 void Settings::saveGlobal()
 {
+    // KHANDAQ (task 18, D7; DESIGN-spaces.md 3.3, 13): the global settings are the main space's to write; while a
+    // second space is live they stay as the main space left them.
+    if (Spaces::live())
+        return;
     if (QThread::currentThread() != settingsThread)
         return (void)QMetaObject::invokeMethod(this, "saveGlobal");
 
@@ -727,6 +1048,7 @@ void Settings::saveGlobal()
         s.setValue("showSystemTray", showSystemTray);
         s.setValue("autostartInTray", autostartInTray);
         s.setValue("closeToTray", closeToTray);
+        s.setValue("lockErase", lockErase);
         s.setValue("currentProfile", currentProfile);
         s.setValue("autoAwayTime", autoAwayTime);
         s.setValue("checkUpdates", checkUpdates);
@@ -738,6 +1060,8 @@ void Settings::saveGlobal()
         s.setValue("notifySound", notifySound);
         s.setValue("notifyHide", notifyHide);
         s.setValue("busySound", busySound);
+        s.setValue("inChatSounds", inChatSounds);
+        s.setValue("soundSet", soundSet);
         s.setValue("autoSaveEnabled", autoSaveEnabled);
         s.setValue("autoAcceptMaxSize", static_cast<qlonglong>(autoAcceptMaxSize));
         s.setValue(autoDownloadAppliedKey, true);
@@ -750,6 +1074,14 @@ void Settings::saveGlobal()
     {
         for (auto seen = updateHighestSeen.constBegin(); seen != updateHighestSeen.constEnd(); ++seen) {
             s.setValue(seen.key(), seen.value());
+        }
+    }
+    s.endGroup();
+
+    s.beginGroup("Update");
+    {
+        for (auto kept = updateState.constBegin(); kept != updateState.constEnd(); ++kept) {
+            s.setValue(kept.key(), kept.value());
         }
     }
     s.endGroup();
@@ -777,7 +1109,11 @@ void Settings::saveGlobal()
         s.setValue(openWindowOnMessageKey, showWindow);
         s.setValue("notify", notify);
         s.setValue("desktopNotify", desktopNotify);
-        s.setValue("groupAlwaysNotify", groupAlwaysNotify);
+        // KHANDAQ (GRP-08, 10.12.2026): as it was read, for the profiles that take it when they
+        // first open (loadPersonal).
+        if (legacyGroupAlwaysNotify.isValid()) {
+            s.setValue("groupAlwaysNotify", legacyGroupAlwaysNotify);
+        }
         s.setValue("separateWindow", separateWindow);
         s.setValue("dontGroupWindows", dontGroupWindows);
         s.setValue("groupchatPosition", groupchatPosition);
@@ -793,12 +1129,18 @@ void Settings::saveGlobal()
         s.setValue("minimizeToTray", minimizeToTray);
         s.setValue("lightTrayIcon", lightTrayIcon);
         s.setValue("useEmoticons", useEmoticons);
+        s.setValue("hideLivingEmoji", hideLivingEmoji);
         s.setValue("themeColor", themeColor);
-        s.setValue("themeMode", static_cast<int>(themeMode));
+        // KHANDAQ (task 16): as it was read, for the profiles that have not opened since.
+        if (legacyThemeMode.isValid()) {
+            s.setValue("themeMode", legacyThemeMode);
+        }
         s.setValue("interfaceScale", interfaceScale);
+        s.setValue("voiceSpeed", voiceSpeed);
+        s.setValue("recordsCircles", recordsCircles);
+        s.setValue("recordSwitchSaid", recordSwitchSaid);
         s.setValue("style", style);
-        s.setValue("nameColors", nameColors);
-        s.setValue("statusChangeNotificationEnabled", statusChangeNotificationEnabled);
+        s.setValue("coloredNamesInGroups", nameColors);
         s.setValue("showGroupJoinLeaveMessages", showGroupJoinLeaveMessages);
         s.setValue("spellCheckingEnabled", spellCheckingEnabled);
     }
@@ -806,7 +1148,9 @@ void Settings::saveGlobal()
 
     s.beginGroup("Chat");
     {
-        s.setValue("chatMessageFont", chatMessageFont);
+        if (legacyChatMessageFont.isValid()) {
+            s.setValue("chatMessageFont", legacyChatMessageFont);
+        }
     }
     s.endGroup();
 
@@ -832,6 +1176,9 @@ void Settings::saveGlobal()
         s.setValue("outVolume", outVolume);
         s.setValue("enableTestSound", enableTestSound);
         s.setValue("audioBitrate", audioBitrate);
+        s.setValue("echoCancellation", echoCancellation);
+        s.setValue("noiseReduction", noiseReduction);
+        s.setValue("autoMicLevel", autoMicLevel);
     }
     s.endGroup();
 
@@ -842,6 +1189,20 @@ void Settings::saveGlobal()
         s.setValue("camVideoFPS", camVideoFPS);
         s.setValue("screenRegion", screenRegion);
         s.setValue("screenGrabbed", screenGrabbed);
+        s.setValue("callOnTop", callOnTop);
+        s.setValue("callWindowScreen", callWindowScreen);
+        // In the order of the screens' names, so that the file does not change with the hash.
+        QStringList screens = callWindowPlaces.keys();
+        screens.sort();
+        s.beginWriteArray("callWindowPlaces", screens.size());
+        for (int i = 0; i < screens.size(); ++i) {
+            s.setArrayIndex(i);
+            const QPoint at = callWindowPlaces.value(screens.at(i));
+            s.setValue("screen", screens.at(i));
+            s.setValue("x", at.x());
+            s.setValue("y", at.y());
+        }
+        s.endArray();
     }
     s.endGroup();
 
@@ -861,9 +1222,11 @@ void Settings::savePersonal()
         qDebug() << "Could not save personal settings because there is no active profile";
         return;
     }
-    QMetaObject::invokeMethod(this, "savePersonal",
-                              Q_ARG(QString, loadedProfile->getName()),
-                              Q_ARG(const ToxEncrypt*, loadedProfile->getPasskey()));
+    // KHANDAQ (task 18, X3): the save runs later, on the settings thread, and the profile can change its key before
+    // it does. The queued call holds the key it was given, which lives until that save is done.
+    const QString profileName = loadedProfile->getName();
+    const std::shared_ptr<const ToxEncrypt> passkey = loadedProfile->getSharedPasskey();
+    QMetaObject::invokeMethod(this, [this, profileName, passkey] { savePersonal(profileName, passkey.get()); });
 }
 
 void Settings::savePersonal(QString profileName, const ToxEncrypt* passkey)
@@ -893,6 +1256,20 @@ void Settings::savePersonal(QString profileName, const ToxEncrypt* passkey)
 
             if (getEnableLogging())
                 ps.setValue("activity", frnd.activity);
+            if (!frnd.wakeAddress.isEmpty()) {
+                ps.setValue("wakeAddress", frnd.wakeAddress);
+                ps.setValue("wakeAddressMs", frnd.wakeAddressMs);
+                ps.setValue("wakeAddressDead", frnd.wakeAddressDead);
+            }
+            if (!frnd.pushPreviewKey.isEmpty()) {
+                ps.setValue("pushPreviewKey", QString::fromLatin1(frnd.pushPreviewKey.toHex()));
+            }
+            if (!frnd.groupPresence.isEmpty()) {
+                ps.setValue("groupPresence", groupHashesText(frnd.groupPresence));
+            }
+            if (!frnd.groupWake.isEmpty()) {
+                ps.setValue("groupWake", groupHashesText(frnd.groupWake));
+            }
 
             ++index;
         }
@@ -916,10 +1293,23 @@ void Settings::savePersonal(QString profileName, const ToxEncrypt* passkey)
     }
     ps.endGroup();
 
+    // KHANDAQ (task 16): the appearance of the profile, its document. The message font kept
+    // beside it before stage 4 is its message size now (loadPersonal); the file is written anew,
+    // so the old key goes.
+    ps.beginGroup("Appearance");
+    {
+        appearance.setMode(documentModeOf(themeMode));
+        appearance.setDensity(compactLayout ? AppearanceDocument::Density::Compact
+                                            : AppearanceDocument::Density::Regular);
+        ps.setValue("document", QString::fromUtf8(appearance.toJson()));
+    }
+    ps.endGroup();
+
     ps.beginGroup("GUI");
     {
-        ps.setValue("compactLayout", compactLayout);
         ps.setValue("favoriteChats", favoriteChats.join('\n'));
+        ps.setValue("pinnedChats", pinnedChats.join('\n'));
+        ps.setValue("savedUnpinned", savedUnpinned);
         ps.setValue("airLocalStore", QString::fromUtf8(airLocalStore));
         ps.setValue("friendSortingMethod", static_cast<int>(sortingMode));
     }
@@ -929,6 +1319,8 @@ void Settings::savePersonal(QString profileName, const ToxEncrypt* passkey)
     {
         ps.setValue("pendingLeaves", pendingGroupLeaves);
         ps.setValue("unsyncedJoins", unsyncedGroupJoins);
+        ps.setValue("unsyncedPasswords", unsyncedGroupPasswords);
+        ps.setValue("waitingJoins", waitingGroupJoins);
         ps.setValue("selfNames", groupSelfNames);
     }
     ps.endGroup();
@@ -959,8 +1351,19 @@ void Settings::savePersonal(QString profileName, const ToxEncrypt* passkey)
     {
         ps.setValue("typingNotification", typingNotification);
         ps.setValue("sendReadReceipts", sendReadReceipts);
+        ps.setValue("autoDeleteDefault", autoDeleteDefault);
+        ps.setValue("blockScreenshots", blockScreenshots);
+        ps.setValue("lockInterval", lockInterval);
         ps.setValue("enableLogging", enableLogging);
-        ps.setValue("blackList", blackList.join('\n'));
+        ps.setValue("hiddenMembers", hiddenMembers.join('\n'));
+    }
+    ps.endGroup();
+
+    ps.beginGroup("Notifications");
+    {
+        ps.setValue("notifyLevel", static_cast<int>(notifyLevel));
+        ps.setValue("notifyNameless", notifyNameless);
+        ps.setValue("groupMentionsOnly", !groupAlwaysNotify);
     }
     ps.endGroup();
 
@@ -970,6 +1373,11 @@ void Settings::savePersonal(QString profileName, const ToxEncrypt* passkey)
     }
     ps.endGroup();
     ps.save();
+}
+
+int Settings::writtenPersonalVersion()
+{
+    return PERSONAL_SETTINGS_VERSION;
 }
 
 uint32_t Settings::makeProfileId(const QString& profile)
@@ -994,6 +1402,45 @@ void Settings::setEnableTestSound(bool newValue)
 {
     if (setVal(enableTestSound, newValue)) {
         emit enableTestSoundChanged(newValue);
+    }
+}
+
+bool Settings::getEchoCancellation() const
+{
+    QMutexLocker locker{&bigLock};
+    return echoCancellation;
+}
+
+void Settings::setEchoCancellation(bool enabled)
+{
+    if (setVal(echoCancellation, enabled)) {
+        emit echoCancellationChanged(enabled);
+    }
+}
+
+bool Settings::getNoiseReduction() const
+{
+    QMutexLocker locker{&bigLock};
+    return noiseReduction;
+}
+
+void Settings::setNoiseReduction(bool enabled)
+{
+    if (setVal(noiseReduction, enabled)) {
+        emit noiseReductionChanged(enabled);
+    }
+}
+
+bool Settings::getAutoMicLevel() const
+{
+    QMutexLocker locker{&bigLock};
+    return autoMicLevel;
+}
+
+void Settings::setAutoMicLevel(bool enabled)
+{
+    if (setVal(autoMicLevel, enabled)) {
+        emit autoMicLevelChanged(enabled);
     }
 }
 
@@ -1101,6 +1548,20 @@ bool Settings::getUseEmoticons() const
     return useEmoticons;
 }
 
+void Settings::setHideLivingEmoji(bool newValue)
+{
+    EmojiShown::setHidesLivingBeings(newValue);
+    if (setVal(hideLivingEmoji, newValue)) {
+        emit hideLivingEmojiChanged(newValue);
+    }
+}
+
+bool Settings::getHideLivingEmoji() const
+{
+    QMutexLocker locker{&bigLock};
+    return hideLivingEmoji;
+}
+
 void Settings::setAutoSaveEnabled(bool newValue)
 {
     if (setVal(autoSaveEnabled, newValue)) {
@@ -1160,19 +1621,6 @@ void Settings::setLightTrayIcon(bool newValue)
     }
 }
 
-bool Settings::getStatusChangeNotificationEnabled() const
-{
-    QMutexLocker locker{&bigLock};
-    return statusChangeNotificationEnabled;
-}
-
-void Settings::setStatusChangeNotificationEnabled(bool newValue)
-{
-    if (setVal(statusChangeNotificationEnabled, newValue)) {
-        emit statusChangeNotificationEnabledChanged(newValue);
-    }
-}
-
 bool Settings::getShowGroupJoinLeaveMessages() const
 {
     QMutexLocker locker{&bigLock};
@@ -1212,17 +1660,30 @@ void Settings::setNotifySound(bool newValue)
     }
 }
 
-bool Settings::getNotifyHide() const
+Air::Notify::Level Settings::getNotifyLevel() const
 {
     QMutexLocker locker{&bigLock};
-    return notifyHide;
+    return notifyLevel;
 }
 
-void Settings::setNotifyHide(bool newValue)
+void Settings::setNotifyLevel(Air::Notify::Level level)
 {
-    if (setVal(notifyHide, newValue)) {
-        emit notifyHideChanged(newValue);
+    bool changed = false;
+    {
+        QMutexLocker locker{&bigLock};
+        changed = notifyLevel != level || notifyNameless;
+        notifyLevel = level;
+        notifyNameless = false;
     }
+    if (changed) {
+        emit notifyLevelChanged(static_cast<int>(level));
+    }
+}
+
+bool Settings::getNotifyNameless() const
+{
+    QMutexLocker locker{&bigLock};
+    return notifyNameless;
 }
 
 bool Settings::getBusySound() const
@@ -1235,6 +1696,32 @@ void Settings::setBusySound(bool newValue)
 {
     if (setVal(busySound, newValue)) {
         emit busySoundChanged(newValue);
+    }
+}
+
+bool Settings::getInChatSounds() const
+{
+    QMutexLocker locker{&bigLock};
+    return inChatSounds;
+}
+
+void Settings::setInChatSounds(bool newValue)
+{
+    if (setVal(inChatSounds, newValue)) {
+        emit inChatSoundsChanged(newValue);
+    }
+}
+
+QString Settings::getSoundSet() const
+{
+    QMutexLocker locker{&bigLock};
+    return soundSet;
+}
+
+void Settings::setSoundSet(const QString& newValue)
+{
+    if (setVal(soundSet, newValue)) {
+        emit soundSetChanged(newValue);
     }
 }
 
@@ -1252,6 +1739,12 @@ void Settings::setGroupAlwaysNotify(bool newValue)
 }
 
 QString Settings::getTranslation() const
+{
+    QMutexLocker locker{&bigLock};
+    return Air::languageInEffect(translation, QLocale::system().uiLanguages());
+}
+
+QString Settings::getTranslationChoice() const
 {
     QMutexLocker locker{&bigLock};
     return translation;
@@ -1565,17 +2058,320 @@ void Settings::setMaxAutoAcceptSize(size_t size)
     }
 }
 
-const QFont& Settings::getChatMessageFont() const
+AppearanceDocument::Text Settings::getMessageText() const
 {
     QMutexLocker locker(&bigLock);
-    return chatMessageFont;
+    return appearance.text();
 }
 
-void Settings::setChatMessageFont(const QFont& font)
+void Settings::setMessageText(const AppearanceDocument::Text& text)
 {
-    if (setVal(chatMessageFont, font)) {
-        emit chatMessageFontChanged(font);
+    {
+        QMutexLocker locker(&bigLock);
+        if (appearance.text() == text) {
+            return;
+        }
+        appearance.setText(text);
     }
+    emit messageTextChanged();
+}
+
+QString Settings::getAppearanceTheme() const
+{
+    QMutexLocker locker(&bigLock);
+    return appearance.themeChoice();
+}
+
+void Settings::setAppearanceTheme(const QString& theme)
+{
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker(&bigLock);
+        appearance.setTheme(theme);
+    }
+    announceAppearance(before);
+}
+
+QString Settings::getAppearanceBase() const
+{
+    QMutexLocker locker(&bigLock);
+    return appearance.theme(false).base;
+}
+
+bool Settings::getBlackBackground() const
+{
+    QMutexLocker locker(&bigLock);
+    return appearance.black();
+}
+
+void Settings::setBlackBackground(bool black)
+{
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker(&bigLock);
+        appearance.setBlack(black);
+    }
+    announceAppearance(before);
+}
+
+AppearanceDocument::Colours Settings::getAppearanceColours() const
+{
+    QMutexLocker locker(&bigLock);
+    return appearance.colours();
+}
+
+void Settings::applyAppearanceColours(const AppearanceDocument::Colours& colours)
+{
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker(&bigLock);
+        appearance.setColours(colours);
+    }
+    announceAppearance(before);
+}
+
+Air::Wallpaper::Entry Settings::getChatWallpaper() const
+{
+    QMutexLocker locker(&bigLock);
+    return appearance.background();
+}
+
+void Settings::setChatWallpaper(const Air::Wallpaper::Entry& wallpaper)
+{
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker(&bigLock);
+        appearance.setBackground(wallpaper);
+    }
+    announceAppearance(before);
+    wallpapersWritten();
+}
+
+Air::Wallpaper::Resolved Settings::getChatWallpaperOf(const QString& chatKey) const
+{
+    QMutexLocker locker(&bigLock);
+    return appearance.resolveBackground(chatKey);
+}
+
+void Settings::setChatWallpaperOf(const QString& chatKey, const Air::Wallpaper::Entry& wallpaper)
+{
+    if (chatKey.isEmpty()) {
+        return;
+    }
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker(&bigLock);
+        appearance.setChatBackground(chatKey, wallpaper);
+    }
+    announceAppearance(before);
+    wallpapersWritten();
+}
+
+void Settings::resetChatWallpaperOf(const QString& chatKey)
+{
+    if (chatKey.isEmpty()) {
+        return;
+    }
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker(&bigLock);
+        if (!appearance.resetChatBackground(chatKey)) {
+            return;
+        }
+    }
+    announceAppearance(before);
+    wallpapersWritten();
+}
+
+QByteArray Settings::getAppearanceDocument() const
+{
+    QMutexLocker locker(&bigLock);
+    return appearance.toJson();
+}
+
+void Settings::restoreDefaultAppearance()
+{
+    const AppearanceInForce before = appearanceInForce();
+    {
+        QMutexLocker locker(&bigLock);
+        // What a new profile starts with (loadPersonal): the system's mode, the compact list.
+        appearance = appearance.restored();
+        themeMode = ThemeMode::System;
+        compactLayout = true;
+    }
+    announceAppearance(before);
+    // Every photo goes with the backgrounds.
+    wallpapersWritten();
+}
+
+void Settings::openWallpaperPhotos(const QString& folder, const QString& toxFile)
+{
+    wallpaperPhotos.open(folder, toxFile);
+    // At each opening of the profile: a file no entry names, a partial write included, goes.
+    sweepWallpaperPhotos();
+}
+
+void Settings::renameWallpaperPhotos(const QString& toxFile)
+{
+    wallpaperPhotos.rename(toxFile);
+}
+
+QString Settings::getWallpaperPhotoFolder() const
+{
+    return wallpaperPhotos.folder();
+}
+
+QString Settings::getWallpaperPhotoPath(const QString& id) const
+{
+    return wallpaperPhotos.pathOf(id);
+}
+
+bool Settings::hasWallpaperPhoto(const QString& id) const
+{
+    return wallpaperPhotos.has(id);
+}
+
+Air::Wallpaper::Entry Settings::getDrawnChatWallpaper() const
+{
+    QJsonObject document;
+    {
+        QMutexLocker locker(&bigLock);
+        document = appearance.json();
+    }
+    // Not under bigLock: the folder is never taken after it.
+    const Air::Wallpaper::Entry stored = Air::Wallpaper::read(document.value(QStringLiteral("background")));
+    QSet<QString> present;
+    if (stored.kind == Air::Wallpaper::Kind::Photo && wallpaperPhotos.has(stored.photo)) {
+        present.insert(stored.photo);
+    }
+    return Air::Photo::drawn(document, QString(), present).entry;
+}
+
+Air::Wallpaper::Resolved Settings::getDrawnChatWallpaperOf(const QString& chatKey) const
+{
+    QJsonObject document;
+    {
+        QMutexLocker locker(&bigLock);
+        document = appearance.json();
+    }
+    const Air::Wallpaper::Resolved stored = Air::Wallpaper::resolve(document, chatKey);
+    QSet<QString> present;
+    if (stored.entry.kind == Air::Wallpaper::Kind::Photo && wallpaperPhotos.has(stored.entry.photo)) {
+        present.insert(stored.entry.photo);
+    }
+    return Air::Photo::drawn(document, chatKey, present);
+}
+
+bool Settings::setChatWallpaperPhoto(const QString& chatKey, const Air::Wallpaper::Entry& wallpaper,
+                                     const QByteArray& jpeg)
+{
+    if (wallpaper.kind != Air::Wallpaper::Kind::Photo) {
+        return false;
+    }
+    const AppearanceInForce before = appearanceInForce();
+    // The file, then the document, while the folder is held: no sweep comes between them.
+    const bool stored = wallpaperPhotos.store(wallpaper.photo, jpeg, [this, &chatKey, &wallpaper] {
+        QMutexLocker locker(&bigLock);
+        if (chatKey.isEmpty()) {
+            appearance.setBackground(wallpaper);
+        } else {
+            appearance.setChatBackground(chatKey, wallpaper);
+        }
+    });
+    if (!stored) {
+        return false;
+    }
+    announceAppearance(before);
+    wallpapersWritten();
+    return true;
+}
+
+QJsonObject Settings::getAppearanceForExport() const
+{
+    QMutexLocker locker(&bigLock);
+    // As savePersonal writes it: the mode and the density in force are kept beside the document until then.
+    AppearanceDocument now = appearance;
+    now.setMode(documentModeOf(themeMode));
+    now.setDensity(compactLayout ? AppearanceDocument::Density::Compact : AppearanceDocument::Density::Regular);
+    return now.json();
+}
+
+bool Settings::applyAppearanceLook(const QJsonObject& look, const QString& photoId, const QJsonArray& samples,
+                                   const QByteArray& jpeg)
+{
+    const bool photo = Air::Exchange::photoTravelled(look);
+    if (photo && (photoId.isEmpty() || jpeg.isEmpty())) {
+        return false;
+    }
+    const AppearanceInForce before = appearanceInForce();
+    bool applied = false;
+    const auto write = [this, &look, &photoId, &samples, &applied] {
+        QMutexLocker locker(&bigLock);
+        AppearanceDocument next = appearance;
+        next.setMode(documentModeOf(themeMode));
+        next.setDensity(compactLayout ? AppearanceDocument::Density::Compact
+                                      : AppearanceDocument::Density::Regular);
+        if (!next.applyLook(look, photoId, samples)) {
+            return;
+        }
+        appearance = next;
+        themeMode = themeModeOf(appearance.mode());
+        compactLayout = appearance.density(compactLayout ? AppearanceDocument::Density::Compact
+                                                         : AppearanceDocument::Density::Regular)
+                        == AppearanceDocument::Density::Compact;
+        applied = true;
+    };
+    if (photo) {
+        // The file, then the document, while the folder is held: no sweep comes between them.
+        if (!wallpaperPhotos.store(photoId, jpeg, write)) {
+            return false;
+        }
+    } else {
+        write();
+    }
+    if (!applied) {
+        return false;
+    }
+    announceAppearance(before);
+    wallpapersWritten();
+    return true;
+}
+
+void Settings::wallpapersWritten()
+{
+    savePersonal();
+    // Queued after the save (savePersonal runs on this object's thread, in order), even when called on that thread.
+    QMetaObject::invokeMethod(this, [this] { sweepWallpaperPhotos(); }, Qt::QueuedConnection);
+}
+
+void Settings::sweepWallpaperPhotos()
+{
+    wallpaperPhotos.sweep([this] {
+        QMutexLocker locker(&bigLock);
+        return appearance.json();
+    });
+}
+
+/**
+ * KHANDAQ (task 16, stage 4): the message size of a font chosen in the dialog of before: the
+ * nearest to its pixels, against the body at M (14.5). None chosen, or the app's own, is M.
+ */
+double Settings::messageSizeOfChosenFont(const QVariant& chosen)
+{
+    if (!chosen.isValid() || !chosen.canConvert<QFont>()) {
+        return AppearanceDocument::Text().messageSize;
+    }
+    const QFont font = chosen.value<QFont>();
+    if (font == Style::getFont(Style::Font::Big)) {
+        return AppearanceDocument::Text().messageSize;
+    }
+    const double pixels = font.pixelSize() > 0 ? font.pixelSize() : QFontInfo(font).pixelSize();
+    if (pixels <= 0) {
+        return AppearanceDocument::Text().messageSize;
+    }
+    const AirTokens::TypeStyle& body =
+        AirTokens::desktopType[static_cast<int>(AirTokens::TextRole::Body)];
+    return Air::TypeScale::fromPixelSize(pixels, body.pixelSize);
 }
 
 void Settings::setWidgetData(const QString& uniqueName, const QByteArray& data)
@@ -1739,6 +2535,18 @@ void Settings::setUpdateManifestSerial(qint64 serial)
     setVal(updateManifestSerial, serial);
 }
 
+QString Settings::getUpdateState(const QString& key) const
+{
+    QMutexLocker locker{&bigLock};
+    return updateState.value(key);
+}
+
+void Settings::setUpdateState(const QString& key, const QString& value)
+{
+    QMutexLocker locker{&bigLock};
+    updateState.insert(key, value);
+}
+
 bool Settings::getNotify() const
 {
     QMutexLocker locker{&bigLock};
@@ -1869,16 +2677,73 @@ void Settings::setSendReadReceipts(bool enabled)
     }
 }
 
-QStringList Settings::getBlackList() const
+qint64 Settings::getAutoDeleteDefault() const
 {
     QMutexLocker locker{&bigLock};
-    return blackList;
+    return autoDeleteDefault;
 }
 
-void Settings::setBlackList(const QStringList& blist)
+void Settings::setAutoDeleteDefault(qint64 seconds)
 {
-    if (setVal(blackList, blist)) {
-        emit blackListChanged(blist);
+    const qint64 taken = Air::AutoDelete::validPeriod(seconds) ? seconds : 0;
+    if (setVal(autoDeleteDefault, taken)) {
+        emit autoDeleteDefaultChanged(taken);
+    }
+}
+
+bool Settings::getBlockScreenshots() const
+{
+    QMutexLocker locker{&bigLock};
+    return blockScreenshots;
+}
+
+void Settings::setBlockScreenshots(bool enabled)
+{
+    if (setVal(blockScreenshots, enabled)) {
+        emit blockScreenshotsChanged(enabled);
+    }
+}
+
+int Settings::getLockInterval() const
+{
+    QMutexLocker locker{&bigLock};
+    return lockInterval;
+}
+
+void Settings::setLockInterval(int seconds)
+{
+    if (!LockTries::autolockIntervals().contains(seconds)) {
+        return;
+    }
+    if (setVal(lockInterval, seconds)) {
+        emit lockIntervalChanged(seconds);
+    }
+}
+
+bool Settings::getLockErase() const
+{
+    QMutexLocker locker{&bigLock};
+    return lockErase;
+}
+
+void Settings::setLockErase(bool enabled)
+{
+    if (setVal(lockErase, enabled)) {
+        emit lockEraseChanged(enabled);
+    }
+}
+
+QStringList Settings::getHiddenMembers() const
+{
+    QMutexLocker locker{&bigLock};
+    return hiddenMembers;
+}
+
+void Settings::setHiddenMembers(const QStringList& keys)
+{
+    const QStringList kept = Air::hiddenKeys(keys);
+    if (setVal(hiddenMembers, kept)) {
+        emit hiddenMembersChanged(kept);
     }
 }
 
@@ -1994,9 +2859,23 @@ int Settings::getAudioBitrate() const
 
 void Settings::setAudioBitrate(int bitrate)
 {
-    if (setVal(audioBitrate, bitrate)) {
-        emit audioBitrateChanged(bitrate);
+    const int quality = audioQualityOf(bitrate);
+    if (setVal(audioBitrate, quality)) {
+        emit audioBitrateChanged(quality);
     }
+}
+
+/**
+ * KHANDAQ (calls, CALL-05): the audio quality of calls is High 64, Medium 32 or Low 16 kbit/s on
+ * every client (docs/DESIGN-call-quality.md, AU5); a rate saved before, as Very low 8, is the
+ * nearest of them.
+ */
+int Settings::audioQualityOf(int bitrate)
+{
+    if (bitrate >= 48) {
+        return 64;
+    }
+    return bitrate >= 24 ? 32 : 16;
 }
 
 QRect Settings::getScreenRegion() const
@@ -2049,6 +2928,41 @@ void Settings::setCamVideoFPS(float newValue)
     if (setVal(camVideoFPS, newValue)) {
         emit camVideoFPSChanged(newValue);
     }
+}
+
+bool Settings::getCallOnTop() const
+{
+    QMutexLocker locker{&bigLock};
+    return callOnTop;
+}
+
+void Settings::setCallOnTop(bool enabled)
+{
+    if (setVal(callOnTop, enabled)) {
+        emit callOnTopChanged(enabled);
+    }
+}
+
+QHash<QString, QPoint> Settings::getCallWindowPlaces() const
+{
+    QMutexLocker locker{&bigLock};
+    return callWindowPlaces;
+}
+
+QString Settings::getCallWindowScreen() const
+{
+    QMutexLocker locker{&bigLock};
+    return callWindowScreen;
+}
+
+void Settings::setCallWindowPlace(const QString& screen, const QPoint& at)
+{
+    QMutexLocker locker{&bigLock};
+    if (screen.isEmpty()) {
+        return;
+    }
+    callWindowPlaces.insert(screen, at);
+    callWindowScreen = screen;
 }
 
 void Settings::updateFriendAddress(const QString& newAddr)
@@ -2110,6 +3024,115 @@ void Settings::setFriendActivity(const ToxPk& id, const QDateTime& activity)
     frnd.activity = activity;
 }
 
+Settings::WakeAddress Settings::getFriendWakeAddress(const ToxPk& id) const
+{
+    QMutexLocker locker{&bigLock};
+    WakeAddress address;
+    const auto it = friendLst.find(id.getByteArray());
+    if (it != friendLst.end()) {
+        address.url = it->wakeAddress;
+        address.receivedMs = it->wakeAddressMs;
+        address.dead = it->wakeAddressDead;
+    }
+    return address;
+}
+
+bool Settings::setFriendWakeAddress(const ToxPk& id, const QString& url, qint64 nowMs)
+{
+    constexpr qint64 dayMs = 24LL * 60 * 60 * 1000;
+    QMutexLocker locker{&bigLock};
+    auto& frnd = getOrInsertFriendPropRef(id);
+    const bool write = frnd.wakeAddress != url || frnd.wakeAddressDead || nowMs - frnd.wakeAddressMs >= dayMs
+                       || nowMs < frnd.wakeAddressMs;
+    frnd.wakeAddress = url;
+    frnd.wakeAddressDead = false;
+    if (write) {
+        frnd.wakeAddressMs = nowMs;
+    }
+    return write;
+}
+
+bool Settings::setFriendWakeAddressDead(const ToxPk& id)
+{
+    QMutexLocker locker{&bigLock};
+    const auto it = friendLst.find(id.getByteArray());
+    if (it == friendLst.end() || it->wakeAddress.isEmpty() || it->wakeAddressDead) {
+        return false;
+    }
+    it->wakeAddressDead = true;
+    return true;
+}
+
+bool Settings::dropFriendWakeAddress(const ToxPk& id)
+{
+    QMutexLocker locker{&bigLock};
+    const auto it = friendLst.find(id.getByteArray());
+    if (it == friendLst.end() || it->wakeAddress.isEmpty()) {
+        return false;
+    }
+    it->wakeAddress.clear();
+    it->wakeAddressMs = 0;
+    it->wakeAddressDead = false;
+    return true;
+}
+
+QByteArray Settings::getFriendPushPreviewKey(const ToxPk& id) const
+{
+    QMutexLocker locker{&bigLock};
+    const auto it = friendLst.find(id.getByteArray());
+    return it == friendLst.end() ? QByteArray() : it->pushPreviewKey;
+}
+
+bool Settings::setFriendPushPreviewKey(const ToxPk& id, const QByteArray& key)
+{
+    QMutexLocker locker{&bigLock};
+    if (key.size() != pushPreviewKeyBytes) {
+        return false;
+    }
+    auto& frnd = getOrInsertFriendPropRef(id);
+    if (frnd.pushPreviewKey == key) {
+        return false;
+    }
+    frnd.pushPreviewKey = key;
+    return true;
+}
+
+QVector<QByteArray> Settings::getFriendGroupPresence(const ToxPk& id) const
+{
+    QMutexLocker locker{&bigLock};
+    const auto it = friendLst.find(id.getByteArray());
+    return it == friendLst.end() ? QVector<QByteArray>() : it->groupPresence;
+}
+
+bool Settings::setFriendGroupPresence(const ToxPk& id, const QVector<QByteArray>& hashes)
+{
+    QMutexLocker locker{&bigLock};
+    auto& frnd = getOrInsertFriendPropRef(id);
+    if (frnd.groupPresence == hashes) {
+        return false;
+    }
+    frnd.groupPresence = hashes;
+    return true;
+}
+
+QVector<QByteArray> Settings::getFriendGroupWake(const ToxPk& id) const
+{
+    QMutexLocker locker{&bigLock};
+    const auto it = friendLst.find(id.getByteArray());
+    return it == friendLst.end() ? QVector<QByteArray>() : it->groupWake;
+}
+
+bool Settings::setFriendGroupWake(const ToxPk& id, const QVector<QByteArray>& hashes)
+{
+    QMutexLocker locker{&bigLock};
+    auto& frnd = getOrInsertFriendPropRef(id);
+    if (frnd.groupWake == hashes) {
+        return false;
+    }
+    frnd.groupWake = hashes;
+    return true;
+}
+
 void Settings::saveFriendSettings(const ToxPk& id)
 {
     std::ignore = id;
@@ -2118,8 +3141,12 @@ void Settings::saveFriendSettings(const ToxPk& id)
 
 void Settings::removeFriendSettings(const ToxPk& id)
 {
-    QMutexLocker locker{&bigLock};
-    friendLst.remove(id.getByteArray());
+    {
+        QMutexLocker locker{&bigLock};
+        friendLst.remove(id.getByteArray());
+    }
+    // KHANDAQ (task 16, stage 3, part 2): the chat's wallpaper goes with the contact.
+    resetChatWallpaperOf(id.toString());
 }
 
 bool Settings::getCompactLayout() const
@@ -2217,23 +3244,6 @@ void Settings::setCircleName(int id, const QString& name)
     QMutexLocker locker{&bigLock};
     circleLst[id].name = name;
     savePersonal();
-}
-
-int Settings::addCircle(const QString& name)
-{
-    QMutexLocker locker{&bigLock};
-
-    circleProp cp;
-    cp.expanded = false;
-
-    if (name.isEmpty())
-        cp.name = tr("Circle #%1").arg(circleLst.count() + 1);
-    else
-        cp.name = name;
-
-    circleLst.append(cp);
-    savePersonal();
-    return circleLst.count() - 1;
 }
 
 bool Settings::getCircleExpanded(int id) const
@@ -2348,17 +3358,51 @@ void Settings::setThemeMode(ThemeMode mode)
     }
 }
 
-int Settings::getInterfaceScale() const
+double Settings::getInterfaceScale() const
 {
     QMutexLocker locker{&bigLock};
     return interfaceScale;
 }
 
-void Settings::setInterfaceScale(int percent)
+void Settings::setInterfaceScale(double percent)
 {
-    if (setVal(interfaceScale, InterfaceScale::normalized(percent))) {
-        emit interfaceScaleChanged(InterfaceScale::normalized(percent));
+    const double size = InterfaceScale::normalized(percent);
+    if (setVal(interfaceScale, size)) {
+        emit interfaceScaleChanged(size);
     }
+}
+
+int Settings::getVoiceSpeed() const
+{
+    QMutexLocker locker{&bigLock};
+    return voiceSpeed;
+}
+
+void Settings::setVoiceSpeed(int percent)
+{
+    setVal(voiceSpeed, Air::PlaybackSpeed::valid(percent));
+}
+
+bool Settings::getRecordsCircles() const
+{
+    QMutexLocker locker{&bigLock};
+    return recordsCircles;
+}
+
+void Settings::setRecordsCircles(bool circles)
+{
+    setVal(recordsCircles, circles);
+}
+
+bool Settings::getRecordSwitchSaid() const
+{
+    QMutexLocker locker{&bigLock};
+    return recordSwitchSaid;
+}
+
+void Settings::setRecordSwitchSaid(bool said)
+{
+    setVal(recordSwitchSaid, said);
 }
 
 QStringList Settings::getFavoriteChats() const
@@ -2386,6 +3430,32 @@ void Settings::setFavoriteChat(const QString& chatId, bool favorite)
     }
     if (setVal(favoriteChats, next)) {
         emit favoriteChatsChanged(next);
+    }
+}
+
+QStringList Settings::getPinnedChats() const
+{
+    QMutexLocker locker{&bigLock};
+    return pinnedChats;
+}
+
+void Settings::setPinnedChats(const QStringList& chatIds)
+{
+    if (setVal(pinnedChats, chatIds)) {
+        emit pinnedChatsChanged();
+    }
+}
+
+bool Settings::getSavedUnpinned() const
+{
+    QMutexLocker locker{&bigLock};
+    return savedUnpinned;
+}
+
+void Settings::setSavedUnpinned(bool unpinned)
+{
+    if (setVal(savedUnpinned, unpinned)) {
+        emit pinnedChatsChanged();
     }
 }
 
@@ -2420,6 +3490,28 @@ QString Settings::getUnsyncedGroupJoins() const
 void Settings::setUnsyncedGroupJoins(const QString& stored)
 {
     setVal(unsyncedGroupJoins, stored);
+}
+
+QString Settings::getUnsyncedGroupPasswords() const
+{
+    QMutexLocker locker{&bigLock};
+    return unsyncedGroupPasswords;
+}
+
+void Settings::setUnsyncedGroupPasswords(const QString& stored)
+{
+    setVal(unsyncedGroupPasswords, stored);
+}
+
+QString Settings::getWaitingGroupJoins() const
+{
+    QMutexLocker locker{&bigLock};
+    return waitingGroupJoins;
+}
+
+void Settings::setWaitingGroupJoins(const QString& stored)
+{
+    setVal(waitingGroupJoins, stored);
 }
 
 QString Settings::getGroupSelfNames() const
@@ -2481,6 +3573,10 @@ bool Settings::getEnableGroupChatsColor() const
  */
 void Settings::createPersonal(const QString& basename) const
 {
+    // KHANDAQ (task 18, D7): a space has no plain file of settings: its own, encrypted, comes with its first save.
+    if (Spaces::isSpaceName(basename)) {
+        return;
+    }
     QMutexLocker locker{&bigLock};
 
     QString path = paths.getSettingsDirPath() + QDir::separator() + basename + ".ini";

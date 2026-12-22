@@ -3,6 +3,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 #import "OCTPushPreview.h"
+#import "OCTProfileDefaults.h"
 #import "OCTTox.h"
 
 #import <CommonCrypto/CommonDigest.h>
@@ -16,9 +17,11 @@ NSString *const kOCTPushPreviewKindVideo = @"video";
 NSString *const kOCTPushPreviewKindPhoto = @"photo";
 NSString *const kOCTPushPreviewKindFile = @"file";
 NSString *const kOCTPushPreviewKindReaction = @"reaction";
+NSString *const kOCTPushPreviewKindCall = @"call";
 NSString *const kOCTPushPreviewKeychainService = @"org.khandaq.push.preview";
 NSString *const kOCTPushPreviewWakeFieldPreview = @"preview";
 NSString *const kOCTPushPreviewWakeFieldPid = @"pid";
+NSString *const kOCTPushPreviewWakeFieldTtl = @"ttl";
 
 static NSString *const kOCTPushPreviewMasterAccount = @"master";
 /// The contacts this device handed its K to and still has, their public keys, 32 bytes each: the only senders
@@ -32,6 +35,14 @@ static NSString *const kOCTGroupPresenceDefaultsPrefix = @"khandaq.groupPresence
 static NSString *const kOCTGroupWakeDefaultsPrefix = @"khandaq.groupWake.";
 /// M once read or made in this process; resetAll drops it with the stored one.
 static NSData *sOCTPushPreviewMasterKey = nil;
+/// KHANDAQ (task 18, I9): whether the open profile gives contacts a wake URL of its own (ownPushRegistered).
+static BOOL sOCTOwnPushRegistered = YES;
+/// KHANDAQ (SEC-05): whether the main space's level is Off (ownPushOff).
+static BOOL sOCTOwnPushOff = NO;
+/// KHANDAQ (SEC-05, R2 I4): whether the open second space registers push by route ids (secondPushRegistered).
+static BOOL sOCTSecondPushRegistered = NO;
+static NSMutableDictionary<NSString *, NSString *> *OCTPushPreviewAlbumCaptions(void);
+static NSMutableDictionary<NSString *, NSArray<NSString *> *> *OCTPushPreviewForwardLines(void);
 
 enum {
     kOCTPushPreviewPacketId = 190,
@@ -116,8 +127,23 @@ static NSString *OCTPushPreviewAccount(NSString *publicKeyHex)
 
 /// kSecAttrAccessible stays out of the query: in a search it is a predicate, not an attribute (the trap
 /// described in OCTPushUrlValidator.m).
+/// KHANDAQ (task 18, I8): while the second space is open, its own items stand where these were: in its store, sealed
+/// in its folder (OCTProfileDefaults), never in the Keychain the main space and the extension read.
+static NSString *OCTPushPreviewSpaceKey(NSString *service, NSString *account)
+{
+    return [NSString stringWithFormat:@"keychain/%@/%@", service, account];
+}
+
 static NSData *OCTPushPreviewKeychainRead(NSString *service, NSString *account, OSStatus *outStatus)
 {
+    if ([OCTProfileDefaults spaceStore] != nil) {
+        id held = [OCTProfileDefaults objectForKey:OCTPushPreviewSpaceKey(service, account)];
+        NSData *value = [held isKindOfClass:[NSData class]] ? held : nil;
+        if (outStatus != NULL) {
+            *outStatus = value != nil ? errSecSuccess : errSecItemNotFound;
+        }
+        return value;
+    }
     NSDictionary *query = @{
         (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService : service,
@@ -140,10 +166,27 @@ static NSData *OCTPushPreviewKeychainRead(NSString *service, NSString *account, 
     return [value isKindOfClass:[NSData class]] ? value : nil;
 }
 
+/// KHANDAQ (task 18, X2): the Keychain group the app shares with the push extension, from KhandaqKeychainPrefix in the
+/// Info.plist (PushKeychainGroup on the Swift side); nil when the build names no prefix.
+static NSString *OCTPushPreviewSharedAccessGroup(void)
+{
+    id prefix = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"KhandaqKeychainPrefix"];
+    if (! [prefix isKindOfClass:[NSString class]]) {
+        return nil;
+    }
+    return [(NSString *)prefix stringByAppendingString:@"org.khandaq.messenger.push"];
+}
+
 /// Device-only and readable after the first unlock: a push arrives in the background, the extension
-/// reads these items then, and a backup must not carry them to another device.
+/// reads these items then, and a backup must not carry them to another device. The items of the preview service go
+/// into the group shared with the extension; the keys contacts sent (the peer service) stay in the app's own group.
+/// The delete before the add takes every copy, in whichever group.
 static BOOL OCTPushPreviewKeychainWrite(NSString *service, NSString *account, NSData *value)
 {
+    if ([OCTProfileDefaults spaceStore] != nil) {
+        [OCTProfileDefaults setObject:value forKey:OCTPushPreviewSpaceKey(service, account)];
+        return YES;
+    }
     NSDictionary *base = @{
         (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService : service,
@@ -153,11 +196,19 @@ static BOOL OCTPushPreviewKeychainWrite(NSString *service, NSString *account, NS
     NSMutableDictionary *add = [base mutableCopy];
     add[(__bridge id)kSecValueData] = value;
     add[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+    NSString *shared = OCTPushPreviewSharedAccessGroup();
+    if (shared != nil && [service isEqualToString:kOCTPushPreviewKeychainService]) {
+        add[(__bridge id)kSecAttrAccessGroup] = shared;
+    }
     return SecItemAdd((__bridge CFDictionaryRef)add, NULL) == errSecSuccess;
 }
 
 static void OCTPushPreviewKeychainDelete(NSString *service, NSString *account)
 {
+    if ([OCTProfileDefaults spaceStore] != nil) {
+        [OCTProfileDefaults removeObjectForKey:OCTPushPreviewSpaceKey(service, account)];
+        return;
+    }
     NSDictionary *query = @{
         (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService : service,
@@ -216,7 +267,10 @@ static NSString *OCTPushPreviewJSONString(NSString *value)
 /// compare them).
 static NSData *OCTPushPreviewSerialize(NSDictionary<NSString *, id> *fields)
 {
-    NSArray<NSString *> *order = @[@"v", @"k", @"b", @"rk", @"e", @"n", @"g", @"gid", @"gp", @"ts", @"h"];
+    // KHANDAQ (media albums): `al`, `an`, `av` and `ac` after the fields of 0.2.69, and (15.12.2026) a forwarded
+    // file's `fn` and `fc`; a receiver that does not know them reads the rest as before.
+    NSArray<NSString *> *order = @[@"v", @"k", @"b", @"rk", @"e", @"n", @"g", @"gid", @"gp", @"m", @"ts", @"h",
+                                   @"al", @"an", @"av", @"ac", @"fn", @"fc"];
     NSMutableString *json = [NSMutableString stringWithString:@"{"];
     BOOL first = YES;
     for (NSString *name in order) {
@@ -298,15 +352,14 @@ static void OCTPushPreviewStoreHashList(NSString *prefix, NSArray<NSString *> *h
         return;
     }
     NSString *defaultsKey = [prefix stringByAppendingString:account];
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     if (hashes.count == 0) {
-        [defaults removeObjectForKey:defaultsKey];
+        [OCTProfileDefaults removeObjectForKey:defaultsKey];
         return;
     }
-    if ([[defaults arrayForKey:defaultsKey] isEqualToArray:hashes]) {
+    if ([[OCTProfileDefaults arrayForKey:defaultsKey] isEqualToArray:hashes]) {
         return;
     }
-    [defaults setObject:hashes forKey:defaultsKey];
+    [OCTProfileDefaults setObject:hashes forKey:defaultsKey];
 }
 
 static NSArray<NSString *> *OCTPushPreviewStoredHashList(NSString *prefix, NSString *publicKeyHex)
@@ -316,7 +369,7 @@ static NSArray<NSString *> *OCTPushPreviewStoredHashList(NSString *prefix, NSStr
         return @[];
     }
     NSMutableArray<NSString *> *hashes = [NSMutableArray new];
-    for (id hash in [[NSUserDefaults standardUserDefaults] arrayForKey:[prefix stringByAppendingString:account]]) {
+    for (id hash in [OCTProfileDefaults arrayForKey:[prefix stringByAppendingString:account]]) {
         if ([hash isKindOfClass:[NSString class]]) {
             [hashes addObject:hash];
         }
@@ -387,6 +440,71 @@ static NSArray<NSString *> *OCTPushPreviewStoredHashList(NSString *prefix, NSStr
     NSData *publicKey = OCTPushPreviewDataFromHex(publicKeyHex, kOCTPushPreviewPublicKeyLength);
     NSData *held = publicKey ? OCTPushPreviewAllowedRead() : nil;
     return held != nil && OCTPushPreviewAllowedContains(held, publicKey);
+}
+
++ (BOOL)ownPushRegistered
+{
+    @synchronized(self) {
+        return sOCTOwnPushRegistered;
+    }
+}
+
++ (void)setOwnPushRegistered:(BOOL)ownPushRegistered
+{
+    @synchronized(self) {
+        sOCTOwnPushRegistered = ownPushRegistered;
+    }
+}
+
++ (BOOL)ownPushOff
+{
+    @synchronized(self) {
+        return sOCTOwnPushOff;
+    }
+}
+
++ (void)setOwnPushOff:(BOOL)ownPushOff
+{
+    @synchronized(self) {
+        sOCTOwnPushOff = ownPushOff;
+    }
+}
+
++ (BOOL)secondPushRegistered
+{
+    @synchronized(self) {
+        return sOCTSecondPushRegistered;
+    }
+}
+
++ (void)setSecondPushRegistered:(BOOL)secondPushRegistered
+{
+    @synchronized(self) {
+        sOCTSecondPushRegistered = secondPushRegistered;
+    }
+}
+
++ (nullable NSString *)ownWakeToken:(nullable NSString *)token
+{
+    @synchronized(self) {
+        return ((sOCTOwnPushRegistered || sOCTSecondPushRegistered) && ! sOCTOwnPushOff) ? token : nil;
+    }
+}
+
++ (void)forgetHeld
+{
+    @synchronized(self) {
+        sOCTPushPreviewMasterKey = nil;
+    }
+    NSMutableDictionary *captions = OCTPushPreviewAlbumCaptions();
+    @synchronized(captions) {
+        [captions removeAllObjects];
+    }
+    // KHANDAQ (15.12.2026): and the lines of the files it was forwarding.
+    NSMutableDictionary *lines = OCTPushPreviewForwardLines();
+    @synchronized(lines) {
+        [lines removeAllObjects];
+    }
 }
 
 + (void)resetAll
@@ -702,7 +820,7 @@ static NSArray<NSString *> *OCTPushPreviewStoredHashList(NSString *prefix, NSStr
         return NO;
     }
     NSString *defaultsKey = [kOCTGroupPresenceDefaultsPrefix stringByAppendingString:account];
-    return [[[NSUserDefaults standardUserDefaults] arrayForKey:defaultsKey] containsObject:hash.lowercaseString];
+    return [[OCTProfileDefaults arrayForKey:defaultsKey] containsObject:hash.lowercaseString];
 }
 
 + (void)forgetFriendPublicKey:(NSString *)publicKeyHex
@@ -712,8 +830,8 @@ static NSArray<NSString *> *OCTPushPreviewStoredHashList(NSString *prefix, NSStr
         return;
     }
     OCTPushPreviewKeychainDelete(kOCTPushPreviewPeerService, account);
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:[kOCTGroupPresenceDefaultsPrefix stringByAppendingString:account]];
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:[kOCTGroupWakeDefaultsPrefix stringByAppendingString:account]];
+    [OCTProfileDefaults removeObjectForKey:[kOCTGroupPresenceDefaultsPrefix stringByAppendingString:account]];
+    [OCTProfileDefaults removeObjectForKey:[kOCTGroupWakeDefaultsPrefix stringByAppendingString:account]];
 
     // Removed or blocked: whatever they still send is not shown.
     NSData *publicKey = OCTPushPreviewDataFromHex(publicKeyHex, kOCTPushPreviewPublicKeyLength);
@@ -756,6 +874,47 @@ static NSString * (^sOCTPushPreviewTextSanitizer)(NSString *) = nil;
     }
 }
 
++ (NSArray<NSString *> *)mentionedMemberKeysInText:(NSString *)text
+{
+    if (! [text isKindOfClass:[NSString class]]) {
+        return @[];
+    }
+    NSRange open = [text rangeOfString:@"[KQ|m|"];
+    if (open.location == NSNotFound) {
+        return @[];
+    }
+    NSUInteger start = NSMaxRange(open);
+    NSRange close = [text rangeOfString:@"][KQ/m]" options:0 range:NSMakeRange(start, text.length - start)];
+    if (close.location == NSNotFound) {
+        return @[];
+    }
+    NSString *payload = [text substringWithRange:NSMakeRange(start, close.location - start)];
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (NSString *entry in [payload componentsSeparatedByString:@";"]) {
+        NSRange colon = [entry rangeOfString:@":"];
+        NSString *key = colon.location == NSNotFound ? entry : [entry substringToIndex:colon.location];
+        if (OCTPushPreviewDataFromHex(key, kOCTPushPreviewPublicKeyLength) != nil) {
+            [keys addObject:key.uppercaseString];
+        }
+    }
+    return keys;
+}
+
++ (NSNumber *)mentionFieldForKind:(NSString *)kind
+                    mentionedKeys:(NSArray<NSString *> *)mentionedKeys
+                     memberKeyHex:(NSString *)memberKeyHex
+{
+    if (! [kind isEqualToString:kOCTPushPreviewKindText] || memberKeyHex.length == 0) {
+        return nil;
+    }
+    for (NSString *key in mentionedKeys) {
+        if ([key caseInsensitiveCompare:memberKeyHex] == NSOrderedSame) {
+            return @1;
+        }
+    }
+    return nil;
+}
+
 + (NSString *)previewTextFromMessageText:(NSString *)text
 {
     if (! [text isKindOfClass:[NSString class]] || text.length == 0) {
@@ -771,20 +930,217 @@ static NSString * (^sOCTPushPreviewTextSanitizer)(NSString *) = nil;
 
 #pragma mark - Building a preview
 
+#pragma mark - Albums
+
+/// The most items an album holds (DESIGN-media-albums.md 2.1; 20 since 03.12.2026, the owner's task 14), as
+/// MediaAlbum.maxCount of the app.
+static const uint8_t OCTPushPreviewAlbumMaxCount = 20;
+
+/// What the tag of an album says (DESIGN-media-albums.md 2.1): "KQA", version 1, an album id that is not all zero,
+/// count 2 to 20, videos at most count, and an index below count for a file (or 0xFF, the caption, for a text). NO for an
+/// ordinary id.
+static BOOL OCTPushPreviewReadAlbumTag(NSString *idHex,
+                                       BOOL asText,
+                                       NSString *__autoreleasing *albumIdHex,
+                                       NSUInteger *index,
+                                       NSUInteger *count,
+                                       NSUInteger *videos)
+{
+    NSData *data = OCTPushPreviewDataFromHex(idHex, 32);
+    if (data == nil) {
+        return NO;
+    }
+    const uint8_t *bytes = data.bytes;
+    if (bytes[0] != 0x4B || bytes[1] != 0x51 || bytes[2] != 0x41 || bytes[3] != 0x01) {
+        return NO;
+    }
+    BOOL zero = YES;
+    for (NSUInteger i = 4; i < 12; i++) {
+        if (bytes[i] != 0) {
+            zero = NO;
+        }
+    }
+    uint8_t tagIndex = bytes[12];
+    uint8_t tagCount = bytes[13];
+    uint8_t tagVideos = bytes[14];
+    if (zero || tagCount < 2 || tagCount > OCTPushPreviewAlbumMaxCount || tagVideos > tagCount) {
+        return NO;
+    }
+    if (tagIndex == 0xFF ? ! asText : (asText || tagIndex >= tagCount)) {
+        return NO;
+    }
+    if (albumIdHex) {
+        *albumIdHex = OCTPushPreviewHex(bytes + 4, 8);
+    }
+    if (index) {
+        *index = tagIndex;
+    }
+    if (count) {
+        *count = tagCount;
+    }
+    if (videos) {
+        *videos = tagVideos;
+    }
+    return YES;
+}
+
+/// The captions of the albums being sent in this run, by album id.
+static NSMutableDictionary<NSString *, NSString *> *OCTPushPreviewAlbumCaptions(void)
+{
+    static NSMutableDictionary<NSString *, NSString *> *captions;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        captions = [NSMutableDictionary dictionary];
+    });
+    return captions;
+}
+
++ (BOOL)albumFileWakes:(NSString *)idHex
+{
+    NSUInteger index = 0;
+    if (! OCTPushPreviewReadAlbumTag(idHex, NO, NULL, &index, NULL, NULL)) {
+        return YES;
+    }
+    return index == 0;
+}
+
++ (void)addAlbumWakeFields:(NSMutableDictionary<NSString *, id> *)fields forFileIdHex:(NSString *)idHex
+{
+    NSString *albumIdHex = nil;
+    NSUInteger index = 0;
+    NSUInteger count = 0;
+    NSUInteger videos = 0;
+    if (fields == nil || ! OCTPushPreviewReadAlbumTag(idHex, NO, &albumIdHex, &index, &count, &videos) || index != 0) {
+        return;
+    }
+    fields[@"k"] = videos == count ? kOCTPushPreviewKindVideo : kOCTPushPreviewKindPhoto;
+    [fields removeObjectForKey:@"b"];
+    fields[@"al"] = albumIdHex;
+    fields[@"an"] = @(count);
+    fields[@"av"] = @(videos);
+    NSString *caption = nil;
+    NSMutableDictionary<NSString *, NSString *> *captions = OCTPushPreviewAlbumCaptions();
+    @synchronized (captions) {
+        caption = captions[albumIdHex];
+    }
+    NSString *shown = [self previewTextFromMessageText:caption];
+    if (shown.length > 0) {
+        fields[@"ac"] = shown;
+    }
+}
+
+/// KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): whom the lines of the files forwarded in this run name and their
+/// words, by the file's 32-byte id or an album's id, in upper case.
+static NSMutableDictionary<NSString *, NSArray<NSString *> *> *OCTPushPreviewForwardLines(void)
+{
+    static NSMutableDictionary<NSString *, NSArray<NSString *> *> *lines;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        lines = [NSMutableDictionary dictionary];
+    });
+    return lines;
+}
+
++ (void)setForwardedName:(NSString *)name words:(NSString *)words forIdHex:(NSString *)idHex
+{
+    NSString *key = idHex.uppercaseString;
+    if ((key.length != 64 || OCTPushPreviewDataFromHex(key, 32) == nil)
+        && (key.length != 16 || OCTPushPreviewDataFromHex(key, 8) == nil)) {
+        return;
+    }
+    NSMutableDictionary<NSString *, NSArray<NSString *> *> *lines = OCTPushPreviewForwardLines();
+    @synchronized (lines) {
+        if (! [name isKindOfClass:[NSString class]]) {
+            [lines removeObjectForKey:key];
+            return;
+        }
+        // A file wakes within moments of its Send; a run keeps the last few, as the captions of albums.
+        if (lines.count >= 32) {
+            [lines removeAllObjects];
+        }
+        lines[key] = @[[name copy], [words isKindOfClass:[NSString class]] ? [words copy] : @""];
+    }
+}
+
++ (void)addForwardWakeFields:(NSMutableDictionary<NSString *, id> *)fields forFileIdHex:(NSString *)idHex
+{
+    if (fields == nil) {
+        return;
+    }
+    NSString *albumIdHex = [fields[@"al"] isKindOfClass:[NSString class]] ? fields[@"al"] : nil;
+    NSString *key = (albumIdHex ?: idHex).uppercaseString;
+    if (key.length == 0) {
+        return;
+    }
+    NSArray<NSString *> *line = nil;
+    NSMutableDictionary<NSString *, NSArray<NSString *> *> *lines = OCTPushPreviewForwardLines();
+    @synchronized (lines) {
+        line = lines[key];
+    }
+    if (line == nil) {
+        return;
+    }
+    fields[@"fn"] = line[0];
+    // An album's words are its caption, `ac`.
+    NSString *words = albumIdHex == nil ? [self previewTextFromMessageText:line[1]] : @"";
+    if (words.length > 0) {
+        fields[@"fc"] = words;
+    }
+}
+
++ (void)setAlbumCaption:(NSString *)caption forAlbumIdHex:(NSString *)albumIdHex
+{
+    NSString *key = albumIdHex.lowercaseString;
+    if (OCTPushPreviewDataFromHex(key, 8) == nil) {
+        return;
+    }
+    NSMutableDictionary<NSString *, NSString *> *captions = OCTPushPreviewAlbumCaptions();
+    @synchronized (captions) {
+        if (caption.length == 0) {
+            [captions removeObjectForKey:key];
+            return;
+        }
+        // An album's item 0 wakes within moments of its Send; a run keeps the last few.
+        if (captions.count >= 32) {
+            [captions removeAllObjects];
+        }
+        captions[key] = [caption copy];
+    }
+}
+
 + (NSString *)kindForFileName:(NSString *)fileName
 {
     NSString *lower = fileName.lowercaseString ?: @"";
-    if ([lower hasSuffix:@".file.m4a"]) {
+    if ([self isVoiceNoteName:fileName]) {
         return kOCTPushPreviewKindVoice;
     }
     NSString *extension = lower.pathExtension;
     if ([@[@"mp4", @"mov", @"m4v", @"webm", @"mkv", @"3gp", @"avi"] containsObject:extension]) {
         return kOCTPushPreviewKindVideo;
     }
-    if ([@[@"jpg", @"jpeg", @"png", @"gif", @"heic", @"heif", @"webp"] containsObject:extension]) {
+    // KHANDAQ (12.12.2026, docs/PUSH_PREVIEWS.md): avif too.
+    if ([@[@"jpg", @"jpeg", @"png", @"gif", @"heic", @"heif", @"webp", @"avif"] containsObject:extension]) {
         return kOCTPushPreviewKindPhoto;
     }
     return kOCTPushPreviewKindFile;
+}
+
++ (BOOL)isVoiceNoteName:(NSString *)name
+{
+    if (! [name isKindOfClass:[NSString class]]) {
+        return NO;
+    }
+    static NSRegularExpression *rule;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // At least one character of any kind, then .file.m4a, or Android's .file.m4a, _, 30 to 43 letters and digits
+        // and .m4a: letters written out, the Latin ones alone, never a case-insensitive match, which takes some others.
+        rule = [NSRegularExpression
+            regularExpressionWithPattern:@"\\A.+\\.[Ff][Ii][Ll][Ee]\\.[Mm]4[Aa](?:_[A-Za-z0-9]{30,43}\\.[Mm]4[Aa])?\\z"
+                                 options:NSRegularExpressionDotMatchesLineSeparators
+                                   error:NULL];
+    });
+    return [rule firstMatchInString:name options:0 range:NSMakeRange(0, name.length)] != nil;
 }
 
 + (NSString *)prefixOfString:(NSString *)text characters:(NSUInteger)limit
@@ -833,30 +1189,72 @@ static NSString * (^sOCTPushPreviewTextSanitizer)(NSString *) = nil;
     limitText(@"b", bodyLimit);
     limitText(@"n", 48);
     limitText(@"g", 48);
+    // KHANDAQ (media albums): an album's caption is cut as the text is.
+    limitText(@"ac", 140);
+    // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): a forwarded file's line, whom it names as `n` is cut and its words
+    // as the text; `fn` "" says a line that names nobody and stays.
+    NSString *forwardName = current[@"fn"];
+    if ([forwardName isKindOfClass:[NSString class]]) {
+        current[@"fn"] = [self prefixOfString:forwardName characters:48];
+    }
+    else {
+        [current removeObjectForKey:@"fn"];
+        [current removeObjectForKey:@"fc"];
+    }
+    limitText(@"fc", 140);
 
     NSData *data = OCTPushPreviewSerialize(current);
 
-    // Escapes and four-byte characters can push the longest preview past the limit: the text gives
-    // way first, then the names, then the text goes, then the names go.
-    if (data.length > kOCTPushPreviewMaxPlaintextBytes) {
-        limitText(@"b", 60);
-        data = OCTPushPreviewSerialize(current);
+    // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md "Over 900 bytes"): escapes and four-byte characters can push the
+    // longest preview past the limit: `fc` goes whole first, then `ac` whole, then the text is cut, then the group's
+    // name, a whole character at a time, and a field with nothing left goes; `n`, `fn` and `k` are never cut.
+    for (NSString *name in @[@"fc", @"ac"]) {
+        if (data.length > kOCTPushPreviewMaxPlaintextBytes && current[name] != nil) {
+            [current removeObjectForKey:name];
+            data = OCTPushPreviewSerialize(current);
+        }
     }
-    if (data.length > kOCTPushPreviewMaxPlaintextBytes) {
-        limitText(@"n", 24);
-        limitText(@"g", 24);
-        data = OCTPushPreviewSerialize(current);
-    }
-    if (data.length > kOCTPushPreviewMaxPlaintextBytes) {
-        [current removeObjectForKey:@"b"];
-        data = OCTPushPreviewSerialize(current);
-    }
-    if (data.length > kOCTPushPreviewMaxPlaintextBytes) {
-        [current removeObjectForKey:@"n"];
-        [current removeObjectForKey:@"g"];
-        data = OCTPushPreviewSerialize(current);
+    for (NSString *name in @[@"b", @"g"]) {
+        if (data.length > kOCTPushPreviewMaxPlaintextBytes && [current[name] isKindOfClass:[NSString class]]) {
+            data = [self serializeShortening:name of:current];
+        }
     }
     return data.length <= kOCTPushPreviewMaxPlaintextBytes ? data : nil;
+}
+
+/// The serialised `fields` with `name` cut to the most whole characters with which it fits, or removed when none
+/// fits; `fields` keep what is left of it.
++ (NSData *)serializeShortening:(NSString *)name of:(NSMutableDictionary<NSString *, id> *)fields
+{
+    NSString *value = fields[name];
+    __block NSUInteger characters = 0;
+    [value enumerateSubstringsInRange:NSMakeRange(0, value.length)
+                              options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
+                           usingBlock:^(NSString *substring, NSRange range, NSRange enclosingRange, BOOL *stop) {
+        characters++;
+    }];
+    // The JSON grows with the prefix: the most characters known to fit (low) and the most there can be (high; the
+    // whole value does not fit).
+    NSUInteger low = 0;
+    NSUInteger high = characters == 0 ? 0 : characters - 1;
+    while (low < high) {
+        NSUInteger middle = low + (high - low + 1) / 2;
+        fields[name] = [self prefixOfString:value characters:middle];
+        NSData *data = OCTPushPreviewSerialize(fields);
+        if (data != nil && data.length <= kOCTPushPreviewMaxPlaintextBytes) {
+            low = middle;
+        }
+        else {
+            high = middle - 1;
+        }
+    }
+    if (low > 0) {
+        fields[name] = [self prefixOfString:value characters:low];
+    }
+    else {
+        [fields removeObjectForKey:name];
+    }
+    return OCTPushPreviewSerialize(fields);
 }
 
 + (NSString *)sealPlaintext:(NSData *)plaintext key:(NSData *)key nonce:(NSData *)nonce
@@ -917,6 +1315,24 @@ static NSString * (^sOCTPushPreviewTextSanitizer)(NSString *) = nil;
 + (NSDictionary<NSString *, NSString *> *)wakeFieldsForFriendPublicKey:(NSString *)publicKeyHex
                                                                  fields:(NSDictionary<NSString *, id> *)fields
 {
+    return [self wakeFieldsForFriendPublicKey:publicKeyHex fields:fields pidOrNil:nil];
+}
+
++ (NSDictionary<NSString *, NSString *> *)wakeFieldsForFriendPublicKey:(NSString *)publicKeyHex
+                                                                 fields:(NSDictionary<NSString *, id> *)fields
+                                                                    pid:(NSString *)pid
+{
+    NSCharacterSet *notHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
+    if (pid.length != kOCTPushPreviewPidLength * 2 || [pid rangeOfCharacterFromSet:notHex].location != NSNotFound) {
+        return nil;
+    }
+    return [self wakeFieldsForFriendPublicKey:publicKeyHex fields:fields pidOrNil:pid];
+}
+
++ (NSDictionary<NSString *, NSString *> *)wakeFieldsForFriendPublicKey:(NSString *)publicKeyHex
+                                                                 fields:(NSDictionary<NSString *, id> *)fields
+                                                               pidOrNil:(NSString *)pid
+{
     NSData *key = [self peerKeyForFriendPublicKey:publicKeyHex];
     if (key == nil) {
         return nil;
@@ -929,8 +1345,13 @@ static NSString * (^sOCTPushPreviewTextSanitizer)(NSString *) = nil;
     NSString *eventKey = [fields[@"h"] isKindOfClass:[NSString class]] ? fields[@"h"] : nil;
     return @{
         kOCTPushPreviewWakeFieldPreview : preview,
-        kOCTPushPreviewWakeFieldPid : [self pidForEventKey:eventKey key:key],
+        kOCTPushPreviewWakeFieldPid : pid ?: [self pidForEventKey:eventKey key:key],
     };
+}
+
++ (NSString *)newCallEventId
+{
+    return [self pidForEventKey:nil key:[NSData data]];
 }
 
 @end

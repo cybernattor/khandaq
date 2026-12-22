@@ -19,6 +19,8 @@
 
 #include "airlistview.h"
 
+#include "src/model/names/namerules.h"
+#include "src/persistence/smileypack.h"
 #include "src/widget/air/airaccessible.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/air/airstyle.h"
@@ -27,8 +29,10 @@
 #include <QAccessible>
 #include <QContextMenuEvent>
 #include <QCursor>
+#include <QHBoxLayout>
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
@@ -114,6 +118,29 @@ int balancedWidth(const QFontMetrics& metrics, int width, int flags, const QStri
 constexpr int glowHoldMs = 900;
 
 /**
+ * KHANDAQ (parity CNT-07, 10.12.2026): over the rows while chats are chosen, where iOS puts its bar
+ * (ChatListController, select mode): how many are chosen, Delete and Cancel, on the ground of the
+ * list with a hairline under it, as the bar under chosen messages has it (AirSelectionBar).
+ */
+class ChoiceHead : public QWidget
+{
+public:
+    explicit ChoiceHead(QWidget* parent)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("chatChoiceHead"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), air().color(Color::Surface));
+        painter.fillRect(QRect(0, height() - 1, width(), 1), air().color(Color::Line));
+    }
+};
+
+/**
  * The words that open a card: the message of a request, the name of the group of an invitation,
  * the name of a member of a group who offers to become contacts (KHANDAQ 26.11.2026).
  */
@@ -138,20 +165,30 @@ QString acceptText(const Air::Request& request)
 }
 
 /**
+ * KHANDAQ (GRP-10, docs/GROUP-SETTINGS.md section 4, rule 9.1): the card of an invitation offers
+ * Join with a password in a row of its own under Join and Decline: how high that row is.
+ */
+int passwordRowHeight(const Air::Request& request)
+{
+    return request.isInvitation() ? Size::control + Space::s8 : 0;
+}
+
+/**
  * The quiet line of a card: the start of the key and that the name comes with Accept, or who
  * invites and, while they are away, that joining waits for them.
  */
 QString requestNote(const Air::Request& request)
 {
     if (request.fromGroup()) {
-        return AirStrings::text(Text::GroupContactFrom).arg(request.groupName);
+        return AirStrings::text(Text::GroupContactFrom).arg(Names::isolate(request.groupName));
     }
     if (!request.isInvitation()) {
         return AirStrings::text(Text::RequestKey).arg(Air::groupedKey(request.publicKey));
     }
-    QString note = AirStrings::text(Text::InviteFrom).arg(request.inviterName);
+    QString note = AirStrings::text(Text::InviteFrom).arg(Names::isolate(request.inviterName));
     if (!request.inviterOnline) {
-        note += QLatin1Char(' ') + AirStrings::text(Text::InviteWait).arg(request.inviterName);
+        note += QLatin1Char(' ')
+                + AirStrings::text(Text::InviteWait).arg(Names::isolate(request.inviterName));
     }
     return note;
 }
@@ -299,6 +336,27 @@ AirListView::AirListView(QWidget* parent)
     connect(emptyAction, &AirButton::clicked, this,
             [this] { emit emptyActionTriggered(snapshot.emptyState); });
 
+    choiceHead = new ChoiceHead(this);
+    auto* const headLine = new QHBoxLayout(choiceHead);
+    headLine->setContentsMargins(Space::s16, Space::s10, Space::s16, Space::s10);
+    headLine->setSpacing(Space::s8);
+    choiceCount = new QLabel(choiceHead);
+    choiceCount->setObjectName(QStringLiteral("chatChoiceCount"));
+    headLine->addWidget(choiceCount, 1);
+    choiceDelete = new AirButton(AirButton::Kind::Danger, choiceHead);
+    choiceDelete->setObjectName(QStringLiteral("chatChoiceDelete"));
+    headLine->addWidget(choiceDelete);
+    choiceCancel = new AirButton(AirButton::Kind::Quiet, choiceHead);
+    choiceCancel->setObjectName(QStringLiteral("chatChoiceCancel"));
+    headLine->addWidget(choiceCancel);
+    choiceHead->hide();
+    connect(choiceDelete, &AirButton::clicked, this, [this] {
+        if (choice.count() > 0) {
+            emit deleteChosenRequested(chosenEntries());
+        }
+    });
+    connect(choiceCancel, &AirButton::clicked, this, &AirListView::endChoice);
+
     connect(&AirStyle::instance(), &AirStyle::changed, this, &AirListView::restyle);
     restyle();
     // Rows, cards and headings as elements of their own for a screen reader.
@@ -347,6 +405,7 @@ void AirListView::setSnapshot(const Air::Snapshot& next, const QString& nextQuer
         shownRows = true;
     }
     relayout(animate, firstLoad);
+    keepChoice();
 }
 
 void AirListView::showEvent(QShowEvent* event)
@@ -410,7 +469,7 @@ int AirListView::requestCardHeight(const Air::Request& request) const
         height += Space::s8 + lineCount * air().lineHeight(TextRole::Body);
     }
     height += Space::s8 + requestNoteBlock(nullptr, QRect(0, 0, width, 0), layoutDirection(), request);
-    height += Space::s8 + Size::control + Space::s16;
+    height += Space::s8 + Size::control + passwordRowHeight(request) + Space::s16;
     return height;
 }
 
@@ -647,7 +706,7 @@ void AirListView::onFrame()
             running = true;
         }
     }
-    if (glow.running(time)) {
+    if (glow.running(time) || choiceShift.running(time)) {
         running = true;
     }
     QVector<Line> remaining;
@@ -690,9 +749,13 @@ void AirListView::hoverAt(const QPoint& viewportPos)
     }
     hovered = hit;
     // Request cards are not clickable as a whole, only their buttons are.
-    const bool clickable =
+    bool clickable =
         hit.spot != Spot::None
         && !(hit.spot == Spot::Row && lines[hit.line].row.type == Air::Row::Type::Request);
+    // While choosing, a click chooses: a row that cannot be chosen answers none.
+    if (clickable && choice.isActive() && hit.spot == Spot::Row) {
+        clickable = isChoosableLine(lines[hit.line]);
+    }
     viewport()->setCursor(clickable ? Qt::PointingHandCursor : Qt::ArrowCursor);
     viewport()->update();
 }
@@ -713,6 +776,13 @@ void AirListView::restyle()
 {
     // AirStyle::changed also fires when the language changes, so the words are set here too.
     setAccessibleName(AirStrings::text(Text::ChatList));
+    choiceCount->setFont(air().font(TextRole::Label));
+    AirPaint::textColor(choiceCount, air().color(Color::Ink));
+    choiceCount->setText(
+        AirStrings::text(Text::ChatsSelected).arg(AirStrings::appNumber(choice.count())));
+    choiceDelete->setText(AirStrings::text(Text::ChatsDelete));
+    choiceCancel->setText(AirStrings::text(Text::Cancel));
+    choiceHead->update();
     tileCache.clear();
     if (!lines.isEmpty() || snapshot.emptyState != Air::EmptyState::None) {
         relayout(false, false);
@@ -723,6 +793,9 @@ void AirListView::restyle()
 void AirListView::resizeEvent(QResizeEvent* event)
 {
     QAbstractScrollArea::resizeEvent(event);
+    if (choice.isActive()) {
+        choiceHead->setGeometry(0, 0, width(), choiceHead->height());
+    }
     // Request cards wrap their text, so their height follows the width.
     bool hasCards = false;
     for (const Line& line : lines) {
@@ -777,7 +850,9 @@ QRect AirListView::acceptRect(const Line& line, const QRect& row) const
     const QRect card = row.adjusted(Space::s12, Space::s8, -Space::s12, -Space::s4);
     const QFontMetrics metrics(air().font(TextRole::Label));
     const int width = metrics.horizontalAdvance(acceptText(line.row.item.request)) + 2 * Space::s16;
-    const QRect logical(card.left() + Space::s16, card.bottom() - Space::s16 - Size::control + 1,
+    const QRect logical(card.left() + Space::s16,
+                        card.bottom() - Space::s16 - Size::control + 1
+                            - passwordRowHeight(line.row.item.request),
                         width, Size::control);
     return visual(logical);
 }
@@ -791,7 +866,25 @@ QRect AirListView::declineRect(const Line& line, const QRect& row) const
     const int width =
         metrics.horizontalAdvance(AirStrings::text(Text::RequestDecline)) + 2 * Space::s16;
     const QRect logical(card.left() + Space::s16 + acceptWidth + Space::s8,
-                        card.bottom() - Space::s16 - Size::control + 1, width, Size::control);
+                        card.bottom() - Space::s16 - Size::control + 1
+                            - passwordRowHeight(line.row.item.request),
+                        width, Size::control);
+    return visual(logical);
+}
+
+QRect AirListView::passwordRect(const Line& line, const QRect& row) const
+{
+    if (!line.row.item.request.isInvitation()) {
+        return QRect();
+    }
+    const QRect card = row.adjusted(Space::s12, Space::s8, -Space::s12, -Space::s4);
+    const QFontMetrics metrics(air().font(TextRole::Label));
+    // A long translation takes the card's width at most, its words cut short.
+    const int width = std::min(metrics.horizontalAdvance(AirStrings::text(Text::InviteJoinPassword))
+                                   + 2 * Space::s16,
+                               std::max(1, card.width() - 2 * Space::s16));
+    const QRect logical(card.left() + Space::s16, card.bottom() - Space::s16 - Size::control + 1,
+                        width, Size::control);
     return visual(logical);
 }
 
@@ -810,6 +903,10 @@ AirListView::Hit AirListView::hitAt(const QPoint& pos) const
         hit.line = i;
         hit.spot = Spot::Row;
         if (line.row.type == Air::Row::Type::Entry) {
+            // While choosing, the whole row chooses: its actions are not there.
+            if (choice.isActive()) {
+                break;
+            }
             if (favoriteRect(row).contains(pos)) {
                 hit.spot = Spot::Favorite;
             } else if (menuRect(row).contains(pos)) {
@@ -820,6 +917,8 @@ AirListView::Hit AirListView::hitAt(const QPoint& pos) const
                 hit.spot = Spot::Accept;
             } else if (declineRect(line, row).contains(pos)) {
                 hit.spot = Spot::Decline;
+            } else if (passwordRect(line, row).contains(pos)) {
+                hit.spot = Spot::Password;
             }
         } else if (line.row.type == Air::Row::Type::Header) {
             hit.spot = Spot::None;
@@ -848,6 +947,16 @@ void AirListView::mousePressEvent(QMouseEvent* event)
         pressed = hitAt(event->pos());
         cursorVisible = false;
         viewport()->update();
+        // KHANDAQ (parity CNT-07): a press that chooses is taken here, so the keys stay with the list
+        // (Esc, Delete, Space): passed on, it reached the window, which gives them to the message
+        // field (Widget::event). A press that opens a chat still goes there, as before.
+        const bool chooses = event->modifiers().testFlag(Qt::ControlModifier)
+                             || event->modifiers().testFlag(Qt::ShiftModifier);
+        if (pressed.line >= 0 && lines[pressed.line].row.type == Air::Row::Type::Entry
+            && (choice.isActive() || (chooses && isChoosableLine(lines[pressed.line])))) {
+            event->accept();
+            return;
+        }
     }
     QAbstractScrollArea::mousePressEvent(event);
 }
@@ -869,7 +978,10 @@ void AirListView::mouseReleaseEvent(QMouseEvent* event)
     switch (hit.spot) {
     case Spot::Row:
         cursorId = line.id;
-        activateLine(hit.line);
+        // KHANDAQ (parity CNT-07): Ctrl or Shift, or a choice going on, choose instead of opening.
+        if (!chooseByClick(line, event->modifiers())) {
+            activateLine(hit.line);
+        }
         break;
     case Spot::Favorite:
         emit favoriteToggled(line.row.item.entry.id, !line.row.item.entry.isFavorite);
@@ -882,6 +994,7 @@ void AirListView::mouseReleaseEvent(QMouseEvent* event)
     }
     case Spot::Accept:
     case Spot::Decline:
+    case Spot::Password:
         pressRequest(line, hit.spot);
         break;
     case Spot::None:
@@ -892,6 +1005,11 @@ void AirListView::mouseReleaseEvent(QMouseEvent* event)
 
 void AirListView::contextMenuEvent(QContextMenuEvent* event)
 {
+    // While choosing, the rows have no menu, as on iOS: the head over them has the actions.
+    if (choice.isActive()) {
+        event->accept();
+        return;
+    }
     // Mouse menus arrive through the viewport and keyboard ones on the list itself: the global
     // position means the same in both.
     const Hit hit = event->reason() == QContextMenuEvent::Keyboard
@@ -965,26 +1083,49 @@ void AirListView::keyPressEvent(QKeyEvent* event)
     const bool onCard = index >= 0 && lines[index].row.type == Air::Row::Type::Request;
     switch (event->key()) {
     case Qt::Key_Down:
-        moveCursorAmong(1, true);
+    case Qt::Key_Up: {
+        const int step = event->key() == Qt::Key_Down ? 1 : -1;
+        // KHANDAQ (parity CNT-07): Shift with the arrows chooses the rows the cursor passes.
+        if (event->modifiers().testFlag(Qt::ShiftModifier)) {
+            chooseByKey(step);
+        } else {
+            moveCursorAmong(step, true);
+        }
         return;
-    case Qt::Key_Up:
-        moveCursorAmong(-1, true);
-        return;
+    }
+    case Qt::Key_Escape:
+        if (choice.isActive()) {
+            endChoice();
+            return;
+        }
+        break;
+    case Qt::Key_Delete:
+    case Qt::Key_Backspace:
+        if (choice.isActive()) {
+            emit deleteChosenRequested(chosenEntries());
+            return;
+        }
+        break;
     case Qt::Key_Home:
-        cursorId.clear();
-        moveCursorAmong(1, true);
+        moveCursorAmong(1, true, true);
         return;
     case Qt::Key_End:
-        cursorId.clear();
-        moveCursorAmong(-1, true);
+        moveCursorAmong(-1, true, true);
         return;
     case Qt::Key_Left:
     case Qt::Key_Right:
         if (onCard) {
-            // Decline stands after Accept in the reading direction.
+            // Decline stands after Accept in the reading direction; KHANDAQ (GRP-10) on the card
+            // of an invitation, Join with a password after Decline, in the row under them.
             const bool forward =
                 (event->key() == Qt::Key_Right) == (layoutDirection() == Qt::LeftToRight);
-            cursorSpot = forward ? Spot::Decline : Spot::Accept;
+            QVector<Spot> order{Spot::Accept, Spot::Decline};
+            if (lines[index].row.item.request.isInvitation()) {
+                order.append(Spot::Password);
+            }
+            const int at = std::max(0, static_cast<int>(order.indexOf(cursorSpot)));
+            cursorSpot = order.at(forward ? std::min(at + 1, static_cast<int>(order.size()) - 1)
+                                          : std::max(at - 1, 0));
             cursorVisible = true;
             viewport()->update();
             return;
@@ -995,6 +1136,13 @@ void AirListView::keyPressEvent(QKeyEvent* event)
     case Qt::Key_Space:
         if (onCard) {
             pressRequest(lines[index], cursorSpot);
+            return;
+        }
+        // While choosing, the keys choose the row under the cursor, as a click does.
+        if (choice.isActive()) {
+            if (index >= 0) {
+                chooseByClick(lines[index], Qt::NoModifier);
+            }
             return;
         }
         activateCursor();
@@ -1022,7 +1170,7 @@ void AirListView::moveCursor(int step)
     moveCursorAmong(step, hasFocus());
 }
 
-void AirListView::moveCursorAmong(int step, bool cards)
+void AirListView::moveCursorAmong(int step, bool cards, bool fromEdge)
 {
     QVector<int> order;
     for (int i = 0; i < lines.size(); ++i) {
@@ -1036,7 +1184,9 @@ void AirListView::moveCursorAmong(int step, bool cards)
     int position = -1;
     const QString from = cursorId.isEmpty() ? QStringLiteral("entry:") + openEntry : cursorId;
     const int current = lineIndexOf(from);
-    if (current >= 0) {
+    // KHANDAQ (10.12.2026): Home and End go to the first and the last row; with the cursor cleared
+    // they went on from the open conversation, a row after it or before it.
+    if (current >= 0 && !fromEdge) {
         position = order.indexOf(current);
     }
     if (position < 0) {
@@ -1082,6 +1232,8 @@ void AirListView::pressRequest(const Line& line, Spot spot)
         emit requestAccepted(requestId);
     } else if (spot == Spot::Decline) {
         emit requestDeclined(requestId);
+    } else if (spot == Spot::Password && line.row.item.request.isInvitation()) {
+        emit requestJoinWithPassword(requestId);
     }
 }
 
@@ -1177,11 +1329,17 @@ bool AirListView::spokenLine(const QString& id, SpokenLine* spoken) const
         item.declineName = AirStrings::text(Text::RequestDecline);
         item.acceptRect = acceptRect(line, item.rect);
         item.declineRect = declineRect(line, item.rect);
+        if (request.isInvitation()) {
+            item.passwordName = AirStrings::text(Text::InviteJoinPassword);
+            item.passwordRect = passwordRect(line, item.rect);
+        }
         break;
     }
     case Air::Row::Type::Entry:
         item.name = AirStrings::spokenRow(line.row.item.entry);
         item.open = line.row.item.entry.id == openEntry;
+        item.choosable = choice.isActive() && isChoosableLine(line);
+        item.chosen = item.choosable && choice.contains(line.row.item.entry.id);
         break;
     case Air::Row::Type::Message:
         item.name = AirStrings::spokenMessageHit(line.row.item.message);
@@ -1200,13 +1358,19 @@ void AirListView::pressSpoken(const QString& id, SpokenPress press)
     const int index = lineIndexOf(id);
     switch (press) {
     case SpokenPress::Line:
-        activateLine(index);
+        // While choosing, the press chooses, as a click does.
+        if (!chooseByClick(lines[index], Qt::NoModifier)) {
+            activateLine(index);
+        }
         break;
     case SpokenPress::Accept:
         pressRequest(lines[index], Spot::Accept);
         break;
     case SpokenPress::Decline:
         pressRequest(lines[index], Spot::Decline);
+        break;
+    case SpokenPress::Password:
+        pressRequest(lines[index], Spot::Password);
         break;
     }
 }
@@ -1267,6 +1431,170 @@ QString AirListView::entryNextTo(const QString& entryId, bool forward) const
     return order[(position + (forward ? 1 : count - 1)) % count];
 }
 
+// ---- choosing chats (parity CNT-07) ----
+
+void AirListView::startChoice(const QString& entryId)
+{
+    if (!canChoose(entryId)) {
+        return;
+    }
+    const bool was = choice.isActive();
+    choice.start(entryId);
+    choiceDidChange(was);
+}
+
+void AirListView::endChoice()
+{
+    if (!choice.isActive()) {
+        return;
+    }
+    choice.end();
+    choiceDidChange(true);
+}
+
+bool AirListView::isChoosing() const
+{
+    return choice.isActive();
+}
+
+QStringList AirListView::chosenEntries() const
+{
+    return choice.inOrder(choosableIds());
+}
+
+bool AirListView::canChoose(const QString& entryId) const
+{
+    const int index = lineIndexOf(QStringLiteral("entry:") + entryId);
+    return index >= 0 && isChoosableLine(lines[index]);
+}
+
+bool AirListView::entryKind(const QString& entryId, Air::EntryKind* kind) const
+{
+    const int index = lineIndexOf(QStringLiteral("entry:") + entryId);
+    if (index < 0 || lines[index].row.type != Air::Row::Type::Entry) {
+        return false;
+    }
+    *kind = lines[index].row.item.entry.kind;
+    return true;
+}
+
+bool AirListView::isChoosableLine(const Line& line) const
+{
+    return !line.leaving && line.row.type == Air::Row::Type::Entry
+           && Air::isChoosable(line.row.item.entry);
+}
+
+QStringList AirListView::choosableIds() const
+{
+    QStringList ids;
+    for (const Line& line : lines) {
+        if (isChoosableLine(line)) {
+            ids.append(line.row.item.entry.id);
+        }
+    }
+    return ids;
+}
+
+bool AirListView::chooseByClick(const Line& line, Qt::KeyboardModifiers modifiers)
+{
+    const bool control = modifiers.testFlag(Qt::ControlModifier);
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+    const bool was = choice.isActive();
+    if (!was && !control && !shift) {
+        return false;
+    }
+    if (!isChoosableLine(line)) {
+        // While choosing, a row that cannot be chosen does nothing; else Ctrl or Shift opens it as
+        // a plain click does.
+        return was;
+    }
+    const QString entryId = line.row.item.entry.id;
+    if (shift) {
+        choice.extend(entryId, choosableIds());
+    } else {
+        choice.toggle(entryId);
+    }
+    choiceDidChange(was);
+    return true;
+}
+
+void AirListView::chooseByKey(int step)
+{
+    const QString fromId = cursorId.isEmpty() ? QStringLiteral("entry:") + openEntry : cursorId;
+    const int from = lineIndexOf(fromId);
+    const QString fromEntry =
+        from >= 0 && isChoosableLine(lines[from]) ? lines[from].row.item.entry.id : QString();
+    moveCursorAmong(step, false);
+    const int to = lineIndexOf(cursorId);
+    if (to < 0 || !isChoosableLine(lines[to])) {
+        return;
+    }
+    const bool was = choice.isActive();
+    // With nothing chosen yet, the run starts on the row the cursor left.
+    if (!was && !fromEntry.isEmpty()) {
+        choice.start(fromEntry);
+    }
+    choice.extend(lines[to].row.item.entry.id, choosableIds());
+    choiceDidChange(was);
+}
+
+void AirListView::keepChoice()
+{
+    if (!choice.isActive()) {
+        return;
+    }
+    const int before = choice.count();
+    choice.keep(choosableIds());
+    if (!choice.isActive() || choice.count() != before) {
+        choiceDidChange(true);
+    }
+}
+
+void AirListView::choiceDidChange(bool wasActive)
+{
+    const bool active = choice.isActive();
+    if (active != wasActive) {
+        // The rows make room for the marks, or close it again; with less motion they stand there.
+        if (air().reducedMotion()) {
+            choiceShift.jump(active ? 1 : 0);
+        } else {
+            choiceShift.animate(active ? 1 : 0, now(), air().duration(Motion::state),
+                                air().easeStandard());
+        }
+        placeChoiceHead();
+        startFrames();
+        // Esc ends the choice in the list, wherever the focus was when Select started it: once the
+        // menu that started it has closed and given the focus back where it was.
+        if (active) {
+            QTimer::singleShot(0, this, [this] {
+                if (choice.isActive() && !hasFocus()) {
+                    setFocus(Qt::OtherFocusReason);
+                }
+            });
+        }
+    }
+    choiceCount->setText(
+        AirStrings::text(Text::ChatsSelected).arg(AirStrings::appNumber(choice.count())));
+    refreshHover();
+    viewport()->update();
+    announceLines();
+    emit choiceChanged();
+}
+
+void AirListView::placeChoiceHead()
+{
+    const bool shown = choice.isActive();
+    const int height = shown ? choiceHead->sizeHint().height() : 0;
+    choiceHead->setGeometry(0, 0, width(), height);
+    choiceHead->setVisible(shown);
+    setViewportMargins(0, height, 0, 0);
+}
+
+int AirListView::choiceIndent() const
+{
+    return qRound(choiceShift.at(now()) * (Size::mark + Space::s12));
+}
+
 // ---- painting ----
 
 void AirListView::paintEvent(QPaintEvent*)
@@ -1317,10 +1645,10 @@ void AirListView::paintHeader(QPainter& painter, const Line& line, const QRect& 
     const QRect area(row.left() + Space::s16, row.top() + Space::s12, row.width() - 2 * Space::s16,
                      height);
     const QFont countFont = weighted(TextRole::Caption, QFont::Medium);
-    const QString count = QString::number(line.row.count);
-    const int countWidth =
-        std::max(QFontMetrics(countFont).horizontalAdvance(count),
-                 QFontMetrics(countFont).horizontalAdvance(QString::number(line.previousCount)));
+    const QString count = AirStrings::appNumber(line.row.count);
+    const QString previous = AirStrings::appNumber(line.previousCount);
+    const int countWidth = std::max(QFontMetrics(countFont).horizontalAdvance(count),
+                                    QFontMetrics(countFont).horizontalAdvance(previous));
 
     painter.setPen(air().color(Color::Ink3));
     painter.setFont(air().font(TextRole::Label));
@@ -1335,7 +1663,7 @@ void AirListView::paintHeader(QPainter& painter, const Line& line, const QRect& 
     const QRect counter = visual(QRect(area.right() - countWidth + 1, area.top(), countWidth, height));
     AirPaint::rollingText(painter, counter,
                           QStyle::visualAlignment(layoutDirection(), Qt::AlignRight | Qt::AlignVCenter),
-                          QString::number(line.previousCount), count, line.roll.at(time));
+                          previous, count, line.roll.at(time));
 }
 
 void AirListView::paintTile(QPainter& painter, const QRect& tile, const QString& title, int tone,
@@ -1417,7 +1745,8 @@ void AirListView::paintTile(QPainter& painter, const QRect& tile, const QString&
 
 int AirListView::paintFlags(QPainter& painter, const Air::Entry& entry, const QRect& area) const
 {
-    // Laid out from the end of the line backwards: unread at the very end, then @, then transit.
+    // Laid out from the end of the line backwards: unread (or the pin) at the very end, then @,
+    // then a new reaction, then transit (Air::rowFlags, DESIGN-chatlist-badges.md §3).
     int end = area.right() + 1;
     const int centre = area.top() + area.height() / 2;
     const int badge = Size::badge;
@@ -1432,6 +1761,14 @@ int AirListView::paintFlags(QPainter& painter, const Air::Entry& entry, const QR
         return visual(logical);
     };
 
+    // KHANDAQ (wave 1, 30.11.2026): a chat the person pinned, and Saved Messages pinned, wear the
+    // pin at the very end, in the secondary ink, where the count of unread takes its place.
+    if (entry.showsPin() && entry.unreadCount <= 0 && !entry.mentioned && entry.reactionCount <= 0) {
+        const QRect rect = place(Size::iconSmall);
+        painter.drawPixmap(QPoint(rect.left(), rect.top() + (rect.height() - Size::iconSmall) / 2),
+                           air().icon(QStringLiteral("pin"), air().color(Color::Ink2),
+                                      Size::iconSmall, devicePixelRatioF()));
+    }
     if (entry.unreadCount > 0) {
         const QString text = AirPaint::countText(entry.unreadCount);
         const QRect rect = place(std::max(badge, metrics.horizontalAdvance(text) + 2 * Space::s6));
@@ -1451,8 +1788,23 @@ int AirListView::paintFlags(QPainter& painter, const Air::Entry& entry, const QR
         painter.setPen(air().color(Color::Ink));
         painter.drawText(rect, Qt::AlignCenter, QStringLiteral("@"));
     }
+    // KHANDAQ (task 19 B, 03.12.2026): a new reaction to a message of ours, a disc in the tint that
+    // says "ours" with the emoji of the newest; no number, and no red.
+    if (entry.reactionCount > 0 && !entry.reactionEmoji.isEmpty()) {
+        const QRect rect = place(badge);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(air().color(Color::BubbleOwn));
+        painter.drawEllipse(rect);
+        QFont emojiFont(SmileyPack::emojiFontFamily());
+        emojiFont.setPointSizeF(air().font(TextRole::Caption).pointSizeF());
+        painter.setFont(emojiFont);
+        // A colour glyph takes no pen; a font without one draws it in ink.
+        painter.setPen(air().color(Color::Ink));
+        painter.drawText(rect, Qt::AlignCenter | Qt::TextSingleLine, entry.reactionEmoji);
+    }
     if (entry.transitCount > 0) {
-        const QString text = AirStrings::text(Text::TransitFlag).arg(entry.transitCount);
+        const QString text =
+            AirStrings::text(Text::TransitFlag).arg(AirStrings::appNumber(entry.transitCount));
         const int width =
             Space::s6 + Size::iconSmall + Space::s4 + metrics.horizontalAdvance(text) + Space::s8;
         if (end - width >= area.left()) {
@@ -1516,9 +1868,12 @@ void AirListView::paintEntry(QPainter& painter, const Line& line, const QRect& r
     const bool isHovered = !line.leaving && index >= 0 && hovered.line == index;
     const bool isCursor = cursorVisible && cursorId == line.id && (hasFocus() || !query.isEmpty());
     const bool isOpen = entry.id == openEntry;
+    // KHANDAQ (parity CNT-07): while choosing, the ground of a row says it is chosen, not open.
+    const bool choosing = choice.isActive();
+    const bool chosen = choosing && choice.contains(entry.id);
 
     QColor fill = air().color(Color::Surface);
-    if (isOpen) {
+    if (choosing ? chosen : isOpen) {
         fill = air().color(Color::Selected);
     } else if (isHovered || isCursor) {
         fill = air().color(Color::Sunken);
@@ -1529,13 +1884,37 @@ void AirListView::paintEntry(QPainter& painter, const Line& line, const QRect& r
                             Radius::control);
     }
 
+    // The mark of a row that can be chosen stands at its start, the tile moving aside for it, and
+    // looks as the marks beside chosen messages do (AirSelectionGutter).
+    const int indent = choiceIndent();
+    const qreal markShown = choiceShift.at(now());
+    if (markShown > 0.0 && Air::isChoosable(entry)) {
+        const QRectF mark(visual(QRect(row.left() + Space::s16,
+                                       row.top() + (row.height() - Size::mark) / 2, Size::mark,
+                                       Size::mark)));
+        painter.save();
+        painter.setOpacity(painter.opacity() * markShown);
+        if (chosen) {
+            AirPaint::box(painter, mark, Radius::small, air().color(Color::Ink), QColor());
+            const int icon = Size::iconSmall;
+            painter.drawPixmap(QPointF(mark.center().x() - icon / 2.0,
+                                       mark.center().y() - icon / 2.0),
+                               air().icon(QStringLiteral("check"), air().color(Color::OnInk), icon,
+                                          devicePixelRatioF()));
+        } else {
+            AirPaint::box(painter, mark, Radius::small, air().color(Color::Surface),
+                          air().color(Color::LineStrong));
+        }
+        painter.restore();
+    }
+
     const int tileSize = compact ? Size::tileCompact : Size::tileDesk;
-    const QRect tile = visual(QRect(row.left() + Space::s16,
+    const QRect tile = visual(QRect(row.left() + Space::s16 + indent,
                                     row.top() + (row.height() - tileSize) / 2, tileSize, tileSize));
     const bool pending = entry.reach.kind == Air::Reach::Kind::Pending;
     paintTile(painter, tile, entry.title, entry.tone, entry.kind, pending, entry.photoKey);
 
-    const int textLeft = row.left() + Space::s16 + tileSize + Space::s12;
+    const int textLeft = row.left() + Space::s16 + indent + tileSize + Space::s12;
     const int textRight = row.right() - Space::s16 + 1;
     const int bodyHeight = air().lineHeight(TextRole::Body);
     const int labelHeight = air().lineHeight(TextRole::Label);
@@ -1546,7 +1925,7 @@ void AirListView::paintEntry(QPainter& painter, const Line& line, const QRect& r
     // The reach mark stands at the end of the first line; a live one is green with a still dot. On
     // the selected row the green word falls below 4.5:1, so the word turns ink-2 and the dot alone
     // stays green.
-    const QString reach = AirStrings::reachText(entry.reach);
+    const QString reach = AirStrings::rowMarkText(entry, compact);
     const bool live = entry.reach.isLive();
     const QFont caption = air().font(TextRole::Caption);
     const int reachTextWidth = QFontMetrics(caption).horizontalAdvance(reach);
@@ -1588,7 +1967,9 @@ void AirListView::paintEntry(QPainter& painter, const Line& line, const QRect& r
     painter.setFont(nameFont);
     painter.setPen(pending ? air().color(Color::Ink2) : air().color(Color::Ink));
     AirPaint::ownText(painter, visual(QRect(textLeft, topLine, nameSpace, bodyHeight)),
-                      QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter),
+                      static_cast<int>(QStyle::visualAlignment(layoutDirection(),
+                                                               Qt::AlignLeft | Qt::AlignVCenter))
+                          | Qt::TextSingleLine,
                       name);
     if (entry.isFavorite) {
         const QRect mark = visual(QRect(textLeft + nameWidth + Space::s6,
@@ -1630,7 +2011,7 @@ void AirListView::paintEntry(QPainter& painter, const Line& line, const QRect& r
                 break;
             case Air::Delivery::Seen:
                 icon = QStringLiteral("check-double");
-                color = air().seenColor();
+                color = air().color(Color::MarkSeen);
                 break;
             case Air::Delivery::Failed:
                 icon = QStringLiteral("alert");
@@ -1657,7 +2038,7 @@ void AirListView::paintEntry(QPainter& painter, const Line& line, const QRect& r
                               .elidedText(flatText(entry.preview), Qt::ElideRight, previewWidth));
     }
 
-    if (isHovered) {
+    if (isHovered && !choosing) {
         // The two row actions cover the end of the row while the pointer is on it.
         const QRect favorite = favoriteRect(row);
         const QRect menu = menuRect(row);
@@ -1712,7 +2093,9 @@ void AirListView::paintMessage(QPainter& painter, const Line& line, const QRect&
     painter.setFont(nameFont);
     painter.setPen(air().color(Color::Ink));
     AirPaint::ownText(painter, visual(QRect(textLeft, topLine, nameSpace, bodyHeight)),
-                      QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter),
+                      static_cast<int>(QStyle::visualAlignment(layoutDirection(),
+                                                               Qt::AlignLeft | Qt::AlignVCenter))
+                          | Qt::TextSingleLine,
                       QFontMetrics(nameFont).elidedText(hit.title, Qt::ElideRight, nameSpace));
 
     // The snippet starts near the first match, and every match stands out in ink.
@@ -1847,13 +2230,23 @@ void AirListView::paintRequest(QPainter& painter, const Line& line, const QRect&
     const int index = lineIndexOf(line.id);
     const bool hotAccept = index >= 0 && hovered.line == index && hovered.spot == Spot::Accept;
     const bool hotDecline = index >= 0 && hovered.line == index && hovered.spot == Spot::Decline;
+    const bool hotPassword = index >= 0 && hovered.line == index && hovered.spot == Spot::Password;
     const QRect accept = acceptRect(line, row);
     const QRect decline = declineRect(line, row);
+    const QRect password = passwordRect(line, row);
     paintTextButton(painter, accept, acceptText(request), true, hotAccept);
     paintTextButton(painter, decline, AirStrings::text(Text::RequestDecline), false, hotDecline);
+    if (!password.isEmpty()) {
+        const QString words = QFontMetrics(air().font(TextRole::Label))
+                                  .elidedText(AirStrings::text(Text::InviteJoinPassword),
+                                              Qt::ElideRight, password.width() - 2 * Space::s8);
+        paintTextButton(painter, password, words, false, hotPassword);
+    }
     // The keyboard cursor on a card stands on one of its buttons.
     if (cursorVisible && hasFocus() && cursorId == line.id && !line.leaving) {
-        AirPaint::focusRing(painter, QRectF(cursorSpot == Spot::Decline ? decline : accept),
-                            Radius::control);
+        const QRect& spot = cursorSpot == Spot::Decline                          ? decline
+                            : cursorSpot == Spot::Password && !password.isEmpty() ? password
+                                                                                  : accept;
+        AirPaint::focusRing(painter, QRectF(spot), Radius::control);
     }
 }

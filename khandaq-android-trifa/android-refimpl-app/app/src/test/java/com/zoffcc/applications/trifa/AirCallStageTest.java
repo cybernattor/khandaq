@@ -11,6 +11,7 @@ import static com.zoffcc.applications.trifa.AirCallStage.Scale.FIT;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** KHANDAQ (calls stage, 26.11): the numbers of the call stage spec, rules R1 to R9. */
@@ -346,6 +347,40 @@ public class AirCallStageTest
     }
 
     @Test
+    public void theFramesWeSendTurnByTheCameraAndHowThePhoneIsHeld()
+    {
+        // KHANDAQ (task 23): the turn a phone held upright, on its sides and upside down sends at; the same as before
+        // on a display that stays upright, the front sensor mounted at 270 and the back one at 90.
+        assertEquals(270, AirCallStage.sendRotation(true, 270, 0));
+        assertEquals(180, AirCallStage.sendRotation(true, 270, 90));
+        assertEquals(90, AirCallStage.sendRotation(true, 270, 180));
+        assertEquals(0, AirCallStage.sendRotation(true, 270, 270));
+        assertEquals(90, AirCallStage.sendRotation(false, 90, 0));
+        assertEquals(180, AirCallStage.sendRotation(false, 90, 90));
+        assertEquals(270, AirCallStage.sendRotation(false, 90, 180));
+        assertEquals(0, AirCallStage.sendRotation(false, 90, 270));
+        // A tablet whose sensor is mounted along its landscape side sends its natural posture as it comes.
+        assertEquals(0, AirCallStage.sendRotation(false, 0, 0));
+        assertEquals(0, AirCallStage.sendRotation(true, 0, 0));
+    }
+
+    @Test
+    public void aDragTheSystemTakesLeavesTheBoxInTheCornerItHad()
+    {
+        // KHANDAQ (task 23): thrown down and left from the top right, let go it lands bottom left; taken by the system
+        // at the same place and speed it goes back top right, and from the middle too, where the nearest was another.
+        final float[] area = {16f, 156f, 377f, 708f};
+        assertEquals(CORNER_BOTTOM_LEFT,
+                     AirCallStage.releaseCorner(false, CORNER_TOP_RIGHT, 179, 209.5f, 102, 181, -1200, 1200, area, NONE, 16));
+        assertEquals(CORNER_TOP_RIGHT,
+                     AirCallStage.releaseCorner(true, CORNER_TOP_RIGHT, 179, 209.5f, 102, 181, -1200, 1200, area, NONE, 16));
+        assertEquals(CORNER_BOTTOM_LEFT, AirCallStage.releaseCorner(false, CORNER_TOP_RIGHT, 40, 500, 102, 181, 0, 0, area,
+                                                                    NONE, 16));
+        assertEquals(CORNER_TOP_RIGHT, AirCallStage.releaseCorner(true, CORNER_TOP_RIGHT, 40, 500, 102, 181, 0, 0, area,
+                                                                   NONE, 16));
+    }
+
+    @Test
     public void aQuarterTurnTradesTheFramesSides()
     {
         assertArrayEquals(new int[]{720, 1280}, AirCallStage.shownFrame(1280, 720, 90));
@@ -375,6 +410,35 @@ public class AirCallStageTest
         assertEquals(10f, AirCallStage.labelSize(12.5f, 10f, 160f, 72f), EPS);
     }
 
+    /**
+     * C07 (redesign v2, the kit's large text): two to a row once the widest words, at R7's smallest share, still do
+     * not fit their column of the one row; never while a call rings.
+     */
+    @Test
+    public void theControlsStandTwoToARowOnlyWhereTheirWordsHaveNoRoom()
+    {
+        // 100 px of words in a column of 90: R7 takes them to 80 and they fit.
+        assertFalse(AirCallStage.controlsInTwoRows(false, 100f, 0.8f, 90f));
+        assertFalse(AirCallStage.controlsInTwoRows(false, 100f, 0.8f, 80f));
+        // 200 % text: 200 px at 80 % is 160, more than 90.
+        assertTrue(AirCallStage.controlsInTwoRows(false, 200f, 0.8f, 90f));
+        assertFalse("a ringing call keeps its row of three", AirCallStage.controlsInTwoRows(true, 200f, 0.8f, 90f));
+        assertFalse("no words, nothing to fit", AirCallStage.controlsInTwoRows(false, 0f, 0.8f, 90f));
+        assertFalse("no room known yet", AirCallStage.controlsInTwoRows(false, 200f, 0.8f, 0f));
+    }
+
+    /** C07: the video card is the head zone 10 in from its sides; none in the middle or in picture in picture. */
+    @Test
+    public void theVideoCardIsTheHeadZoneInFromItsSides()
+    {
+        assertArrayEquals(new int[]{26, 150, 1054, 1900}, AirCallStage.videoCard(false, false, 0, 150, 1080, 1900, 26));
+        assertArrayEquals(new int[]{136, 80, 2164, 900}, AirCallStage.videoCard(false, false, 110, 80, 2190, 900, 26));
+        assertNull(AirCallStage.videoCard(true, false, 0, 150, 1080, 1900, 26));
+        assertNull("picture in picture fills the window", AirCallStage.videoCard(false, true, 0, 0, 480, 270, 26));
+        assertNull("no room", AirCallStage.videoCard(false, false, 0, 150, 40, 1900, 26));
+        assertNull("no height", AirCallStage.videoCard(false, false, 0, 150, 1080, 150, 26));
+    }
+
     @Test
     public void thePersonStandsInTheMiddleOnlyWithNoVideoEitherWay()
     {
@@ -398,12 +462,36 @@ public class AirCallStageTest
         assertFalse(AirCallStage.ownBoxUp(true, false, false));
     }
 
+    /** C07 (redesign v2): min(48 % of the width, 190 dp), with large text min(36 %, 138). Was 112 and 128. */
     @Test
     public void theTileOfAnAudioCall()
     {
-        assertEquals(112, AirCallStage.avatarDp(393));
-        assertEquals(128, AirCallStage.avatarDp(600));
-        assertEquals(128, AirCallStage.avatarDp(800));
+        assertEquals(189, AirCallStage.avatarDp(393f, false));
+        assertEquals(173, AirCallStage.avatarDp(360f, false));
+        assertEquals(190, AirCallStage.avatarDp(600f, false));
+        assertEquals(190, AirCallStage.avatarDp(800f, false));
+        assertEquals(130, AirCallStage.avatarDp(360f, true));
+        assertEquals(138, AirCallStage.avatarDp(393f, true));
+        assertEquals(0, AirCallStage.avatarDp(0f, false));
+    }
+
+    /**
+     * C07: the rule's share and most are the kit's tokens, kq_ratio_call_portrait and kq_size_call_portrait (held here
+     * so the rule stays pure); the corners and the waiting detail read theirs, kq_ratio_call_portrait_corner and
+     * kq_size_call_detail.
+     */
+    @Test
+    public void theTileOfAnAudioCallTakesTheKitsTokens()
+    {
+        assertEquals(BubbleTokens.ratios().get("kq_ratio_call_portrait"), Float.toString(AirCallStage.AVATAR_WIDTH_SHARE));
+        assertEquals(BubbleTokens.dimension("kq_size_call_portrait"), AirCallStage.AVATAR_MAX_DP, 0f);
+        assertEquals("0.28", BubbleTokens.ratios().get("kq_ratio_call_portrait_corner"));
+        assertEquals(310f, BubbleTokens.dimension("kq_size_call_detail"), 0f);
+        final String stage = BubbleTokens.read("src/main/java/com/zoffcc/applications/trifa/AirCallStageController.java");
+        assertTrue(stage.contains("R.dimen.kq_ratio_call_portrait_corner"));
+        final String waiting = BubbleTokens.read("src/main/res/layout/activity_calling_waiting.xml");
+        assertTrue(waiting.contains("android:maxWidth=\"@dimen/kq_size_call_detail\""));
+        assertFalse(BubbleTokens.read("src/main/res/values/air_dimens.xml").contains("air_call_waiting_detail"));
     }
 
     @Test
@@ -415,5 +503,69 @@ public class AirCallStageTest
         assertEquals(168, AirCallStage.avatarSide(294, 168, 168));
         assertEquals(0, AirCallStage.avatarSide(294, 167, 168));
         assertEquals(0, AirCallStage.avatarSide(294, -40, 168));
+    }
+
+    // ---- Task 33 (15.12.2026): their video in any call, our camera switched in the middle of one ----
+
+    @Test
+    public void theirFrameShowsWhateverTheCallBeganAs()
+    {
+        assertTrue(AirCallStage.showsTheirFrame(true, true, true));
+        // The proximity sensor has the screen off at the ear.
+        assertFalse(AirCallStage.showsTheirFrame(true, false, true));
+        // A state of the call said they stopped their video: a frame still on its way stays off the stage.
+        assertFalse(AirCallStage.showsTheirFrame(true, true, false));
+        // Another person's frame never shows.
+        assertFalse(AirCallStage.showsTheirFrame(false, true, true));
+    }
+
+    @Test
+    public void onlyAStateOfACallThatGoesOnSaysOfTheirVideo()
+    {
+        // 60: sending sound and video, taking both; 52: the same without sending video.
+        assertTrue(AirCallStage.callGoesOn(60));
+        assertTrue(AirCallStage.callGoesOn(52));
+        assertTrue(AirCallStage.callGoesOn(AirCallStage.CALL_STATE_SENDING_V));
+        assertFalse(AirCallStage.callGoesOn(0));
+        assertFalse(AirCallStage.callGoesOn(AirCallStage.CALL_STATE_FINISHED));
+        assertFalse(AirCallStage.callGoesOn(AirCallStage.CALL_STATE_ERROR));
+        assertFalse(AirCallStage.callGoesOn(52 | AirCallStage.CALL_STATE_FINISHED));
+        assertTrue(AirCallStage.theySendVideo(60));
+        assertTrue(AirCallStage.theySendVideo(AirCallStage.CALL_STATE_SENDING_V));
+        assertFalse(AirCallStage.theySendVideo(52));
+        assertFalse(AirCallStage.theySendVideo(4));
+    }
+
+    @Test
+    public void theCameraSwitchStandsInEveryAnsweredCallButNotWhileItRings()
+    {
+        assertTrue(AirCallStage.cameraSwitchShown(false));
+        assertFalse(AirCallStage.cameraSwitchShown(true));
+    }
+
+    @Test
+    public void toxavTakesAVideoRateOnlyWhileOurCameraIsOn()
+    {
+        assertTrue(AirCallStage.givesVideoRate(true));
+        assertFalse(AirCallStage.givesVideoRate(false));
+    }
+
+    @Test
+    public void ourCameraStartsWithARateOf0AndThenTheCallsRate()
+    {
+        // zoff's toxav: 0 flips the video capability, a rate onto a rate the encoder's minimum raised says nothing.
+        assertArrayEquals(new long[]{0, 600}, AirCallStage.cameraOnRates(600));
+        assertArrayEquals(new long[]{0, 1}, AirCallStage.cameraOnRates(0));
+        assertArrayEquals(new long[]{0, 1}, AirCallStage.cameraOnRates(-5));
+    }
+
+    @Test
+    public void theFlagsAreToxavs()
+    {
+        assertEquals(ToxVars.TOXAV_FRIEND_CALL_STATE.TOXAV_FRIEND_CALL_STATE_ERROR.value, AirCallStage.CALL_STATE_ERROR);
+        assertEquals(ToxVars.TOXAV_FRIEND_CALL_STATE.TOXAV_FRIEND_CALL_STATE_FINISHED.value,
+                     AirCallStage.CALL_STATE_FINISHED);
+        assertEquals(ToxVars.TOXAV_FRIEND_CALL_STATE.TOXAV_FRIEND_CALL_STATE_SENDING_V.value,
+                     AirCallStage.CALL_STATE_SENDING_V);
     }
 }

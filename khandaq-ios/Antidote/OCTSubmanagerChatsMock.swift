@@ -42,6 +42,37 @@ class OCTSubmanagerChatsMock: NSObject, OCTSubmanagerChats {
         // nop
     }
 
+    /// KHANDAQ (13.12.2026, MSG-03): a text still waiting (message id -1, no receipt) changes where it waits.
+    func changeQueuedText(_ message: OCTMessageAbstract, toText text: String, completion: @escaping (Bool) -> Void) {
+        guard !message.isInvalidated, let messageText = message.messageText, !messageText.isDelivered,
+              messageText.messageId == -1 else {
+            completion(false)
+            return
+        }
+        if let realm = realm, message.realm != nil {
+            realm.beginWriteTransaction()
+            messageText.text = text
+            try? realm.commitWriteTransaction()
+        }
+        else {
+            messageText.text = text
+        }
+        completion(true)
+    }
+
+    var groupHiddenMemberKeys: (() -> [String])?
+
+    func isGroupMemberHidden(_ memberPublicKeyHex: String?) -> Bool {
+        guard let key = memberPublicKeyHex, let keys = groupHiddenMemberKeys?() else {
+            return false
+        }
+        return keys.contains { $0.caseInsensitiveCompare(key) == .orderedSame }
+    }
+
+    func tickDeliveryWatchdogForMsgV3Friends() {
+        // nop
+    }
+
     func getOrCreateChat(with friend: OCTFriend!) -> OCTChat! {
         if let realm = realm, let friend = friend,
            let chat = OCTChat.objects(in: realm, with: NSPredicate(format: "ANY friends == %@", friend)).firstObject() as? OCTChat {
@@ -71,7 +102,42 @@ class OCTSubmanagerChatsMock: NSObject, OCTSubmanagerChats {
     }
 
     func toggleReaction(onMessage message: OCTMessageAbstract!, emoji: String!) {
-        // nop
+        // KHANDAQ (20.12.2026, the promo films): with DEMO_PROMO the demo world keeps our reaction on the message as
+        // objcTox does (toggleReactionOnMessage): one of ours, another emoji in its place, the same one again takes it
+        // back. Without it, nothing.
+        guard ProcessInfo.processInfo.arguments.contains("DEMO_PROMO"), let realm = realm,
+              let message = message, !message.isInvalidated, let emoji = emoji, !emoji.isEmpty else {
+            return
+        }
+        let own = ChatReactionsFormat.ownActor
+        var entries: [[String: Any]] = []
+        if let data = message.reactionsJSON?.data(using: .utf8),
+           let read = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+            entries = read
+        }
+        let hadIt = entries.contains { ($0["e"] as? String) == emoji && (($0["p"] as? [String]) ?? []).contains(own) }
+        var kept: [[String: Any]] = []
+        for entry in entries {
+            let actors = ((entry["p"] as? [String]) ?? []).filter { $0 != own }
+            if !actors.isEmpty, let shown = entry["e"] as? String {
+                kept.append(["e": shown, "p": actors])
+            }
+        }
+        if !hadIt {
+            if let index = kept.firstIndex(where: { ($0["e"] as? String) == emoji }) {
+                kept[index]["p"] = ((kept[index]["p"] as? [String]) ?? []) + [own]
+            }
+            else {
+                kept.append(["e": emoji, "p": [own]])
+            }
+        }
+        var json: String?
+        if !kept.isEmpty, let data = try? JSONSerialization.data(withJSONObject: kept) {
+            json = String(data: data, encoding: .utf8)
+        }
+        realm.beginWriteTransaction()
+        message.reactionsJSON = json
+        try? realm.commitWriteTransaction()
     }
 
     func removeMessages(_ messages: [OCTMessageAbstract]!) {
@@ -84,13 +150,12 @@ class OCTSubmanagerChatsMock: NSObject, OCTSubmanagerChats {
     }
 
     func editMessage(_ message: OCTMessageAbstract!, newText: String!) {
-        guard let realm = realm, let message = message, !message.isInvalidated, let text = message.messageText else {
+        guard let realm = realm, let message = message, !message.isInvalidated, message.messageText != nil,
+              let newText = newText else {
             return
         }
         realm.beginWriteTransaction()
-        text.text = newText
-        message.edited = true
-        message.editedTimestamp = Date().timeIntervalSince1970
+        message.applyEdit(withText: newText, editedAt: Date().timeIntervalSince1970)
         try? realm.commitWriteTransaction()
     }
 
@@ -111,6 +176,23 @@ class OCTSubmanagerChatsMock: NSObject, OCTSubmanagerChats {
     public func sendMessagePush(to chat: OCTChat!)
     {
        // nop
+    }
+
+    func startWakingForCall(in chat: OCTChat!) {
+    }
+
+    func stopWakingForCall(in chat: OCTChat!) {
+    }
+
+    func wakeForCall(in chat: OCTChat!) {
+    }
+
+    func canWake(_ friend: OCTFriend!) -> Bool {
+        return false
+    }
+
+    func friendHasWakeAddress(_ friend: OCTFriend!) -> Bool {
+        return false
     }
 
     func triggerWakePush(for chat: OCTChat!) {
@@ -162,6 +244,26 @@ class OCTSubmanagerChatsMock: NSObject, OCTSubmanagerChats {
         }
     }
 
+    /// KHANDAQ (media albums): the captions of albums asked to go, with their msgV3 ids, in order.
+    private(set) var sentAlbumCaptions: [(text: String, messageIdHex: String)] = []
+
+    /// KHANDAQ (media albums): stored as sendMessage stores a text, with the caption tag as its msgV3 id.
+    func sendAlbumCaption(to chat: OCTChat!,
+                          text: String!,
+                          messageIdHex: String!,
+                          successBlock userSuccessBlock: ((OCTMessageAbstract?) -> Void)!,
+                          failureBlock userFailureBlock: ((Error?) -> Void)!) {
+        sentAlbumCaptions.append((text: text ?? "", messageIdHex: messageIdHex ?? ""))
+        sendMessage(to: chat, text: text, type: .normal, successBlock: { [weak self] message in
+            if let message = message, let id = messageIdHex, let realm = self?.realm {
+                realm.beginWriteTransaction()
+                message.messageText?.msgv3HashHex = id
+                try? realm.commitWriteTransaction()
+            }
+            userSuccessBlock?(message)
+        }, failureBlock: userFailureBlock)
+    }
+
     /// The parts of one long text, each stored as sendMessage stores a text.
     func sendMessageParts(to chat: OCTChat!,
                           parts: [String]!,
@@ -187,6 +289,18 @@ class OCTSubmanagerChatsMock: NSObject, OCTSubmanagerChats {
 
     func setSendsSeenReceipts(_ sends: Bool) {
         // nop: nothing is sent from the mock profile.
+    }
+
+    /// The moments the tests give, by the message's id: the people of the mock profile send no receipts.
+    var seenDates: [String: Date] = [:]
+    var deliveredDates: [String: Date] = [:]
+
+    func seenDate(ofMessage message: OCTMessageAbstract!) -> Date! {
+        return message?.uniqueIdentifier.flatMap { seenDates[$0] }
+    }
+
+    func deliveredDate(ofMessage message: OCTMessageAbstract!) -> Date! {
+        return message?.uniqueIdentifier.flatMap { deliveredDates[$0] }
     }
 
     /// A message from the demo contact with `key`, arriving now as objcTox stores one.

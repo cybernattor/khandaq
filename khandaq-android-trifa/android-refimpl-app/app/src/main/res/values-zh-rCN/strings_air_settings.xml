@@ -22,42 +22,32 @@
         <item quantity="other">将请 %1$d 位在线联系人让你加入。仅限公开群组。</item>
     </plurals>
     <!-- Advanced settings rows (stage 3b): titles and summaries in plain words, for the keys of pref_general.xml -->
-    <string name="air_pref_font_size_title">对话文字大小</string>
-    <string name="air_pref_font_size_summary">对话中消息文字的大小。Khandaq 的其他部分跟随手机设置的文字大小。</string>
     <string name="air_pref_incognito_title">无痕键盘</string>
     <string name="air_pref_incognito_summary">请求键盘不要从你在消息中输入的内容里学习。是否照做取决于键盘。</string>
     <string name="air_pref_screenshots_title">禁止截屏</string>
     <string name="air_pref_screenshots_summary">聊天列表、对话和通话不会出现在截屏和录屏中，在最近使用的应用里也显示为空白。</string>
     <string name="air_pref_page_size_title">每页消息数</string>
     <string name="air_pref_page_size_summary">对话每次显示这么多条消息，更早的消息点一下即可查看。0 表示一次全部显示，长对话可能因此变慢。</string>
-    <string name="air_pref_group_notes_title">显示成员进出</string>
-    <string name="air_pref_group_notes_summary">在群组对话中，有人加入、离开或改名时会显示一行提示。</string>
-    <string name="air_pref_irc_name_1_title">第一个隐藏的 IRC 名称</string>
-    <string name="air_pref_irc_name_2_title">第二个隐藏的 IRC 名称</string>
-    <string name="air_pref_irc_name_3_title">第三个隐藏的 IRC 名称</string>
-    <string name="air_pref_irc_name_1_summary">在接入 IRC 桥接的群组中，桥接转发的这个名称的消息会被隐藏。不使用桥接就留空。</string>
-    <string name="air_pref_irc_name_more_summary">另一个要隐藏的名称，或留空。</string>
-    <string name="air_pref_accept_pictures_title">自动接收图片</string>
-    <string name="air_pref_accept_pictures_summary">12 MB 以内的图片无需确认即自动下载。</string>
-    <string name="air_pref_accept_videos_title">自动接收视频</string>
-    <string name="air_pref_accept_videos_summary">200 MB 以内的视频无需确认即自动下载。</string>
-    <string name="air_pref_accept_files_title">自动接收所有文件</string>
-    <string name="air_pref_accept_files_summary">200 MB 以内的任何文件都会无需确认自动下载，会占用存储空间和流量。</string>
+    <string name="air_pref_group_notes_title">群组系统消息</string>
+    <string name="air_pref_group_notes_summary">谁加入、离开或改了名字</string>
+    <string name="air_settings_attachments_note">没有自动下载的文件会在聊天中等待“接收”。</string>
     <string name="air_pref_share_in_title">从其他应用分享</string>
     <string name="air_pref_share_in_summary">可以通过其他应用的分享菜单，把照片和文件发到对话中。</string>
     <string name="air_pref_open_out_title">在其他应用中打开文件</string>
     <string name="air_pref_open_out_summary">收到的文件可直接在其他应用中打开，无需先保存到手机。恶意应用也可能借此读取 Khandaq 加密保存的其他文件。</string>
     <string name="air_pref_screen_off_title">贴耳时熄屏</string>
     <string name="air_pref_screen_off_summary">语音通话时，手机贴近耳朵屏幕会熄灭。如果之后屏幕亮不起来，请关闭此项：屏幕只会变为空白。</string>
+    <string name="air_pref_echo_title">回声消除</string>
+    <string name="air_pref_echo_summary">从麦克风中去掉扬声器的声音，让对方听不到自己的回声。从下一次通话起生效。</string>
     <string name="air_pref_auto_level_title">自动调节麦克风音量</string>
-    <string name="air_pref_auto_level_summary">通话中自动放大较轻的声音。如果声音失真，请关闭此项。</string>
+    <string name="air_pref_auto_level_summary">通话中自动放大较轻的声音。如果声音失真，请关闭此项。从下一次通话起生效。</string>
     <string name="air_pref_mic_boost_title">麦克风增强</string>
     <string name="air_pref_mic_boost_summary">麦克风声音较小时，让你在通话中的声音更大。1 表示不增强。</string>
     <string name="air_pref_boost_lowers_title">增强改为降低音量</string>
     <string name="air_pref_boost_lowers_summary">适用于声音过大的麦克风：上面的增强会让你的声音变小，而不是变大。</string>
-    <string name="air_pref_noise_title">降低背景噪音</string>
-    <string name="air_pref_noise_summary">在通话中滤除你声音里的背景噪音，比如车流声或风扇声。会多耗一点电。</string>
-    <string name="air_pref_call_quality_title">通话音质</string>
+    <string name="air_pref_noise_title">降噪</string>
+    <string name="air_pref_noise_summary">在通话中滤除你声音里的背景噪音，比如车流声或风扇声。会多耗一点电。从下一次通话起生效。</string>
+    <string name="air_pref_call_quality_title">音频质量</string>
     <string name="air_pref_call_quality_summary">音质越高声音越清晰，流量也越多。从下一次通话起生效。</string>
     <string name="air_pref_swap_colours_title">交换摄像头颜色</string>
     <string name="air_pref_swap_colours_summary">如果你的视频颜色不对，比如肤色发蓝，请切换此项。</string>
@@ -75,24 +65,71 @@
     <string name="air_pref_camera_fps_summary">要求摄像头每秒拍摄 15 帧。在部分手机上，Khandaq 可能会在摄像头启动时关闭。</string>
     <string name="air_pref_direct_only_title">仅直连</string>
     <string name="air_pref_direct_only_summary">Khandaq 只直接连接，不经中继服务器，因此联系不上所在网络禁止直连的联系人。下次启动 Khandaq 时生效。</string>
+    <string name="air_pref_udp_title">使用 UDP</string>
+    <string name="air_pref_ipv6_title">使用 IPv6</string>
+    <string name="air_pref_lan_title">在局域网中发现联系人</string>
+    <string name="air_pref_network_next_start">下次启动 Khandaq 时生效。</string>
+    <string name="air_pref_udp_proxy">设置代理时关闭：代理只传输 TCP。</string>
     <string name="air_pref_tor_title">通过 Tor 连接</string>
     <string name="air_pref_tor_summary">你的流量经过 Tor 网络，联系人看不到你的网络地址。需要安装 Orbot 应用，速度较慢，下次启动 Khandaq 时生效。</string>
+    <!-- KHANDAQ (RU 2026-11, C7): the user's own SOCKS5 proxy (SocksProxy) -->
+    <string name="air_pref_own_proxy_title">通过你自己的代理连接</string>
+    <string name="air_pref_own_proxy_type_title">代理类型</string>
+    <string name="air_pref_own_proxy_summary">Khandaq 通过你自己运行的代理连接，例如 v2rayNG、NekoBox 或 Hiddify 的本地端口，此时只经中继服务器连接。代理不能要求输入密码。下次启动 Khandaq 时生效。</string>
+    <string name="air_pref_own_proxy_host_title">代理地址</string>
+    <string name="air_pref_own_proxy_host_summary">IP 地址，例如本机上的应用填写 127.0.0.1。不接受域名：解析域名会绕过代理。</string>
+    <string name="air_pref_own_proxy_port_title">代理端口</string>
+    <string name="air_pref_own_proxy_port_summary">代理应用显示的端口，范围为 1 到 65535。</string>
+    <string name="air_pref_own_proxy_needs_address">请先填写代理地址：IP 地址，例如 127.0.0.1。</string>
+    <string name="air_pref_own_proxy_bad_host">这不是 IP 地址。请填写 127.0.0.1 或 ::1 这样的地址：不接受域名，因为解析域名会绕过代理。</string>
+    <string name="air_pref_own_proxy_bad_port">请填写 1 到 65535 之间的端口。</string>
+    <string name="air_pref_own_proxy_tor_on">Tor 已开启。Khandaq 一次只通过一个代理连接：请先关闭 Tor。</string>
+    <string name="air_pref_tor_own_proxy_on">你自己的代理已开启。Khandaq 一次只通过一个代理连接：请先将其关闭。</string>
+    <string name="air_pref_direct_only_proxy_on">Tor 或你自己的代理已开启。通过代理时，Khandaq 只经中继服务器连接，不能直连：请先关闭代理。</string>
+    <string name="air_pref_proxy_direct_only_on">“仅直连”已开启。通过代理时，Khandaq 只经中继服务器连接，不能直连：请先将其关闭。</string>
+    <!-- KHANDAQ (task 45, NET-08; docs/NETWORK.md rules 53 to 61): the person's own bootstrap nodes, Network, row 6 -->
+    <string name="air_own_nodes_title">入网节点</string>
+    <string name="air_own_nodes_value_built_in">内置</string>
+    <string name="air_own_nodes_value_yours_first">先用你的，再用内置</string>
+    <string name="air_own_nodes_value_yours_only">只用你的</string>
+    <string name="air_own_nodes_note">Khandaq 先通过你的节点（Tox 的 bootstrap 节点）进入 Tox 网络，然后才用内置节点。进入网络后，它会像 Tox 一样与其他节点和你联系人的中继服务器通信。</string>
+    <string name="air_own_nodes_only_mine">只用我的节点</string>
+    <string name="air_own_nodes_only_mine_line">Khandaq 只通过你的节点进入网络，从不使用内置节点。如果你的节点都没有响应，Khandaq 将保持离线。下次启动 Khandaq 时生效。</string>
+    <string name="air_own_nodes_add">添加节点</string>
+    <string name="air_own_nodes_address">地址</string>
+    <string name="air_own_nodes_address_hint">IPv4、IPv6 或域名</string>
+    <string name="air_own_nodes_port">端口</string>
+    <string name="air_own_nodes_key">公钥</string>
+    <string name="air_own_nodes_key_hint">64 个字符，0 到 9 和 A 到 F</string>
+    <string name="air_own_nodes_tcp_port">TCP 端口</string>
+    <string name="air_own_nodes_tcp_port_hint">留空：与“端口”相同</string>
+    <string name="air_own_nodes_bad_address">请填写 IP 地址或域名，例如 203.0.113.5 或 node.example.org。</string>
+    <string name="air_own_nodes_address_name">使用你自己的代理时，请填写 IP 地址：解析域名会绕过代理。</string>
+    <string name="air_own_nodes_bad_port">请填写 1 到 65535 之间的端口。</string>
+    <string name="air_own_nodes_bad_key">请填写公钥：64 个字符，0 到 9 和 A 到 F。</string>
+    <string name="air_own_nodes_same">此节点已在列表中。</string>
+    <string name="air_own_nodes_full">最多 8 个节点。删除一个才能添加新的。</string>
+    <string name="air_own_nodes_state_connected">已连接</string>
+    <string name="air_own_nodes_state_trying">连接中</string>
+    <string name="air_own_nodes_state_no_answer">无响应</string>
+    <string name="air_own_nodes_state_name_not_found">找不到域名</string>
+    <string name="air_own_nodes_state_udp">用于 UDP</string>
+    <string name="air_own_nodes_state_ipv6_off">未使用：IPv6 已关闭。</string>
+    <string name="air_own_nodes_state_name_proxy">未使用：域名不能通过你自己的代理。</string>
+    <string name="air_own_nodes_delete_question">删除此节点？</string>
+    <string name="air_own_nodes_delete_last_question">删除你的最后一个节点？Khandaq 将改回使用内置节点。</string>
+    <string name="air_own_nodes_none_answers">你的节点都没有响应，而 Khandaq 只使用它们。请检查节点，或关闭“只用我的节点”。</string>
     <string name="air_pref_start_after_restart_title">手机重启后启动</string>
     <string name="air_pref_start_after_restart_summary">在 Android 9 及更早版本上，手机重启后会打开 Khandaq。Android 10 及更高版本不允许这样做：重启后请打开一次 Khandaq。</string>
+    <!-- KHANDAQ (task 19C, SYS-04): Advanced > System, the battery exemption asked for again. -->
+    <string name="air_pref_background_work">后台运行</string>
+    <string name="air_pref_background_work_on">已允许：新消息会立即送达。</string>
+    <string name="air_pref_background_work_off">为了省电，Android 可能会暂停 Khandaq，新消息会因此晚到。</string>
     <!-- The shown choices of the Advanced lists; their stored values stay the arrays of strings.xml -->
-    <string-array name="air_pref_font_size_entries">
-        <item>最小</item>
-        <item>小</item>
-        <item>默认</item>
-        <item>大</item>
-        <item>较大</item>
-        <item>很大</item>
-        <item>最大</item>
-    </string-array>
     <string-array name="air_pref_call_quality_entries">
-        <item>低</item>
-        <item>标准</item>
         <item>高</item>
+        <item>中</item>
+        <item>低</item>
     </string-array>
     <string-array name="air_pref_picture_format_entries">
         <item>标准</item>
@@ -101,10 +138,30 @@
     <string-array name="air_pref_resolution_entries">
         <item>标清</item>
         <item>高清</item>
-        <item>全高清</item>
     </string-array>
     <!-- Testers' ideas (0.2.67): Settings > Privacy, what this phone tells others; the desktop's words for typing -->
     <string name="air_privacy_read_receipts">发送已读回执</string>
     <string name="air_privacy_read_receipts_note">关闭后，其他人不会看到你已读他们的消息。</string>
     <string name="air_privacy_typing">显示我正在输入</string>
+    <string name="air_privacy_online_seen">谁可以看到我在线</string>
+    <string name="air_privacy_online_seen_everyone">所有人</string>
+    <string name="air_privacy_online_seen_contacts">我的联系人</string>
+    <string name="air_privacy_online_seen_nobody">没有人</string>
+    <string name="air_privacy_online_seen_note">你的联系人和群成员的 Khandaq 应用不会显示你在线。但你的联系人仍能看到他们的消息何时送达给你，旧版 Khandaq 和其他 Tox 应用也可能仍会显示。这是相互的：你向谁隐藏，就也看不到对方何时在线。</string>
+    <!-- KHANDAQ (task 19C, SET-07): Settings, Language, the first choice: the phone's language, in the theme's words. -->
+    <string name="air_settings_language_system">跟随系统</string>
+    <!-- KHANDAQ (task 19C, G-28): sections of Settings that open a screen each (design/DESIGN.md); Debugging only in debug builds. -->
+    <string name="air_settings_data_storage">数据和存储</string>
+    <string name="air_settings_calls">通话</string>
+    <string name="air_settings_startup">启动</string>
+    <string name="air_settings_help">帮助</string>
+    <string name="air_settings_debug">调试</string>
+    <!-- KHANDAQ (task 18, A6): Settings, Notifications, Notification content: the four levels of DESIGN-spaces.md 9.2, in the desktop's words, and what No text says of a file. -->
+    <string name="air_settings_notify_level">通知内容</string>
+    <string name="air_notify_level_off">关闭</string>
+    <string name="air_notify_level_no_text">不显示内容</string>
+    <string name="air_notify_level_no_sender">不显示发送者</string>
+    <string name="air_notify_level_normal">正常</string>
+    <string name="air_settings_notify_level_note">“不显示内容”只显示是谁发来的，不显示内容。“不显示发送者”显示内容，但不显示名字、群组和头像，不过内容本身仍可能透露是谁写的。“关闭”时此个人资料不显示任何通知。</string>
+    <string name="air_notify_new_file">新文件</string>
 </resources>

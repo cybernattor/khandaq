@@ -1,12 +1,16 @@
 package com.zoffcc.applications.trifa;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
+
+import androidx.annotation.Nullable;
 
 import com.zoffcc.applications.sorm.ConferenceDB;
 import com.zoffcc.applications.sorm.ConferenceMessage;
@@ -15,6 +19,7 @@ import com.zoffcc.applications.sorm.GroupDB;
 import com.zoffcc.applications.sorm.GroupMessage;
 import com.zoffcc.applications.sorm.Message;
 
+import org.khandaq.messenger.BuildConfig;
 import org.khandaq.messenger.R;
 
 import java.util.ArrayList;
@@ -28,7 +33,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import static com.zoffcc.applications.trifa.TRIFAGlobals.LAST_ONLINE_TIMSTAMP_ONLINE_NOW;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.LAST_ONLINE_TIMSTAMP_ONLINE_OFFLINE;
@@ -66,8 +73,6 @@ final class AirRepository
     /** File progress ticks: the row only shows whether a file is still on its way, not how far. */
     private static final long LOW_PRIORITY_DELAY_MS = 1500L;
     private static final long RETRY_WITHOUT_DATABASE_MS = 1000L;
-    /** A typing mark older than this is a lost "stopped typing". */
-    private static final long TYPING_STALE_MS = 20_000L;
     /** Our own node counts as just online (contacts still "connecting") for this long. */
     private static final long SELF_LINK_SETTLING_MS = 60_000L;
     private static final int MESSAGE_HITS_MAX = 40;
@@ -90,7 +95,7 @@ final class AirRepository
         final GroupDB group;
         final ConferenceDB conference;
 
-        private Source(final FriendList friend, final GroupDB group, final ConferenceDB conference)
+        Source(final FriendList friend, final GroupDB group, final ConferenceDB conference)
         {
             this.friend = friend;
             this.group = group;
@@ -104,7 +109,7 @@ final class AirRepository
                                            Collections.<AirModel.Request>emptyList(),
                                            AirModel.NetworkState.CONNECTING, "", null,
                                            Collections.<String, ChatBubbleUiHelper.AvatarMeta>emptyMap(),
-                                           Collections.<String, Source>emptyMap(), false);
+                                           Collections.<String, Source>emptyMap(), false, OnlineSeenBy.EVERYONE);
 
         final List<AirModel.Entry> entries;
         final List<AirModel.Request> requests;
@@ -119,12 +124,18 @@ final class AirRepository
         final Map<String, Source> sources;
         /** False until the database has been read once: the screen does not show "nobody here" before. */
         final boolean loaded;
+        /**
+         * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): who sees that we are online, as these rows were read:
+         * under
+         * Nobody they show nobody's presence, and the list does not go by it.
+         */
+        final OnlineSeenBy seenBy;
 
         Data(final List<AirModel.Entry> entries, final List<AirModel.Request> requests,
              final AirModel.NetworkState network, final String selfName,
              final ProfileTabAvatarHelper.OwnPhoto selfPhoto,
              final Map<String, ChatBubbleUiHelper.AvatarMeta> photos, final Map<String, Source> sources,
-             final boolean loaded)
+             final boolean loaded, final OnlineSeenBy seenBy)
         {
             this.entries = Collections.unmodifiableList(entries);
             this.requests = Collections.unmodifiableList(requests);
@@ -134,6 +145,7 @@ final class AirRepository
             this.photos = Collections.unmodifiableMap(photos);
             this.sources = Collections.unmodifiableMap(sources);
             this.loaded = loaded;
+            this.seenBy = seenBy;
         }
 
         AirModel.Entry entry(final String id)
@@ -156,10 +168,27 @@ final class AirRepository
          */
         boolean sameScreen(final Data other)
         {
-            return other != null && loaded == other.loaded && network == other.network
+            return other != null && loaded == other.loaded && network == other.network && seenBy == other.seenBy
                    && selfName.equals(other.selfName) && Objects.equals(selfPhoto, other.selfPhoto)
-                   && entries.equals(other.entries) && requests.equals(other.requests)
+                   && sameRows(entries, other.entries) && requests.equals(other.requests)
                    && samePhotos(photos, other.photos);
+        }
+
+        /** KHANDAQ (PRS-01): by what the rows draw and say, not by the seconds since each person was last seen. */
+        private static boolean sameRows(final List<AirModel.Entry> mine, final List<AirModel.Entry> theirs)
+        {
+            if (mine.size() != theirs.size())
+            {
+                return false;
+            }
+            for (int i = 0; i < mine.size(); i++)
+            {
+                if (!mine.get(i).sameRow(theirs.get(i)))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static boolean samePhotos(final Map<String, ChatBubbleUiHelper.AvatarMeta> mine,
@@ -189,8 +218,11 @@ final class AirRepository
 
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    /** Who is typing to us, by public key, and since when. toxcore tells only the open chat otherwise. */
-    private static final ConcurrentHashMap<String, Long> TYPING = new ConcurrentHashMap<>();
+    /**
+     * Who is typing to us, by public key. KHANDAQ (task 28): no time ends a mark, only the person's stop or the end of
+     * their link (onFriendConnection), as on iOS: someone typing for long on an iPhone, which says it once, types on.
+     */
+    private static final Set<String> TYPING = ConcurrentHashMap.newKeySet();
 
     private static Handler worker = null;
     private static volatile Listener listener = null;
@@ -200,6 +232,16 @@ final class AirRepository
      * it only schedules its own refresh.
      */
     static volatile Runnable chatWatcher = null;
+    /**
+     * KHANDAQ (PRS-01, docs/DESIGN-online-badge.md): the lists of contacts open outside Air ({@link #watchReach}); how
+     * long a change waits, so that changes in a row are one read; and how often they read without one: "connecting" and
+     * "3 min ago" move with the clock, as Air's own rows do every minute.
+     */
+    private static final Set<Consumer<AirContactReach>> REACH_WATCHERS = new CopyOnWriteArraySet<>();
+    private static final long REACH_DEBOUNCE_MS = 400L;
+    private static final long REACH_TICK_MS = 60_000L;
+    private static final AtomicBoolean REACH_SCHEDULED = new AtomicBoolean(false);
+    private static final Runnable REACH_TICK = () -> readReachIn(0L);
     /** The screen's context while it is started: its resources carry the language the user picked. */
     private static volatile Context uiContext = null;
     private static volatile boolean dirty = true;
@@ -209,6 +251,18 @@ final class AirRepository
     /** A refresh is posted to the worker and has not started yet (Handler.hasCallbacks needs API 29). */
     private static final AtomicBoolean SCHEDULED = new AtomicBoolean(false);
     private static final AtomicBoolean LOW_SCHEDULED = new AtomicBoolean(false);
+    /**
+     * KHANDAQ (PRS-03, the owner's task 36, docs/DESIGN-online-badge.md section 4): our own node as the list shows it,
+     * held in the first seconds after it came online while the contacts come up one after another, so that their dots
+     * come together. Builds on the worker; reports from toxcore's thread ({@link #presenceReported}).
+     */
+    private static final AirPresenceSettling.Tracker OWN_NODE_SHOWN = new AirPresenceSettling.Tracker();
+    /** The hold's end: the list builds with our node as it is then. */
+    private static final Runnable SETTLED = AirRepository::settledOnWorker;
+    /** KHANDAQ (PRS-03): the log of what the list shows of presence (logPresence). */
+    private static final String PRESENCE_TAG = "trifa.AirPresence";
+    /** What the list showed of presence, as logged last; worker thread. */
+    private static String presenceLogged = "";
 
     private static final Runnable REFRESH = new Runnable()
     {
@@ -219,6 +273,12 @@ final class AirRepository
             refreshOnWorker();
         }
     };
+
+    /**
+     * KHANDAQ (redesign v2, C02): a mute for a time ran out (ChatMute.nextChange of the rows' muted_until): the rows
+     * read again, so the bell off goes. Nothing else runs when a time runs out.
+     */
+    private static final Runnable MUTE_ENDED = AirRepository::requestRefresh;
 
     private static final Runnable LOW_REFRESH = new Runnable()
     {
@@ -241,13 +301,20 @@ final class AirRepository
     {
         uiContext = context;
         listener = next;
+        // KHANDAQ (GRP-25): a group's photo that came or went here builds the list again (its rows and the band).
+        GroupPhotos.addListener(GROUP_PHOTO_CHANGED);
         final Data current = latest;
         if (current.loaded)
         {
             next.onAirData(current);
         }
+        // KHANDAQ (PRS-03): the screen that comes shows our own node as it is; only a list on the screen holds it.
+        worker().post(AirRepository::forgetOwnNodeOnWorker);
         requestRefreshNow();
     }
+
+    /** A group's photo changed here: the list's rows of groups read it again. */
+    private static final GroupPhotos.Listener GROUP_PHOTO_CHANGED = groupId -> requestRefresh();
 
     static void stop(final Listener previous)
     {
@@ -258,11 +325,43 @@ final class AirRepository
         }
     }
 
+    /** KHANDAQ (wave 1, 30.11.2026): the list Air built last; not loaded before the first build of this process. */
+    static Data snapshot()
+    {
+        return latest;
+    }
+
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): the chats for a screen other than Air (the choice of a chat to forward to) when Air
+     * has not built them in this process yet: built once on Air's worker, as a refresh is, and handed to {@code then}
+     * on the main thread. {@code context} carries the language the user picked.
+     */
+    static void buildThen(final Context context, final java.util.function.Consumer<Data> then)
+    {
+        worker().post(() -> {
+            Data data = Data.EMPTY;
+            if (TrifaToxService.orma != null)
+            {
+                try
+                {
+                    data = build(context, System.currentTimeMillis());
+                }
+                catch (Throwable e)
+                {
+                    Log.i(TAG, "buildThen:EE:" + e);
+                }
+            }
+            final Data built = data;
+            MAIN.post(() -> then.accept(built));
+        });
+    }
+
     /** Something changed somewhere: friends, groups, messages, our node. Safe from any thread. */
     static void requestRefresh()
     {
         dirty = true;
         notifyChatWatcher();
+        readReachIn(REACH_DEBOUNCE_MS);
         if (listener == null)
         {
             return;
@@ -271,6 +370,26 @@ final class AirRepository
         {
             worker().postDelayed(REFRESH, REFRESH_DEBOUNCE_MS);
         }
+    }
+
+    /**
+     * KHANDAQ (PRS-03, the owner's task 36): what shows of a contact's presence changed, their link or what they ask
+     * of it. In the first seconds after our own node came online the list waits for the others' reports
+     * (AirPresenceSettling); what is open over it follows at once, as for any change. Safe from any thread.
+     */
+    static void presenceReported()
+    {
+        OWN_NODE_SHOWN.presenceChanged(SystemClock.elapsedRealtime());
+        requestRefresh();
+    }
+
+    /**
+     * KHANDAQ (inbox #81): only the open conversation reads again: something it shows changed and the list's rows
+     * did not (a group's connection went, a member behind the contact was kept). Safe from any thread.
+     */
+    static void requestChatRefresh()
+    {
+        notifyChatWatcher();
     }
 
     /**
@@ -307,6 +426,76 @@ final class AirRepository
         handler.post(REFRESH);
     }
 
+    /**
+     * KHANDAQ (PRS-01): {@code watcher}, a list of contacts open outside Air (Forward, Invite, New group), hears who is
+     * online now: at once, and after every change until {@link #unwatchReach}. Main thread. Nothing is read while no
+     * such list is open.
+     */
+    static void watchReach(final Consumer<AirContactReach> watcher)
+    {
+        REACH_WATCHERS.add(watcher);
+        readReachIn(0L);
+    }
+
+    static void unwatchReach(final Consumer<AirContactReach> watcher)
+    {
+        REACH_WATCHERS.remove(watcher);
+    }
+
+    private static void readReachIn(final long delayMs)
+    {
+        if (!REACH_WATCHERS.isEmpty() && REACH_SCHEDULED.compareAndSet(false, true))
+        {
+            worker().postDelayed(AirRepository::readReachOnWorker, delayMs);
+        }
+    }
+
+    private static void readReachOnWorker()
+    {
+        REACH_SCHEDULED.set(false);
+        worker().removeCallbacks(REACH_TICK);
+        if (REACH_WATCHERS.isEmpty() || TrifaToxService.orma == null)
+        {
+            return;
+        }
+        worker().postDelayed(REACH_TICK, REACH_TICK_MS);
+        final AirContactReach read;
+        try
+        {
+            read = contactReach(System.currentTimeMillis());
+        }
+        catch (Throwable e)
+        {
+            // A half-read database (a profile switching): the lists keep what they show until the next change.
+            Log.i(TAG, "readReach:EE:" + e);
+            return;
+        }
+        MAIN.post(() -> {
+            for (final Consumer<AirContactReach> watcher : REACH_WATCHERS)
+            {
+                watcher.accept(read);
+            }
+        });
+    }
+
+    /** The contacts in one query, each by the rule of the rows ({@link #friendReach}). Not on the main thread. */
+    static AirContactReach contactReach(final long now)
+    {
+        final AirModel.NetworkState network = AirNetworkActivity.stateNow();
+        final boolean selfLinkSettling = selfLinkSettling(now);
+        final Map<String, AirModel.Reach> byKey = new HashMap<>();
+        for (final FriendList friend : TrifaToxService.orma.selectFromFriendList().is_relayNotEq(true).toList())
+        {
+            final String publicKey = friend.tox_public_key_string;
+            if (!TextUtils.isEmpty(publicKey))
+            {
+                byKey.put(publicKey.toUpperCase(Locale.ROOT),
+                          friendReach(friend, publicKey, now / 1000L, selfLinkSettling).known(network));
+            }
+        }
+        return new AirContactReach(network, byKey);
+    }
+
     private static void notifyChatWatcher()
     {
         final Runnable watcher = chatWatcher;
@@ -323,7 +512,10 @@ final class AirRepository
         }
     }
 
-    /** From the toxcore typing callback. Only Air needs it for a friend whose chat is not open. */
+    /**
+     * From the toxcore typing callback: the row of the list and the title of the open chat. KHANDAQ (task 28): toxcore
+     * calls back only when the person starts or stops, so the mark is kept here for the chat opened later too.
+     */
     static void onFriendTyping(final long friendNumber, final int typing)
     {
         try
@@ -333,10 +525,7 @@ final class AirRepository
             {
                 return;
             }
-            final String key = publicKey.toUpperCase(Locale.ROOT);
-            final boolean changed = typing != 0 ? TYPING.put(key, System.currentTimeMillis()) == null
-                                                : TYPING.remove(key) != null;
-            if (changed)
+            if (markTyping(publicKey, typing != 0))
             {
                 requestRefresh();
             }
@@ -345,6 +534,73 @@ final class AirRepository
         {
             Log.i(TAG, "onFriendTyping:EE:" + e.getMessage());
         }
+    }
+
+    /**
+     * KHANDAQ (task 28): from the toxcore connection callback. A link that ends ends the person's typing: toxcore
+     * neither clears it nor calls back then, and gives it again on the next link (iOS does the same).
+     */
+    static void onFriendConnection(final long friendNumber, final int connection)
+    {
+        if (connection != ToxVars.TOX_CONNECTION.TOX_CONNECTION_NONE.value)
+        {
+            return;
+        }
+        try
+        {
+            final String publicKey = HelperFriend.tox_friend_get_public_key__wrapper(friendNumber);
+            if (!TextUtils.isEmpty(publicKey) && markTyping(publicKey, false))
+            {
+                requestRefresh();
+            }
+        }
+        catch (Throwable e)
+        {
+            Log.i(TAG, "onFriendConnection:EE:" + e.getMessage());
+        }
+    }
+
+    /** KHANDAQ (task 28): keeps whether the person types to us; true when what a row or a title says of it changes. */
+    static boolean markTyping(final String publicKey, final boolean typing)
+    {
+        final String key = publicKey.toUpperCase(Locale.ROOT);
+        return typing ? TYPING.add(key) : TYPING.remove(key);
+    }
+
+    /**
+     * KHANDAQ (task 28): whether the person types to us now, for the title of their chat as for its row. Kept by key,
+     * so it holds for a chat opened while they type and for one that comes back to the screen.
+     */
+    static boolean isTyping(@Nullable final String publicKey)
+    {
+        return publicKey != null && TYPING.contains(publicKey.toUpperCase(Locale.ROOT));
+    }
+
+    /**
+     * KHANDAQ (inbox #61): a message of a one-to-one chat was deleted, here (for me or for everyone) or by the person
+     * who wrote it. Its row is built again from the messages left: their newest gives the words, the time and the
+     * place in the list, and the unread count is counted again. A person's newest message is read from the database
+     * at every build (lastDirectMessage), so only the count is cached. Safe from any thread.
+     */
+    static void onFriendMessageDeleted(final String publicKey)
+    {
+        AirEditHistory.messageGone(); // inbox #185: the sheet of its earlier words closes
+        ChatListUiHelper.invalidate_unread_count_friend(publicKey);
+        requestRefresh();
+    }
+
+    /**
+     * KHANDAQ (inbox #61): as {@link #onFriendMessageDeleted}, in a group, also when the group's history or its
+     * system messages are removed here (AirGroupDossierActivity). The group's newest message comes from a
+     * cache that keeps it for a second, so that goes too. Nothing told the list of a member's delete before: the row
+     * kept the deleted message's words and time until something else changed. Safe from any thread.
+     */
+    static void onGroupMessageDeleted(final String groupId)
+    {
+        AirEditHistory.messageGone(); // inbox #185, as above
+        ChatListUiHelper.invalidate_group_last_message(groupId);
+        ChatListUiHelper.invalidate_unread_count_group(groupId);
+        requestRefresh();
     }
 
     /** Messages whose text holds {@code query}, newest first; the answer comes through the listener. */
@@ -442,6 +698,98 @@ final class AirRepository
         }
     }
 
+    /** KHANDAQ (PRS-03): the screen came (back); see {@link #start}. Worker thread. */
+    private static void forgetOwnNodeOnWorker()
+    {
+        worker().removeCallbacks(SETTLED);
+        OWN_NODE_SHOWN.forget();
+    }
+
+    /**
+     * KHANDAQ (PRS-03): after a build while our own node is held (build): the list builds again at the hold's end,
+     * which a contact's report may have moved since. Worker thread.
+     */
+    private static void settleLaterOnWorker()
+    {
+        final long ends = OWN_NODE_SHOWN.ends();
+        if (ends < 0L)
+        {
+            return;
+        }
+        worker().removeCallbacks(SETTLED);
+        worker().postDelayed(SETTLED, Math.max(0L, ends - SystemClock.elapsedRealtime()));
+    }
+
+    private static void settledOnWorker()
+    {
+        final long ends = OWN_NODE_SHOWN.ends();
+        if (ends < 0L)
+        {
+            return;
+        }
+        final long left = ends - SystemClock.elapsedRealtime();
+        if (left > 0L)
+        {
+            // A report moved the end.
+            worker().postDelayed(SETTLED, left);
+            return;
+        }
+        dirty = true;
+        reschedule(0L);
+    }
+
+    /**
+     * KHANDAQ (PRS-03, the owner's task 36): what the list shows of presence goes to the log of a debug build when it
+     * changes: our own node as shown and whether it is held, how many tiles have the dot, and how many people whose
+     * link is up show only approximately (PRS-02); no name, key or text. The first seconds after a start read from it.
+     * Worker thread.
+     */
+    private static void logPresence(final AirModel.NetworkState shown, final List<AirModel.Entry> entries)
+    {
+        if (!BuildConfig.DEBUG)
+        {
+            return;
+        }
+        int dots = 0;
+        int approximate = 0;
+        for (final AirModel.Entry entry : entries)
+        {
+            if (entry.presenceDot())
+            {
+                dots++;
+            }
+            else if (entry.reach.isLive() && entry.reach.approximate)
+            {
+                approximate++;
+            }
+        }
+        final String now = "list:own=" + shown + (OWN_NODE_SHOWN.ends() >= 0L ? ":held" : "") + ":dots=" + dots
+                           + ":approximate=" + approximate;
+        if (!now.equals(presenceLogged))
+        {
+            presenceLogged = now;
+            HelperGeneric.logI(PRESENCE_TAG, now);
+        }
+    }
+
+    /** KHANDAQ (redesign v2, C02): the muted_until of a row's chat; 0 for none (Saved Messages, a request). */
+    private static long mutedUntil(@Nullable final Source source)
+    {
+        if (source == null)
+        {
+            return 0L;
+        }
+        if (source.friend != null)
+        {
+            return source.friend.muted_until;
+        }
+        if (source.group != null)
+        {
+            return source.group.muted_until;
+        }
+        return (source.conference != null) ? source.conference.muted_until : 0L;
+    }
+
     /** Our own node came online less than a minute ago, so a friend's link may still be on its way. */
     static boolean selfLinkSettling(final long now)
     {
@@ -460,6 +808,23 @@ final class AirRepository
         {
             return AirModel.Reach.AWAY_LONG_AGO;
         }
+        // KHANDAQ (UX-1, NET-01): as this device knows it: while our own node is not online the person's presence is
+        // not known, and the conversation keeps what waits for her in the tray, in transit (head-and-field, "Our own
+        // node is off or connecting"). toxcore keeps her link for a while after the network goes.
+        return friendReachRead(friend).known(AirNetworkActivity.stateNow());
+    }
+
+    /**
+     * KHANDAQ (PRS-02): as {@link #friendReachNow}, whatever our own node does: for a list that keeps the reach its
+     * rows
+     * came with, and knows of our node itself (AirContactReach.now).
+     */
+    static AirModel.Reach friendReachRead(final FriendList friend)
+    {
+        if (TextUtils.isEmpty(friend.tox_public_key_string))
+        {
+            return AirModel.Reach.AWAY_LONG_AGO;
+        }
         final long now = System.currentTimeMillis();
         return friendReach(friend, friend.tox_public_key_string, now / 1000L, selfLinkSettling(now));
     }
@@ -468,6 +833,19 @@ final class AirRepository
     {
         final long nowSeconds = now / 1000L;
         final boolean selfLinkSettling = selfLinkSettling(now);
+        // KHANDAQ (UX-1, NET-01): our own node, read once for the whole list. While it is not online nothing of the
+        // others' presence is known: a row says nothing of it (head-and-field, "Our own node is off or connecting"),
+        // and what waits for a person counts in transit, with the mark of waiting. KHANDAQ (PRS-03, the owner's task
+        // 36): as the list shows it, as it was in the first seconds after it came online, until the contacts' reports
+        // settle (AirPresenceSettling); then every dot of that moment comes in one build.
+        final AirModel.NetworkState network = OWN_NODE_SHOWN.ownNode(
+                AirModel.NetworkState.from(TRIFAGlobals.global_self_connection_status,
+                                           TRIFAGlobals.HAVE_INTERNET_CONNECTIVITY,
+                                           NetworkConnectivityMonitor.defaultNetworkLost(),
+                                           RestrictedNetworkMode.MODE.restricted()), latest.loaded,
+                SystemClock.elapsedRealtime());
+        settleLaterOnWorker();
+        final OnlineSeenBy seenBy = OnlineAsks.setting();
 
         final List<AirModel.Entry> entries = new ArrayList<>();
         final Map<String, ChatBubbleUiHelper.AvatarMeta> photos = new HashMap<>();
@@ -475,10 +853,25 @@ final class AirRepository
         final Set<String> friendKeys = new HashSet<>();
         final Map<String, FriendList> friendsByKey = new HashMap<>();
 
-        final Map<String, Integer> directTransit = directTransitCounts();
-        final Map<String, Integer> groupTransit = groupTransitCounts();
+        final Map<String, Integer> directTransit = directTransitCounts(context);
+        final Map<String, Integer> groupTransit = groupTransitCounts(context);
 
         final List<FriendList> friends = TrifaToxService.orma.selectFromFriendList().is_relayNotEq(true).toList();
+        final Map<String, Integer> nameUses = new HashMap<>();
+        for (final FriendList friend : friends)
+        {
+            final String publicKey = friend.tox_public_key_string;
+            if (TextUtils.isEmpty(publicKey) || HelperFriend.is_own_public_key(publicKey)
+                || FavoritesChatHelper.isFavoritesChat(publicKey))
+            {
+                continue;
+            }
+            final String shown = HelperFriend.display_name_from_friendlist(friend, publicKey);
+            if (!TextUtils.isEmpty(shown))
+            {
+                countName(nameUses, shown);
+            }
+        }
         for (final FriendList friend : friends)
         {
             final String publicKey = friend.tox_public_key_string;
@@ -490,7 +883,7 @@ final class AirRepository
             friendKeys.add(publicKey.toUpperCase(Locale.ROOT));
             friendsByKey.put(publicKey.toUpperCase(Locale.ROOT), friend);
             final AirModel.Entry entry = friendEntry(context, friend, publicKey, now, nowSeconds, selfLinkSettling,
-                                                     count(directTransit, publicKey), photos);
+                                                     network, count(directTransit, publicKey), photos, nameUses);
             entries.add(entry);
             sources.put(entry.id, new Source(friend, null, null));
         }
@@ -505,7 +898,8 @@ final class AirRepository
                 continue;
             }
             final AirModel.Entry entry = groupEntry(context, group,
-                                                    count(groupTransit, group.group_identifier.toLowerCase(Locale.ROOT)));
+                                                    count(groupTransit, group.group_identifier.toLowerCase(Locale.ROOT)),
+                                                    photos);
             entries.add(entry);
             sources.put(entry.id, new Source(null, group, null));
             try
@@ -535,15 +929,39 @@ final class AirRepository
         }
 
         entries.add(savedEntry(context));
+        pinEntries(context, entries, sources);
+        // KHANDAQ (redesign v2, C02): the bell off of a muted chat, on the clock of this read; the list reads again
+        // when the first mute for a time runs out.
+        final long nowSec = now / 1000L;
+        final List<Long> mutedUntils = new ArrayList<>();
+        for (int i = 0; i < entries.size(); i++)
+        {
+            entries.set(i, entries.get(i).known(network));
+            // KHANDAQ (task 19 B): the marks of the row, from the summary of its chat in memory.
+            entries.set(i, entries.get(i).withBadges(ChatBadgeBook.summaryOf(entries.get(i).id)));
+            final long mutedUntil = mutedUntil(sources.get(entries.get(i).id));
+            mutedUntils.add(mutedUntil);
+            entries.set(i, entries.get(i).withMuted(ChatMute.isMuted(mutedUntil, nowSec)));
+        }
+        final long muteEnds = ChatMute.nextChange(nowSec, mutedUntils);
+        worker().removeCallbacks(MUTE_ENDED);
+        if (muteEnds > 0L)
+        {
+            worker().postDelayed(MUTE_ENDED, (muteEnds - nowSec) * 1000L);
+        }
 
         // A request from someone who is a contact by now (accepted here or on another path) is answered.
         AirRequestStore.forget(friendKeys);
+        // KHANDAQ (CNT-11): an offer from a member whose name came after it takes that name now, and keeps it.
+        GroupContactExchange.learnWaitingNames();
         final List<AirModel.Request> requests = new ArrayList<>();
         for (final AirRequestStore.Pending pending : AirRequestStore.snapshot())
         {
             final String time = ChatListUiHelper.format_chat_list_time(context, pending.receivedMs);
             requests.add(pending.group != null
-                         ? AirModel.Request.groupContact(pending.publicKey, pending.group.memberName,
+                         ? AirModel.Request.groupContact(pending.publicKey,
+                                                         shownMemberName(pending.group.memberName,
+                                                                         pending.group.memberKey),
                                                          pending.group.groupName, time, pending.receivedMs)
                          : new AirModel.Request(pending.publicKey, pending.message, time, pending.receivedMs));
         }
@@ -556,43 +974,140 @@ final class AirRepository
             String inviterName = inviter == null ? "" : HelperFriend.display_name_from_friendlist(inviter, invite.inviterKey);
             if (TextUtils.isEmpty(inviterName))
             {
-                inviterName = HelperFriend.peer_pubkey_short_id(invite.inviterKey);
+                inviterName = HelperFriend.contact_fallback_label(invite.inviterKey);
             }
             // The same presence the contact's own row shows, so the card never says "once online" beside
-            // a row that says "online".
-            requests.add(AirModel.Request.invite(invite.id, invite.inviterKey, invite.groupName, inviterName,
+            // a row that says "online", nor of a contact whose presence shows approximately (PRS-02).
+            requests.add(AirModel.Request.invite(invite.id, invite.inviterKey,
+                                                 NameRules.sanitizeDisplayText(invite.groupName), inviterName,
                                                  FriendPresenceHelper.is_friend_online(inviter),
+                                                 inviter != null && contactApproximate(invite.inviterKey),
                                                  ChatListUiHelper.format_chat_list_time(context, invite.receivedMs),
                                                  invite.receivedMs));
         }
 
-        final String name = TRIFAGlobals.global_my_name == null ? "" : TRIFAGlobals.global_my_name.trim();
-        return new Data(entries, requests,
-                        AirModel.NetworkState.from(TRIFAGlobals.global_self_connection_status,
-                                                   TRIFAGlobals.HAVE_INTERNET_CONNECTIVITY,
-                                                   NetworkConnectivityMonitor.defaultNetworkLost()),
-                        name, ProfileTabAvatarHelper.ownPhoto(), photos, sources, true);
+        // KHANDAQ (docs/NAMES.md §7): our own name through the same display path as any other, cleaned.
+        final String name = NameRules.sanitizeIncomingName(TRIFAGlobals.global_my_name);
+        logPresence(network, entries);
+        return new Data(entries, requests, network, name, ProfileTabAvatarHelper.ownPhoto(), photos, sources, true,
+                        seenBy);
     }
 
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): the rows pinned to the top (ChatPins): Saved Messages until the person unpins it,
+     * then the chats the person pinned, the one pinned last first; Khandaq Community keeps the place the product gives
+     * it. A pinned chat that is no longer among the rows (deleted, or gone from the database) drops out of the store.
+     */
+    private static void pinEntries(final Context context, final List<AirModel.Entry> entries,
+                                   final Map<String, Source> sources)
+    {
+        final SharedPreferences prefs = ChatPins.prefs(context);
+        final Set<String> existing = new HashSet<>();
+        for (final AirModel.Entry entry : entries)
+        {
+            final String key = pinKey(entry.id, sources.get(entry.id));
+            if (key != null)
+            {
+                existing.add(key);
+            }
+        }
+        ChatPins.retain(prefs, existing);
+        final List<String> pinned = ChatPins.pinned(prefs);
+        final boolean savedPinned = ChatPins.savedPinned(prefs);
+        for (int i = 0; i < entries.size(); i++)
+        {
+            final AirModel.Entry entry = entries.get(i);
+            final int rank = entry.kind == AirModel.EntryKind.SAVED
+                             ? (savedPinned ? AirModel.Entry.PIN_SAVED : AirModel.Entry.PIN_NONE)
+                             : ChatPins.rank(pinned, pinKey(entry.id, sources.get(entry.id)));
+            entries.set(i, entry.withPin(rank));
+        }
+    }
+
+    /** The key a chat is pinned and starred by (ChatFavoritesHelper); null for Saved Messages and for no chat. */
+    static String pinKey(final String entryId, final Source source)
+    {
+        if (source == null || SAVED_ID.equals(entryId))
+        {
+            return null;
+        }
+        if (source.friend != null)
+        {
+            return ChatFavoritesHelper.friendKey(source.friend.tox_public_key_string);
+        }
+        if (source.group != null)
+        {
+            return ChatFavoritesHelper.groupKey(source.group.group_identifier);
+        }
+        if (source.conference != null)
+        {
+            return ChatFavoritesHelper.conferenceKey(source.conference.conference_identifier);
+        }
+        return null;
+    }
+
+    /**
+     * KHANDAQ (docs/NAMES.md §5.5): two contacts with the same name, or with names that look alike, are told apart by
+     * key: each shows " #A1B2C3" (the end of the key) next to it. {@code nameUses} is what {@link #countName} counted.
+     */
+    static String sameNameTagged(final String shown, final String publicKey, final Map<String, Integer> nameUses)
+    {
+        final Integer seen = nameUses.get(NameRules.sharedNameKey(shown));
+        return seen != null && seen > 1 ? shown + " #" + NameRules.fallbackKeyTag(publicKey) : shown;
+    }
+
+    /** One more contact of the name {@code shown}, by what names are compared by (docs/NAMES.md §5.5). */
+    static void countName(final Map<String, Integer> nameUses, final String shown)
+    {
+        final String key = NameRules.sharedNameKey(shown);
+        final Integer seen = nameUses.get(key);
+        nameUses.put(key, seen == null ? 1 : seen + 1);
+    }
+
+    /**
+     * KHANDAQ (docs/NAMES.md §5): the member's name an offer card keeps, as shown: a label of the member's key as it
+     * is, any other name cleaned, a name of nothing the key's label. Cards stored by an earlier version included.
+     */
+    static String shownMemberName(@Nullable final String stored, @Nullable final String memberKey)
+    {
+        if (stored != null && NameRules.isKeyLabel(stored, memberKey))
+        {
+            return stored.trim();
+        }
+        final String cleaned = NameRules.sanitizeIncomingName(stored);
+        return cleaned.isEmpty() ? HelperFriend.member_fallback_label(memberKey) : cleaned;
+    }
+
+    /**
+     * KHANDAQ (UX-1, NET-01): {@code network}, our own node: while it is not online the person's presence is not known
+     * (AirModel.Reach#known), and the row's count in transit and the mark of its last text go by that, as the
+     * conversation's tray and marks do (friendReachNow).
+     */
     private static AirModel.Entry friendEntry(final Context context, final FriendList friend, final String publicKey,
                                               final long now, final long nowSeconds, final boolean selfLinkSettling,
-                                              final int transitCount,
-                                              final Map<String, ChatBubbleUiHelper.AvatarMeta> photos)
+                                              final AirModel.NetworkState network, final int transitCount,
+                                              final Map<String, ChatBubbleUiHelper.AvatarMeta> photos,
+                                              final Map<String, Integer> nameUses)
     {
         String title = HelperFriend.display_name_from_friendlist(friend, publicKey);
         if (TextUtils.isEmpty(title))
         {
-            title = HelperFriend.peer_pubkey_short_id(publicKey);
+            title = HelperFriend.contact_fallback_label(publicKey);
+        }
+        else
+        {
+            title = sameNameTagged(title, publicKey, nameUses);
         }
 
-        final AirModel.Reach reach = friendReach(friend, publicKey, nowSeconds, selfLinkSettling);
+        final AirModel.Reach reach = friendReach(friend, publicKey, nowSeconds, selfLinkSettling).known(network);
         final Message last = lastDirectMessage(publicKey);
         final long activity = last == null ? 0L : effectiveTimeMs(last);
         final String draft = ChatDraftHelper.load_friend_draft(publicKey);
 
         String preview = "";
         AirModel.PreviewStyle style = AirModel.PreviewStyle.MESSAGE;
-        if (isTyping(publicKey, now))
+        AirModel.PreviewMedia media = AirModel.PreviewMedia.NONE;
+        if (isTyping(publicKey))
         {
             preview = context.getString(R.string.chat_presence_typing);
             style = AirModel.PreviewStyle.TYPING;
@@ -604,8 +1119,14 @@ final class AirRepository
         }
         else if (last != null)
         {
-            preview = ChatListUiHelper.air_message_body(context, HelperCall.shownText(context, last),
-                                                        last.filename_fullpath);
+            // KHANDAQ (owner task 4): an album says its caption, or "Album: 5 photos".
+            final String album = MediaAlbumUi.listPreview(context, last);
+            final ChatListUiHelper.Preview shown =
+                    (album != null) ? ChatListUiHelper.air_message_preview(context, album, null)
+                                    : ChatListUiHelper.air_message_preview(context, HelperCall.shownText(context, last),
+                                                                           last.filename_fullpath);
+            preview = shown.text;
+            media = shown.media;
         }
         else
         {
@@ -628,15 +1149,31 @@ final class AirRepository
                                   hasConversation ? AirModel.EntryKind.DIRECT : AirModel.EntryKind.CONTACT,
                                   title, reach, preview, style,
                                   last == null ? null : directDelivery(last, reach.isLive()),
-                                  last == null ? "" : ChatListUiHelper.format_chat_list_time(context, activity),
+                                  last == null ? "" : ChatListUiHelper.format_chat_list_time(context, shownMs(last)),
                                   activity, reach.messagesInTransit(transitCount),
                                   ChatListUiHelper.cached_friend_unread_count(publicKey),
                                   ChatFavoritesHelper.isFavorite(context, ChatFavoritesHelper.friendKey(publicKey)),
-                                  photoKey, AirModel.Tone.index(publicKey));
+                                  photoKey, AirModel.Tone.index(publicKey)).withPreview("", media);
     }
 
     private static AirModel.Reach friendReach(final FriendList friend, final String publicKey, final long nowSeconds,
                                               final boolean selfLinkSettling)
+    {
+        return friendLink(friend, publicKey, nowSeconds, selfLinkSettling).shownAs(contactApproximate(publicKey));
+    }
+
+    /**
+     * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 1): whether what shows of a contact's presence is
+     * approximate now: they asked for it, or we ask it of contacts. From memory, on any thread.
+     */
+    static boolean contactApproximate(@Nullable final String publicKey)
+    {
+        return AirPresence.ofContact(OnlineAsks.setting(), OnlineAsks.contactAsks(publicKey));
+    }
+
+    /** The link with a friend, or since when there is none. */
+    private static AirModel.Reach friendLink(final FriendList friend, final String publicKey, final long nowSeconds,
+                                             final boolean selfLinkSettling)
     {
         if (FriendPresenceHelper.is_friend_online(friend))
         {
@@ -681,32 +1218,28 @@ final class AirRepository
         return !HelperFriend.has_incoming_dm_messages(publicKey);
     }
 
-    private static boolean isTyping(final String publicKey, final long now)
-    {
-        final String key = publicKey.toUpperCase(Locale.ROOT);
-        final Long since = TYPING.get(key);
-        if (since == null)
-        {
-            return false;
-        }
-        if (now - since > TYPING_STALE_MS)
-        {
-            TYPING.remove(key, since);
-            return false;
-        }
-        return true;
-    }
-
     /**
      * The newest message of a chat. An outgoing message keeps rcvd_timestamp at 0 until its receipt, so
      * ordering by that column alone misses what we just sent: ask by both columns and keep the later.
      */
     private static Message lastDirectMessage(final String publicKey)
     {
-        final List<Message> bySent = TrifaToxService.orma.selectFromMessage().tox_friendpubkeyEq(publicKey)
+        List<Message> bySent = TrifaToxService.orma.selectFromMessage().tox_friendpubkeyEq(publicKey)
                 .orderBySent_timestampDesc().limit(1).toList();
-        final List<Message> byReceived = TrifaToxService.orma.selectFromMessage().tox_friendpubkeyEq(publicKey)
+        List<Message> byReceived = TrifaToxService.orma.selectFromMessage().tox_friendpubkeyEq(publicKey)
                 .orderByRcvd_timestampDesc().limit(1).toList();
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 7 rule 4): a message past its end is no preview, before the
+        // sweep took it too: the newest one still shown is.
+        if (!bySent.isEmpty() && AutoDeleteFriend.hidden(bySent.get(0)))
+        {
+            bySent = firstShown(TrifaToxService.orma.selectFromMessage().tox_friendpubkeyEq(publicKey)
+                                        .orderBySent_timestampDesc().limit(HIDDEN_LOOKAHEAD).toList());
+        }
+        if (!byReceived.isEmpty() && AutoDeleteFriend.hidden(byReceived.get(0)))
+        {
+            byReceived = firstShown(TrifaToxService.orma.selectFromMessage().tox_friendpubkeyEq(publicKey)
+                                            .orderByRcvd_timestampDesc().limit(HIDDEN_LOOKAHEAD).toList());
+        }
         final Message first = bySent.isEmpty() ? null : bySent.get(0);
         final Message second = byReceived.isEmpty() ? null : byReceived.get(0);
         if (first == null)
@@ -718,6 +1251,31 @@ final class AirRepository
             return first;
         }
         return effectiveTimeMs(second) > effectiveTimeMs(first) ? second : first;
+    }
+
+    /** How far a preview looks past messages that ended and wait for the sweep (task 31). */
+    static final int HIDDEN_LOOKAHEAD = 64;
+
+    private static List<Message> firstShown(final List<Message> newestFirst)
+    {
+        final List<Message> shown = AutoDeleteFriend.shown(newestFirst);
+        return shown.isEmpty() ? shown : shown.subList(0, 1);
+    }
+
+    /**
+     * KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md 2.4): the moment the row says, the one the bubble of its last
+     * message shows (MessageClock.shownMs): a text that came late says when it was sent. The row keeps its place in the
+     * list by when it came (its activity), so a late text still lifts its chat.
+     */
+    static long shownMs(final Message message)
+    {
+        return ChatListUiHelper.normalize_message_timestamp_ms(MessageClock.shownMs(message));
+    }
+
+    /** The same for the last message of a group. */
+    static long shownMs(final GroupMessage message)
+    {
+        return ChatListUiHelper.normalize_message_timestamp_ms(MessageClock.shownMs(message));
     }
 
     private static long effectiveTimeMs(final Message message)
@@ -735,7 +1293,7 @@ final class AirRepository
      */
     static AirModel.Delivery directDelivery(final Message message, final boolean personOnline)
     {
-        if (message.direction != 1 || HelperMessageEdit.isLocalCallLogRow(message))
+        if (message.direction != 1 || HelperMessageEdit.isLocalCallLogRow(message) || AutoDeleteFriend.isLine(message))
         {
             return null;
         }
@@ -766,6 +1324,18 @@ final class AirRepository
      * notes to yourself and system rows never wait. The conversation's tray and the list's count both
      * use it, and both only while the person is away.
      */
+    /**
+     * KHANDAQ (16.12.2026, design/DESIGN.md "In transit tray"): one of our 1:1 files that the person has not taken yet,
+     * queued or offered. With the texts of {@link #isWaitingDirectText} it waits in the conversation's tray while they
+     * are away, and the list counts it.
+     */
+    static boolean isWaitingDirectFile(final Message m)
+    {
+        return m != null && m.direction == 1 && m.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value && isFileInTransit(m)
+               && !HelperMessageEdit.isLocalCallLogRow(m) && !TextUtils.isEmpty(m.tox_friendpubkey)
+               && !FavoritesChatHelper.isFavoritesChat(m.tox_friendpubkey);
+    }
+
     static boolean isWaitingDirectText(final Message m)
     {
         return m != null && m.direction == 1 && m.TRIFA_MESSAGE_TYPE == TRIFA_MSG_TYPE_TEXT.value && !m.read
@@ -820,89 +1390,321 @@ final class AirRepository
      * Our 1:1 messages and files that have not reached the person yet, counted per public key: texts
      * without a receipt ({@link #isWaitingDirectText}) and files the other side has not taken. A row
      * shows the count only while the person is away ({@link AirModel.Reach#messagesInTransit}), as the
-     * conversation's tray does.
+     * conversation's tray does. KHANDAQ (inbox #163): as messages the conversation shows
+     * ({@link #directTransitEntries}), a picture with its caption once, an album once. KHANDAQ (MSG-34): none past
+     * its end ({@link #collectDirectTransit}).
      */
-    private static Map<String, Integer> directTransitCounts()
+    static Map<String, Integer> directTransitCounts(final Context context)
     {
-        final Map<String, Set<Long>> byKey = new HashMap<>();
+        final Map<String, Map<Long, Message>> byKey = new HashMap<>();
         // Text without a receipt, whether toxcore has taken it or not: it waits for the person.
-        collectDirectTransit(byKey, TrifaToxService.orma.selectFromMessage().directionEq(1)
-                .TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_TYPE_TEXT.value).readEq(false)
-                .limit(TRANSIT_ROWS_MAX).toList());
+        collectDirectTransit(byKey, transitTexts(null).limit(TRANSIT_ROWS_MAX).toList());
         // Files the other side has not accepted yet, and files still queued behind another transfer.
-        collectDirectTransit(byKey, TrifaToxService.orma.selectFromMessage().directionEq(1)
-                .TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).stateEq(TOX_FILE_CONTROL_PAUSE.value)
-                .ft_acceptedEq(false).limit(TRANSIT_ROWS_MAX).toList());
-        collectDirectTransit(byKey, TrifaToxService.orma.selectFromMessage().directionEq(1)
-                .TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).ft_outgoing_queuedEq(true)
-                .stateNotEq(TOX_FILE_CONTROL_CANCEL.value).limit(TRANSIT_ROWS_MAX).toList());
-        return sizes(byKey);
+        collectDirectTransit(byKey, transitFilesNotTaken(null).limit(TRANSIT_ROWS_MAX).toList());
+        collectDirectTransit(byKey, transitFilesQueued(null).limit(TRANSIT_ROWS_MAX).toList());
+        final Map<String, Integer> counts = new HashMap<>();
+        for (final Map.Entry<String, Map<Long, Message>> entry : byKey.entrySet())
+        {
+            counts.put(entry.getKey(), directTransitEntries(context, new ArrayList<>(entry.getValue().values())));
+        }
+        return counts;
     }
 
-    private static void collectDirectTransit(final Map<String, Set<Long>> byKey, final List<Message> rows)
+    /**
+     * KHANDAQ (ANR, 16.12.2026; Play: "Input dispatching timed out" behind the database's lock): the queries of our
+     * messages in transit, of the person {@code key} or of every person (null), for the chat list's counts and a chat's
+     * tray. Their terms are those only index_transit_on_Message (MainActivity, schema 10256) serves, so they read the
+     * rows in transit and not nearly all of Message, as the indexes of TRIFA_MESSAGE_TYPE and ft_accepted had them do
+     * (sorm Message.directionInTransitEq). Texts without a receipt, whether toxcore has taken them or not.
+     */
+    static Message transitTexts(@Nullable final String key)
+    {
+        return messagesOf(key).directionInTransitEq(1).TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_TYPE_TEXT.value).readEq(false);
+    }
+
+    /** Files the other side has not accepted yet; see {@link #transitTexts}. */
+    static Message transitFilesNotTaken(@Nullable final String key)
+    {
+        return messagesOf(key).directionInTransitEq(1).TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value)
+                .stateInTransitEq(TOX_FILE_CONTROL_PAUSE.value).ft_acceptedInTransitEq(false);
+    }
+
+    /**
+     * Files still queued behind another transfer. Its query is as it was: the index of ft_outgoing_queued, which holds
+     * only the queued ones, serves it.
+     */
+    static Message transitFilesQueued(@Nullable final String key)
+    {
+        return messagesOf(key).directionEq(1).TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).ft_outgoing_queuedEq(true)
+                .stateNotEq(TOX_FILE_CONTROL_CANCEL.value);
+    }
+
+    private static Message messagesOf(@Nullable final String key)
+    {
+        final Message query = TrifaToxService.orma.selectFromMessage();
+        return key == null ? query : query.tox_friendpubkeyEq(key);
+    }
+
+    private static void collectDirectTransit(final Map<String, Map<Long, Message>> byKey, final List<Message> rows)
     {
         for (final Message message : rows)
         {
-            final boolean waiting = message.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value
-                                    ? isFileInTransit(message) && !HelperMessageEdit.isLocalCallLogRow(message)
-                                      && !TextUtils.isEmpty(message.tox_friendpubkey)
-                                      && !FavoritesChatHelper.isFavoritesChat(message.tox_friendpubkey)
-                                    : isWaitingDirectText(message);
-            if (!waiting)
+            final boolean waiting = message.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value ? isWaitingDirectFile(message)
+                                                                                    : isWaitingDirectText(message);
+            // KHANDAQ (MSG-34, docs/AUTO-DELETE.md section 7, rule 4): one past its end, here until the sweep takes
+            // it, is in no tray and no count, as the chat, the list, search and notifications leave it out.
+            if (!waiting || AutoDeleteFriend.hidden(message))
             {
                 continue;
             }
             final String key = message.tox_friendpubkey.toUpperCase(Locale.ROOT);
-            Set<Long> ids = byKey.get(key);
-            if (ids == null)
+            Map<Long, Message> ofPerson = byKey.get(key);
+            if (ofPerson == null)
             {
-                ids = new HashSet<>();
-                byKey.put(key, ids);
+                ofPerson = new HashMap<>();
+                byKey.put(key, ofPerson);
             }
-            ids.add(message.id);
+            ofPerson.put(message.id, message);
         }
     }
 
-    /** Our group messages that toxcore has not taken yet (no message id), counted per group id. */
-    private static Map<String, Integer> groupTransitCounts()
+    /**
+     * KHANDAQ (14.12.2026, inbox #163, design/DESIGN.md "In transit"): how many messages {@code rows}, ours in transit
+     * to one person, are as the conversation shows them: a photo or a video with the caption it draws under it is one,
+     * an album is one with its items and its caption (the tags of its ids), any other row is one.
+     */
+    static int directTransitEntries(final Context context, final List<Message> rows)
     {
-        final Map<String, Set<Long>> byGroup = new HashMap<>();
+        return directTransitMessages(context, rows).size();
+    }
+
+    /**
+     * KHANDAQ (16.12.2026, design/DESIGN.md "In transit tray"): one message of ours in transit to a person as the
+     * conversation shows it ({@link #directTransitMessages}), with every row it is kept in.
+     */
+    static final class TransitMessage
+    {
+        /** Its files, oldest first: the items of an album, a photo, a video, any other file. */
+        final List<Message> files = new ArrayList<>();
+        /** The rows it holds besides: the line "Forwarded from" of a forwarded file, a second caption. */
+        final List<Message> others = new ArrayList<>();
+        /** The tag of its album; null for any other message. */
+        @Nullable
+        final MediaAlbum.Tag album;
+        /** Its words: a text of its own, or the caption of its picture or of its album; null for none. */
+        @Nullable
+        Message text;
+
+        private TransitMessage(@Nullable final MediaAlbum.Tag album)
+        {
+            this.album = album;
+        }
+
+        /** The row the tray names it by: its first file, or its text. */
+        @Nullable
+        Message head()
+        {
+            return files.isEmpty() ? text : files.get(0);
+        }
+
+        /** Every row it is kept in: the log leaves them all out while it waits in the tray, Cancel takes them all. */
+        List<Message> rows()
+        {
+            final List<Message> all = new ArrayList<>(files);
+            if (text != null)
+            {
+                all.add(text);
+            }
+            all.addAll(others);
+            return all;
+        }
+
+        private void take(final Message caption)
+        {
+            if (text == null)
+            {
+                text = caption;
+            }
+            else
+            {
+                others.add(caption);
+            }
+        }
+    }
+
+    /**
+     * KHANDAQ (16.12.2026, design/DESIGN.md "In transit tray"): the messages {@code rows} are, by the rule of
+     * {@link #directTransitEntries}, oldest first, each with every row it is kept in: the tray of the conversation
+     * shows one entry for each.
+     */
+    static List<TransitMessage> directTransitMessages(final Context context, final List<Message> rows)
+    {
+        final List<Message> ordered = new ArrayList<>(rows);
+        Collections.sort(ordered, (a, b) -> (a.sent_timestamp != b.sent_timestamp)
+                                            ? Long.compare(a.sent_timestamp, b.sent_timestamp) : Long.compare(a.id, b.id));
+        // KHANDAQ (15.12.2026, inbox #171): a forwarded file and its line are one message; a line belongs to the first
+        // file that names it.
+        final int[] lineOf = ForwardLineUi.lineIndexes(ordered, false);
+        final Map<Integer, Integer> fileOfLine = new HashMap<>();
+        for (int index = 0; index < lineOf.length; index++)
+        {
+            if ((lineOf[index] >= 0) && !fileOfLine.containsKey(lineOf[index]))
+            {
+                fileOfLine.put(lineOf[index], index);
+            }
+        }
+        final List<TransitMessage> messages = new ArrayList<>();
+        final Map<String, TransitMessage> ofAlbum = new HashMap<>();
+        final Map<Integer, TransitMessage> ofFile = new HashMap<>();
+        for (int index = 0; index < ordered.size(); index++)
+        {
+            final Message message = ordered.get(index);
+            if (fileOfLine.containsKey(index))
+            {
+                continue;
+            }
+            if (message.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+            {
+                final MediaAlbum.Tag item = MediaAlbum.readTag(message.ft_id_anchor_hex, MediaAlbum.Where.FILE);
+                TransitMessage of = (item == null) ? null : ofAlbum.get(item.albumId);
+                if (of == null)
+                {
+                    of = new TransitMessage(item);
+                    messages.add(of);
+                    if (item != null)
+                    {
+                        ofAlbum.put(item.albumId, of);
+                    }
+                }
+                of.files.add(message);
+                ofFile.put(index, of);
+                continue;
+            }
+            final MediaAlbum.Tag caption = MediaAlbum.readTag(message.msg_idv3_hash, MediaAlbum.Where.TEXT);
+            final TransitMessage album = (caption == null) ? null : ofAlbum.get(caption.albumId);
+            if (album != null)
+            {
+                album.take(message);
+                continue;
+            }
+            final TransitMessage picture = (index > 0) ? ofFile.get(index - 1) : null;
+            if ((picture != null) && ChatCaptionHelper.draws_as_caption(context, ordered.get(index - 1), message))
+            {
+                picture.take(message);
+                continue;
+            }
+            final TransitMessage words = new TransitMessage(null);
+            words.text = message;
+            messages.add(words);
+        }
+        final List<Integer> lines = new ArrayList<>(fileOfLine.keySet());
+        Collections.sort(lines);
+        for (final Integer line : lines)
+        {
+            final TransitMessage of = ofFile.get(fileOfLine.get(line));
+            if (of != null)
+            {
+                of.others.add(ordered.get(line));
+            }
+        }
+        return messages;
+    }
+
+    /**
+     * KHANDAQ (16.12.2026, design/DESIGN.md "In transit tray"): our rows to the person {@code key} in transit, as
+     * {@link #directTransitCounts} reads them for every person: texts without a receipt, files they have not taken.
+     */
+    static List<Message> directTransitRows(final String key)
+    {
+        final Map<String, Map<Long, Message>> byKey = new HashMap<>();
+        collectDirectTransit(byKey, transitTexts(key).orderBySent_timestampDesc().limit(TRANSIT_ROWS_MAX).toList());
+        collectDirectTransit(byKey, transitFilesNotTaken(key).orderBySent_timestampDesc().limit(TRANSIT_ROWS_MAX)
+                .toList());
+        collectDirectTransit(byKey, transitFilesQueued(key).orderBySent_timestampDesc().limit(TRANSIT_ROWS_MAX)
+                .toList());
+        final Map<Long, Message> ofPerson = byKey.get(key.toUpperCase(Locale.ROOT));
+        return (ofPerson == null) ? new ArrayList<>() : new ArrayList<>(ofPerson.values());
+    }
+
+    /**
+     * Our group messages that toxcore has not taken yet (no message id), counted per group id. KHANDAQ (MSG-34): none
+     * past its end ({@link #collectGroupTransit}).
+     */
+    static Map<String, Integer> groupTransitCounts(final Context context)
+    {
+        final Map<String, Map<Long, GroupMessage>> byGroup = new HashMap<>();
         collectGroupTransit(byGroup, TrifaToxService.orma.selectFromGroupMessage().directionEq(1).private_messageEq(0)
                 .message_id_toxEq(HelperGroup.PENDING_GROUP_MESSAGE_ID_TOX).limit(TRANSIT_ROWS_MAX).toList());
         collectGroupTransit(byGroup, TrifaToxService.orma.selectFromGroupMessage().directionEq(1).private_messageEq(0)
                 .message_id_toxEq("").limit(TRANSIT_ROWS_MAX).toList());
         collectGroupTransit(byGroup, TrifaToxService.orma.selectFromGroupMessage().directionEq(1).private_messageEq(0)
                 .message_id_toxIsNull().limit(TRANSIT_ROWS_MAX).toList());
-        return sizes(byGroup);
+        final Map<String, Integer> counts = new HashMap<>();
+        for (final Map.Entry<String, Map<Long, GroupMessage>> entry : byGroup.entrySet())
+        {
+            counts.put(entry.getKey(), groupTransitEntries(context, new ArrayList<>(entry.getValue().values())));
+        }
+        return counts;
     }
 
-    private static void collectGroupTransit(final Map<String, Set<Long>> byGroup, final List<GroupMessage> rows)
+    private static void collectGroupTransit(final Map<String, Map<Long, GroupMessage>> byGroup,
+                                            final List<GroupMessage> rows)
     {
         for (final GroupMessage message : rows)
         {
-            if (TextUtils.isEmpty(message.group_identifier) || groupDelivery(message) != AirModel.Delivery.TRANSIT)
+            // KHANDAQ (MSG-34): one past its end is in no count, as in a chat with a person (collectDirectTransit).
+            if (TextUtils.isEmpty(message.group_identifier) || groupDelivery(message) != AirModel.Delivery.TRANSIT
+                || AutoDeleteGroup.hidden(message))
             {
                 continue;
             }
             final String key = message.group_identifier.toLowerCase(Locale.ROOT);
-            Set<Long> ids = byGroup.get(key);
-            if (ids == null)
+            Map<Long, GroupMessage> ofGroup = byGroup.get(key);
+            if (ofGroup == null)
             {
-                ids = new HashSet<>();
-                byGroup.put(key, ids);
+                ofGroup = new HashMap<>();
+                byGroup.put(key, ofGroup);
             }
-            ids.add(message.id);
+            ofGroup.put(message.id, message);
         }
     }
 
-    private static Map<String, Integer> sizes(final Map<String, Set<Long>> sets)
+    /**
+     * KHANDAQ (14.12.2026, inbox #163): as {@link #directTransitEntries}, in a group: an album by the tags of its files,
+     * its caption and the caption of a photo or a video by the text the group draws under it.
+     */
+    static int groupTransitEntries(final Context context, final List<GroupMessage> rows)
     {
-        final Map<String, Integer> result = new HashMap<>();
-        for (final Map.Entry<String, Set<Long>> entry : sets.entrySet())
+        final List<GroupMessage> ordered = new ArrayList<>(rows);
+        Collections.sort(ordered, (a, b) -> (a.sent_timestamp != b.sent_timestamp)
+                                            ? Long.compare(a.sent_timestamp, b.sent_timestamp) : Long.compare(a.id, b.id));
+        final Set<String> albums = new HashSet<>();
+        // KHANDAQ (15.12.2026, inbox #171): a forwarded file and its line are one message.
+        final Set<Object> lines = ForwardLineUi.linesAmong(ordered, true);
+        int count = 0;
+        GroupMessage previous = null;
+        for (final GroupMessage message : ordered)
         {
-            result.put(entry.getKey(), entry.getValue().size());
+            if (lines.contains(message))
+            {
+                previous = message;
+                continue;
+            }
+            if (message.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+            {
+                final MediaAlbum.Tag item = MediaAlbum.readTag(message.msg_id_hash, MediaAlbum.Where.FILE);
+                if ((item == null) || albums.add(item.albumId))
+                {
+                    count++;
+                }
+            }
+            else if (!((previous != null) && ChatCaptionHelper.draws_as_group_caption(context, previous, message)))
+            {
+                count++;
+            }
+            previous = message;
         }
-        return result;
+        return count;
     }
 
     private static int count(final Map<String, Integer> counts, final String key)
@@ -916,14 +1718,26 @@ final class AirRepository
         return lower == null ? 0 : lower;
     }
 
-    private static AirModel.Entry groupEntry(final Context context, final GroupDB group, final int transitCount)
+    /** The row of a group in the list. KHANDAQ (inbox #81): the conversation's too, to name groups in its order. */
+    static AirModel.Entry groupEntry(final Context context, final GroupDB group, final int transitCount)
+    {
+        return groupEntry(context, group, transitCount, null);
+    }
+
+    /**
+     * KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 34; W QA 18.12.2026): the row of a group with its photo in place of its
+     * initials, put into {@code photos} by the key that changes with the picture (GroupPhotos.photoKey), as a friend's
+     * photo is; null {@code photos} for a row without it. Khandaq Community keeps its logo (AirAdapter.bindTile).
+     */
+    static AirModel.Entry groupEntry(final Context context, final GroupDB group, final int transitCount,
+                                     @Nullable final Map<String, ChatBubbleUiHelper.AvatarMeta> photos)
     {
         final String groupId = group.group_identifier;
         final long groupNumber = HelperGroup.tox_group_by_groupid__wrapper(groupId);
         String title = HelperGroup.get_effective_group_title(groupNumber, groupId);
         if (TextUtils.isEmpty(title))
         {
-            title = TextUtils.isEmpty(group.name) ? groupId.substring(0, Math.min(8, groupId.length())) : group.name;
+            title = HelperGroup.group_list_title(null, group.name, groupId); // docs/NAMES.md §8: display-safe
         }
 
         int online = 0;
@@ -951,10 +1765,14 @@ final class AirRepository
         }
 
         final GroupMessage last = ChatListUiHelper.group_last_message(groupId);
-        final long activity = last == null ? 0L : ChatListUiHelper.group_last_message_timestamp_ms(groupId);
+        // KHANDAQ (inbox #61): the time and the place in the list are those of the message the preview shows. A second
+        // read of the cache could meet a delete in between and give another message's time.
+        final long activity = last == null ? 0L : ChatListUiHelper.normalize_message_timestamp_ms(
+                GroupMessageLayoutHelper.effectiveSortTimestampMs(last));
         final String draft = ChatDraftHelper.load_group_draft(groupId);
         String preview = "";
         AirModel.PreviewStyle style = AirModel.PreviewStyle.MESSAGE;
+        ChatListUiHelper.Preview parts = ChatListUiHelper.Preview.EMPTY;
         if (!TextUtils.isEmpty(draft))
         {
             preview = ChatDraftHelper.format_draft_preview(context, draft);
@@ -962,16 +1780,46 @@ final class AirRepository
         }
         else if (last != null)
         {
-            preview = ChatListUiHelper.air_group_preview(context, last);
+            // KHANDAQ (redesign v2, C02): the sender apart from the words, drawn strong before them.
+            parts = ChatListUiHelper.air_group_preview_parts(context, last);
+            preview = parts.text;
         }
 
         return new AirModel.Entry(GROUP_PREFIX + groupId, AirModel.EntryKind.GROUP, title, AirModel.Reach.group(online),
                                   preview, style, groupDelivery(last),
-                                  activity > 0L ? ChatListUiHelper.format_chat_list_time(context, activity) : "",
+                                  activity > 0L ? ChatListUiHelper.format_chat_list_time(context, shownMs(last)) : "",
                                   activity, transitCount, ChatListUiHelper.cached_group_unread_count(groupId),
                                   ChatFavoritesHelper.isFavorite(context, ChatFavoritesHelper.groupKey(groupId)),
-                                  null, AirModel.Tone.index(groupId),
-                                  KhandaqCommunity.pinned(groupId, group.group_we_left));
+                                  groupPhotoKey(groupId, photos), AirModel.Tone.index(groupId),
+                                  KhandaqCommunity.pinned(groupId, group.group_we_left))
+                .withPreview(parts.author, parts.media);
+    }
+
+    /** The key of the group's photo, the photo put into {@code photos}; null without a photo or without the map. */
+    @Nullable
+    private static String groupPhotoKey(final String groupId,
+                                        @Nullable final Map<String, ChatBubbleUiHelper.AvatarMeta> photos)
+    {
+        if (photos == null)
+        {
+            return null;
+        }
+        final ChatBubbleUiHelper.AvatarMeta photo;
+        try
+        {
+            photo = GroupPhotos.photo(groupId);
+        }
+        catch (Throwable e)
+        {
+            // The store may be gone with its profile while a build runs: the initials then.
+            return null;
+        }
+        final String key = GroupPhotos.photoKey(groupId, photo);
+        if (key != null)
+        {
+            photos.put(key, photo);
+        }
+        return key;
     }
 
     private static AirModel.Entry conferenceEntry(final Context context, final ConferenceDB conference)
@@ -991,11 +1839,13 @@ final class AirRepository
         final long activity = last == null ? 0L : ChatListUiHelper.normalize_message_timestamp_ms(
                 Math.max(last.rcvd_timestamp, last.sent_timestamp));
         String preview = "";
+        String author = "";
         if (last != null)
         {
-            final String body = ChatListUiHelper.air_message_body(context, last.text, null);
-            preview = last.direction == 1 || TextUtils.isEmpty(last.tox_peername) || "-1".equals(last.tox_peername)
-                      ? body : context.getString(R.string.chat_list_preview_sender, last.tox_peername, body);
+            preview = ChatListUiHelper.air_message_body(context, last.text, null);
+            // KHANDAQ (docs/NAMES.md §5, §6.2): the sender cleaned, isolated where the row draws it (AirRowPreview).
+            final String sender = "-1".equals(last.tox_peername) ? "" : NameRules.sanitizeIncomingName(last.tox_peername);
+            author = last.direction == 1 ? "" : sender;
         }
 
         final int online = conference.conference_active ? (int) Math.max(0L, conference.peer_count - 1L) : 0;
@@ -1004,7 +1854,8 @@ final class AirRepository
                                   activity > 0L ? ChatListUiHelper.format_chat_list_time(context, activity) : "",
                                   activity, 0, ChatListUiHelper.cached_conference_unread_count(conferenceId),
                                   ChatFavoritesHelper.isFavorite(context, ChatFavoritesHelper.conferenceKey(conferenceId)),
-                                  null, AirModel.Tone.index(conferenceId));
+                                  null, AirModel.Tone.index(conferenceId))
+                .withPreview(author, AirModel.PreviewMedia.NONE);
     }
 
     private static ConferenceMessage lastConferenceMessage(final String conferenceId)
@@ -1033,20 +1884,29 @@ final class AirRepository
         final long activity = last == null ? 0L : effectiveTimeMs(last);
         final String preview;
         final AirModel.PreviewStyle style;
+        AirModel.PreviewMedia media = AirModel.PreviewMedia.NONE;
         if (last != null)
         {
-            preview = ChatListUiHelper.air_message_body(context, last.text, last.filename_fullpath);
+            final String album = MediaAlbumUi.listPreview(context, last);
+            final ChatListUiHelper.Preview shown =
+                    (album != null) ? ChatListUiHelper.air_message_preview(context, album, null)
+                                    : ChatListUiHelper.air_message_preview(context, last.text, last.filename_fullpath);
+            preview = shown.text;
+            media = shown.media;
             style = AirModel.PreviewStyle.MESSAGE;
         }
         else
         {
-            preview = context.getString(R.string.air_hint_saved);
+            // KHANDAQ (redesign v2, C02; main, 17.12.2026): "only on this device" moved to the header of Saved Messages
+            // (AirChatPanel); with nothing saved the row says so, as a chat with no messages does.
+            preview = context.getString(R.string.air_hint_no_messages);
             style = AirModel.PreviewStyle.HINT;
         }
         return new AirModel.Entry(SAVED_ID, AirModel.EntryKind.SAVED, context.getString(R.string.favorites_chat_title),
                                   AirModel.Reach.LOCAL, preview, style, null,
-                                  activity > 0L ? ChatListUiHelper.format_chat_list_time(context, activity) : "",
-                                  activity, 0, FavoritesChatHelper.unreadCount(), false, null, 0);
+                                  activity > 0L ? ChatListUiHelper.format_chat_list_time(context, shownMs(last)) : "",
+                                  activity, 0, FavoritesChatHelper.unreadCount(), false, null, 0)
+                .withPreview("", media);
     }
 
     // ---- message search (worker thread) ----
@@ -1057,13 +1917,16 @@ final class AirRepository
         final String chatId;
         final String text;
         final long timeMs;
+        /** KHANDAQ (redesign v2, C02): who wrote a group's message, "" for our own and a person's. */
+        final String author;
 
-        Found(final String id, final String chatId, final String text, final long timeMs)
+        Found(final String id, final String chatId, final String text, final long timeMs, final String author)
         {
             this.id = id;
             this.chatId = chatId;
             this.text = text;
             this.timeMs = timeMs;
+            this.author = author;
         }
     }
 
@@ -1082,23 +1945,29 @@ final class AirRepository
             for (final Message message : TrifaToxService.orma.selectFromMessage().textLike(pattern)
                     .orderBySent_timestampDesc().limit(MESSAGE_HITS_MAX).toList())
             {
-                if (TextUtils.isEmpty(message.tox_friendpubkey) || HelperMessageEdit.isLocalCallLogRow(message))
+                // KHANDAQ (task 31): a message past its end is found nowhere.
+                if (TextUtils.isEmpty(message.tox_friendpubkey) || HelperMessageEdit.isLocalCallLogRow(message)
+                    || AutoDeleteFriend.hidden(message) || AutoDeleteFriend.isLine(message))
                 {
                     continue;
                 }
                 final String chatId = FavoritesChatHelper.isFavoritesChat(message.tox_friendpubkey)
                                       ? SAVED_ID : FRIEND_PREFIX + message.tox_friendpubkey;
-                found.add(new Found("m:" + message.id, chatId, message.text, effectiveTimeMs(message)));
+                found.add(new Found("m:" + message.id, chatId, message.text, effectiveTimeMs(message), ""));
             }
             for (final GroupMessage message : TrifaToxService.orma.selectFromGroupMessage().textLike(pattern)
                     .orderBySent_timestampDesc().limit(MESSAGE_HITS_MAX).toList())
             {
-                if (TextUtils.isEmpty(message.group_identifier))
+                // KHANDAQ (parity GRP-09): a message of a member hidden here is not found either.
+                // KHANDAQ (task 31): nor one past its auto-delete end.
+                if (TextUtils.isEmpty(message.group_identifier) || AutoDeleteGroup.hidden(message)
+                    || GroupHiddenMembers.hides(message))
                 {
                     continue;
                 }
                 found.add(new Found("gm:" + message.id, GROUP_PREFIX + message.group_identifier, message.text,
-                                    GroupMessageLayoutHelper.effectiveSortTimestampMs(message)));
+                                    GroupMessageLayoutHelper.effectiveSortTimestampMs(message),
+                                    ChatListUiHelper.group_message_author(context, message)));
             }
         }
         catch (Throwable e)
@@ -1132,7 +2001,8 @@ final class AirRepository
                 continue;
             }
             hits.add(new AirModel.MessageHit(item.id, chat.id, chat.title, snippet,
-                                             ChatListUiHelper.format_chat_list_time(context, item.timeMs)));
+                                             ChatListUiHelper.format_chat_list_time(context, item.timeMs))
+                             .by(item.author));
         }
         return hits;
     }

@@ -39,6 +39,22 @@ public class KhandaqCommunityTest
      * The marks as the profile's settings keep them (get_g_opts and set_g_opts): the map outlives one start, so a
      * store made again over it is the app after a restart.
      */
+    /** KHANDAQ (sounds v2, 30.11): the clock of these tests, in seconds. */
+    private static final long NOW_SEC = 1_800_000_000L;
+
+    /** Whether a new row starts muted now (KhandaqCommunity.mutesNewRow gives its muted_until). */
+    private static boolean mutesNewRow(final String groupId, final KhandaqCommunity.Store store)
+    {
+        return KhandaqCommunity.mutesNewRow(groupId, store, NOW_SEC) != 0L;
+    }
+
+    /** The switch of version 1: muted for good, or not muted. */
+    private static boolean noteSoundChoice(final KhandaqCommunity.Store store, final String groupId,
+                                           final boolean muted)
+    {
+        return KhandaqCommunity.noteSoundChoice(store, groupId, muted ? ChatMute.FOREVER : 0L);
+    }
+
     private static final class ProfileStore implements KhandaqCommunity.Store
     {
         final Map<String, String> settings;
@@ -88,22 +104,34 @@ public class KhandaqCommunityTest
         }
 
         @Override
-        public boolean keptMuted()
+        public long keptMutedUntil()
         {
-            return "true".equals(settings.get(key(KhandaqCommunity.MARK_MUTED)));
+            return CommunityAutoJoin.keptMutedUntilOf(settings.get(key(KhandaqCommunity.MARK_MUTED)));
         }
 
         @Override
-        public void keepMuted(final boolean on)
+        public void keepMutedUntil(final long mutedUntil)
         {
-            if (on)
-            {
-                settings.put(key(KhandaqCommunity.MARK_MUTED), "true");
-            }
-            else
+            final String mark = CommunityAutoJoin.markOfMutedUntil(mutedUntil);
+            if (mark == null)
             {
                 settings.remove(key(KhandaqCommunity.MARK_MUTED));
             }
+            else
+            {
+                settings.put(key(KhandaqCommunity.MARK_MUTED), mark);
+            }
+        }
+
+        /** Muted for good, as the switch of version 1 kept it. */
+        boolean keptMuted()
+        {
+            return ChatMute.isForever(keptMutedUntil());
+        }
+
+        void keepMuted(final boolean on)
+        {
+            keepMutedUntil(on ? ChatMute.FOREVER : 0L);
         }
 
         @Override
@@ -172,6 +200,71 @@ public class KhandaqCommunityTest
                          connected && !autoJoinDone && !left && !alreadyInGroup,
                          KhandaqCommunity.shouldAutoJoin(connected, autoJoinDone, left, alreadyInGroup));
         }
+    }
+
+    // ---- KHANDAQ (QA, 05.12.2026): a test profile of a debug build stays out (desktop: KHANDAQ_QA_NO_COMMUNITY) ----
+
+    /**
+     * KHANDAQ (07.12.2026, task 24): a debug build stays out of Khandaq Community unless files/qa-join-community asks
+     * it in; files/qa-no-community still keeps it out; a release build joins as it always has, whatever is there.
+     */
+    @Test
+    public void a_debug_build_joins_only_when_asked_and_a_release_build_as_always() throws IOException
+    {
+        final File files = Files.createTempDirectory("khandaq-qa-files").toFile();
+        try
+        {
+            assertTrue("no file: a debug build stays out", KhandaqCommunity.qaKeepsOut(true, files));
+            assertTrue(KhandaqCommunity.qaKeepsOut(true, null));
+            assertFalse("no file: a release build joins", KhandaqCommunity.qaKeepsOut(false, files));
+            assertFalse(KhandaqCommunity.qaKeepsOut(false, null));
+            final File join = new File(files, KhandaqCommunity.QA_JOIN_COMMUNITY_FILE);
+            assertTrue(join.createNewFile());
+            assertFalse("the file asks a debug build in", KhandaqCommunity.qaKeepsOut(true, files));
+            assertFalse(KhandaqCommunity.qaKeepsOut(false, files));
+            final File out = new File(files, KhandaqCommunity.QA_NO_COMMUNITY_FILE);
+            assertTrue(out.createNewFile());
+            assertTrue("qa-no-community keeps it out still", KhandaqCommunity.qaKeepsOut(true, files));
+            assertFalse("a release build ignores both", KhandaqCommunity.qaKeepsOut(false, files));
+            assertTrue(out.delete());
+            assertTrue(join.delete());
+            assertTrue(join.mkdir());
+            assertTrue("only a file asks it in", KhandaqCommunity.qaKeepsOut(true, files));
+            assertTrue(join.delete());
+        }
+        finally
+        {
+            assertTrue(files.delete());
+        }
+    }
+
+    @Test
+    public void with_the_qa_file_nothing_is_joined_and_no_mark_is_read_or_written()
+    {
+        // joinIfDue asks before the store of the profile is made: no mark is read or written and no join runs, and
+        // the build is asked by BuildConfig.DEBUG in the code, not only by run-as reaching the file.
+        final String source = read(JAVA + "CommunityAutoJoin.java");
+        final String joinIfDue = bare(method(source, "private static void joinIfDue(final int session)"));
+        final int gate = joinIfDue.indexOf("if(qaKeepsOut()){return;}");
+        assertTrue(joinIfDue, gate >= 0);
+        assertTrue(gate < joinIfDue.indexOf("profileStore()"));
+        assertTrue(gate < joinIfDue.indexOf("KhandaqCommunity.autoJoin("));
+        final String qaKeepsOut = bare(method(source, "private static boolean qaKeepsOut()"));
+        assertTrue(qaKeepsOut, qaKeepsOut.contains("KhandaqCommunity.qaKeepsOut(BuildConfig.DEBUG,"));
+        assertEquals("joinIfDue is the one place that joins by itself", 1,
+                     count(source, "KhandaqCommunity.autoJoin("));
+    }
+
+    @Test
+    public void without_the_qa_file_a_profile_joins_once()
+    {
+        final ProfileStore store = new ProfileStore(new HashMap<>(), TOX_ID);
+        final Join join = new Join(true);
+        assertTrue(KhandaqCommunity.autoJoin(store, true, false, join));
+        assertTrue(KhandaqCommunity.noteGroupKept(store, true));
+        assertFalse(KhandaqCommunity.autoJoin(store, true, false, join));
+        assertEquals(1, join.calls);
+        assertTrue(store.autoJoinDone());
     }
 
     @Test
@@ -388,8 +481,9 @@ public class KhandaqCommunityTest
         // The mention is the only thing that turns a notification back on after the group's mute, and it asks.
         final String group = read(JAVA + "HelperGroup.java");
         assertEquals(1, count(bare(group), "do_notification=true;}"));
-        assertTrue(bare(group).contains("if(GroupMentionHelper.isSelfMentioned(message_,group_id)"
-                                        + "&&KhandaqCommunity.mentionBreaksMute(group_id,group_temp.notification_silent))"
+        assertTrue(bare(group).contains("finalbooleanself_mentioned=GroupMentionHelper.isSelfMentioned(message_,group_id);"));
+        assertTrue(bare(group).contains("if(self_mentioned"
+                                        + "&&KhandaqCommunity.mentionBreaksMute(group_id,ChatMute.isMutedNow(group_temp.muted_until)))"
                                         + "{do_notification=true;}"));
         // Sounds and the launcher's badge come only with a notification: the app sets no badge count of its own.
         final String notifications = read(JAVA + "HelperMsgNotification.java");
@@ -401,17 +495,27 @@ public class KhandaqCommunityTest
     public void files_of_others_from_history_sync_never_come_by_themselves_whatever_their_date()
     {
         // History sync carries a small file whole, with the date its sender claims (up to 200 minutes back). In
-        // the Community the gate says no for any date, so the synced file is refused before anything is written:
-        // it never shows in the chat. The gate itself takes no date.
+        // the Community the gate says no for any date, so nothing of the synced file is written. The gate itself takes
+        // no date. KHANDAQ (X-5, docs/LARGE-FILES.md section 2, 12.12.2026): its entry waits for a tap, which asks its
+        // author (it was refused with no entry).
         final String group = read(JAVA + "HelperGroup.java");
-        final String synced = bare(method(group, "private static void group_file_add_from_sync("));
-        assertTrue(synced.contains("{booleando_notification=true;booleando_badge_update=true;"));
-        final int gate = synced.indexOf("if(!ngc_incoming_download_allowed(group_identifier,message_id_hash)){");
+        final String synced = bare(method(group, "private static boolean group_file_add_from_sync("));
+        assertTrue(synced.contains("{booleanstored_new_member_file_row=false;booleando_notification=true;"
+                                   + "booleando_badge_update=true;"));
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): the gate knows the file by its name and size; KHANDAQ
+        // (parity GRP-09): and by its author, whose files wait for a tap while they are hidden here.
+        final String asked = "finalbooleantakes=ngc_incoming_download_allowed(group_identifier,message_id_hash,filename,"
+                             + "(file_byte_buf==null)?0L:file_byte_buf.length,original_sender_peerpubkey);";
+        final int gate = synced.indexOf(asked);
         assertTrue(gate > 0);
-        // (bare() takes the spaces out of the log text too.)
-        assertTrue(synced.substring(gate).startsWith("if(!ngc_incoming_download_allowed(group_identifier,message_id_hash)){"
-                                                     + "HelperGeneric.logI(TAG,\"group_file_add_from_sync:attachment"
-                                                     + "downloadnotallowed->droppingsyncedfile\");return;}"));
+        // A file not taken: no bytes written, its row stored to wait for the tap, its bytes not charged to the budget.
+        assertFalse(synced.substring(gate).startsWith(asked + "if(!takes){HelperGeneric.logI(TAG,"
+                                                      + "\"group_file_add_from_sync:nottaken->anentrywaitingforatap\");"
+                                                      + "returnfalse;"));
+        assertTrue(synced.contains("if(takes){save_group_incoming_file(m.path_name,m.file_name,file_byte_buf,0,"
+                                   + "file_byte_buf.length);}"));
+        assertTrue(synced.contains("finalintsynced_file_bytes=(!takes||file_byte_buf==null)?0:file_byte_buf.length;"));
+        assertTrue(synced.indexOf("insert_into_group_message_db(m,") > gate);
         final String beforeGate = synced.substring(0, gate);
         assertFalse("nothing is stored before the gate", beforeGate.contains("insert_into_group_message_db"));
         assertFalse("nothing is written before the gate", beforeGate.contains("save_"));
@@ -419,9 +523,16 @@ public class KhandaqCommunityTest
 
         // The live paths ask the same gate: a small file keeps its row and waits for a tap, a chunked one too.
         final String small = bare(method(group, "static void handle_incoming_group_file("));
-        assertTrue(small.contains("if(ngc_incoming_download_allowed(group_id,m.msg_id_hash)){save_group_incoming_file("));
+        assertTrue(small.contains("if(ngc_incoming_download_allowed(group_id,m.msg_id_hash,m.file_name,m.filesize,"
+                                  + "peer_pubkey)){save_group_incoming_file("));
         final String chunked = read(JAVA + "NgcGroupFileTransfer.java");
-        assertTrue(count(chunked, "HelperGroup.ngc_incoming_download_allowed(groupId, msgIdHex)") >= 2);
+        assertEquals("its offer", 1, count(bare(chunked), "HelperGroup.ngc_incoming_download_allowed(groupId,msgIdHex,"
+                                                          + "displayFilename,totalSize,beginFromPubkey)"));
+        assertEquals("a chunk before it", 1, count(chunked, "HelperGroup.ngc_incoming_download_allowed(groupId, msgIdHex)"));
+        // Every gate of a group file goes through KhandaqCommunity.fileComesByItself.
+        assertTrue(bare(group).contains("returnKhandaqCommunity.fileComesByItself(groupId,"
+                                        + "HelperFiletransfer.attachment_comes_by_itself(fileName,size))"
+                                        + "||is_ngc_manual_download_requested(groupId,msgIdHash);"));
     }
 
     @Test
@@ -485,6 +596,11 @@ public class KhandaqCommunityTest
         // app no longer mutes it by itself.
         assertTrue(bare(auto).contains("notification_silent(false).execute();"));
         assertFalse(bare(auto).contains("notification_silent(true)"));
+        // KHANDAQ (sounds v2, 30.11): and lifts only a mute for good, never one for a time.
+        assertTrue(bare(auto).contains(".muted_untilGe(ChatMute.FOREVER).muted_until(0L).notification_silent(false)"
+                                       + ".execute();"));
+        assertTrue(bare(auto).contains(".muted_untilEq(0L).notification_silentEq(true).notification_silent(false)"
+                                       + ".execute();"));
         final String join = method(read(JAVA + "HelperGroup.java"), JOIN_BY_ID);
         // KHANDAQ (tester 21.11, 8257): the profile name, unless the group's settings gave you a name of its own.
         assertTrue(bare(join).contains("get_group_peer_join_name(normalized_group_id),password);"));
@@ -543,18 +659,13 @@ public class KhandaqCommunityTest
         assertTrue(bare(method(read(JAVA + "CommunityAutoJoin.java"), "static boolean leftByThePerson(final String groupId)"))
                            .contains("return(store!=null)&&store.left();"));
 
-        final String retry = bare(method(helper,
-                                         "private static void schedule_group_join_fail_retry(@NonNull final String group_identifier)"));
-        assertTrue("asked before the retry starts",
-                   retry.indexOf("if(!join_fail_retry_wanted(group_identifier)){return;}") < retry.indexOf("newThread("));
-        final int asked = retry.indexOf("if(!is_tox_started||!join_fail_retry_wanted(group_identifier)){return;}");
-        assertTrue("asked after every pause", asked > retry.indexOf("Thread.sleep(2500L*attempt);"));
-        assertTrue("before the way of a group that connected",
-                   asked < retry.indexOf("finish_public_group_join(existing,group_identifier,false);"));
-        final int join = retry.indexOf(
-                "join_public_group_by_id(group_identifier,null,false,null,()->join_fail_retry_wanted(group_identifier));");
-        assertTrue("before the join, which asks at each of its steps too", join > asked);
-        assertFalse(retry.contains("join_public_group_by_id(group_identifier,false);"));
+        // KHANDAQ (parity GRP-05): the retry of the refusals (GroupRefusals.retryDue) asks it at each try, and forgets a
+        // group it says no for, before it would reconnect it.
+        assertTrue(bare(helper).contains("publicbooleanwanted(finalStringchatId){returnjoin_fail_retry_wanted(chatId);}"));
+        final String retry = bare(method(read(JAVA + "GroupRefusals.java"), "static void retryDue(final Core core)"));
+        final int asked = retry.indexOf("if(!core.wanted(chatId)||!core.inTox(chatId)){RUNS.forget(chatId);continue;}");
+        assertTrue(asked > 0 && asked < retry.indexOf("core.reconnect(chatId);"));
+        assertFalse(helper.contains("join_public_group_by_id(group_identifier, null, false, null,"));
     }
 
     // ---- a new row of it after an import or a restore (review, 2026-11-16) ----
@@ -564,31 +675,31 @@ public class KhandaqCommunityTest
     {
         final Map<String, String> settings = new HashMap<>();
         final ProfileStore store = new ProfileStore(settings, TOX_ID);
-        assertFalse(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, store));
+        assertFalse(mutesNewRow(KhandaqCommunity.CHAT_ID, store));
         // KHANDAQ (0.2.60): the auto-join leaves its sound on, and so does the row made again after an import.
         assertTrue(KhandaqCommunity.autoJoin(store, true, false, new Join(true)));
         assertTrue(KhandaqCommunity.noteGroupKept(store, true));
-        assertFalse(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
+        assertFalse(mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
         // The person mutes it, and the profile keeps that they did.
-        assertTrue(KhandaqCommunity.noteSoundChoice(store, COMMUNITY_ROW_ID, true));
+        assertTrue(noteSoundChoice(store, COMMUNITY_ROW_ID, true));
         final ProfileStore imported = new ProfileStore(settings, TOX_ID);
         assertTrue("its row made again after an import",
-                   KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, imported));
-        assertTrue(KhandaqCommunity.mutesNewRow(COMMUNITY_ROW_ID, imported));
-        assertFalse(KhandaqCommunity.mutesNewRow(OTHER_GROUP, imported));
+                   mutesNewRow(KhandaqCommunity.CHAT_ID, imported));
+        assertTrue(mutesNewRow(COMMUNITY_ROW_ID, imported));
+        assertFalse(mutesNewRow(OTHER_GROUP, imported));
         assertFalse("kept with this profile only",
-                    KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, OTHER_TOX_ID)));
+                    mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, OTHER_TOX_ID)));
 
         // The person turns its sound on: the row made after the next import has it on.
-        assertTrue(KhandaqCommunity.noteSoundChoice(imported, COMMUNITY_ROW_ID, false));
-        assertFalse(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
+        assertTrue(noteSoundChoice(imported, COMMUNITY_ROW_ID, false));
+        assertFalse(mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
         assertFalse("nothing changes, nothing is written",
-                    KhandaqCommunity.noteSoundChoice(imported, KhandaqCommunity.CHAT_ID, false));
+                    noteSoundChoice(imported, KhandaqCommunity.CHAT_ID, false));
         // And off again: muted after the next import.
-        assertTrue(KhandaqCommunity.noteSoundChoice(imported, KhandaqCommunity.CHAT_ID, true));
-        assertTrue(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
+        assertTrue(noteSoundChoice(imported, KhandaqCommunity.CHAT_ID, true));
+        assertTrue(mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
         // The switch of another group is not the Community's.
-        assertFalse(KhandaqCommunity.noteSoundChoice(imported, OTHER_GROUP, false));
+        assertFalse(noteSoundChoice(imported, OTHER_GROUP, false));
         assertTrue(imported.keptMuted());
     }
 
@@ -600,27 +711,27 @@ public class KhandaqCommunityTest
         final Map<String, String> settings = new HashMap<>();
         final ProfileStore store = new ProfileStore(settings, TOX_ID);
         assertTrue(KhandaqCommunity.noteGroupKept(store, true));
-        assertFalse(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
+        assertFalse(mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
 
         // Muted, then left: a leave keeps the row, muted, and a join by hand takes that row again, so its switch
         // stays kept: the row made after an import is muted as that row was.
         final Map<String, String> other = new HashMap<>();
         final ProfileStore auto = new ProfileStore(other, TOX_ID);
         assertTrue(KhandaqCommunity.autoJoin(auto, true, false, new Join(true)));
-        assertTrue(KhandaqCommunity.noteSoundChoice(auto, KhandaqCommunity.CHAT_ID, true));
+        assertTrue(noteSoundChoice(auto, KhandaqCommunity.CHAT_ID, true));
         assertTrue(KhandaqCommunity.noteGroupLeft(auto, KhandaqCommunity.CHAT_ID));
         assertTrue(auto.keptMuted());
-        assertTrue(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(other, TOX_ID)));
+        assertTrue(mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(other, TOX_ID)));
 
         // Deleted: its row is gone, and its switch with it; a join by hand makes a row as for any group.
         assertTrue(KhandaqCommunity.noteRowDeleted(auto, COMMUNITY_ROW_ID));
         assertFalse(auto.keptMuted());
-        assertFalse(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, auto));
+        assertFalse(mutesNewRow(KhandaqCommunity.CHAT_ID, auto));
         assertFalse("nothing to forget", KhandaqCommunity.noteRowDeleted(auto, KhandaqCommunity.CHAT_ID));
         // Joined again by hand and muted by the person: that comes back after an import, the leave stays.
-        assertTrue(KhandaqCommunity.noteSoundChoice(auto, KhandaqCommunity.CHAT_ID, true));
+        assertTrue(noteSoundChoice(auto, KhandaqCommunity.CHAT_ID, true));
         final ProfileStore imported = new ProfileStore(other, TOX_ID);
-        assertTrue(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, imported));
+        assertTrue(mutesNewRow(KhandaqCommunity.CHAT_ID, imported));
         assertTrue(imported.left());
 
         // The row of another group is not the Community's.
@@ -643,10 +754,10 @@ public class KhandaqCommunityTest
         assertEquals(Collections.singletonList(KhandaqCommunity.CHAT_ID), store.unmuted);
         assertFalse(store.keptMuted());
         assertTrue(store.soundRestored());
-        assertFalse(KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
+        assertFalse(mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID)));
 
         // Once: the person mutes it afterwards, and that stays, after a restart too.
-        assertTrue(KhandaqCommunity.noteSoundChoice(store, KhandaqCommunity.CHAT_ID, true));
+        assertTrue(noteSoundChoice(store, KhandaqCommunity.CHAT_ID, true));
         final ProfileStore restarted = new ProfileStore(settings, TOX_ID);
         assertFalse(KhandaqCommunity.restoreSoundOnce(restarted));
         assertTrue(restarted.unmuted.isEmpty());
@@ -664,7 +775,7 @@ public class KhandaqCommunityTest
         assertFalse(KhandaqCommunity.restoreSoundOnce(store));
         assertTrue(store.unmuted.isEmpty());
         assertTrue(store.soundRestored());
-        assertTrue(KhandaqCommunity.noteSoundChoice(store, KhandaqCommunity.CHAT_ID, true));
+        assertTrue(noteSoundChoice(store, KhandaqCommunity.CHAT_ID, true));
         assertFalse(KhandaqCommunity.restoreSoundOnce(store));
         assertTrue(store.unmuted.isEmpty());
         assertTrue(store.keptMuted());
@@ -702,21 +813,27 @@ public class KhandaqCommunityTest
         final String rows = bare(method(read(JAVA + "HelperGroup.java"),
                                         "static void new_or_updated_group(long group_num, "
                                         + "String who_invited_public_key,"));
-        final int muted = rows.indexOf("conf_new.notification_silent=CommunityAutoJoin.mutesNewRow(group_identifier);");
+        // KHANDAQ (sounds v2, 30.11): the row takes the kept muted_until, and the old switch beside it.
+        final int muted = rows.indexOf("conf_new.muted_until=CommunityAutoJoin.mutesNewRow(group_identifier);"
+                                       + "conf_new.notification_silent=ChatMute.isForever(conf_new.muted_until);");
         assertTrue(muted > 0 && muted < rows.indexOf("orma.insertIntoGroupDB(conf_new);"));
 
-        final String dossier = bare(method(read(JAVA + "AirGroupDossierActivity.java"),
-                                           "private void setMuted(final boolean muted)"));
-        assertTrue(dossier.indexOf("CommunityAutoJoin.noteSoundChoice(groupId,muted);")
-                   > dossier.indexOf(".notification_silent(muted).execute();"));
+        // Every mute of a group, the dossier's, the menus' and the list's, lands in ChatMuteStore, which keeps it.
+        final String store = bare(method(read(JAVA + "ChatMuteStore.java"),
+                                         "static void set(final Kind kind, final String key, final long mutedUntil)"));
+        assertTrue(store.indexOf("CommunityAutoJoin.noteSoundChoice(key,until);")
+                   > store.indexOf("muted_until(until).notification_silent(forever).execute();"));
         final String holder = bare(read(JAVA + "GroupListHolder.java"));
-        assertTrue(holder.contains("notification_silent(this.group.notification_silent).execute();"
-                                   + "CommunityAutoJoin.noteSoundChoice(this.group.group_identifier,true);"));
-        assertTrue(holder.contains("CommunityAutoJoin.noteSoundChoice(this.group.group_identifier,false);"));
+        assertTrue(holder.contains("ChatMuteStore.set(ChatMuteStore.Kind.GROUP,this.group.group_identifier,"
+                                   + "ChatMute.FOREVER);"));
+        assertTrue(holder.contains("ChatMuteStore.set(ChatMuteStore.Kind.GROUP,this.group.group_identifier,0L);"));
+        assertTrue(bare(read(JAVA + "AirGroupDossierActivity.java")).contains(
+                "ChatMuteMenu.show(this,mute,newChatMuteMenu.Chat(ChatMuteStore.Kind.GROUP,groupId,shownMutedUntil,"
+                + "shownChatSound)"));
 
         final String auto = read(JAVA + "CommunityAutoJoin.java");
-        assertTrue(bare(method(auto, "static boolean mutesNewRow(final String groupId)")).contains(
-                "return(store!=null)&&KhandaqCommunity.mutesNewRow(groupId,store);"));
+        assertTrue(bare(method(auto, "static long mutesNewRow(final String groupId)")).contains(
+                "return(store==null)?0L:KhandaqCommunity.mutesNewRow(groupId,store,ChatMute.nowSec());"));
         assertTrue(bare(method(auto, "static void qaForgetMarks()")).contains("KhandaqCommunity.MARK_MUTED"));
         assertTrue(bare(method(auto, "static void qaForgetMarks()")).contains("KhandaqCommunity.MARK_SOUND_RESTORED"));
     }
@@ -800,8 +917,8 @@ public class KhandaqCommunityTest
         final int full = fail.indexOf("if(KhandaqCommunity.waitsForRoom(group_identifier,fail_type)){"
                                       + "CommunityAutoJoin.waitForRoom(group_number);update_group_in_friendlist(group_identifier);return;}");
         assertTrue(full > 0);
-        assertTrue(full < fail.indexOf("reconnect_group_if_disconnected(group_number,group_identifier,true);"));
-        assertTrue(full < fail.indexOf("schedule_group_join_fail_retry(group_identifier);"));
+        assertTrue(full < fail.indexOf("GroupRefusals.refused(REFUSALS_CORE,group_identifier,fail_type);"));
+        assertFalse(fail.contains("reconnect_group_if_disconnected("));
 
         // toxcore lets go of the instance, without a notice; a friend's late invitation is not taken by itself.
         final String letGo = bare(method(helper, "static void let_go_of_group_instance(final long group_num)"));
@@ -993,7 +1110,7 @@ public class KhandaqCommunityTest
         assertTrue(left > 0);
         assertTrue(left < leave.indexOf("HelperGroup.leave_group_with_notice(group_num, \"left\");"));
         assertTrue(left < leave.indexOf("set_group_group_we_left(group_identifier);"));
-        final String delete = method(list, "private static void delete_group_now(final GroupDB f2)");
+        final String delete = method(list, "static void delete_group_now(final GroupDB f2)");
         final int deleted = delete.indexOf("CommunityAutoJoin.noteGroupDeleted(f2.group_identifier);");
         assertTrue(deleted > 0);
         assertTrue(deleted < delete.indexOf("HelperGroup.leave_group_with_notice(group_num, \"bye\");"));
@@ -1095,5 +1212,47 @@ public class KhandaqCommunityTest
             }
         }
         throw new AssertionError(name + " not found from " + new File("").getAbsolutePath());
+    }
+
+    // ---- KHANDAQ (sounds v2, 30.11): muted_until (docs/SOUNDS.md, rule 11) ----
+
+    @Test
+    public void restore_sound_lifts_a_mute_for_good_and_never_one_for_a_time()
+    {
+        final Map<String, String> settings = new HashMap<>();
+        final ProfileStore store = new ProfileStore(settings, TOX_ID);
+        store.keepMutedUntil(NOW_SEC + 3600L);
+        assertFalse(KhandaqCommunity.restoreSoundOnce(store));
+        assertTrue(store.unmuted.isEmpty());
+        assertEquals(NOW_SEC + 3600L, store.keptMutedUntil());
+
+        final ProfileStore forever = new ProfileStore(new HashMap<>(), TOX_ID);
+        forever.keepMutedUntil(ChatMute.FOREVER);
+        assertTrue(KhandaqCommunity.restoreSoundOnce(forever));
+        assertEquals(Collections.singletonList(KhandaqCommunity.CHAT_ID), forever.unmuted);
+        assertEquals(0L, forever.keptMutedUntil());
+    }
+
+    @Test
+    public void the_profile_keeps_the_rows_muted_until_and_a_time_that_ran_out_applies_nothing()
+    {
+        final Map<String, String> settings = new HashMap<>();
+        final ProfileStore store = new ProfileStore(settings, TOX_ID);
+        assertTrue(KhandaqCommunity.noteSoundChoice(store, KhandaqCommunity.CHAT_ID, NOW_SEC + 60L));
+        assertFalse(KhandaqCommunity.noteSoundChoice(store, KhandaqCommunity.CHAT_ID, NOW_SEC + 60L));
+        assertEquals(Long.toString(NOW_SEC + 60L), settings.get(store.key(KhandaqCommunity.MARK_MUTED)));
+        assertEquals(NOW_SEC + 60L, KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID,
+                                                                 new ProfileStore(settings, TOX_ID), NOW_SEC));
+        assertEquals(0L, KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID, new ProfileStore(settings, TOX_ID),
+                                                      NOW_SEC + 60L));
+        assertEquals(0L, KhandaqCommunity.mutesNewRow(OTHER_GROUP, new ProfileStore(settings, TOX_ID), NOW_SEC));
+        // For good, under the mark every version reads.
+        assertTrue(KhandaqCommunity.noteSoundChoice(store, KhandaqCommunity.CHAT_ID, ChatMute.FOREVER));
+        assertEquals("true", settings.get(store.key(KhandaqCommunity.MARK_MUTED)));
+        assertEquals(ChatMute.FOREVER, KhandaqCommunity.mutesNewRow(KhandaqCommunity.CHAT_ID,
+                                                                    new ProfileStore(settings, TOX_ID), NOW_SEC));
+        assertTrue(KhandaqCommunity.noteSoundChoice(store, KhandaqCommunity.CHAT_ID, 0L));
+        assertNull(settings.get(store.key(KhandaqCommunity.MARK_MUTED)));
+        assertFalse(KhandaqCommunity.noteSoundChoice(store, OTHER_GROUP, NOW_SEC + 60L));
     }
 }

@@ -26,22 +26,25 @@ import com.zoffcc.applications.sorm.FriendList;
 import com.zoffcc.applications.sorm.GroupDB;
 import com.zoffcc.applications.sorm.RelayListDB;
 
+import androidx.annotation.Nullable;
+
+import com.zoffcc.applications.sorm.OrmaDatabase;
+
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.zoffcc.applications.trifa.HelperFiletransfer.check_auto_accept_incoming_filetransfer;
 import static com.zoffcc.applications.trifa.HelperFriend.is_friend_online_real;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
-import static com.zoffcc.applications.trifa.HelperFriend.send_pushurl_to_all_friends;
 import static com.zoffcc.applications.trifa.HelperGeneric.del_g_opts;
 import static com.zoffcc.applications.trifa.HelperGeneric.get_g_opts;
 import static com.zoffcc.applications.trifa.HelperGeneric.set_g_opts;
 import static com.zoffcc.applications.trifa.HelperGeneric.update_savedata_file_wrapper;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__use_push_service;
 import static com.zoffcc.applications.trifa.HelperGroup.is_group_we_left;
 import static com.zoffcc.applications.trifa.HelperGroup.tox_group_by_groupid__wrapper;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__allow_push_server_ntfy;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__allow_push_server_sunup;
 import static com.zoffcc.applications.trifa.MainActivity.tox_conference_invite;
 import static com.zoffcc.applications.trifa.MainActivity.tox_friend_send_lossless_packet;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_invite_friend;
@@ -360,15 +363,159 @@ public class HelperRelay
         }
     }
 
+    /*
+     * KHANDAQ (ANR, 16.12.2026; Play: "Input dispatching timed out"): on an emulator a step back to the chat list
+     * while one write held the database's one connection was an ANR, the main thread standing in
+     * MainActivity.onResume on get_g_opts of the push token. With no token stored (a phone without FCM) every
+     * resume read it again, twice; FCM hands its token over on the main thread at each start, and that read it,
+     * and wrote, there too. The stored token of a profile is kept here now, read once off the main thread; a token
+     * is applied, and the legacy one that waits for its ack read, on the token's own thread.
+     */
+    private static final Object TOKEN_LOCK = new Object();
+    /** The database whose stored token is known (guarded by TOKEN_LOCK); another profile's is read again. */
+    private static Object token_source = null;
+    /** That database's stored token, null: none (guarded by TOKEN_LOCK). */
+    private static String token_stored = null;
+    private static final AtomicBoolean token_read_asked = new AtomicBoolean(false);
+    /** The token's own thread: reads and writes of the token, in the order they were asked for. */
+    static final Executor TOKEN_THREAD = Executors.newSingleThreadExecutor(runnable -> {
+        final Thread thread = new Thread(runnable, "kq-push-token");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    /**
+     * KHANDAQ (SEC-05, R2 A6; docs/WAKE.md 2.1 P6, docs/DESIGN-spaces.md 10): the device's token while the second space
+     * runs and registers push. The second space uses it for its route id and its contacts' capabilities only: it gives
+     * no address but its route address (P4), keeps no token in its database and sends none to a relay of its own.
+     */
+    private static volatile String second_space_token = null;
+
+    /**
+     * The token the open space registers push with: the main space's own (own_push_token_load), the second space's
+     * while it registers push (PushRoutes.secondRegisters); null otherwise.
+     */
+    static String route_space_token()
+    {
+        if (Spaces.secondLive())
+        {
+            return PushRoutes.secondRegisters() ? second_space_token : null;
+        }
+        own_push_token_load();
+        return TRIFAGlobals.global_notification_token;
+    }
+
     static void own_push_token_load()
     {
+        if (Spaces.secondLive() || PushOff.off)
+        {
+            // KHANDAQ (task 18, A10; docs/DESIGN-spaces.md 10): the second space gives no token address, wakes no relay
+            // of its own and keeps no token (from R2 it registers push by route ids, route_space_token); with it closed
+            // it gets nothing. KHANDAQ (SEC-05): nor the main space at Off (PushOff).
+            TRIFAGlobals.global_notification_token = null;
+            return;
+        }
         if (TRIFAGlobals.global_notification_token == null)
         {
-            if (get_g_opts(NOTIFICATION_TOKEN_DB_KEY) != null)
+            final String stored = own_push_token_stored();
+            if (stored != null)
             {
-                TRIFAGlobals.global_notification_token = get_g_opts(NOTIFICATION_TOKEN_DB_KEY);
+                TRIFAGlobals.global_notification_token = stored;
             }
         }
+    }
+
+    /**
+     * The token stored in this profile's database, read once per profile and then kept; null: none. On the main
+     * thread one not read yet is read on the token's thread, and is null until it has been.
+     */
+    @Nullable
+    static String own_push_token_stored()
+    {
+        final OrmaDatabase db = orma;
+        if (db == null)
+        {
+            return null;
+        }
+        synchronized (TOKEN_LOCK)
+        {
+            if (token_source == db)
+            {
+                return token_stored;
+            }
+        }
+        if (SavedMessagesCopy.onMainThread())
+        {
+            read_own_push_token_later();
+            return null;
+        }
+        final String stored = get_g_opts(NOTIFICATION_TOKEN_DB_KEY);
+        synchronized (TOKEN_LOCK)
+        {
+            if (token_source == db)
+            {
+                // A token written while this read ran is the one kept.
+                return token_stored;
+            }
+            if (orma == db)
+            {
+                token_source = db;
+                token_stored = stored;
+            }
+            return stored;
+        }
+    }
+
+    /** At the profile's start, off the main thread: its stored token, so that no screen has to read it. */
+    static void read_own_push_token()
+    {
+        own_push_token_stored();
+        own_push_token_load();
+    }
+
+    private static void read_own_push_token_later()
+    {
+        if (token_read_asked.compareAndSet(false, true))
+        {
+            TOKEN_THREAD.execute(() -> {
+                token_read_asked.set(false);
+                read_own_push_token();
+            });
+        }
+    }
+
+    /** What {@code db} has stored now, written there by this class. */
+    private static void keep_own_push_token(final Object db, @Nullable final String stored)
+    {
+        synchronized (TOKEN_LOCK)
+        {
+            token_source = db;
+            token_stored = stored;
+        }
+    }
+
+    /**
+     * KHANDAQ (ANR, 16.12.2026): at each resume of the main screen, on the token's thread and not there: the token
+     * that came before the database was open and the legacy one that waits for its ack.
+     */
+    static void apply_pending_tokens_later()
+    {
+        TOKEN_THREAD.execute(() -> {
+            try
+            {
+                // KHANDAQ (0.2.56): and one that came before the database was open (kept again while it is not).
+                apply_notification_token_waiting_for_db();
+                final String waiting_for_ack = get_g_opts(NOTIFICATION_TOKEN_DB_KEY_NEED_ACK);
+                if (waiting_for_ack != null)
+                {
+                    apply_notification_token_auto(waiting_for_ack);
+                }
+            }
+            catch (Exception e)
+            {
+                Log.i(TAG, "NOTIFICATION_TOKEN_DB_KEY_NEED_ACK:EE03:" + e.getMessage());
+            }
+        });
     }
 
     /**
@@ -382,15 +529,40 @@ public class HelperRelay
     /** Apply FCM/push token silently — no user dialog (Khandaq 0.2 embedded FCM). */
     public static void apply_notification_token_auto(final String token)
     {
+        if (Spaces.secondLive())
+        {
+            // KHANDAQ (SEC-05, R2 A6): the second space registers push with the device's token while neither space is
+            // at Off, in memory only; a new one asks for a new route id (PushRoutes).
+            final String normalized = PushUrlValidator.normalizeOwnToken(token);
+            if ((normalized != null) && PushRoutes.secondRegisters() && !normalized.equals(second_space_token))
+            {
+                second_space_token = normalized;
+                PushRoutes.tokenChanged();
+            }
+            return;
+        }
+        if (PushOff.off)
+        {
+            // KHANDAQ (task 18, A10): the device's token is the main space's; the second space keeps none (10).
+            // KHANDAQ (SEC-05): at Off none is kept or given out; leaving Off gives the next (PushOff).
+            return;
+        }
         final String normalized = PushUrlValidator.normalizeOwnToken(token);
         if (normalized == null)
         {
             Log.w(TAG, "notification token rejected by whitelist");
             return;
         }
-        if (orma == null)
+        final OrmaDatabase db = orma;
+        if (db == null)
         {
             token_waiting_for_db.set(normalized);
+            return;
+        }
+        if (SavedMessagesCopy.onMainThread())
+        {
+            // KHANDAQ (ANR, 16.12.2026): FCM hands its token over on the main thread at each start.
+            TOKEN_THREAD.execute(() -> apply_notification_token_auto(normalized));
             return;
         }
 
@@ -405,12 +577,12 @@ public class HelperRelay
         try
         {
             set_g_opts(NOTIFICATION_TOKEN_DB_KEY, normalized);
+            keep_own_push_token(db, normalized);
             del_g_opts(NOTIFICATION_TOKEN_DB_KEY_NEED_ACK);
             TRIFAGlobals.global_notification_token = normalized;
-            if (PREF__use_push_service)
-            {
-                send_pushurl_to_all_friends();
-            }
+            // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P5, P6): the route id held named the old token; every friend
+            // online gets what P4 gives now (with push on, PushRoutes.sink), and a new route id is asked for.
+            PushRoutes.tokenChanged();
             send_pushtoken_to_relay();
             Log.i(TAG, "notification token auto-applied");
         }
@@ -444,15 +616,18 @@ public class HelperRelay
 
     static boolean have_own_pushurl()
     {
+        if (PushOff.off)
+        {
+            // KHANDAQ (SEC-05): at Off this phone has no address to show; one kept from before is never given.
+            return false;
+        }
         try
         {
-            if (get_g_opts(NOTIFICATION_TOKEN_DB_KEY) != null)
+            // KHANDAQ (ANR, 16.12.2026): the kept token, not a read on the profile screen's main thread.
+            final String tmp = own_push_token_stored();
+            if ((tmp != null) && (tmp.length() > 5))
             {
-                final String tmp = get_g_opts(NOTIFICATION_TOKEN_DB_KEY);
-                if (tmp.length() > 5)
-                {
-                    return true;
-                }
+                return true;
             }
         }
         catch (Exception ignored)
@@ -681,7 +856,19 @@ public class HelperRelay
 
     static void remove_own_pushurl_in_db()
     {
-        del_g_opts(NOTIFICATION_TOKEN_DB_KEY);
+        // KHANDAQ (ANR, 16.12.2026): a tap on the profile screen; the row goes on the token's thread.
+        final OrmaDatabase db = orma;
+        if (db == null)
+        {
+            return;
+        }
+        keep_own_push_token(db, null);
+        TOKEN_THREAD.execute(() -> {
+            if (orma == db)
+            {
+                del_g_opts(NOTIFICATION_TOKEN_DB_KEY);
+            }
+        });
     }
 
     static void send_pushtoken_to_relay()

@@ -22,6 +22,7 @@
 #include "src/core/toxfilepause.h"
 #include "src/core/toxfileprogress.h"
 
+#include <QDateTime>
 #include <QString>
 #include <memory>
 #include <QCryptographicHash>
@@ -119,11 +120,85 @@ struct ToxFile
      */
     bool refusedHere = false;
     /**
+     * KHANDAQ (inbox #36): its sender cancelled this file of theirs before it was whole here
+     * (their CANCEL), so its entry says so instead of "The download stopped". For this run of the
+     * app only: the history keeps no word of who stopped a file; an offer of it again is a new
+     * ToxFile, without it.
+     */
+    bool cancelledThere = false;
+    /**
+     * KHANDAQ (task 31, the audit of MSG-34, D3): of theirs, the person chose where it goes
+     * (Save as), so it is theirs wherever they put it: at the end of its message the app takes it
+     * from nowhere (the owner, 13.12.2026: only a file the app left as it left it goes).
+     * KHANDAQ (15.12.2026): an interrupted one keeps it in its row (History::setFileUnderway), also
+     * across a start, and an offer of it again goes on with it (Air::OfferPlan::goOnPlaceChosen).
+     */
+    bool placeChosen = false;
+    /**
+     * KHANDAQ (MED-20, docs/LARGE-FILES.md section 11.2): of a member, read from the history as
+     * interrupted: it was under way when the app was closed, and nothing of it was kept across the
+     * start (ChatHistory::onFileUpdated marks a file of a group under way so in its row).
+     */
+    bool stoppedAtClose = false;
+    /**
      * KHANDAQ (0.2.57): a file of a group that a member relayed (history sync) instead of its
      * sender: toxcore vouches for nobody, so the key its entry names is what that member says. It
      * is never taken for ours, and a Report on it names no author.
      */
     bool relayed = false;
+    /**
+     * KHANDAQ (05.12.2026, K-01): of a relayed file, the member who relayed it is not the author it
+     * names (Air::relayProvesAuthor): its entry says "Author not confirmed", as a relayed text's
+     * does and as on iOS; the history keeps it so (History::addNewFileMessage). A file that only
+     * its author relayed names them.
+     */
+    bool authorUnconfirmed = false;
+    /**
+     * KHANDAQ (inbox #137, 04.12.2026): of a relayed file (the history sync, the history for new
+     * members), the time on its row, as the member who relayed it gives it; invalid for any other.
+     * Its entry and its row in the history stand at that time (entryTime), among the texts of
+     * then, as on Android and iOS.
+     */
+    QDateTime relayedTime;
+    /**
+     * KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12): of a file of a group, when it was sent, as
+     * its packets say: of ours, when we sent it, the time of its entry and its row; of a member's
+     * that came live, when its first packet says, never later than it came, which its entry shows
+     * (shownTime) while it stands at when it came. Invalid for none, and for every other file.
+     */
+    QDateTime sentTime;
+    /**
+     * The time a new entry of the file and its row in the history take: relayedTime, of ours its
+     * sentTime, or now.
+     */
+    QDateTime entryTime() const;
     /** KHANDAQ (0.2.57): of a file of the person, what tells the file it goes to (Stamp). */
     Stamp stamp;
+    /**
+     * KHANDAQ (task 14): of ours, when toxcore last took its offer, in ms since the epoch; -1
+     * before. A cancel within 10 s of it, before a byte, is an earlier Android refusing its size
+     * (Air::LargeFiles::cancelledByTheirLimit).
+     */
+    qint64 offeredAtMs = -1;
+    /**
+     * KHANDAQ (inbox #106, task 14): a file of a member of Khandaq Community that is here already,
+     * held until Show. For this run only: the history keeps no word of it, and an entry of it read
+     * again from there waits for Accept, which fetches it. KHANDAQ (X-5): nothing holds such a
+     * file since 10.12.2026 (docs/LARGE-FILES.md section 2), so nothing sets this.
+     */
+    bool held = false;
+    /**
+     * KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): ours, and the person here
+     * cancelled it (not its receiver): an ask for it again is not answered
+     * (Widget::onFileAskedAgain).
+     */
+    bool cancelledHere = false;
+    /**
+     * KHANDAQ (28.11.2026): the head of the reply the file was sent as (Air::FileReply), which its
+     * entry draws as a quote over it; empty for a file sent as no reply. Ours carries it from the
+     * send on and goes with it each time the file is offered (packet 191); one of the person or of a
+     * member takes it when their 191 or 0x45 comes. The history row keeps no place for it: the
+     * entry store keeps it (Air::EntryMarksStore::fileReply).
+     */
+    QString replyHeader;
 };

@@ -27,42 +27,32 @@
         <item quantity="other">جهات الاتصال المتصلة التي سنطلب منها إدخالك: %1$d. للمجموعات المفتوحة فقط.</item>
     </plurals>
     <!-- Advanced settings rows (stage 3b): titles and summaries in plain words, for the keys of pref_general.xml -->
-    <string name="air_pref_font_size_title">حجم النص في المحادثات</string>
-    <string name="air_pref_font_size_summary">حجم نص الرسائل في المحادثات. أما بقية Khandaq فتتبع حجم النص المضبوط في الهاتف.</string>
     <string name="air_pref_incognito_title">لوحة المفاتيح المتخفية</string>
     <string name="air_pref_incognito_summary">تطلب من لوحة المفاتيح ألا تتعلم مما تكتبه في الرسائل، والالتزام بذلك يعود إلى لوحة المفاتيح.</string>
     <string name="air_pref_screenshots_title">منع لقطات الشاشة</string>
     <string name="air_pref_screenshots_summary">لا تظهر قائمة المحادثات والمحادثات والمكالمات في لقطات الشاشة وتسجيلاتها، وتبدو فارغة في التطبيقات الأخيرة.</string>
     <string name="air_pref_page_size_title">الرسائل في الصفحة</string>
     <string name="air_pref_page_size_summary">تعرض المحادثة هذا العدد من الرسائل في كل مرة، والأقدم منها بلمسة. القيمة 0 تعرضها كلها دفعة واحدة، وقد يبطئ ذلك المحادثات الطويلة.</string>
-    <string name="air_pref_group_notes_title">إظهار الانضمام والمغادرة</string>
-    <string name="air_pref_group_notes_summary">في محادثات المجموعات يظهر سطر عندما ينضم أحد أو يغادر أو يغيّر اسمه.</string>
-    <string name="air_pref_irc_name_1_title">أول اسم IRC مخفي</string>
-    <string name="air_pref_irc_name_2_title">ثاني اسم IRC مخفي</string>
-    <string name="air_pref_irc_name_3_title">ثالث اسم IRC مخفي</string>
-    <string name="air_pref_irc_name_1_summary">في مجموعة فيها جسر IRC تُخفى الرسائل التي ينقلها من هذا الاسم. اتركه فارغًا إذا لم تستخدم جسرًا.</string>
-    <string name="air_pref_irc_name_more_summary">اسم آخر لإخفائه، أو اتركه فارغًا.</string>
-    <string name="air_pref_accept_pictures_title">قبول الصور تلقائيًا</string>
-    <string name="air_pref_accept_pictures_summary">تُنزَّل الصور حتى 12 م.ب دون سؤال.</string>
-    <string name="air_pref_accept_videos_title">قبول الفيديو تلقائيًا</string>
-    <string name="air_pref_accept_videos_summary">تُنزَّل مقاطع الفيديو حتى 200 م.ب دون سؤال.</string>
-    <string name="air_pref_accept_files_title">قبول كل الملفات تلقائيًا</string>
-    <string name="air_pref_accept_files_summary">يُنزَّل أي ملف حتى 200 م.ب دون سؤال، وهذا يستهلك مساحة التخزين والبيانات.</string>
+    <string name="air_pref_group_notes_title">رسائل النظام في المجموعات</string>
+    <string name="air_pref_group_notes_summary">من انضم أو غادر أو غيّر اسمه</string>
+    <string name="air_settings_attachments_note">الملفات التي لا تُنزَّل تلقائيًا تنتظر «قبول» في المحادثة.</string>
     <string name="air_pref_share_in_title">المشاركة من تطبيقات أخرى</string>
     <string name="air_pref_share_in_summary">يتيح إرسال الصور والملفات إلى محادثة من قائمة المشاركة في تطبيق آخر.</string>
     <string name="air_pref_open_out_title">فتح الملفات في تطبيقات أخرى</string>
     <string name="air_pref_open_out_summary">يُفتح الملف المستلم مباشرة في تطبيق آخر دون حفظه في الهاتف أولًا. وقد يتمكن تطبيق ضار حينها من قراءة ملفات أخرى يحفظها Khandaq مشفّرة.</string>
     <string name="air_pref_screen_off_title">إطفاء الشاشة عند الأذن</string>
     <string name="air_pref_screen_off_summary">أثناء المكالمة الصوتية تنطفئ الشاشة حين يكون الهاتف عند أذنك. إذا لم تعد تضيء بعد ذلك، أوقف هذا الخيار: ستصبح الشاشة فارغة فقط.</string>
+    <string name="air_pref_echo_title">إلغاء الصدى</string>
+    <string name="air_pref_echo_summary">يزيل صوت السماعة من الميكروفون حتى لا يسمع الطرف الآخر صوته. يسري من المكالمة التالية.</string>
     <string name="air_pref_auto_level_title">مستوى الميكروفون التلقائي</string>
-    <string name="air_pref_auto_level_summary">يرفع الصوت الخافت تلقائيًا في المكالمات. إذا بدا الصوت مشوّهًا، أوقف هذا الخيار.</string>
+    <string name="air_pref_auto_level_summary">يرفع الصوت الخافت تلقائيًا في المكالمات. إذا بدا الصوت مشوّهًا، أوقف هذا الخيار. يسري من المكالمة التالية.</string>
     <string name="air_pref_mic_boost_title">تقوية الميكروفون</string>
     <string name="air_pref_mic_boost_summary">تجعل صوتك أعلى في المكالمات إذا كان الميكروفون خافتًا. القيمة 1 تعني بلا تقوية.</string>
     <string name="air_pref_boost_lowers_title">التقوية تخفض الصوت</string>
     <string name="air_pref_boost_lowers_summary">لميكروفون عالٍ جدًا: تجعل التقوية أعلاه صوتك أخفض بدل أن ترفعه.</string>
-    <string name="air_pref_noise_title">تقليل ضوضاء الخلفية</string>
-    <string name="air_pref_noise_summary">يزيل من صوتك في المكالمات ضوضاء الخلفية مثل حركة المرور أو المروحة. يستهلك البطارية أكثر قليلًا.</string>
-    <string name="air_pref_call_quality_title">جودة صوت المكالمات</string>
+    <string name="air_pref_noise_title">تقليل الضوضاء</string>
+    <string name="air_pref_noise_summary">يزيل من صوتك في المكالمات ضوضاء الخلفية مثل حركة المرور أو المروحة. يستهلك البطارية أكثر قليلًا. يسري من المكالمة التالية.</string>
+    <string name="air_pref_call_quality_title">جودة الصوت</string>
     <string name="air_pref_call_quality_summary">الجودة الأعلى أوضح صوتًا وتستهلك بيانات أكثر. تسري من المكالمة التالية.</string>
     <string name="air_pref_swap_colours_title">تبديل ألوان الكاميرا</string>
     <string name="air_pref_swap_colours_summary">إذا ظهر الفيديو منك بألوان خاطئة، كبشرة زرقاء، فبدّل هذا الخيار.</string>
@@ -80,24 +70,71 @@
     <string name="air_pref_camera_fps_summary">يطلب من الكاميرا 15 إطارًا في الثانية. في بعض الهواتف قد يُغلق Khandaq حينها عند تشغيل الكاميرا.</string>
     <string name="air_pref_direct_only_title">اتصالات مباشرة فقط</string>
     <string name="air_pref_direct_only_summary">يتصل Khandaq مباشرة فقط ولا يمر عبر خادم وسيط، فلا يمكن الوصول إلى جهات الاتصال في الشبكات التي تغلق الطريق المباشر. يسري عند تشغيل Khandaq في المرة القادمة.</string>
+    <string name="air_pref_udp_title">استخدام UDP</string>
+    <string name="air_pref_ipv6_title">استخدام IPv6</string>
+    <string name="air_pref_lan_title">البحث عن جهات الاتصال في الشبكة المحلية</string>
+    <string name="air_pref_network_next_start">يسري عند تشغيل Khandaq في المرة القادمة.</string>
+    <string name="air_pref_udp_proxy">متوقف ما دام الوكيل مضبوطًا: الوكيل ينقل TCP فقط.</string>
     <string name="air_pref_tor_title">الاتصال عبر Tor</string>
     <string name="air_pref_tor_summary">تمر بياناتك عبر شبكة Tor، فلا ترى جهات الاتصال عنوانك على الإنترنت. يحتاج إلى تطبيق Orbot، وهو أبطأ، ويسري عند تشغيل Khandaq في المرة القادمة.</string>
+    <!-- KHANDAQ (RU 2026-11, C7): the user's own SOCKS5 proxy (SocksProxy) -->
+    <string name="air_pref_own_proxy_title">الاتصال عبر وكيلك الخاص</string>
+    <string name="air_pref_own_proxy_type_title">نوع الوكيل</string>
+    <string name="air_pref_own_proxy_summary">يتصل Khandaq عبر وكيل تشغّله بنفسك، مثل المنفذ المحلي لتطبيق v2rayNG أو NekoBox أو Hiddify، وعندها عبر الخوادم الوسيطة فقط. يجب ألا يطلب الوكيل كلمة مرور. يسري عند تشغيل Khandaq في المرة القادمة.</string>
+    <string name="air_pref_own_proxy_host_title">عنوان الوكيل</string>
+    <string name="air_pref_own_proxy_host_summary">عنوان IP، مثل 127.0.0.1 لتطبيق على هذا الهاتف. لا يُقبل الاسم: فالبحث عنه يتجاوز الوكيل.</string>
+    <string name="air_pref_own_proxy_port_title">منفذ الوكيل</string>
+    <string name="air_pref_own_proxy_port_summary">المنفذ الذي يعرضه تطبيق الوكيل، من 1 إلى 65535.</string>
+    <string name="air_pref_own_proxy_needs_address">أدخل عنوان الوكيل أولًا: عنوان IP مثل 127.0.0.1.</string>
+    <string name="air_pref_own_proxy_bad_host">هذا ليس عنوان IP. أدخل عنوانًا مثل 127.0.0.1 أو ::1، فالاسم لا يُقبل لأن البحث عنه يتجاوز الوكيل.</string>
+    <string name="air_pref_own_proxy_bad_port">أدخل منفذًا من 1 إلى 65535.</string>
+    <string name="air_pref_own_proxy_tor_on">تم تفعيل Tor. يتصل Khandaq عبر وكيل واحد في كل مرة: أوقف Tor أولًا.</string>
+    <string name="air_pref_tor_own_proxy_on">وكيلك الخاص مفعّل. يتصل Khandaq عبر وكيل واحد في كل مرة: أوقفه أولًا.</string>
+    <string name="air_pref_direct_only_proxy_on">تم تفعيل Tor أو وكيلك الخاص. عبر الوكيل يتصل Khandaq عبر خادم وسيط فقط، لا مباشرة: أوقف الوكيل أولًا.</string>
+    <string name="air_pref_proxy_direct_only_on">تم تفعيل «اتصالات مباشرة فقط». عبر الوكيل يتصل Khandaq عبر خادم وسيط فقط، لا مباشرة: أوقف هذا الخيار أولًا.</string>
+    <!-- KHANDAQ (task 45, NET-08; docs/NETWORK.md rules 53 to 61): the person's own bootstrap nodes, Network, row 6 -->
+    <string name="air_own_nodes_title">عقد الدخول</string>
+    <string name="air_own_nodes_value_built_in">المدمجة</string>
+    <string name="air_own_nodes_value_yours_first">عقدك، ثم المدمجة</string>
+    <string name="air_own_nodes_value_yours_only">عقدك فقط</string>
+    <string name="air_own_nodes_note">يدخل Khandaq شبكة Tox عبر عقدك (عقد bootstrap في Tox) قبل العقد المدمجة. وبعد الدخول يتواصل مع عقد أخرى ومع الخوادم الوسيطة لجهات اتصالك، كما يفعل Tox.</string>
+    <string name="air_own_nodes_only_mine">عقدي فقط</string>
+    <string name="air_own_nodes_only_mine_line">يدخل Khandaq الشبكة عبر عقدك فقط، ولا يدخلها أبدًا عبر العقد المدمجة. إذا لم تستجب أي عقدة من عقدك، يبقى Khandaq غير متصل. يسري عند تشغيل Khandaq في المرة القادمة.</string>
+    <string name="air_own_nodes_add">إضافة عقدة</string>
+    <string name="air_own_nodes_address">العنوان</string>
+    <string name="air_own_nodes_address_hint">IPv4 أو IPv6 أو اسم</string>
+    <string name="air_own_nodes_port">المنفذ</string>
+    <string name="air_own_nodes_key">المفتاح العام</string>
+    <string name="air_own_nodes_key_hint">64 حرفًا، من 0 إلى 9 ومن A إلى F</string>
+    <string name="air_own_nodes_tcp_port">منفذ TCP</string>
+    <string name="air_own_nodes_tcp_port_hint">فارغ: مثل «المنفذ»</string>
+    <string name="air_own_nodes_bad_address">أدخل عنوان IP أو اسمًا، مثل 203.0.113.5 أو node.example.org.</string>
+    <string name="air_own_nodes_address_name">مع وكيلك الخاص أدخل عنوان IP: فالبحث عن الاسم يتجاوز الوكيل.</string>
+    <string name="air_own_nodes_bad_port">أدخل منفذًا من 1 إلى 65535.</string>
+    <string name="air_own_nodes_bad_key">أدخل المفتاح: 64 حرفًا، من 0 إلى 9 ومن A إلى F.</string>
+    <string name="air_own_nodes_same">هذه العقدة موجودة في القائمة بالفعل.</string>
+    <string name="air_own_nodes_full">8 عقد على الأكثر. احذف واحدة لتضيف أخرى.</string>
+    <string name="air_own_nodes_state_connected">متصلة</string>
+    <string name="air_own_nodes_state_trying">جارٍ الاتصال</string>
+    <string name="air_own_nodes_state_no_answer">لا تستجيب</string>
+    <string name="air_own_nodes_state_name_not_found">لم يُعثر على الاسم</string>
+    <string name="air_own_nodes_state_udp">تُستخدم لـ UDP</string>
+    <string name="air_own_nodes_state_ipv6_off">غير مستخدمة: IPv6 مُعطَّل.</string>
+    <string name="air_own_nodes_state_name_proxy">غير مستخدمة: الاسم لا يمر عبر وكيلك الخاص.</string>
+    <string name="air_own_nodes_delete_question">حذف هذه العقدة؟</string>
+    <string name="air_own_nodes_delete_last_question">حذف آخر عقدة لك؟ سيعود Khandaq إلى العقد المدمجة.</string>
+    <string name="air_own_nodes_none_answers">لا تستجيب أي عقدة من عقدك، ولا يستخدم Khandaq سواها. تحقق من العقد أو أوقف «عقدي فقط».</string>
     <string name="air_pref_start_after_restart_title">البدء بعد إعادة تشغيل الهاتف</string>
     <string name="air_pref_start_after_restart_summary">يفتح Khandaq بعد إعادة تشغيل الهاتف على Android 9 والإصدارات الأقدم. لا يسمح Android 10 والإصدارات الأحدث بذلك: افتح Khandaq مرة بعد إعادة التشغيل.</string>
+    <!-- KHANDAQ (task 19C, SYS-04): Advanced > System, the battery exemption asked for again. -->
+    <string name="air_pref_background_work">العمل في الخلفية</string>
+    <string name="air_pref_background_work_on">مسموح: تصل الرسائل الجديدة فورًا.</string>
+    <string name="air_pref_background_work_off">قد يوقف Android تطبيق Khandaq مؤقتًا لتوفير البطارية، فتصل الرسائل الجديدة متأخرة.</string>
     <!-- The shown choices of the Advanced lists; their stored values stay the arrays of strings.xml -->
-    <string-array name="air_pref_font_size_entries">
-        <item>الأصغر</item>
-        <item>صغير</item>
-        <item>افتراضي</item>
-        <item>كبير</item>
-        <item>أكبر</item>
-        <item>كبير جدًا</item>
-        <item>الأكبر</item>
-    </string-array>
     <string-array name="air_pref_call_quality_entries">
-        <item>منخفضة</item>
-        <item>عادية</item>
         <item>عالية</item>
+        <item>متوسطة</item>
+        <item>منخفضة</item>
     </string-array>
     <string-array name="air_pref_picture_format_entries">
         <item>القياسي</item>
@@ -106,10 +143,30 @@
     <string-array name="air_pref_resolution_entries">
         <item>عادية</item>
         <item>عالية الدقة (HD)</item>
-        <item>عالية الدقة الكاملة (Full HD)</item>
     </string-array>
     <!-- Testers' ideas (0.2.67): Settings > Privacy, what this phone tells others; the desktop's words for typing -->
     <string name="air_privacy_read_receipts">إرسال إشعارات القراءة</string>
     <string name="air_privacy_read_receipts_note">عند الإيقاف لا يرى الآخرون أنك قرأت رسائلهم.</string>
     <string name="air_privacy_typing">إظهار أنني أكتب</string>
+    <string name="air_privacy_online_seen">من يرى أنني متصل</string>
+    <string name="air_privacy_online_seen_everyone">الجميع</string>
+    <string name="air_privacy_online_seen_contacts">جهات اتصالي</string>
+    <string name="air_privacy_online_seen_nobody">لا أحد</string>
+    <string name="air_privacy_online_seen_note">لن تُظهر تطبيقات Khandaq لدى جهات اتصالك وأعضاء مجموعاتك أنك متصل. ومع ذلك ترى جهات اتصالك متى تصلك رسائلها، وقد تُظهر ذلك الإصدارات القديمة من Khandaq وتطبيقات Tox الأخرى. وهذا متبادل: لن ترى أنت أيضًا متى يكون من أخفيت ذلك عنهم متصلين.</string>
+    <!-- KHANDAQ (task 19C, SET-07): Settings, Language, the first choice: the phone's language, in the theme's words. -->
+    <string name="air_settings_language_system">حسب النظام</string>
+    <!-- KHANDAQ (task 19C, G-28): sections of Settings that open a screen each (design/DESIGN.md); Debugging only in debug builds. -->
+    <string name="air_settings_data_storage">البيانات والتخزين</string>
+    <string name="air_settings_calls">المكالمات</string>
+    <string name="air_settings_startup">التشغيل</string>
+    <string name="air_settings_help">المساعدة</string>
+    <string name="air_settings_debug">تصحيح الأخطاء</string>
+    <!-- KHANDAQ (task 18, A6): Settings, Notifications, Notification content: the four levels of DESIGN-spaces.md 9.2, in the desktop's words, and what No text says of a file. -->
+    <string name="air_settings_notify_level">محتوى الإشعارات</string>
+    <string name="air_notify_level_off">متوقفة</string>
+    <string name="air_notify_level_no_text">بلا نص</string>
+    <string name="air_notify_level_no_sender">بلا اسم المرسل</string>
+    <string name="air_notify_level_normal">عادية</string>
+    <string name="air_settings_notify_level_note">«بلا نص» يذكر من كتب دون الكلمات. «بلا اسم المرسل» يُظهر الكلمات دون الاسم أو المجموعة أو الصورة، مع أن الكلمات نفسها قد تدل على كاتبها. «متوقفة» لا تُظهر شيئًا لهذا الملف الشخصي.</string>
+    <string name="air_notify_new_file">ملف جديد</string>
 </resources>

@@ -36,6 +36,17 @@ public:
      * into the field to edit, and returns whether it did. Otherwise the last text comes back.
      */
     void setEditLastHandler(std::function<bool()> handler);
+    /**
+     * KHANDAQ (parity 28.11.2026, Android #238): whether the field holds nothing but white space,
+     * read from its start up to the first char that is not; the handlers of each key asked the
+     * whole text for that.
+     */
+    bool isBlank() const;
+    /**
+     * KHANDAQ (parity 28.11.2026): the first length chars of toPlainText(), read without the rest
+     * of the text; all of it when it is shorter.
+     */
+    QString textStart(int length) const;
 
     /** What a paste brings into the field, in the order it is tried. */
     enum class PasteKind
@@ -69,10 +80,20 @@ protected:
     void keyPressEvent(QKeyEvent* event) final;
     void insertFromMimeData(const QMimeData* source) override;
     void resizeEvent(QResizeEvent* event) final;
+    /**
+     * KHANDAQ (task 16, design/DESIGN.md "Typography"): a new font, the type of message text at the message size,
+     * reaches the placeholder too and the height of the field.
+     */
+    void changeEvent(QEvent* event) final;
 
 private:
-    void retranslateUi();
     void updateHeightForContent();
+    /**
+     * KHANDAQ (task 27, docs/DESIGN-emoji.md): a removed emoji typed with the system's emoji picker or
+     * pasted does not stay in the field: the text becomes EmojiRules::typed of it, the caret where it
+     * was. Not while an input method composes.
+     */
+    void keepTypedEmoji();
     bool tryHandlePaste(const QMimeData* mimeData);
 
 private:

@@ -16,6 +16,8 @@ class FriendsTabCoordinator: ActiveSessionNavigationCoordinator {
     weak var delegate: FriendsTabCoordinatorDelegate?
 
     fileprivate weak var toxManager: OCTManager!
+    /// The screen that presented your own QR page (New contact, on whichever stack it was pushed), which takes it away.
+    fileprivate weak var ownQRHost: UIViewController?
 
     /// `navigationController`: on the phone the stack is shared with the Air screen at its root.
     init(theme: Theme, toxManager: OCTManager, navigationController: UINavigationController? = nil) {
@@ -36,8 +38,10 @@ class FriendsTabCoordinator: ActiveSessionNavigationCoordinator {
         installRootViewController(controller)
     }
 
-    /// "New contact" (E11), with an ID already filled in when it came from the Air command line.
-    func showAddFriend(prefilledAddress: String?, animated: Bool) {
+    /// "New contact" (E11), with an ID already filled in when it came from the Air command line. KHANDAQ (redesign v2,
+    /// the tabs): `navigation` is the stack it opens on, the tab Contacts' for the page's New contact; the stack of
+    /// Chats otherwise.
+    func showAddFriend(prefilledAddress: String?, animated: Bool, on navigation: UINavigationController? = nil) {
         let controller = AirNewContactController(
             submanagerFriends: toxManager.friends,
             submanagerObjects: toxManager.objects,
@@ -47,7 +51,7 @@ class FriendsTabCoordinator: ActiveSessionNavigationCoordinator {
         )
         controller.delegate = self
 
-        navigationController.pushViewController(controller, animated: animated)
+        (navigation ?? navigationController).pushViewController(controller, animated: animated)
     }
 
     func showRequest(_ request: OCTFriendRequest, animated: Bool) {
@@ -80,7 +84,7 @@ extension FriendsTabCoordinator: FriendListControllerDelegate {
         let controller = QRViewerController(theme: theme, text: text)
         controller.delegate = self
 
-        let toPresent = UINavigationController(rootViewController: controller)
+        let toPresent = KhandaqNavigationController(rootViewController: controller)
 
         navigationController.present(toPresent, animated: true, completion: nil)
     }
@@ -88,16 +92,19 @@ extension FriendsTabCoordinator: FriendListControllerDelegate {
 
 extension FriendsTabCoordinator: QRViewerControllerDelegate {
     func qrViewerControllerDidFinishPresenting() {
-        navigationController.dismiss(animated: true, completion: nil)
+        // New contact may stand on the stack of Contacts, not this one: it takes away the code it presented.
+        let host = ownQRHost ?? navigationController
+        ownQRHost = nil
+        host.dismiss(animated: true, completion: nil)
     }
 }
 
 extension FriendsTabCoordinator: FriendCardControllerDelegate {
     func friendCardControllerChangeNickname(_ controller: FriendCardController, forFriend friend: OCTFriend) {
         let title = String(localized: "nickname")
-        let defaultValue = friend.nickname
+        let defaultValue = friend.cleanName
 
-        let textController = TextEditController(theme: theme, title: title, defaultValue: defaultValue, changeTextHandler: {
+        let textController = TextEditController(theme: theme, title: title, defaultValue: defaultValue, validatesName: true, changeTextHandler: {
             [unowned self] newValue -> Void in
             self.toxManager.objects.change(friend, nickname: newValue)
 
@@ -147,6 +154,20 @@ extension FriendsTabCoordinator: AirNewContactControllerDelegate {
     func newContactDidFinish(_ controller: AirNewContactController) {
         navigationController.popViewController(animated: true)
     }
+
+    /// KHANDAQ (redesign v2, C08; main 17.12, DECISIONS-W1): your own QR page full screen at full brightness, as My
+    /// profile and the profile card of Settings open it.
+    func newContactShowOwnQR(_ controller: AirNewContactController) {
+        guard controller.presentedViewController == nil,
+              let viewer = QRViewerController.ownCode(theme: theme, user: toxManager.user, brightness: AirMainScreenBrightness()) else {
+            return
+        }
+        viewer.delegate = self
+        let navigation = KhandaqNavigationController(rootViewController: viewer)
+        navigation.modalPresentationStyle = .fullScreen
+        ownQRHost = controller
+        controller.present(navigation, animated: true, completion: nil)
+    }
 }
 
 extension FriendsTabCoordinator: AddFriendControllerDelegate {
@@ -193,7 +214,7 @@ private extension FriendsTabCoordinator {
             self.navigationController.dismiss(animated: true, completion: nil)
         }
 
-        let scannerNavCon = UINavigationController(rootViewController: scanner)
+        let scannerNavCon = KhandaqNavigationController(rootViewController: scanner)
         navigationController.present(scannerNavCon, animated: true, completion: nil)
     }
 }

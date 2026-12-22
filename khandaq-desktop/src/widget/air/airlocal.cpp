@@ -21,16 +21,27 @@
 
 #include "src/core/toxpk.h"
 #include "src/model/air/aircommunity.h"
-#include "src/model/friend.h"
-#include "src/model/status.h"
+#include "src/model/air/airgroupcontact.h"
+#include "src/model/air/airmodel.h"
+#include "src/model/air/airnewmemberhistory.h"
+#include "src/model/air/airsounds.h"
 #include "src/persistence/settings.h"
 
 #include <QDebug>
+#include <QSet>
 
 namespace {
-/** An hour mark only changes when a new clock hour starts; a minute is close enough. */
-constexpr int tickMs = 60 * 1000;
 constexpr int saveDelayMs = 2000;
+
+/**
+ * KHANDAQ (29.11.2026): an offer past its keep goes at the next keep (keepContactOffer prunes):
+ * until then it neither goes nor waits.
+ */
+bool waitsStill(const Air::LocalStore::ContactOffer& offer)
+{
+    return offer.waiting
+           && offer.date >= QDateTime::currentMSecsSinceEpoch() - Air::contactOfferKeepMs;
+}
 } // namespace
 
 AirLocal::AirLocal(Settings& settings_, QObject* parent)
@@ -48,10 +59,6 @@ AirLocal::AirLocal(Settings& settings_, QObject* parent)
         save();
     }
 
-    ticker.setInterval(tickMs);
-    connect(&ticker, &QTimer::timeout, this, &AirLocal::markOnlineFriends);
-    ticker.start();
-
     saveLater.setSingleShot(true);
     saveLater.setInterval(saveDelayMs);
     connect(&saveLater, &QTimer::timeout, this, &AirLocal::save);
@@ -66,20 +73,14 @@ AirLocal::~AirLocal()
     }
 }
 
-void AirLocal::watchFriend(Friend& frnd)
-{
-    const QString key = frnd.getPublicKey().toString();
-    friends.insert(key, &frnd);
-    connect(&frnd, &Friend::statusChanged, this, [this, &frnd] { onStatus(frnd); });
-    connect(&frnd, &QObject::destroyed, this, [this, key] { friends.remove(key); });
-    onStatus(frnd);
-}
-
 void AirLocal::forget(const ToxPk& publicKey)
 {
     const QString key = publicKey.toString();
     const int waiting = store.requests().size() + store.invites().size();
-    if (!store.forget(key)) {
+    const bool forgotten = store.forget(key);
+    // KHANDAQ (01.12.2026): the members they were met as in groups stay (LocalStore::forget), and a
+    // group screen showing one of them as this contact hears of it all the same.
+    if (!forgotten && store.membersOfContact(key).isEmpty()) {
         return;
     }
     if (store.requests().size() + store.invites().size() != waiting) {
@@ -89,19 +90,9 @@ void AirLocal::forget(const ToxPk& publicKey)
     noteChange(publicKey);
 }
 
-QSet<qint64> AirLocal::hours(const ToxPk& publicKey) const
-{
-    return store.hours(publicKey.toString());
-}
-
-QDateTime AirLocal::onlineSince(const ToxPk& publicKey) const
-{
-    return store.onlineSince(publicKey.toString());
-}
-
 bool AirLocal::isMuted(const ToxPk& publicKey) const
 {
-    return store.isMuted(publicKey.toString());
+    return Air::Sounds::mutedAt(mutedUntil(publicKey), QDateTime::currentSecsSinceEpoch());
 }
 
 void AirLocal::setMuted(const ToxPk& publicKey, bool muted)
@@ -109,6 +100,57 @@ void AirLocal::setMuted(const ToxPk& publicKey, bool muted)
     if (store.setMuted(muted, publicKey.toString())) {
         noteChange(publicKey);
     }
+}
+
+qint64 AirLocal::mutedUntil(const ToxPk& publicKey) const
+{
+    return store.mutedUntil(publicKey.toString());
+}
+
+void AirLocal::setMutedUntil(const ToxPk& publicKey, qint64 until)
+{
+    if (store.setMutedUntil(until, publicKey.toString())) {
+        noteChange(publicKey);
+    }
+}
+
+QString AirLocal::chatSound(const ToxPk& publicKey) const
+{
+    return store.chatSound(publicKey.toString());
+}
+
+void AirLocal::setChatSound(const ToxPk& publicKey, const QString& sound)
+{
+    if (store.setChatSound(sound, publicKey.toString())) {
+        noteChange(publicKey);
+    }
+}
+
+int AirLocal::unreadCount(const QString& key) const
+{
+    return store.unreadCount(key);
+}
+
+QDateTime AirLocal::unreadSince(const QString& key) const
+{
+    return store.unreadSince(key);
+}
+
+void AirLocal::setUnread(const QString& key, int count, const QDateTime& firstAt)
+{
+    // Written with the other marks, a moment after the last change; nobody else reads it.
+    if (store.setUnread(key, count, firstAt)) {
+        saveLater.start();
+    }
+}
+
+bool AirLocal::dropUnreadAt(const QString& key, qint64 messageMs, qint64 slackMs)
+{
+    if (!store.dropUnreadAt(key, messageMs, slackMs)) {
+        return false;
+    }
+    saveLater.start();
+    return true;
 }
 
 QDateTime AirLocal::verifiedAt(const ToxPk& publicKey) const
@@ -121,6 +163,19 @@ void AirLocal::setVerified(const ToxPk& publicKey, bool verified)
     const QDateTime at = verified ? QDateTime::currentDateTime() : QDateTime();
     if (store.setVerified(at, publicKey.toString())) {
         noteChange(publicKey);
+    }
+}
+
+QString AirLocal::contactAddress(const ToxPk& publicKey) const
+{
+    return store.contactAddress(publicKey.toString());
+}
+
+void AirLocal::keepContactAddress(const QString& address)
+{
+    if (store.keepContactAddress(address)) {
+        noteChange(ToxPk(address.left(Air::toxKeyHexLength)));
+        emit memberContactsChanged();
     }
 }
 
@@ -196,6 +251,13 @@ void AirLocal::removeRequest(const ToxPk& publicKey)
     }
 }
 
+void AirLocal::declineRequest(const ToxPk& publicKey)
+{
+    if (store.declineRequest(publicKey.toString())) {
+        saveRequests();
+    }
+}
+
 void AirLocal::acceptRequest(const ToxPk& publicKey)
 {
     if (store.acceptRequest(publicKey.toString())) {
@@ -241,8 +303,13 @@ QVector<Air::LocalStore::PrivateLine> AirLocal::privateLines(const QString& grou
     return store.privateLines(groupKey, peerKey);
 }
 
+QVector<Air::LocalStore::PrivateLine> AirLocal::privateLinesSince(qint64 sinceMs) const
+{
+    return store.privateLinesSince(sinceMs);
+}
+
 void AirLocal::addPrivateLine(const QString& groupKey, const QString& peerKey, bool ours,
-                              const QString& text)
+                              const QString& text, bool waiting)
 {
     Air::LocalStore::PrivateLine line;
     line.groupKey = groupKey;
@@ -250,6 +317,7 @@ void AirLocal::addPrivateLine(const QString& groupKey, const QString& peerKey, b
     line.ours = ours;
     line.text = text;
     line.date = QDateTime::currentMSecsSinceEpoch();
+    line.waiting = waiting;
     if (!store.addPrivateLine(line)) {
         return;
     }
@@ -260,11 +328,90 @@ void AirLocal::addPrivateLine(const QString& groupKey, const QString& peerKey, b
                              Air::LocalStore::normalizedKey(peerKey));
 }
 
-void AirLocal::forgetGroup(const QString& groupKey)
+QVector<Air::LocalStore::PrivateLine> AirLocal::waitingPrivateLines(const QString& groupKey) const
 {
-    if (store.forgetGroup(groupKey)) {
+    return store.waitingPrivateLines(groupKey);
+}
+
+void AirLocal::privateLineWent(const Air::LocalStore::PrivateLine& line)
+{
+    if (!store.privateLineWent(line)) {
+        return;
+    }
+    saveLater.stop();
+    save();
+    emit privateLinesChanged(Air::LocalStore::normalizedKey(line.groupKey),
+                             Air::LocalStore::normalizedKey(line.peerKey));
+}
+
+void AirLocal::removePrivateLine(const QString& groupKey, const QString& peerKey, bool ours, const QString& text,
+                                 qint64 nearMs)
+{
+    if (!store.removePrivateLine(groupKey, peerKey, ours, text, nearMs)) {
+        return;
+    }
+    saveLater.stop();
+    save();
+    emit privateLinesChanged(Air::LocalStore::normalizedKey(groupKey), Air::LocalStore::normalizedKey(peerKey));
+}
+
+void AirLocal::forgetGroup(const QString& groupKey, bool keepMembers)
+{
+    if (store.forgetGroup(groupKey, keepMembers)) {
         saveLater.stop();
         save();
+    }
+}
+
+void AirLocal::keepLeftGroup(const QString& groupKey, const QString& name, bool sharesKey)
+{
+    if (store.keepLeftGroup(groupKey, name, sharesKey)) {
+        saveLater.stop();
+        save();
+    }
+}
+
+void AirLocal::forgetLeftGroup(const QString& groupKey)
+{
+    if (store.forgetLeftGroup(groupKey)) {
+        saveLater.stop();
+        save();
+    }
+}
+
+QVector<Air::LocalStore::LeftGroup> AirLocal::leftGroups() const
+{
+    return store.leftGroupList();
+}
+
+QVector<Air::KnownMember> AirLocal::knownMembers(const QString& groupKey) const
+{
+    return store.knownMembers(groupKey);
+}
+
+QString AirLocal::knownMemberName(const QString& groupKey, const QString& memberKey) const
+{
+    return store.knownMemberName(groupKey, memberKey);
+}
+
+void AirLocal::rememberMembers(const QString& groupKey, const QVector<Air::KnownMember>& listed,
+                               const QString& selfKey)
+{
+    rememberMembers(groupKey, listed, QStringList{selfKey});
+}
+
+void AirLocal::rememberMembers(const QString& groupKey, const QVector<Air::KnownMember>& listed,
+                               const QStringList& ownKeys)
+{
+    if (store.rememberMembers(groupKey, listed, ownKeys, QDateTime::currentMSecsSinceEpoch())) {
+        saveLater.start();
+    }
+}
+
+void AirLocal::forgetMember(const QString& groupKey, const QString& memberKey)
+{
+    if (store.forgetMember(groupKey, memberKey)) {
+        saveLater.start();
     }
 }
 
@@ -282,6 +429,29 @@ void AirLocal::keepContactOffer(const Air::LocalStore::ContactOffer& offer)
         save();
         emit memberContactsChanged();
     }
+}
+
+QVector<Air::LocalStore::ContactOffer> AirLocal::contactOffers() const
+{
+    return store.contactOffers();
+}
+
+QVector<Air::LocalStore::ContactOffer> AirLocal::waitingOffers() const
+{
+    QVector<Air::LocalStore::ContactOffer> waiting;
+    for (const Air::LocalStore::ContactOffer& offer : store.contactOffers()) {
+        if (waitsStill(offer)) {
+            waiting.append(offer);
+        }
+    }
+    return waiting;
+}
+
+Air::LocalStore::ContactOffer AirLocal::waitingOffer(const QString& groupKey,
+                                                     const QString& memberKey) const
+{
+    const Air::LocalStore::ContactOffer offer = store.waitingOffer(groupKey, memberKey);
+    return waitsStill(offer) ? offer : Air::LocalStore::ContactOffer();
 }
 
 Air::LocalStore::ContactOffer AirLocal::takeContactOffer(const QByteArray& nonce,
@@ -308,9 +478,112 @@ Air::LocalStore::MemberContact AirLocal::memberOfContact(const ToxPk& contactKey
     return store.memberOfContact(contactKey.toString());
 }
 
+QVector<Air::LocalStore::MemberContact> AirLocal::membersOfContact(const ToxPk& contactKey) const
+{
+    return store.membersOfContact(contactKey.toString());
+}
+
 void AirLocal::keepMemberContact(const Air::LocalStore::MemberContact& member)
 {
     if (store.keepMemberContact(member)) {
+        saveLater.stop();
+        save();
+        emit memberContactsChanged();
+    }
+}
+
+Air::LocalStore::MemberContact AirLocal::memberRecord(const QString& groupKey,
+                                                      const QString& memberKey) const
+{
+    return store.memberRecord(groupKey, memberKey);
+}
+
+QVector<Air::LocalStore::MemberContact> AirLocal::claimsOfContact(const ToxPk& contactKey) const
+{
+    return store.claimsOfContact(contactKey.toString());
+}
+
+QVector<Air::LocalStore::MemberContact> AirLocal::linksOfGroup(const QString& groupKey) const
+{
+    return store.linksOfGroup(groupKey);
+}
+
+bool AirLocal::confirmClaim(const QString& groupKey, const QString& memberKey,
+                            const ToxPk& contactKey, const QString& selfKey)
+{
+    if (!store.confirmClaim(groupKey, memberKey, contactKey.toString(), selfKey)) {
+        return false;
+    }
+    saveLater.stop();
+    save();
+    emit memberContactsChanged();
+    return true;
+}
+
+void AirLocal::dropClaim(const QString& groupKey, const QString& memberKey)
+{
+    if (store.dropClaim(groupKey, memberKey)) {
+        saveLater.stop();
+        save();
+    }
+}
+
+void AirLocal::setAcceptWaits(const QString& groupKey, const QString& memberKey, bool waits)
+{
+    if (store.setAcceptWaits(groupKey, memberKey, waits)) {
+        saveLater.stop();
+        save();
+    }
+}
+
+void AirLocal::setLinkSelfKey(const QString& groupKey, const QString& memberKey,
+                              const QString& selfKey)
+{
+    if (store.setLinkSelfKey(groupKey, memberKey, selfKey)) {
+        saveLater.stop();
+        save();
+    }
+}
+
+void AirLocal::pruneClaims()
+{
+    if (store.pruneClaims(QDateTime::currentMSecsSinceEpoch())) {
+        saveLater.stop();
+        save();
+    }
+}
+
+Air::LocalStore::MemberContact AirLocal::memberRecordOfContact(const ToxPk& contactKey) const
+{
+    return store.memberRecordOfContact(contactKey.toString());
+}
+
+void AirLocal::noteMemberDenial(const QString& groupKey, const QString& memberKey,
+                                const ToxPk& contactKey)
+{
+    if (store.noteMemberDenial(groupKey, memberKey, contactKey.toString(),
+                               QDateTime::currentMSecsSinceEpoch())) {
+        saveLater.stop();
+        save();
+    }
+}
+
+qint64 AirLocal::memberDeniedMsAgo(const QString& groupKey, const QString& memberKey,
+                                   const ToxPk& contactKey) const
+{
+    return store.memberDeniedMsAgo(groupKey, memberKey, contactKey.toString(),
+                                   QDateTime::currentMSecsSinceEpoch());
+}
+
+QString AirLocal::contactGroupKey(const QString& groupKey, const QString& contactKey) const
+{
+    return store.contactGroupKey(groupKey, contactKey);
+}
+
+void AirLocal::keepContactGroupKey(const QString& groupKey, const QString& contactKey,
+                                   const QString& memberKey)
+{
+    if (store.keepContactGroupKey(groupKey, contactKey, memberKey)) {
         saveLater.stop();
         save();
         emit memberContactsChanged();
@@ -378,6 +651,21 @@ bool AirLocal::noteGroupHere(const QByteArray& groupChatId)
     return true;
 }
 
+bool AirLocal::communityHintSeen() const
+{
+    return store.communityHintSeen();
+}
+
+void AirLocal::dismissCommunityHint()
+{
+    if (!store.setCommunityHintSeen()) {
+        return;
+    }
+    // At once: the card must not come back after an end of the app right after Got it.
+    saveLater.stop();
+    save();
+}
+
 Air::EntryMarks AirLocal::entryMarks(const QString& key) const
 {
     return store.entryMarks(key);
@@ -414,9 +702,116 @@ void AirLocal::markRelayed(const QString& key)
     }
 }
 
+Air::LocalStore& AirLocal::newMemberHistoryStore()
+{
+    return store;
+}
+
+void AirLocal::newMemberHistoryChanged()
+{
+    saveLater.start();
+}
+
+int AirLocal::newMemberHistorySetting(const QByteArray& chatId) const
+{
+    const int own = store.newMemberHistoryOwn(chatId);
+    return own != Air::NewMemberHistory::settingUnknown ? own : store.newMemberHistoryHeld(chatId);
+}
+
+bool AirLocal::isNewMemberHistoryPreview(const QByteArray& chatId, const QByteArray& fileId) const
+{
+    return store.isNewMemberHistoryPreview(chatId, fileId);
+}
+
+void AirLocal::unmarkNewMemberHistoryPreview(const QByteArray& chatId, const QByteArray& fileId)
+{
+    if (store.unmarkNewMemberHistoryPreview(chatId, fileId)) {
+        saveLater.start();
+    }
+}
+
+bool AirLocal::isCirclePlayed(const QByteArray& fileId) const
+{
+    return store.isCirclePlayed(fileId);
+}
+
+void AirLocal::markCirclePlayed(const QByteArray& fileId)
+{
+    if (store.markCirclePlayed(fileId)) {
+        saveLater.start();
+    }
+}
+
+bool AirLocal::isSendCancelled(const QString& key) const
+{
+    return store.isSendCancelled(key);
+}
+
+void AirLocal::markSendCancelled(const QString& key)
+{
+    if (store.markSendCancelled(key)) {
+        saveLater.start();
+    }
+}
+
+bool AirLocal::hasNoticeBegin(const QString& noticeKey) const
+{
+    return store.hasNoticeBegin(noticeKey);
+}
+
+void AirLocal::markNoticeBegin(const QString& noticeKey)
+{
+    if (store.markNoticeBegin(noticeKey)) {
+        saveLater.start();
+    }
+}
+
+bool AirLocal::hasNoticeSent(const QString& fileKey) const
+{
+    return store.hasNoticeSent(fileKey);
+}
+
+void AirLocal::markNoticeSent(const QString& fileKey)
+{
+    if (store.markNoticeSent(fileKey)) {
+        saveLater.start();
+    }
+}
+
+void AirLocal::clearSendCancelled(const QString& key)
+{
+    if (store.clearSendCancelled(key)) {
+        saveLater.start();
+    }
+}
+
 Air::PrivateEntry AirLocal::privateEntry(const QString& key) const
 {
     return store.privateEntry(key);
+}
+
+QString AirLocal::fileReply(const QString& key) const
+{
+    return store.fileReply(key);
+}
+
+void AirLocal::setFileReply(const QString& key, const QString& head)
+{
+    if (store.setFileReply(key, head)) {
+        saveLater.start();
+    }
+}
+
+QStringList AirLocal::confirmers(const QString& key) const
+{
+    return store.confirmers(key);
+}
+
+void AirLocal::setConfirmers(const QString& key, const QStringList& members)
+{
+    if (store.setConfirmers(key, members)) {
+        saveLater.start();
+    }
 }
 
 void AirLocal::markPrivateEntry(const QString& key, const Air::PrivateEntry& entry)
@@ -426,6 +821,33 @@ void AirLocal::markPrivateEntry(const QString& key, const Air::PrivateEntry& ent
         // as a message to the group.
         saveLater.stop();
         save();
+    }
+}
+
+void AirLocal::forgetPrivateEntries(const QString& groupKey)
+{
+    if (store.forgetPrivateEntries(groupKey)) {
+        saveLater.stop();
+        save();
+    }
+}
+
+void AirLocal::forgetGroupHistory(const QString& groupKey)
+{
+    const QString group = Air::LocalStore::normalizedKey(groupKey);
+    QSet<QString> peers;
+    for (const Air::LocalStore::PrivateLine& line : store.privateLinesSince(0)) {
+        if (line.groupKey == group) {
+            peers.insert(line.peerKey);
+        }
+    }
+    if (!store.forgetGroupHistory(group)) {
+        return;
+    }
+    saveLater.stop();
+    save();
+    for (const QString& peerKey : peers) {
+        emit privateLinesChanged(group, peerKey);
     }
 }
 
@@ -442,11 +864,52 @@ qint64 AirLocal::seenUpTo(const ToxPk& publicKey) const
     return store.seenUpTo(publicKey.toString());
 }
 
-void AirLocal::raiseSeenUpTo(const ToxPk& publicKey, qint64 timeMs)
+void AirLocal::raiseSeenUpTo(const ToxPk& publicKey, qint64 timeMs, qint64 atMs)
 {
-    if (store.raiseSeenUpTo(publicKey.toString(), timeMs)) {
+    if (store.raiseSeenUpTo(publicKey.toString(), timeMs, atMs)) {
         saveLater.start();
         emit seenChanged(publicKey);
+    }
+}
+
+qint64 AirLocal::readAt(const ToxPk& publicKey, qint64 timeMs) const
+{
+    return store.readAt(publicKey.toString(), timeMs);
+}
+
+qint64 AirLocal::deliveredAt(const ToxPk& publicKey, qint64 timeMs) const
+{
+    return store.deliveredAt(publicKey.toString(), timeMs);
+}
+
+void AirLocal::noteDelivered(const ToxPk& publicKey, qint64 timeMs, qint64 atMs)
+{
+    if (store.noteDelivered(publicKey.toString(), timeMs, atMs)) {
+        saveLater.start();
+    }
+}
+
+QVector<Air::PinnedMessage> AirLocal::pinnedMessages(const QString& chatId) const
+{
+    return store.pinnedMessages(chatId);
+}
+
+void AirLocal::setPinnedMessages(const QString& chatId, const QVector<Air::PinnedMessage>& pins)
+{
+    if (store.setPinnedMessages(chatId, pins)) {
+        saveLater.start();
+    }
+}
+
+Air::Resume::Place AirLocal::resumePlace(const QString& chatId) const
+{
+    return store.resumePlace(chatId);
+}
+
+void AirLocal::setResumePlace(const QString& chatId, const Air::Resume::Place& place)
+{
+    if (store.setResumePlace(chatId, place)) {
+        saveLater.start();
     }
 }
 
@@ -476,48 +939,41 @@ void AirLocal::noteReadSent(const ToxPk& publicKey, const Air::SeenAnchor& ancho
     }
 }
 
-#ifdef KHANDAQ_SCREENSHOT_HOOK
-void AirLocal::markOnlineForShots(const ToxPk& publicKey, const QDateTime& at)
+QVector<Air::LocalStore::PendingEdit> AirLocal::pendingEdits(const ToxPk& publicKey) const
 {
-    if (store.markOnline(publicKey.toString(), at)) {
-        noteChange(publicKey);
-    }
-}
-#endif
-
-void AirLocal::onStatus(Friend& frnd)
-{
-    const ToxPk& publicKey = frnd.getPublicKey();
-    const QString key = publicKey.toString();
-    const QDateTime now = QDateTime::currentDateTime();
-    bool changed = false;
-    if (Status::isOnline(frnd.getStatus())) {
-        // The time this device saw them come online is kept in memory only.
-        changed = store.noteConnected(key, now);
-        if (store.markOnline(key, now)) {
-            changed = true;
-            saveLater.start();
-        }
-    } else {
-        changed = store.noteDisconnected(key);
-    }
-    if (changed) {
-        emit this->changed(publicKey);
-    }
+    return store.pendingEdits(publicKey.toString());
 }
 
-void AirLocal::markOnlineFriends()
+void AirLocal::keepPendingEdit(const ToxPk& publicKey, const QByteArray& packet)
 {
-    const QDateTime now = QDateTime::currentDateTime();
-    if (store.pruneHours(now)) {
+    if (store.keepPendingEdit(publicKey.toString(), packet)) {
         saveLater.start();
     }
-    for (const QPointer<Friend>& frnd : friends) {
-        if (frnd && Status::isOnline(frnd->getStatus())
-            && store.markOnline(frnd->getPublicKey().toString(), now)) {
-            saveLater.start();
-            emit changed(frnd->getPublicKey());
-        }
+}
+
+void AirLocal::dropPendingEdit(const ToxPk& publicKey, const QByteArray& wireId)
+{
+    if (store.dropPendingEdit(publicKey.toString(), wireId)) {
+        saveLater.start();
+    }
+}
+
+QVector<Air::LocalStore::PendingEdit> AirLocal::pendingGroupEdits(const QString& groupKey) const
+{
+    return store.pendingGroupEdits(groupKey);
+}
+
+void AirLocal::keepPendingGroupEdit(const QString& groupKey, const QByteArray& packet)
+{
+    if (store.keepPendingGroupEdit(groupKey, packet)) {
+        saveLater.start();
+    }
+}
+
+void AirLocal::dropPendingGroupEdit(const QString& groupKey, const QByteArray& wireId)
+{
+    if (store.dropPendingGroupEdit(groupKey, wireId)) {
+        saveLater.start();
     }
 }
 

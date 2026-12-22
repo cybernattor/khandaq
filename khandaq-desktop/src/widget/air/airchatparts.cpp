@@ -28,12 +28,13 @@
 
 #include <QBoxLayout>
 #include <QFontMetricsF>
-#include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmapCache>
 #include <QVariantAnimation>
 #include <QtMath>
+
+#include <utility>
 
 using AirStrings::Text;
 using AirTokens::Color;
@@ -53,14 +54,34 @@ const AirStyle& air()
 /** How far the second outline of a group's tile stands off, towards the end and up. */
 constexpr int groupOffset = Space::s4 - 1;
 
-/** The outline of the current hour stands this far around its cell. */
-constexpr qreal nowRing = Stroke::hairline + Stroke::strong;
-
 /** The dashes of a link that is not there yet: 4 px of line, 5 px apart. */
 constexpr qreal pathDash = 4;
 constexpr qreal pathGap = 5;
 /** How many times the dashes run their length before they stand (a little over ten seconds). */
 constexpr int pathRuns = 12;
+
+/** The type of a day on its plate, as ChatMessage::createDayMark sets it. */
+QFont dayPlateFont()
+{
+    QFont font = air().font(TextRole::Caption);
+    font.setWeight(QFont::Medium);
+    return font;
+}
+
+/**
+ * The width of the day's words in the face of the plate, rounded up: rounded to the nearest, a
+ * fraction of a pixel short of them put their end under an ellipsis.
+ */
+int dayWordsWidth(const QString& words)
+{
+    return qCeil(QFontMetricsF(dayPlateFont()).horizontalAdvance(words));
+}
+
+/** The height of the plate: a line of the caption with 4 px over and under it. */
+int dayPlateHeight()
+{
+    return air().lineHeight(TextRole::Caption) + 2 * Space::s4;
+}
 } // namespace
 
 // ---- AirTile ----
@@ -74,26 +95,31 @@ AirTile::AirTile(int side_, QWidget* parent)
     AirPaint::followTheme(this);
 }
 
-void AirTile::setPerson(const QString& title_, int tone_)
+void AirTile::setPerson(const QString& title, int tone)
 {
-    title = title_;
-    tone = tone_;
+    face.title = title;
+    face.tone = tone;
     update();
 }
 
-void AirTile::setKind(Kind kind_)
+QString AirTile::title() const
 {
-    if (kind == kind_) {
+    return face.title;
+}
+
+void AirTile::setKind(Kind kind)
+{
+    if (face.kind == kind) {
         return;
     }
-    kind = kind_;
+    face.kind = kind;
     updateGeometry();
     update();
 }
 
-void AirTile::setPhoto(const QPixmap& photo_)
+void AirTile::setPhoto(const QPixmap& photo)
 {
-    photo = photo_;
+    face.photo = photo;
     update();
 }
 
@@ -114,25 +140,31 @@ AirTile::Kind AirTile::groupKind(const QByteArray& groupChatId)
 
 QSize AirTile::sizeHint() const
 {
-    const int extra = kind == Kind::Group ? groupOffset : 0;
+    const int extra = face.kind == Kind::Group ? groupOffset : 0;
     return QSize(side + extra, side + extra);
 }
 
 void AirTile::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
+    paintFace(painter, QPoint(), side, face, layoutDirection() == Qt::RightToLeft,
+              devicePixelRatioF());
+}
+
+void AirTile::paintFace(QPainter& painter, const QPoint& at, int side, const Face& face,
+                        bool rightToLeft, qreal dpr)
+{
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
-    const bool rightToLeft = layoutDirection() == Qt::RightToLeft;
+    const Kind kind = face.kind;
     const int extra = kind == Kind::Group ? groupOffset : 0;
     // The tile sits at the bottom and the start; a group's second outline takes the rest.
-    const QRect tile(rightToLeft ? extra : 0, extra, side, side);
+    const QRect tile(at.x() + (rightToLeft ? extra : 0), at.y() + extra, side, side);
 
     // Khandaq Community wears the logo as a person wears a photo; without it, its initials.
-    const QPixmap shown = kind == Kind::Community ? communityLogo() : photo;
-    if (!shown.isNull() && (kind == Kind::Person || kind == Kind::Community)) {
-        const qreal dpr = devicePixelRatioF();
+    const QPixmap shown = kind == Kind::Community ? communityLogo() : face.photo;
+    if (!shown.isNull() && (kind == Kind::Person || kind == Kind::Community || kind == Kind::Own)) {
         const int pixels = qRound(side * dpr);
         QPixmap rounded(pixels, pixels);
         rounded.fill(Qt::transparent);
@@ -163,8 +195,8 @@ void AirTile::paintEvent(QPaintEvent*)
         painter.drawRoundedRect(QRectF(tile).adjusted(0.5, 0.5, -0.5, -0.5), Radius::control,
                                 Radius::control);
         const int icon = side > Size::tileDesk ? Size::icon : Size::iconSmall;
-        const QPixmap glyph = air().icon(QStringLiteral("user-plus"), air().color(Color::Ink3),
-                                         icon, devicePixelRatioF());
+        const QPixmap glyph =
+            air().icon(QStringLiteral("user-plus"), air().color(Color::Ink3), icon, dpr);
         painter.drawPixmap(tile.x() + (side - icon) / 2, tile.y() + (side - icon) / 2, glyph);
         return;
     }
@@ -173,14 +205,29 @@ void AirTile::paintEvent(QPaintEvent*)
         AirPaint::box(painter, back, Radius::control, air().color(Color::Surface),
                       air().color(Color::LineStrong));
     }
-    AirPaint::box(painter, tile, Radius::control, air().color(Color::Sunken), air().color(Color::Line));
+    const bool unconfirmed = kind == Kind::Unconfirmed;
+    // KHANDAQ (APP-08, design/DESIGN.md, Colour): a tile without a photo is the initials in their
+    // tone on `sunken` inside a `line`; your own is `on-ink` on `ink`.
+    const bool own = kind == Kind::Own;
+    AirPaint::box(painter, tile, Radius::control, air().color(own ? Color::Ink : Color::Sunken),
+                  unconfirmed || own ? QColor() : air().color(Color::Line));
 
     if (kind == Kind::Saved) {
         const int icon = side > Size::tileDesk ? Size::icon : Size::iconSmall;
         const QPixmap glyph = air().icon(QStringLiteral("bookmark"), air().color(Color::Ink), icon,
-                                         devicePixelRatioF());
+                                         dpr);
         painter.drawPixmap(tile.x() + (side - icon) / 2, tile.y() + (side - icon) / 2, glyph);
         return;
+    }
+    if (unconfirmed) {
+        // The frame of what is not settled yet, as on the phones: 4 of line, 2 apart.
+        QPen dashed(air().color(Color::LineStrong), Stroke::hairline);
+        dashed.setCapStyle(Qt::FlatCap);
+        dashed.setDashPattern({qreal(Space::s4), qreal(Space::s2)});
+        painter.setPen(dashed);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(tile).adjusted(0.5, 0.5, -0.5, -0.5), Radius::control,
+                                Radius::control);
     }
 
     // Caption type at the desk size, scaled with the tile for the bigger one of the dossier.
@@ -189,8 +236,11 @@ void AirTile::paintEvent(QPaintEvent*)
     // Air fonts are sized in points, so the scale goes on the point size.
     font.setPointSizeF(font.pointSizeF() * side / static_cast<qreal>(Size::tileDesk));
     painter.setFont(font);
-    painter.setPen(air().tone(tone));
-    painter.drawText(tile, Qt::AlignCenter, Air::initials(title));
+    painter.setPen(unconfirmed ? air().color(Color::Ink3)
+                   : own       ? air().color(Color::OnInk)
+                               : air().tone(face.tone));
+    painter.drawText(tile, Qt::AlignCenter,
+                     unconfirmed ? QStringLiteral("?") : Air::initials(face.title));
 }
 
 // ---- AirLinkMark ----
@@ -284,72 +334,64 @@ void AirLinkMark::paintEvent(QPaintEvent*)
     }
 }
 
-// ---- AirDayStrip ----
+// ---- AirDayPlate ----
 
-AirDayStrip::AirDayStrip(bool big_, QWidget* parent)
-    : QWidget(parent)
-    , big{big_}
+AirDayPlate::AirDayPlate(QWidget* parent)
+    : QLabel(parent)
 {
-    setSizePolicy(big ? QSizePolicy::Expanding : QSizePolicy::Fixed, QSizePolicy::Fixed);
-    strip.online = QVector<bool>(24, false);
+    setTextFormat(Qt::PlainText);
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     AirPaint::followTheme(this);
 }
 
-void AirDayStrip::setStrip(const Air::DayStrip& strip_, bool liveNow_)
+QRect AirDayPlate::plateRect() const
 {
-    if (strip == strip_ && liveNow == liveNow_) {
-        return;
-    }
-    strip = strip_;
-    liveNow = liveNow_;
+    const int most = qMax(0, width() - 2 * Space::s16);
+    const QSize plate(qMin(most, dayWordsWidth(text()) + 2 * Space::s10), dayPlateHeight());
+    return QRect(QPoint((width() - plate.width()) / 2, (height() - plate.height()) / 2), plate);
+}
+
+QSize AirDayPlate::sizeHint() const
+{
+    return QSize(dayWordsWidth(text()) + 2 * (Space::s10 + Space::s16),
+                 dayPlateHeight() + 2 * Space::s4);
+}
+
+QSize AirDayPlate::minimumSizeHint() const
+{
+    return QSize(0, sizeHint().height());
+}
+
+void AirDayPlate::setGround(std::function<void(QPainter&, const QRect&)> paintGround)
+{
+    ground = std::move(paintGround);
     update();
 }
 
-QSize AirDayStrip::sizeHint() const
-{
-    // The outline of the current hour stands around its cell, so the widget keeps room for it.
-    const int ring = qCeil(nowRing);
-    const int cellHeight = big ? Size::hourCellTall : Size::hourCell;
-    return QSize(Size::hours + 2 * ring, cellHeight + 2 * ring);
-}
-
-QSize AirDayStrip::minimumSizeHint() const
-{
-    return sizeHint();
-}
-
-void AirDayStrip::paintEvent(QPaintEvent*)
+void AirDayPlate::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-
-    const int ring = qCeil(nowRing);
-    const qreal gap = Space::s2;
-    const qreal stripWidth = big ? width() - 2 * ring : Size::hours;
-    const qreal cellWidth = (stripWidth - gap * 23) / 24.0;
-    const qreal cellHeight = big ? Size::hourCellTall : Size::hourCell;
-    const bool rightToLeft = layoutDirection() == Qt::RightToLeft;
-
-    for (int hour = 0; hour < 24; ++hour) {
-        const int slot = rightToLeft ? 23 - hour : hour;
-        const qreal x = ring + slot * (cellWidth + gap);
-        const QRectF cell(x, ring, cellWidth, cellHeight);
-        const bool isNow = hour == strip.nowHour;
-        const bool on = hour < strip.online.size() && strip.online[hour];
-        const QColor fill = isNow && liveNow ? air().color(Color::Live)
-                            : on             ? air().color(Color::LiveCell)
-                                             : air().color(Color::Sunken);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(fill);
-        painter.drawRoundedRect(cell, Radius::tick, Radius::tick);
-        if (isNow) {
-            const qreal offset = Stroke::hairline + Stroke::strong / 2.0;
-            painter.setPen(QPen(air().color(Color::Ink), Stroke::strong));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawRoundedRect(cell.adjusted(-offset, -offset, offset, offset),
-                                    Radius::tick + offset, Radius::tick + offset);
-        }
+    // On the ground of the log: chat-ground (task 16), and from stage 3 the wallpaper under it.
+    if (ground) {
+        ground(painter, rect());
+    } else {
+        painter.fillRect(rect(), air().color(Color::ChatGround));
     }
+    const QRect plate = plateRect();
+    painter.setRenderHint(QPainter::Antialiasing);
+    AirPaint::box(painter, plate, qMin<qreal>(Radius::bubble, plate.height() / 2.0),
+                  air().color(Color::ServicePlate), QColor());
+    const QFont dayFont = dayPlateFont();
+    painter.setFont(dayFont);
+    painter.setPen(air().color(Color::Ink2));
+    const QRect words = plate.adjusted(Space::s10, 0, -Space::s10, 0);
+    AirPaint::ownText(painter, words, Qt::AlignCenter | Qt::TextSingleLine, shownText());
+}
+
+QString AirDayPlate::shownText() const
+{
+    const QRect words = plateRect().adjusted(Space::s10, 0, -Space::s10, 0);
+    return QFontMetricsF(dayPlateFont()).elidedText(text(), Qt::ElideRight, words.width());
 }
 
 // ---- AirPathPicture ----
@@ -471,7 +513,8 @@ void AirPathPicture::paintEvent(QPaintEvent*)
     const qreal textWidth = metrics.horizontalAdvance(shown);
     qreal left = farX - textWidth / 2.0;
     left = qBound<qreal>(0.0, left, width() - textWidth);
-    painter.drawText(QRectF(left, 56, textWidth + 1, 20), Qt::AlignLeft | Qt::AlignTop, shown);
+    painter.drawText(QRectF(left, 56, textWidth + 1, 20),
+                     Qt::AlignLeft | Qt::AlignTop | Qt::TextSingleLine, shown);
 }
 
 // ---- AirSwitch ----

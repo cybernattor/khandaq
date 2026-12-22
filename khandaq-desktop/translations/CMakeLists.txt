@@ -14,63 +14,12 @@
 #   You should have received a copy of the GNU General Public License
 #   along with qTox.  If not, see <http://www.gnu.org/licenses/>
 
-# Edit this list if translations are added
-qt5_add_translation(translations_FILES
-  ar.ts
-  ber.ts
-  be.ts
-  bg.ts
-  bn.ts
-  cs.ts
-  da.ts
-  de.ts
-  el.ts
-  en.ts
-  eo.ts
-  es.ts
-  et.ts
-  fa.ts
-  fi.ts
-  fr.ts
-  gl.ts
-  he.ts
-  hr.ts
-  hu.ts
-  is.ts
-  it.ts
-  ja.ts
-  jbo.ts
-  kn.ts
-  ko.ts
-  lt.ts
-  lv.ts
-  mk.ts
-  nl.ts
-  nl_BE.ts
-  no_nb.ts
-  pl.ts
-  pr.ts
-  pt_BR.ts
-  pt.ts
-  ro.ts
-  ru.ts
-  si.ts
-  sk.ts
-  sl.ts
-  sq.ts
-  sr_Latn.ts
-  sr.ts
-  sv.ts
-  sw.ts
-  ta.ts
-  tr.ts
-  ug.ts
-  uk.ts
-  ur.ts
-  vi.ts
-  zh_CN.ts
-  zh_TW.ts
-)
+# KHANDAQ (task 25, batch 0): the translations of the languages the desktop offers, those of
+# tools/app-languages/offered.json; tools/app-languages/gen_language_lists.py writes the list into
+# languages.cmake, and Air::interfaceLanguages reads the same file (src/model/air/airlanguagelist.h).
+# The other translations of qTox stay in this folder unbuilt.
+include(${CMAKE_CURRENT_SOURCE_DIR}/languages.cmake)
+qt5_add_translation(translations_FILES ${KHANDAQ_TRANSLATION_FILES})
 
 # Generate a resource file which contains all translation files
 function(generate_translation_resource)

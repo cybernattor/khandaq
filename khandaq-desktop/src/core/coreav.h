@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include "src/core/callvideosetup.h"
 #include "src/core/toxcall.h"
 #include "util/compatiblerecursivemutex.h"
 
@@ -36,7 +37,7 @@ class IAudioControl;
 class IAudioSettings;
 class IGroupSettings;
 class QThread;
-class QTimer;
+class AvLoop;
 class CoreVideoSource;
 class CameraSource;
 class VideoSource;
@@ -86,6 +87,9 @@ public:
     bool isCallStarted(const Group* g) const;
     bool isCallActive(const Friend* f) const;
     bool isCallActive(const Group* g) const;
+    /** KHANDAQ (task 15): a call with a friend or a group call is started or under way; an update
+     * waits for it to end. */
+    bool anyCall() const;
     bool isCallVideoEnabled(const Friend* f) const;
     bool sendCallAudio(uint32_t callId, const int16_t* pcm, size_t samples, uint8_t chans,
                        uint32_t rate) const;
@@ -95,6 +99,14 @@ public:
 
     VideoSource* getVideoSourceFromCall(int friendNum) const;
     void sendNoVideo();
+    /**
+     * KHANDAQ (CALL-04, 13.12.2026; docs/CALL-ON-TOP.md section 4): our camera in the video call with
+     * friendNum. Off lets the camera go and has toxav stop our video (bit rate 0, which toxav tells the
+     * other side as a state without video); on opens the camera again, and its next frame starts
+     * our video again (CallVideoSetup::prepare). False, and nothing done, without a video call.
+     */
+    bool setCallCameraOff(uint32_t friendNum, bool off);
+    bool isCallCameraOff(uint32_t friendNum) const;
 
     void joinGroupCall(const Group& group);
     void leaveGroupCall(int groupNum);
@@ -131,6 +143,8 @@ private slots:
                                 void* self);
     static void audioBitrateCallback(ToxAV* toxAV, uint32_t friendNum, uint32_t rate, void* self);
     static void videoBitrateCallback(ToxAV* toxAV, uint32_t friendNum, uint32_t rate, void* self);
+    static void callCommCallback(ToxAV* toxAV, uint32_t friendNum, TOXAV_CALL_COMM_INFO info,
+                                 int64_t number, void* self);
 
 private:
     struct ToxAVDeleter
@@ -145,7 +159,10 @@ private:
            IAudioSettings& audioSettings_, IGroupSettings& groupSettings_, CameraSource& cameraSource);
     void connectCallbacks();
 
-    void process();
+    unsigned process();
+    bool hasCalls() const;
+    /** Has toxav stop our video to friendNum (bit rate 0), under Core's lock; whether it took it. */
+    bool stopVideoTo(uint32_t friendNum);
     static void audioFrameCallback(ToxAV* toxAV, uint32_t friendNum, const int16_t* pcm,
                                    size_t sampleCount, uint8_t channels, uint32_t samplingRate,
                                    void* self);
@@ -154,23 +171,28 @@ private:
                                    int32_t ystride, int32_t ustride, int32_t vstride, void* self);
 
 private:
-    static constexpr uint32_t VIDEO_DEFAULT_BITRATE = 2500;
+    static constexpr uint32_t VIDEO_DEFAULT_BITRATE = 600;
+    static constexpr int32_t VIDEO_MAX_BITRATE = 1200;
 
 private:
     // atomic because potentially accessed by different threads
     std::atomic<IAudioControl*> audio;
     std::unique_ptr<ToxAV, ToxAVDeleter> toxav;
     std::unique_ptr<QThread> coreavThread;
-    QTimer* iterateTimer = nullptr;
-    using ToxFriendCallPtr = std::unique_ptr<ToxFriendCall>;
+    /** Iterates toxav while calls has one. */
+    AvLoop* loop = nullptr;
+    // KHANDAQ (calls, 04.12.2026): a call goes on CoreAV's thread, whichever thread ends it.
+    using ToxFriendCallPtr = std::unique_ptr<ToxFriendCall, ToxCallDeleter>;
     /**
      * @brief Maps friend IDs to ToxFriendCall.
      * @note Need to use STL container here, because Qt containers need a copy constructor.
      */
     std::map<uint32_t, ToxFriendCallPtr> calls;
+    // KHANDAQ (calls video, 30.11.2026): the calls whose video toxav switched to H.264.
+    CallVideoSetup::EncoderSwitches encoderSwitches;
 
 
-    using ToxGroupCallPtr = std::unique_ptr<ToxGroupCall>;
+    using ToxGroupCallPtr = std::unique_ptr<ToxGroupCall, ToxCallDeleter>;
     /**
      * @brief Maps group IDs to ToxGroupCalls.
      * @note Need to use STL container here, because Qt containers need a copy constructor.

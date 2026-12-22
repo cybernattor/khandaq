@@ -231,7 +231,7 @@ class GroupContactsMentionsTests: XCTestCase {
             member("Иса Дагестани", key: "A1" + String(repeating: "0", count: 62)),
             member("محمد علي", key: "B2" + String(repeating: "0", count: 62)),
             member("Amina", key: "C3D4" + String(repeating: "0", count: 60)),
-            member("amina (laptop)", key: "e5f6" + String(repeating: "0", count: 60)),
+            member("amina", key: "e5f6" + String(repeating: "0", count: 60)),
             member("!!!", key: "0123456789" + String(repeating: "F", count: 54)),
             member("No key", key: ""),
         ]
@@ -242,8 +242,16 @@ class GroupContactsMentionsTests: XCTestCase {
         XCTAssertEqual(handles["C3D4" + String(repeating: "0", count: 60)], "Amina_C3D4", "both who share a handle get the key")
         XCTAssertEqual(handles["E5F6" + String(repeating: "0", count: 60)], "amina_E5F6", "in any case of its letters")
         XCTAssertEqual(handles["0123456789" + String(repeating: "F", count: 54)], "u01234567")
+        // KHANDAQ (names, 01.12.2026, docs/NAMES.md §4): digits stay, a hyphen and an apostrophe are one "_" each.
+        for (name, handle) in [("Ali92", "Ali92"), ("Ali 92", "Ali_92"), ("O'Brien", "O_Brien"), ("Jean-Luc d'Arc", "Jean_Luc_d_Arc")] {
+            XCTAssertEqual(GroupMentionHelper.handles(for: [member(name, key: "A1" + String(repeating: "0", count: 62))]).values.first, handle)
+        }
         XCTAssertEqual(GroupMentionHelper.handles(for: [member("Amina", key: "C3D4" + String(repeating: "0", count: 60))]).values.first,
                        "Amina", "a handle of one member stays as it is")
+        // A handle is made of the cleaned name (docs/NAMES.md §4): what was punctuation does not end it.
+        XCTAssertEqual(GroupMentionHelper.handles(for: [member("Amina", key: "C3D4" + String(repeating: "0", count: 60)),
+                                                        member("amina (laptop)", key: "E5F6" + String(repeating: "0", count: 60))])
+                        .values.sorted(), ["Amina", "amina_laptop"])
     }
 
     func testTwinsWhoseKeysStartAlikeTakeEightCharacters() {
@@ -430,15 +438,22 @@ class GroupContactsMentionsTests: XCTestCase {
         XCTAssertTrue(subviews(of: note).contains { ($0 as? UIImageView)?.image != nil }, "no lock")
 
         let text = try XCTUnwrap(subviews(of: cell).compactMap { $0 as? UITextView }.first?.attributedText)
-        XCTAssertEqual(text.string, model.message)
+        // KHANDAQ (owner, 28.11.2026): after the message, the room kept for its time (BubbleView.showTrailingMeta).
+        XCTAssertTrue(text.string.hasPrefix(model.message))
+        XCTAssertEqual(cell.bubbleView.text, model.message)
         let mention = text.attributes(at: 1, effectiveRange: nil)
         XCTAssertEqual(mention[BubbleView.mentionKeyAttribute] as? String, key)
-        XCTAssertEqual(mention[.font] as? UIFont, KQFont.font(.body, weight: 600))
-        XCTAssertEqual(mention[.foregroundColor] as? UIColor, KQColor.ink)
+        XCTAssertSameFace(mention[.font] as? UIFont, KQFont.font(.body, weight: 600))
+        XCTAssertEqual(mention[.foregroundColor] as? UIColor, KQColor.bubbleOtherInk)
         let plain = text.attributes(at: 8, effectiveRange: nil)
         XCTAssertNil(plain[BubbleView.mentionKeyAttribute])
-        XCTAssertEqual(plain[.font] as? UIFont, KQFont.font(.body))
+        XCTAssertSameFace(plain[.font] as? UIFont, KQFont.font(.body))
         XCTAssertNil(opened)
+        XCTAssertEqual(cell.bubbleView.fill, .privateMessage)
+        // The ground is drawn as the row is laid out, in its corners.
+        cell.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        cell.layoutIfNeeded()
+        XCTAssertEqual(cell.bubbleView.fillView.color, KQColor.privateSoft)
 
         // The same cell for an entry to the group: no note.
         let groupEntry = AirEntryTextCellModel()
@@ -446,6 +461,7 @@ class GroupContactsMentionsTests: XCTestCase {
         groupEntry.timeText = "9:42"
         cell.setupWithTheme(ThemeAppearance.resolvedTheme(), model: groupEntry)
         XCTAssertTrue(note.isHidden)
+        XCTAssertEqual(cell.bubbleView.fill, .other)
     }
 
     /// A private message reaches only the member it went to; asking a member for the group's history must never

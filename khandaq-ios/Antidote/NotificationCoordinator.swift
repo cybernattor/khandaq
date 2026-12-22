@@ -57,6 +57,16 @@ enum NotificationFreshness {
         return now.timeIntervalSince(becameActive) >= entryGrace
     }
 
+    /// KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12): the send time `message` is judged by: its tssent, but none (0)
+    /// for a file of a group, which is told as it came, as before; the time it says it was sent dates its row only.
+    /// KHANDAQ (MSG-35, docs/MESSAGE-TIME-AND-EDITS.md section 2.5): nor for a text of a group, whose tssent is the time
+    /// its author's 02 69 said it was written: it is told as it came, as before.
+    static func sentAt(of message: OCTMessageAbstract) -> TimeInterval {
+        let groupFile = !(message.messageFile?.groupMsgIdHashHex ?? "").isEmpty
+        let groupText = message.messageText != nil && !(message.groupPrivatePeerPubkey ?? "").isEmpty
+        return groupFile || groupText ? 0 : message.tssent
+    }
+
     /// `tssent` is the sender's send time (0 without msgV3).
     static func arrivedJustNow(sentAt tssent: TimeInterval, becameActive: Date, now: Date) -> Bool {
         if tssent > 0, now.timeIntervalSince1970 - tssent > lateDelivery {
@@ -104,6 +114,18 @@ enum WakeBanners {
         }
         return named == owner.uppercased()
     }
+
+    /// KHANDAQ (sounds, 29.11.2026): how long the sound of a wake banner stands for the message it woke us for. A
+    /// message that comes later than NotificationFreshness.lateDelivery after it was sent is backlog and silent
+    /// anyway; this covers that and the time the wake takes.
+    static let soundCoverage: TimeInterval = 60
+
+    /// Whether one of the banners delivered at `deliveredAt`, which a local notification takes the place of
+    /// (isReplaced), rang for its message: the local notification then does not ring again (docs/SOUNDS.md,
+    /// rule 3).
+    static func rang(deliveredAt dates: [Date], now: Date) -> Bool {
+        return dates.contains { now.timeIntervalSince($0) < soundCoverage }
+    }
 }
 
 /// KHANDAQ (0.2.69, group message wakes): the delivered notifications that already stood for a group text that came
@@ -140,6 +162,12 @@ class NotificationCoordinator: NSObject {
     var groupSelfIdentity: ((OCTChat) -> (key: String?, name: String?))?
     /// KHANDAQ (26.11.2026): the member of a group behind a contact request, when one asked from a group.
     var groupContactOffer: ((OCTFriendRequest) -> OCTGroupContactOffer?)?
+    /// KHANDAQ (inbox #141): the name of the member behind such a request, as its card says it
+    /// (AirGroupContactOffer.requesterName); the name they had when they asked while it is not set.
+    var groupContactRequesterName: ((OCTGroupContactOffer) -> String)?
+    /// KHANDAQ (GRP-08): how many private messages of its members a group holds unread
+    /// (OCTSubmanagerGroups.totalUnreadPrivateMessageCount), for the app icon's badge.
+    var groupPrivateUnread: ((OCTChat) -> Int)?
 
     fileprivate let theme: Theme
     fileprivate let userDefaults = UserDefaultsManager()
@@ -155,7 +183,7 @@ class NotificationCoordinator: NSObject {
     fileprivate var requestsToken: RLMNotificationToken?
 
     fileprivate let avatarManager: AvatarManager
-    fileprivate let audioPlayer = AlertAudioPlayer()
+    fileprivate let audioPlayer = AlertAudioPlayer.shared
 
     fileprivate var notificationQueue = [NotificationType]()
     fileprivate var inAppNotificationAppIdsRegistered = [String: Bool]()
@@ -167,6 +195,11 @@ class NotificationCoordinator: NSObject {
 
     // KHANDAQ (0.2.69, group message wakes): the pushes of group texts that had to wait which a text from Tox matched.
     fileprivate var pushTextMarkMatches = PushTextMarkMatches()
+    /// KHANDAQ (media albums, DESIGN-media-albums.md 5.6): one alert for an album, and what it says, by message id.
+    fileprivate let albumGate = MediaAlbumAlertGate()
+    /// KHANDAQ (15.12.2026, docs/DESIGN-forward-multi.md 5.1): one alert for a forwarded file and its line.
+    fileprivate let lineGate = ForwardLineAlertGate()
+    fileprivate var albumVerdicts = [String: MediaAlbumAlertGate.Verdict]()
 
     // KHANDAQ (#H3): when the app last became active. On foreground Realm flushes the backlog of
     // messages that arrived while away as a single insertion batch; those must not ring on entry
@@ -215,6 +248,10 @@ class NotificationCoordinator: NSObject {
 
         NotificationCenter.default.addObserver(self, selector: #selector(NotificationCoordinator.applicationDidBecomeActive), name: NSNotification.Name.UIApplicationDidBecomeActive, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(NotificationCoordinator.messageReactionReceived(_:)), name: .octMessageReaction, object: nil)
+        // KHANDAQ (mute for a time, 30.11.2026): a chat muted, unmuted or heard again counts on the badges again.
+        NotificationCenter.default.addObserver(self, selector: #selector(NotificationCoordinator.chatNotificationsChanged), name: .chatNotificationsDidChange, object: nil)
+        // KHANDAQ (GRP-08): a mention or a reaction seen, or a new one, changes what a group held back counts.
+        NotificationCenter.default.addObserver(self, selector: #selector(NotificationCoordinator.chatBadgesChanged), name: ChatBadgeBook.didChange, object: nil)
     }
 
     deinit {
@@ -278,29 +315,34 @@ class NotificationCoordinator: NSObject {
     /// a system notification while the app is away; its card waits in Requests either way. The
     /// invitation of a muted contact waits there without a sound or a band.
     func notifyGroupInvite(_ invite: AirGroupInvite) {
-        guard !AirLocalStore.shared.isMuted(publicKey: invite.inviterKey),
+        guard !ChatMute.isMuted(AirLocalStore.shared.mutedUntil(contactKey: invite.inviterKey), at: Date()),
               !AirLocalStore.shared.isBlocked(publicKey: invite.inviterKey) else {
             return
         }
-        // As for a request: what Realm flushes on the way back in was notified while away.
-        if isPastEntryGrace {
-            audioPlayer.playSound(.NewMessage)
-        }
+        // As for a request: what Realm flushes on the way back in was notified while away. The sound goes
+        // with the band or the notification (chatSoundFacts(of:)).
         enqueueNotification(.groupInvite(invite))
     }
 
-    func showCallNotificationWithCaller(_ caller: String, userInfo: String) {
+    /// `ringtone`: what the notification rings with, where the app rings the call itself (CallCoordinator).
+    func showCallNotificationWithCaller(_ caller: String, userInfo: String, ringtone: KhandaqSound?) {
+        // KHANDAQ (task 18, I6; DESIGN-spaces.md 9.2): a call says "Incoming call" at every level but Off; at No
+        // sender name without who calls. The call itself rings as before (CallCoordinator).
+        let level = userDefaults.notificationLevel
+        guard let shown = level.shown(.call) else {
+            return
+        }
+        let named = shown.title != .khandaq
         let object = NotificationObject(
-                title: caller,
-                body: String(localized: "notification_is_calling"),
+                title: named ? caller : "Khandaq",
+                body: String(localized: named ? "notification_is_calling" : "air_call_incoming"),
                 action: .answerIncomingCall(userInfo: userInfo),
-                soundName: "isotoxin_Ringtone.aac",
-                icon: avatarManager.avatarFromString(caller, diameter: 44, type: .Call),
+                icon: named ? avatarManager.avatarFromString(caller, diameter: 44, type: .Call) : nil,
                 tile: nil)
 
         // KHANDAQ (notification parity, 2026-11-20): it stands in for the wake banner of the caller alone.
         let call = submanagerObjects.object(withUniqueIdentifier: userInfo, for: .call) as? OCTCall
-        showLocalNotificationObject(object, owner: call?.caller?.publicKey)
+        showLocalNotificationObject(object, owner: call?.caller?.publicKey, sound: ChatSoundDecision(sound: ringtone))
     }
 
     func registerInAppNotificationAppId(_ appId: String, icon: UIImage? = nil) {
@@ -316,14 +358,75 @@ class NotificationCoordinator: NSObject {
 
 extension NotificationCoordinator: CoordinatorProtocol {
     func startWithOptions(_ options: CoordinatorOptions?) {
-        let settings = UIUserNotificationSettings(types: [.alert, .badge, .sound], categories: nil)
-
         let application = UIApplication.shared
-        application.registerUserNotificationSettings(settings)
+        NotificationCoordinator.askForNotifications(application)
         application.cancelAllLocalNotifications()
 
         updateBadges()
     }
+}
+
+extension NotificationCoordinator {
+    /**
+     The permission for notifications, asked as a session starts. KHANDAQ (task 18, I10; DESIGN-spaces.md 9.6): the
+     registration of the builds before iOS 10 replaces the app's notification categories with none, the second space's
+     with them (its hidden preview "New message" on the lock screen); with spaces the same permission is asked without
+     it, and the category stays.
+     */
+    static func askForNotifications(_ application: UIApplication) {
+        whenTheSystemAsks {
+            guard LockSession.spacesOn else {
+                application.registerUserNotificationSettings(UIUserNotificationSettings(types: [.alert, .badge, .sound],
+                                                                                        categories: nil))
+                return
+            }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+        }
+    }
+
+    /**
+     KHANDAQ (10.12.2026, docs/PARITY.md SYS-06): one question a visit. iOS shows its question of notifications only
+     while it has no answer (.notDetermined), so only at a first start; then the window of a new version waits for the
+     next return from the background (UpdateFlow.systemQuestionCame), since it does not see a system alert. `ask` makes
+     the request on the main thread, after the mark. The tests give their own status and flow.
+     */
+    static func whenTheSystemAsks(status: @escaping (@escaping (UNAuthorizationStatus) -> Void) -> Void
+                                      = NotificationCoordinator.authorizationStatus,
+                                  flow: @escaping () -> UpdateFlow = { UpdateFlow.shared },
+                                  ask: @escaping () -> Void) {
+        status { value in
+            DispatchQueue.main.async {
+                if value == .notDetermined {
+                    flow().systemQuestionCame()
+                }
+                ask()
+            }
+        }
+    }
+
+    static func authorizationStatus(_ done: @escaping (UNAuthorizationStatus) -> Void) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            #if DEBUG
+            let process = ProcessInfo.processInfo
+            let testHost = SessionAutoLogin.isTestHost(arguments: process.arguments, environment: process.environment)
+            guard putsTheQuestion(settings.authorizationStatus, testHost: testHost) else {
+                return
+            }
+            #endif
+            done(settings.authorizationStatus)
+        }
+    }
+
+    #if DEBUG
+    /// KHANDAQ (21.12.2026, main: the unit tests on any simulator): whether a request of the app goes on to the system
+    /// (whenTheSystemAsks with the system's status). Not in the host of the unit tests while the question has no
+    /// answer: nobody answers it in a run, and iOS's alert keeps the app out of front for the rest of it, where the
+    /// lock, which asks only in front, never shows (the tests of the lock on a simulator the app was never asked on).
+    /// Where the question has an answer, the host goes on as a person's start does.
+    static func putsTheQuestion(_ status: UNAuthorizationStatus, testHost: Bool) -> Bool {
+        return !(testHost && status == .notDetermined)
+    }
+    #endif
 }
 
 // MARK: Notifications
@@ -331,16 +434,92 @@ extension NotificationCoordinator {
     @objc func applicationDidBecomeActive() {
         lastBecameActiveDate = Date()
         UIApplication.shared.cancelAllLocalNotifications()
+        // KHANDAQ (push sounds, 30.11.2026): and the passive pushes of muted chats (docs/SOUNDS.md, rule 14).
+        ChatNotifications.removeMutedPushes()
     }
 
-    /// KHANDAQ (0.2.64): a reaction to one of our messages notifies as a message does: a band and a sound
-    /// in another chat while the app is open, a notification while it is away. Muted chats and members,
-    /// and the chat already open, stay quiet; what Realm flushes on the way back in was notified while
-    /// away, by the push preview.
+    @objc func chatNotificationsChanged() {
+        updateBadges()
+    }
+
+    @objc func chatBadgesChanged() {
+        updateBadges()
+    }
+
+    /// KHANDAQ (GRP-08, GRP-09): what a chat holds that the badges may count for: an unread message it shows, and of a
+    /// group an unread mention of us, an unread private message to us and a new reaction to ours.
+    struct BadgeNews: Equatable {
+        var shownUnread = true
+        var unreadMention = false
+        var privateUnread = false
+        var newReaction = false
+    }
+
+    /// KHANDAQ (mute for a time, 30.11.2026): whether a chat counts on the tab's and the app icon's badges: a chat muted
+    /// at `now` does not (docs/SOUNDS.md, rule 11). Its row keeps its own counter. unreadChatsPredicate already leaves
+    /// out the groups muted for good.
+    static func countsOnBadges(_ chat: OCTChat, now: Date, store: AirLocalStore = .shared, mentionsOnly: Bool = false,
+                               news: BadgeNews = BadgeNews()) -> Bool {
+        return countsOnBadges(isGroup: chat.isGroup, muted: ChatNotifications.isMuted(chat, now: now, store: store),
+                              community: KhandaqCommunity.isCommunity(chat), mentionsOnly: mentionsOnly, news: news)
+    }
+
+    /// KHANDAQ (GRP-08, GRP-09; docs/DESIGN-group-mentions-hidden.md 2.8 and 3.3): the badges count a chat for what in
+    /// it would notify. A muted group counts only for an unread mention of us, which breaks its mute outside Khandaq
+    /// Community; any other group for an unread mention, a private message or a new reaction to ours, and, unless Only
+    /// when someone mentions you is on, for any unread message it shows (none of a member hidden here). A contact's
+    /// chat counts for an unread message while it is not muted.
+    static func countsOnBadges(isGroup: Bool, muted: Bool, community: Bool, mentionsOnly: Bool, news: BadgeNews) -> Bool {
+        guard isGroup else {
+            return !muted && news.shownUnread
+        }
+        if muted {
+            return news.unreadMention && !community
+        }
+        if news.unreadMention || news.privateUnread || news.newReaction {
+            return true
+        }
+        return news.shownUnread && !mentionsOnly
+    }
+
+    /// What `chat` holds for the badges now; `listedUnread` says whether unreadChatsPredicate lists it.
+    func badgeNews(of chat: OCTChat, listedUnread: Bool, book: ChatBadgeBook?) -> BadgeNews {
+        var news = BadgeNews(shownUnread: listedUnread && holdsShownUnread(chat))
+        guard chat.isGroup, !chat.isInvalidated else {
+            return news
+        }
+        let summary = book?.summary(of: chat.uniqueIdentifier) ?? ChatBadgeSummary()
+        news.unreadMention = summary.mentions > 0
+        news.newReaction = summary.reactions > 0
+        news.privateUnread = (groupPrivateUnread?(chat) ?? 0) > 0
+        return news
+    }
+
+    /// KHANDAQ (GRP-09): whether a chat that unreadChatsPredicate counts by its last message holds an unread message it
+    /// shows: a last message that counts for nothing (a hidden member's, or one their hide made read) may stand over
+    /// none. KHANDAQ (task 31, docs/AUTO-DELETE.md 7.4; the audit of MSG-34, 2k): so may a last message past its end,
+    /// in a chat with a person too, before the sweep takes it.
+    func holdsShownUnread(_ chat: OCTChat) -> Bool {
+        guard !chat.isInvalidated, let last = chat.lastMessage,
+              (chat.isGroup && AirHiddenMembers.countsForNothing(last)) || AutoDeleteSweeper.isHidden(last) else {
+            return true
+        }
+        guard let objects = submanagerObjects else {
+            return false
+        }
+        return ChatListContent.holdsUnread(chat, submanagerObjects: objects)
+    }
+
+    /// KHANDAQ (0.2.64): a reaction to one of our messages notifies as a message does: a band in another
+    /// chat while the app is open, a notification while it is away, both without a sound (docs/SOUNDS.md,
+    /// rule 1). Muted chats and members, and the chat already open, stay quiet; what Realm flushes on the way
+    /// back in was notified while away, by the push preview.
     @objc func messageReactionReceived(_ notification: Notification) {
         guard let info = notification.userInfo,
               let messageIdentifier = info[kOCTMessageReactionMessageUniqueIdentifierKey] as? String,
               let emoji = info[kOCTMessageReactionEmojiKey] as? String,
+              // KHANDAQ (task 27): a reaction the rules hide is not drawn, and does not notify.
+              EmojiShown.offered(emoji),
               let message = submanagerObjects.object(withUniqueIdentifier: messageIdentifier, for: .messageAbstract) as? OCTMessageAbstract,
               message.isOutgoing(),
               !areNotificationsMuted(for: message) else {
@@ -356,9 +535,6 @@ extension NotificationCoordinator {
             return
         }
 
-        if UIApplication.isActive && isPastEntryGrace {
-            audioPlayer.playSound(.NewMessage)
-        }
         enqueueNotification(.reaction(ReactionNotice(message: message,
                                                      emoji: emoji,
                                                      reactorName: info[kOCTMessageReactionReactorNameKey] as? String,
@@ -368,7 +544,8 @@ extension NotificationCoordinator {
     /// The name the notifications of a group give it: Khandaq Community by its own name, any other group by
     /// the name it was made with.
     static func groupName(of chat: OCTChat?) -> String {
-        return KhandaqCommunity.displayName(for: chat) ?? chat?.groupName ?? String(localized: "group_chat_default_title")
+        // KHANDAQ (names, docs/NAMES.md §8): display-safe text.
+        return KhandaqCommunity.displayName(for: chat) ?? NameDisplay.text(chat?.groupName) ?? String(localized: "group_chat_default_title")
     }
 
     /// KHANDAQ (notification parity, 2026-11-20): which inserted row of the messages, newest first, a change notifies.
@@ -391,9 +568,27 @@ extension NotificationCoordinator {
         return nil
     }
 
+    /// KHANDAQ (media albums): the rows of a change that are new, as indexToNotify takes them: those inserted above
+    /// everything stored before.
+    static func newRows(insertions: [Int]) -> [Int] {
+        var rows = [Int]()
+        for index in insertions.sorted() {
+            guard index == rows.count else {
+                break
+            }
+            rows.append(index)
+        }
+        return rows
+    }
+
     /// KHANDAQ (0.2.69, group message wakes): the event a group message wake names in `khq_ev`: a text by its message
     /// id and its author's key in the group, a file by its 32-byte hash. None for a private message or a row from
     /// history sync, which no wake names, nor for a text whose author key the row did not keep.
+    /// KHANDAQ (the audit of MSG-34, 2j): the event of a message by its row (objcTox's KQAutoDeleteEventKey says the same).
+    static func rowEventKey(of message: OCTMessageAbstract) -> String? {
+        return message.uniqueIdentifier.isEmpty ? nil : "row:" + message.uniqueIdentifier
+    }
+
     static func groupEventKey(of message: OCTMessageAbstract) -> String? {
         guard !message.groupPrivateMessage, !message.groupHistorySync, !message.groupSystemMessage else {
             return nil
@@ -430,6 +625,32 @@ extension NotificationCoordinator {
     }
 }
 
+extension NotificationCoordinator {
+    /// KHANDAQ (task 18, I6): what a message, a request or an invitation would show now, at the level kept; the tests
+    /// read the rule of DESIGN-spaces.md 9.2 through it.
+    func shownObject(message: OCTMessageAbstract) -> NotificationObject {
+        return notificationObjectFromMessage(message)
+    }
+
+    func shownObject(request: OCTFriendRequest) -> NotificationObject {
+        return notificationObjectFromRequest(request)
+    }
+
+    func shownObject(invite: AirGroupInvite) -> NotificationObject {
+        return notificationObjectFromGroupInvite(invite)
+    }
+
+    /// KHANDAQ (GRP-08, GRP-09): whether a new `message` makes a notification or a band (shouldEnqueueMessage).
+    func tellsOf(message: OCTMessageAbstract) -> Bool {
+        return shouldEnqueueMessage(message)
+    }
+
+    /// KHANDAQ (GRP-09): whether a new `message` plays message_in in the chat open on screen (ringsInOpenChat).
+    func ringsInOpenChat(message: OCTMessageAbstract) -> Bool {
+        return ringsInOpenChat(message)
+    }
+}
+
 private extension NotificationCoordinator {
     func addNotificationBlocks() {
         let messages = submanagerObjects.messages().sortedResultsUsingProperty("dateInterval", ascending: false)
@@ -445,13 +666,36 @@ private extension NotificationCoordinator {
                     guard let messages = messages else {
                         break
                     }
+                    // KHANDAQ (task 10, power P1): a push wake on now hears of every message written, synced rows
+                    // with their old dates included, to tell when its sender's message is in and when all is quiet.
+                    if PushWakeWatch.isOn {
+                        for row in insertions {
+                            if let message = messages.object(at: row) {
+                                PushWakeWatch.noteInserted(message)
+                            }
+                        }
+                    }
+                    // KHANDAQ (task 10, power P3): something new of ours starts the retries' backoff over.
+                    if insertions.contains(where: { messages.object(at: $0)?.isOutgoing() == true }) {
+                        MessageDeliveryWatchdog.shared.noteOutgoing()
+                    }
+                    // KHANDAQ (media albums, DESIGN-media-albums.md 5.6): every new row passes the album gate first, so
+                    // that an album alerts once, for its first row to come.
+                    let silent = self.passAlbumGate(rows: NotificationCoordinator.newRows(insertions: insertions), of: messages)
                     // KHANDAQ (notification parity, 2026-11-20): not only the newest row of the change (indexToNotify).
                     let picked = NotificationCoordinator.indexToNotify(insertions: insertions) { row in
-                        return messages.object(at: row).map { self.shouldEnqueueMessage($0) } ?? false
+                        return messages.object(at: row).map { !silent.contains(row) && self.shouldEnqueueMessage($0) } ?? false
                     }
                     if let row = picked, let message = messages.object(at: row) {
-                        self.playSoundForMessageIfNeeded(message)
                         self.enqueueNotification(.newMessage(message))
+                    }
+                    // KHANDAQ (sounds, 29.11.2026): the chat open on screen notifies nothing (shouldEnqueueMessage)
+                    // and rings message_in, for the newest message of the change that rings at all.
+                    let inOpenChat = NotificationCoordinator.indexToNotify(insertions: insertions) { row in
+                        return messages.object(at: row).map { !silent.contains(row) && self.ringsInOpenChat($0) } ?? false
+                    }
+                    if let row = inOpenChat, let message = messages.object(at: row) {
+                        self.playChatSound(of: .newMessage(message))
                     }
                 case .error(let error):
                     os_log("NotificationCoordinator:messages:realm:error:%{public}@", String(describing: error))
@@ -493,10 +737,8 @@ private extension NotificationCoordinator {
                         }
 
                         // KHANDAQ (#H3 parity): don't ring for friend-requests flushed from the Realm backlog
-                        // during the first 3s after the app became active (was ringing "on entry").
-                        if self.isPastEntryGrace {
-                            self.audioPlayer.playSound(.NewMessage)
-                        }
+                        // during the first 3s after the app became active (was ringing "on entry"). The sound
+                        // goes with the band or the notification (chatSoundFacts(of:)).
                         self.enqueueNotification(.friendRequest(request))
                     }
                     self.updateBadges()
@@ -506,25 +748,49 @@ private extension NotificationCoordinator {
         }
     }
 
-    func playSoundForMessageIfNeeded(_ message: OCTMessageAbstract) {
-        // KHANDAQ: incoming private (in-group direct) messages DO alert now: they are addressed
-        // personally to the recipient, so they should be surfaced, not silently filed in the per-peer
-        // thread. isOutgoing() still suppresses our own sent private messages.
-        if message.isOutgoing() || message.groupHistorySync || message.groupSystemMessage || areNotificationsMuted(for: message) {
-            return
+    /// KHANDAQ (sounds, 29.11.2026): what decides the sound of `notification` now (ChatSoundPolicy). Incoming
+    /// private (in-group direct) messages ring as any incoming message; isOutgoing() keeps ours quiet.
+    func chatSoundFacts(of notification: NotificationType) -> ChatSoundFacts {
+        var facts = ChatSoundFacts(event: .request)
+        facts.appIsActive = UIApplication.isActive
+        facts.inCall = audioPlayer.isInCall
+        facts.chatSoundsEnabled = userDefaults.chatSoundsEnabled
+        facts.busyQuiet = AirOwnStatus.quiet(busySound: userDefaults.busySound)
+        facts.soundSet = userDefaults.soundSet
+        facts.lastChatSoundAt = audioPlayer.lastChatSoundAt
+        switch notification {
+            case .newMessage(let message):
+                let isMessage = message.messageText != nil || message.messageFile != nil
+                facts.event = isMessage && !message.groupSystemMessage ? .message : .systemLine
+                facts.isOwn = message.isOutgoing()
+                facts.isBacklog = message.groupHistorySync || !arrivedJustNow(message)
+                facts.chatIsOpen = isOpenOnScreen(message.chatUniqueIdentifier)
+                fillMuteFacts(&facts, for: message)
+                facts.heldByMentionsOnly = heldByMentionsOnly(message)
+            case .reaction:
+                facts.event = .reaction
+            case .friendRequest, .groupInvite:
+                facts.isBacklog = !isPastEntryGrace
         }
+        return facts
+    }
 
-        guard arrivedJustNow(message) else {
-            return
-        }
-        // Don't ring for the chat that's already open in the foreground (mirror shouldEnqueueMessage).
-        if UIApplication.isActive && bannedChatIdentifiers.contains(message.chatUniqueIdentifier) {
-            return
-        }
+    /// Plays the sound `notification` rings with in the foreground, if any, from the file of its set.
+    func playChatSound(of notification: NotificationType) {
+        audioPlayer.play(ChatSoundPolicy.decision(for: chatSoundFacts(of: notification)))
+    }
 
-        if message.messageText != nil || message.messageFile != nil {
-            audioPlayer.playSound(.NewMessage)
+    func isOpenOnScreen(_ chatUniqueIdentifier: String) -> Bool {
+        return UIApplication.isActive && bannedChatIdentifiers.contains(chatUniqueIdentifier)
+    }
+
+    /// A message in the chat open on screen that rings message_in now.
+    func ringsInOpenChat(_ message: OCTMessageAbstract) -> Bool {
+        // KHANDAQ (GRP-09): a hidden member's message is not on the screen to ring for.
+        guard isOpenOnScreen(message.chatUniqueIdentifier), !AirHiddenMembers.hides(message) else {
+            return false
         }
+        return ChatSoundPolicy.sound(for: chatSoundFacts(of: .newMessage(message))) == .messageIn
     }
 
     var isPastEntryGrace: Bool {
@@ -532,13 +798,76 @@ private extension NotificationCoordinator {
     }
 
     func arrivedJustNow(_ message: OCTMessageAbstract) -> Bool {
-        return NotificationFreshness.arrivedJustNow(sentAt: message.tssent, becameActive: lastBecameActiveDate, now: Date())
+        return NotificationFreshness.arrivedJustNow(sentAt: NotificationFreshness.sentAt(of: message),
+                                                    becameActive: lastBecameActiveDate, now: Date())
+    }
+
+}
+
+// KHANDAQ (15.12.2026): what a change of the messages passes, which the tests take as the app does.
+extension NotificationCoordinator {
+    /// KHANDAQ (media albums, DESIGN-media-albums.md 2.6 and 5.6): the new `rows` (newest first) of an album move, and
+    /// those of someone else pass the album gate, oldest first, then the gate of the line of a forwarded file
+    /// (docs/DESIGN-forward-multi.md 5.1); the rows they keep silent come back.
+    func passAlbumGate(rows: [Int], of messages: Results<OCTMessageAbstract>) -> Set<Int> {
+        var silent = Set<Int>()
+        let nowMs = MediaAlbumMotion.shared.now()
+        for row in rows.reversed() {
+            guard let message = messages.object(at: row), !message.isInvalidated else {
+                continue
+            }
+            let chat = submanagerObjects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat
+            let isGroup = chat?.isGroup ?? false
+            if let file = message.messageFile,
+               MediaAlbum.readTag(isGroup ? file.groupMsgIdHashHex : file.fileIdHex, at: .file) != nil {
+                MediaAlbumMotion.shared.touch(message.uniqueIdentifier)
+            }
+            guard !message.isOutgoing(), !message.groupHistorySync, !message.groupSystemMessage,
+                  let id = message.uniqueIdentifier else {
+                continue
+            }
+            let verdict = albumGate.verdict(for: message, isGroup: isGroup, nowMs: nowMs)
+            if !verdict.alerts {
+                silent.insert(row)
+            }
+            else if verdict.album != nil {
+                if albumVerdicts.count >= 64 {
+                    albumVerdicts.removeAll()
+                }
+                albumVerdicts[id] = verdict
+            }
+            // KHANDAQ (15.12.2026, docs/DESIGN-forward-multi.md 5.1): a forwarded file and its line alert once, the
+            // first of the two to come.
+            else if !lineGate.alerts(for: message, isGroup: isGroup, nowMs: nowMs) {
+                silent.insert(row)
+            }
+        }
+        return silent
+    }
+}
+
+private extension NotificationCoordinator {
+    /// KHANDAQ (media albums): the album a message alerts for, as the gate saw it; nil for any other.
+    func albumVerdict(of message: OCTMessageAbstract) -> MediaAlbumAlertGate.Verdict? {
+        guard !message.isInvalidated, let id = message.uniqueIdentifier else {
+            return nil
+        }
+        return albumVerdicts[id]
     }
 
     func shouldEnqueueMessage(_ message: OCTMessageAbstract) -> Bool {
         // KHANDAQ: private (in-group direct) messages are notified like any incoming message so the
         // recipient sees they were addressed personally (Android parity). Own sends stay filtered.
         if message.isOutgoing() || message.groupHistorySync || message.groupSystemMessage || areNotificationsMuted(for: message) {
+            return false
+        }
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md 6.8): a message past its end tells of nothing, whether it went yet or not.
+        if AutoDeleteSweeper.isHidden(message) {
+            return false
+        }
+        // KHANDAQ (GRP-09): a hidden member's message tells of nothing; KHANDAQ (GRP-08): Only when someone mentions you
+        // holds back what does not mention us, which still counts on the group's row.
+        if AirHiddenMembers.hides(message) || heldByMentionsOnly(message) {
             return false
         }
 
@@ -554,6 +883,11 @@ private extension NotificationCoordinator {
     }
 
     func enqueueNotification(_ notification: NotificationType) {
+        // KHANDAQ (task 18, I6; DESIGN-spaces.md 9.2): at Off nothing is told: no notification, band or sound of one.
+        // Notify about new messages stays the switch of the whole app, and the sounds of an open chat keep to it.
+        guard userDefaults.notificationLevel != .off else {
+            return
+        }
         notificationQueue.append(notification)
 
         showNextNotification()
@@ -572,9 +906,10 @@ private extension NotificationCoordinator {
                 case .newMessage(let message):
                     // E22: a message from another chat comes as a band under the safe area (sender,
                     // then the text when previews are on); a tap opens the chat. The open chat sends
-                    // none (shouldEnqueueMessage), and the sound was played already. The backlog and
-                    // late deliveries were notified before and come without a band, as without a sound.
+                    // none (shouldEnqueueMessage). The backlog and late deliveries were notified before
+                    // and come without a band, as without a sound.
                     if arrivedJustNow(message) {
+                        playChatSound(of: notification)
                         showInAppNotificationObject(object, chatUniqueIdentifier: message.chatUniqueIdentifier)
                     }
                     else {
@@ -582,6 +917,7 @@ private extension NotificationCoordinator {
                     }
                 case .reaction(let notice):
                     if isPastEntryGrace {
+                        playChatSound(of: notification)
                         showInAppNotificationObject(object, chatUniqueIdentifier: notice.message.chatUniqueIdentifier)
                     }
                     else {
@@ -589,6 +925,7 @@ private extension NotificationCoordinator {
                     }
                 case .friendRequest, .groupInvite:
                     if isPastEntryGrace {
+                        playChatSound(of: notification)
                         showInAppNotificationObject(object, chatUniqueIdentifier: nil)
                     }
                     else {
@@ -597,8 +934,15 @@ private extension NotificationCoordinator {
             }
         }
         else {
+            // KHANDAQ (sounds, 29.11.2026): in the background the notification rings with its own sound, so that
+            // Do Not Disturb, Focus and the system's settings of the app apply (docs/SOUNDS.md, rule 3).
+            let sound = ChatSoundPolicy.decision(for: chatSoundFacts(of: notification))
+            if sound.movesBurstClock {
+                audioPlayer.noteChatSound()
+            }
             showLocalNotificationObject(object, eventKey: eventKey(of: notification),
-                                        textMarks: textMarks(of: notification), owner: bannerOwner(of: notification))
+                                        textMarks: textMarks(of: notification), albumId: albumId(of: notification),
+                                        owner: bannerOwner(of: notification), sound: sound)
         }
     }
 
@@ -609,8 +953,11 @@ private extension NotificationCoordinator {
             case .newMessage(let message):
                 let chat = submanagerObjects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat
                 // KHANDAQ (0.2.69, group message wakes): the sender's device woke us with a preview of it.
+                // KHANDAQ (task 31; the audit of MSG-34, 2j): a message no push preview names (a private message of a
+                // group, a row of history, a text without a msgV3 id) by its row, as the sweep names it, so that its
+                // notification goes at its end too (AutoDeleteSweeper).
                 if chat?.isGroup == true {
-                    return NotificationCoordinator.groupEventKey(of: message)
+                    return NotificationCoordinator.groupEventKey(of: message) ?? NotificationCoordinator.rowEventKey(of: message)
                 }
                 guard chat?.isGroup == false else {
                     return nil
@@ -621,7 +968,7 @@ private extension NotificationCoordinator {
                 if let fileId = message.messageFile?.fileIdHex, fileId.count == 64 {
                     return "f:" + fileId.uppercased()
                 }
-                return nil
+                return NotificationCoordinator.rowEventKey(of: message)
             case .reaction(let notice):
                 return notice.eventKey
             case .friendRequest, .groupInvite:
@@ -654,6 +1001,14 @@ private extension NotificationCoordinator {
         return (chat.friends.lastObject() as? OCTFriend)?.publicKey
     }
 
+    /// KHANDAQ (media albums, DESIGN-media-albums.md 5.6): the album a push of its item 0 names in `khq_al`.
+    func albumId(of notification: NotificationType) -> String? {
+        guard case .newMessage(let message) = notification else {
+            return nil
+        }
+        return albumVerdict(of: message)?.album?.album
+    }
+
     /// KHANDAQ (0.2.69, group message wakes): the marks a push names a group text by in `khq_tm` when the text had to
     /// wait on its sender's device (groupTextMarks(of:)); none for anything else.
     func textMarks(of notification: NotificationType) -> [String] {
@@ -676,9 +1031,10 @@ private extension NotificationCoordinator {
         showNextNotification()
     }
 
-    /// `owner`: whom it is about (bannerOwner), the generic wake banners of whom it stands in for.
+    /// `owner`: whom it is about (bannerOwner), the generic wake banners of whom it stands in for. `sound`: what
+    /// it rings with, from the file of its set.
     func showLocalNotificationObject(_ object: NotificationObject, eventKey: String? = nil, textMarks: [String] = [],
-                                     owner: String?) {
+                                     albumId: String? = nil, owner: String?, sound: ChatSoundDecision) {
         let body = "\(object.title): \(object.body)"
 
         // KHANDAQ (#G6): drop a duplicate of the SAME contentful notification fired within a short
@@ -691,8 +1047,8 @@ private extension NotificationCoordinator {
         lastLocalNotificationBody = body
         lastLocalNotificationTime = now
 
-        guard eventKey != nil || !textMarks.isEmpty else {
-            presentLocalNotification(object, body: body, owner: owner)
+        guard eventKey != nil || !textMarks.isEmpty || albumId != nil else {
+            presentLocalNotification(object, body: body, owner: owner, sound: sound, eventKey: eventKey)
             showNextNotification()
             return
         }
@@ -706,6 +1062,10 @@ private extension NotificationCoordinator {
             let shown = eventKey.map { key in
                 delivered.contains { ($0.request.content.userInfo["khq_ev"] as? String) == key }
             } ?? false
+            // KHANDAQ (media albums, DESIGN-media-albums.md 5.6): the push of the album's item 0 stood for all of it.
+            || albumId.map { id in
+                delivered.contains { ($0.request.content.userInfo[PushPreviewPresenter.albumKey] as? String) == id }
+            } ?? false
             let marked: [(identifier: String, mark: String?)] = textMarks.isEmpty ? [] : delivered.map {
                 (identifier: $0.request.identifier, mark: $0.request.content.userInfo["khq_tm"] as? String)
             }
@@ -715,39 +1075,49 @@ private extension NotificationCoordinator {
                 }
                 // On the main queue, so that two texts saying the same never both take one notification.
                 if !shown && !self.pushTextMarkMatches.match(textMarks, in: marked) {
-                    self.presentLocalNotification(object, body: body, owner: owner)
+                    self.presentLocalNotification(object, body: body, owner: owner, sound: sound, eventKey: eventKey)
                 }
             }
         }
         showNextNotification()
     }
 
-    func presentLocalNotification(_ object: NotificationObject, body: String, owner: String?) {
-        let local = UILocalNotification()
-        local.alertBody = body
-        local.userInfo = object.action.archive()
-        local.soundName = object.soundName
-
-        UIApplication.shared.presentLocalNotificationNow(local)
-
+    /// `eventKey`: the event it tells of (eventKey(of:)), kept with it so that it goes when its message goes at its end
+    /// (AutoDeleteSweeper, docs/AUTO-DELETE.md 7.3).
+    func presentLocalNotification(_ object: NotificationObject, body: String, owner: String?, sound: ChatSoundDecision,
+                                  eventKey: String? = nil) {
+        // KHANDAQ (task 18, I10; DESIGN-spaces.md 9.2): the open second space's, under its category and tag.
+        if OpenSpace.current != nil {
+            SpaceNotifications.post(body: body, userInfo: object.action.archive(), soundName: sound.fileName)
+            return
+        }
         // KHANDAQ (#G6): the push-extension already delivered a GENERIC wake banner ("Khandaq" /
-        // "New activity" / empty) for this same message; clear those so the contentful one we just
-        // posted isn't shadowed by a "New message" duplicate.
-        removeGenericPushNotifications(about: owner)
-    }
-
-    /// KHANDAQ (#G6): remove delivered generic wake-push banners from the notification-service
-    /// extension, so they don't duplicate the contentful Tox-driven local notification.
-    /// KHANDAQ (notification parity, 2026-11-20): only the banners of `owner` and those that name nobody
-    /// (WakeBanners.isReplaced).
-    private func removeGenericPushNotifications(about owner: String?) {
+        // "New activity" / empty) for this same message; clear those so the contentful one posted here
+        // isn't shadowed by a "New message" duplicate.
+        // KHANDAQ (notification parity, 2026-11-20): only the banners of `owner` and those that name nobody
+        // (WakeBanners.isReplaced).
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
-            let genericIds = delivered.filter { n in
+            let generic = delivered.filter { n in
                 return WakeBanners.isReplaced(n.request.content, byNotificationAbout: owner)
-            }.map { $0.request.identifier }
-            if !genericIds.isEmpty {
-                center.removeDeliveredNotifications(withIdentifiers: genericIds)
+            }
+            DispatchQueue.main.async {
+                let local = UILocalNotification()
+                local.alertBody = body
+                var userInfo: [String: String] = object.action.archive()
+                if let eventKey = eventKey {
+                    userInfo[AutoDeleteSweeper.eventUserInfoKey] = eventKey
+                }
+                local.userInfo = userInfo
+                // KHANDAQ (sounds, 29.11.2026): the banner of this message rang already; it does not ring twice.
+                let rang = sound.sound == .notification && WakeBanners.rang(deliveredAt: generic.map { $0.date }, now: Date())
+                local.soundName = rang ? nil : sound.fileName
+
+                UIApplication.shared.presentLocalNotificationNow(local)
+
+                if !generic.isEmpty {
+                    center.removeDeliveredNotifications(withIdentifiers: generic.map { $0.request.identifier })
+                }
             }
         }
     }
@@ -773,28 +1143,38 @@ private extension NotificationCoordinator {
         let chat = submanagerObjects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat
         let action = NotificationAction.openChat(chatUniqueIdentifier: message.chatUniqueIdentifier)
 
-        let title: String
+        let level = userDefaults.notificationLevel
+        let shown = level.shown(chat?.isGroup == true ? .groupReaction : .reaction)
+        var title: String
         var icon: UIImage?
-        let tile: AirTileView.Style?
+        var tile: AirTileView.Style?
         if chat?.isGroup == true {
             let groupName = NotificationCoordinator.groupName(of: chat)
             title = groupName
             tile = KhandaqCommunity.isCommunity(chat)
                 ? .community
                 : .group(initials: AirInitials.from(groupName), tone: AirTone.index(for: message.chatUniqueIdentifier))
+            // KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 36): the group's photo where the band names the group.
+            icon = AirGroupPhoto.image(of: chat)
         }
         else if let friend = chat?.friends.lastObject() as? OCTFriend {
-            title = friend.nickname
+            title = friend.displayName
             icon = friend.avatarData.flatMap { UIImage(data: $0) }
-            tile = .person(initials: AirInitials.from(friend.nickname), tone: AirTone.index(for: friend.publicKey))
+            tile = .person(initials: AirInitials.from(friend.displayName), tone: AirTone.index(for: friend.publicKey))
         }
         else {
             title = ""
             tile = nil
         }
 
+        // KHANDAQ (task 18, I6): No sender name says it under "Khandaq", without the chat's name or photo.
+        if shown?.title == .khandaq {
+            title = "Khandaq"
+            icon = nil
+            tile = nil
+        }
         let body: String
-        if userDefaults.showNotificationPreview {
+        if let shown = shown, shown.body == .reaction {
             var reactedKind: PushPreview.Kind?
             var reactedText: String?
             if let file = message.messageFile {
@@ -802,12 +1182,15 @@ private extension NotificationCoordinator {
             }
             else {
                 reactedKind = .text
-                let text = GroupMentionHelper.notificationPreviewText(message.messageText?.text)
-                reactedText = text.isEmpty ? nil : String(text.prefix(80))
+                // KHANDAQ (task 27): the words as drawn, without the emoji the rules hide.
+                let text = EmojiShown.drawn(GroupMentionHelper.notificationPreviewText(message.messageText?.text))
+                reactedText = EmojiRules.isBlank(text) ? nil : String(text.prefix(80))
             }
             let line = PushPreviewText.reactionBody(emoji: notice.emoji, reactedKind: reactedKind, text: reactedText, language: language)
-            if chat?.isGroup == true, let reactor = notice.reactorName, !reactor.isEmpty {
-                body = reactor + ": " + line
+            let reactor = NameDisplay.memberCleanName(notice.reactorName)
+            if shown.author, !reactor.isEmpty {
+                // KHANDAQ (names, docs/NAMES.md §6.2): the name cleaned and isolated before the colon.
+                body = NameDisplay.isolate(reactor) + ": " + line
             }
             else {
                 body = line
@@ -817,7 +1200,7 @@ private extension NotificationCoordinator {
             body = PushPreviewText.strings(language).newReaction
         }
 
-        return NotificationObject(title: title, body: body, action: action, soundName: "isotoxin_NewMessage.aac", icon: icon, tile: tile)
+        return NotificationObject(title: title, body: body, action: action, icon: icon, tile: tile)
     }
 
     /// The contact who invites, then what they invite to: "Amina Safina", "Invites you to the group
@@ -826,39 +1209,54 @@ private extension NotificationCoordinator {
     func notificationObjectFromGroupInvite(_ invite: AirGroupInvite) -> NotificationObject {
         let friends = submanagerObjects.friends(predicate: NSPredicate(format: "publicKey ==[c] %@", invite.inviterKey))
         let friend: OCTFriend? = friends.count > 0 ? friends[0] : nil
-        let name = friend.map { $0.nickname.isEmpty ? $0.publicKey : $0.nickname } ?? invite.inviterKey
-        let groupName = KhandaqCommunity.displayName(forInviteData: invite.data) ?? invite.groupName
+        let name = friend?.displayName ?? NameDisplay.contact(nickname: nil, name: nil, publicKey: invite.inviterKey)
+        let groupName = KhandaqCommunity.displayName(forInviteData: invite.data) ?? NameDisplay.text(invite.groupName) ?? ""
+        // KHANDAQ (task 18, I6; DESIGN-spaces.md 9.2): an invitation has no text, so No text shows it whole, and No
+        // sender name says "Invites you to a group" without who or the group.
+        guard userDefaults.notificationLevel != .noSender else {
+            return NotificationObject(title: "Khandaq", body: String(localized: "notification_group_invite"),
+                                      action: .openGroupInvite(inviteIdentifier: invite.id), icon: nil, tile: nil)
+        }
         let body = groupName.isEmpty
             ? String(localized: "notification_group_invite")
-            : String(localized: "notification_group_invite_format", groupName)
+            : String(localized: "notification_group_invite_format", NameDisplay.isolate(groupName))
         let tile = AirTileView.Style.person(initials: AirInitials.from(name), tone: AirTone.index(for: friend?.publicKey ?? invite.inviterKey))
 
         return NotificationObject(title: name,
                                   body: body,
                                   action: .openGroupInvite(inviteIdentifier: invite.id),
-                                  soundName: "isotoxin_NewMessage.aac",
                                   icon: friend?.avatarData.flatMap { UIImage(data: $0) },
                                   tile: tile)
     }
 
     func notificationObjectFromRequest(_ request: OCTFriendRequest) -> NotificationObject {
         let title = String(localized: "notification_incoming_contact_request")
-        var body = request.message ?? ""
+        // KHANDAQ (task 18, I6; DESIGN-spaces.md 9.2): a request names nobody: its words at No sender name, none at No
+        // text; the name of a member who asked from a group only at Normal.
+        let level = userDefaults.notificationLevel
+        var body = level == .noText ? "" : (request.message ?? "")
         // A member who asked from a group: their name there over the group it came from.
-        if let offer = groupContactOffer?(request), !offer.memberName.isEmpty {
-            body = offer.memberName + "\n" + body
+        if level == .normal, let offer = groupContactOffer?(request) {
+            let memberName = groupContactRequesterName?(offer) ?? NameDisplay.memberCleanName(offer.memberName)
+            if !memberName.isEmpty {
+                body = memberName + "\n" + body
+            }
         }
         let action = NotificationAction.openRequest(requestUniqueIdentifier: request.uniqueIdentifier)
 
-        return NotificationObject(title: title, body: body, action: action, soundName: "isotoxin_NewMessage.aac", icon: nil, tile: .pending)
+        return NotificationObject(title: title, body: body, action: action, icon: nil, tile: .pending)
     }
 
     func notificationObjectFromMessage(_ message: OCTMessageAbstract) -> NotificationObject {
-        let title: String
+        var title: String
         var icon: UIImage?
         var tile: AirTileView.Style?
         let chat = submanagerObjects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat
         let isGroup = chat?.isGroup ?? false
+        // KHANDAQ (task 18, I6; DESIGN-spaces.md 9.2): what the level shows of it.
+        let event: NotifyLevel.Event = message.messageFile != nil ? (isGroup ? .groupFile : .file)
+                                                                   : (isGroup ? .groupMessage : .message)
+        let shown = userDefaults.notificationLevel.shown(event)
         let isGroupPrivate = isGroup && message.groupPrivateMessage
         let groupName = NotificationCoordinator.groupName(of: chat)
         // The band shows the tile the Air screen shows for this chat (E22).
@@ -868,12 +1266,15 @@ private extension NotificationCoordinator {
 
         // Sender display name for a group peer (used both for the private-message title and the
         // regular in-group peer prefix).
+        // KHANDAQ (names, docs/NAMES.md §5): cleaned; "Member #A1B2C3" for an author whose name is gone.
         let groupPeerName: String = {
-            if let peerName = message.messageText?.groupPeerName, !peerName.isEmpty {
+            if let peerName = AirGroupTranscript.authorName(of: message) {
                 return peerName
             }
-            if message.groupSenderPeerId > 0 {
-                return "Peer \(message.groupSenderPeerId)"
+            let key = AirGroupTranscript.authorKey(of: message)
+            if key.count == 64 || message.groupSenderPeerId > 0 {
+                return NameDisplay.member(raw: nil, publicKey: key,
+                                          peerId: message.groupSenderPeerId > 0 ? UInt32(bitPattern: message.groupSenderPeerId) : nil)
             }
             return ""
         }()
@@ -882,42 +1283,53 @@ private extension NotificationCoordinator {
             // A direct (private) message sent to you inside a group: title it so it's unmistakably
             // addressed to you personally, not a normal group post (Android parity).
             let sender = groupPeerName.isEmpty ? groupName : groupPeerName
-            title = String(localized: "group_private_message_notification_title_format", sender)
+            title = String(localized: "group_private_message_notification_title_format", NameDisplay.isolate(sender))
             tile = groupTile
+            icon = AirGroupPhoto.image(of: chat)
         }
         else if isGroup {
             title = groupName
             tile = groupTile
+            // KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 36): the group's photo where the band names the group.
+            icon = AirGroupPhoto.image(of: chat)
         }
         else if let friend = submanagerObjects.object(withUniqueIdentifier: message.senderUniqueIdentifier, for: .friend) as? OCTFriend {
-            title = friend.nickname
+            title = friend.displayName
             icon = friend.avatarData.flatMap { UIImage(data: $0) }
-            tile = .person(initials: AirInitials.from(friend.nickname), tone: AirTone.index(for: friend.publicKey))
+            tile = .person(initials: AirInitials.from(friend.displayName), tone: AirTone.index(for: friend.publicKey))
         }
         else {
             title = ""
+        }
+        // No sender name: under "Khandaq", without the contact, the group, who wrote or the photo.
+        if shown?.title == .khandaq {
+            title = "Khandaq"
+            icon = nil
+            tile = nil
         }
 
         var body: String = ""
         let action = NotificationAction.openChat(chatUniqueIdentifier: message.chatUniqueIdentifier)
         let peerPrefix: String = {
             // Private messages already name the sender in the title, so no in-body peer prefix.
-            guard isGroup, !isGroupPrivate, !groupPeerName.isEmpty else {
+            guard shown?.author == true, !isGroupPrivate, !groupPeerName.isEmpty else {
                 return ""
             }
 
-            return "\(groupPeerName): "
+            // KHANDAQ (names, docs/NAMES.md §6.2): isolated, so an RTL name does not turn the message around.
+            return NameDisplay.isolate(groupPeerName) + ": "
         }()
 
         if let messageText = message.messageText {
             let defaultString = String(localized: "notification_new_message")
 
-            if userDefaults.showNotificationPreview {
+            if shown?.body == .text {
                 let preview = GroupMentionHelper.notificationPreviewText(messageText.text)
                 // KHANDAQ (owner, 28.11): a place is named as the push names it, not shown as its wire text.
+                // KHANDAQ (task 27): the words as drawn, "Emoji hidden" when nothing visible is left of them.
                 let shown = PushPreviewText.isLocation(preview)
                     ? PushPreviewText.strings(AppLanguage.current).location
-                    : preview
+                    : EmojiShown.line(preview)
                 body = peerPrefix + (shown.isEmpty ? defaultString : shown)
             }
             else {
@@ -925,21 +1337,28 @@ private extension NotificationCoordinator {
             }
         }
         else if let messageFile = message.messageFile {
-            let defaultString = String(localized: "notification_incoming_file")
+            // KHANDAQ (task 18, I6): at No text a file of any kind is a new file, as the push says it.
+            let defaultString = shown?.body == .newFile ? PushPreviewText.strings(AppLanguage.current).newFile
+                                                        : String(localized: "notification_incoming_file")
 
-            if userDefaults.showNotificationPreview {
+            if shown?.body == .fileKind, let album = albumVerdict(of: message)?.album {
+                // KHANDAQ (media albums, DESIGN-media-albums.md 5.6): what the album holds, as the push says it.
+                body = peerPrefix + MediaAlbum.body(count: album.count, videos: album.videos)
+            }
+            else if shown?.body == .fileKind {
                 // KHANDAQ (0.2.64): a voice message, a video and a photo are named for what they are, as the
                 // push preview names them; any other file by its name.
                 let kindName = OCTPushPreview.kind(forFileName: messageFile.fileName)
                 let kind = PushPreview.Kind(rawValue: kindName) ?? .file
-                body = peerPrefix + PushPreviewText.messageBody(kind: kind, text: messageFile.fileName, language: AppLanguage.current)
+                body = peerPrefix + PushPreviewText.messageBody(kind: kind, text: NameDisplay.text(messageFile.fileName),
+                                                                language: AppLanguage.current)
             }
             else {
                 body = defaultString
             }
         }
 
-        return NotificationObject(title: title, body: body, action: action, soundName: "isotoxin_NewMessage.aac", icon: icon, tile: tile)
+        return NotificationObject(title: title, body: body, action: action, icon: icon, tile: tile)
     }
 
     func performAction(_ action: NotificationAction) {
@@ -966,7 +1385,30 @@ private extension NotificationCoordinator {
     }
 
     func updateBadges() {
-        let chatsCount = chats.count
+        let now = Date()
+        let mentionsOnly = userDefaults.groupMentionsOnly
+        let book = submanagerObjects.map { ChatBadgeBook.of($0) }
+        var counted = Set<String>()
+        for index in 0..<chats.count {
+            let chat = chats[index]
+            if NotificationCoordinator.countsOnBadges(chat, now: now, mentionsOnly: mentionsOnly,
+                                                      news: badgeNews(of: chat, listedUnread: true, book: book)) {
+                counted.insert(chat.uniqueIdentifier)
+            }
+        }
+        // KHANDAQ (GRP-08): a group whose news is a mention or a reaction alone, with no unread last message (a muted
+        // group's mention, a reaction to ours), counts too: it notified.
+        for chatId in (book?.chats.keys).map(Array.init) ?? [] where !counted.contains(chatId) {
+            guard let chat = submanagerObjects.object(withUniqueIdentifier: chatId, for: .chat) as? OCTChat, !chat.isInvalidated,
+                  chat.isGroup else {
+                continue
+            }
+            if NotificationCoordinator.countsOnBadges(chat, now: now, mentionsOnly: mentionsOnly,
+                                                      news: badgeNews(of: chat, listedUnread: false, book: book)) {
+                counted.insert(chatId)
+            }
+        }
+        let chatsCount = counted.count
         var requestsCount = 0
         for index in 0..<requests.count where !AirLocalStore.shared.isBlocked(publicKey: requests[index].publicKey) {
             requestsCount += 1
@@ -976,45 +1418,70 @@ private extension NotificationCoordinator {
         delegate?.notificationCoordinator(self, updateFriendsBadge: requestsCount)
 
         let badgeNumber = chatsCount + requestsCount
-        if badgeNumber != appIconBadgeNumber {
+        // KHANDAQ (task 18, I10; DESIGN-spaces.md 9.3): the icon counts the main space only; the second space's counts
+        // exist only inside it.
+        if badgeNumber != appIconBadgeNumber && OpenSpace.current == nil {
             appIconBadgeNumber = badgeNumber
             UIApplication.shared.applicationIconBadgeNumber = badgeNumber
         }
     }
 
+    /// KHANDAQ (mute for a time, 30.11.2026): whether `message` is held back by a mute now (ChatSoundPolicy.isMuted).
     func areNotificationsMuted(for message: OCTMessageAbstract) -> Bool {
+        var facts = ChatSoundFacts(event: .message)
+        fillMuteFacts(&facts, for: message)
+        return ChatSoundPolicy.isMuted(facts)
+    }
+
+    /// What decides whether the chat of `message` is muted now (docs/SOUNDS.md, rule 11): its muted_until (a contact's
+    /// "Mute" and a group's are kept on this device, ChatNotifications), whether the message mentions us and whether
+    /// the chat is Khandaq Community, and a member muted in a group; and the chat's own sound (rule 10).
+    func fillMuteFacts(_ facts: inout ChatSoundFacts, for message: OCTMessageAbstract) {
         guard let chat = submanagerObjects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat else {
-            return false
+            return
         }
-
-        // KHANDAQ (redesign stage 2): "Mute" in the contact dossier, kept on this device only.
+        facts.mutedUntil = ChatNotifications.mutedUntil(of: chat)
+        facts.chatSound = ChatNotifications.sound(of: chat)
         guard chat.isGroup else {
-            guard let friend = chat.friends.lastObject() as? OCTFriend else {
-                return false
-            }
-            return AirLocalStore.shared.isMuted(publicKey: friend.publicKey)
+            return
         }
-
-        // KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): a message that mentions you notifies in a
-        // group set quiet too, except in Khandaq Community, where everyone can write to everyone.
-        if chat.groupNotificationsSilent && !mentionsSelf(message, in: chat) {
-            return true
-        }
-
+        facts.isCommunity = KhandaqCommunity.isCommunity(chat)
         if message.groupSenderPeerId > 0 {
             let peerKey = "\(chat.uniqueIdentifier):\(message.groupSenderPeerId)"
 
             if let peer = submanagerObjects.object(withUniqueIdentifier: peerKey, for: .groupPeer) as? OCTGroupPeer,
                peer.peerNotificationsSilent {
-                return true
+                facts.chatIsMuted = true
             }
         }
-
-        return false
+        // KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): a message that mentions you notifies in a
+        // group set quiet too, except in Khandaq Community, where everyone can write to everyone. KHANDAQ (GRP-08,
+        // docs/DESIGN-group-mentions-hidden.md, case a14): and from a member muted in the group, as on Android and the
+        // desktop. Looked at only for a muted group or member: finding our own name in it reads the members.
+        if facts.chatIsMuted || ChatMute.isMuted(facts.mutedUntil, at: facts.now) {
+            facts.mentionsMe = mentionsSelf(message, in: chat)
+        }
     }
 
     func mentionsSelf(_ message: OCTMessageAbstract, in chat: OCTChat) -> Bool {
-        guard !message.isOutgoing(), !KhandaqCommunity.isCommunity(chat), let text = message.messageText?.text,
+        return !KhandaqCommunity.isCommunity(chat) && namesSelf(message, in: chat)
+    }
+
+    /// KHANDAQ (GRP-08): whether Only when someone mentions you holds `message` back (GroupMentionsOnly): a message of
+    /// a group, not a private one to us, that does not mention us, Khandaq Community included.
+    func heldByMentionsOnly(_ message: OCTMessageAbstract) -> Bool {
+        guard userDefaults.groupMentionsOnly, !message.isOutgoing(),
+              let chat = submanagerObjects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat,
+              chat.isGroup else {
+            return false
+        }
+        return GroupMentionsOnly.holds(mentionsOnly: true, isGroup: true, mentionsMe: namesSelf(message, in: chat),
+                                       isPrivate: message.groupPrivateMessage)
+    }
+
+    /// Whether `message`, of someone else, names us: by our key in the group, or by our name from an older client.
+    func namesSelf(_ message: OCTMessageAbstract, in chat: OCTChat) -> Bool {
+        guard !message.isOutgoing(), let text = message.messageText?.text,
               text.contains(GroupMentionHelper.mentionBlockPrefix) else {
             return false
         }

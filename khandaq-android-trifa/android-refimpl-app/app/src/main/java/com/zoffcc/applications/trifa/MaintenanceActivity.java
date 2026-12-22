@@ -71,7 +71,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import info.guardianproject.netcipher.client.StrongBuilder;
 import info.guardianproject.netcipher.client.StrongOkHttpClientBuilder2;
@@ -80,8 +79,6 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
-import static com.zoffcc.applications.trifa.BootstrapNodeEntryDB.insert_default_tcprelay_nodes_into_db;
-import static com.zoffcc.applications.trifa.BootstrapNodeEntryDB.insert_default_udp_nodes_into_db;
 import static com.zoffcc.applications.trifa.HelperGeneric.delete_vfs_file;
 import static com.zoffcc.applications.trifa.HelperGeneric.get_trifa_build_str;
 import static com.zoffcc.applications.trifa.HelperGeneric.long_date_time_format_for_filename;
@@ -120,7 +117,7 @@ import static com.zoffcc.applications.trifa.TrifaToxService.orma;
 import static com.zoffcc.applications.trifa.ToxProfileImportHelper.ImportMode;
 import static com.zoffcc.applications.trifa.TrifaToxService.vfs;
 
-public class MaintenanceActivity extends AppCompatActivity implements StrongBuilder.Callback<OkHttpClient>
+public class MaintenanceActivity extends KqActivity implements StrongBuilder.Callback<OkHttpClient>
 {
     private static final String TAG = "trifa.MaintActy";
 
@@ -200,6 +197,21 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
         button_backup_password = (Button) findViewById(R.id.button_backup_password);
         button_restore_password = (Button) findViewById(R.id.button_restore_password);
         button_report_issue = (Button) findViewById(R.id.button_report_issue);
+        if (Spaces.secondLive())
+        {
+            // KHANDAQ (task 18, A9; docs/DESIGN-spaces.md 11): the backup (.kbk) and the import that replaces the
+            // profile are the main space's; a backup per space is PRF-02's next step. Its chats and files in plain text
+            // do not leave the second space by themselves (9.9).
+            for (final View main_only : new View[]{button_import_savedata, button_backup_password,
+                                                   button_restore_password, button_export_encrypted_files,
+                                                   button_export_encrypted_chats})
+            {
+                if (main_only != null)
+                {
+                    main_only.setVisibility(View.GONE);
+                }
+            }
+        }
         reveal_passwords = (Button) findViewById(R.id.reveal_passwords);
         text_sqlstats = (TextView) findViewById(R.id.text_sqlstats);
         debug_output = (TextView) findViewById(R.id.debug_output);
@@ -393,6 +405,12 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             public void onClick(View v)
             {
                 Log.i(TAG, "StrongOkHttpClientBuilder:001");
+                // KHANDAQ (NET-02, docs/NETWORK.md rule 49): no node list while the network is held, never directly.
+                if (KhandaqPushCapability.relayHeld())
+                {
+                    Log.i(TAG, "update_nodelist: the network is held, nothing fetched");
+                    return;
+                }
                 try
                 {
                     if (PREF__orbot_enabled)
@@ -411,6 +429,11 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                         // so this only ever added risk (a future UI toggle would have silently enabled MITM
                         // on the bootstrap-node fetch). Standard platform TLS validation is used always.
                         OkHttpClient.Builder newBuilder = new OkHttpClient.Builder();
+                        // KHANDAQ (RU 2026-11, C7): through the user's own proxy, which looks the name up too.
+                        if (MainActivity.PREF__own_proxy != null)
+                        {
+                            newBuilder.proxy(MainActivity.PREF__own_proxy.javaProxy());
+                        }
 
                         Log.i(TAG, "StrongOkHttpClientBuilder:002");
                         onConnected(newBuilder.
@@ -466,7 +489,7 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             {
                 try
                 {
-                    AlertDialog.Builder builder = new AlertDialog.Builder(this_context);
+                    AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(this_context);
                     builder.setTitle(R.string.maintenance_report_bug_title);
                     builder.setMessage(R.string.maintenance_report_bug_message);
 
@@ -608,11 +631,11 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             @Override
             public void onClick(View v)
             {
-                new androidx.appcompat.app.AlertDialog.Builder(MaintenanceActivity.this)
+                new ScreenshotGuard.DialogBuilder(MaintenanceActivity.this)
                         .setTitle(R.string.restore_password_title)
                         .setMessage(R.string.restore_confirm)
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setPositiveButton(android.R.string.ok, (d, w) ->
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.error_ok_button, (d, w) ->
                                 PasswordBackupHelper.promptPassphraseForRestore(MaintenanceActivity.this, passphrase ->
                                 {
                                     pendingRestorePassphrase = passphrase;
@@ -661,9 +684,8 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             {
                 try
                 {
-                    orma.deleteFromBootstrapNodeEntryDB().execute();
-                    insert_default_udp_nodes_into_db();
-                    insert_default_tcprelay_nodes_into_db();
+                    // KHANDAQ (RU 2026-11): stores the version of the rows too, so the next pass does not seed them again.
+                    BootstrapNodeEntryDB.reseed_defaults();
                 }
                 catch (Exception e)
                 {

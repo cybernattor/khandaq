@@ -19,6 +19,7 @@
 
 #include "src/model/air/airlocalstore.h"
 #include "src/model/air/airmessagemarks.h"
+#include "src/model/air/airmessagemenu.h"
 #include "src/model/ichatlog.h"
 #include "src/model/imessagedispatcher.h"
 #include "src/model/sessionchatlog.h"
@@ -96,6 +97,7 @@ private slots:
     void testSanity();
     void onlyItsAuthorEditsAMessageAndTheLatestEditWins();
     void aDeletedMessageIsNeitherShownNorFound();
+    void aDeletionKeepsWhatAReplyNamesTheMessageBy();
     void everyoneReactsOnceToAMessageOfEitherSide();
     void ourOwnEchoChangesNothing();
     void aGroupReactionNamesWhoseMessageItIs();
@@ -110,7 +112,12 @@ private slots:
     void onlyAShownMessageOrFileTakesOurReaction();
     void aFileReactionFromIosIsShown();
     void aRelayedAuthorTakesTheNameTheGroupGivesThem();
+    void everyAuthorTakesTheNameTheyHaveNow();
     void ourOwnTextTakesAnEditMarkedEdited();
+    void aMessageDeletedHereIsGoneAndItsPinWithIt();
+    void everyEntryGoesButTheFilesUnderWay();
+    void theSystemMessagesAreCountedAndGo();
+    void theFilesOfTheSessionComeNewestFirst();
 
 private:
     MockCoreIdHandler idHandler;
@@ -177,6 +184,14 @@ void TestSessionChatLog::testSanity()
 
     QVERIFY(searchResult.found);
     QVERIFY(searchResult.len == 4);
+    QVERIFY(searchResult.pos.logIdx == ChatLogIdx(1));
+    QVERIFY(searchResult.start == 5);
+
+    // KHANDAQ (30.11.2026, inbox #72): a place past the matches of the entry (one of another
+    // phrase) takes its last match, as before the look into one entry became
+    // SessionChatLog::searchIn.
+    searchResult = chatLog->searchBackward(SearchPos{ChatLogIdx(1), 3}, "test", ParameterSearch());
+    QVERIFY(searchResult.found);
     QVERIFY(searchResult.pos.logIdx == ChatLogIdx(1));
     QVERIFY(searchResult.start == 5);
 }
@@ -260,6 +275,63 @@ void TestSessionChatLog::aDeletedMessageIsNeitherShownNorFound()
     QVERIFY(!chatLog->searchForward(SearchPos{ChatLogIdx(0), 0}, "Удалю", ParameterSearch()).found);
     QVERIFY(chatLog->searchForward(SearchPos{ChatLogIdx(0), 0}, "останется", ParameterSearch()).found);
     QCOMPARE(chatLog->applyEffect(maryam, deletion, self).change, Change::None);
+}
+
+/**
+ * @brief KHANDAQ (28.11.2026, inbox #10): a deletion keeps the tail of its author's key and the
+ * time of the message, which the head of a reply names it by, and says so (targetDeleted); an edit
+ * or a reaction keeps nothing. The log keeps the newest Air::replyDeletedLimit of them.
+ */
+void TestSessionChatLog::aDeletionKeepsWhatAReplyNamesTheMessageBy()
+{
+    const ToxPk self = idHandler.getSelfPublicKey();
+    const ToxPk maryam = keyOf(0x11);
+    QSignalSpy told(chatLog.get(), &IChatLog::targetDeleted);
+    Message first = wiredMessage("Опечатка", "00000007");
+    first.timestamp = QDateTime::fromMSecsSinceEpoch(1795870000000LL);
+    /* ChatLogIdx(0) */ chatLog->onMessageReceived(maryam, first);
+    /* ChatLogIdx(1) */ chatLog->onMessageReceived(maryam,
+                                                   wiredMessage("Это останется", "00000008"));
+
+    Air::MessageEffect edit = effectOn(Air::MessageEffect::Kind::Edit, "00000008");
+    edit.text = QStringLiteral("Это останется, исправлено");
+    edit.time = 100;
+    QCOMPARE(chatLog->applyEffect(maryam, edit, self).change,
+             SessionChatLog::EffectResult::Change::Edited);
+    Air::MessageEffect reaction = effectOn(Air::MessageEffect::Kind::Reaction, "00000007");
+    reaction.emoji = QStringLiteral("👍");
+    reaction.add = true;
+    QCOMPARE(chatLog->applyEffect(keyOf(0x22), reaction, self).change,
+             SessionChatLog::EffectResult::Change::Reacted);
+    QVERIFY(chatLog->deletedTargets().isEmpty());
+    QCOMPARE(told.count(), 0);
+
+    // Someone else's deletion is none.
+    const Air::MessageEffect deletion = effectOn(Air::MessageEffect::Kind::Delete, "00000007");
+    chatLog->applyEffect(keyOf(0x22), deletion, self);
+    QVERIFY(chatLog->deletedTargets().isEmpty());
+    QCOMPARE(told.count(), 0);
+
+    chatLog->applyEffect(maryam, deletion, self);
+    QCOMPARE(told.count(), 1);
+    const QVector<Air::DeletedTarget> kept = chatLog->deletedTargets();
+    QCOMPARE(kept.size(), 1);
+    QCOMPARE(kept.at(0).authorTail, Air::keyTail(maryam.toString()));
+    QCOMPARE(kept.at(0).timeMs, first.timestamp.toMSecsSinceEpoch());
+
+    // The newest are kept.
+    for (int i = 0; i < Air::replyDeletedLimit; ++i) {
+        const QByteArray id = QByteArray::number(0x100 + i, 16).rightJustified(8, '0');
+        Message message = wiredMessage("Ещё", id.constData());
+        message.timestamp = first.timestamp.addMSecs(1 + i);
+        chatLog->onMessageReceived(maryam, message);
+        chatLog->applyEffect(maryam, effectOn(Air::MessageEffect::Kind::Delete, id.constData()),
+                             self);
+    }
+    const QVector<Air::DeletedTarget> newest = chatLog->deletedTargets();
+    QCOMPARE(newest.size(), Air::replyDeletedLimit);
+    QCOMPARE(newest.at(0).timeMs, first.timestamp.toMSecsSinceEpoch() + 1);
+    QCOMPARE(told.count(), 1 + Air::replyDeletedLimit);
 }
 
 /**
@@ -774,7 +846,8 @@ void TestSessionChatLog::aRelayedAuthorTakesTheNameTheGroupGivesThem()
     /* ChatLogIdx(2) */ chatLog->onRelayedMessageReceived(author, QStringLiteral("Maryam"),
                                                           createMessage("named already"));
     /* ChatLogIdx(3) */ chatLog->onRelayedMessageReceived(other, QString(), createMessage("other"));
-    QCOMPARE(chatLog->at(ChatLogIdx(0)).getDisplayName(), QString());
+    // KHANDAQ (names, 30.11.2026): shown under the fallback label meanwhile (NAMES.md §5.2).
+    QCOMPARE(chatLog->at(ChatLogIdx(0)).getDisplayName(), QStringLiteral("Member #2F2F2F"));
     QCOMPARE(chatLog->at(ChatLogIdx(0)).getSender(), author);
 
     QSignalSpy updated(chatLog.get(), &SessionChatLog::itemUpdated);
@@ -790,10 +863,62 @@ void TestSessionChatLog::aRelayedAuthorTakesTheNameTheGroupGivesThem()
     QCOMPARE(chatLog->at(ChatLogIdx(0)).getDisplayName(), QStringLiteral("Maryam B"));
     QCOMPARE(chatLog->at(ChatLogIdx(1)).getDisplayName(), QStringLiteral("Maryam B"));
     QCOMPARE(chatLog->at(ChatLogIdx(2)).getDisplayName(), QStringLiteral("Maryam"));
-    QCOMPARE(chatLog->at(ChatLogIdx(3)).getDisplayName(), QString());
+    QCOMPARE(chatLog->at(ChatLogIdx(3)).getDisplayName(), QStringLiteral("Member #3A3A3A"));
     // Named once, they keep it.
     QCOMPARE(chatLog->nameAuthor(author, QStringLiteral("Maryam C")), 0);
     QCOMPARE(chatLog->at(ChatLogIdx(0)).getDisplayName(), QStringLiteral("Maryam B"));
+}
+
+/**
+ * @brief KHANDAQ (inbox #76, 29.11.2026): the texts and files of each author take the name they
+ * have now, asked once for each author; one with none now keeps the names shown, a system message
+ * asks for nobody, and an entry under "Author not confirmed" stays so.
+ */
+void TestSessionChatLog::everyAuthorTakesTheNameTheyHaveNow()
+{
+    const ToxPk maryam = keyOf(0x11);
+    const ToxPk yusuf = keyOf(0x12);
+    const ToxPk gone = keyOf(0x13);
+    const QString link = QStringLiteral("t.me/maryam");
+    /* ChatLogIdx(0) */ chatLog->onRelayedMessageReceived(maryam, link, createMessage("salam"));
+    SystemMessage joined;
+    joined.messageType = SystemMessageType::userJoinedGroup;
+    joined.timestamp = QDateTime::currentDateTime();
+    /* ChatLogIdx(1) */ chatLog->addSystemMessage(joined);
+    ToxFile file(0, 0, QStringLiteral("photo.jpg"), QString(), 1000, ToxFile::RECEIVING);
+    file.resumeFileId = QByteArray(32, '\x07');
+    /* ChatLogIdx(2) */ chatLog->onFileUpdated(maryam, file);
+    /* ChatLogIdx(3) */ chatLog->onRelayedMessageReceived(maryam, link, createMessage("relayed"),
+                                                          true);
+    /* ChatLogIdx(4) */ chatLog->onRelayedMessageReceived(yusuf, QStringLiteral("Yusuf"),
+                                                          createMessage("wa alaikum"));
+    /* ChatLogIdx(5) */ chatLog->onRelayedMessageReceived(gone, QStringLiteral("Old name"),
+                                                          createMessage("bye"));
+    QSignalSpy updated(chatLog.get(), &IChatLog::itemUpdated);
+    QHash<ToxPk, int> asked;
+    const auto nameNow = [&asked, maryam, yusuf](const ToxPk& author) {
+        ++asked[author];
+        return author == maryam  ? QStringLiteral("Maryam")
+               : author == yusuf ? QStringLiteral("Yusuf")
+                                 : QString();
+    };
+
+    QCOMPARE(chatLog->renameAuthors(nameNow), 3);
+    QCOMPARE(updated.count(), 3);
+    QCOMPARE(chatLog->at(ChatLogIdx(0)).getDisplayName(), QStringLiteral("Maryam"));
+    QCOMPARE(chatLog->at(ChatLogIdx(2)).getDisplayName(), QStringLiteral("Maryam"));
+    QCOMPARE(chatLog->at(ChatLogIdx(3)).getDisplayName(), QStringLiteral("Maryam"));
+    QVERIFY(chatLog->at(ChatLogIdx(3)).isAuthorUnconfirmed());
+    QCOMPARE(chatLog->at(ChatLogIdx(4)).getDisplayName(), QStringLiteral("Yusuf"));
+    QCOMPARE(chatLog->at(ChatLogIdx(5)).getDisplayName(), QStringLiteral("Old name"));
+    QCOMPARE(asked.size(), 3);
+    QCOMPARE(asked.value(maryam), 1);
+    QCOMPARE(asked.value(yusuf), 1);
+    QCOMPARE(asked.value(gone), 1);
+
+    // The names they have already change nothing.
+    QCOMPARE(chatLog->renameAuthors(nameNow), 0);
+    QCOMPARE(updated.count(), 3);
 }
 
 /**
@@ -837,6 +962,157 @@ void TestSessionChatLog::ourOwnTextTakesAnEditMarkedEdited()
              QStringLiteral("see you"));
     QVERIFY(!chatLog->at(ChatLogIdx(1)).getContentAsMessage().marks.edited);
     QCOMPARE(chatLog->at(ChatLogIdx(0)).getContentAsMessage().marks.editedAt, quint32(1763380900));
+}
+
+/**
+ * @brief KHANDAQ (wave 1, 30.11.2026): a message or a file deleted on this device, someone else's
+ * or ours, is shown no more and a reply to it says so; the pin that named it finds nothing then
+ * (spec-wave1 B, items 6 and 7)
+ */
+void TestSessionChatLog::aMessageDeletedHereIsGoneAndItsPinWithIt()
+{
+    const ToxPk self = idHandler.getSelfPublicKey();
+    const ToxPk maryam = keyOf(0x11);
+    const qint64 at = 1700000000000;
+    Message hers = createMessage(QStringLiteral("Встреча в пять"));
+    hers.timestamp = QDateTime::fromMSecsSinceEpoch(at);
+    Message ours = createMessage(QStringLiteral("Хорошо"));
+    ours.timestamp = QDateTime::fromMSecsSinceEpoch(at + 400);
+    /* ChatLogIdx(0) */ chatLog->onMessageReceived(maryam, hers);
+    /* ChatLogIdx(1) */ chatLog->onMessageSent(DispatchedMessageId(0), ours);
+    ToxFile file(0, 0, QStringLiteral("Смета.pdf"), QString(), 1000, ToxFile::RECEIVING);
+    file.resumeFileId = QByteArray(32, '\x07');
+    /* ChatLogIdx(2) */ chatLog->onFileUpdated(maryam, file);
+    Message later = createMessage(QStringLiteral("Или в шесть"));
+    later.timestamp = QDateTime::fromMSecsSinceEpoch(at + 1250);
+    /* ChatLogIdx(3) */ chatLog->onMessageReceived(maryam, later);
+
+    // A pin finds its author's entry nearest to its time, and only theirs.
+    const Air::PinnedMessage herPin{at, maryam.toString()};
+    Air::PinnedFound found;
+    QVERIFY(Air::findPinned(*chatLog, herPin, &found));
+    QCOMPARE(found.place.idx, ChatLogIdx(0));
+    QCOMPARE(found.place.row, int64_t(-1));
+    QVERIFY(!found.file);
+    QCOMPARE(found.content, QStringLiteral("Встреча в пять"));
+    QVERIFY(Air::findPinned(*chatLog, Air::PinnedMessage{at + 500, maryam.toString()}, &found));
+    QCOMPARE(found.place.idx, ChatLogIdx(0));
+    QVERIFY(Air::findPinned(*chatLog, Air::PinnedMessage{at + 700, maryam.toString()}, &found));
+    QCOMPARE(found.place.idx, ChatLogIdx(3));
+    QVERIFY(Air::findPinned(*chatLog, Air::PinnedMessage{at + 300, self.toString()}, &found));
+    QCOMPARE(found.place.idx, ChatLogIdx(1));
+    QVERIFY(!Air::findPinned(*chatLog, Air::PinnedMessage{at + 1401, self.toString()}, &found));
+    const qint64 fileAt = chatLog->at(ChatLogIdx(2)).getTimestamp().toMSecsSinceEpoch();
+    QVERIFY(Air::findPinned(*chatLog, Air::PinnedMessage{fileAt, maryam.toString()}, &found));
+    QCOMPARE(found.place.idx, ChatLogIdx(2));
+    QVERIFY(found.file);
+    QCOMPARE(found.content, QStringLiteral("Смета.pdf"));
+
+    QVector<ChatLogIdx> updated;
+    connect(chatLog.get(), &IChatLog::itemUpdated, this,
+            [&updated](ChatLogIdx idx) { updated.append(idx); });
+    QSignalSpy told(chatLog.get(), &IChatLog::targetDeleted);
+    QVERIFY(chatLog->deleteEntry(ChatLogIdx(0)));
+    QVERIFY(!chatLog->isShown(ChatLogIdx(0)));
+    QCOMPARE(updated, QVector<ChatLogIdx>{ChatLogIdx(0)});
+    QCOMPARE(told.count(), 1);
+    QCOMPARE(chatLog->deletedTargets().size(), 1);
+    QCOMPARE(chatLog->deletedTargets().first().timeMs, at);
+    QVERIFY(!Air::findPinned(*chatLog, herPin, &found));
+    // Ours and a file go so too; what is gone, or was never there, changes nothing.
+    QVERIFY(chatLog->deleteEntry(ChatLogIdx(1)));
+    QVERIFY(chatLog->deleteEntry(ChatLogIdx(2)));
+    QVERIFY(!chatLog->isShown(ChatLogIdx(2)));
+    QVERIFY(!chatLog->deleteEntry(ChatLogIdx(0)));
+    QVERIFY(!chatLog->deleteEntry(ChatLogIdx(7)));
+    QCOMPARE(told.count(), 3);
+}
+
+/** @brief KHANDAQ (parity GRP-06): as a cleared history leaves the conversation and its indexes. */
+void TestSessionChatLog::everyEntryGoesButTheFilesUnderWay()
+{
+    const ToxPk maryam = keyOf(0x11);
+    /* ChatLogIdx(0) */ chatLog->onMessageReceived(maryam, createMessage("words"));
+    ToxFile moving(0, 0, QStringLiteral("photo.jpg"), QString(), 1000, ToxFile::RECEIVING);
+    moving.resumeFileId = QByteArray(32, '\x07');
+    /* ChatLogIdx(1) */ chatLog->onFileUpdated(maryam, moving);
+    ToxFile done(1, 0, QStringLiteral("notes.pdf"), QString(), 1000, ToxFile::RECEIVING);
+    done.resumeFileId = QByteArray(32, '\x08');
+    /* ChatLogIdx(2) */ chatLog->onFileUpdated(maryam, done);
+    done.status = ToxFile::FINISHED;
+    chatLog->onFileUpdated(maryam, done);
+
+    chatLog->hideAll();
+    QCOMPARE(chatLog->getNextIdx(), ChatLogIdx(3));
+    QVERIFY(!chatLog->isShown(ChatLogIdx(0)));
+    QVERIFY(chatLog->isShown(ChatLogIdx(1)));
+    QVERIFY(!chatLog->isShown(ChatLogIdx(2)));
+    moving.status = ToxFile::FINISHED;
+    chatLog->onFileUpdated(maryam, moving);
+    QCOMPARE(chatLog->at(ChatLogIdx(1)).getContentAsFile().file.status, ToxFile::FINISHED);
+    /* ChatLogIdx(3) */ chatLog->onMessageReceived(maryam, createMessage("later words"));
+    QVERIFY(chatLog->isShown(ChatLogIdx(3)));
+    QVERIFY(!chatLog->searchForward(SearchPos{ChatLogIdx(0), 0}, QStringLiteral("notes"),
+                                    ParameterSearch())
+                 .found);
+}
+
+/** @brief KHANDAQ (parity GRP-06): "Remove service messages" of a group. */
+void TestSessionChatLog::theSystemMessagesAreCountedAndGo()
+{
+    SystemMessage joined;
+    joined.messageType = SystemMessageType::userJoinedGroup;
+    joined.timestamp = QDateTime::currentDateTime();
+    QCOMPARE(chatLog->systemMessageCount(), 0);
+    /* ChatLogIdx(0) */ chatLog->addSystemMessage(joined);
+    /* ChatLogIdx(1) */ chatLog->onMessageReceived(keyOf(0x11), createMessage("words"));
+    /* ChatLogIdx(2) */ chatLog->addSystemMessage(joined);
+    QCOMPARE(chatLog->systemMessageCount(), 2);
+    QSignalSpy updates(chatLog.get(), &IChatLog::itemUpdated);
+    chatLog->removeSystemMessages();
+    QCOMPARE(updates.count(), 2);
+    QCOMPARE(chatLog->systemMessageCount(), 0);
+    QVERIFY(!chatLog->isShown(ChatLogIdx(0)));
+    QVERIFY(chatLog->isShown(ChatLogIdx(1)));
+    QVERIFY(!chatLog->isShown(ChatLogIdx(2)));
+    /* ChatLogIdx(3) */ chatLog->addSystemMessage(joined);
+    QCOMPARE(chatLog->systemMessageCount(), 1);
+}
+
+/**
+ * @brief KHANDAQ (parity MSG-14): the files of a conversation no history keeps, the newest first,
+ * without one deleted.
+ */
+void TestSessionChatLog::theFilesOfTheSessionComeNewestFirst()
+{
+    const ToxPk maryam = keyOf(7);
+    chatLog->onMessageReceived(maryam, createMessage("words"));
+    for (const QString& name : {QStringLiteral("1.pdf"), QStringLiteral("2.mp3"),
+                                QStringLiteral("3.file.m4a")}) {
+        ToxFile file(0, 0, name, QStringLiteral("/files/") + name, 100, ToxFile::RECEIVING);
+        file.fileNum = static_cast<uint32_t>(name.left(1).toInt());
+        file.resumeFileId = QByteArray(32, name.at(0).toLatin1());
+        file.status = ToxFile::INITIALIZING;
+        chatLog->onFileUpdated(maryam, file);
+        file.status = ToxFile::FINISHED;
+        chatLog->onFileUpdated(maryam, file);
+    }
+    const auto names = [](const QVector<Air::Attachment>& attachments) {
+        QStringList all;
+        for (const Air::Attachment& one : attachments) {
+            all.append(one.name);
+        }
+        return all;
+    };
+    const QVector<Air::Attachment> first = chatLog->attachments(Air::AttachmentPlace(), 2, false);
+    QCOMPARE(names(first), (QStringList{QStringLiteral("3.file.m4a"), QStringLiteral("2.mp3")}));
+    QCOMPARE(first.first().path, QStringLiteral("/files/3.file.m4a"));
+    QCOMPARE(first.first().author, maryam.toString());
+    QCOMPARE(names(chatLog->attachments(Air::AttachmentPlace(first.last()), 2, false)),
+             QStringList{QStringLiteral("1.pdf")});
+    QVERIFY(chatLog->deleteEntry(ChatLogIdx(2)));
+    QCOMPARE(names(chatLog->attachments(Air::AttachmentPlace(), 9, true)),
+             (QStringList{QStringLiteral("3.file.m4a"), QStringLiteral("1.pdf")}));
 }
 
 QTEST_GUILESS_MAIN(TestSessionChatLog)

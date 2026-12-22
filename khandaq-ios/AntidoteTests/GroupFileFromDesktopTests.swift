@@ -1,0 +1,2498 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+import CryptoKit
+import XCTest
+@testable import Antidote
+
+/**
+ KHANDAQ (29.11.2026, owner: the files sent from the desktop did not reach the phones of a group): the packets a desktop
+ sends into a group for a file, through the receiver of this app (objcTox OCTNgcGroupFileTransfer), as the custom packet
+ callback hands them over. The bytes are the desktop's: built here by the TRIfA layout, they hash to the digests that the
+ desktop's test TestCoreGroupFile::theFilesOfOursGoAsThePhonesReadThem pins for what its own builders make
+ (Core::groupFilePackets). One file of one packet (0x11, 16 bytes), and one of a BEGIN (0x12) and two chunks (0x13), the
+ last one short (37001 bytes). The create time of both is zero, as the desktop sends it.
+ */
+final class GroupFileFromDesktopTests: XCTestCase {
+    private static let desktopKey = "D35C0000000000000000000000000000000000000000000000000000000000D3"
+    private static let fileIdHex = "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F"
+    private static let chunkPayload = 37000 - 48
+
+    private struct Arrival {
+        let name: String
+        let path: String
+        let size: UInt64
+        let msgIdHex: String
+        let sender: String?
+    }
+
+    private var incoming: URL!
+    private var bed: GroupTestBed?
+    private var dataSource: MemberPacketsDataSource?
+    private var groups: OCTSubmanagerGroupsImpl?
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        incoming = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GroupFileFromDesktopTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        groups = nil
+        dataSource = nil
+        bed?.remove()
+        bed = nil
+        try? FileManager.default.removeItem(at: incoming)
+        try super.tearDownWithError()
+    }
+
+    func testTheFilesOfADesktopArriveWhole() throws {
+        let note = Self.content(count: 16, multiplier: 7, offset: 3, modulus: 256)
+        let photo = Self.content(count: 37001, multiplier: 31, offset: 11, modulus: 251)
+        let notePackets = Self.packets(name: "note.txt", data: note)
+        let photoPackets = Self.packets(name: "photo.jpg", data: photo)
+        XCTAssertEqual(notePackets.map(Self.sha256Hex), [
+            "c2ccbc2bd5b305716ed2913f232bb667cf8d70e3a26043d7f8da21362acb5d6e",
+        ])
+        XCTAssertEqual(photoPackets.map(Self.sha256Hex), [
+            "db2d20ccc472357ae6e1b489579fd3566b66a2d10faced52810aafd4de8e741c",
+            "93c9d4f05b80942220fd3b3a0fca4ab2a4a92cbd9201362cbf72d44cd0e71827",
+            "7493337e6b4636b12bc459605031d901783be7dd0a9b5e7c39fa2469ac2c32d7",
+        ])
+
+        var begun: [String] = []
+        var arrivals: [Arrival] = []
+        var packetsSent = 0
+        let arrived = expectation(description: "both files of the desktop are complete")
+        arrived.expectedFulfillmentCount = 2
+        let directory = incoming.path
+        let transfer = OCTNgcGroupFileTransfer(
+            sendPacketBlock: { _, _, _ in
+                packetsSent += 1
+                return true
+            },
+            incomingFilesDirectory: { _ in directory },
+            incomingBegin: { _, _, _, fileName, _, _, _, _, _ in
+                begun.append(fileName)
+            },
+            incomingComplete: { _, _, sender, fileName, filePath, fileSize, msgIdHex, _, _ in
+                arrivals.append(Arrival(name: fileName, path: filePath, size: fileSize, msgIdHex: msgIdHex,
+                                        sender: sender))
+                arrived.fulfill()
+            },
+            transferProgressBlock: nil)
+        transfer.sendPrivatePacketBlock = { _, _, _, _ in
+            packetsSent += 1
+            return true
+        }
+
+        // The desktop sends each to the whole group (tox_group_send_custom_packet); the app hands each to the
+        // transfer from its custom packet callback, on the main thread.
+        for packet in notePackets + photoPackets {
+            transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                          data: packet)
+        }
+        wait(for: [arrived], timeout: 15)
+
+        XCTAssertEqual(begun, ["photo.jpg"])
+        XCTAssertEqual(arrivals.map { $0.name }, ["note.txt", "photo.jpg"])
+        XCTAssertEqual(arrivals.map { $0.size }, [16, 37001])
+        XCTAssertEqual(arrivals.map { $0.msgIdHex.uppercased() }, [Self.fileIdHex, Self.fileIdHex])
+        XCTAssertEqual(arrivals.map { $0.sender }, [Self.desktopKey, Self.desktopKey])
+        XCTAssertEqual(arrivals.count, 2)
+        if arrivals.count == 2 {
+            XCTAssertEqual(FileManager.default.contents(atPath: arrivals[0].path), note)
+            XCTAssertEqual(FileManager.default.contents(atPath: arrivals[1].path), photo)
+        }
+        // Every chunk came: nothing of the photo was asked for again.
+        XCTAssertEqual(packetsSent, 0)
+    }
+
+    // MARK: - A file left to a tap (KHANDAQ, inbox #106, task 14)
+
+    /// A file of a member that the downloads rule does not take keeps nothing at its BEGIN: no assembly, no hidden file, no
+    /// chunk; its row waits for a tap. The tap fetches it: its assembly is made, bound to its sender's key, and the group is
+    /// asked for the whole file with a REQUEST of 44 bytes and a count of 0, as every client answers it; the chunks its
+    /// sender sends then complete it. Cancel stops it: what came goes, and its chunks are kept no more.
+    func testAFileLeftToATapKeepsNothingUntilItIsFetchedAndStopsOnCancel() throws {
+        let photo = Self.content(count: 2 * Self.chunkPayload + 77, multiplier: 13, offset: 5, modulus: 251)
+        let packets = Self.packets(name: "photo.jpg", data: photo)
+        let directory = incoming.path
+        let beganAgain = expectation(description: "the fetch opens the assembly")
+        let arrived = expectation(description: "the fetched file is complete")
+        // What the transfer tells the test; once the test has ended its late callbacks touch nothing, and each
+        // expectation is fulfilled once at most, whatever the transfer does (the host must never abort).
+        let log = TransferLog()
+        defer {
+            log.close()
+        }
+        let transfer = OCTNgcGroupFileTransfer(
+            sendPacketBlock: { _, packet, _ in
+                if packet.count > 7 && packet[7] == 0x14 {
+                    log.addRequest(packet)
+                }
+                return true
+            },
+            incomingFilesDirectory: { _ in directory },
+            incomingBegin: { _, _, _, fileName, _, _, _, _, _ in
+                guard log.isOpen else {
+                    return
+                }
+                log.begun.append(fileName)
+                if fileName == "photo.jpg" && !log.photoBegan {
+                    log.photoBegan = true
+                    beganAgain.fulfill()
+                }
+            },
+            incomingComplete: { _, _, sender, fileName, filePath, fileSize, msgIdHex, _, _ in
+                guard log.isOpen else {
+                    return
+                }
+                log.arrivals.append(Arrival(name: fileName, path: filePath, size: fileSize, msgIdHex: msgIdHex,
+                                            sender: sender))
+                if fileName == "photo.jpg" && !log.photoArrived {
+                    log.photoArrived = true
+                    arrived.fulfill()
+                }
+            },
+            transferProgressBlock: nil)
+        transfer.incomingTakesFileBlock = { _, _, _, _, _ in false }
+        transfer.incomingWaitsTapBlock = { _, _, _, fileName, _, fileSize, _, _, _ in
+            guard log.isOpen else {
+                return
+            }
+            log.waiting.append((fileName, fileSize))
+        }
+
+        for packet in packets {
+            transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                          data: packet)
+        }
+        Self.drain(transfer)
+        XCTAssertEqual(log.waiting.map { $0.0 }, ["photo.jpg"])
+        XCTAssertEqual(log.waiting.map { $0.1 }, [UInt64(photo.count)])
+        XCTAssertEqual(log.begun, [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory), [])
+
+        // Accept: the whole file is asked for, and the chunks its sender sends again complete it.
+        transfer.fetchIncomingFile(withGroupNumber: 0, senderPublicKeyHex: Self.desktopKey, fileName: "photo.jpg",
+                                   fileSize: UInt64(photo.count), msgIdHex: Self.fileIdHex)
+        wait(for: [beganAgain], timeout: 10)
+        XCTAssertEqual(log.begun, ["photo.jpg"])
+        // The transfer tells of the begin on the main thread, then asks on its own queue: under load the begin came
+        // first and the request was not there yet.
+        let asked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !log.requests.isEmpty }, object: nil)
+        wait(for: [asked], timeout: 10)
+        let requests = log.requests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.count, 44)
+        XCTAssertEqual(requests.first?.suffix(4), Data(count: 4))
+        // A chunk of anyone else is not taken.
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 2,
+                                      peerPublicKeyHex: String(repeating: "AB", count: 32), data: packets[1])
+        for packet in packets.dropFirst() {
+            transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                          data: packet)
+        }
+        wait(for: [arrived], timeout: 15)
+        XCTAssertEqual(log.arrivals.count, 1)
+        if let arrival = log.arrivals.first {
+            XCTAssertEqual(FileManager.default.contents(atPath: arrival.path), photo)
+        }
+
+        // Cancel on a file that comes: what came goes, and its next chunks find nothing to go to.
+        let other = Self.content(count: 2 * Self.chunkPayload + 9, multiplier: 3, offset: 1, modulus: 255)
+        let otherPackets = Self.packets(name: "other.bin", data: other).map { Self.withFileId(0x40, $0) }
+        transfer.incomingTakesFileBlock = nil
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                      data: otherPackets[0])
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                      data: otherPackets[1])
+        Self.drain(transfer)
+        let otherIdHex = String(repeating: "40", count: 32)
+        transfer.stopIncomingFile(withGroupNumber: 0, msgIdHex: otherIdHex)
+        Self.drain(transfer)
+        for packet in otherPackets.dropFirst(2) {
+            transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                          data: packet)
+        }
+        Self.drain(transfer)
+        XCTAssertEqual(log.begun, ["photo.jpg", "other.bin"])
+        XCTAssertEqual(log.arrivals.map { $0.name }, ["photo.jpg"])
+        let left = try FileManager.default.contentsOfDirectory(atPath: directory).filter { $0.hasSuffix(".part") }
+        XCTAssertEqual(left, [])
+    }
+
+    /// KHANDAQ (MED-16, docs/LARGE-FILES.md section 4): the part of a member's file that comes stays out of the iCloud
+    /// backup; the file it becomes is in it, like any other.
+    func testThePartOfAMembersFileIsOutOfTheBackupAndTheFileItBecomesIsIn() throws {
+        let photo = Self.content(count: 2 * Self.chunkPayload + 9, multiplier: 17, offset: 2, modulus: 251)
+        let packets = Self.packets(name: "photo.jpg", data: photo)
+        let directory = incoming.path
+        let arrived = expectation(description: "the file is complete")
+        let log = TransferLog()
+        defer {
+            log.close()
+        }
+        let transfer = OCTNgcGroupFileTransfer(
+            sendPacketBlock: { _, _, _ in true },
+            incomingFilesDirectory: { _ in directory },
+            incomingBegin: { _, _, _, _, _, _, _, _, _ in },
+            incomingComplete: { _, _, sender, fileName, filePath, fileSize, msgIdHex, _, _ in
+                guard log.isOpen, !log.photoArrived else {
+                    return
+                }
+                log.photoArrived = true
+                log.arrivals.append(Arrival(name: fileName, path: filePath, size: fileSize, msgIdHex: msgIdHex,
+                                            sender: sender))
+                arrived.fulfill()
+            },
+            transferProgressBlock: nil)
+        transfer.sendPrivatePacketBlock = { _, _, _, _ in true }
+
+        for packet in packets.dropLast() {
+            transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                          data: packet)
+        }
+        Self.drain(transfer)
+        let parts = try FileManager.default.contentsOfDirectory(atPath: directory).filter { $0.hasSuffix(".part") }
+        XCTAssertEqual(parts.count, 1, "\(parts)")
+        for part in parts {
+            XCTAssertEqual(try Self.excludedFromBackup((directory as NSString).appendingPathComponent(part)), true)
+        }
+
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                      data: try XCTUnwrap(packets.last))
+        wait(for: [arrived], timeout: 15)
+        let path = try XCTUnwrap(log.arrivals.first?.path)
+        XCTAssertEqual(FileManager.default.contents(atPath: path), photo)
+        XCTAssertEqual(try Self.excludedFromBackup(path), false, "a file that came is in the backup like any other")
+    }
+
+    /// Whether the file at `path` is kept out of the iCloud backup.
+    private static func excludedFromBackup(_ path: String) throws -> Bool? {
+        return try URL(fileURLWithPath: path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    }
+
+    /// What the transfer told a test, on the main thread but for the requests it sends from its own queue (locked).
+    /// Closed as the test ends: a callback that comes after it changes nothing.
+    private final class TransferLog {
+        private let lock = NSLock()
+        private var open = true
+        private var requestPackets: [Data] = []
+        var waiting: [(String, UInt64)] = []
+        var begun: [String] = []
+        var arrivals: [Arrival] = []
+        var photoBegan = false
+        var photoArrived = false
+
+        var isOpen: Bool {
+            lock.lock()
+            defer {
+                lock.unlock()
+            }
+            return open
+        }
+
+        var requests: [Data] {
+            lock.lock()
+            defer {
+                lock.unlock()
+            }
+            return requestPackets
+        }
+
+        func addRequest(_ packet: Data) {
+            lock.lock()
+            if open {
+                requestPackets.append(packet)
+            }
+            lock.unlock()
+        }
+
+        func close() {
+            lock.lock()
+            open = false
+            lock.unlock()
+        }
+    }
+
+    /// Waits until what was handed to the transfer before went through its queue, and what it sent the main queue ran.
+    private static func drain(_ transfer: OCTNgcGroupFileTransfer) {
+        let settled = XCTestExpectation(description: "the transfer settled")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            settled.fulfill()
+        }
+        _ = XCTWaiter.wait(for: [settled], timeout: 5)
+    }
+
+    /// The packet with the file id `byte` repeated in place of 00..1F.
+    private static func withFileId(_ byte: UInt8, _ packet: Data) -> Data {
+        var out = packet
+        out.replaceSubrange(8 ..< 40, with: Data(repeating: byte, count: 32))
+        return out
+    }
+
+    // MARK: - The requests for missing chunks (KHANDAQ task 14, part 2, docs/LARGE-FILES.md section 5)
+
+    /// A file that makes progress never runs out of requests: whenever no chunk came for a round it asks its sender for
+    /// those it misses, far more than 24 times in its life while a new chunk comes between (it was 24 in its whole life).
+    /// Its rounds are of 20 ms here; a request goes to the whole group.
+    func testAFileThatMakesProgressNeverRunsOutOfRequests() throws {
+        let data = Self.content(count: 20 * Self.chunkPayload + 11, multiplier: 7, offset: 3, modulus: 241)
+        let packets = Self.packets(name: "long.bin", data: data)
+        XCTAssertEqual(packets.count, 22)
+        let log = TransferLog()
+        defer {
+            log.close()
+        }
+        let directory = incoming.path
+        let transfer = OCTNgcGroupFileTransfer(
+            sendPacketBlock: { _, packet, _ in
+                if packet.count > 7 && packet[7] == 0x14 {
+                    log.addRequest(packet)
+                }
+                return true
+            },
+            incomingFilesDirectory: { _ in directory },
+            incomingBegin: nil,
+            incomingComplete: { _, _, _, _, _, _, _, _, _ in },
+            transferProgressBlock: nil)
+        // A core without the setting would stop the app the tests run in: such a one fails here instead.
+        guard transfer.responds(to: NSSelectorFromString("setNackIntervalMs:")) else {
+            XCTFail("the transfer has no interval of its rounds to set")
+            return
+        }
+        transfer.nackIntervalMs = 20
+
+        // Its BEGIN, then one chunk at a time, each after two requests for the chunks still missing.
+        for (fed, packet) in packets.prefix(16).enumerated() {
+            let before = log.requests.count
+            transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                          data: packet)
+            let asked = Self.within(seconds: 3) { log.requests.count >= before + 2 }
+            XCTAssertTrue(asked, "after \(fed + 1) packets: \(log.requests.count) requests")
+            if !asked {
+                break
+            }
+        }
+        XCTAssertGreaterThanOrEqual(log.requests.count, 32)
+        // Each asks for the chunks still missing.
+        let indexCount = log.requests.last.map { $0.count >= 44 ? Int($0[43]) : -1 }
+        XCTAssertEqual(indexCount, 6)
+    }
+
+    // MARK: - A file a tap asked for that came to nothing (KHANDAQ task 14, part 2, docs/LARGE-FILES.md section 10)
+
+    /// A file a tap asked for of which nothing came is given up saying its sender did not send it, before the entry is
+    /// told it was dropped; one that came in part, and one that came by itself, are dropped saying nothing of the kind.
+    /// Its rounds are of 10 ms here, so a file is given up after a quarter of a second of silence.
+    func testAFileATapAskedForThatCameToNothingSaysItsSenderDidNotSendIt() throws {
+        let data = Self.content(count: 3 * Self.chunkPayload + 5, multiplier: 11, offset: 2, modulus: 239)
+        let packets = Self.packets(name: "lecture.pdf", data: data)
+        XCTAssertEqual(packets.count, 5)
+        var events: [String] = []
+        let directory = incoming.path
+        let transfer = OCTNgcGroupFileTransfer(
+            sendPacketBlock: { _, _, _ in true },
+            incomingFilesDirectory: { _ in directory },
+            incomingBegin: nil,
+            incomingComplete: { _, _, _, _, _, _, _, _, _ in },
+            transferProgressBlock: nil)
+        // A core without these would stop the app the tests run in: such a one fails here instead.
+        for setter in ["setNackIntervalMs:", "setIncomingNotSentAgainBlock:"]
+            where !transfer.responds(to: NSSelectorFromString(setter)) {
+            XCTFail("the transfer has no \(setter)")
+            return
+        }
+        transfer.nackIntervalMs = 10
+        transfer.sendPrivatePacketBlock = { _, _, _, _ in true }
+        transfer.incomingTakesFileBlock = { _, _, _, _, _ in false }
+        transfer.incomingNotSentAgainBlock = { _, sender, msgIdHex in
+            events.append("not sent again " + msgIdHex.lowercased() + " " + (sender ?? "").uppercased())
+        }
+        transfer.incomingDroppedBlock = { _, _, msgIdHex in events.append("dropped " + msgIdHex.lowercased()) }
+
+        // Asked for by a tap; its sender sends nothing.
+        transfer.fetchIncomingFile(withGroupNumber: 0, senderPublicKeyHex: Self.desktopKey, fileName: "lecture.pdf",
+                                   fileSize: UInt64(data.count), msgIdHex: Self.fileIdHex)
+        let id = Self.fileIdHex.lowercased()
+        XCTAssertTrue(Self.within(seconds: 5) { events.count >= 2 }, "\(events)")
+        XCTAssertEqual(events, ["not sent again " + id + " " + Self.desktopKey.uppercased(), "dropped " + id])
+
+        // Asked for again, one chunk of it comes, then nothing: dropped, and it does not say so.
+        events = []
+        transfer.fetchIncomingFile(withGroupNumber: 0, senderPublicKeyHex: Self.desktopKey, fileName: "lecture.pdf",
+                                   fileSize: UInt64(data.count), msgIdHex: Self.fileIdHex)
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey, data: packets[1])
+        XCTAssertTrue(Self.within(seconds: 5) { !events.isEmpty }, "\(events)")
+        XCTAssertEqual(events, ["dropped " + id])
+
+        // One that came by itself, its BEGIN and then nothing: dropped, and it does not say so either.
+        events = []
+        transfer.incomingTakesFileBlock = nil
+        let other = packets.map { Self.withFileId(0x51, $0) }
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey, data: other[0])
+        XCTAssertTrue(Self.within(seconds: 5) { !events.isEmpty }, "\(events)")
+        XCTAssertEqual(events, ["dropped " + String(repeating: "51", count: 32)])
+    }
+
+    /// Whether `condition` holds within `seconds`, the main run loop turning meanwhile.
+    private static func within(seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition() {
+            if Date() >= deadline {
+                return false
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return true
+    }
+
+    // MARK: - A file of v2 (KHANDAQ task 14, part 2, docs/LARGE-FILES.md section 3)
+
+    /// A file of a member over 200 MiB comes as v2: its BEGIN (02 12) names the hash of the whole file and that of its
+    /// notice for old members, which is told as it comes; its chunks (02 13) are taken for it alone, a chunk of v1 under its
+    /// id not; the whole is read for its hash off the main thread, and arrives when it is that file. The chunks are of
+    /// zeros, and the hash is that of a sparse file of its size.
+    func testAFileOfV2ArrivesCheckedByItsHashAndNamesItsNotice() throws {
+        let size = UInt64(LargeFileRules.v1GroupCapBytes) + 1
+        let sha = try Self.zerosSha256(size: size, in: incoming)
+        var named: [Data] = []
+        var arrivals: [Arrival] = []
+        var dropped = 0
+        // A test never stops the app it runs in: nothing is fulfilled once the wait is over.
+        var waiting = true
+        let arrived = expectation(description: "the file of v2 is complete")
+        let transfer = try Self.v2Transfer(directory: incoming.path, arrived: { arrival in
+            arrivals.append(arrival)
+            if waiting {
+                arrived.fulfill()
+            }
+        }, dropped: { dropped += 1 })
+        transfer.noticeNamedBlock = { _, _, hash in named.append(hash) }
+
+        let notice = OCTLargeFileRules.noticeHash(text: "\u{2068}course.mp4\u{2069} (209.7 MB): update Khandaq to get this file.")
+        let msgId = Data(repeating: 0x5A, count: 32)
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                      data: OCTLargeFileRules.beginV2(msgId: msgId, name: "course.mp4", size: size,
+                                                                      fileSha256: sha, noticeHash: notice, flags: 0))
+        XCTAssertEqual(named, [notice])
+        // A chunk of v1 under its id, of other bytes: not taken.
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                      data: Self.chunk(msgId: msgId, index: 0, size: size, version: 1, fill: 0xFF))
+        Self.feedChunksOfV2(to: transfer, msgId: msgId, size: size)
+        wait(for: [arrived], timeout: 60)
+        waiting = false
+
+        XCTAssertEqual(dropped, 0)
+        XCTAssertEqual(arrivals.map { $0.size }, [size])
+        if let arrival = arrivals.first {
+            XCTAssertEqual(arrival.name, "course.mp4")
+            XCTAssertEqual(OCTLargeFileRules.sha256(path: arrival.path), sha)
+        }
+    }
+
+    /// One whose whole is not the file its BEGIN named is dropped, and nothing of it is under a name.
+    func testAFileOfV2ThatIsNotWhatItsBeginNamedIsDropped() throws {
+        let size = UInt64(LargeFileRules.v1GroupCapBytes) + 1
+        var arrivals: [Arrival] = []
+        var waiting = true
+        let gone = expectation(description: "the file of v2 is dropped")
+        let transfer = try Self.v2Transfer(directory: incoming.path, arrived: { arrivals.append($0) },
+                                           dropped: {
+                                               if waiting {
+                                                   gone.fulfill()
+                                               }
+                                           })
+        let msgId = Data(repeating: 0x5B, count: 32)
+        transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                      data: OCTLargeFileRules.beginV2(msgId: msgId, name: "other.mp4", size: size,
+                                                                      fileSha256: Data(repeating: 1, count: 32),
+                                                                      noticeHash: Data(count: 8), flags: 0))
+        Self.feedChunksOfV2(to: transfer, msgId: msgId, size: size)
+        wait(for: [gone], timeout: 60)
+        waiting = false
+        XCTAssertTrue(arrivals.isEmpty)
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: incoming.path)) ?? []
+        XCTAssertFalse(left.contains { $0.contains("other") }, "\(left)")
+        // A BEGIN of v2 of a file of 200 MiB opens nothing: v2 is of a file over it.
+        var begun = 0
+        let other = try Self.v2Transfer(directory: incoming.path, begun: { begun += 1 }, arrived: { _ in }, dropped: {})
+        other.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey,
+                                      data: OCTLargeFileRules.beginV2(msgId: Data(repeating: 0x5C, count: 32),
+                                                                      name: "small.mp4",
+                                                                      size: UInt64(LargeFileRules.v1GroupCapBytes),
+                                                                      fileSha256: Data(count: 32),
+                                                                      noticeHash: Data(count: 8), flags: 0))
+        Self.drain(other)
+        XCTAssertEqual(begun, 0)
+    }
+
+    /// The transfer of a member's files into `directory`, telling what arrives and what is dropped.
+    private static func v2Transfer(directory: String, begun: (() -> Void)? = nil,
+                                   arrived: @escaping (Arrival) -> Void,
+                                   dropped: @escaping () -> Void) throws -> OCTNgcGroupFileTransfer {
+        let transfer = OCTNgcGroupFileTransfer(
+            sendPacketBlock: { _, _, _ in true },
+            incomingFilesDirectory: { _ in directory },
+            incomingBegin: { _, _, _, _, _, _, _, _, _ in begun?() },
+            incomingComplete: { _, _, sender, fileName, filePath, fileSize, msgIdHex, _, _ in
+                arrived(Arrival(name: fileName, path: filePath, size: fileSize, msgIdHex: msgIdHex, sender: sender))
+            },
+            transferProgressBlock: nil)
+        transfer.sendPrivatePacketBlock = { _, _, _, _ in true }
+        transfer.incomingDroppedBlock = { _, _, _ in dropped() }
+        return transfer
+    }
+
+    /// The SHA-256 of `size` zeros: that of a sparse file of the size.
+    private static func zerosSha256(size: UInt64, in folder: URL) throws -> Data {
+        let path = folder.appendingPathComponent("zeros-\(UUID().uuidString)").path
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: nil))
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        try handle.truncate(atOffset: size)
+        try handle.close()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        return try XCTUnwrap(OCTLargeFileRules.sha256(path: path))
+    }
+
+    /// A chunk of the file `msgId` of `size`, its bytes all `fill`, of `version`.
+    private static func chunk(msgId: Data, index: UInt32, size: UInt64, version: UInt8, fill: UInt8) -> Data {
+        let payload = UInt64(LargeFileRules.chunkPayload)
+        let length = UInt32(min(payload, size - UInt64(index) * payload))
+        var packet = Data([0x66, 0x77, 0x88, 0x11, 0x34, 0x35, version, 0x13])
+        packet.append(msgId)
+        packet.append(bigEndian(index))
+        packet.append(bigEndian(length))
+        packet.append(Data(repeating: fill, count: Int(length)))
+        return packet
+    }
+
+    /// Every chunk of v2 of the file, of zeros, as its sender sends them.
+    private static func feedChunksOfV2(to transfer: OCTNgcGroupFileTransfer, msgId: Data, size: UInt64) {
+        let count = UInt32(LargeFileRules.chunks(Int64(size)))
+        for index in 0..<count {
+            autoreleasepool {
+                transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: desktopKey,
+                                              data: chunk(msgId: msgId, index: index, size: size, version: 2, fill: 0))
+            }
+        }
+    }
+
+    // MARK: - What holds toxcore's pace (PWR-01, docs/POWER.md, step 4b)
+
+    /// The four packets of a file are its data: the SINGLE, the BEGIN, a CHUNK and a REQUEST, of v1 or of v2. A packet
+    /// with any other id is not: the history to us alone (01 01 to 01 04), or one this app does not know, as the 01 72 of
+    /// docs/DESIGN-online-badge.md, section 12, which a member who changed that setting sends at every join. Before the
+    /// fix every packet of version 1 was, and held toxcore's pace 30 s.
+    func testOnlyTheFourPacketsOfAFileAreItsData() throws {
+        let transfer = try Self.v2Transfer(directory: incoming.path, arrived: { _ in }, dropped: {})
+        var came = 0
+        transfer.fileDataCameBlock = { _ in came += 1 }
+        let isData: (Data) -> Bool = { packet in
+            let before = came
+            transfer.handleIncomingPacket(withGroupNumber: 0, peerId: 1, peerPublicKeyHex: Self.desktopKey, data: packet)
+            return came > before
+        }
+
+        let note = Self.packets(name: "note.txt", data: Self.content(count: 16, multiplier: 7, offset: 3, modulus: 256))
+        let photo = Self.packets(name: "photo.jpg",
+                                 data: Self.content(count: 37001, multiplier: 31, offset: 11, modulus: 251))
+        let request = Self.head(type: 0x14) + Self.bigEndian(UInt32(0))
+        for (what, packet) in [("a SINGLE", note[0]), ("a BEGIN", photo[0]), ("a CHUNK", photo[1]), ("a REQUEST", request)] {
+            XCTAssertTrue(isData(packet), what)
+            // A later version has packets of its own.
+            var later = packet
+            later[6] = 0x03
+            XCTAssertFalse(isData(later), "\(what) of version 3")
+        }
+        let large = UInt64(LargeFileRules.v1GroupCapBytes) + 1
+        let largeId = Data(repeating: 0x5D, count: 32)
+        XCTAssertTrue(isData(Self.chunk(msgId: largeId, index: 0, size: large, version: 2, fill: 0)), "a CHUNK of v2")
+        var requestOfV2 = request
+        requestOfV2[6] = 0x02
+        XCTAssertTrue(isData(requestOfV2), "a REQUEST of v2")
+        // A file of one packet is never of v2.
+        var singleOfV2 = note[0]
+        singleOfV2[6] = 0x02
+        XCTAssertFalse(isData(singleOfV2), "a SINGLE of v2")
+
+        // Short, as 01 72 is, and long enough for every packet of a file.
+        for id in UInt8.min ... UInt8.max where !(0x11 ... 0x14).contains(id) {
+            for version in [UInt8(1), 2] {
+                for length in [1, 400] {
+                    let packet = Data([0x66, 0x77, 0x88, 0x11, 0x34, 0x35, version, id]) + Data(count: length)
+                    XCTAssertFalse(isData(packet), String(format: "%02X %02X of %d bytes", version, id, packet.count))
+                }
+            }
+        }
+        Self.drain(transfer)
+    }
+
+    /// The same through the groups submanager of the app, on the pace of a real OCTTox: a member's 01 72, to the group or
+    /// to us alone, and their request for the history leave the idle pace, the BEGIN of a file holds toxcore's own.
+    func testAPacketThatIsNotOfAFileLeavesTheIdlePace() throws {
+        let (bed, tox, groups) = try submanagerOfMembers()
+        bed.tox.idleIterationAllowed = true
+        XCTAssertEqual(bed.tox.iterationIntervalMs(), kOCTToxIdleIterationIntervalMs)
+
+        let asksNotToBeShown = Data([0x66, 0x77, 0x88, 0x11, 0x34, 0x35, 0x01, 0x72, 0x01])
+        let asksForTheHistory = Data([0x66, 0x77, 0x88, 0x11, 0x34, 0x35, 0x01, 0x01])
+        groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: 1, data: asksNotToBeShown)
+        groups.tox(tox, groupCustomPrivatePacketWithGroupNumber: bed.group, peerId: 1, data: asksNotToBeShown)
+        groups.tox(tox, groupCustomPrivatePacketWithGroupNumber: bed.group, peerId: 1, data: asksForTheHistory)
+        XCTAssertEqual(bed.tox.iterationIntervalMs(), kOCTToxIdleIterationIntervalMs, "no file came")
+
+        let photo = Self.content(count: 37001, multiplier: 31, offset: 11, modulus: 251)
+        groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: 1,
+                   data: Self.packets(name: "photo.jpg", data: photo)[0])
+        XCTAssertLessThan(bed.tox.iterationIntervalMs(), kOCTToxIdleIterationIntervalMs, "a file comes")
+    }
+
+    // MARK: - The caption of a member's photo
+
+    /// KHANDAQ (inbox #77): Android (since #281) and the desktop (#323) send a photo with a caption as the photo's offer, its
+    /// BEGIN or its one packet, and the caption right after it, a text of its own; each app reads a text of the photo's
+    /// author 0 to 5 s after the photo as its caption (ChatGroupController.isCaption, ChatCaptionHelper on Android,
+    /// Air::isCaption on the desktop). The callbacks of the two run one after the other on the main thread, the caption's
+    /// before the offer has gone through the transfer's queue, and the photo's row was written only once it had: after the
+    /// caption's. The caption was older than its photo, above it and on its own (Khandaq Community, iPhone 1.4.34: the
+    /// text, then the photo, both at 22:27).
+    func testTheCaptionOfAPhotoInChunksStaysUnderThePhoto() throws {
+        let photo = Self.content(count: 37001, multiplier: 31, offset: 11, modulus: 251)
+        try assertTheCaptionStaysUnderThePhoto(named: "photo.jpg", packets: Self.packets(name: "photo.jpg", data: photo))
+    }
+
+    func testTheCaptionOfAPhotoOfOnePacketStaysUnderThePhoto() throws {
+        let photo = Self.content(count: 4096, multiplier: 7, offset: 3, modulus: 256)
+        try assertTheCaptionStaysUnderThePhoto(named: "small.jpg", packets: Self.packets(name: "small.jpg", data: photo))
+    }
+
+    /// The packets of `name` and its caption through the groups submanager of the app, as toxcore hands them over when one
+    /// of its runs brings the offer and the caption: the offer's callback, the caption's, then the chunks.
+    private func assertTheCaptionStaysUnderThePhoto(named name: String, packets: [Data]) throws {
+        let (bed, tox, groups) = try submanagerOfMembers()
+        let member = try XCTUnwrap(tox.peers.first)
+
+        let caption = "From the trip"
+        groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: member.peerId, data: packets[0])
+        groups.tox(tox, groupMessage: caption, type: .normal, groupNumber: bed.group, peerId: member.peerId, messageId: 0)
+        for packet in packets.dropFirst() {
+            groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: member.peerId, data: packet)
+        }
+
+        let deadline = Date().addingTimeInterval(15)
+        var rows = try entries(in: bed)
+        while !rows.contains(where: { $0.isReadyFile }), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            rows = try entries(in: bed)
+        }
+
+        XCTAssertEqual(rows.map { $0.name }, [name, caption], "\(name): the caption is not the entry right after its photo")
+        guard let photoRow = rows.first(where: { $0.name == name }),
+              let captionRow = rows.first(where: { $0.name == caption }) else {
+            XCTFail("\(name): the photo or its caption has no entry")
+            return
+        }
+        XCTAssertTrue(photoRow.isReadyFile, "\(name) did not come whole")
+        let delta = captionRow.at - photoRow.at
+        XCTAssertTrue(delta >= 0 && delta <= 5, "\(name): the caption came \(delta) s after its photo, not 0 to 5 s")
+        XCTAssertEqual(captionRow.senderPeerId, photoRow.senderPeerId, "\(name): the caption is not of the photo's author")
+    }
+
+    /// KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12, MESSAGE-TIME-AND-EDITS.md 2.4): a file of a member says when its
+    /// first packet says it was sent, never after it came, and stands where it came, through the groups submanager of the
+    /// app: after a text that came first, a file of an older sender (0), one of a clock ten minutes ahead, one in chunks
+    /// sent 40 minutes before it came and a voice note of one packet sent 71 minutes before. Its bubble, the row of the
+    /// list, its line in Attachments and the head of a reply say that time (shownDate), and the head finds it by it; it
+    /// is told as it came.
+    func testAFileOfAMemberSaysWhenItWasSentAndStandsWhereItCame() throws {
+        let bed = try GroupTestBed(peerName: "This phone")
+        self.bed = bed
+        let member = MembersTox.Peer(peerId: 1, key: Self.desktopKey, name: "Member", role: .user, online: true)
+        let tox = MembersTox(real: bed.tox, selfKey: String(repeating: "5E", count: 32), peers: [member])
+        let dataSource = MemberPacketsDataSource(tox: tox, realmManager: bed.realmManager, folder: incoming.path)
+        let groups = try GroupTestBed.appClass("OCTSubmanagerGroupsImpl", as: OCTSubmanagerGroupsImpl.Type.self).init()
+        // The data source is weak: the test keeps it.
+        groups.setValue(dataSource, forKey: "dataSource")
+        self.dataSource = dataSource
+        self.groups = groups
+
+        let came = Date().timeIntervalSince1970.rounded(.down)
+        let voiceSent = came - 71 * 60
+        let lessonSent = came - 40 * 60
+        let tappedSent = came - 30 * 60
+        // A file the downloads rule leaves to a tap gets its row with that time too.
+        (groups as AnyObject as! OCTSubmanagerGroups).groupFileComesByItself = { _, name, _ in name != "tap.pdf" }
+        groups.tox(tox, groupMessage: "Came first", type: .normal, groupNumber: bed.group, peerId: member.peerId, messageId: 0)
+        let files: [(name: String, data: Data, created: UInt32, id: UInt8)] = [
+            ("old.bin", Self.content(count: 900, multiplier: 3, offset: 1, modulus: 251), 0, 0x51),
+            ("ahead.bin", Self.content(count: 901, multiplier: 5, offset: 2, modulus: 251), UInt32(came + 600), 0x52),
+            ("lesson.bin", Self.content(count: Self.chunkPayload + 7, multiplier: 7, offset: 3, modulus: 241),
+             UInt32(lessonSent), 0x53),
+            ("tap.pdf", Self.content(count: 902, multiplier: 13, offset: 4, modulus: 251), UInt32(tappedSent), 0x55),
+            ("voice.opus", Self.content(count: 4096, multiplier: 11, offset: 5, modulus: 256), UInt32(voiceSent), 0x54),
+        ]
+        for file in files {
+            for packet in Self.packets(name: file.name, data: file.data, created: file.created) {
+                groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: member.peerId,
+                           data: Self.withFileId(file.id, packet))
+            }
+        }
+        let deadline = Date().addingTimeInterval(20)
+        var rows = try orderedRows(in: bed)
+        while rows.filter({ $0.messageFile?.fileType == .ready }).count < files.count - 1, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            rows = try orderedRows(in: bed)
+        }
+
+        // Where they came, each dated by when it came.
+        XCTAssertEqual(rows.map { $0.messageText?.text ?? $0.messageFile?.fileName ?? "?" },
+                       ["Came first", "old.bin", "ahead.bin", "lesson.bin", "tap.pdf", "voice.opus"])
+        let said: [String: TimeInterval] = ["lesson.bin": lessonSent, "tap.pdf": tappedSent, "voice.opus": voiceSent]
+        for row in rows where row.messageFile != nil {
+            let name = row.messageFile?.fileName ?? "?"
+            // The file left to a tap was not taken; every other came whole.
+            XCTAssertEqual(row.messageFile?.fileType == .ready, name != "tap.pdf",
+                           "\(name): \(row.messageFile?.fileType.rawValue ?? -1)")
+            XCTAssertGreaterThanOrEqual(row.dateInterval, came, "\(name) is not dated when it came")
+            XCTAssertEqual(row.sortTimestamp, row.dateInterval, "\(name) does not stand where it came")
+            // When it says it was sent; when it came for an older sender and for a clock ahead.
+            let shown = said[name] ?? row.dateInterval
+            XCTAssertEqual(row.shownDate().timeIntervalSince1970, shown, accuracy: 0.001, name)
+            XCTAssertEqual(row.shownDateInterval(), shown, accuracy: 0.001, name)
+            XCTAssertEqual(row.tssent, said[name] ?? (name == "ahead.bin" ? row.dateInterval : 0), accuracy: 0.001, name)
+            // Told as it came.
+            XCTAssertEqual(NotificationFreshness.sentAt(of: row), 0, name)
+        }
+        // A text of a person is still judged by when it was sent (#H3).
+        let personText = try GroupTestBed.appClass("OCTMessageAbstract", as: OCTMessageAbstract.Type.self).init()
+        personText.tssent = came - 60
+        XCTAssertEqual(NotificationFreshness.sentAt(of: personText), came - 60)
+        let voice = try XCTUnwrap(rows.last)
+
+        // The row of the list: the voice note came last, and says when it was sent.
+        XCTAssertEqual(try XCTUnwrap(AirListDataSource.shownDate(of: bed.chat)).timeIntervalSince1970, voiceSent,
+                       accuracy: 0.001)
+        // Its row in the chat's gallery (MED-29) is dated when it was sent, as its entry is.
+        let row = try XCTUnwrap(ChatGalleryReading.row(voice, isGroup: true, hold: .none))
+        XCTAssertEqual(row.date.timeIntervalSince1970, voiceSent, accuracy: 0.001)
+        // The head of a reply to it carries when it was sent, and finds it by it on another device.
+        let own = ChatReplyController.OwnAuthor(name: "This phone", publicKey: String(repeating: "5E", count: 32))
+        var head = try XCTUnwrap(ChatReplyController.replyMeta(for: voice, own: own, friend: { _ in nil }))
+        XCTAssertEqual(head.sortTimestampMs, Int64(voiceSent * 1000))
+        head.localMessageId = 0
+        let messageClass = try GroupTestBed.appClass("OCTMessageAbstract", as: AnyClass.self)
+        let all = Results<OCTMessageAbstract>(results: try XCTUnwrap(
+            bed.realmManager.objects(with: messageClass,
+                                     predicate: NSPredicate(format: "chatUniqueIdentifier == %@", bed.chat.uniqueIdentifier))))
+        let found = try XCTUnwrap(ReplyTargetMatcher.find(head, in: all, authors: .group(ownTail: nil)))
+        XCTAssertEqual(all.object(at: found)?.uniqueIdentifier, voice.uniqueIdentifier)
+    }
+
+    /// KHANDAQ (GRP-24): what the screen of a group and the history a group relays write, a file of a member by when it
+    /// was sent; the rest of what they show is tested above, by the rows they read.
+    func testTheGroupScreenAndTheHistoryItRelaysDateAFileByWhenItWasSent() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        func source(_ path: String) throws -> String {
+            return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        }
+        XCTAssertTrue(try source("Antidote/ChatGroupController.swift")
+            .contains("let dateText = timeFormatter.string(from: message.shownDate())"), "the bubble and the album")
+        XCTAssertTrue(try source("local_pod_repo/objcTox/Classes/Private/Manager/Groups/OCTNgcGroupHistSync.m")
+            .contains("uint32_t timestamp = (uint32_t)[message shownDateInterval];"), "01 03")
+        XCTAssertTrue(try source("local_pod_repo/objcTox/Classes/Private/Manager/Submanagers/OCTSubmanagerGroupsImpl.m")
+            .contains("item.ts = (uint64_t)MAX(0.0, [message shownDateInterval]);"), "the history for new members")
+    }
+
+    /// The rows of the bed's group in the chat's order, the oldest first.
+    private func orderedRows(in bed: GroupTestBed) throws -> [OCTMessageAbstract] {
+        let messageClass = try GroupTestBed.appClass("OCTMessageAbstract", as: AnyClass.self)
+        let chatOrder = try GroupTestBed.appClass("OCTMessageAbstract", as: OCTMessageAbstract.Type.self)
+            .chatOrderSortDescriptors(ascending: true)
+        let messages = bed.realmManager.objects(with: messageClass,
+                                                predicate: NSPredicate(format: "chatUniqueIdentifier == %@ AND groupSystemMessage == NO",
+                                                                       bed.chat.uniqueIdentifier))
+            .sortedResults(using: chatOrder)
+        return (0..<messages.count).map { unsafeBitCast(messages.object(at: $0) as AnyObject, to: OCTMessageAbstract.self) }
+    }
+
+    // MARK: - The name a file of a member came with (MED-06, 16.12.2026)
+
+    /// A file of a member kept under another name than it came with is told with the name it came with, of one packet
+    /// as of chunks, and that name says whether it is a voice note (design/DESIGN.md "Files, voice and calls on the
+    /// phone"): to its bubble, the row of the list and its notification. A group keeps a file under no name a message
+    /// of it gives, in any case of its letters, and never hidden (OCTFileTools createNewGroupFilePathInDirectory). Seen
+    /// by hand: a voice note of one packet the desktop sent after another of that name in lower case was told as
+    /// "Voice_1A2B3C4D.FILE 2.M4A", a file in its row, its banner and its notification. And a file named
+    /// "voice_9F8E7D6C.file.m4a " (a space after it), kept with its edges trimmed, was a voice note by that path.
+    func testAFileKeptUnderAnotherNameIsToldWithTheNameItCameWith() throws {
+        let (bed, tox, groups) = try submanagerOfMembers()
+        (groups as AnyObject as! OCTSubmanagerGroups).groupFileComesByItself = { _, _, _ in true }
+        let android = "_OfjVgYeIe0gf5wn3syPyuHbZ9SLp96vgVwgiQhKNtc"
+        let chunks = Self.chunkPayload + 7
+        let files: [(name: String, kept: String, size: Int, voice: Bool)] = [
+            ("voice_1A2B3C4D.file.m4a", "voice_1A2B3C4D.file.m4a", 900, true),
+            ("Voice_1A2B3C4D.FILE.M4A", "Voice_1A2B3C4D.FILE 2.M4A", 901, true),
+            (".file.m4a", "_file.m4a", 902, false),
+            ("voice_1A2B3C4D.file.m4a\(android).m4a", "voice_1A2B3C4D.file.m4a\(android).m4a", chunks, true),
+            ("Voice_1A2B3C4D.FILE.M4A\(android).M4A", "Voice_1A2B3C4D.FILE.M4A\(android) 2.M4A", chunks + 1, true),
+            (".file.m4a\(android).m4a", "_file.m4a\(android).m4a", chunks + 2, false),
+            ("voice_9F8E7D6C.file.m4a ", "voice_9F8E7D6C.file.m4a", 903, false),
+        ]
+        for (index, file) in files.enumerated() {
+            let data = Self.content(count: file.size, multiplier: 3 + 2 * index, offset: index, modulus: 251)
+            for packet in Self.packets(name: file.name, data: data) {
+                groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: 1,
+                           data: Self.withFileId(UInt8(0x61 + index), packet))
+            }
+            // One at a time: each finds the one before it kept.
+            let came = Self.within(seconds: 10) {
+                ((try? self.fileRows(in: bed)) ?? []).filter { $0.messageFile?.fileType == .ready }.count == index + 1
+            }
+            XCTAssertTrue(came, "\(file.name) did not come")
+        }
+
+        let rows = try fileRows(in: bed)
+        XCTAssertEqual(rows.count, files.count)
+        for file in files {
+            let row = try XCTUnwrap(rows.first { candidate in
+                candidate.messageFile?.filePath().map { ($0 as NSString).lastPathComponent } == file.kept
+            }, "nothing kept as \(file.kept)")
+            let told = row.messageFile?.fileName
+            XCTAssertEqual(told, file.name, "told as it is kept")
+            // Its bubble, the row of the list and its notification.
+            XCTAssertEqual(VoiceMessageHelper.isVoiceMessage(fileName: told, filePath: row.messageFile?.filePath()),
+                           file.voice, file.name)
+            XCTAssertEqual(ChatListContent.fileLine(fileName: told, outgoing: false)
+                               == String(localized: "voice_message_label"), file.voice, file.name)
+            XCTAssertEqual(OCTPushPreview.kind(forFileName: told) == "voice", file.voice, file.name)
+        }
+    }
+
+    // MARK: - The row of a file of a member, found in the profile (MED-17 and MED-18, 15.12.2026)
+
+    /// A file of a member that the downloads rule leaves to a tap gets a row that waits for the tap
+    /// (WaitingConfirmation), and is found by its id. objcTox looked its row up in the default Realm, which holds
+    /// nothing in the app: the row stayed Loading with nothing coming, and its tap only stopped it. The tap asks the
+    /// group for the file; its sender sends it again, its BEGIN and its chunks, and they finish that row, which stays
+    /// the member's: a fetch knows no peer number.
+    func testTheRowOfAFileLeftToATapWaitsForItAndTheTapFetchesIt() throws {
+        let photo = Self.content(count: 2 * Self.chunkPayload + 77, multiplier: 13, offset: 5, modulus: 251)
+        let packets = Self.packets(name: "photo.jpg", data: photo)
+        let (bed, tox, groups) = try submanagerOfMembers()
+        let submanager = groups as AnyObject as! OCTSubmanagerGroups
+        submanager.groupFileComesByItself = { _, _, _ in false }
+
+        for packet in packets {
+            groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: 1, data: packet)
+        }
+        XCTAssertTrue(Self.within(seconds: 10) { (try? self.fileRows(in: bed).count) == 1 }, "no row for the offer")
+        let row = try XCTUnwrap(try fileRows(in: bed).first)
+        XCTAssertEqual(row.messageFile?.fileType, .waitingConfirmation, "the row of a file left to a tap does not wait")
+        let found = bed.realmManager.groupMessage(withGroupMsgIdHashHex: Self.fileIdHex, chat: bed.chat)
+        XCTAssertEqual(found?.uniqueIdentifier, row.uniqueIdentifier, "the row is not found by its id")
+
+        // The tap.
+        try submanager.fetchGroupFile(forMessage: row)
+        XCTAssertEqual(row.messageFile?.fileType, .loading)
+        for packet in packets {
+            groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: 1, data: packet)
+        }
+        try assertTheFileCame(into: row, of: bed, whole: photo)
+    }
+
+    /// A file of a member the person stopped while it came does not come by itself when its sender sends it again
+    /// (for another member, say). Its row not found, the rule of its BEGIN never saw it stopped: the BEGIN was taken,
+    /// and its chunks finished the stopped row.
+    func testAFileStoppedDoesNotComeByItselfWhenItsSenderSendsItAgain() throws {
+        let photo = Self.content(count: 2 * Self.chunkPayload + 77, multiplier: 19, offset: 7, modulus: 233)
+        let packets = Self.packets(name: "photo.jpg", data: photo)
+        let (bed, tox, groups) = try submanagerOfMembers()
+        let row = try stoppedRow(of: packets, bed: bed, tox: tox, groups: groups)
+
+        for packet in packets {
+            groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: 1, data: packet)
+        }
+        let cameByItself = Self.within(seconds: 2) { row.messageFile?.fileType != .canceled }
+        XCTAssertFalse(cameByItself, "a file the person stopped came by itself")
+        XCTAssertEqual(try fileRows(in: bed).count, 1)
+    }
+
+    /// A file of a member the person stopped while it came, asked for again (Download again), comes into its own row,
+    /// which stays the member's. Its row not found, the BEGIN of the fetch made a second row, of no peer (UINT32_MAX,
+    /// stored -1: one of ours by isOutgoing), which nothing finished.
+    func testAFileStoppedAndAskedForAgainComesIntoItsOwnRow() throws {
+        let photo = Self.content(count: 2 * Self.chunkPayload + 77, multiplier: 17, offset: 9, modulus: 241)
+        let packets = Self.packets(name: "photo.jpg", data: photo)
+        let (bed, tox, groups) = try submanagerOfMembers()
+        let row = try stoppedRow(of: packets, bed: bed, tox: tox, groups: groups)
+
+        // Download again; its sender sends the whole file.
+        try (groups as AnyObject as! OCTSubmanagerGroups).fetchGroupFile(forMessage: row)
+        for packet in packets {
+            groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: 1, data: packet)
+        }
+        try assertTheFileCame(into: row, of: bed, whole: photo)
+    }
+
+    /// The row of the file of `packets`, which came in part and the person stopped (Cancel).
+    private func stoppedRow(of packets: [Data], bed: GroupTestBed, tox: MembersTox,
+                            groups: OCTSubmanagerGroupsImpl) throws -> OCTMessageAbstract {
+        for packet in packets.prefix(2) {
+            groups.tox(tox, groupCustomPacketWithGroupNumber: bed.group, peerId: 1, data: packet)
+        }
+        XCTAssertTrue(Self.within(seconds: 10) { (try? self.fileRows(in: bed).count) == 1 }, "no row for the offer")
+        let row = try XCTUnwrap(try fileRows(in: bed).first)
+        XCTAssertEqual(row.messageFile?.fileType, .loading)
+        try (groups as AnyObject as! OCTSubmanagerGroups).stopGroupFile(forMessage: row)
+        XCTAssertEqual(row.messageFile?.fileType, .canceled)
+        return row
+    }
+
+    /// The lookups of the rows of the files of a group read the profile: a file of a member by its id, and by its name
+    /// while it comes; one of ours that the sync of a member confirms, then delivered. How far a file of a member came
+    /// shows on its row while it comes, and on no row of ours or one that waits for its tap. Each lookup read the
+    /// default Realm, which holds nothing in the app.
+    func testTheRowsOfTheFilesOfAGroupAreLookedUpInTheProfile() throws {
+        let (bed, _, groups) = try submanagerOfMembers()
+        let realmManager = bed.realmManager
+        let theirsId = String(repeating: "A1", count: 32)
+        let waitingId = String(repeating: "C3", count: 32)
+        let oursId = String(repeating: "B2", count: 32)
+        let sendingId = String(repeating: "D4", count: 32)
+        let theirs = try XCTUnwrap(realmManager.addGroupMessage(
+            withFileName: "plan.pdf", fileSize: 4_096, filePath: "", fileType: .loading, chat: bed.chat, peerId: 1,
+            fileUTI: nil, groupMsgIdHashHex: theirsId, groupTransferProgress: 0))
+        let waiting = try XCTUnwrap(realmManager.addGroupMessage(
+            withFileName: "notes.txt", fileSize: 512, filePath: "", fileType: .waitingConfirmation, chat: bed.chat,
+            peerId: 1, fileUTI: nil, groupMsgIdHashHex: waitingId, groupTransferProgress: 0))
+        let ours = try XCTUnwrap(realmManager.addGroupMessage(
+            withFileName: "route.pdf", fileSize: 2_048, filePath: "", fileType: .ready, chat: bed.chat, peerId: 0,
+            fileUTI: nil, groupMsgIdHashHex: oursId, groupTransferProgress: 1))
+        let sending = try XCTUnwrap(realmManager.addGroupMessage(
+            withFileName: "trip.mov", fileSize: 8_192, filePath: "", fileType: .loading, chat: bed.chat, peerId: 0,
+            fileUTI: nil, groupMsgIdHashHex: sendingId, groupTransferProgress: 0.25))
+
+        let byId = realmManager.groupMessage(withGroupMsgIdHashHex: theirsId.lowercased(), chat: bed.chat)
+        XCTAssertEqual(byId?.uniqueIdentifier, theirs.uniqueIdentifier, "a file of a member by its id")
+        let byName = realmManager.groupIncompleteFileMessage(for: bed.chat, peerId: 1, fileName: "PLAN.pdf")
+        XCTAssertEqual(byName?.uniqueIdentifier, theirs.uniqueIdentifier, "a file of a member by its name")
+
+        for id in [theirsId, waitingId, sendingId] {
+            groups.handleIncomingGroupFileProgress(withGroupNumber: UInt32(bed.group), msgIdHex: id, progress: 0.5)
+        }
+        XCTAssertEqual(theirs.messageFile?.groupTransferProgress ?? 0, 0.5, accuracy: 0.001, "a file of a member")
+        XCTAssertEqual(waiting.messageFile?.groupTransferProgress ?? 1, 0, accuracy: 0.001, "a file left to a tap")
+        XCTAssertEqual(sending.messageFile?.groupTransferProgress ?? 0, 0.25, accuracy: 0.001, "a file of ours")
+
+        XCTAssertFalse(ours.messageFile?.isDelivered ?? true)
+        realmManager.recordGroupSyncConfirmationForOutgoingFile(withHashHex: oursId, ackerPubkeyHex: Self.desktopKey,
+                                                               in: bed.chat)
+        XCTAssertEqual(ours.messageFile?.groupSyncConfirmations, 1)
+        XCTAssertTrue(ours.messageFile?.isDelivered ?? false, "a file of ours a member has is not delivered")
+    }
+
+    /// `row` is Ready with `data`, the one row of a file in the group, and still the member's.
+    private func assertTheFileCame(into row: OCTMessageAbstract, of bed: GroupTestBed, whole data: Data,
+                                   file: StaticString = #filePath, line: UInt = #line) throws {
+        let ready = Self.within(seconds: 15) { row.messageFile?.fileType == .ready }
+        XCTAssertTrue(ready, "the file did not come into its row", file: file, line: line)
+        let rows = try fileRows(in: bed)
+        let peers = rows.map { "\($0.groupSenderPeerId)\($0.isOutgoing() ? " (ours)" : "")" }
+        XCTAssertEqual(rows.count, 1, "a second row for the file, of the peers \(peers)", file: file, line: line)
+        XCTAssertEqual(row.groupSenderPeerId, 1, "the row is no longer the member's", file: file, line: line)
+        XCTAssertFalse(row.isOutgoing(), "the file of the member stands as ours", file: file, line: line)
+        let path = try XCTUnwrap(row.messageFile?.filePath(), "the row names no file", file: file, line: line)
+        let stored = FileManager.default.contents(atPath: path)
+        XCTAssertEqual(stored, data, "not the file its sender sent", file: file, line: line)
+    }
+
+    /// A groups submanager of the app on a bed of its own, whose group has one member: the desktop's key, as peer 1.
+    private func submanagerOfMembers() throws -> (GroupTestBed, MembersTox, OCTSubmanagerGroupsImpl) {
+        let bed = try GroupTestBed(peerName: "This phone")
+        self.bed = bed
+        let member = MembersTox.Peer(peerId: 1, key: Self.desktopKey, name: "Member", role: .user, online: true)
+        let tox = MembersTox(real: bed.tox, selfKey: String(repeating: "5E", count: 32), peers: [member])
+        let dataSource = MemberPacketsDataSource(tox: tox, realmManager: bed.realmManager, folder: incoming.path)
+        let groups = try GroupTestBed.appClass("OCTSubmanagerGroupsImpl", as: OCTSubmanagerGroupsImpl.Type.self).init()
+        // The data source is weak: the test keeps it.
+        groups.setValue(dataSource, forKey: "dataSource")
+        self.dataSource = dataSource
+        self.groups = groups
+        return (bed, tox, groups)
+    }
+
+    /// The rows of files of the group of `bed`, of the app's copy of the class (OwnCaptionOrderTests says why).
+    private func fileRows(in bed: GroupTestBed) throws -> [OCTMessageAbstract] {
+        let messageClass: AnyClass = try GroupTestBed.appClass("OCTMessageAbstract", as: AnyClass.self)
+        let predicate = NSPredicate(format: "chatUniqueIdentifier == %@ AND messageFile != nil",
+                                    bed.chat.uniqueIdentifier)
+        let files = try XCTUnwrap(bed.realmManager.objects(with: messageClass, predicate: predicate))
+        return (0 ..< files.count).map { unsafeBitCast(files.object(at: $0) as AnyObject, to: OCTMessageAbstract.self) }
+    }
+
+    private struct Entry {
+        let name: String
+        let at: TimeInterval
+        let senderPeerId: UInt32
+        let isReadyFile: Bool
+    }
+
+    /// The entries of the bed's group as its conversation lists them: in the chat's order (sortTimestamp, then
+    /// dateInterval), the oldest first; a text by its words, a file by its name.
+    private func entries(in bed: GroupTestBed) throws -> [Entry] {
+        let messageClass = try GroupTestBed.appClass("OCTMessageAbstract", as: AnyClass.self)
+        let chatOrder = try GroupTestBed.appClass("OCTMessageAbstract", as: OCTMessageAbstract.Type.self)
+            .chatOrderSortDescriptors(ascending: true)
+        let messages = bed.realmManager.objects(with: messageClass,
+                                                predicate: NSPredicate(format: "chatUniqueIdentifier == %@ AND groupSystemMessage == NO",
+                                                                       bed.chat.uniqueIdentifier))
+            .sortedResults(using: chatOrder)
+        return (0..<messages.count).compactMap { index -> Entry? in
+            guard let message = messages.object(at: index) as? NSObject else {
+                return nil
+            }
+            let fileType = (message.value(forKeyPath: "messageFile.fileType") as? NSNumber)?.intValue
+            return Entry(name: message.value(forKeyPath: "messageText.text") as? String
+                             ?? message.value(forKeyPath: "messageFile.fileName") as? String
+                             ?? "?",
+                         at: (message.value(forKey: "dateInterval") as? NSNumber)?.doubleValue ?? 0,
+                         senderPeerId: (message.value(forKey: "groupSenderPeerId") as? NSNumber)?.uint32Value ?? 0,
+                         isReadyFile: fileType == OCTMessageFileType.ready.rawValue)
+        }
+    }
+
+    /// The TRIfA layout: magic 66 77 88 11 34 35, version 01, the type, the file id; then for 0x11 the create time
+    /// (4 bytes), the name (255) and the data; for 0x12 the create time, the name, the size (u64), the chunk payload
+    /// and the chunk count (u32 each); for 0x13 the chunk index and size (u32 each) and its bytes. Big endian.
+    /// KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12): `created` is the time its sender says it was sent, 0 for none.
+    private static func packets(name: String, data: Data, created: UInt32 = 0) -> [Data] {
+        var nameField = Data(name.utf8.prefix(254))
+        nameField.append(Data(count: 255 - nameField.count))
+        if data.count <= 36701 {
+            var packet = head(type: 0x11)
+            packet.append(bigEndian(created))
+            packet.append(nameField)
+            packet.append(data)
+            return [packet]
+        }
+        let count = (data.count + chunkPayload - 1) / chunkPayload
+        var begin = head(type: 0x12)
+        begin.append(bigEndian(created))
+        begin.append(nameField)
+        begin.append(bigEndian(UInt64(data.count)))
+        begin.append(bigEndian(UInt32(chunkPayload)))
+        begin.append(bigEndian(UInt32(count)))
+        var packets = [begin]
+        for index in 0 ..< count {
+            let part = data.subdata(in: index * chunkPayload ..< min(data.count, (index + 1) * chunkPayload))
+            var chunk = head(type: 0x13)
+            chunk.append(bigEndian(UInt32(index)))
+            chunk.append(bigEndian(UInt32(part.count)))
+            chunk.append(part)
+            packets.append(chunk)
+        }
+        return packets
+    }
+
+    /// Magic, version 1, the type of the packet, and the file id 00..1F.
+    private static func head(type: UInt8) -> Data {
+        var head = Data([0x66, 0x77, 0x88, 0x11, 0x34, 0x35, 0x01, type])
+        head.append(Data((0 ..< 32).map { UInt8($0) }))
+        return head
+    }
+
+    private static func bigEndian<T: FixedWidthInteger>(_ value: T) -> Data {
+        return withUnsafeBytes(of: value.bigEndian) { Data($0) }
+    }
+
+    private static func content(count: Int, multiplier: Int, offset: Int, modulus: Int) -> Data {
+        return Data((0 ..< count).map { UInt8(($0 * multiplier + offset) % modulus) })
+    }
+
+    private static func sha256Hex(_ data: Data) -> String {
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// What the groups submanager asks its manager for while a member's packets and texts come in (OCTSubmanagerDataSource),
+/// with the stand-in for Tox and a folder of the test's own for the files of the group. The objects submanager asks it
+/// for the Realm too.
+private final class MemberPacketsDataSource: NSObject {
+    /// Our own node: what is sent to the group goes only while it is online (UX-1, NET-01). A member's packets come either
+    /// way.
+    var ownNodeOnline = false
+    private let tox: NSObject
+    private let realmManager: OCTRealmManager
+    private let fileStorage: GroupFilesFolder
+    private let notificationCenter = NotificationCenter()
+
+    init(tox: NSObject, realmManager: OCTRealmManager, folder: String) {
+        self.tox = tox
+        self.realmManager = realmManager
+        self.fileStorage = GroupFilesFolder(path: folder)
+        super.init()
+    }
+
+    @objc func managerGetTox() -> NSObject {
+        return tox
+    }
+
+    @objc func managerIsToxConnected() -> Bool {
+        return ownNodeOnline
+    }
+
+    @objc func managerSaveTox() {
+    }
+
+    @objc func managerGetRealmManager() -> OCTRealmManager {
+        return realmManager
+    }
+
+    @objc func managerGetNotificationCenter() -> NotificationCenter {
+        return notificationCenter
+    }
+
+    @objc func managerUseFauxOfflineMessaging() -> Bool {
+        return false
+    }
+
+    @objc func managerGetChats() -> NSObject? {
+        return nil
+    }
+
+    @objc func managerGetFriends() -> NSObject? {
+        return nil
+    }
+
+    @objc func managerGetFiles() -> NSObject? {
+        return nil
+    }
+
+    @objc func managerGetFileStorage() -> NSObject {
+        return fileStorage
+    }
+}
+
+/// The folders of OCTFileStorageProtocol the files of a group use, all in one folder of the test.
+private final class GroupFilesFolder: NSObject {
+    private let path: String
+
+    init(path: String) {
+        self.path = path
+        super.init()
+    }
+
+    @objc var pathForDownloadedFilesDirectory: String {
+        return path
+    }
+
+    @objc var pathForUploadedFilesDirectory: String {
+        return path
+    }
+
+    @objc var pathForTemporaryFilesDirectory: String {
+        return path
+    }
+}
+
+// MARK: - The caption of a photo this iPhone sends
+
+/**
+ KHANDAQ (inbox #77, the sender's side): a photo with a caption that this iPhone sends to a group from the preview (Send,
+ ChatGroupInputViewManager) through objcTox's own groups submanager, with a stand-in for toxcore that keeps what it is
+ handed, in order (GroupSendWireTox). A member draws the photo's entry from its offer, the BEGIN of a file in chunks or
+ the one packet of a small file, and takes a text of its author 0 to 5 s after it for its caption (ChatGroupController
+ isCaption, ChatCaptionHelper on Android, Air::isCaption on the desktop). Android (#281) and the desktop (#323) send the
+ caption right after the offer; the iPhone sent it once the whole file had gone. Over a slow relay that was longer than
+ 5 s after the offer, and every member showed the caption under the photo as a message of its own.
+ */
+final class GroupCaptionAfterOfferTests: XCTestCase {
+    private static let memberKey = "D35C0000000000000000000000000000000000000000000000000000000000D3"
+    private static let caption = "From the trip"
+
+    private struct Row {
+        let text: String?
+        let fileType: OCTMessageFileType?
+        let isCaption: Bool
+        let pending: Bool
+        let senderPeerId: UInt32
+        let at: TimeInterval
+    }
+
+    private var folder: URL!
+    private var bed: GroupTestBed?
+    private var tox: GroupSendWireTox?
+    private var dataSource: MemberPacketsDataSource?
+    private var groups: OCTSubmanagerGroupsImpl?
+    private var objects: NSObject?
+    private var screen: ChatGroupInputViewManager?
+    private var kept: [AnyObject] = []
+    private var shownBefore: UIViewController?
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GroupCaptionAfterOfferTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        shownBefore = Self.appRoot()?.presentedViewController
+    }
+
+    override func tearDownWithError() throws {
+        finishUploads()
+        // A send that failed says so over the window of the app (UIAlertController.showWithTitle): taken down, so that
+        // the next test finds the window as it was.
+        takeDownWhatTheTestShowed()
+        screen = nil
+        groups = nil
+        objects = nil
+        dataSource = nil
+        tox = nil
+        kept = []
+        bed?.remove()
+        bed = nil
+        try? FileManager.default.removeItem(at: folder)
+        try super.tearDownWithError()
+    }
+
+    /// The photo goes in chunks, as over a slow relay: its chunks wait until a text of ours went, 6 s at the most, longer
+    /// than the 5 s a member gives a caption. Its caption is the text right after its offer, before its chunks, and in
+    /// the sender's own feed it is the caption of the photo. Before the fix the caption went after the last chunk, more
+    /// than 6 s after the offer.
+    func testTheCaptionOfAPhotoInChunksGoesRightAfterItsOffer() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 1), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo went whole") { try self.rows().contains { $0.fileType == .ready } }
+
+        let wire = tox.wire
+        XCTAssertEqual(Array(wire.prefix(2)), ["offer 1", Self.caption],
+                       "the caption is not the text right after the photo's offer: \(wire)")
+        XCTAssertEqual(Set(wire.dropFirst(2)), ["chunk 1"], "the photo did not go after its caption: \(wire)")
+        let offered = try XCTUnwrap(tox.sentAt("offer 1"), "no offer went")
+        let captioned = try XCTUnwrap(tox.sentAt(Self.caption), "the caption did not go")
+        XCTAssertLessThan(captioned.timeIntervalSince(offered), 5,
+                          "the caption came too long after the offer for the members to take it for the photo's")
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .ready)
+    }
+
+    /// A small photo goes whole in one packet, which is its offer. Its caption is the text right after that packet and
+    /// goes before the send of the photo has ended, its entry in the sender's feed still going. Before the fix it went
+    /// once the send had ended.
+    func testTheCaptionOfASmallPhotoGoesRightAfterItsOnePacket() throws {
+        let (screen, tox) = try start()
+        var photoWhenCaptioned: OCTMessageFileType?
+        tox.textSent = { [weak self] _ in
+            guard let self = self else {
+                return
+            }
+            photoWhenCaptioned = (try? self.rows())?.first { $0.fileType != nil }?.fileType
+        }
+
+        screen.sendConfirmedPreviewItems([.image(Self.plainPhoto(side: 64), fileName: nil)], caption: Self.caption)
+        try waitUntil("the photo went whole and its caption too") {
+            try self.rows().contains { $0.fileType == .ready } && tox.wire.contains(Self.caption)
+        }
+
+        XCTAssertEqual(tox.wire, ["file 1", Self.caption])
+        XCTAssertEqual(photoWhenCaptioned?.rawValue, OCTMessageFileType.loading.rawValue,
+                       "the caption waited for the end of the photo's send (the file type when it went)")
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .ready)
+    }
+
+    /// Two photos with one caption from the preview: the caption is the last photo's, as on Android (#289) and the
+    /// desktop (#323), and goes right after that photo's offer, which comes once the first photo went whole.
+    func testTheCaptionOfTwoPhotosGoesRightAfterTheOfferOfTheLast() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 2
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 300, seed: 2), fileName: nil),
+                                          .image(try Self.noisePhoto(side: 300, seed: 3), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("both photos went whole") { try self.rows().filter { $0.fileType == .ready }.count == 2 }
+
+        let wire = tox.wire
+        let second = try XCTUnwrap(wire.firstIndex(of: "offer 2"), "the second photo was not offered: \(wire)")
+        XCTAssertEqual(wire.first, "offer 1", "\(wire)")
+        XCTAssertEqual(Set(wire[1 ..< second]), ["chunk 1"], "the first photo did not go whole first: \(wire)")
+        XCTAssertEqual(Array(wire[second...].prefix(2)), ["offer 2", Self.caption],
+                       "the caption is not the text right after the last photo's offer: \(wire)")
+        XCTAssertEqual(Set(wire.dropFirst(second + 2)), ["chunk 2"], "\(wire)")
+        try assertTheFeedShowsTheCaption(underPhotos: 2, photoType: .ready)
+    }
+
+    /// KHANDAQ (wave 1, 30.11.2026): three photos with one caption from the preview, the first in chunks that wait. The
+    /// other two are written in the feed after it, in the order picked, and the caption under the last of them at once,
+    /// waiting, as Android writes it (GroupCaptionHold); it goes to the members only right after the last photo's offer.
+    /// Before the fix the caption stood nowhere until that offer, often for minutes over a relay.
+    func testTheCaptionOfThreePhotosStandsUnderTheLastAtOnceAndGoesAfterItsOffer() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.holdEndsWithText = false
+        tox.holdLimit = 30
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 21), fileName: nil),
+                                          .image(Self.plainPhoto(side: 64), fileName: nil),
+                                          .image(try Self.noisePhoto(side: 300, seed: 22), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photos and their caption stand in the feed, the first photo offered") {
+            try self.rows().count == 4 && tox.wire.contains("offer 1")
+        }
+
+        XCTAssertEqual(tox.wire, ["offer 1"], "more than the first photo's offer went while its chunks waited")
+        try assertTheFeedShowsTheCaption(underPhotos: 3, photoType: .loading, captionPending: true)
+
+        // What waits for the group goes when a member comes, the group connects again or a text is written: the
+        // caption is not among it while it waits for its photo's offer.
+        XCTAssertTrue(try XCTUnwrap(groups).flushPendingGroupMessages(for: try XCTUnwrap(bed).chat))
+        XCTAssertEqual(tox.wire, ["offer 1"], "a flush of the queue sent the caption before its photo's offer")
+        try assertTheFeedShowsTheCaption(underPhotos: 3, photoType: .loading, captionPending: true)
+
+        tox.endHold()
+        try waitUntil("the three photos went whole") {
+            try self.rows().filter { $0.fileType == .ready }.count == 3 && tox.wire.contains(Self.caption)
+        }
+        let offers = tox.wire.filter { !$0.hasPrefix("chunk") }
+        XCTAssertEqual(offers, ["offer 1", "file 2", "offer 3", Self.caption],
+                       "the photos did not go in the order picked, the caption right after the last: \(tox.wire)")
+        try assertTheFeedShowsTheCaption(underPhotos: 3, photoType: .ready)
+    }
+
+    /// The person calls the photo off once its offer went. The caption went with the offer, as from Android and the
+    /// desktop: the members have it under a photo that never comes whole. The sender's own feed shows the photo called
+    /// off (Send again) with its caption. Before the fix the caption never went.
+    func testACaptionThatWentStaysWithAPhotoCalledOffAfterItsOffer() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.holdEndsWithText = false
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 4), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo was offered") { tox.wire.contains("offer 1") }
+        // The chunks wait for the test: the caption comes right after the offer, or (before the fix) not before the end.
+        runUntil(timeout: 3) { tox.wire.contains(Self.caption) }
+        try groupsAPI().cancelGroupFileTransfer(forMessage: try photoMessage())
+        tox.endHold()
+        finishUploads()
+
+        let wire = tox.wire
+        XCTAssertEqual(Array(wire.prefix(2)), ["offer 1", Self.caption],
+                       "the caption is not the text right after the photo's offer: \(wire)")
+        XCTAssertLessThanOrEqual(wire.filter { $0 == "chunk 1" }.count, 1,
+                                 "the photo went on after it was called off: \(wire)")
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .canceled)
+    }
+
+    /// toxcore refuses a chunk of the photo once its offer went, the member still there: the photo failed (Send again).
+    /// Its caption went with the offer, and stays with it in the sender's feed. Before the fix it never went.
+    func testACaptionThatWentStaysWithAPhotoWhoseUploadFailedAfterItsOffer() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.refusesHeldChunk = true
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 5), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo failed") { try self.rows().contains { $0.fileType == .canceled } }
+        finishUploads()
+
+        XCTAssertEqual(tox.wire, ["offer 1", Self.caption])
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .canceled)
+    }
+
+    /// KHANDAQ (02.12.2026, inbox #106, MED-12): the person called off a file of ours while it went into the group. The
+    /// transfer refuses it while the app runs; after a restart only the mark of its entry is left, and the lookup of a
+    /// file of ours a member asks for finds nothing: its file is here, unchanged, and goes to nobody. A file that went
+    /// is found as before. Before the fix the lookup gave the cancelled file after a restart.
+    func testAFileOfOursCancelledGoesToNobodyAfterARestart() throws {
+        let (_, tox) = try start()
+        let chat = try XCTUnwrap(bed).chat
+        try groupsAPI().sendFile(atPath: try ourFile(named: "talk.mp4"), to: chat, moveToUploads: false,
+                                 successBlock: nil, failureBlock: nil)
+        try waitUntil("the first file went") { try self.fileRows().first?.messageFile?.fileType == .ready }
+        tox.heldFile = 2
+        tox.holdEndsWithText = false
+        try groupsAPI().sendFile(atPath: try ourFile(named: "clip.mp4"), to: chat, moveToUploads: false,
+                                 successBlock: nil, failureBlock: nil)
+        try waitUntil("the second file was offered") { tox.wire.contains("offer 2") }
+        let cancelled = try XCTUnwrap(fileRows().last)
+        try groupsAPI().cancelGroupFileTransfer(forMessage: cancelled)
+        finishUploads()
+
+        let restarted = try groupsAfterARestart()
+        let sent = try XCTUnwrap(fileRows().first)
+        XCTAssertEqual(try givenPath(of: sent, by: restarted), sent.messageFile?.filePath(),
+                       "a file of ours that went is not found after a restart")
+        XCTAssertEqual(cancelled.messageFile?.fileType.rawValue, OCTMessageFileType.canceled.rawValue)
+        XCTAssertNotNil(cancelled.messageFile?.filePath(), "the cancelled file is not here")
+        XCTAssertNil(try givenPath(of: cancelled, by: restarted), "a file the person called off is found to go again")
+    }
+
+    /// KHANDAQ (02.12.2026, inbox #106, MED-12): the person calls a file of ours off after its last packet went, before
+    /// the end of its send comes to the main thread. It stays called off, and goes to nobody: marked sent, the lookup
+    /// would give it after a restart. Before the fix the end of the send marked it sent.
+    func testAFileOfOursCancelledAsItsLastPacketWentStaysCancelled() throws {
+        _ = try start()
+        try groupsAPI().sendFile(atPath: try ourFile(named: "clip.mp4"), to: try XCTUnwrap(bed).chat,
+                                 moveToUploads: false, successBlock: nil, failureBlock: nil)
+        let row = try XCTUnwrap(fileRows().first, "the file has no entry")
+        XCTAssertEqual(row.messageFile?.fileType.rawValue, OCTMessageFileType.loading.rawValue)
+        // The main thread waits for its last packet: the end of its send waits for the main thread.
+        try uploads().sync {}
+        try groupsAPI().cancelGroupFileTransfer(forMessage: row)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        XCTAssertEqual(row.messageFile?.fileType.rawValue, OCTMessageFileType.canceled.rawValue,
+                       "a file called off was marked sent")
+        XCTAssertEqual(row.messageFile?.isDelivered, false)
+        XCTAssertNil(try givenPath(of: row, by: try XCTUnwrap(groups)), "a file the person called off is given")
+    }
+
+    /// KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12): a file of ours says the time of its row, the whole seconds of its
+    /// dateInterval, in the packet that offers it: one that waited for the group says that time when it goes at last,
+    /// more than a second later, and one that goes at once says the time of its own row.
+    func testAFileOfOursSaysTheTimeOfItsRowWhenItGoesAndWhenItWaited() throws {
+        let (_, tox) = try start(memberThere: false)
+        let chat = try XCTUnwrap(bed).chat
+        try groupsAPI().sendFile(atPath: try ourFile(named: "clip.mp4"), to: chat, moveToUploads: false,
+                                 successBlock: nil, failureBlock: nil)
+        let waited = try XCTUnwrap(fileRows().first, "the file has no entry")
+        XCTAssertTrue(waited.groupPendingSend, "the file does not wait for the group")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        tox.memberComes()
+        XCTAssertTrue(try XCTUnwrap(groups).flushPendingGroupMessages(for: chat))
+        try waitUntil("the file waiting did not go") { tox.created(ofFile: 1) != nil }
+        XCTAssertEqual(tox.created(ofFile: 1), UInt32(waited.dateInterval.rounded(.down)))
+
+        try groupsAPI().sendFile(atPath: try ourFile(named: "talk.mp4"), to: chat, moveToUploads: false,
+                                 successBlock: nil, failureBlock: nil)
+        try waitUntil("the second file did not go") { tox.created(ofFile: 2) != nil }
+        let second = try XCTUnwrap(fileRows().last)
+        XCTAssertEqual(tox.created(ofFile: 2), UInt32(second.dateInterval.rounded(.down)))
+        finishUploads()
+    }
+
+    /// KHANDAQ (02.12.2026, inbox #106, MED-12): as above for a file that waited for the group: it goes once a member
+    /// is there, and the person calls it off after its last packet went. It stays called off and leaves the queue.
+    func testAQueuedFileCalledOffAsItsLastPacketWentStaysCalledOff() throws {
+        let (_, tox) = try start(memberThere: false)
+        let chat = try XCTUnwrap(bed).chat
+        try groupsAPI().sendFile(atPath: try ourFile(named: "clip.mp4"), to: chat, moveToUploads: false,
+                                 successBlock: nil, failureBlock: nil)
+        let row = try XCTUnwrap(fileRows().first, "the file has no entry")
+        XCTAssertTrue(row.groupPendingSend, "the file does not wait for the group")
+
+        tox.memberComes()
+        XCTAssertTrue(try XCTUnwrap(groups).flushPendingGroupMessages(for: chat))
+        try uploads().sync {}
+        XCTAssertTrue(tox.wire.contains("offer 1"), "the file waiting did not go: \(tox.wire)")
+        try groupsAPI().cancelGroupFileTransfer(forMessage: row)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        XCTAssertEqual(row.messageFile?.fileType.rawValue, OCTMessageFileType.canceled.rawValue,
+                       "a file called off was marked sent")
+        XCTAssertEqual(row.messageFile?.isDelivered, false)
+        XCTAssertFalse(row.groupPendingSend, "a file called off still waits for the group")
+    }
+
+    /// KHANDAQ (02.12.2026, inbox #106, MED-12): a file of ours that failed to go is marked as a cancelled one is, and
+    /// goes to nobody while it is marked. Sent again with its Send again, it goes, and a member who asks for it gets it.
+    func testAFileOfOursThatFailedIsNotGivenUntilItIsSentAgain() throws {
+        let (_, tox) = try start()
+        tox.heldFile = 1
+        tox.refusesHeldChunk = true
+        let chat = try XCTUnwrap(bed).chat
+        try groupsAPI().sendFile(atPath: try ourFile(named: "clip.mp4"), to: chat, moveToUploads: false,
+                                 successBlock: nil, failureBlock: nil)
+        try waitUntil("the file failed") { try self.fileRows().first?.messageFile?.fileType == .canceled }
+        finishUploads()
+        let failed = try XCTUnwrap(fileRows().first)
+        XCTAssertNil(try givenPath(of: failed, by: try XCTUnwrap(groups)), "a file that failed to go is given")
+
+        ChatGroupController.sendFileAgain(failed, groups: try groupsAPI())
+        try waitUntil("the file went again") {
+            try self.fileRows().contains { $0.messageFile?.fileType == .ready }
+        }
+
+        let sent = try XCTUnwrap(fileRows().first { $0.messageFile?.fileType == .ready })
+        XCTAssertNotNil(sent.messageFile?.filePath())
+        XCTAssertEqual(try givenPath(of: sent, by: try XCTUnwrap(groups)), sent.messageFile?.filePath(),
+                       "the file sent again is not given")
+    }
+
+    /// A file of ours of 100 kB, in the folder of the test.
+    private func ourFile(named name: String) throws -> String {
+        let url = folder.appendingPathComponent(name)
+        var generator = SystemRandomNumberGenerator()
+        let bytes = (0 ..< 100_000).map { _ in UInt8.random(in: 0 ... 255, using: &generator) }
+        try Data(bytes).write(to: url)
+        return url.path
+    }
+
+    /// The entries of files of the group, the oldest first, as objcTox keeps them.
+    private func fileRows() throws -> [OCTMessageAbstract] {
+        let bed = try XCTUnwrap(self.bed)
+        let messageClass = try GroupTestBed.appClass("OCTMessageAbstract", as: AnyClass.self)
+        let chatOrder = try GroupTestBed.appClass("OCTMessageAbstract", as: OCTMessageAbstract.Type.self)
+            .chatOrderSortDescriptors(ascending: true)
+        let files = bed.realmManager.objects(with: messageClass,
+                                             predicate: NSPredicate(format: "chatUniqueIdentifier == %@ AND messageFile != nil",
+                                                                    bed.chat.uniqueIdentifier))
+            .sortedResults(using: chatOrder)
+        return (0 ..< files.count).map { unsafeBitCast(files.object(at: $0) as AnyObject, to: OCTMessageAbstract.self) }
+    }
+
+    /// The submanager of groups a restart makes, on the same profile: nothing of the last run in memory.
+    private func groupsAfterARestart() throws -> OCTSubmanagerGroupsImpl {
+        let groups = try GroupTestBed.appClass("OCTSubmanagerGroupsImpl", as: OCTSubmanagerGroupsImpl.Type.self).init()
+        groups.setValue(try XCTUnwrap(dataSource), forKey: "dataSource")
+        kept.append(groups)
+        return groups
+    }
+
+    /// Where `groups` finds the file of the entry `row` for a member who asks for it; nil when it gives it to nobody.
+    private func givenPath(of row: OCTMessageAbstract, by groups: OCTSubmanagerGroupsImpl) throws -> String? {
+        let id = try XCTUnwrap(row.messageFile?.groupMsgIdHashHex, "the file has no id")
+        return groups.sentGroupFilePath(forGroupNumber: UInt32(try XCTUnwrap(bed).chat.groupNumber), msgIdHex: id)
+    }
+
+    /// The queue the transfer sends the files of ours on, one at a time.
+    private func uploads() throws -> DispatchQueue {
+        let transfer = try XCTUnwrap(groups?.value(forKey: "fileTransfer") as? NSObject, "no transfer")
+        return try XCTUnwrap(transfer.value(forKey: "uploadQueue") as? DispatchQueue, "no upload queue")
+    }
+
+    /// The person calls the photo off once its offer went: the screen says nothing. Before the fix the code of the
+    /// cancel (4 of OCTNgcGroupFileTransferErrorDomain) was read as toxcore's code of a custom packet, and the cancel
+    /// said "You do not have permission to send messages in this group."
+    func testAPhotoThePersonCalledOffSaysNothing() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.holdEndsWithText = false
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 8), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo was offered") { tox.wire.contains("offer 1") }
+        try groupsAPI().cancelGroupFileTransfer(forMessage: try photoMessage())
+        finishUploads()
+        runUntil(timeout: 2) { self.newAlert() != nil }
+
+        XCTAssertNil(newAlert(), "the cancel says \(newAlert()?.title ?? ""): \(newAlert()?.message ?? "")")
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .canceled)
+    }
+
+    /// toxcore refuses a chunk of the photo once its offer went, the member still there: the screen says the photo did
+    /// not go, in the words of a group file. Before the fix the code (3 of OCTNgcGroupFileTransferErrorDomain) was read
+    /// as toxcore's code of an empty custom packet.
+    func testAPhotoWhoseUploadFailedSaysItDidNotGo() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.refusesHeldChunk = true
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 9), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo failed") { try self.rows().contains { $0.fileType == .canceled } }
+        finishUploads()
+        try waitUntil("the screen said nothing") { self.newAlert() != nil }
+
+        let alert = try XCTUnwrap(newAlert())
+        XCTAssertEqual(alert.title, String(localized: "group_file_send_failed"))
+        XCTAssertNil(alert.message)
+    }
+
+    /// toxcore refuses a chunk of the photo for want of permission (we are an observer now): the screen says so, in
+    /// toxcore's words for its custom packet, as before the fix, and the photo is marked as not sent. The refusal is
+    /// code 4 of toxcore's domain, the number of the person's cancel in the transfer's: read without its domain, it was
+    /// taken for a cancel, and the photo stayed "loading" for good, neither marked as not sent nor queued.
+    func testAPhotoToxcoreRefusesForWantOfPermissionSaysSo() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.refusesHeldChunk = true
+        tox.refusal = NSError(domain: kOCTToxErrorDomain, code: OCTToxErrorGroupSendCustomPacket.permissions.rawValue,
+                              userInfo: nil)
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 10), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the screen said nothing") { self.newAlert() != nil }
+
+        let alert = try XCTUnwrap(newAlert())
+        XCTAssertEqual(alert.title, String(localized: "error_title"))
+        XCTAssertEqual(alert.message, String(localized: "group_error_permissions"))
+        try waitUntil("the photo toxcore refused is still loading", timeout: 5) {
+            try self.rows().contains { $0.fileType == .canceled }
+        }
+        finishUploads()
+    }
+
+    /// A moderator made us an observer while the photo was being picked: the screen says the file did not go, and why.
+    /// Before the fix the code (1 of OCTSubmanagerGroupsErrorDomain) was read as toxcore's code of a group not found,
+    /// and the screen said "Group session was lost. Reopen the group or join again by chat ID."
+    func testAPhotoOfAnObserverSaysWhyItDidNotGo() throws {
+        let (screen, tox) = try start()
+        tox.observer = true
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 11), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the screen said nothing") { self.newAlert() != nil }
+
+        let alert = try XCTUnwrap(newAlert())
+        XCTAssertEqual(alert.title, String(localized: "error_failed_send_file"))
+        XCTAssertEqual(alert.message, String(localized: "group_send_observer_role"))
+        XCTAssertEqual(tox.wire, [], "what an observer sent")
+    }
+
+    /// The member leaves while the photo goes, and toxcore refuses its next chunk: the photo waits for the group again,
+    /// to go again from its offer once somebody is there. Its caption went with the first offer, once: it is neither
+    /// sent again nor kept waiting with the photo. Before the fix it waited with the photo instead.
+    func testACaptionThatWentIsNotSentAgainWhenItsPhotoWaitsForTheGroupAgain() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.refusesHeldChunk = true
+        tox.memberLeavesOnRefusal = true
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 6), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo waits for the group again") {
+            try self.rows().contains { $0.fileType != nil && $0.pending }
+        }
+        finishUploads()
+
+        XCTAssertEqual(tox.wire, ["offer 1", Self.caption])
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .loading, photoPending: true)
+    }
+
+    /// Nobody else is in the group, so no offer can go: the photo waits for the group, and its caption waits with it at
+    /// once, behind it in the group's queue, as before; nothing reaches toxcore. This is the iPhone's behaviour kept as
+    /// it was, so this test passes before the fix as well: it guards the caption of a file that is not offered now.
+    func testWithNobodyToSendToThePhotoAndItsCaptionWaitAsBefore() throws {
+        let (screen, tox) = try start(memberThere: false)
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 7), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the caption waits") { try self.rows().contains { $0.text == Self.caption } }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        XCTAssertEqual(tox.wire, [])
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .loading, photoPending: true, captionPending: true)
+    }
+
+    /// The group is removed while its photo is offered, before the screen hears of the offer: no caption goes, for a
+    /// group that is gone, as none went when it was removed while the photo went (the end of the send tells nobody
+    /// then). As after Leave, which the app does before it removes a group, toxcore takes nothing of the group after the
+    /// offer: only the offer's way to the caption meets the removed group. This passes before the fix as well: it guards
+    /// that way.
+    func testNoCaptionGoesForAGroupRemovedWhileItsPhotoIsOffered() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.holdLimit = 0.5
+        tox.refusesHeldChunk = true
+        let chat = try XCTUnwrap(bed).chat
+        let groups = try groupsAPI()
+        tox.offerTaken = {
+            DispatchQueue.main.sync {
+                groups.removeAllMessages(in: chat, removeChat: true, leaveGroup: false)
+            }
+        }
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 8), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo was offered") { tox.wire.contains("offer 1") }
+        finishUploads()
+
+        XCTAssertTrue(chat.isInvalidated, "the group was not removed")
+        XCTAssertEqual(tox.wire, ["offer 1"], "a caption went for a group that is gone")
+    }
+
+    /// KHANDAQ (30.11.2026): a text of 1372 bytes, the whole room of a group message, still goes from the field to the
+    /// group whole, as one message, through objcTox's own check, in letters of one, two and four bytes alike: only a
+    /// private message to one member has a byte less (GroupPrivateScreenRecipientTests).
+    func testAGroupTextOf1372BytesGoesAsOneMessage() throws {
+        let (screen, tox) = try start()
+        let field = ChatInputView(theme: try Self.defaultTheme())
+        kept.append(field)
+        let texts = [String(repeating: "a", count: 1372),
+                     String(repeating: "ж", count: 686),
+                     String(repeating: "\u{1F600}", count: 343)]
+
+        for (index, text) in texts.enumerated() {
+            field.text = text
+            screen.chatInputViewSendButtonPressed(field)
+            try waitUntil("the text of \(text.count) letters went", timeout: 10) { tox.wire.count > index }
+            if tox.wire.count <= index {
+                break
+            }
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        XCTAssertEqual(tox.wire.map { $0.utf8.count }, [1372, 1372, 1372],
+                       "a group text of 1372 bytes did not go as one")
+        XCTAssertEqual(tox.wire, texts)
+    }
+
+    /// KHANDAQ (02.12.2026, MED-13): Send again on a photo called off once its offer went sends that same entry with the
+    /// same id, as Android does. The sender's feed keeps one entry, which goes at once and moves; the wire has one file,
+    /// offered again as it was; the send the cancel stopped goes no further; a member who asks for the file gets it
+    /// again. Before the fix Send again added an entry with a new id, and a member who had a part of the first kept
+    /// that part next to the whole second.
+    func testSendAgainSendsTheSameEntryWithTheSameId() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.holdEndsWithText = false
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 12), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo was offered") { tox.wire.contains("offer 1") }
+        let photo = try photoMessage()
+        let id = try XCTUnwrap(photo.messageFile?.groupMsgIdHashHex, "the photo has no id")
+        let path = try XCTUnwrap(photo.messageFile?.filePath(), "the photo has no file")
+        try groupsAPI().cancelGroupFileTransfer(forMessage: photo)
+        XCTAssertNil(try pathGivenToAMember(forFile: id), "a member gets the photo called off")
+        // Sent again while the stopped send still waits for the test, before its next packet.
+        ChatGroupController.sendFileAgain(photo, groups: try groupsAPI())
+        XCTAssertEqual(photo.messageFile?.fileType.rawValue, OCTMessageFileType.loading.rawValue,
+                       "the entry does not go at once")
+        // The entry as the screen reads it after each chunk sent again: on the main thread, behind what the chunks
+        // before it told it there.
+        let moved = expectation(description: "the entry moved while it went again")
+        moved.assertForOverFulfill = false
+        tox.chunkTaken = { [weak tox] in
+            guard let tox = tox, tox.wire.filter({ $0 == "offer 1" }).count == 2 else {
+                return
+            }
+            DispatchQueue.main.async {
+                let file = (try? self.photoMessage())?.messageFile
+                if file?.fileType == .loading, let progress = file?.groupTransferProgress, progress > 0, progress < 1 {
+                    moved.fulfill()
+                }
+            }
+        }
+        tox.endHold()
+
+        try waitUntil("the photo went whole again") { try self.photoMessage().messageFile?.fileType == .ready }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        tox.chunkTaken = nil
+
+        wait(for: [moved], timeout: 1)
+        XCTAssertEqual(try photoMessage().messageFile?.groupMsgIdHashHex, id, "the photo went again with another id")
+        let wire = tox.wire
+        XCTAssertEqual(wire.filter { $0.hasPrefix("offer") || $0.hasPrefix("file") }, ["offer 1", "offer 1"],
+                       "not the same file offered again: \(wire)")
+        let again = try XCTUnwrap(wire.lastIndex(of: "offer 1"))
+        XCTAssertLessThanOrEqual(wire[..<again].filter { $0 == "chunk 1" }.count, 1,
+                                 "the send the cancel stopped went on: \(wire)")
+        XCTAssertGreaterThan(wire[again...].filter { $0 == "chunk 1" }.count, 1, "the photo did not go again: \(wire)")
+        XCTAssertEqual(try pathGivenToAMember(forFile: id), path, "a member does not get the photo sent again")
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .ready)
+    }
+
+    /// KHANDAQ (task 14, DESIGN-media-albums.md 1.2): the person's cancel of a photo of ours marks it called off, which
+    /// Send again of an album does not offer, and its own Send again takes the mark off as it goes again.
+    func testTheCancelOfAPhotoOfOursIsMarkedUntilItIsSentAgain() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.holdEndsWithText = false
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 15), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo was offered") { tox.wire.contains("offer 1") }
+        let photo = try photoMessage()
+        try groupsAPI().cancelGroupFileTransfer(forMessage: photo)
+        XCTAssertEqual(photo.messageFile?.pausedBy, .userCancel, "the person's cancel is not marked")
+        XCTAssertFalse(photo.isFailedOutgoingFile, "a photo the person called off failed")
+
+        ChatGroupController.sendFileAgain(photo, groups: try groupsAPI())
+        XCTAssertEqual(photo.messageFile?.fileType.rawValue, OCTMessageFileType.loading.rawValue)
+        XCTAssertEqual(photo.messageFile?.pausedBy.rawValue, 0, "Send again kept the mark of the cancel")
+        tox.endHold()
+        try waitUntil("the photo went whole again") { try self.photoMessage().messageFile?.fileType == .ready }
+        XCTAssertEqual(try photoMessage().messageFile?.pausedBy.rawValue, 0)
+    }
+
+    /// KHANDAQ (task 14, DESIGN-media-albums.md 1.2): a photo of ours whose upload failed carries no mark of a cancel:
+    /// it failed, and Send again of an album offers it.
+    func testAPhotoOfOursWhoseUploadFailedIsNotMarkedCalledOff() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.refusesHeldChunk = true
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 16), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo failed") { try self.rows().contains { $0.fileType == .canceled } }
+        finishUploads()
+
+        let photo = try photoMessage()
+        XCTAssertEqual(photo.messageFile?.pausedBy.rawValue, 0, "a failure is marked as a cancel")
+        XCTAssertTrue(photo.isFailedOutgoingFile, "a photo whose upload failed did not fail")
+    }
+
+    /// KHANDAQ (02.12.2026, MED-13): Cancel right after Send again, before the send the first cancel stopped has ended: the
+    /// photo stays called off and goes no more.
+    func testACancelRightAfterSendAgainStaysACancel() throws {
+        let (screen, tox) = try start()
+        tox.heldFile = 1
+        tox.holdEndsWithText = false
+
+        screen.sendConfirmedPreviewItems([.image(try Self.noisePhoto(side: 400, seed: 13), fileName: nil)],
+                                         caption: Self.caption)
+        try waitUntil("the photo was offered") { tox.wire.contains("offer 1") }
+        let photo = try photoMessage()
+        try groupsAPI().cancelGroupFileTransfer(forMessage: photo)
+        ChatGroupController.sendFileAgain(photo, groups: try groupsAPI())
+        try groupsAPI().cancelGroupFileTransfer(forMessage: photo)
+        finishUploads()
+        runUntil(timeout: 1) { tox.wire.filter { $0 == "offer 1" }.count > 1 }
+        finishUploads()
+
+        let wire = tox.wire
+        XCTAssertEqual(wire.filter { $0.hasPrefix("offer") || $0.hasPrefix("file") }, ["offer 1"],
+                       "the photo went again: \(wire)")
+        XCTAssertLessThanOrEqual(wire.filter { $0 == "chunk 1" }.count, 1, "the photo went on: \(wire)")
+        try assertTheFeedShowsTheCaption(underPhotos: 1, photoType: .canceled)
+    }
+
+    // MARK: - Helpers
+
+    /// The path at which the transfer finds the file of ours `msgIdHex` for a member who asks for its chunks
+    /// (sentFileLookupBlock); nil when it gives the member nothing.
+    private func pathGivenToAMember(forFile msgIdHex: String) throws -> String? {
+        typealias Reply = @convention(block) (NSString?) -> Void
+        typealias Lookup = @convention(block) (UInt32, NSString, Reply) -> Void
+        let transfer = try XCTUnwrap(groups?.value(forKey: "fileTransfer") as? NSObject, "no transfer")
+        let block: AnyObject = try XCTUnwrap(transfer.value(forKey: "sentFileLookupBlock"), "no lookup") as AnyObject
+        let lookup = unsafeBitCast(block, to: Lookup.self)
+        var given: String?
+        lookup(UInt32(try XCTUnwrap(bed).chat.groupNumber), msgIdHex as NSString, { given = $0 as String? })
+        return given
+    }
+
+    /// The input of the group's screen over objcTox's groups and objects submanagers, the member there unless not.
+    private func start(memberThere: Bool = true) throws -> (ChatGroupInputViewManager, GroupSendWireTox) {
+        let bed = try GroupTestBed(peerName: "This phone")
+        self.bed = bed
+        let member = MembersTox.Peer(peerId: 1, key: Self.memberKey, name: "Member", role: .user, online: true)
+        let tox = GroupSendWireTox(members: MembersTox(real: bed.tox, selfKey: String(repeating: "5E", count: 32),
+                                                       peers: [member]),
+                                   memberThere: memberThere)
+        self.tox = tox
+        let dataSource = MemberPacketsDataSource(tox: tox, realmManager: bed.realmManager, folder: folder.path)
+        // This phone is online: what it sends goes once somebody in the group can get it.
+        dataSource.ownNodeOnline = true
+        self.dataSource = dataSource
+        // The data sources are weak, and so are the submanagers of the screen: the test keeps them.
+        let groups = try GroupTestBed.appClass("OCTSubmanagerGroupsImpl", as: OCTSubmanagerGroupsImpl.Type.self).init()
+        groups.setValue(dataSource, forKey: "dataSource")
+        self.groups = groups
+        let objects = try GroupTestBed.appClass("OCTSubmanagerObjectsImpl", as: NSObject.Type.self).init()
+        objects.setValue(dataSource, forKey: "dataSource")
+        self.objects = objects
+
+        let input = ChatInputView(theme: try Self.defaultTheme())
+        let presenter = UIViewController()
+        kept += [input, presenter]
+        let screen = ChatGroupInputViewManager(inputView: input,
+                                               chat: bed.chat,
+                                               submanagerGroups: try groupsAPI(),
+                                               submanagerObjects: objects as AnyObject as! OCTSubmanagerObjects,
+                                               presentingViewController: presenter)
+        self.screen = screen
+        return (screen, tox)
+    }
+
+    private func groupsAPI() throws -> OCTSubmanagerGroups {
+        // The app's copy of the class conforms to the protocol, which the runtime knows by its name.
+        return try XCTUnwrap(groups) as AnyObject as! OCTSubmanagerGroups
+    }
+
+    /// The sender's own feed: the photos, then the caption as the entry right after the last of them, flagged as its
+    /// caption, of the same author and not older, which ChatGroupController merges into that photo's bubble
+    /// (captionMessage(forFileAtStorageIndex:)). The last photo stands as `photoType` and `photoPending` say.
+    private func assertTheFeedShowsTheCaption(underPhotos photos: Int,
+                                              photoType: OCTMessageFileType,
+                                              photoPending: Bool = false,
+                                              captionPending: Bool = false,
+                                              file: StaticString = #file,
+                                              line: UInt = #line) throws {
+        let rows = try self.rows()
+        XCTAssertEqual(rows.map { $0.text ?? "photo" }, Array(repeating: "photo", count: photos) + [Self.caption],
+                       "the feed is not the photos and their caption", file: file, line: line)
+        guard rows.count == photos + 1 else {
+            return
+        }
+        let photo = rows[photos - 1]
+        let caption = rows[photos]
+        XCTAssertEqual(photo.fileType?.rawValue, photoType.rawValue, "the file type of the photo", file: file, line: line)
+        XCTAssertEqual(photo.pending, photoPending, "the photo waits for the group, or not", file: file, line: line)
+        XCTAssertTrue(caption.isCaption, "the caption is not flagged as the photo's", file: file, line: line)
+        XCTAssertEqual(caption.pending, captionPending, "the caption waits for the group, or not", file: file, line: line)
+        XCTAssertEqual(caption.senderPeerId, photo.senderPeerId, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(caption.at, photo.at, file: file, line: line)
+    }
+
+    /// The entries of the group as its conversation lists them: in the chat's order (sortTimestamp, then dateInterval),
+    /// the oldest first.
+    private func rows() throws -> [Row] {
+        let bed = try XCTUnwrap(self.bed)
+        let messageClass = try GroupTestBed.appClass("OCTMessageAbstract", as: AnyClass.self)
+        let chatOrder = try GroupTestBed.appClass("OCTMessageAbstract", as: OCTMessageAbstract.Type.self)
+            .chatOrderSortDescriptors(ascending: true)
+        let messages = bed.realmManager.objects(with: messageClass,
+                                                predicate: NSPredicate(format: "chatUniqueIdentifier == %@ AND groupSystemMessage == NO",
+                                                                       bed.chat.uniqueIdentifier))
+            .sortedResults(using: chatOrder)
+        return (0..<messages.count).compactMap { index -> Row? in
+            guard let message = messages.object(at: index) as? NSObject else {
+                return nil
+            }
+            let fileType = (message.value(forKeyPath: "messageFile.fileType") as? NSNumber)
+                .flatMap { OCTMessageFileType(rawValue: $0.intValue) }
+            return Row(text: message.value(forKeyPath: "messageText.text") as? String,
+                       fileType: fileType,
+                       isCaption: (message.value(forKey: "isCaption") as? NSNumber)?.boolValue ?? false,
+                       pending: (message.value(forKey: "groupPendingSend") as? NSNumber)?.boolValue ?? false,
+                       senderPeerId: (message.value(forKey: "groupSenderPeerId") as? NSNumber)?.uint32Value ?? UInt32.max,
+                       at: (message.value(forKey: "dateInterval") as? NSNumber)?.doubleValue ?? 0)
+        }
+    }
+
+    /// The photo's message as objcTox keeps it, of the app's copy of the class (OwnCaptionOrderTests says why).
+    private func photoMessage() throws -> OCTMessageAbstract {
+        let bed = try XCTUnwrap(self.bed)
+        let messageClass = try GroupTestBed.appClass("OCTMessageAbstract", as: AnyClass.self)
+        let files = try XCTUnwrap(bed.realmManager.objects(with: messageClass,
+                                                           predicate: NSPredicate(format: "chatUniqueIdentifier == %@ AND messageFile != nil",
+                                                                                  bed.chat.uniqueIdentifier)))
+        XCTAssertEqual(files.count, 1, "not one photo")
+        let photo = try XCTUnwrap(files.count > 0 ? files.object(at: 0) as AnyObject : nil, "no photo")
+        return unsafeBitCast(photo, to: OCTMessageAbstract.self)
+    }
+
+    /// Ends the hold of the stand-in, waits until the transfer has no upload left (its uploads go one at a time, on
+    /// uploadQueue), and runs what they handed to the main queue: the end of the send, and the screen's answer to it.
+    private func finishUploads() {
+        tox?.endHold()
+        if let transfer = groups?.value(forKey: "fileTransfer") as? NSObject,
+           let uploads = transfer.value(forKey: "uploadQueue") as? DispatchQueue {
+            uploads.sync {}
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    }
+
+    private func waitUntil(_ what: String, timeout: TimeInterval = 20, _ condition: () throws -> Bool) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while try !condition() {
+            guard Date() < deadline else {
+                XCTFail("\(what): not within \(Int(timeout)) s")
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    /// Runs the main queue until `condition` holds, `timeout` at the most, without failing.
+    private func runUntil(timeout: TimeInterval, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    private static func appRoot() -> UIViewController? {
+        return UIApplication.shared.delegate?.window??.rootViewController
+    }
+
+    /// Takes down what the screen put over the window of the app since the test began, and runs the main queue until
+    /// UIKit is done with it, 5 s at the most. Taken down without waiting, an alert could stay the presented
+    /// controller, out of the window: the alert of the next test, shown over it, never showed.
+    private func takeDownWhatTheTestShowed() {
+        guard let base = shownBefore ?? Self.appRoot() else {
+            return
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while let shown = base.presentedViewController, Date() < deadline {
+            if shown.transitionCoordinator == nil {
+                shown.dismiss(animated: false)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    /// The alert the screen put over the window of the app since the test began (UIAlertController.showWithTitle, on
+    /// the controller shown last), if any.
+    private func newAlert() -> UIAlertController? {
+        var top = Self.appRoot()
+        while let shown = top?.presentedViewController {
+            top = shown
+        }
+        guard let alert = top as? UIAlertController, alert !== shownBefore else {
+            return nil
+        }
+        return alert
+    }
+
+    private static func defaultTheme() throws -> Theme {
+        let path = try XCTUnwrap(Bundle.main.path(forResource: "default-theme", ofType: "yaml"))
+        return try Theme(yamlString: String(contentsOfFile: path, encoding: .utf8))
+    }
+
+    /// A photo of one colour, `side` pixels square, which JPEG makes a few hundred bytes: a file in one packet.
+    private static func plainPhoto(side: Int) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        }
+    }
+
+    /// A photo of noise, `side` pixels square, which JPEG can hardly make smaller: prepared for the group
+    /// (GroupImagePreparer) it is some hundred kilobytes, a file in chunks.
+    private static func noisePhoto(side: Int, seed: UInt32) throws -> UIImage {
+        var state = seed | 1
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        for index in pixels.indices {
+            state ^= state << 13
+            state ^= state >> 17
+            state ^= state << 5
+            pixels[index] = UInt8(truncatingIfNeeded: state)
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(pixels) as CFData))
+        let image = try XCTUnwrap(CGImage(width: side,
+                                          height: side,
+                                          bitsPerComponent: 8,
+                                          bitsPerPixel: 32,
+                                          bytesPerRow: side * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                          provider: provider,
+                                          decode: nil,
+                                          shouldInterpolate: false,
+                                          intent: .defaultIntent))
+        return UIImage(cgImage: image)
+    }
+}
+
+/**
+ Stands in for OCTTox while this iPhone sends to the group (GroupCaptionAfterOfferTests): a member there and online
+ (MembersTox), and what toxcore is handed for the group kept in `wire`, in order. A packet of a group file by what it is
+ and the number of its file in the order of the offers: "offer 1" the BEGIN of a file in chunks, "file 1" a file in one
+ packet, "chunk 1" a chunk; a text by its words. toxcore takes an offer a moment after it is handed over (offerTakes),
+ so that a text sent before the offer went comes before it. Nothing here has a tox queue of its own: the submanager's
+ calls run on the thread that makes them, as on the bed's Tox, which was never started.
+ */
+final class GroupSendWireTox: NSObject {
+    /// The file, by the order of the offers from 1, whose chunks wait before toxcore takes them: until a text of ours
+    /// went (holdEndsWithText) or the test ends the hold (endHold), holdLimit at the most. 0 holds none.
+    var heldFile = 0
+    var holdEndsWithText = true
+    var holdLimit: TimeInterval = 6
+    /// The first chunk of the held file is refused once its hold ended, the member gone first with memberLeavesOnRefusal.
+    var refusesHeldChunk = false
+    /// The error toxcore gives with that refusal; none by default.
+    var refusal: NSError?
+    /// We are an observer in the group; otherwise our role is toxcore's.
+    var observer = false
+    var memberLeavesOnRefusal = false
+    var offerTakes: TimeInterval = 0.2
+    /// Told each text as toxcore takes it, on the thread that sends it (the main one).
+    var textSent: ((String) -> Void)?
+    /// Told each offer as toxcore takes it, on the transfer's queue, before it shows in `wire` and the transfer goes on.
+    var offerTaken: (() -> Void)?
+    /// Told each chunk as toxcore takes it, on the transfer's queue, after it shows in `wire`.
+    var chunkTaken: (() -> Void)?
+
+    private let members: MembersTox
+    private let lock = NSLock()
+    private var sent: [(what: String, at: Date)] = []
+    private var offeredFiles: [Data] = []
+    /// KHANDAQ (GRP-24): what the first packet that offered each file said in created, by the order of the offers.
+    private var createdByFile: [Int: UInt32] = [:]
+    private var memberThere: Bool
+    private var holdOver = false
+    private var refused = false
+    private let holdEnds = DispatchSemaphore(value: 0)
+    private var lastMessageId: UInt32 = 0
+
+    init(members: MembersTox, memberThere: Bool) {
+        self.members = members
+        self.memberThere = memberThere
+        super.init()
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        return members
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        return super.responds(to: aSelector) || members.responds(to: aSelector)
+    }
+
+    var wire: [String] {
+        return locked { sent.map { $0.what } }
+    }
+
+    func sentAt(_ what: String) -> Date? {
+        return locked { sent.first { $0.what == what }?.at }
+    }
+
+    /// KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12): what the first packet that offered the file `number` (from 1)
+    /// said in created; nil before it went.
+    func created(ofFile number: Int) -> UInt32? {
+        return locked { createdByFile[number] }
+    }
+
+    func endHold() {
+        locked {
+            holdOver = true
+        }
+        holdEnds.signal()
+    }
+
+    /// The member comes into the group: a message reaches somebody from now on.
+    func memberComes() {
+        locked {
+            memberThere = true
+        }
+    }
+
+    /// The group is connected; whether a message reaches anybody is the count of its peers (OCTGroupIsReadyToSend).
+    @objc(groupConnectionStatusForGroupNumber:error:)
+    func groupConnectionStatus(groupNumber: OCTToxGroupNumber, error: NSErrorPointer) -> Int32 {
+        return 1
+    }
+
+    @objc(groupSelfRoleForGroupNumber:error:)
+    func groupSelfRole(groupNumber: OCTToxGroupNumber, error: NSErrorPointer) -> OCTToxGroupRole {
+        if locked({ observer }) {
+            return .observer
+        }
+        // The members' stand-in hands it on to the bed's Tox.
+        return (members as AnyObject).groupSelfRole?(forGroupNumber: groupNumber, error: error) ?? .user
+    }
+
+    /// You, and the member while there.
+    @objc(groupPeerCountForGroupNumber:error:)
+    func groupPeerCount(groupNumber: OCTToxGroupNumber, error: NSErrorPointer) -> UInt32 {
+        return locked { memberThere ? 2 : 1 }
+    }
+
+    @objc(groupSendMessage:type:groupNumber:messageId:error:)
+    func groupSendMessage(_ message: String,
+                          type: OCTToxMessageType,
+                          groupNumber: OCTToxGroupNumber,
+                          messageId: UnsafeMutablePointer<UInt32>?,
+                          error: NSErrorPointer) -> Bool {
+        let id: UInt32 = locked {
+            lastMessageId += 1
+            sent.append((message, Date()))
+            return lastMessageId
+        }
+        messageId?.pointee = id
+        textSent?(message)
+        if holdEndsWithText {
+            endHold()
+        }
+        return true
+    }
+
+    @objc(groupSendCustomPacket:groupNumber:lossless:error:)
+    func groupSendCustomPacket(_ data: Data, groupNumber: OCTToxGroupNumber, lossless: Bool, error: NSErrorPointer) -> Bool {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 40, Array(bytes[0 ..< 7]) == [0x66, 0x77, 0x88, 0x11, 0x34, 0x35, 0x01] else {
+            return true
+        }
+        let fileId = Data(bytes[8 ..< 40])
+
+        switch bytes[7] {
+        case 0x11, 0x12:
+            Thread.sleep(forTimeInterval: offerTakes)
+            offerTaken?()
+            locked {
+                if !offeredFiles.contains(fileId) {
+                    offeredFiles.append(fileId)
+                }
+                let number = (offeredFiles.firstIndex(of: fileId) ?? 0) + 1
+                if createdByFile[number] == nil, bytes.count >= 44 {
+                    createdByFile[number] = bytes[40 ..< 44].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+                }
+                sent.append((bytes[7] == 0x11 ? "file \(number)" : "offer \(number)", Date()))
+            }
+        case 0x13:
+            let number = locked { (offeredFiles.firstIndex(of: fileId) ?? -1) + 1 }
+            if number == heldFile {
+                if !locked({ holdOver }) {
+                    _ = holdEnds.wait(timeout: .now() + holdLimit)
+                }
+                let refuse: Bool = locked {
+                    holdOver = true
+                    guard refusesHeldChunk, !refused else {
+                        return false
+                    }
+                    refused = true
+                    if memberLeavesOnRefusal {
+                        memberThere = false
+                    }
+                    return true
+                }
+                if refuse {
+                    error?.pointee = locked { refusal }
+                    return false
+                }
+            }
+            locked {
+                sent.append(("chunk \(number)", Date()))
+            }
+            chunkTaken?()
+        default:
+            break
+        }
+        return true
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer {
+            lock.unlock()
+        }
+        return body()
+    }
+}
+
+// MARK: - The files of a group go with it
+
+/**
+ KHANDAQ (16.12.2026): a group deleted on this device takes its files with it: the folder its members' files came
+ into, with what of one was still coming, and the copies of ours in the folder of uploads; a cleared history takes the
+ files of its messages. Nothing took them: the sweep of files (scheduleFilesCleanup) passes over the folder "group", so
+ a group deleted here left every photo, video and file of it on the device. The folder of another group stays, and so
+ does a file a message of another chat still holds.
+ */
+final class GroupDeleteFilesTests: XCTestCase {
+    private static let groupId = String(repeating: "D4", count: 32)
+    private static let otherId = String(repeating: "E5", count: 32)
+    private static let author = String(repeating: "A1", count: 32)
+
+    private var directory: URL?
+    private var realmManager: OCTRealmManager?
+    private var source: MemberPacketsDataSource?
+    private var groups: OCTSubmanagerGroups?
+    private var chat: OCTChat?
+    private var other: OCTChat?
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("group-delete-files-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
+        self.directory = directory
+        let realmManager = try XCTUnwrap(try GroupTestBed.appClass("OCTRealmManager", as: OCTRealmManager.Type.self)
+            .init(databaseFileURL: directory.appendingPathComponent("profile.realm"), encryptionKey: nil))
+        self.realmManager = realmManager
+        chat = realmManager.getOrCreateGroupChat(withGroupNumber: 3, chatIdHex: Self.groupId, groupName: "Hiking club",
+                                                 privacyState: .private)
+        other = realmManager.getOrCreateGroupChat(withGroupNumber: 4, chatIdHex: Self.otherId, groupName: "Book club",
+                                                  privacyState: .private)
+        let source = MemberPacketsDataSource(tox: NSObject(), realmManager: realmManager,
+                                             folder: directory.appendingPathComponent("files").path)
+        self.source = source
+        let impl = try GroupTestBed.appClass("OCTSubmanagerGroupsImpl", as: OCTSubmanagerGroupsImpl.Type.self).init()
+        impl.setValue(source, forKey: "dataSource")
+        groups = impl as AnyObject as? OCTSubmanagerGroups
+    }
+
+    override func tearDown() {
+        groups = nil
+        chat = nil
+        other = nil
+        source = nil
+        realmManager = nil
+        if let directory = directory {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        super.tearDown()
+    }
+
+    func testADeletedGroupTakesItsFilesAndItsFolder() throws {
+        let chat = try XCTUnwrap(self.chat)
+        let other = try XCTUnwrap(self.other)
+        let folder = try self.folder(of: Self.groupId)
+        let theirs = try memberFile("photo.jpg", in: chat)
+        let ours = try ourFile("video.mp4", in: chat)
+        let coming = try write(folder + "/.0f0f0f0f.part")
+        let elsewhere = try memberFile("photo.jpg", in: other)
+
+        try XCTUnwrap(groups).removeAllMessages(in: chat, removeChat: true, leaveGroup: false)
+
+        XCTAssertTrue(chat.isInvalidated, "the group's chat goes")
+        XCTAssertFalse(exists(theirs), "a member's file")
+        XCTAssertFalse(exists(ours), "the copy of ours")
+        XCTAssertFalse(exists(coming), "what of a member's file still came")
+        XCTAssertFalse(exists(folder), "the group's folder")
+        XCTAssertTrue(exists(elsewhere), "a file of the same name in another group")
+        XCTAssertEqual(try rows(in: other), 1)
+    }
+
+    func testAFileAMessageOfAnotherChatHoldsStays() throws {
+        let chat = try XCTUnwrap(self.chat)
+        let other = try XCTUnwrap(self.other)
+        let folder = try self.folder(of: Self.groupId)
+        let theirs = try memberFile("photo.jpg", in: chat)
+        let held = try memberFile("plan.pdf", in: chat)
+        _ = try XCTUnwrap(realmManager).addMessage(withFileNumber: 0, fileType: .ready, fileSize: 3, fileName: "plan.pdf",
+                                                   filePath: held, fileUTI: nil, chat: other, sender: nil)
+
+        try XCTUnwrap(groups).removeAllMessages(in: chat, removeChat: true, leaveGroup: false)
+
+        XCTAssertFalse(exists(theirs))
+        XCTAssertTrue(exists(held), "a message of another chat still holds it")
+        XCTAssertTrue(exists(folder), "and the folder it lies in")
+    }
+
+    func testAClearedHistoryTakesTheFilesOfItsMessages() throws {
+        let chat = try XCTUnwrap(self.chat)
+        let folder = try self.folder(of: Self.groupId)
+        let theirs = try memberFile("photo.jpg", in: chat)
+        let ours = try ourFile("video.mp4", in: chat)
+        let coming = try write(folder + "/.0f0f0f0f.part")
+
+        try XCTUnwrap(groups).removeAllMessages(in: chat, removeChat: false, leaveGroup: false)
+
+        XCTAssertFalse(chat.isInvalidated, "the group stays")
+        XCTAssertEqual(try rows(in: chat), 0)
+        XCTAssertFalse(exists(theirs))
+        XCTAssertFalse(exists(ours))
+        XCTAssertTrue(exists(coming), "a file of the group that still comes has no message to go with")
+    }
+
+    // MARK: - Helpers
+
+    /// The folder a member's files of the group come into (groupFilesDirectoryForChatIdHex:).
+    private func folder(of chatIdHex: String) throws -> String {
+        return try XCTUnwrap(directory).appendingPathComponent("files/group/\(chatIdHex.lowercased())").path
+    }
+
+    /// A member's file in the group's folder, with its row as the history of the group stores it.
+    private func memberFile(_ name: String, in chat: OCTChat) throws -> String {
+        let path = try write(try folder(of: try XCTUnwrap(chat.groupChatIdHex)) + "/" + name)
+        _ = try XCTUnwrap(try XCTUnwrap(realmManager).addGroupSyncedMessage(withFileName: name, fileSize: 3, filePath: path,
+                                                                            fileType: .ready, chat: chat, peerId: 0,
+                                                                            peerName: "Amina",
+                                                                            senderPubkeyHex: Self.author, fileUTI: nil,
+                                                                            groupMsgIdHashHex: nil,
+                                                                            dateInterval: Date().timeIntervalSince1970))
+        return path
+    }
+
+    /// The copy of a file of ours for sending, in the folder of uploads (groupUploadsDirectory), with its row.
+    private func ourFile(_ name: String, in chat: OCTChat) throws -> String {
+        let path = try write(try XCTUnwrap(directory).appendingPathComponent("files/group/\(name)").path)
+        _ = try XCTUnwrap(realmManager).addMessage(withFileNumber: 0, fileType: .ready, fileSize: 3, fileName: name,
+                                                   filePath: path, fileUTI: nil, chat: chat, sender: nil)
+        return path
+    }
+
+    private func write(_ path: String) throws -> String {
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                withIntermediateDirectories: true, attributes: nil)
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data([1, 2, 3])))
+        return path
+    }
+
+    private func exists(_ path: String) -> Bool {
+        return FileManager.default.fileExists(atPath: path)
+    }
+
+    private func rows(in chat: OCTChat) throws -> Int {
+        let rowClass: AnyClass = try GroupTestBed.appClass("OCTMessageAbstract", as: AnyClass.self)
+        let results = try XCTUnwrap(realmManager).objects(with: rowClass,
+                                                          predicate: NSPredicate(format: "chatUniqueIdentifier == %@",
+                                                                                 chat.uniqueIdentifier))
+        return Int(results?.count ?? 0)
+    }
+}
+
+/// KHANDAQ (MED-16, docs/LARGE-FILES.md section 4): the part of a person's file stays out of the iCloud backup from its
+/// start, one an earlier version left too when it goes on, and the parts left go out of it at the start of the app; the
+/// file a part becomes, and every other file, is in it.
+final class PartsOutOfTheBackupTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PartsOutOfTheBackupTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+        try super.tearDownWithError()
+    }
+
+    func testThePartOfAPersonsFileIsOutOfTheBackupAndTheFileItBecomesIsIn() throws {
+        let result = folder.appendingPathComponent("files/clip.mp4")
+        try FileManager.default.createDirectory(at: result.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        let part = result.deletingLastPathComponent().appendingPathComponent(".message-1.part").path
+        let output = try XCTUnwrap(OCTFilePathOutput(resultFilePath: result.path, ownerIdentifier: "message-1"))
+        let bytes = Data((0 ..< 70_000).map { UInt8($0 % 251) })
+
+        XCTAssertTrue(output.prepareToWrite())
+        XCTAssertTrue(output.write(bytes))
+        XCTAssertEqual(try excludedFromBackup(part), true)
+        XCTAssertTrue(output.finishWriting())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: part))
+        XCTAssertEqual(FileManager.default.contents(atPath: output.resultFilePath), bytes)
+        XCTAssertEqual(try excludedFromBackup(output.resultFilePath), false, "a file that came is in the backup")
+    }
+
+    func testAPartAnEarlierVersionLeftGoesOutOfTheBackupWhenItGoesOn() throws {
+        let result = folder.appendingPathComponent("files/plan.pdf")
+        try FileManager.default.createDirectory(at: result.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        let part = result.deletingLastPathComponent().appendingPathComponent(".message-2.part").path
+        try Data(repeating: 1, count: 1_000).write(to: URL(fileURLWithPath: part))
+        XCTAssertEqual(try excludedFromBackup(part), false)
+
+        let output = try XCTUnwrap(OCTFilePathOutput(resultFilePath: result.path, ownerIdentifier: "message-2"))
+        XCTAssertTrue(output.prepareToWrite(fromOffset: 1_000))
+        XCTAssertEqual(try excludedFromBackup(part), true)
+        XCTAssertTrue(output.write(Data(repeating: 2, count: 500)))
+        XCTAssertTrue(output.finishWriting())
+        XCTAssertEqual(FileManager.default.contents(atPath: output.resultFilePath)?.count, 1_500)
+        XCTAssertEqual(try excludedFromBackup(output.resultFilePath), false)
+    }
+
+    func testTheStartTakesThePartsLeftOutOfTheBackupAndLeavesEveryOtherFile() throws {
+        let files = folder.appendingPathComponent("files", isDirectory: true)
+        let group = files.appendingPathComponent("group/0f0f", isDirectory: true)
+        try FileManager.default.createDirectory(at: group, withIntermediateDirectories: true)
+        let parts = [files.appendingPathComponent(".message-1.part"), group.appendingPathComponent(".0f0f0f0f.part")]
+        let others = [files.appendingPathComponent("photo.jpg"), files.appendingPathComponent("clip.part"),
+                      files.appendingPathComponent(".hidden"), group.appendingPathComponent("plan.pdf")]
+        for url in parts + others {
+            try Data([1, 2, 3]).write(to: url)
+        }
+        let folderLikeAPart = files.appendingPathComponent(".folder.part", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderLikeAPart, withIntermediateDirectories: true)
+
+        XCTAssertEqual(OCTFilePathOutput.keepPartialFilesOutOfBackup(underDirectory: files.path), 2)
+        for url in parts {
+            XCTAssertEqual(try excludedFromBackup(url.path), true, url.lastPathComponent)
+        }
+        for url in others + [folderLikeAPart] {
+            XCTAssertEqual(try excludedFromBackup(url.path), false, url.lastPathComponent)
+        }
+        XCTAssertEqual(OCTFilePathOutput.keepPartialFilesOutOfBackup(underDirectory: files.path), 0,
+                       "a part already out of it is left as it is")
+    }
+
+    /// Whether the file at `path` is kept out of the iCloud backup.
+    private func excludedFromBackup(_ path: String) throws -> Bool? {
+        return try URL(fileURLWithPath: path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    }
+}

@@ -92,6 +92,26 @@ jobs:
           gap_sites=$(grep -c apply_khandaq_gc_recv_gap.py /root/work/circle_scripts/deps.sh)
           echo "wired at $gap_sites site(s)"
           [ "$gap_sites" -eq 4 ]
+          echo "=== confirm the TCP relay stall patch is wired into deps.sh (4 ABIs) ==="
+          stall_sites=$(grep -c apply_khandaq_tcp_stalls.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $stall_sites site(s)"
+          [ "$stall_sites" -eq 4 ]
+          echo "=== confirm the gc deferred invite patch is wired into deps.sh (4 ABIs) ==="
+          invite_sites=$(grep -c apply_khandaq_gc_deferred_invite.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $invite_sites site(s)"
+          [ "$invite_sites" -eq 4 ]
+          echo "=== confirm the gc oob handshake patch is wired into deps.sh (4 ABIs) ==="
+          oob_sites=$(grep -c apply_khandaq_gc_oob_handshake.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $oob_sites site(s)"
+          [ "$oob_sites" -eq 4 ]
+          echo "=== confirm the net_crypto prompt ack patch is wired into deps.sh (4 ABIs) ==="
+          ack_sites=$(grep -c apply_khandaq_net_crypto_ack.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $ack_sites site(s)"
+          [ "$ack_sites" -eq 4 ]
+          echo "=== confirm the net_crypto quiet connection patch is wired into deps.sh (4 ABIs) ==="
+          quiet_sites=$(grep -c apply_khandaq_net_crypto_quiet.py /root/work/circle_scripts/deps.sh)
+          echo "wired at $quiet_sites site(s)"
+          [ "$quiet_sites" -eq 4 ]
 
       - name: build native deps + patched toxcore + libjni-c-toxcore.so (deps.sh)
         id: build
@@ -120,7 +140,7 @@ jobs:
           path: |
             /root/work/artefacts/android/libs/**/libjni-c-toxcore.so
 
-      - name: fail the job unless arm64 .so was produced AND the patched trees carry the audit-F2 guard, the join-by-ID patch, the group search key, the FTV2 stale accept fix, the gc IPv6 MTU fix and the gc receive gap fix
+      - name: fail the job unless arm64 .so was produced AND the patched trees carry the audit-F2 guard, the join-by-ID patch, the group search key, the FTV2 stale accept fix, the gc IPv6 MTU fix, the gc receive gap fix and the TCP relay stall count
         if: always()
         run: |
           rc=0
@@ -185,6 +205,46 @@ jobs:
               echo "gc re-handshake fix present in $tree/toxcore/group_chats.c"
             else
               echo "ERROR: gc re-handshake fix MISSING in $tree/toxcore/group_chats.c -- a member back through a new handshake would get a file only in part"
+              rc=1
+            fi
+            for g in toxcore/TCP_connection.h toxcore/TCP_connection.c toxcore/TCP_client.h toxcore/TCP_client.c toxcore/tox.h toxcore/tox.c; do
+              if grep -q 'KHANDAQ (wave 2, C2' "$tree/$g"; then
+                echo "TCP relay stall count present in $tree/$g"
+              else
+                echo "ERROR: TCP relay stall count MISSING in $tree/$g -- relays that freeze would keep the onion slots for good"
+                rc=1
+              fi
+            done
+            for g in toxcore/group_common.h toxcore/group_chats.c; do
+              if grep -q 'KHANDAQ (gc deferred invite)' "$tree/$g"; then
+                echo "gc deferred invite present in $tree/$g"
+              else
+                echo "ERROR: gc deferred invite MISSING in $tree/$g -- a group member restored from its save would stay connecting with a member that has just joined"
+                rc=1
+              fi
+            done
+            if grep -q 'KHANDAQ (gc oob handshake)' "$tree/toxcore/group_chats.c"; then
+              echo "gc oob handshake present in $tree/toxcore/group_chats.c"
+            else
+              echo "ERROR: gc oob handshake MISSING in $tree/toxcore/group_chats.c -- group members that reach each other only through a TCP relay would never connect"
+              rc=1
+            fi
+            if grep -q 'KHANDAQ (gc oob handshake, saved address)' "$tree/toxcore/group_chats.c"; then
+              echo "gc oob handshake saved address present in $tree/toxcore/group_chats.c"
+            else
+              echo "ERROR: gc oob handshake saved address MISSING in $tree/toxcore/group_chats.c -- a peer that came back out of band would lose its saved address"
+              rc=1
+            fi
+            if grep -q 'KHANDAQ (PWR-01, prompt ack)' "$tree/toxcore/net_crypto.c"; then
+              echo "net_crypto prompt ack present in $tree/toxcore/net_crypto.c"
+            else
+              echo "ERROR: net_crypto prompt ack MISSING in $tree/toxcore/net_crypto.c -- a receipt waits up to 1 s"
+              rc=1
+            fi
+            if grep -q 'KHANDAQ (PWR-01, quiet connection)' "$tree/toxcore/net_crypto.c"; then
+              echo "net_crypto quiet connection present in $tree/toxcore/net_crypto.c"
+            else
+              echo "ERROR: net_crypto quiet connection MISSING in $tree/toxcore/net_crypto.c -- a request each second"
               rc=1
             fi
           done

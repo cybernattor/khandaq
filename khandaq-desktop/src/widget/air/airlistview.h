@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "src/model/air/airchatchoice.h"
 #include "src/model/air/airmodel.h"
 
 #include <QAbstractScrollArea>
@@ -31,6 +32,7 @@
 #include <functional>
 
 class AirButton;
+class QLabel;
 class QTimer;
 
 /**
@@ -73,6 +75,27 @@ public:
     void highlightRequests(const QString& requestId = QString());
     void forgetAvatar(const QString& photoKey);
 
+    /**
+     * KHANDAQ (parity CNT-07, 10.12.2026): chats chosen to be deleted together, as iOS has it
+     * (Air::ChatChoice). Select in the menu of a row starts the choice with that row; Ctrl-click
+     * (Cmd-click on a Mac) takes a chat in or out, Shift-click the run from the last one, and while
+     * choosing a click or Space takes one in or out. The head over the list counts them and offers
+     * Delete and Cancel; Esc ends, as does the last one taken away. Only conversations and groups
+     * standing in the list can be chosen (Air::isChoosable).
+     */
+    void startChoice(const QString& entryId);
+    void endChoice();
+    bool isChoosing() const;
+    /** The chats chosen, in the order of the list. */
+    QStringList chosenEntries() const;
+    /** Whether the row of this entry stands in the list and can be chosen. */
+    bool canChoose(const QString& entryId) const;
+    /**
+     * KHANDAQ (parity CNT-12): the kind of the row of this entry (a contact with no conversation
+     * has the menu of one); false when it stands in no row.
+     */
+    bool entryKind(const QString& entryId, Air::EntryKind* kind) const;
+
     /** One line as a screen reader takes it (AirAccessible). */
     struct SpokenLine
     {
@@ -83,14 +106,23 @@ public:
         /** A card: its two buttons, Accept or Join, then Decline. */
         QString acceptName;
         QString declineName;
+        /**
+         * KHANDAQ (GRP-10): the card of an invitation has a third, Join with a password, under
+         * them; empty for a request.
+         */
+        QString passwordName;
         /** Where it stands, in the coordinates of the viewport. */
         QRect rect;
         QRect acceptRect;
         QRect declineRect;
+        QRect passwordRect;
         /** The conversation open on the right. */
         bool open = false;
         /** The keyboard cursor stands on it. */
         bool cursor = false;
+        /** KHANDAQ (parity CNT-07): chats are being chosen and this row can be; and it is. */
+        bool choosable = false;
+        bool chosen = false;
     };
     enum class SpokenPress
     {
@@ -98,6 +130,8 @@ public:
         Line,
         Accept,
         Decline,
+        /** KHANDAQ (GRP-10): Join with a password. */
+        Password,
     };
     /** The ids of the lines in the order they stand, without those on their way out. */
     QStringList spokenIds() const;
@@ -115,10 +149,19 @@ signals:
     void messageActivated(const QString& chatId);
     void requestAccepted(const QString& requestId);
     void requestDeclined(const QString& requestId);
+    /** KHANDAQ (GRP-10): Join with a password on the card of an invitation. */
+    void requestJoinWithPassword(const QString& requestId);
     void favoriteToggled(const QString& entryId, bool favorite);
     void entryMenuRequested(const QString& entryId, const QPoint& globalPos);
     void backgroundMenuRequested(const QPoint& globalPos);
     void emptyActionTriggered(Air::EmptyState state);
+    /** KHANDAQ (parity CNT-07): the choice of chats started, changed or ended. */
+    void choiceChanged();
+    /**
+     * Delete over the chosen chats, or the Delete key: the chats in the order of the list. The
+     * receiver asks first; a choice ends with endChoice.
+     */
+    void deleteChosenRequested(const QStringList& entryIds);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -176,6 +219,8 @@ private:
         Menu,
         Accept,
         Decline,
+        /** KHANDAQ (GRP-10): Join with a password, on the card of an invitation. */
+        Password,
     };
 
     struct Hit
@@ -210,9 +255,26 @@ private:
     void paintEmpty(QPainter& painter) const;
     void ensureVisible(int lineIndex);
     int lineIndexOf(const QString& id) const;
+    /** KHANDAQ (parity CNT-07): the rows that can be chosen, in the order of the list. */
+    QStringList choosableIds() const;
+    bool isChoosableLine(const Line& line) const;
+    /** A click on a row: with Ctrl or Shift, or while choosing, it chooses; true when it did. */
+    bool chooseByClick(const Line& line, Qt::KeyboardModifiers modifiers);
+    /** Shift with Up or Down: the cursor moves and takes the rows it passes into the choice. */
+    void chooseByKey(int step);
+    /** The rows that went or changed leave the choice; then the head and the rows follow it. */
+    void keepChoice();
+    void choiceDidChange(bool wasActive);
+    void placeChoiceHead();
+    /** How far the rows stand in from the start while choosing: the width of the marks, animated. */
+    int choiceIndent() const;
     /** Rows to open, and the request cards too when cards is true. */
     bool isNavigable(const Line& line, bool cards) const;
-    void moveCursorAmong(int step, bool cards);
+    /**
+     * The cursor goes step rows on from where it stands (the open conversation when it stands
+     * nowhere); fromEdge: to the first row (step 1) or the last (step -1) wherever it stands.
+     */
+    void moveCursorAmong(int step, bool cards, bool fromEdge = false);
     void activateLine(int lineIndex);
     /** A button of a request card: Accept (Join) or Decline. */
     void pressRequest(const Line& line, Spot spot);
@@ -226,6 +288,8 @@ private:
     QRect menuRect(const QRect& row) const;
     QRect acceptRect(const Line& line, const QRect& row) const;
     QRect declineRect(const Line& line, const QRect& row) const;
+    /** KHANDAQ (GRP-10): an empty rect on the card of a request, which has no such button. */
+    QRect passwordRect(const Line& line, const QRect& row) const;
 
     void paintHeader(QPainter& painter, const Line& line, const QRect& row, qint64 time) const;
     void paintRequest(QPainter& painter, const Line& line, const QRect& row) const;
@@ -265,4 +329,13 @@ private:
     QTimer* frames = nullptr;
 
     AirButton* emptyAction = nullptr;
+
+    /** KHANDAQ (parity CNT-07): the chats chosen, and the head over the rows while choosing. */
+    Air::ChatChoice choice;
+    QWidget* choiceHead = nullptr;
+    QLabel* choiceCount = nullptr;
+    AirButton* choiceDelete = nullptr;
+    AirButton* choiceCancel = nullptr;
+    /** 0 at rest, 1 while choosing: the rows move in and the marks fade in. */
+    Track choiceShift;
 };

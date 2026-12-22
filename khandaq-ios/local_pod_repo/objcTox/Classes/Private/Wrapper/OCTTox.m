@@ -6,7 +6,17 @@
 #import "OCTToxOptions+Private.h"
 #import "OCTLogging.h"
 #import "OCTSeenReceipt.h"
+#import "OCTFileReplyPacket.h"
+#import "OCTFileReoffer.h"
+#import "OCTAutoDelete.h"
+#import "OCTContactIdPacket.h"
+#import "OCTOnlineSeen.h"
+#import "OCTGroupContactExchange.h"
 #import "OCTPushPreview.h"
+#import "OCTPushRoutes.h"
+
+#import <stdatomic.h>
+#import <time.h>
 
 void (*_tox_self_get_public_key)(const Tox *tox, uint8_t *public_key);
 uint32_t (*_tox_file_send)(Tox *tox, uint32_t friend_number, uint32_t kind, uint64_t file_size, const uint8_t *file_id,
@@ -64,13 +74,245 @@ NSData *OCTToxFileNameBytes(NSString *fileName)
                                                                          allowLossyConversion:YES];
 }
 
-@interface OCTTox ()
+/**
+ * KHANDAQ (names, docs/NAMES.md §5.1): bytes a peer chose (a name, a status), as text. Valid UTF-8 as it is, NUL
+ * included; each invalid or cut sequence (its maximal subpart, as Unicode and every other client replace it) becomes
+ * U+FFFD, which the cleaning of a name drops. NSString's own decoding refuses the whole string instead: the name came
+ * as nil or "__".
+ */
+NSString *OCTToxStringFromUTF8BytesLossy(const uint8_t *bytes, size_t length)
+{
+    if (! bytes || length == 0) {
+        return @"";
+    }
+
+    NSString *string = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+
+    if (string) {
+        return string;
+    }
+
+    NSMutableData *units = [NSMutableData dataWithCapacity:length * sizeof(unichar)];
+    const unichar replacement = 0xFFFD;
+    size_t i = 0;
+
+    while (i < length) {
+        uint8_t lead = bytes[i];
+        uint32_t codePoint;
+        size_t needed;
+
+        if (lead < 0x80) {
+            codePoint = lead;
+            needed = 0;
+        }
+        else if (lead >= 0xC2 && lead <= 0xDF) {
+            codePoint = lead & 0x1F;
+            needed = 1;
+        }
+        else if (lead >= 0xE0 && lead <= 0xEF) {
+            codePoint = lead & 0x0F;
+            needed = 2;
+        }
+        else if (lead >= 0xF0 && lead <= 0xF4) {
+            codePoint = lead & 0x07;
+            needed = 3;
+        }
+        else {
+            [units appendBytes:&replacement length:sizeof(unichar)];
+            i++;
+            continue;
+        }
+
+        size_t taken = 1;
+        BOOL complete = YES;
+
+        while (taken <= needed) {
+            if (i + taken >= length) {
+                complete = NO;
+                break;
+            }
+            uint8_t next = bytes[i + taken];
+            uint8_t low = 0x80;
+            uint8_t high = 0xBF;
+
+            if (taken == 1) {
+                // No overlong forms, no surrogates, nothing past U+10FFFF.
+                if (lead == 0xE0) {
+                    low = 0xA0;
+                }
+                else if (lead == 0xED) {
+                    high = 0x9F;
+                }
+                else if (lead == 0xF0) {
+                    low = 0x90;
+                }
+                else if (lead == 0xF4) {
+                    high = 0x8F;
+                }
+            }
+            if (next < low || next > high) {
+                complete = NO;
+                break;
+            }
+            codePoint = (codePoint << 6) | (next & 0x3F);
+            taken++;
+        }
+
+        if (! complete) {
+            [units appendBytes:&replacement length:sizeof(unichar)];
+            i += taken;
+            continue;
+        }
+
+        if (codePoint >= 0x10000) {
+            unichar pair[2] = {
+                (unichar)(0xD800 + ((codePoint - 0x10000) >> 10)),
+                (unichar)(0xDC00 + ((codePoint - 0x10000) & 0x3FF)),
+            };
+            [units appendBytes:pair length:sizeof(pair)];
+        }
+        else {
+            unichar unit = (unichar)codePoint;
+            [units appendBytes:&unit length:sizeof(unichar)];
+        }
+        i += needed + 1;
+    }
+
+    return [[NSString alloc] initWithCharacters:units.bytes length:units.length / sizeof(unichar)];
+}
+
+const uint32_t kOCTToxIdleIterationIntervalMs = 200;
+
+uint32_t OCTToxIterationIntervalMs(uint32_t coreIntervalMs, BOOL idleAllowed, BOOL eventHolds)
+{
+    if (! idleAllowed || eventHolds) {
+        return coreIntervalMs;
+    }
+
+    return MAX(coreIntervalMs, kOCTToxIdleIterationIntervalMs);
+}
+
+uint64_t OCTToxTimerLeewayNs(uint64_t intervalNs)
+{
+    return intervalNs / 5;
+}
+
+const uint32_t kOCTToxEventHoldMs = 30000;
+
+BOOL OCTToxEventHolds(uint64_t eventAtNs, uint64_t nowNs)
+{
+    if (eventAtNs == 0) {
+        return NO;
+    }
+    if (nowNs < eventAtNs) {
+        return YES;
+    }
+    return (nowNs - eventAtNs) < (uint64_t)kOCTToxEventHoldMs * NSEC_PER_MSEC;
+}
+
+/// KHANDAQ (PWR-01): the clock of the events that hold toxcore's pace (OCTToxEventHolds), in ns.
+static uint64_t OCTToxEventClockNs(void)
+{
+    return clock_gettime_nsec_np(CLOCK_MONOTONIC);
+}
+
+/// KHANDAQ (RU wave 1): a gap this long between two runs of tox_iterate is a pause. The loop runs every 50 ms or sooner
+/// (tox_iteration_interval), so only the app suspended or the device asleep holds it up this long.
+static const NSTimeInterval kOCTToxIteratePause = 1.0;
+
+/// KHANDAQ (wave 2, C2): the most relays toxcore's report of its relays lists (max_relay_to_print of
+/// print_all_tcp_relays, which tox.h sizes at 60301 bytes); a drop has room for the keys of as many, 32 KB.
+static const uint32_t kOCTToxReportedRelaysMax = 1000;
+
+/**
+ * KHANDAQ (RU wave 1): when tox_iterate runs, and its last pause, for OCTTox iterateTimes. On the tox queue only.
+ */
+@interface OCTToxIterateClock : NSObject
+
+/// tox_iterate runs now: `clock` in seconds on a clock that counts the device's sleep, `uptime` on toxcore's own, which
+/// stops while the device sleeps.
+- (void)iterateAt:(NSTimeInterval)clock uptime:(NSTimeInterval)uptime;
+
+/// How tox_iterate has run, at `clock`.
+- (OCTToxIterateTimes)timesAt:(NSTimeInterval)clock;
+
+@end
+
+@implementation OCTToxIterateClock {
+    BOOL _ran;
+    NSTimeInterval _lastClock;
+    NSTimeInterval _lastUptime;
+    NSTimeInterval _pause;
+    NSTimeInterval _pauseOnUptime;
+    NSTimeInterval _pauseEnd;
+}
+
+- (void)iterateAt:(NSTimeInterval)clock uptime:(NSTimeInterval)uptime
+{
+    if (_ran && ((clock - _lastClock) >= kOCTToxIteratePause)) {
+        _pause = clock - _lastClock;
+        _pauseOnUptime = MAX(0.0, uptime - _lastUptime);
+        _pauseEnd = clock;
+    }
+
+    _ran = YES;
+    _lastClock = clock;
+    _lastUptime = uptime;
+}
+
+- (OCTToxIterateTimes)timesAt:(NSTimeInterval)clock
+{
+    OCTToxIterateTimes times = { .sinceLast = -1.0 };
+
+    if (_ran) {
+        times.sinceLast = MAX(0.0, clock - _lastClock);
+    }
+
+    if (_pause > 0) {
+        times.lastPause = _pause;
+        times.lastPauseOnToxcoreClock = _pauseOnUptime;
+        times.sinceLastPause = MAX(0.0, clock - _pauseEnd);
+    }
+
+    return times;
+}
+
+@end
+
+/// Seconds on a clock that counts the device's sleep.
+static NSTimeInterval OCTToxSleepCountingClock(void)
+{
+    return (NSTimeInterval)clock_gettime_nsec_np(CLOCK_MONOTONIC) / (NSTimeInterval)NSEC_PER_SEC;
+}
+
+/// Seconds on toxcore's clock: mono_time.m reads the Mach SYSTEM_CLOCK, the same as CLOCK_UPTIME_RAW, which stops
+/// while the device sleeps.
+static NSTimeInterval OCTToxCoreClock(void)
+{
+    return (NSTimeInterval)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / (NSTimeInterval)NSEC_PER_SEC;
+}
+
+@interface OCTTox () {
+    /// KHANDAQ (13.12.2026): our own connection status as the core last reported it (connectionStatusCallback, on the
+    /// tox queue inside tox_iterate). Read from any thread without the core's lock.
+    atomic_int _selfConnectionStatus;
+    /// KHANDAQ (task 10, power P5): idleIterationAllowed, and when the core last reported an event (OCTToxEventClockNs,
+    /// 0 before the first), which holds toxcore's pace kOCTToxEventHoldMs (PWR-01).
+    atomic_bool _idleIterationFlag;
+    _Atomic uint64_t _coreEventAtNs;
+}
 
 @property (assign, nonatomic) Tox *tox;
 
 @property (strong, nonatomic) dispatch_source_t timer;
 @property (strong, nonatomic) dispatch_queue_t toxQueue;
 @property (assign, nonatomic) uint64_t previousIterate;
+/// KHANDAQ (RU wave 1): when tox_iterate ran, for iterateTimes. On the tox queue only.
+@property (strong, nonatomic) OCTToxIterateClock *iterateClock;
+
+- (void)noteSelfConnectionStatus:(TOX_CONNECTION)status;
+- (void)noteCoreEvent;
+- (void)noteCoreEventAtNs:(uint64_t)atNs;
 
 @end
 
@@ -84,35 +326,14 @@ static dispatch_once_t sOCTFileTransferQueueOnceToken;
 // ~8-11s after launch instead of ~20s — cuts the dead window before first-connect after an update.
 static long long OFFLINE_REBOOTSTRAP_GRACE_MS = (3 * 1000);
 static long long OFFLINE_REBOOTSTRAP_INTERVAL_MS = (8 * 1000);
+// KHANDAQ (RU wave 1, docs/NETWORK.md rule 4): the interval with ±30 % jitter, drawn again after each look.
+static long long offline_rebootstrap_interval_ms = (8 * 1000);
 
-static void perform_khandaq_offline_rebootstrap(Tox *tox)
+static long long jittered_offline_rebootstrap_interval_ms(void)
 {
-    // KHANDAQ: offline re-bootstrap against PROVEN PUBLIC Tox DHT nodes (parity with Android; the
-    // self-hosted bootstrap*.khandaq.org nodes were dropped — we don't depend on our own bootstrap
-    // infra to rejoin the network). push.khandaq.org (FCM wake relay) is a separate, untouched service.
-    static const struct {
-        const char *host;
-        const char *key_hex;
-    } nodes[] = {
-        {"tox.abilinski.com", "10C00EB250C3233E343E2AEBA07115A5C28920E9C8D29492F6D00B29049EDC7E"},
-        {"tox1.mf-net.eu",    "B3E5FA80DC8EBD1149AD2AB35ED8B85BD546DEDE261CA593234C619249419506"},
-        {"tox2.mf-net.eu",    "70EA214FDE161E7432530605213F18F7427DC773E276B3E317A07531F548545F"},
-        {"tox.initramfs.io",  "3F0A45A268367C1BEA652F258C85F4A66DA76BCAA667A49E770BCC4917AB6A25"},
-    };
-    static const uint16_t tcp_ports[] = {33445, 3389};
+    const double unit = (double)arc4random_uniform(1001) / 1000.0;
 
-    for (size_t i = 0; i < (sizeof(nodes) / sizeof(nodes[0])); i++) {
-        uint8_t *key_bin = hex_to_bin(nodes[i].key_hex, (TOX_PUBLIC_KEY_SIZE * 2));
-        if (key_bin == NULL) {
-            continue;
-        }
-
-        tox_bootstrap(tox, nodes[i].host, 33445, key_bin, NULL);
-        for (size_t p = 0; p < (sizeof(tcp_ports) / sizeof(tcp_ports[0])); p++) {
-            tox_add_tcp_relay(tox, nodes[i].host, tcp_ports[p], key_bin, NULL);
-        }
-        free(key_bin);
-    }
+    return (long long)((double)OFFLINE_REBOOTSTRAP_INTERVAL_MS * (0.7 + 0.6 * unit));
 }
 
 #pragma mark -  Class methods
@@ -146,6 +367,8 @@ static void perform_khandaq_offline_rebootstrap(Tox *tox)
 
     self = [super init];
 
+    atomic_init(&_selfConnectionStatus, (int)TOX_CONNECTION_NONE);
+
     OCTLogVerbose(@"OCTTox: loading with options %@", options);
 
     if (data) {
@@ -168,6 +391,8 @@ static void perform_khandaq_offline_rebootstrap(Tox *tox)
     if (! _tox) {
         return nil;
     }
+
+    _iterateClock = [OCTToxIterateClock new];
 
     [self setupCFunctions];
     [self setupCallbacks];
@@ -217,8 +442,16 @@ static void perform_khandaq_offline_rebootstrap(Tox *tox)
             return;
         }
 
-        self.toxQueue = dispatch_queue_create("me.dvor.objcTox.OCTToxQueue", DISPATCH_QUEUE_SERIAL);
-        dispatch_queue_set_specific(self.toxQueue, kOCTToxQueueSpecificKey, kOCTToxQueueSpecificKey, NULL);
+        if (self.toxQueue == nil) {
+            self.toxQueue = dispatch_queue_create("me.dvor.objcTox.OCTToxQueue", DISPATCH_QUEUE_SERIAL);
+            dispatch_queue_set_specific(self.toxQueue, kOCTToxQueueSpecificKey, kOCTToxQueueSpecificKey, NULL);
+        }
+        // KHANDAQ (NET-02, docs/NETWORK.md rule 48): the queue is made, so that blocks run where they always do, but no
+        // loop runs: not a packet leaves.
+        if (self.networkHeld) {
+            OCTLogInfo(@"network held: the loop of the core does not run");
+            return;
+        }
         self.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.toxQueue);
 
         [self updateTimerIntervalIfNeeded];
@@ -233,19 +466,26 @@ static void perform_khandaq_offline_rebootstrap(Tox *tox)
                 return;
             }
 
+            [strongSelf.iterateClock iterateAt:OCTToxSleepCountingClock() uptime:OCTToxCoreClock()];
             tox_iterate(strongSelf.tox, (__bridge void *)self);
 
             long long current_time = (long long)([[NSDate date] timeIntervalSince1970] * 1000.0);
 
-            if (current_time > (last_check_time + OFFLINE_REBOOTSTRAP_INTERVAL_MS)) {
+            if (current_time > (last_check_time + offline_rebootstrap_interval_ms)) {
                 last_check_time = (long long)([[NSDate date] timeIntervalSince1970] * 1000.0);
+                offline_rebootstrap_interval_ms = jittered_offline_rebootstrap_interval_ms();
                 int cstatus = tox_self_get_connection_status(strongSelf.tox);
 
                 OCTLogInfo(@"Tox checking online status: %d", cstatus);
 
-                if (cstatus == 0) {
+                // KHANDAQ (RU wave 1): the handler bootstraps from the fast set of nodes.json, IP literals only. The
+                // four host names bootstrapped here before cost a DNS lookup each on this queue, and one of them
+                // had no TCP relay at all.
+                void (^handler)(void) = strongSelf.offlineRebootstrapHandler;
+
+                if ((cstatus == 0) && handler) {
                     OCTLogInfo(@"Tox offline for a long time, bootstrapping again ...");
-                    perform_khandaq_offline_rebootstrap(strongSelf.tox);
+                    handler();
                     OCTLogInfo(@"Tox offline for a long time, bootstrapping DONE");
                 }
             }
@@ -316,7 +556,11 @@ static void perform_khandaq_offline_rebootstrap(Tox *tox)
 
 - (void)iterateOnce
 {
+    if (self.networkHeld) {
+        return;
+    }
     [self performSyncBlockOnToxQueue:^{
+        [self.iterateClock iterateAt:OCTToxSleepCountingClock() uptime:OCTToxCoreClock()];
         tox_iterate(self.tox, (__bridge void *)self);
     }];
 }
@@ -326,11 +570,82 @@ static void perform_khandaq_offline_rebootstrap(Tox *tox)
     last_check_time = (long long)([[NSDate date] timeIntervalSince1970] * 1000.0);
 }
 
+- (NSString *)connectedTCPRelaysReport
+{
+    // tox.h: the report needs at least 60301 bytes, all zero.
+    const size_t length = 60301;
+    char *report = calloc(length + 1, 1);
+
+    if (! report) {
+        return @"";
+    }
+
+    tox_get_all_tcp_relays(self.tox, report);
+    NSString *result = [NSString stringWithUTF8String:report] ?: @"";
+    free(report);
+
+    return result;
+}
+
+- (OCTToxIterateTimes)iterateTimes
+{
+    return [self.iterateClock timesAt:OCTToxSleepCountingClock()];
+}
+
+- (NSArray<NSString *> *)dropStalledTCPRelays
+{
+    // KHANDAQ (wave 2, C2): room for the key of every relay toxcore's report can list (print_all_tcp_relays lists at
+    // most kOCTToxReportedRelaysMax): toxcore drops them all, and only writes the keys it has room for.
+    uint8_t *keys = malloc((size_t)kOCTToxReportedRelaysMax * TOX_PUBLIC_KEY_SIZE);
+
+    if (! keys) {
+        return @[];
+    }
+
+    const uint32_t dropped = [self dropStalledTCPRelaysIntoKeys:keys room:kOCTToxReportedRelaysMax];
+    const uint32_t known = MIN(dropped, kOCTToxReportedRelaysMax);
+    NSMutableArray<NSString *> *result = [NSMutableArray arrayWithCapacity:known];
+
+    for (uint32_t i = 0; i < known; i++) {
+        [result addObject:[OCTTox binToHexString:keys + (size_t)i * TOX_PUBLIC_KEY_SIZE length:TOX_PUBLIC_KEY_SIZE]];
+    }
+    free(keys);
+
+    if (dropped > known) {
+        OCTLogWarn(@"toxcore dropped %u relays that kept stalling, the keys of %u are known", dropped, known);
+    }
+
+    return [result copy];
+}
+
+- (uint32_t)dropStalledTCPRelaysIntoKeys:(uint8_t *)keys room:(uint32_t)room
+{
+    return tox_khandaq_drop_stalled_tcp_relays(self.tox, keys, room);
+}
+
+- (void)forgetTCPRelayStalls
+{
+    tox_khandaq_forget_tcp_relay_stalls(self.tox);
+}
+
 #pragma mark -  Properties
 
+/**
+ * KHANDAQ (13.12.2026): the status the core last reported, not a reading of the core. tox_self_get_connection_status
+ * takes the core's lock, which the tox thread holds for all of tox_iterate; the main thread asked it from timers (the
+ * offline watchdog, the delivery watchdog, the groups) and stood still behind a tox thread that got no CPU, in the
+ * background, until the system ended the app for a background task it could no longer end. The callback reports every
+ * change, at the end of the tox_iterate in which the core saw it.
+ */
 - (OCTToxConnectionStatus)connectionStatus
 {
-    return [self userConnectionStatusFromCUserStatus:tox_self_get_connection_status(self.tox)];
+    return [self userConnectionStatusFromCUserStatus:(TOX_CONNECTION)atomic_load_explicit(&_selfConnectionStatus,
+                                                                                          memory_order_acquire)];
+}
+
+- (void)noteSelfConnectionStatus:(TOX_CONNECTION)status
+{
+    atomic_store_explicit(&_selfConnectionStatus, (int)status, memory_order_release);
 }
 
 - (OCTToxCapabilities)capabilities
@@ -962,7 +1277,7 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
     uint8_t *cName = malloc(length);
     tox_self_get_name(self.tox, cName);
 
-    NSString *name = [[NSString alloc] initWithBytes:cName length:length encoding:NSUTF8StringEncoding];
+    NSString *name = OCTToxStringFromUTF8BytesLossy(cName, length);
 
     free(cName);
 
@@ -986,7 +1301,7 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
     NSString *name = nil;
 
     if (result) {
-        name = [[NSString alloc] initWithBytes:cName length:size encoding:NSUTF8StringEncoding];
+        name = OCTToxStringFromUTF8BytesLossy(cName, size);
     }
 
     if (cName) {
@@ -1604,7 +1919,7 @@ size_t xnet_unpack_u32(const uint8_t *bytes, uint32_t *v)
     NSString *name = nil;
 
     if (ok && cError == TOX_ERR_GROUP_SELF_QUERY_OK) {
-        name = [[NSString alloc] initWithBytes:nameBytes length:length encoding:NSUTF8StringEncoding];
+        name = OCTToxStringFromUTF8BytesLossy(nameBytes, length);
     }
 
     free(nameBytes);
@@ -1942,7 +2257,7 @@ static const uint32_t kOCTToxGroupSavedPeerSlots = 100;
 
             if (nameBytes) {
                 if (tox_group_peer_get_name(self.tox, groupNumber, peerId, nameBytes, &nameError)) {
-                    name = [[NSString alloc] initWithBytes:nameBytes length:nameSize encoding:NSUTF8StringEncoding] ?: @"";
+                    name = OCTToxStringFromUTF8BytesLossy(nameBytes, nameSize);
                 }
 
                 free(nameBytes);
@@ -2042,7 +2357,7 @@ static const uint32_t kOCTToxGroupSavedPeerSlots = 100;
         return nil;
     }
 
-    NSString *name = [[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding];
+    NSString *name = OCTToxStringFromUTF8BytesLossy(bytes, size);
     free(bytes);
     return name;
 }
@@ -2236,16 +2551,84 @@ static const uint32_t kOCTToxGroupSavedPeerSlots = 100;
 
 #pragma mark -  Private methods
 
+- (BOOL)idleIterationAllowed
+{
+    return atomic_load(&_idleIterationFlag);
+}
+
+- (void)setIdleIterationAllowed:(BOOL)allowed
+{
+    const bool was = atomic_exchange(&_idleIterationFlag, (bool)allowed);
+
+    if (was != (bool)allowed) {
+        OCTLogInfo(@"idle iteration %@", allowed ? @"allowed" : @"off");
+    }
+    // KHANDAQ (PWR-01): leaving the idle pace does not wait for what is left of the idle gap.
+    if (was && ! allowed) {
+        [self setTheTimerAgainNow];
+    }
+}
+
+/// KHANDAQ (task 10, power P5; PWR-01): the core reported an event: tox_iterate goes at toxcore's pace for
+/// kOCTToxEventHoldMs. On the tox queue, from the callbacks; the run they come in sets the timer at its end.
+- (void)noteCoreEvent
+{
+    [self noteCoreEventAtNs:OCTToxEventClockNs()];
+}
+
+- (void)noteCoreEventAtNs:(uint64_t)atNs
+{
+    atomic_store_explicit(&_coreEventAtNs, atNs, memory_order_relaxed);
+}
+
+/// KHANDAQ (PWR-01): the pace got faster outside a run: the timer is set again on the tox queue, after what waits
+/// there, so the next run comes after toxcore's gap and not after what is left of the idle one (Android's
+/// IterateSleeper.wake).
+- (void)setTheTimerAgainNow
+{
+    dispatch_queue_t queue = self.toxQueue;
+
+    if (! queue) {
+        return;
+    }
+    __weak OCTTox *weakSelf = self;
+    dispatch_async(queue, ^{
+        OCTTox *strongSelf = weakSelf;
+
+        if (strongSelf.timer) {
+            [strongSelf updateTimerIntervalIfNeeded];
+        }
+    });
+}
+
+- (void)holdToxcorePace
+{
+    [self noteCoreEventAtNs:OCTToxEventClockNs()];
+    [self setTheTimerAgainNow];
+}
+
+- (uint32_t)iterationIntervalMs
+{
+    const uint64_t eventAtNs = atomic_load_explicit(&_coreEventAtNs, memory_order_relaxed);
+
+    return OCTToxIterationIntervalMs(tox_iteration_interval(self.tox),
+                                     atomic_load(&_idleIterationFlag),
+                                     OCTToxEventHolds(eventAtNs, OCTToxEventClockNs()));
+}
+
 - (void)updateTimerIntervalIfNeeded
 {
-    uint64_t nextIterate = tox_iteration_interval(self.tox) * USEC_PER_SEC;
+    uint64_t nextIterate = (uint64_t)[self iterationIntervalMs] * USEC_PER_SEC;
 
     if (self.previousIterate == nextIterate) {
         return;
     }
 
     self.previousIterate = nextIterate;
-    dispatch_source_set_timer(self.timer, dispatch_walltime(NULL, nextIterate), nextIterate, nextIterate / 5);
+    dispatch_source_set_timer(self.timer,
+                              dispatch_walltime(NULL, nextIterate),
+                              nextIterate,
+                              OCTToxTimerLeewayNs(nextIterate));
 }
 
 - (void)setupCFunctions
@@ -3923,6 +4306,19 @@ enum {
 
 #pragma mark -  Callbacks
 
+/**
+ * KHANDAQ (task 10, power P5): every callback but the log reports a core event first. Only an OCTTox keeps the pace of
+ * tox_iterate; the tests hand the callbacks stand-ins of their own, which need not know of it. KHANDAQ (PWR-01 step
+ * 4, inbox #87): no callback of a group does. A member's text holds the pace only when it is for us, by the app's
+ * rule (OCTSubmanagerGroups groupMessageHoldsPace); joins, names, topics and packets of a group hold nothing.
+ */
+static inline void OCTToxNoteCoreEvent(id tox)
+{
+    if ([tox isKindOfClass:[OCTTox class]]) {
+        [(OCTTox *)tox noteCoreEvent];
+    }
+}
+
 void logCallback(Tox *tox,
                  TOX_LOG_LEVEL level,
                  const char *file,
@@ -3953,6 +4349,10 @@ void logCallback(Tox *tox,
 void connectionStatusCallback(Tox *cTox, TOX_CONNECTION cStatus, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
+
+    // KHANDAQ (13.12.2026): kept at once, so that a read after the delegate hears of it says the same.
+    [tox noteSelfConnectionStatus:cStatus];
 
     OCTToxConnectionStatus status = [tox userConnectionStatusFromCUserStatus:cStatus];
 
@@ -3970,6 +4370,7 @@ static NSString *OCTToxUTF8StringFromBytes(const uint8_t *bytes, size_t length);
 void friendNameCallback(Tox *cTox, uint32_t friendNumber, const uint8_t *cName, size_t length, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     // KHANDAQ (audit #31): tox passes a NON-NUL-terminated `length`-byte buffer; stringWithCString reads
     // until a NUL, over-reading adjacent heap (garbage name persisted to Realm, or a crash). Bound to `length`.
@@ -3987,6 +4388,7 @@ void friendNameCallback(Tox *cTox, uint32_t friendNumber, const uint8_t *cName, 
 void friendStatusMessageCallback(Tox *cTox, uint32_t friendNumber, const uint8_t *cMessage, size_t length, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     // KHANDAQ (audit #31): length-bounded decode of the non-NUL-terminated tox buffer (see friendNameCallback).
     NSString *message = OCTToxUTF8StringFromBytes(cMessage, length);
@@ -4003,6 +4405,7 @@ void friendStatusMessageCallback(Tox *cTox, uint32_t friendNumber, const uint8_t
 void friendStatusCallback(Tox *cTox, uint32_t friendNumber, TOX_USER_STATUS cStatus, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     OCTToxUserStatus status = [tox userStatusFromCUserStatus:cStatus];
 
@@ -4018,6 +4421,7 @@ void friendStatusCallback(Tox *cTox, uint32_t friendNumber, TOX_USER_STATUS cSta
 void friendConnectionStatusCallback(Tox *cTox, uint32_t friendNumber, TOX_CONNECTION cStatus, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     OCTToxConnectionStatus status = [tox userConnectionStatusFromCUserStatus:cStatus];
 
@@ -4033,6 +4437,7 @@ void friendConnectionStatusCallback(Tox *cTox, uint32_t friendNumber, TOX_CONNEC
 void friendTypingCallback(Tox *cTox, uint32_t friendNumber, bool isTyping, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     OCTLogCInfo(@"typingChangeCallback with isTyping %d, friend number %d", tox, isTyping, friendNumber);
 
@@ -4046,6 +4451,7 @@ void friendTypingCallback(Tox *cTox, uint32_t friendNumber, bool isTyping, void 
 void friendReadReceiptCallback(Tox *cTox, uint32_t friendNumber, uint32_t messageId, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     OCTLogCInfo(@"readReceiptCallback with message id %d, friendNumber %d", tox, messageId, friendNumber);
 
@@ -4059,6 +4465,7 @@ void friendReadReceiptCallback(Tox *cTox, uint32_t friendNumber, uint32_t messag
 void friendRequestCallback(Tox *cTox, const uint8_t *cPublicKey, const uint8_t *cMessage, size_t length, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     NSString *publicKey = [OCTTox binToHexString:(uint8_t *)cPublicKey length:TOX_PUBLIC_KEY_SIZE];
     NSString *message = [[NSString alloc] initWithBytes:cMessage length:length encoding:NSUTF8StringEncoding];
@@ -4081,6 +4488,7 @@ void friendMessageCallback(
     void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     // HINT: invalid UTF-8 will make realm manager crash later, or if length is shorter than bytes in cMessage
     // so check at least for NULL bytes and shorten length accordingly
@@ -4299,6 +4707,7 @@ void friendLosslessPacketCallback(
     }
 
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
     uint8_t pktType = data[0];
 
     if (pktType == 184) {
@@ -4345,6 +4754,37 @@ void friendLosslessPacketCallback(
             }
         });
 
+        return;
+    }
+
+    if (pktType == kOCTAutoDeleteTimerPacketId || pktType == kOCTAutoDeleteEndPacketId) {
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 4): the timer of the chat (165, 21 bytes) and the end of a message
+        // (166, 49 bytes); the chats submanager reads them (OCTAutoDelete), and drops any other shape without a word.
+        NSData *packet = [NSData dataWithBytes:data length:length];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([tox.delegate respondsToSelector:@selector(tox:friendAutoDeletePacket:friendNumber:)]) {
+                [tox.delegate tox:tox friendAutoDeletePacket:packet friendNumber:friendNumber];
+            }
+        });
+        return;
+    }
+
+    if (pktType == kOCTFileReofferPacketId) {
+        // KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): A4 4B 51 01 and a Tox file id, 36 bytes.
+        NSData *fileId = [OCTFileReoffer fileIdOfPacket:[NSData dataWithBytes:data length:length]];
+        if (! fileId) {
+            return;
+        }
+        NSMutableString *fileIdHex = [NSMutableString stringWithCapacity:64];
+        const uint8_t *idBytes = fileId.bytes;
+        for (NSUInteger i = 0; i < fileId.length; i++) {
+            [fileIdHex appendFormat:@"%02X", idBytes[i]];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([tox.delegate respondsToSelector:@selector(tox:friendAsksFileAgainWithFileIdHex:friendNumber:)]) {
+                [tox.delegate tox:tox friendAsksFileAgainWithFileIdHex:fileIdHex friendNumber:friendNumber];
+            }
+        });
         return;
     }
 
@@ -4436,11 +4876,40 @@ void friendLosslessPacketCallback(
         return;
     }
 
+    if (pktType == kOCTFileReplyPacketId) {
+        // KHANDAQ (28.11.2026): the reply a file of the friend's was sent as ("KQ" packet 191, see OCTFileReplyPacket).
+        // It comes after the file's offer, so the file's row is there by the time it is read. Anything else under
+        // this id is dropped with a debug line only, as the Android and desktop clients drop it.
+        OCTFileReplyPacket *reply = [OCTFileReplyPacket replyWithFriendBytes:data length:length];
+        if (reply == nil) {
+            OCTLogCDebug(@"dropping a malformed file reply packet of %zu bytes from friend %u", tox, length, friendNumber);
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([tox.delegate respondsToSelector:@selector(tox:friendFileReplyWithFileIdHex:header:friendNumber:)]) {
+                [tox.delegate tox:tox friendFileReplyWithFileIdHex:reply.fileIdHex header:reply.header friendNumber:friendNumber];
+            }
+        });
+
+        return;
+    }
+
     if (pktType == 190) {
         // KHANDAQ (0.2.64): push previews (docs/PUSH_PREVIEWS.md). 190/01 is the friend's preview key,
         // 190/02 the friend's group presence, 190/03 (0.2.69) the groups that may wake the friend for our group
         // messages; any other shape is dropped, as the other clients drop it.
         NSData *packet = [NSData dataWithBytes:data length:length];
+        // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P1): 190/04 says whether the friend wakes a route address.
+        NSNumber *wakesRoute = [OCTPushRoutes readAbility:packet];
+        if (wakesRoute != nil) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([tox.delegate respondsToSelector:@selector(tox:friendWakesRoute:friendNumber:)]) {
+                    [tox.delegate tox:tox friendWakesRoute:wakesRoute.boolValue friendNumber:friendNumber];
+                }
+            });
+            return;
+        }
         NSData *previewKey = [OCTPushPreview peerKeyFromPacket:packet];
         NSArray<NSString *> *presence = previewKey ? nil : [OCTPushPreview groupPresenceHashesFromPacket:packet];
         NSArray<NSString *> *wake = (previewKey || presence) ? nil : [OCTPushPreview groupWakeHashesFromPacket:packet];
@@ -4462,6 +4931,77 @@ void friendLosslessPacketCallback(
             }
             else if ([tox.delegate respondsToSelector:@selector(tox:friendGroupWake:friendNumber:)]) {
                 [tox.delegate tox:tox friendGroupWake:wake friendNumber:friendNumber];
+            }
+        });
+
+        return;
+    }
+
+    if (pktType == kOCTContactIdPacketId) {
+        // KHANDAQ (29.11.2026, DESIGN-contact-ids.md §1): the contact's whole ID ("KQ" packet 161, exactly 42 bytes).
+        // Checked in the contract's order, the key of the address last, against the key of the friend it came from;
+        // anything that fails is dropped silently, as the Android and desktop clients drop it.
+        NSString *senderKey = [tox publicKeyFromFriendNumber:friendNumber error:nil] ?: @"";
+        NSString *addressHex = [OCTContactIdPacket addressHexFromBytes:data length:length senderPublicKeyHex:senderKey];
+        if (addressHex == nil) {
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([tox.delegate respondsToSelector:@selector(tox:friendContactAddress:friendNumber:)]) {
+                [tox.delegate tox:tox friendContactAddress:addressHex friendNumber:friendNumber];
+            }
+        });
+
+        return;
+    }
+
+    if (pktType == kOCTOnlineSeenContactPacketId) {
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.1 and 12.3): whether the contact asks not to be shown online
+        // ("KQ" packet 163, exactly 5 bytes). Another length, mark or version is dropped silently; bits 1 to 7 of the
+        // flags are ignored.
+        NSNumber *hides = [OCTOnlineSeen contactAsksFromBytes:data length:length];
+        if (hides == nil) {
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([tox.delegate respondsToSelector:@selector(tox:friendHidesOnline:friendNumber:)]) {
+                [tox.delegate tox:tox friendHidesOnline:hides.boolValue friendNumber:friendNumber];
+            }
+        });
+
+        return;
+    }
+
+    if (pktType == kOCTGroupInviteMemberPacketId) {
+        // KHANDAQ (SEC-08, docs/DESIGN-group-member-proof.md section 2): why 03, 04 and 05, of 37 bytes, are a question
+        // about a member and its answers; the groups submanager answers about ourselves and takes the answers.
+        OCTGroupMemberProofPacket *proof = [OCTGroupMemberProof parseBytes:data length:length];
+        if (proof != nil) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([tox.delegate respondsToSelector:@selector(tox:friendMemberProofPacket:friendNumber:)]) {
+                    [tox.delegate tox:tox friendMemberProofPacket:proof friendNumber:friendNumber];
+                }
+            });
+            return;
+        }
+
+        // KHANDAQ (29.11.2026, inbox #70, DESIGN-group-invite-members.md §2): a friend tells which member of a group they
+        // are ("KQ" packet 162, exactly 69 bytes). The checks of the bytes come here, in the contract's order; the groups
+        // submanager makes the other two (a group we are in, a key that is not ours there). Anything that fails is
+        // dropped silently, as the Android and desktop clients drop it.
+        OCTGroupInviteMemberPacket *packet = [OCTGroupInviteMemberPacket parseBytes:data length:length];
+        if (packet == nil) {
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([tox.delegate respondsToSelector:@selector(tox:friendGroupInviteMemberWithReason:groupChatIdHex:memberPublicKeyHex:friendNumber:)]) {
+                [tox.delegate tox:tox friendGroupInviteMemberWithReason:packet.reason
+                                                        groupChatIdHex:packet.groupChatIdHex
+                                                    memberPublicKeyHex:packet.memberPublicKeyHex
+                                                          friendNumber:friendNumber];
             }
         });
 
@@ -4492,6 +5032,7 @@ void friendLosslessPacketCallback(
 void fileReceiveControlCallback(Tox *cTox, uint32_t friendNumber, OCTToxFileNumber fileNumber, TOX_FILE_CONTROL cControl, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     OCTToxFileControl control = [tox fileControlFromCFileControl:cControl];
 
@@ -4508,6 +5049,7 @@ void fileReceiveControlCallback(Tox *cTox, uint32_t friendNumber, OCTToxFileNumb
 void fileChunkRequestCallback(Tox *cTox, uint32_t friendNumber, OCTToxFileNumber fileNumber, uint64_t position, size_t length, void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     dispatch_once(&sOCTFileTransferQueueOnceToken, ^{
         sOCTFileTransferQueue = dispatch_queue_create("me.dvor.objcTox.fileTransferQueue", DISPATCH_QUEUE_SERIAL);
@@ -4534,6 +5076,7 @@ void fileReceiveCallback(
     void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     OCTToxFileKind kind;
 
@@ -4546,7 +5089,9 @@ void fileReceiveCallback(
             break;
     }
 
-    NSString *fileName = [[NSString alloc] initWithBytes:cFileName length:fileNameLength encoding:NSUTF8StringEncoding];
+    // KHANDAQ (names, docs/NAMES.md §5.1): a name with invalid UTF-8 came as nil, and the file was lost; U+FFFD now
+    // (OCTFileTools takes it out of the name the file is stored and shown by).
+    NSString *fileName = OCTToxStringFromUTF8BytesLossy(cFileName, fileNameLength);
 
     dispatch_async(dispatch_get_main_queue(), ^{
         OCTLogCInfo(@"fileReceiveCallback with friendNumber %d fileNumber %d kind %ld fileSize %llu fileName %@",
@@ -4572,6 +5117,7 @@ void fileReceiveChunkCallback(
     void *userData)
 {
     OCTTox *tox = (__bridge OCTTox *)(userData);
+    OCTToxNoteCoreEvent(tox);
 
     NSData *chunk = nil;
 
@@ -4592,12 +5138,8 @@ void fileReceiveChunkCallback(
 
 static NSString *OCTToxUTF8StringFromBytes(const uint8_t *bytes, size_t length)
 {
-    if (! bytes || length == 0) {
-        return @"";
-    }
-
-    NSString *string = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-    return string ?: @"__";
+    // KHANDAQ (names, docs/NAMES.md §5.1): invalid UTF-8 is decoded with U+FFFD, never "__".
+    return OCTToxStringFromUTF8BytesLossy(bytes, length);
 }
 
 void groupMessageCallback(

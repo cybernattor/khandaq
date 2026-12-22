@@ -10,6 +10,11 @@
 @class OCTMessageFile;
 @class OCTMessageCall;
 
+/// KHANDAQ (inbox #185, 21.12.2026; design/DESIGN.md, "The history of an edit"): the most versions a message keeps, its
+/// first words among them, and the most bytes (UTF-8) their words take.
+extern const NSUInteger kOCTMostEarlierVersions;
+extern const NSUInteger kOCTMostEarlierVersionsBytes;
+
 /**
  * An abstract message that represents one chunk of chat history.
  *
@@ -29,6 +34,9 @@
  * late/offline-flushed message lands in its real slot (matching its displayed time) and the order is
  * identical across devices; for group live it equals dateInterval; for group history-sync it equals the
  * clamped original stamp. 0 = legacy/unset → callers fall back to dateInterval.
+ * KHANDAQ (16.12.2026, docs/MESSAGE-TIME-AND-EDITS.md 2.4.3): a person's text that came live, no later than 2 s
+ * after the start of its tssent second, sorts by dateInterval
+ * (OCTRealmManager sortTimestampOfTextWrittenInSecond:arrivedAt:afterALiveRow:).
  */
 @property NSTimeInterval sortTimestamp;
 
@@ -128,9 +136,39 @@
  * marker); `editedTimestamp` is the last-write-wins clock (u32 seconds, byte-parity with Android's
  * 186/0x41 edit packet); `editPending` marks an own edit not yet delivered (reconnect flush).
  */
+/**
+ * KHANDAQ (PRF-02, 12.12.2026, docs/PROFILE-BACKUP.md 4.7): a row a backup restored. It is not first-hand: the history of
+ * a group never serves it (the 130 minutes, a new member's history, a message asked for by its id). Schema 50; NO on
+ * every row stored before.
+ */
+@property BOOL restoredFromBackup;
+
+/**
+ * KHANDAQ (task 31, docs/AUTO-DELETE.md section 6): the end of this message, Unix milliseconds; 0 when it never goes by
+ * a timer. Past it the message is shown nowhere and goes from this device (OCTAutoDeleteBook). Schema 51; 0 on every
+ * row stored before.
+ */
+@property int64_t autoDeleteExpires;
+/// Where that end came from, an OCTAutoDeleteSource: judged here (0, again at each change taken), relayed by a server of
+/// a group's history (1), or final (2: its author's, or ours sent under a timer).
+@property NSInteger autoDeleteSource;
+/// The sent time (Unix seconds) and the period (seconds) of the end a packet carried or ours went with; 0 when judged.
+@property int64_t autoDeleteSent;
+@property int64_t autoDeletePeriod;
+
 @property BOOL edited;
 @property NSTimeInterval editedTimestamp;
 @property BOOL editPending;
+
+/**
+ * KHANDAQ (inbox #185, 21.12.2026; design/DESIGN.md, "The history of an edit"): the words the edits of this message
+ * replaced, as this device had them, the oldest first: [{"n":1,"t":"<words>","at":<Unix seconds>,"o":true},...]. "n" is
+ * the place of a version among all the message had (1, 2, 3 as they were kept; one is missing where it went past the
+ * bounds), "t" its words as they were stored (the header of a reply and a mention block included), "at" when they were
+ * written, and "o" stands on the message's first words. Never sent, and not in the profile backup. In the message's own
+ * row, so they go with it, whichever way it goes. Schema 53; nil while no edit replaced any.
+ */
+@property (nullable) NSString *earlierVersionsJSON;
 
 /**
  * Message has one of the following properties.
@@ -156,6 +194,29 @@
  * row was made, or dateInterval on a legacy row without one.
  */
 - (NSTimeInterval)outgoingSentDateInterval;
+
+/**
+ * KHANDAQ (GRP-24, docs/MESSAGE-TIME-AND-EDITS.md section 2.4): the moment the message is dated by where it is shown and
+ * where a group relays it, by the rule of the app's MessageClock.shownInterval: ours by dateInterval; another's by when
+ * it says it was sent (tssent: the msgV3 trailer of a text of a person, the created of a member's file of a group),
+ * never later than it came (dateInterval); by dateInterval when it says nothing.
+ */
+- (NSTimeInterval)shownDateInterval;
+
+/**
+ * KHANDAQ (inbox #185): the moment the words the message has now were written: the last edit's, or while nobody edited
+ * it, or the edit came without its time, the one the message is shown at (shownDateInterval).
+ */
+- (NSTimeInterval)wordsDateInterval;
+
+/**
+ * KHANDAQ (inbox #185): an edit of this text is stored, ours as it is made and another's as it comes: `text` takes the
+ * place of its words, and `editedAt`, the time its packet says, dates them. The words it replaced are kept
+ * (earlierVersionsJSON) with the moment they were written (wordsDateInterval). An edit that leaves the words as they
+ * were keeps nothing. Past the bounds (kOCTMostEarlierVersions, kOCTMostEarlierVersionsBytes) the oldest go, never the
+ * first words nor the newest. Call it in a write. A text changed before it left is no edit: nobody saw the words before.
+ */
+- (void)applyEditWithText:(nonnull NSString *)text editedAt:(NSTimeInterval)editedAt;
 
 /**
  * KHANDAQ (0.2.56): the order of a chat's messages, oldest first when ascending: by sortTimestamp, then by

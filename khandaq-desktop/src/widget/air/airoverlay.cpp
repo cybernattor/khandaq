@@ -132,6 +132,11 @@ void fadeTo(QWidget* overlay, qreal opacity)
 
 /** The open dialogs: while one is open, the shortcuts of the window behind it wait. */
 int openDialogs = 0;
+/**
+ * KHANDAQ (task 15): the dialogs not yet answered. One that was answered is gone from sight at once
+ * and from openDialogs only once Qt deletes it, later.
+ */
+int unansweredDialogs = 0;
 
 class ShortcutGate : public QObject
 {
@@ -153,6 +158,49 @@ protected:
 };
 
 const char toastProperty[] = "airToast";
+
+/** KHANDAQ (task 18, X4): how much of a hold has gone, as a line that fills from the start of the words. */
+class HoldBar : public QWidget
+{
+public:
+    explicit HoldBar(QWidget* parent)
+        : QWidget(parent)
+    {
+        setFixedHeight(Space::s4);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+    void setShare(qreal value)
+    {
+        share = value;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        const QRectF track(rect());
+        const qreal radius = track.height() / 2.0;
+        painter.setBrush(air().color(Color::Line));
+        painter.drawRoundedRect(track, radius, radius);
+        if (share <= 0) {
+            return;
+        }
+        QRectF fill = track;
+        fill.setWidth(track.width() * std::min<qreal>(share, 1.0));
+        if (layoutDirection() == Qt::RightToLeft) {
+            fill.moveRight(track.right());
+        }
+        painter.setBrush(air().color(Color::Danger));
+        painter.drawRoundedRect(fill, radius, radius);
+    }
+
+private:
+    qreal share = 0;
+};
 } // namespace
 
 // ---- AirDialog ----
@@ -213,9 +261,10 @@ AirDialog* AirDialog::notice(QWidget* anchor, const QString& title, const QStrin
     return dialog;
 }
 
-void AirDialog::addChoice(const QString& text, std::function<void()> onChoice)
+QWidget* AirDialog::addChoice(const QString& text, std::function<void()> onChoice, bool danger)
 {
-    auto* const button = new AirButton(AirButton::Kind::Plain, card);
+    auto* const button =
+        new AirButton(danger ? AirButton::Kind::Danger : AirButton::Kind::Plain, card);
     button->setObjectName(QStringLiteral("dialogChoice%1").arg(choiceButtons.size()));
     button->setText(text);
     actionsLayout->insertWidget(actionsLayout->indexOf(verbButton), button);
@@ -233,6 +282,7 @@ void AirDialog::addChoice(const QString& text, std::function<void()> onChoice)
         }
     });
     place();
+    return button;
 }
 
 void AirDialog::setContent(QWidget* content)
@@ -244,6 +294,185 @@ void AirDialog::setContent(QWidget* content)
     // The dialog is up already: a child made now shows only when told to.
     content->show();
     place();
+}
+
+void AirDialog::addFocusable(QWidget* control)
+{
+    if (control && !contentControls.contains(control)) {
+        contentControls.append(control);
+    }
+}
+
+void AirDialog::setVerbEnabled(bool enabled)
+{
+    verbButton->setEnabled(enabled);
+}
+
+void AirDialog::setVerb(const QString& text, const QString& spoken)
+{
+    verbButton->setText(text);
+    verbButton->setAccessibleName(spoken.isEmpty() ? text : spoken);
+    place();
+}
+
+void AirDialog::accept()
+{
+    // KHANDAQ (task 18, X4): as a click on the verb, so a verb that has to be held (requireHold) asks once more, and
+    // one of a held dialog (hold) acts and leaves it up.
+    if (!done && verbButton->isEnabled()) {
+        verbButton->click();
+    }
+}
+
+void AirDialog::setTitle(const QString& title)
+{
+    titleLabel->setText(title);
+    place();
+}
+
+void AirDialog::setMessage(const QString& message)
+{
+    messageLabel->setText(message);
+    messageLabel->setVisible(!message.isEmpty());
+    setAccessibleDescription(message);
+    place();
+}
+
+void AirDialog::contentChanged()
+{
+    place();
+}
+
+void AirDialog::cancel()
+{
+    finish(false);
+}
+
+void AirDialog::setCancelText(const QString& text)
+{
+    cancelButton->setText(text);
+    place();
+}
+
+void AirDialog::hold()
+{
+    held = true;
+    cancelButton->hide();
+    place();
+}
+
+bool AirDialog::anyOpen()
+{
+    return unansweredDialogs > 0;
+}
+
+void AirDialog::requireHold(int ms, const QString& againTitle_, const QString& againMessage_)
+{
+    holdMs = std::max(ms, 1);
+    againTitle = againTitle_;
+    againMessage = againMessage_;
+    if (!holdBar) {
+        holdBar = new HoldBar(card);
+        holdBar->setObjectName(QStringLiteral("dialogHoldBar"));
+        auto* const layout = static_cast<QVBoxLayout*>(card->layout());
+        // Right under the words that say to hold.
+        layout->insertWidget(layout->indexOf(messageLabel) + 1, holdBar);
+        holdBar->show();
+        verbButton->installEventFilter(this);
+    }
+    place();
+}
+
+bool AirDialog::holdEvent(QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+        if (static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+            startHold();
+        }
+        return true;
+    case QEvent::MouseButtonRelease:
+        stopHold();
+        return true;
+    case QEvent::KeyPress:
+    case QEvent::KeyRelease: {
+        auto* const key = static_cast<QKeyEvent*>(event);
+        if (key->key() != Qt::Key_Space && key->key() != Qt::Key_Return && key->key() != Qt::Key_Enter) {
+            return false;
+        }
+        // A key held down repeats its press: the hold goes on from the first one.
+        if (!key->isAutoRepeat()) {
+            if (event->type() == QEvent::KeyPress) {
+                startHold();
+            } else {
+                stopHold();
+            }
+        }
+        return true;
+    }
+    case QEvent::FocusOut:
+    case QEvent::Hide:
+        stopHold();
+        return false;
+    default:
+        return false;
+    }
+}
+
+void AirDialog::startHold()
+{
+    if (done || holding || !verbButton->isEnabled()) {
+        return;
+    }
+    auto* const animation = new QVariantAnimation(this);
+    animation->setStartValue(0.0);
+    animation->setEndValue(1.0);
+    animation->setDuration(holdMs);
+    connect(animation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        static_cast<HoldBar*>(holdBar)->setShare(value.toReal());
+    });
+    connect(animation, &QVariantAnimation::finished, this, [this] {
+        holding = nullptr;
+        verbButton->setDown(false);
+        finish(true);
+    });
+    holding = animation;
+    verbButton->setDown(true);
+    animation->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void AirDialog::stopHold()
+{
+    QVariantAnimation* const animation = holding.data();
+    if (!animation) {
+        return;
+    }
+    holding = nullptr;
+    // Stopped short of its end it acts on nothing: the line empties and the verb waits again.
+    disconnect(animation, &QVariantAnimation::finished, this, nullptr);
+    animation->stop();
+    verbButton->setDown(false);
+    static_cast<HoldBar*>(holdBar)->setShare(0);
+}
+
+void AirDialog::askAgain()
+{
+    if (done) {
+        return;
+    }
+    const QPointer<AirDialog> self(this);
+    AirDialog* const again = confirm(this, againTitle, againMessage, verbButton->text(), Verb::Danger, [self] {
+        // Read once into a plain pointer: GCC's -Wnull-dereference, an error in strict builds, cannot tell that
+        // a QPointer checked is the one used.
+        if (AirDialog* const dialog = self.data()) {
+            dialog->finish(true);
+        }
+    });
+    if (again) {
+        again->setObjectName(QStringLiteral("dialogAgain"));
+        emit followUp(again);
+    }
 }
 
 AirDialog::AirDialog(QWidget* window, Verb kind_)
@@ -301,13 +530,24 @@ AirDialog::AirDialog(QWidget* window, Verb kind_)
     layout->addLayout(actionsLayout);
 
     connect(cancelButton, &AirButton::clicked, this, [this] { finish(false); });
-    connect(verbButton, &AirButton::clicked, this, [this] { finish(true); });
+    connect(verbButton, &AirButton::clicked, this, [this] {
+        if (holdMs > 0) {
+            // Pressed without the hold, which takes the button's own presses and releases: a screen reader's action.
+            askAgain();
+        } else if (!held) {
+            finish(true);
+        } else if (onConfirm) {
+            // Held up: the verb acts and the dialog stays, saying what came of it.
+            onConfirm();
+        }
+    });
     connect(detailsButton, &AirButton::clicked, this, &AirDialog::showDetails);
     connect(copyButton, &AirButton::clicked, this,
             [this] { QGuiApplication::clipboard()->setText(details); });
     connect(&AirStyle::instance(), &AirStyle::changed, this, &AirDialog::restyle);
 
     window->installEventFilter(this);
+    ++unansweredDialogs;
     if (openDialogs++ == 0) {
         qApp->installEventFilter(&ShortcutGate::instance());
     }
@@ -316,6 +556,9 @@ AirDialog::AirDialog(QWidget* window, Verb kind_)
 
 AirDialog::~AirDialog()
 {
+    if (!done) {
+        --unansweredDialogs;
+    }
     if (--openDialogs == 0) {
         qApp->removeEventFilter(&ShortcutGate::instance());
     }
@@ -358,15 +601,18 @@ void AirDialog::stackActions(int room)
         }
     }
     const bool stack = needed > room;
+    // KHANDAQ (12.12.2026): every button takes the policy of the way they stand, at every call: a way on added
+    // to a dialog stacked already (addChoice after a long verb) kept its fixed width, half as wide as the
+    // others under them (seen with the wider face of a Linux).
+    for (AirButton* const button : buttons) {
+        button->setSizePolicy(stack ? QSizePolicy::Preferred : QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
     if (stack == stacked) {
         return;
     }
     stacked = stack;
     // The row is laid out from the end: the verb comes first, Cancel under the other ways on.
     actionsLayout->setDirection(stack ? QBoxLayout::BottomToTop : QBoxLayout::LeftToRight);
-    for (AirButton* const button : buttons) {
-        button->setSizePolicy(stack ? QSizePolicy::Preferred : QSizePolicy::Fixed, QSizePolicy::Fixed);
-    }
 }
 
 void AirDialog::animateIn()
@@ -398,6 +644,7 @@ void AirDialog::finish(bool confirmed)
         return;
     }
     done = true;
+    --unansweredDialogs;
     if (motion) {
         motion->stop();
     }
@@ -420,7 +667,7 @@ void AirDialog::paintEvent(QPaintEvent*)
 
 void AirDialog::mousePressEvent(QMouseEvent* event)
 {
-    if (!card->geometry().contains(event->pos())) {
+    if (!held && !card->geometry().contains(event->pos())) {
         finish(false);
     }
 }
@@ -428,12 +675,20 @@ void AirDialog::mousePressEvent(QMouseEvent* event)
 void AirDialog::keyPressEvent(QKeyEvent* event)
 {
     if (event->key() == Qt::Key_Escape) {
-        finish(false);
+        if (!held) {
+            finish(false);
+        }
         return;
     }
     if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
         if (auto* const button = qobject_cast<AirButton*>(QApplication::focusWidget())) {
             button->click();
+            return;
+        }
+        // KHANDAQ (parity MED-02): a control of the content Tab reaches is pressed as a button is.
+        auto* const control = qobject_cast<QAbstractButton*>(QApplication::focusWidget());
+        if (control && contentControls.contains(static_cast<QWidget*>(control))) {
+            control->click();
             return;
         }
     }
@@ -444,6 +699,12 @@ bool AirDialog::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == parentWidget() && event->type() == QEvent::Resize) {
         place();
+    }
+    if (watched == parentWidget() && event->type() == QEvent::WindowDeactivate) {
+        stopHold();
+    }
+    if (holdMs > 0 && watched == verbButton && holdEvent(event)) {
+        return true;
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -456,27 +717,36 @@ void AirDialog::showDetails()
     copyButton->setFocus(Qt::OtherFocusReason);
 }
 
-QVector<AirButton*> AirDialog::focusOrder() const
+QVector<QWidget*> AirDialog::focusOrder() const
 {
-    QVector<AirButton*> order;
+    QVector<QWidget*> order;
     // Copy hides with its row, not on its own, so what counts is whether the card would show it.
     for (AirButton* const button : {copyButton, detailsButton, cancelButton}) {
         if (button->isVisibleTo(card)) {
             order.append(button);
         }
     }
-    order += choiceButtons;
+    for (AirButton* const choice : choiceButtons) {
+        order.append(choice);
+    }
     order.append(verbButton);
     if (stacked) {
         std::reverse(order.begin(), order.end());
     }
-    return order;
+    // KHANDAQ (parity MED-02): the controls of the content stand above the buttons, so Tab reaches them first.
+    QVector<QWidget*> content;
+    for (const QPointer<QWidget>& control : contentControls) {
+        if (control && control->isVisibleTo(card) && control->isEnabled()) {
+            content.append(control.data());
+        }
+    }
+    return content + order;
 }
 
 bool AirDialog::focusNextPrevChild(bool next)
 {
     // The keyboard stays in the dialog while it is open, going round its buttons.
-    const QVector<AirButton*> order = focusOrder();
+    const QVector<QWidget*> order = focusOrder();
     int at = -1;
     for (int i = 0; i < order.size(); ++i) {
         if (order[i]->hasFocus()) {
@@ -516,6 +786,16 @@ AirToast* AirToast::post(QWidget* anchor, const QString& text, const QString& ac
     toast->animate(true);
     QAccessibleEvent alert(toast, QAccessible::Alert);
     QAccessible::updateAccessibility(&alert);
+    return toast;
+}
+
+AirToast* AirToast::postHeld(QWidget* anchor, const QString& text, const QString& closeText)
+{
+    AirToast* const toast = post(anchor, text, closeText);
+    if (toast) {
+        toast->held = true;
+        toast->timer.stop();
+    }
     return toast;
 }
 
@@ -695,7 +975,7 @@ void AirToast::enterEvent(QEvent* event)
 
 void AirToast::leaveEvent(QEvent* event)
 {
-    if (!closing && !timer.isActive()) {
+    if (!closing && !held && !timer.isActive()) {
         // Some time to read it again, never less than a second and a half.
         remainingMs = qMax(remainingMs, 1500);
         shown.restart();
@@ -749,7 +1029,7 @@ protected:
         AirPaint::ownText(painter,
                           QStyle::visualRect(direction, rect(),
                                              QRect(words.left(), y, words.width(), lineHeight)),
-                          flags, title);
+                          flags | Qt::TextSingleLine, title);
         y += lineHeight + Space::s2;
         painter.setFont(air().font(TextRole::Label));
         painter.setPen(air().color(Color::Ink2));
@@ -868,6 +1148,7 @@ AirBanner::AirBanner(QWidget* window, const Content& content)
         tile->setKind(AirTile::Kind::Request);
         break;
     case Tile::Community:
+    case Tile::App:
         tile->setKind(AirTile::Kind::Community);
         break;
     }

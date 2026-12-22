@@ -9,6 +9,9 @@
 #import "OCTChat.h"
 #import "OCTCall.h"
 #import "OCTMessageAbstract.h"
+#import "OCTMessageFile.h"
+#import "OCTFileReplyPacket.h"
+#import "OCTChatBadge.h"
 #import "OCTGroupPeer.h"
 #import "OCTSettingsStorageObject.h"
 
@@ -59,9 +62,17 @@
 {
     OCTRealmManager *manager = [self.dataSource managerGetRealmManager];
 
+    // KHANDAQ (names, docs/NAMES.md §3.3): an alias is an own name too: one that breaks a rule is refused, the edges of
+    // a valid one trimmed. An empty one gives the contact's own name back, as before.
+    NSString *alias = nickname.length ? OCTValidatedOwnName(nickname) : nickname;
+
+    if (nickname.length && ! alias.length) {
+        return;
+    }
+
     [manager updateObject:friend withBlock:^(OCTFriend *theFriend) {
-        if (nickname.length) {
-            theFriend.nickname = nickname;
+        if (alias.length) {
+            theFriend.nickname = alias;
         }
         else if (theFriend.name.length) {
             theFriend.nickname = theFriend.name;
@@ -94,6 +105,20 @@
 
 #pragma mark -  Private
 
+- (void)removeChatBadgesInChatWithUniqueIdentifier:(NSString *)chatUniqueIdentifier
+                          messageUniqueIdentifiers:(NSArray<NSString *> *)messageUniqueIdentifiers
+                                              kind:(NSInteger)kind
+{
+    [[self.dataSource managerGetRealmManager] removeChatBadgesInChatWithUniqueIdentifier:chatUniqueIdentifier
+                                                                messageUniqueIdentifiers:messageUniqueIdentifiers
+                                                                                    kind:kind];
+}
+
+- (void)removeChatBadgesOfActor:(NSString *)actor
+{
+    [[self.dataSource managerGetRealmManager] removeChatBadgesOfActor:actor];
+}
+
 - (Class)classForFetchRequestType:(OCTFetchRequestType)type
 {
     switch (type) {
@@ -109,6 +134,8 @@
             return [OCTMessageAbstract class];
         case OCTFetchRequestTypeGroupPeer:
             return [OCTGroupPeer class];
+        case OCTFetchRequestTypeChatBadge:
+            return [OCTChatBadge class];
     }
 }
 
@@ -124,6 +151,13 @@
     return [[self.dataSource managerGetRealmManager] addSavedTextMessage:text toChat:chat];
 }
 
+- (OCTMessageAbstract *)addSavedTextMessage:(NSString *)text
+                               msgv3HashHex:(nullable NSString *)msgv3HashHex
+                                     toChat:(OCTChat *)chat
+{
+    return [[self.dataSource managerGetRealmManager] addSavedTextMessage:text msgv3HashHex:msgv3HashHex toChat:chat];
+}
+
 - (OCTMessageAbstract *)addSavedFileMessageWithPath:(NSString *)filePath
                                            fileName:(NSString *)fileName
                                            fileSize:(OCTToxFileSize)fileSize
@@ -137,9 +171,40 @@
                                                                           toChat:chat];
 }
 
+- (OCTMessageAbstract *)addSavedFileMessageWithPath:(NSString *)filePath
+                                           fileName:(NSString *)fileName
+                                           fileSize:(OCTToxFileSize)fileSize
+                                            fileUTI:(nullable NSString *)fileUTI
+                                          fileIdHex:(nullable NSString *)fileIdHex
+                                               toChat:(OCTChat *)chat
+{
+    return [[self.dataSource managerGetRealmManager] addSavedFileMessageWithPath:filePath
+                                                                        fileName:fileName
+                                                                        fileSize:fileSize
+                                                                         fileUTI:fileUTI
+                                                                       fileIdHex:fileIdHex
+                                                                          toChat:chat];
+}
+
 - (void)markMessageAsCaption:(OCTMessageAbstract *)message
 {
     [[self.dataSource managerGetRealmManager] markMessageAsCaption:message];
+}
+
+- (void)setReplyHeader:(NSString *)replyHeader onSavedFileMessage:(OCTMessageAbstract *)message
+{
+    if (! message.messageFile || ! [OCTFileReplyPacket isReplyHeader:replyHeader]) {
+        return;
+    }
+
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+    [realmManager updateObject:message.messageFile withBlock:^(OCTMessageFile *file) {
+        file.replyHeader = replyHeader;
+    }];
+    // As for any change of a file: the row is touched too, so the conversation draws it again.
+    [realmManager updateObject:message withBlock:^(OCTMessageAbstract *abstract) {
+        abstract.dateInterval = abstract.dateInterval;
+    }];
 }
 
 @end

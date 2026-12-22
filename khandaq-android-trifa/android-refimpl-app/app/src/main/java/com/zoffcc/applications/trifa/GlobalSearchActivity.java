@@ -18,7 +18,6 @@ import android.widget.ImageButton;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -49,7 +48,7 @@ import static com.zoffcc.applications.trifa.TrifaToxService.orma;
  * results ("Chats and groups" + "Messages"). Tapping a result opens that conversation. Read-only: it
  * never touches the list filter pipeline, so it cannot regress the main chat list.
  */
-public class GlobalSearchActivity extends AppCompatActivity
+public class GlobalSearchActivity extends KqActivity
 {
     private static final String TAG = "trifa.GlobalSearch";
     private static final int RESULT_CAP = 40;
@@ -152,8 +151,10 @@ public class GlobalSearchActivity extends AppCompatActivity
                         continue;
                     }
                     final String display = HelperFriend.get_friend_name_from_pubkey(fl.tox_public_key_string);
-                    final String haystack = (safe(display) + " " + safe(fl.name) + " " + safe(fl.alias_name))
-                            .toLowerCase(Locale.ROOT);
+                    // KHANDAQ (docs/NAMES.md §5): found by what is shown, as it is shown (cleaned).
+                    final String haystack = (safe(display) + " "
+                                             + HelperFriend.clean_friend_name(fl.name, fl.tox_public_key_string) + " "
+                                             + NameRules.sanitizeIncomingName(fl.alias_name)).toLowerCase(Locale.ROOT);
                     if (haystack.contains(needle))
                     {
                         chatHits.add(Row.chat(display, fl.tox_public_key_string, false));
@@ -172,16 +173,19 @@ public class GlobalSearchActivity extends AppCompatActivity
                     {
                         continue;
                     }
-                    groupNames.put(g.group_identifier, safe(g.name));
-                    if (safe(g.name).toLowerCase(Locale.ROOT).contains(needle))
+                    // KHANDAQ (docs/NAMES.md §8): display-safe, found and shown alike.
+                    final String shownName = NameRules.sanitizeDisplayText(g.name);
+                    groupNames.put(g.group_identifier, shownName);
+                    if (shownName.toLowerCase(Locale.ROOT).contains(needle))
                     {
-                        chatHits.add(Row.chat(safe(g.name), g.group_identifier, true));
+                        chatHits.add(Row.chat(shownName, g.group_identifier, true));
                     }
                 }
             }
 
             // 3) 1:1 messages by text
-            final List<Message> msgs = orma.selectFromMessage().textLike(likePattern).toList();
+            // KHANDAQ (task 31): a message past its end is found nowhere.
+            final List<Message> msgs = AutoDeleteFriend.shown(orma.selectFromMessage().textLike(likePattern).toList());
             if (msgs != null)
             {
                 Collections.sort(msgs, new Comparator<Message>()
@@ -205,7 +209,9 @@ public class GlobalSearchActivity extends AppCompatActivity
             }
 
             // 4) group messages by text
-            final List<GroupMessage> gmsgs = orma.selectFromGroupMessage().textLike(likePattern).toList();
+            // KHANDAQ (task 31): a message past its auto-delete end is found nowhere.
+            final List<GroupMessage> gmsgs = AutoDeleteGroup.shown(
+                    orma.selectFromGroupMessage().textLike(likePattern).toList());
             if (gmsgs != null)
             {
                 Collections.sort(gmsgs, new Comparator<GroupMessage>()
@@ -227,7 +233,7 @@ public class GlobalSearchActivity extends AppCompatActivity
                     String name = groupNames.get(gm.group_identifier);
                     if (name == null || name.isEmpty())
                     {
-                        name = safe(gm.tox_group_peername);
+                        name = HelperGroup.clean_group_peer_name(gm.tox_group_peername, gm.tox_group_peer_pubkey);
                     }
                     messageHits.add(Row.message(name, oneLine(gm.text), gm.group_identifier, true, gm.sent_timestamp));
                     added++;

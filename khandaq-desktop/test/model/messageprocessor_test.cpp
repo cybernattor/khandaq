@@ -17,6 +17,7 @@
     along with qTox.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "src/model/air/airforward.h"
 #include "src/model/air/airmodel.h"
 #include "src/model/message.h"
 
@@ -45,9 +46,12 @@ public:
 private slots:
     void testSelfMention();
     void testReplyIsNoMention();
+    void testTheHeaderOfAForwardIsNoMention();
     void testOutgoingMessage();
     void testOutgoingReplyKeepsItsHeadInTheFirstPart();
     void testIncomingMessage();
+    void testEntryStampsGiveEachEntryAMillisecondOfItsOwn();
+    void testTwoTextsAreNeverDatedWithinOneMillisecond();
 };
 
 
@@ -180,6 +184,33 @@ void TestMessageProcessor::testReplyIsNoMention()
 }
 
 /**
+ * @brief KHANDAQ (15.12.2026, inbox #171): the header lines of a forward name whom it came from, not
+ * whom the author speaks to: a forwarded text, or the line of a forwarded file, that names me there
+ * mentions me only by the words after them.
+ */
+void TestMessageProcessor::testTheHeaderOfAForwardIsNoMention()
+{
+    MessageProcessor::SharedParams sharedParams(tox_max_message_length(), 10 * 1024 * 1024);
+    const QString name = QStringLiteral("K2 Bilal");
+    sharedParams.onUserNameSet(name);
+    sharedParams.setPublicKey(
+        QStringLiteral("0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"));
+    auto messageProcessor = MessageProcessor(sharedParams);
+    messageProcessor.enableMentions();
+
+    const QString header = Air::forwardMark() % QStringLiteral("Forwarded from ") % name;
+    // The line of a forwarded photo with its caption, and one of a voice note: the header alone.
+    QVERIFY(!messageHasSelfMention(messageProcessor.processIncomingCoreMessage(
+        false, header % QStringLiteral("\nThe sea at dawn"))));
+    QVERIFY(!messageHasSelfMention(messageProcessor.processIncomingCoreMessage(false, header)));
+    // Words after the header that name me mention me, at the place of those words.
+    const QString named = header % QStringLiteral("\n") % name % QStringLiteral(", look");
+    const Message processed = messageProcessor.processIncomingCoreMessage(false, named);
+    QVERIFY(messageHasSelfMention(processed));
+    QCOMPARE(processed.metadata.front().start, static_cast<size_t>(named.lastIndexOf(name)));
+}
+
+/**
  * @brief Tests behavior of the processor for outgoing messages
  */
 void TestMessageProcessor::testOutgoingMessage()
@@ -279,11 +310,90 @@ void TestMessageProcessor::testIncomingMessage()
     // Nothing too special happening on the incoming side if we aren't looking for self mentions
     auto sharedParams = MessageProcessor::SharedParams(tox_max_message_length(), 10 * 1024 * 1024);
     auto messageProcessor = MessageProcessor(sharedParams);
+    const QDateTime before = QDateTime::currentDateTime();
     auto message = messageProcessor.processIncomingCoreMessage(false, "test");
 
     QVERIFY(message.isAction == false);
     QVERIFY(message.content == "test");
     QVERIFY(message.timestamp.isValid());
+    // KHANDAQ (01.12.2026, inbox #104): the time of the receipt, whatever the clock of the sender:
+    // what came while the window was away counts as unread by it (Air::absenceLineOf, case q).
+    QVERIFY(message.timestamp >= before);
+    QVERIFY(message.timestamp <= QDateTime::currentDateTime());
+}
+
+/**
+ * KHANDAQ (20.12.2026, the Linux check of 0.2.115): the stamps of one chat give every entry a
+ * millisecond of its own: the clock's, or the one after the last while the clock has not passed it;
+ * a clock set back a second or more is followed at once.
+ */
+void TestMessageProcessor::testEntryStampsGiveEachEntryAMillisecondOfItsOwn()
+{
+    Air::EntryStamps stamps;
+    const qint64 now = 1700000000000;
+    QCOMPARE(stamps.next(now), now);
+    // Two more within the same millisecond: each the one after the last.
+    QCOMPARE(stamps.next(now), now + 1);
+    QCOMPARE(stamps.next(now), now + 2);
+    // The clock reached the last stamp but did not pass it.
+    QCOMPARE(stamps.next(now + 2), now + 3);
+    // The clock passed it: the clock's.
+    QCOMPARE(stamps.next(now + 10), now + 10);
+    // A clock set back less than a second still goes after the last.
+    QCOMPARE(stamps.next(now + 10 - 999), now + 11);
+    // One set back a second or more is let go.
+    QCOMPARE(stamps.next(now + 11 - 1000), now + 11 - 1000);
+
+    // nextNow reads the clock it was given, else the system's.
+    stamps.setClock([now] { return now + 5000; });
+    QCOMPARE(stamps.nextNow(), QDateTime::fromMSecsSinceEpoch(now + 5000));
+    QCOMPARE(stamps.nextNow(), QDateTime::fromMSecsSinceEpoch(now + 5001));
+    stamps.setClock(nullptr);
+    const QDateTime before = QDateTime::currentDateTime();
+    const QDateTime system = stamps.nextNow();
+    QVERIFY(system >= before);
+    QVERIFY(system <= QDateTime::currentDateTime());
+}
+
+/**
+ * KHANDAQ (20.12.2026, the Linux check of 0.2.115): ChatWidget::replyLocalId names a text by its
+ * sender and its time, so no two texts of one chat, ours or those that came, are dated within one
+ * millisecond, however fast they follow each other. The parts of one long text keep one date.
+ */
+void TestMessageProcessor::testTwoTextsAreNeverDatedWithinOneMillisecond()
+{
+    auto sharedParams = MessageProcessor::SharedParams(tox_max_message_length(), 10 * 1024 * 1024);
+    auto messageProcessor = MessageProcessor(sharedParams);
+    constexpr int rounds = 50;
+    qint64 last = 0;
+    for (int i = 0; i < rounds; ++i) {
+        const std::vector<Message> ours =
+            messageProcessor.processOutgoingMessage(false, QStringLiteral("ours"), ExtensionSet());
+        QCOMPARE(ours.size(), size_t{1});
+        const qint64 sent = ours.front().timestamp.toMSecsSinceEpoch();
+        const Message theirs =
+            messageProcessor.processIncomingCoreMessage(false, QStringLiteral("theirs"));
+        const qint64 came = theirs.timestamp.toMSecsSinceEpoch();
+        const Message theirsExt =
+            messageProcessor.processIncomingExtMessage(QStringLiteral("long"));
+        const qint64 cameExt = theirsExt.timestamp.toMSecsSinceEpoch();
+        QVERIFY(sent > last);
+        QVERIFY(came > sent);
+        QVERIFY(cameExt > came);
+        last = cameExt;
+    }
+    // Never further ahead of the clock than one millisecond for each text.
+    QVERIFY(last <= QDateTime::currentMSecsSinceEpoch() + 3 * rounds);
+
+    QString longText;
+    for (size_t i = 0; i < tox_max_message_length() + 50; ++i) {
+        longText += QLatin1Char('a');
+    }
+    const std::vector<Message> parts =
+        messageProcessor.processOutgoingMessage(false, longText, ExtensionSet());
+    QCOMPARE(parts.size(), size_t{2});
+    QCOMPARE(parts[0].timestamp, parts[1].timestamp);
+    QVERIFY(parts[0].timestamp.toMSecsSinceEpoch() > last);
 }
 
 QTEST_GUILESS_MAIN(TestMessageProcessor)

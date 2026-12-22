@@ -10,6 +10,7 @@ import com.zoffcc.applications.sorm.Message;
 
 import org.khandaq.messenger.KhandaqPush;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -23,6 +24,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+
+import androidx.annotation.Nullable;
 
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_FILE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_TYPE_TEXT;
@@ -74,13 +77,24 @@ final class PushPreviewSender
     {
         final String sealed;
         final String pid;
+        /** KHANDAQ (NOT-03, docs/WAKE.md W10): how long the push services keep a call's wake (s), 0 for any other. */
+        final int ttl;
 
         Preview(final String sealed, final String pid)
         {
+            this(sealed, pid, 0);
+        }
+
+        Preview(final String sealed, final String pid, final int ttl)
+        {
             this.sealed = sealed;
             this.pid = pid;
+            this.ttl = ttl;
         }
     }
+
+    /** KHANDAQ (NOT-03, docs/WAKE.md section 4): what a call's wake asks the push services to keep it for, an hour. */
+    static final int CALL_TTL_SECONDS = 3600;
 
     private PushPreviewSender()
     {
@@ -89,8 +103,9 @@ final class PushPreviewSender
     // ---- the wake of a message ----
 
     /**
-     * The preview the wake for an outgoing message carries (HelperFriend.friend_call_push_url): of the message that
-     * wake counts for (HelperMessage.outgoing_message_for_wake). Null without a key or a message, and the wake goes
+     * The preview the wake for an outgoing message carries (WakeService for the newest text that waits,
+     * HelperFriend.friend_call_push_url for a file): of the message that wake counts for
+     * (HelperMessage.outgoing_message_for_wake). Null without a key or a message, and the wake goes
      * without one. On the wake's own thread: it reads the database.
      */
     static Preview forMessageWake(final String friendPubkey, final long messageTimestampMs)
@@ -112,61 +127,41 @@ final class PushPreviewSender
         }
     }
 
-    /**
-     * The preview of a text being sent (HelperGeneric.tox_friend_send_message_wrapper), whose row is not written yet:
-     * made from the text and its msgV3 hash, so that its pid is the one the wakes for the row carry. Null without a
-     * key or a hash: a text without one is told apart by its row only, and its wakes from the row carry the preview.
-     */
-    static Preview forSentText(final String friendPubkey, final String text, final String msgV3Hash,
-                               final long sentSeconds)
+    // ---- the wake of a call ----
+
+    /** KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md, A call): a call's event id, random, once per call. */
+    static String newCallEventId()
     {
-        try
-        {
-            final byte[] key = keyFor(friendPubkey);
-            if (key == null)
-            {
-                return null;
-            }
-            final PushPreviewPayload payload = PushPreviewPayload.text(previewText(text), msgV3Hash, ownName(),
-                                                                       sentSeconds);
-            return (payload.eventKey == null) ? null : seal(key, payload, payload.eventKey);
-        }
-        catch (RuntimeException e)
-        {
-            Log.i(TAG, "forSentText:EE:" + e.getClass().getSimpleName());
-            return null;
-        }
+        return PushPreviewCrypto.hex(PushPreviewCrypto.randomBytes(PushPreviewCrypto.EVENT_ID_CHARS / 2));
     }
 
     /**
-     * The preview the one wake for a friend's due messages carries (HelperFriend.friend_call_push_url_for_due_messages):
-     * of the newest of them, which is what a person would want to read first.
+     * KHANDAQ (NOT-03, docs/WAKE.md W10): what a call's wake carries: the call preview under the call's event id, its
+     * ts the time the wake goes, and an hour for the push services (section 4). Without the friend's key or an event
+     * id, the hour alone: the wake goes without a preview.
      */
-    static Preview forDueWake(final String friendPubkey, final List<PushBackoffPolicy.DueWake> due)
+    static Preview forCallWake(final String friendPubkey, final String callEventId)
     {
+        final Preview hourOnly = new Preview(null, null, CALL_TTL_SECONDS);
         try
         {
             final byte[] key = keyFor(friendPubkey);
-            if ((key == null) || (due == null) || due.isEmpty())
+            if ((key == null) || !KhandaqPush.isPreviewId(callEventId))
             {
-                return null;
+                return hourOnly;
             }
-            long newest = -1;
-            for (final PushBackoffPolicy.DueWake d : due)
+            final byte[] json = PushPreviewPayload.call(ownName(), System.currentTimeMillis() / 1000L).toJson();
+            if (json == null)
             {
-                newest = Math.max(newest, d.messageId);
+                return hourOnly;
             }
-            final List<Message> rows = orma.selectFromMessage().idEq(newest).toList();
-            if ((rows == null) || rows.isEmpty() || !friendPubkey.equalsIgnoreCase(rows.get(0).tox_friendpubkey))
-            {
-                return null;
-            }
-            return forMessage(key, rows.get(0));
+            final String sealed = PushPreviewCrypto.seal(key, json);
+            return KhandaqPush.isPreview(sealed) ? new Preview(sealed, callEventId, CALL_TTL_SECONDS) : hourOnly;
         }
         catch (RuntimeException e)
         {
-            Log.i(TAG, "forDueWake:EE:" + e.getClass().getSimpleName());
-            return null;
+            Log.i(TAG, "forCallWake:EE:" + e.getClass().getSimpleName());
+            return hourOnly;
         }
     }
 
@@ -185,7 +180,15 @@ final class PushPreviewSender
         else if (m.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
         {
             final String name = wireFileName(m);
-            payload = PushPreviewPayload.file(messageKind(m), shownFileName(name), fileAnchor(m), ownName(), ts);
+            final String anchor = fileAnchor(m);
+            // KHANDAQ (owner task 4): item 0 of an album wakes for the album (DESIGN-media-albums.md, 5.6).
+            final MediaAlbum.Tag album = MediaAlbum.readTag(anchor, MediaAlbum.Where.FILE);
+            payload = (album != null)
+                      ? PushPreviewPayload.file(PushPreviewPayload.albumKind(album), null, anchor, ownName(), ts)
+                                          .inAlbum(album, MediaAlbumSend.captionOf(album.albumId))
+                      : PushPreviewPayload.file(messageKind(m), shownFileName(name), anchor, ownName(), ts);
+            // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): a forwarded file's line wakes nobody; its wake says it.
+            payload.forwardedWith(lineOfForwardedFile(anchor, album));
         }
         else
         {
@@ -254,21 +257,9 @@ final class PushPreviewSender
             {
                 return;
             }
-            final byte[] hash = PushPreviewCrypto.presenceHash(
-                    PushPreviewCrypto.unhex(now.group_identifier, PushPreviewCrypto.CHAT_ID_BYTES),
-                    PushPreviewCrypto.unhex(now.tox_group_peer_pubkey, PushPreviewCrypto.PUBLIC_KEY_BYTES));
-            if (hash == null)
-            {
-                return;
-            }
-            final List<String> claimants = PushPreviewStore.friendsWithPresence(MainActivity.context_s,
-                                                                                PushPreviewCrypto.hex(hash));
-            if (claimants.size() != 1)
-            {
-                return;
-            }
-            final String author = claimants.get(0);
-            if (!isOffline(author))
+            final String author = reactionWakeContact(MainActivity.context_s, now.group_identifier,
+                                                      now.tox_group_peer_pubkey);
+            if ((author == null) || !isOffline(author))
             {
                 return;
             }
@@ -277,6 +268,31 @@ final class PushPreviewSender
                     System.currentTimeMillis() / 1000L).inGroup(groupName(now.group_identifier), now.group_identifier);
             sendOneWake(author, payload);
         });
+    }
+
+    /**
+     * The contact a reaction of ours to a text or a file of the member with key {@code authorKey} wakes, or null: the
+     * one contact whose 190/02 presence holds the hash of the group and that key (two that claim it: one replayed the
+     * other's). Whether that contact is away is the caller's to ask. KHANDAQ (inbox #50, 29.11.2026; iOS #372): not for
+     * a member the wakes of our group messages leave out as gone ({@code left} in wakeGroupMembers): one with
+     * HelperGroup's departure mark, set when a member says it is leaving, leaves, or is removed, by us or by another
+     * moderator. Their contact keeps the presence of the group, and the wake took them their own text and the emoji.
+     */
+    static String reactionWakeContact(final Context context, final String groupIdentifier, final String authorKey)
+    {
+        if (HelperGroup.is_group_peer_departed(groupIdentifier, authorKey))
+        {
+            return null;
+        }
+        final byte[] hash = PushPreviewCrypto.presenceHash(
+                PushPreviewCrypto.unhex(groupIdentifier, PushPreviewCrypto.CHAT_ID_BYTES),
+                PushPreviewCrypto.unhex(authorKey, PushPreviewCrypto.PUBLIC_KEY_BYTES));
+        if (hash == null)
+        {
+            return null;
+        }
+        final List<String> claimants = PushPreviewStore.friendsWithPresence(context, PushPreviewCrypto.hex(hash));
+        return (claimants.size() == 1) ? claimants.get(0) : null;
     }
 
     // ---- the wake of a group message ----
@@ -298,7 +314,31 @@ final class PushPreviewSender
         final String ownPeerKey = HelperGroup.tox_group_self_get_public_key__wrapper(groupNumber);
         final PushPreviewPayload payload = PushPreviewPayload.groupText(previewText(text), messageId, ownPeerKey,
                                                                         ownName(), System.currentTimeMillis() / 1000L);
-        wakeGroupMembers(groupIdentifier, ownPeerKey, payload, payload.eventKey);
+        wakeGroupMembers(groupIdentifier, ownPeerKey, payload, payload.eventKey, mentionedKeys(text));
+    }
+
+    /**
+     * KHANDAQ (parity GRP-08, docs/DESIGN-group-mentions-hidden.md section 4): the member keys the mention block of a
+     * group text lists, whose contacts' previews carry "m": 1.
+     */
+    static List<String> mentionedKeys(final String rawText)
+    {
+        final List<String> keys = new ArrayList<>();
+        try
+        {
+            for (final GroupMentionHelper.MentionEntry entry : GroupMentionHelper.parse(rawText).mentions)
+            {
+                if ((entry != null) && (entry.pubkey != null))
+                {
+                    keys.add(entry.pubkey);
+                }
+            }
+        }
+        catch (RuntimeException e)
+        {
+            Log.i(TAG, "mentionedKeys:EE:" + e.getClass().getSimpleName());
+        }
+        return keys;
     }
 
     /**
@@ -324,7 +364,7 @@ final class PushPreviewSender
         {
             return;
         }
-        wakeGroupMembers(groupIdentifier, ownPeerKey, payload, "gw:" + UUID.randomUUID());
+        wakeGroupMembers(groupIdentifier, ownPeerKey, payload, "gw:" + UUID.randomUUID(), mentionedKeys(text));
     }
 
     /**
@@ -339,6 +379,12 @@ final class PushPreviewSender
         {
             return;
         }
+        // KHANDAQ (owner task 4): an album wakes once, by its item 0, for the whole album (DESIGN-media-albums.md, 5.6).
+        final MediaAlbum.Tag album = MediaAlbum.readTag(g.msg_id_hash, MediaAlbum.Where.FILE);
+        if ((album != null) && (album.index != 0))
+        {
+            return;
+        }
         final String file = g.group_identifier.toLowerCase(Locale.ROOT) + "|" + g.msg_id_hash.toUpperCase(Locale.ROOT);
         if (OFFERED_FILES.put(file, Boolean.TRUE) != null)
         {
@@ -346,10 +392,28 @@ final class PushPreviewSender
         }
         final String ownPeerKey = HelperGroup.tox_group_self_get_public_key__wrapper(groupNumber);
         // ts is when it goes, as for a text: a file that waited days for a member is no stale preview (48 hours).
-        final PushPreviewPayload payload = PushPreviewPayload.groupFile(messageKind(g), shownFileName(g.file_name),
-                                                                        g.msg_id_hash, ownName(),
-                                                                        System.currentTimeMillis() / 1000L);
-        wakeGroupMembers(g.group_identifier, ownPeerKey, payload, payload.eventKey);
+        final PushPreviewPayload payload = (album != null)
+                ? PushPreviewPayload.groupFile(PushPreviewPayload.albumKind(album), null, g.msg_id_hash, ownName(),
+                                               System.currentTimeMillis() / 1000L)
+                                    .inAlbum(album, MediaAlbumSend.captionOf(album.albumId))
+                : PushPreviewPayload.groupFile(messageKind(g), shownFileName(g.file_name), g.msg_id_hash, ownName(),
+                                               System.currentTimeMillis() / 1000L);
+        // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): a forwarded file's line wakes nobody; its wake says it.
+        payload.forwardedWith(lineOfForwardedFile(g.msg_id_hash, album));
+        wakeGroupMembers(g.group_identifier, ownPeerKey, payload, payload.eventKey, null);
+    }
+
+    /**
+     * KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md, DESIGN-forward-multi.md 5.1): the line that follows the file of
+     * {@code fileIdHex} when it was forwarded in this run, an album's being its caption; null for any other file.
+     */
+    static String lineOfForwardedFile(final String fileIdHex, final MediaAlbum.Tag album)
+    {
+        if (!ForwardLine.saysALineFollows(fileIdHex))
+        {
+            return null;
+        }
+        return (album != null) ? MediaAlbumSend.keptCaptionOf(album.albumId) : ForwardLine.keptLineOf(fileIdHex);
     }
 
     /**
@@ -360,7 +424,8 @@ final class PushPreviewSender
      * the event key, or for a text without one a value of its own.
      */
     private static void wakeGroupMembers(final String groupIdentifier, final String ownPeerKey,
-                                         final PushPreviewPayload message, final String pidSource)
+                                         final PushPreviewPayload message, final String pidSource,
+                                         @Nullable final List<String> mentioned)
     {
         if ((ownPeerKey == null) || (pidSource == null))
         {
@@ -416,10 +481,15 @@ final class PushPreviewSender
                 final Set<String> connectedNow = new HashSet<>();
                 liveMembers(HelperGroup.tox_group_by_groupid__wrapper(groupIdentifier), new HashSet<String>(),
                             connectedNow);
+                // KHANDAQ (parity GRP-08): "m": 1 for the contact whose member the text mentions; a file and a text
+                // without the member in its block say nothing (docs/DESIGN-group-mentions-hidden.md section 4 rule 1).
+                // One thread seals them in turn, so the one payload carries each contact's own.
                 for (final Map.Entry<String, String> wake : away.entrySet())
                 {
                     if (!connectedNow.contains(wake.getValue()) && isOffline(wake.getKey()))
                     {
+                        payload.mention = GroupAttention.senderMentions(mentioned != null, mentioned, wake.getValue())
+                                          ? Integer.valueOf(1) : null;
                         sendOneWake(wake.getKey(), payload, pidSource);
                     }
                 }
@@ -473,8 +543,9 @@ final class PushPreviewSender
         final Preview preview = seal(key, payload, pidSource);
         if (preview != null)
         {
-            // Not counted against the message's wakes (sent_push), and not retried: one event, one wake.
-            HelperFriend.send_wake_request(pushUrl, preview);
+            // Not retried: one event, one wake. KHANDAQ (NOT-03, docs/WAKE.md section 3): a wake outside the plan, by
+            // WakeService, which holds it to W7 and W8.
+            WakeService.get().wakeOnce(friendPubkey, () -> preview);
         }
     }
 

@@ -23,16 +23,19 @@
 #include "src/widget/air/airtokens.h"
 
 #include <QAbstractButton>
+#include <QLabel>
 #include <QPixmap>
 #include <QPointer>
 #include <QWidget>
 
-class QLabel;
+#include <functional>
+
+class QPainter;
 class QVariantAnimation;
 
 /**
  * Small painted pieces of the conversation screen (design/system/site/system.css): the tile of a
- * chat, the link mark, the day strip and the switch. Colours come from AirStyle at paint time, so a
+ * chat, the link mark and the switch. Colours come from AirStyle at paint time, so a
  * theme change only repaints them.
  */
 
@@ -51,11 +54,40 @@ public:
         Request,
         /** KHANDAQ (0.2.60): Khandaq Community, the app's logo instead of initials. */
         Community,
+        /**
+         * KHANDAQ (01.12.2026, #102): the author of a message of a group nothing proved, in its
+         * log: a question mark in a dashed outline, neither initials nor a tone, as on the phones.
+         */
+        Unconfirmed,
+        /**
+         * KHANDAQ (APP-08): yourself, as a person among others (your own row of the members of a
+         * group): your initials `on-ink` on `ink`, as the "you" block draws them.
+         */
+        Own,
     };
+
+    /** What a tile shows. */
+    struct Face
+    {
+        /** Whose initials stand on it. */
+        QString title;
+        int tone = 0;
+        Kind kind = Kind::Person;
+        /** In place of the initials of a person; null for none. */
+        QPixmap photo;
+    };
+    /**
+     * KHANDAQ (01.12.2026, #102): draws a tile side wide with its top left corner at at, as the
+     * widget draws itself: the log of a group draws the tiles of its members in its scene.
+     */
+    static void paintFace(QPainter& painter, const QPoint& at, int side, const Face& face,
+                          bool rightToLeft, qreal dpr);
 
     explicit AirTile(int side = AirTokens::Size::tileDesk, QWidget* parent = nullptr);
 
     void setPerson(const QString& title, int tone);
+    /** Whose initials the tile draws (setPerson). */
+    QString title() const;
     void setKind(Kind kind);
     /** A null pixmap goes back to the initials. */
     void setPhoto(const QPixmap& photo);
@@ -71,10 +103,37 @@ protected:
 
 private:
     int side;
-    QString title;
-    int tone = 0;
-    Kind kind = Kind::Person;
-    QPixmap photo;
+    Face face;
+};
+
+/**
+ * KHANDAQ (01.12.2026, #102): the day over a scrolled log, on the plate a day mark in the log has,
+ * on the ground of the log.
+ */
+class AirDayPlate : public QLabel
+{
+    Q_OBJECT
+public:
+    explicit AirDayPlate(QWidget* parent = nullptr);
+
+    /** Where the plate stands in the widget: in the middle, as wide as the day. */
+    QRect plateRect() const;
+    /**
+     * KHANDAQ (task 16, stage 3): what the plate stands on, painted into the rect given: the
+     * wallpaper of the log under it (ChatWidget::paintWallpaper). Without one, chat-ground.
+     */
+    void setGround(std::function<void(QPainter&, const QRect&)> paintGround);
+
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+    /** The words the plate shows: the day whole, or cut with an ellipsis in a view narrower than it. */
+    QString shownText() const;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    std::function<void(QPainter&, const QRect&)> ground;
 };
 
 /** kq-lm: 30 by 10 px, a line between two points, broken by a relay or dashed when offline. */
@@ -101,31 +160,6 @@ private:
 
     Air::LinkState state = Air::LinkState::None;
     bool onDark = false;
-};
-
-/**
- * kq-cells: 24 hourly cells of the last day. The compact strip is 168 px wide with 12 px cells,
- * the big one of the dossier takes the whole width with 28 px cells. The current hour is outlined,
- * and filled green while the person is online.
- */
-class AirDayStrip : public QWidget
-{
-    Q_OBJECT
-public:
-    explicit AirDayStrip(bool big, QWidget* parent = nullptr);
-
-    void setStrip(const Air::DayStrip& strip, bool liveNow);
-
-    QSize sizeHint() const override;
-    QSize minimumSizeHint() const override;
-
-protected:
-    void paintEvent(QPaintEvent* event) override;
-
-private:
-    bool big;
-    Air::DayStrip strip;
-    bool liveNow = false;
 };
 
 /**

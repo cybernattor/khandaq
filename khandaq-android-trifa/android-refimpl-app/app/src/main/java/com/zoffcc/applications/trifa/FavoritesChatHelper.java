@@ -6,10 +6,14 @@ import android.content.SharedPreferences;
 import android.text.TextUtils;
 import android.widget.ImageView;
 
+import androidx.annotation.Nullable;
 import androidx.preference.PreferenceManager;
 
 import com.zoffcc.applications.sorm.FileDB;
+import com.zoffcc.applications.sorm.FriendList;
+import com.zoffcc.applications.sorm.GroupDB;
 import com.zoffcc.applications.sorm.GroupMessage;
+import com.zoffcc.applications.sorm.GroupPeerDB;
 import com.zoffcc.applications.sorm.Message;
 
 import org.khandaq.messenger.R;
@@ -17,9 +21,12 @@ import org.khandaq.messenger.R;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.function.Supplier;
 
 import static com.zoffcc.applications.trifa.CombinedFriendsAndConferences.COMBINED_IS_FAVORITES;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.buildOutgoingFileMessageText;
@@ -31,6 +38,7 @@ import static com.zoffcc.applications.trifa.HelperGeneric.logI;
 import static com.zoffcc.applications.trifa.HelperGeneric.normalize_chat_input_text;
 import static com.zoffcc.applications.trifa.HelperMessage.insert_into_message_db;
 import static com.zoffcc.applications.trifa.MainActivity.friend_list_fragment;
+import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_FILES_OUTGOING_WRAPPER_DIR;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_TMP_DIR;
 import static com.zoffcc.applications.trifa.MainActivity.VFS_ENCRYPT;
 import static com.zoffcc.applications.trifa.MainActivity.tox_friend_delete;
@@ -50,8 +58,44 @@ final class FavoritesChatHelper
 {
     private static final String TAG = "FavoritesChatHelper";
     static final String CHAT_ID = "__KHANDAQ_FAVORITES__";
+    /** KHANDAQ (task 14): a file refused for its size or for room, which checkSize says when it is asked to. */
+    private static final long REFUSED_WITH_REASON = -2L;
+    /**
+     * KHANDAQ (task 14): the refusals this thread said (checkedSize), so that the summary of a forward to Saved
+     * Messages does not say them a second time. Per thread: the copies of a forward run on SavedMessagesCopy's.
+     */
+    private static final ThreadLocal<int[]> REFUSALS_SAID = ThreadLocal.withInitial(() -> new int[1]);
 
     private static final String PREF_SELF_MIGRATED = "favorites_self_contact_migrated_v1";
+
+    /** Opens the line that says whose a forwarded text was. */
+    private static final String ORIGIN_MARK = "\u21AA ";
+    /** Between the name and the title of the group in that line; in Saved Messages only. */
+    private static final String ORIGIN_GROUP = " \u00B7 ";
+
+    /**
+     * The texts of a forward (inbox #113), oldest first, each under the line that says whose it was: an arrow and the
+     * name. Saved Messages stay on this device, and there the line names the group too; to a person or a group it never
+     * does, for it says which groups one is in.
+     */
+    static final class ForwardText
+    {
+        static final ForwardText NONE = new ForwardText("", "");
+
+        final String toSaved;
+        final String toPeople;
+
+        ForwardText(final String toSaved, final String toPeople)
+        {
+            this.toSaved = toSaved;
+            this.toPeople = toPeople;
+        }
+
+        boolean isEmpty()
+        {
+            return toSaved.trim().isEmpty() || toPeople.trim().isEmpty();
+        }
+    }
 
     private FavoritesChatHelper()
     {
@@ -213,6 +257,15 @@ final class FavoritesChatHelper
 
     static long sendTextMessage(final String rawText, final boolean updateMessageView)
     {
+        return sendTextMessage(rawText, updateMessageView, null);
+    }
+
+    /**
+     * As above; {@code captionId}, an album caption's tag (MediaAlbum) or the tag of the line of a forwarded file
+     * (ForwardLine), is kept as the note's msgV3 id.
+     */
+    static long sendTextMessage(final String rawText, final boolean updateMessageView, final String captionId)
+    {
         if (orma == null)
         {
             return -1L;
@@ -245,7 +298,8 @@ final class FavoritesChatHelper
         m.msg_version = 0;
         m.resend_count = 1;
         m.sent_push = 0;
-        m.msg_idv3_hash = "";
+        // KHANDAQ (15.12.2026, inbox #171): or the tag of the line of a forwarded file kept here.
+        m.msg_idv3_hash = ForwardLine.isChosenTextId(captionId) ? captionId : "";
         m.msg_id_hash = "";
         m.raw_msgv2_bytes = "";
 
@@ -266,7 +320,70 @@ final class FavoritesChatHelper
      * (sharing into Saved Messages), so a file over the limit is not said twice.
      */
     static long sendLocalOutgoingFile(final Context context, final String filepath, final String filename,
-                                      long fileSize, final boolean updateMessageView, final boolean sayRefusal)
+                                      final long fileSize, final boolean updateMessageView, final boolean sayRefusal)
+    {
+        final long size = checkedSize(context, filepath, filename, fileSize, sayRefusal);
+        if (size < 1L)
+        {
+            return -1L;
+        }
+        return copyAndWrite(context, filepath, filename, size, updateMessageView,
+                            () -> HelperFileReply.takeForDirectFile(CHAT_ID));
+    }
+
+    /**
+     * KHANDAQ (task 14, docs/LARGE-FILES.md section 4): {@link #sendLocalOutgoingFile} for a file the person picked and
+     * sent in Saved Messages. On the main thread the checks stay here, so a refusal is said at once, and the copy with
+     * its row goes to SavedMessagesCopy, with the reply the send took and the item of an album it was written for
+     * (MediaAlbumSend.writing): 0 then, and the row comes once the copy is complete. A copy that fails says so in the
+     * words of a share to Saved Messages. Off the main thread it is {@link #sendLocalOutgoingFile}.
+     */
+    static long sendPickedFile(final Context context, final String filepath, final String filename,
+                               final long fileSize, final boolean updateMessageView)
+    {
+        if (!SavedMessagesCopy.onMainThread())
+        {
+            return sendLocalOutgoingFile(context, filepath, filename, fileSize, updateMessageView, true);
+        }
+        final long size = checkedSize(context, filepath, filename, fileSize, true);
+        if (size < 1L)
+        {
+            return -1L;
+        }
+        final String reply = HelperFileReply.takeForDirectFile(CHAT_ID);
+        final String[] item = MediaAlbumSend.writingItem();
+        final Context app = context.getApplicationContext();
+        SavedMessagesCopy.start(
+                () -> MediaAlbumSend.writing(item, () -> copyAndWrite(app, filepath, filename, size, updateMessageView,
+                                                                      () -> reply)),
+                () -> AirComposerNotice.say(app.getString(R.string.share_saving_to_favorites), false),
+                rowId -> {
+                    if (rowId <= 0L)
+                    {
+                        AirComposerNotice.say(copyFailedWords(app, 1, 1), true);
+                    }
+                });
+        return 0L;
+    }
+
+    /**
+     * The size of a file that may be kept here, or -1 when it may not: no profile, no name, a size nobody knows, over
+     * the limit, or (task 14, section 2) no room for its copy; {@code sayRefusal} says the last two.
+     */
+    private static long checkedSize(final Context context, final String filepath, final String filename,
+                                    final long fileSize, final boolean sayRefusal)
+    {
+        final long size = checkSize(context, filepath, filename, fileSize, sayRefusal);
+        if ((size == REFUSED_WITH_REASON) && sayRefusal)
+        {
+            REFUSALS_SAID.get()[0]++;
+        }
+        return Math.max(-1L, size);
+    }
+
+    /** As {@link #checkedSize}, {@link #REFUSED_WITH_REASON} for a refusal for size or room. */
+    private static long checkSize(final Context context, final String filepath, final String filename,
+                                  final long fileSize, final boolean sayRefusal)
     {
         if ((orma == null) || (context == null) || TextUtils.isEmpty(filename))
         {
@@ -274,35 +391,42 @@ final class FavoritesChatHelper
             return -1L;
         }
 
-        if (fileSize < 1L)
-        {
-            fileSize = resolveSourceFileSize(context, filepath, filename);
-        }
-        if (fileSize < 1L)
+        final long size = (fileSize < 1L) ? resolveSourceFileSize(context, filepath, filename) : fileSize;
+        if (size < 1L)
         {
             logI(TAG, "sendLocalOutgoingFile:unknown size path=" + filepath + " name=" + filename);
             return -1L;
         }
 
-        if (fileSize > FT_OUTGOING_FILESIZE_FRIEND_MAX_TOTAL)
+        if (size > FT_OUTGOING_FILESIZE_FRIEND_MAX_TOTAL)
         {
             if (sayRefusal)
             {
-                // E21: the rule stands under the field, as for a file sent to a person.
-                AirComposerNotice.say(context.getString(R.string.chat_file_too_large), false);
+                // Task 14: the name, the size and the limit on a sheet, as for a file sent to a person.
+                OutgoingFileLimit.tellOne(context, filename, size, false);
             }
-            return -1L;
+            return REFUSED_WITH_REASON;
         }
+        final String outgoing = SD_CARD_FILES_OUTGOING_WRAPPER_DIR;
+        final boolean noRoom = sayRefusal
+                               ? OutgoingFileLimit.tellIfNoSpace(context, filename, size, outgoing, false)
+                               : OutgoingFileLimit.noSpace(size, OutgoingFileLimit.freeBytes(outgoing));
+        return noRoom ? REFUSED_WITH_REASON : size;
+    }
 
+    /** The copy into the outgoing folder and its row, with the reply {@code reply} gives once the copy is there. */
+    private static long copyAndWrite(final Context context, final String filepath, final String filename,
+                                     final long size, final boolean updateMessageView, final Supplier<String> reply)
+    {
         final MessageListActivity.outgoing_file_wrapped wrapped =
-                copy_outgoing_file_to_sdcard_dir(filepath, filename, fileSize);
+                copy_outgoing_file_to_sdcard_dir(filepath, filename, size);
         if (wrapped == null)
         {
             logI(TAG, "sendLocalOutgoingFile:copy failed path=" + filepath + " name=" + filename);
             return -1L;
         }
 
-        final long rowId = insertLocalOutgoingFileMessage(context, wrapped, updateMessageView);
+        final long rowId = insertLocalOutgoingFileMessage(context, wrapped, updateMessageView, reply.get());
         logI(TAG, "sendLocalOutgoingFile:done rowId=" + rowId + " file=" + wrapped.filename_wrapped
                 + " bytes=" + wrapped.file_size_wrapped);
         return rowId;
@@ -310,7 +434,7 @@ final class FavoritesChatHelper
 
     private static long insertLocalOutgoingFileMessage(final Context context,
                                                        final MessageListActivity.outgoing_file_wrapped wrapped,
-                                                       final boolean updateMessageView)
+                                                       final boolean updateMessageView, @Nullable final String reply)
     {
         final java.io.File storedFile = new java.io.File(wrapped.filepath_wrapped, wrapped.filename_wrapped);
         final String fullPath = storedFile.getAbsolutePath();
@@ -358,6 +482,13 @@ final class FavoritesChatHelper
         m.msg_idv3_hash = "";
         m.msg_id_hash = "";
         m.raw_msgv2_bytes = "";
+        // KHANDAQ (owner, 28.11): a file kept here with the reply bar open answers what the bar quotes, as one sent.
+        m.reply_header = reply;
+        // KHANDAQ (owner task 4): an album's item kept here takes its tagged id (MediaAlbumSend.writing).
+        if (MediaAlbumSend.writingItemId() != null)
+        {
+            m.ft_id_anchor_hex = MediaAlbumSend.writingItemId().toUpperCase(java.util.Locale.ROOT);
+        }
 
         final long rowId = insert_into_message_db(m, updateMessageView);
         refreshChatList();
@@ -419,7 +550,7 @@ final class FavoritesChatHelper
         return -1L;
     }
 
-    private static boolean shouldRefreshFavoritesMessageView()
+    static boolean shouldRefreshFavoritesMessageView()
     {
         return (MainActivity.message_list_activity != null)
                 && isFavoritesChat(MainActivity.message_list_activity.get_friend_pubkey());
@@ -432,10 +563,79 @@ final class FavoritesChatHelper
             return;
         }
 
-        final long rowId = sendTextMessage(text, false);
+        // KHANDAQ (wave 1, 30.11.2026): a forward from Saved Messages to itself shows in the chat on screen.
+        final long rowId = sendTextMessage(text, shouldRefreshFavoritesMessageView());
         if (rowId > 0)
         {
             display_toast(context.getString(R.string.forward_to_favorites_done), false, 300);
+        }
+    }
+
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): the text of the message {@code id} as a forward sends it (AirForwardSend), under the
+     * one header the clients write (AirForward.write, tools/forwards/forward_vectors.json, "writes"): the name its author
+     * gave themselves, the label of their key, the word for nobody, or no header at all; the group in Saved Messages
+     * only (KHANDAQ, 02.12.2026, inbox #113). {@link ForwardText#NONE} for a file, a message deleted meanwhile, or one
+     * without words. KHANDAQ (inbox #122): one message at a time: each goes as a message of its own, never joined to
+     * the others of a forward.
+     */
+    static ForwardText forwardText(final Context context, final long id, final boolean direct)
+    {
+        if (orma == null)
+        {
+            return ForwardText.NONE;
+        }
+        // KHANDAQ (task 25, decision 5): the line of a forward and a service line in the words every client reads.
+        final Context wire = WireWords.context(context);
+        final String nobody = wire.getString(R.string.chat_forwarded_noname);
+        try
+        {
+            final ForwardRow row = direct ? directRow(orma.selectFromMessage().idEq(id).get(0))
+                                          : groupRow(wire, orma.selectFromGroupMessage().idEq(id).get(0));
+            if (row == null)
+            {
+                return ForwardText.NONE;
+            }
+            final String toSaved = row.written(true, nobody);
+            final String toPeople = row.written(false, nobody);
+            return new ForwardText((toSaved == null) ? "" : toSaved, (toPeople == null) ? "" : toPeople);
+        }
+        catch (Exception ignored)
+        {
+            // A message deleted meanwhile is left out.
+            return ForwardText.NONE;
+        }
+    }
+
+    /**
+     * KHANDAQ (15.12.2026, docs/DESIGN-forward-multi.md 5.1, inbox #171): the line a forward of the file {@code file}
+     * sends with it, into Saved Messages and to people: the header a forward of a text of its row writes (as
+     * {@link #forwardText}), then {@code words}, the caption of a picture or an album (null for none);
+     * {@code line}, the row of the line it came with here, null for none. "" for no line: a file of our own goes
+     * into Saved Messages with its caption alone, as before.
+     */
+    static ForwardText forwardLine(final Context context, final Object file, @Nullable final Object line,
+                                   @Nullable final String words)
+    {
+        final Context wire = WireWords.context(context);
+        final String nobody = wire.getString(R.string.chat_forwarded_noname);
+        try
+        {
+            final String said = (line instanceof Message)
+                                ? GroupMentionHelper.cleanForClipboard(((Message) line).text)
+                                : (line instanceof GroupMessage)
+                                  ? NameRules.withoutKeyTagIsolates(
+                                          GroupMessageLayoutHelper.plainTextForMessage(wire, (GroupMessage) line))
+                                  : null;
+            final ForwardRow row = (file instanceof Message) ? directRow((Message) file, said)
+                                                             : groupRow(wire, (GroupMessage) file, said);
+            final String toSaved = row.line(true, nobody, words);
+            final String toPeople = row.line(false, nobody, words);
+            return new ForwardText((toSaved == null) ? "" : toSaved, (toPeople == null) ? "" : toPeople);
+        }
+        catch (Exception ignored)
+        {
+            return ForwardText.NONE;
         }
     }
 
@@ -466,8 +666,10 @@ final class FavoritesChatHelper
             }
         });
 
+        final String nobody = WireWords.context(context).getString(R.string.chat_forwarded_noname);
         final StringBuilder sb = new StringBuilder();
-        int forwardedFiles = 0;
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 4): the files are copied off the main thread, after the loop.
+        final List<Object> files = new ArrayList<>();
         final boolean refreshUi = shouldRefreshFavoritesMessageView();
         final Iterator<Long> it = sorted.iterator();
         while (it.hasNext())
@@ -480,28 +682,23 @@ final class FavoritesChatHelper
                     final Message message = orma.selectFromMessage().idEq(id).get(0);
                     if (message.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
                     {
-                        if (forwardDirectMessageFileToFavorites(context, message, refreshUi))
-                        {
-                            forwardedFiles++;
-                        }
+                        files.add(message);
                         continue;
                     }
-                    appendForwardText(sb, GroupMentionHelper.cleanForClipboard(message.text),
-                            sourceLabelForDirect(context, message));
+                    final ForwardRow row = directRow(message);
+                    appendForwardText(sb, row == null ? null : row.written(true, nobody));
                 }
                 else
                 {
                     final GroupMessage groupMessage = orma.selectFromGroupMessage().idEq(id).get(0);
                     if (groupMessage.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
                     {
-                        if (forwardGroupMessageFileToFavorites(context, groupMessage, refreshUi))
-                        {
-                            forwardedFiles++;
-                        }
+                        files.add(groupMessage);
                         continue;
                     }
-                    appendForwardText(sb, GroupMentionHelper.cleanForClipboard(groupMessage.text),
-                            sourceLabelForGroup(groupMessage));
+                    // KHANDAQ (owner, 30.11.2026): a service line goes as it is shown, not as it is stored (groupRow).
+                    final ForwardRow row = groupRow(context, groupMessage);
+                    appendForwardText(sb, row == null ? null : row.written(true, nobody));
                 }
             }
             catch (Exception ignored)
@@ -509,21 +706,75 @@ final class FavoritesChatHelper
             }
         }
 
-        if (sb.length() > 0)
+        final String text = sb.toString();
+        if (files.isEmpty())
         {
-            forwardTextToFavorites(context, sb.toString());
+            forwarded(context, text, 0, 0, 0);
         }
-        else if (forwardedFiles > 0)
+        else
         {
-            display_toast(context.getString(R.string.forward_to_favorites_done), false, 300);
+            // The text goes after the files, as before: once they are copied, on the main thread.
+            final Context app = context.getApplicationContext();
+            // A file over the limit or without room is said with its reason as it is refused: the summary leaves it
+            // out.
+            final int[] refusalsSaid = {0};
+            SavedMessagesCopy.start(() -> {
+                long saved = 0L;
+                for (final Object row : files)
+                {
+                    final int saidBefore = REFUSALS_SAID.get()[0];
+                    final boolean done = (row instanceof Message)
+                                         ? forwardDirectMessageFileToFavorites(app, (Message) row, refreshUi)
+                                         : forwardGroupMessageFileToFavorites(app, (GroupMessage) row, refreshUi);
+                    saved += done ? 1L : 0L;
+                    refusalsSaid[0] += (!done && (REFUSALS_SAID.get()[0] > saidBefore)) ? 1 : 0;
+                }
+                return saved;
+            }, () -> AirComposerNotice.say(app.getString(R.string.share_saving_to_favorites), false),
+                                    saved -> forwarded(app, text, (int) Math.max(0L, saved),
+                                                       files.size() - refusalsSaid[0], files.size()));
         }
 
         ids.clear();
     }
 
-    private static void appendForwardText(final StringBuilder sb, final String text, final String sourceLabel)
+    /**
+     * A forward to Saved Messages is over: its sound once, its text after its files, and (task 14) the files that
+     * could not be copied said in the words of a share to Saved Messages; {@code unsaid} of the {@code files} were not
+     * said as they were refused. Main thread.
+     */
+    private static void forwarded(final Context context, final String text, final int savedFiles, final int unsaid,
+                                  final int files)
     {
-        if (TextUtils.isEmpty(text))
+        // KHANDAQ (sounds, 29.11): a forward of many messages at once is one send: message_out, once.
+        if ((text.length() > 0) || (savedFiles > 0))
+        {
+            KhandaqSounds.messageSent();
+        }
+        if (text.length() > 0)
+        {
+            forwardTextToFavorites(context, text);
+        }
+        else if (savedFiles > 0)
+        {
+            display_toast(context.getString(R.string.forward_to_favorites_done), false, 300);
+        }
+        if (savedFiles < unsaid)
+        {
+            AirComposerNotice.say(copyFailedWords(context, unsaid - savedFiles, files), true);
+        }
+    }
+
+    /** "Could not save 1 of 3 files to Saved Messages": the words a share to Saved Messages says (task 14). */
+    static String copyFailedWords(final Context context, final int failed, final int files)
+    {
+        return context.getString(R.string.share_favorites_failed, failed, files);
+    }
+
+    /** A text of a forward after those before it, an empty line between two; nothing for none. */
+    private static void appendForwardText(final StringBuilder sb, @Nullable final String piece)
+    {
+        if (TextUtils.isEmpty(piece))
         {
             return;
         }
@@ -531,33 +782,137 @@ final class FavoritesChatHelper
         {
             sb.append("\n\n");
         }
-        // KHANDAQ (#T6): Telegram-style source attribution so Saved shows WHO wrote it and from WHERE.
-        if (!TextUtils.isEmpty(sourceLabel))
-        {
-            sb.append("↪ ").append(sourceLabel).append('\n');
-        }
-        sb.append(text);
+        sb.append(piece);
     }
 
-    /** KHANDAQ (#T6): "who + which chat" label for a forwarded 1:1 message. */
-    private static String sourceLabelForDirect(final Context context, final Message m)
+    /** KHANDAQ (02.12.2026, inbox #113): what a forward needs to know of a text to write its header. */
+    private static final class ForwardRow
     {
-        try
+        final AirForward.Where from;
+        final boolean ours;
+        final String ownName;
+        final boolean confirmed;
+        final String authorLabel;
+        final String text;
+        @Nullable
+        final String groupTitle;
+
+        ForwardRow(final AirForward.Where from, final boolean ours, final String ownName, final boolean confirmed,
+                   final String authorLabel, final String text, @Nullable final String groupTitle)
         {
-            // A message already living in Saved has no meaningful "from" — attributing it to self would
-            // stack "↪ Избранное" on every re-forward.
-            if (isFavoritesChat(m.tox_friendpubkey))
+            this.from = from;
+            this.ours = ours;
+            this.ownName = ownName;
+            this.confirmed = confirmed;
+            this.authorLabel = authorLabel;
+            this.text = text;
+            this.groupTitle = groupTitle;
+        }
+
+        /** The text under its header, into Saved Messages or to people; null for one without words. */
+        @Nullable
+        String written(final boolean toSaved, final String nobody)
+        {
+            // A line an older version kept in Saved Messages with the title of a group or a nickname of this device
+            // alone says nobody when it goes to people (withoutGroupTitles).
+            // KHANDAQ (task 27, docs/DESIGN-emoji.md): without the removed emoji; words with nothing left go as none.
+            final String said = KhandaqEmojiShown.typed(
+                    !toSaved && from == AirForward.Where.SAVED ? withoutGroupTitles(text, nobody) : text);
+            if (KhandaqEmojiRules.isBlank(said))
             {
                 return null;
             }
-            // Own outgoing 1:1 message → attribute to self, not the peer (m.tox_friendpubkey is the peer
-            // for BOTH directions in a 1:1 chat, so direction is the only discriminator).
-            if (m.direction == 1)
-            {
-                return context != null ? context.getString(R.string.forward_source_you) : null;
-            }
-            final String name = HelperFriend.get_friend_name_from_pubkey(m.tox_friendpubkey);
-            return (name != null && !name.trim().isEmpty()) ? name.trim() : null;
+            return AirForward.write(from, ours, ownName, confirmed, authorLabel, said, toSaved, groupTitle, nobody);
+        }
+
+        /**
+         * KHANDAQ (inbox #171): the line of a file of this row, {@link #text} the line it came with (null for none),
+         * into Saved Messages or to people, with {@code words} after its header; null for no line.
+         */
+        @Nullable
+        String line(final boolean toSaved, final String nobody, @Nullable final String words)
+        {
+            final String said = (text == null) ? null
+                                               : !toSaved && from == AirForward.Where.SAVED
+                                                 ? withoutGroupTitles(text, nobody) : text;
+            final String written = AirForward.writeLine(from, ours, ownName, confirmed, authorLabel, said,
+                                                        (words == null) ? "" : words, toSaved, groupTitle, nobody);
+            return (AirForward.ofLine(written) == null) ? null : written;
+        }
+    }
+
+    /**
+     * A text of the conversation with one person or of Saved Messages, every row of which is ours; null for a file.
+     * KHANDAQ (docs/NAMES.md §1): ours goes under our own name, theirs under the name they gave themselves, cleaned,
+     * never the nickname they have on this device only.
+     */
+    @Nullable
+    private static ForwardRow directRow(final Message m)
+    {
+        if (m.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+        {
+            return null;
+        }
+        return directRow(m, GroupMentionHelper.cleanForClipboard(m.text));
+    }
+
+    /** KHANDAQ (inbox #171): a row of the chat with one person or of Saved Messages, saying {@code text}. */
+    private static ForwardRow directRow(final Message m, @Nullable final String text)
+    {
+        final boolean saved = isFavoritesChat(m.tox_friendpubkey);
+        final boolean ours = saved || m.direction == 1;
+        return new ForwardRow(saved ? AirForward.Where.SAVED : AirForward.Where.PERSON, ours,
+                              ours ? TRIFAGlobals.global_my_name : AirTranscript.contactsOwnName(m.tox_friendpubkey),
+                              true, NameRules.withoutKeyTagIsolates(HelperFriend.contact_fallback_label(m.tox_friendpubkey)),
+                              text, null);
+    }
+
+    /**
+     * A text of a group, a service line as it is shown (#450); null for a file. KHANDAQ (inbox #65, 29.11.2026; iOS
+     * #342): an entry the chat shows as of an author not confirmed (KQ-03) goes as of nobody, as a reply to it names
+     * nobody, and so does a service line, which no member wrote.
+     */
+    @Nullable
+    private static ForwardRow groupRow(final Context context, final GroupMessage m)
+    {
+        if (m.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+        {
+            return null;
+        }
+        return groupRow(context, m,
+                        NameRules.withoutKeyTagIsolates(GroupMessageLayoutHelper.plainTextForMessage(context, m)));
+    }
+
+    /** KHANDAQ (inbox #171): a row of a group, saying {@code text}. */
+    private static ForwardRow groupRow(final Context context, final GroupMessage m, @Nullable final String text)
+    {
+        final boolean ours = m.direction == 1;
+        return new ForwardRow(AirForward.Where.GROUP, ours, ours ? ourNameIn(m) : HelperGroup.own_author_name(m),
+                              AirTranscript.authorConfirmed(m),
+                              NameRules.withoutKeyTagIsolates(HelperFriend.member_fallback_label(m.tox_group_peer_pubkey)),
+                              text, groupTitle(m.group_identifier));
+    }
+
+    /** The name we go by in the group of {@code m}; "" when there is none to ask (no toxcore in a unit test). */
+    private static String ourNameIn(final GroupMessage m)
+    {
+        try
+        {
+            return HelperGroup.group_entry_author_name(m.group_identifier, m.tox_group_peer_pubkey,
+                                                       m.tox_group_peername);
+        }
+        catch (Throwable ignored)
+        {
+            return "";
+        }
+    }
+
+    private static String groupTitle(final String groupIdentifier)
+    {
+        try
+        {
+            final String title = HelperGroup.get_effective_group_title(-1, groupIdentifier);
+            return (title == null || title.trim().isEmpty()) ? null : title.trim();
         }
         catch (Exception ignored)
         {
@@ -565,40 +920,106 @@ final class FavoritesChatHelper
         }
     }
 
-    /** KHANDAQ (#T6): "who · which group" label for a forwarded group message. */
-    private static String sourceLabelForGroup(final GroupMessage m)
+    /**
+     * The words of a message of Saved Messages as they go to people: no line of origin in them names a group, and one
+     * that may says {@code nobody}, this device's word for a header that names nobody (inbox #113).
+     */
+    private static String withoutGroupTitles(final String words, final String nobody)
     {
-        String sender = null;
-        try
+        if (words == null || !words.contains(ORIGIN_MARK))
         {
-            if (m.tox_group_peername != null && !m.tox_group_peername.trim().isEmpty())
+            return words;
+        }
+        final Set<String> titles = new HashSet<>();
+        for (final GroupDB group : orma.selectFromGroupDB().toList())
+        {
+            final String title = groupTitle(group.group_identifier);
+            if (title != null)
             {
-                sender = m.tox_group_peername.trim();
+                titles.add(title);
             }
         }
-        catch (Exception ignored)
+        final Set<String> contacts = new HashSet<>();
+        final Set<String> nicknames = new HashSet<>();
+        for (final FriendList friend : orma.selectFromFriendList().toList())
         {
+            contacts.add(HelperFriend.clean_friend_name(friend.name, friend.tox_public_key_string));
+            nicknames.add(NameRules.sanitizeIncomingName(friend.alias_name));
         }
-        String title = null;
-        try
+        // A member whom a group had no name for went by the nickname the contact has here.
+        final Set<String> people = new HashSet<>();
+        for (final GroupPeerDB peer : orma.selectFromGroupPeerDB().toList())
         {
-            final String t = HelperGroup.get_effective_group_title(-1, m.group_identifier);
-            if (t != null && !t.trim().isEmpty())
-            {
-                title = t.trim();
-            }
+            people.add(HelperGroup.clean_group_peer_name(peer.peer_name, peer.tox_group_peer_pubkey));
         }
-        catch (Exception ignored)
-        {
-        }
-        if (sender != null && title != null)
-        {
-            return sender + " · " + title;
-        }
-        return sender != null ? sender : title;
+        people.removeAll(nicknames);
+        people.addAll(contacts);
+        contacts.remove("");
+        people.remove("");
+        return withoutGroupTitles(words, titles, contacts, people, nobody);
     }
 
-    private static boolean forwardDirectMessageFileToFavorites(final Context context, final Message message,
+    /**
+     * As above. A line of origin opens the text, stands under another one, or comes after the empty line between two
+     * messages of one forward, and has words under it; any other line is what the person wrote. "Who · group" goes as
+     * "who" when one of {@code people}, the contacts and the members of the groups by their own names, is called so. A
+     * line of one name may be of a person, or of a group whose author had no name, and that group may be called otherwise
+     * by now: it goes when one of {@code contacts} is called so. The label of a key ("Member #A1B2C3") goes as it is.
+     * Any other line goes as {@code nobody}, so that the words under it stay of somebody else (inbox #113): a name
+     * nobody has now may be a nickname a contact had here, which an older version wrote.
+     */
+    static String withoutGroupTitles(final String words, final Set<String> titles, final Set<String> contacts,
+                                     final Set<String> people, final String nobody)
+    {
+        final String[] lines = words.split("\n", -1);
+        final StringBuilder kept = new StringBuilder(words.length());
+        boolean originComes = true;
+        for (int i = 0; i < lines.length; i++)
+        {
+            String line = lines[i];
+            final boolean origin = originComes && line.startsWith(ORIGIN_MARK) && wordsFollow(lines, i + 1);
+            originComes = origin || line.trim().isEmpty();
+            if (origin)
+            {
+                final String named = nameIn(line);
+                if (!contacts.contains(named) && !AirForward.isLabel(named))
+                {
+                    final int group = titles.contains(named) ? -1
+                                      : line.indexOf(ORIGIN_GROUP, ORIGIN_MARK.length());
+                    final String who = group < 0 ? "" : nameIn(line.substring(0, group));
+                    line = group >= 0 && (people.contains(who) || AirForward.isLabel(who)) ? line.substring(0, group)
+                                                                                           : ORIGIN_MARK + nobody;
+                }
+            }
+            kept.append(line);
+            if (i + 1 < lines.length)
+            {
+                kept.append('\n');
+            }
+        }
+        return kept.toString();
+    }
+
+    private static boolean wordsFollow(final String[] lines, final int from)
+    {
+        for (int i = from; i < lines.length; i++)
+        {
+            if (!lines[i].trim().isEmpty())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** What a line of origin names. */
+    private static String nameIn(final String originLine)
+    {
+        return originLine.substring(ORIGIN_MARK.length()).replace(String.valueOf(NameRules.FSI), "")
+                         .replace(String.valueOf(NameRules.PDI), "").trim();
+    }
+
+    static boolean forwardDirectMessageFileToFavorites(final Context context, final Message message,
                                                              final boolean refreshUi)
     {
         final LocalFileSource source = resolveDirectMessageFileSource(message);
@@ -609,7 +1030,7 @@ final class FavoritesChatHelper
         return sendLocalOutgoingFile(context, source.path, source.name, source.size, refreshUi) > 0L;
     }
 
-    private static boolean forwardGroupMessageFileToFavorites(final Context context, final GroupMessage message,
+    static boolean forwardGroupMessageFileToFavorites(final Context context, final GroupMessage message,
                                                               final boolean refreshUi)
     {
         final LocalFileSource source = resolveGroupMessageFileSource(message);
@@ -618,6 +1039,137 @@ final class FavoritesChatHelper
             return false;
         }
         return sendLocalOutgoingFile(context, source.path, source.name, source.size, refreshUi) > 0L;
+    }
+
+    /**
+     * KHANDAQ (inbox #122): the file of {@code row} (a Message or a GroupMessage) as a forward sends it: a file on the
+     * disk under the name it has in the chat, read once for every chat it goes to. One kept in the encrypted store is
+     * copied out first, into a folder of its own. Null when it is not here. Not on the main thread.
+     */
+    @Nullable
+    static java.io.File forwardFile(final Object row)
+    {
+        final LocalFileSource source;
+        final String name;
+        if (row instanceof Message)
+        {
+            final Message message = (Message) row;
+            source = resolveDirectMessageFileSource(message);
+            name = directForwardName(message);
+        }
+        else if (row instanceof GroupMessage)
+        {
+            final GroupMessage message = (GroupMessage) row;
+            source = resolveGroupMessageFileSource(message);
+            name = groupForwardName(message);
+        }
+        else
+        {
+            return null;
+        }
+        if (source == null)
+        {
+            return null;
+        }
+        final java.io.File file = new java.io.File(source.path, source.name);
+        final String safe = TextUtils.isEmpty(name) ? "" : name.replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (safe.isEmpty() || safe.equals(source.name) || safe.startsWith(".") || !isTempCopy(file))
+        {
+            // A file of its own on the disk goes as it is, and stays where it is.
+            return file;
+        }
+        // A copy out of the encrypted store is named after its hash: it goes under the name it has in the chat.
+        final java.io.File folder = new java.io.File(SD_CARD_TMP_DIR, "fwd_" + System.nanoTime());
+        final java.io.File named = new java.io.File(folder, safe);
+        return (folder.mkdirs() && file.renameTo(named)) ? named : file;
+    }
+
+    /**
+     * KHANDAQ (15.12.2026, DESIGN-forward-multi.md section 3): the name a file of a person's chat is forwarded under:
+     * the one it came with or went out under, which the first line of its message's text keeps ("name\nN bytes"),
+     * never the one this device keeps it under (a name taken already is kept with "_", letters and digits and its
+     * extension after it: HelperFiletransfer.get_incoming_filetransfer_local_filename), by the rule of forwardName. A
+     * group's file: groupForwardName.
+     */
+    @Nullable
+    static String directForwardName(final Message message)
+    {
+        return forwardName(HelperFiletransfer.display_name_from_message_text(message.text), directFileName(message));
+    }
+
+    /**
+     * KHANDAQ (MSG-24, DESIGN-forward-multi.md section 3): the name a file of a group is forwarded under: the one a
+     * member's file came with (GroupMessage.file_name_came, kept since schema step 10254), never the one this device
+     * keeps it under, by the rule of forwardName; one of ours, and a member's that came before that step, under the
+     * name it is kept under, as before. Its text cannot say it: a voice note's text is "Voice message".
+     */
+    @Nullable
+    static String groupForwardName(final GroupMessage message)
+    {
+        final String kept = !TextUtils.isEmpty(message.file_name) ? message.file_name
+                                                                  : lastSegment(message.filename_fullpath);
+        return forwardName(message.file_name_came, kept);
+    }
+
+    /**
+     * KHANDAQ (15.12.2026): cameWith, the name a file came with, unless it is empty, "." or could step out of a folder
+     * ("/", "\" or ".."): then kept, the name it is kept under here; as the desktop's Air::forwardFileName and the
+     * forwardFileName of iOS.
+     */
+    @Nullable
+    static String forwardName(@Nullable final String cameWith, @Nullable final String kept)
+    {
+        if ((cameWith == null) || cameWith.isEmpty() || ".".equals(cameWith) || cameWith.contains("/")
+            || cameWith.contains("\\") || cameWith.contains(".."))
+        {
+            return kept;
+        }
+        return cameWith;
+    }
+
+    /** Whether {@code file} is a copy this helper made out of the encrypted store (in SD_CARD_TMP_DIR itself). */
+    private static boolean isTempCopy(final java.io.File file)
+    {
+        if (TextUtils.isEmpty(SD_CARD_TMP_DIR) || (file.getParentFile() == null))
+        {
+            return false;
+        }
+        try
+        {
+            return file.getParentFile().getCanonicalPath().equals(new java.io.File(SD_CARD_TMP_DIR).getCanonicalPath());
+        }
+        catch (java.io.IOException e)
+        {
+            return false;
+        }
+    }
+
+    @Nullable
+    private static String directFileName(final Message message)
+    {
+        if (!TextUtils.isEmpty(message.filename_fullpath))
+        {
+            return lastSegment(message.filename_fullpath);
+        }
+        try
+        {
+            return orma.selectFromFileDB().idEq(message.filedb_id).get(0).file_name;
+        }
+        catch (Exception ignored)
+        {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static String lastSegment(@Nullable final String path)
+    {
+        if (TextUtils.isEmpty(path))
+        {
+            return null;
+        }
+        final int slash = path.lastIndexOf('/');
+        return (slash >= 0) ? path.substring(slash + 1) : path;
     }
 
     private static final class LocalFileSource
@@ -681,13 +1233,21 @@ final class FavoritesChatHelper
             }
         }
 
-        return resolveStoredFileSource(message.path_name, message.file_name, message.filesize);
+        // KHANDAQ (P0, 0.2.112): only in its folder (HelperFiletransfer.stored_name_of).
+        final String name = HelperFiletransfer.stored_name_of(message.path_name, message.file_name,
+                                                              message.filename_fullpath, "forward");
+        return (name == null) ? null : resolveStoredFileSource(message.path_name, name, message.filesize);
     }
 
     private static LocalFileSource resolveStoredFileSource(final String pathName, final String fileName,
                                                            final long expectedSize)
     {
         if (TextUtils.isEmpty(pathName) || TextUtils.isEmpty(fileName))
+        {
+            return null;
+        }
+        // KHANDAQ (P0, 0.2.112): a stored file is read only in its folder.
+        if (HelperFiletransfer.stored_path_or_null(pathName, fileName, "resolveStoredFileSource") == null)
         {
             return null;
         }

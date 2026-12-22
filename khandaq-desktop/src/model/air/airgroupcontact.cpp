@@ -20,6 +20,7 @@
 #include "airgroupcontact.h"
 
 #include "src/model/air/airmodel.h"
+#include "src/model/names/namerules.h"
 
 #include <QRandomGenerator>
 
@@ -77,6 +78,11 @@ bool isGroupContactPacket(const uint8_t* data, size_t length)
     return data && length >= headerSize && std::memcmp(data, packetMagic, sizeof(packetMagic)) == 0
            && data[6] == packetVersion
            && (data[7] == groupContactOfferId || data[7] == groupContactAcceptId);
+}
+
+bool takesGroupContactPacket(GroupContactPacket::Kind kind, bool senderBlocked, bool memberHidden)
+{
+    return kind == GroupContactPacket::Kind::Accept || (!senderBlocked && !memberHidden);
 }
 
 bool readGroupContactPacket(const uint8_t* data, size_t length, GroupContactPacket* packet)
@@ -159,6 +165,41 @@ bool ContactOfferGate::admit(const QString& member, qint64 nowMs)
     }
     lastTaken.insert(member, nowMs);
     return true;
+}
+
+QString MemberContactCache::contactOf(const QString& memberKey, const Find& find)
+{
+    const auto kept = contactByMember.constFind(memberKey);
+    if (kept != contactByMember.constEnd()) {
+        return *kept;
+    }
+    const QString contactKey = find ? find(memberKey) : QString();
+    if (contactByMember.size() >= memberLimit) {
+        clear();
+    }
+    contactByMember.insert(memberKey, contactKey);
+    if (!contactKey.isEmpty()) {
+        contacts.insert(contactKey);
+    }
+    return contactKey;
+}
+
+bool MemberContactCache::keeps(const QString& contactKey) const
+{
+    return contacts.contains(contactKey);
+}
+
+void MemberContactCache::clear()
+{
+    contactByMember.clear();
+    contacts.clear();
+}
+
+QString requesterName(const QString& kept, const QString& known, const QString& memberKey)
+{
+    const bool keptNone = Names::keptNameIsNone(kept, memberKey);
+    return Names::keptName(keptNone && !Names::keptNameIsNone(known, memberKey) ? known : kept,
+                           memberKey, Names::Role::Member);
 }
 
 } // namespace Air

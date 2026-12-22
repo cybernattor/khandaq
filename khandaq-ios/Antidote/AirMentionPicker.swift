@@ -7,7 +7,9 @@ import UIKit
 
 /// KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): the members "@" offers above the field of a group,
 /// as Telegram does: the tile, the name and the @handle of each, online first, then by name. A tap puts "@handle " in
-/// place of what was typed; a space, or the caret leaving the word, closes it.
+/// place of what was typed; a space, or the caret leaving the word, closes it. KHANDAQ (PRS-01,
+/// docs/DESIGN-online-badge.md): the order is the one the members came with: who comes online or goes changes their row
+/// where it stands.
 final class AirMentionPickerView: UIView {
     /// The member picked.
     var onPick: ((GroupMentionHelper.Candidate) -> Void)?
@@ -16,7 +18,10 @@ final class AirMentionPickerView: UIView {
     private let stack = UIStackView()
     private let rule = UIView()
     private var heightConstraint: Constraint?
-    private(set) var candidates: [GroupMentionHelper.Candidate] = []
+    /// The members shown, in the order of the list.
+    private var rows: [AirMentionRow] {
+        return stack.arrangedSubviews.compactMap { $0 as? AirMentionRow }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -51,18 +56,29 @@ final class AirMentionPickerView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// Shows `candidates`, or hides the list when there are none.
-    func show(_ candidates: [GroupMentionHelper.Candidate]) {
+    /// Shows `candidates`, or hides the list when there are none; `photos` by the members' keys. The members it shows
+    /// already keep their places; other members come in the order given.
+    func show(_ candidates: [GroupMentionHelper.Candidate], photos: [String: UIImage] = [:]) {
         guard !candidates.isEmpty else {
             hide()
             return
         }
-        if candidates != self.candidates || isHidden {
-            self.candidates = candidates
-            stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            for candidate in candidates {
-                let row = AirMentionRow(candidate: candidate)
+        let rows = self.rows
+        let now = Dictionary(candidates.map { ($0.member.identity, $0) }, uniquingKeysWith: { first, _ in first })
+        if !isHidden, rows.count == candidates.count, Set(rows.map { $0.candidate.member.identity }) == Set(now.keys) {
+            for row in rows {
+                if let candidate = now[row.candidate.member.identity] {
+                    row.update(candidate: candidate, photo: photos[candidate.member.publicKey])
+                }
+            }
+        }
+        else {
+            rows.forEach { $0.removeFromSuperview() }
+            for (index, candidate) in candidates.enumerated() {
+                let row = AirMentionRow(candidate: candidate, photo: photos[candidate.member.publicKey])
                 row.addTarget(self, action: #selector(rowPressed(_:)), for: .touchUpInside)
+                // KHANDAQ (redesign v2, C04; Android b0be0b1a4): the kit's hairline between two member rows.
+                AirRowHairline.rule(row).show(at: index)
                 stack.addArrangedSubview(row)
             }
             scroll.contentOffset = .zero
@@ -71,13 +87,31 @@ final class AirMentionPickerView: UIView {
         updateHeight()
     }
 
-    func hide() {
-        guard !isHidden || !candidates.isEmpty else {
+    /// KHANDAQ (PRS-01): the members of the group as they are now: one shown who came online or went says it in their
+    /// row. Nobody comes into the list or leaves it before the next letter.
+    func follow(_ members: [AirGroupMember]) {
+        guard !isHidden else {
             return
         }
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 6): a request or a link that changes what shows says it
+        // in place too.
+        let now = Dictionary(members.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
+        for row in rows {
+            let shown = row.candidate.member
+            let isOnline = now[shown.identity]?.isOnline ?? false
+            let approximate = now[shown.identity]?.approximate ?? false
+            if shown.isOnline != isOnline || shown.approximate != approximate {
+                row.update(candidate: GroupMentionHelper.Candidate(
+                               member: shown.with(isOnline: isOnline, lastSeen: shown.lastSeen).shown(approximately: approximate),
+                               handle: row.candidate.handle),
+                           photo: row.photo)
+            }
+        }
+    }
+
+    func hide() {
         isHidden = true
-        candidates = []
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        rows.forEach { $0.removeFromSuperview() }
     }
 
     override func layoutSubviews() {
@@ -100,7 +134,7 @@ final class AirMentionPickerView: UIView {
         let content = stack.systemLayoutSizeFitting(CGSize(width: width, height: UILayoutFittingCompressedSize.height),
                                                     withHorizontalFittingPriority: .required,
                                                     verticalFittingPriority: .fittingSizeLevel).height
-        let rowHeight = content / CGFloat(max(1, candidates.count))
+        let rowHeight = content / CGFloat(max(1, stack.arrangedSubviews.count))
         var limit = rowHeight * 4.5
         if let host = superview {
             limit = min(limit, host.bounds.height * 0.5)
@@ -116,33 +150,31 @@ final class AirMentionPickerView: UIView {
     }
 }
 
-/// A member in the list of "@": the tile with the dot of one online now, the name and the @handle.
+/// A member in the list of "@": the tile with the dot of one online now, the name and the @handle. KHANDAQ (redesign
+/// v2, C04; Android b0be0b1a4): the kit's member row (.km-person), as no mockup draws this list: the row's 10 by 14
+/// (spacing.row), a tile of 44 (tile-row, it was 32), the name in personName (500), the handle in ink-2 (it was ink-3),
+/// the selected ground while pressed and a hairline between two rows (AirRowHairline). KHANDAQ (PRS-01): the dot is the
+/// chat list's, ringed in the list's colour; the row has no words of presence, so VoiceOver hears "online" after the
+/// handle.
 final class AirMentionRow: UIControl {
-    let candidate: GroupMentionHelper.Candidate
-    private let tile = AirTileView(side: KQSize.tileDesk)
-    private let dot = UIView()
-    private let nameLabel = AirKit.label(.body, weight: 500, color: KQColor.ink, lines: 1)
-    private let handleLabel = AirKit.label(.caption, color: KQColor.ink3, lines: 1)
+    /// The member as of the last update (update(candidate:photo:)), and their photo.
+    private(set) var candidate: GroupMentionHelper.Candidate
+    private(set) var photo: UIImage?
+    private let tile = AirTileView(side: KQSize.tileRow, initialsFont: KQFont.font(.label, weight: 600),
+                                   cornerRadius: KQSize.tileRow * KQRatio.avatarCorner)
+    let onlineDot = AirOnlineDot(ring: KQColor.surface, dot: AirOnlineDot.side(onTile: KQSize.tileRow))
+    private let nameLabel = AirKit.label(use: .personName, color: KQColor.ink, lines: 1)
+    private let handleLabel = AirKit.label(.caption, color: KQColor.ink2, lines: 1)
 
-    init(candidate: GroupMentionHelper.Candidate) {
+    init(candidate: GroupMentionHelper.Candidate, photo: UIImage? = nil) {
         self.candidate = candidate
+        self.photo = photo
         super.init(frame: .zero)
-        let member = candidate.member
         isAccessibilityElement = true
         accessibilityTraits = UIAccessibilityTraitButton
         accessibilityIdentifier = "air.group.mention"
-        accessibilityLabel = member.name
-        accessibilityValue = "@" + candidate.handle
         accessibilityHint = String(localized: "air_group_mention_hint")
-
-        tile.configure(style: .person(initials: AirInitials.from(member.name), tone: AirTone.index(for: member.toneKey)), photo: nil)
-        dot.backgroundColor = KQColor.live
-        dot.layer.cornerRadius = (KQSize.dot + 2 * KQStroke.hairline) / 2
-        dot.layer.borderWidth = 2 * KQStroke.hairline
-        dot.isHidden = !member.isOnline
-        nameLabel.text = member.name
         nameLabel.lineBreakMode = .byTruncatingTail
-        handleLabel.text = "@" + candidate.handle
         handleLabel.lineBreakMode = .byTruncatingTail
 
         let texts = AirKit.column([nameLabel, handleLabel], spacing: 0)
@@ -152,24 +184,23 @@ final class AirMentionRow: UIControl {
         row.spacing = KQSpace.x12
         row.isUserInteractionEnabled = false
         addSubview(row)
-        addSubview(dot)
+        addSubview(onlineDot)
 
         row.snp.makeConstraints {
-            $0.top.bottom.equalToSuperview().inset(KQSpace.x6)
-            $0.leading.trailing.equalToSuperview().inset(KQSpace.x16)
+            $0.top.bottom.equalToSuperview().inset(KQSpacing.rowBlock)
+            $0.leading.trailing.equalToSuperview().inset(KQSpacing.rowInline)
         }
         tile.snp.makeConstraints {
-            $0.size.equalTo(KQSize.tileDesk)
+            $0.size.equalTo(KQSize.tileRow)
         }
-        dot.snp.makeConstraints {
-            $0.size.equalTo(KQSize.dot + 2 * KQStroke.hairline)
-            $0.trailing.equalTo(tile).offset(KQStroke.hairline)
-            $0.bottom.equalTo(tile).offset(KQStroke.hairline)
+        onlineDot.snp.makeConstraints {
+            $0.size.equalTo(onlineDot.outerSide)
+            $0.trailing.bottom.equalTo(tile).offset(KQStroke.focus)
         }
         snp.makeConstraints {
-            $0.height.greaterThanOrEqualTo(KQSize.rowDeskCompact)
+            $0.height.greaterThanOrEqualTo(KQSize.targetIos)
         }
-        applyDotBorder()
+        showMember(animated: false)
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -182,14 +213,27 @@ final class AirMentionRow: UIControl {
         }
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        applyDotBorder()
+    /// The same member as they are now; a row whose member did not change is not drawn again.
+    func update(candidate: GroupMentionHelper.Candidate, photo: UIImage?) {
+        guard candidate != self.candidate || photo !== self.photo else {
+            return
+        }
+        self.candidate = candidate
+        self.photo = photo
+        showMember(animated: true)
     }
 
-    /// The dot is cut out of the tile by a ring of the list's colour.
-    private func applyDotBorder() {
-        dot.layer.borderColor = airCGColor(KQColor.surface)
+    private func showMember(animated: Bool) {
+        let member = candidate.member
+        let handle = "@" + candidate.handle
+        tile.configure(style: .person(initials: AirInitials.from(member.name), tone: AirTone.index(for: member.toneKey)), photo: photo)
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6): no dot, and no "online", of somebody whose presence shows
+        // approximately.
+        onlineDot.show(member.showsOnline, animated: animated)
+        nameLabel.text = member.name
+        handleLabel.text = handle
+        accessibilityLabel = member.name
+        accessibilityValue = member.showsOnline ? handle + ", " + String(localized: "air_reach_live") : handle
     }
 }
 
@@ -229,12 +273,16 @@ extension ChatGroupController {
 
     /// Opens, filters or closes the list for the word at the caret.
     func updateMentionPicker() {
-        guard groupComposeRight == .write, chatInputView.isEditingText, chatInputView.selectedRange.length == 0,
+        // KHANDAQ (28.11.2026): an edit keeps the block of the members the message mentioned; it names nobody new.
+        guard groupComposeRight == .write, messageEditor?.isEditing != true, chatInputView.isEditingText,
+              chatInputView.selectedRange.length == 0,
               let typed = GroupMentionHelper.typedMention(in: chatInputView.text, caret: chatInputView.selectedRange.location) else {
             mentionPicker.hide()
             return
         }
-        mentionPicker.show(GroupMentionHelper.candidates(from: groupMembers, handles: groupMentionHandles, query: typed.query))
+        let offered = groupMembers.filter { !groupTestClientKeys.contains($0.publicKey.uppercased()) }
+        mentionPicker.show(GroupMentionHelper.candidates(from: offered, handles: groupMentionHandles, query: typed.query),
+                           photos: groupMemberPhotos.byMember)
     }
 
     /// "@handle " in place of the word being typed.

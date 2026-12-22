@@ -69,10 +69,12 @@ class AirRequestTests: XCTestCase {
 
         let usual = layOutCard(invite, category: .large)
         XCTAssertEqual(usual.join.minY, usual.decline.minY, accuracy: 0.5, "the answers left their line at the usual size")
-        XCTAssertLessThan(usual.join.maxX, usual.decline.minX)
+        // KHANDAQ (redesign v2, C02; Android d973a2321): Decline, then Join (Accept), as wide.
+        XCTAssertLessThan(usual.decline.maxX, usual.join.minX, "Decline does not stand before Join")
+        XCTAssertEqual(usual.join.width, usual.decline.width, accuracy: 0.5, "the answers differ in width")
 
         let large = layOutCard(invite, category: .accessibilityExtraLarge)
-        XCTAssertGreaterThanOrEqual(large.decline.minY, large.join.maxY, "the answers still share a line at AX3")
+        XCTAssertGreaterThanOrEqual(large.join.minY, large.decline.maxY, "the answers still share a line at AX3")
         XCTAssertEqual(large.join.width, large.decline.width, accuracy: 0.5, "the stacked answers differ in width")
         XCTAssertFalse(large.tagCut, "the tag lost its tail beside the time")
     }
@@ -196,11 +198,57 @@ class AirLargeTextLayoutTests: XCTestCase {
                                       "\"\(label.text ?? "")\" stands out of its pill (\(context))")
                     }
                 }
-                // The buttons stay on the tile's row, clear of the name under it.
+                // KHANDAQ (redesign v2, C02): the brand, your photo and the pen stand on one row, the word clear of
+                // the buttons, Lock beside them too.
+                header.setLockShown(true)
+                window.layoutIfNeeded()
                 let tile = header.selfView.tileView.convert(header.selfView.tileView.bounds, to: header)
-                let settings = header.settingsButton.convert(header.settingsButton.bounds, to: header)
-                XCTAssertEqual(settings.midY, tile.midY, accuracy: 0.5, "the buttons left the tile's row (\(context))")
+                let create = header.addButton.convert(header.addButton.bounds, to: header)
+                let lock = header.lockButton.convert(header.lockButton.bounds, to: header)
+                let word = header.brandWord.convert(header.brandWord.bounds, to: header)
+                XCTAssertEqual(create.midY, tile.midY, accuracy: 0.5, "the pen left your photo's row (\(context))")
+                XCTAssertEqual(lock.midY, tile.midY, accuracy: 0.5, "Lock left your photo's row (\(context))")
+                XCTAssertEqual(word.midY, tile.midY, accuracy: 1, "the word left your photo's row (\(context))")
+                XCTAssertLessThanOrEqual(word.maxX, lock.minX + 0.5, "the word runs under Lock (\(context))")
+                header.setLockShown(false)
+
+                // RU wave 1 (C5): the longest line, on a restricted network, keeps its words too.
+                header.selfView.setNetwork(.restricted, animated: false)
+                window.layoutIfNeeded()
+                assertWholeWords(in: header, context + ", restricted")
                 window.isHidden = true
+            }
+        }
+    }
+
+    /// KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md): with Online the five pills are wider than the
+    /// screen. The strip starts where reading starts, All whole at the start edge, at the right in Arabic as well:
+    /// a scroll view opens at its left end, which there is the far end of the strip.
+    func testThePillStripStartsWhereReadingStartsWithAllWhole() throws {
+        guard #available(iOS 17.0, *) else {
+            throw XCTSkip("trait overrides of a window need iOS 17")
+        }
+        for category in [UIContentSizeCategory.large] + sizes {
+            for width: CGFloat in [320, 390] {
+                for rightToLeft in [false, true] {
+                    let context = "\(category.rawValue) at \(width)" + (rightToLeft ? ", right to left" : "")
+                    let header = AirHeaderView()
+                    if rightToLeft {
+                        header.forceRightToLeft()
+                    }
+                    let window = host(header, width: width, category: category)
+                    header.setFilter(.all)
+                    window.layoutIfNeeded()
+
+                    let all = try XCTUnwrap(header.pills[.all])
+                    let frame = all.convert(all.bounds, to: header)
+                    XCTAssertTrue(header.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+                                  "All is cut by an edge (\(context))")
+                    let fromStart = rightToLeft ? width - frame.maxX : frame.minX
+                    XCTAssertEqual(fromStart, KQSpace.x16, accuracy: 0.5,
+                                   "the strip does not start at its start (\(context))")
+                    window.isHidden = true
+                }
             }
         }
     }
@@ -240,33 +288,14 @@ class AirLargeTextLayoutTests: XCTestCase {
         }
     }
 
-    func testTheBandAndTheLinkPictureKeepTheirWordsWhole() throws {
+    func testTheLinkPictureKeepsItsWordsWhole() throws {
         guard #available(iOS 17.0, *) else {
             throw XCTSkip("trait overrides of a window need iOS 17")
         }
-        var hours = Set<Int>()
-        let now = Date()
-        for back in [2, 3, 12, 13] {
-            let start = Calendar.current.dateInterval(of: .hour, for: now.addingTimeInterval(-Double(back) * 3600))?.start ?? now
-            hours.insert(Int(start.timeIntervalSince1970))
-        }
-        let strip = AirDayStrip.make(hours: hours, now: now)
+        // Task 19A: the band under the bar went; its presence line is the one under the name in the title.
         for category in sizes {
             for width in widths {
                 let context = "\(category.rawValue) at \(width)"
-                let band = AirPresenceBandView()
-                let window = host(band, width: width, category: category)
-                band.configure(link: .relay, presence: "в сети с 9:24, через ретранслятор", strip: strip, nowOnline: true,
-                               stripHint: "в сети за сутки: с 8 до 10, с 21 до 23", stripSpoken: "")
-                window.layoutIfNeeded()
-                assertWholeWords(in: band, context)
-                assertNothingCut(in: band, context)
-                // At these sizes the band keeps the presence line; the hours are in the dossier.
-                XCTAssertTrue(labels(in: band).contains { $0.text == "в сети за сутки: с 8 до 10, с 21 до 23" && !$0.isVisible },
-                              "the hours stayed on the band (\(context))")
-                XCTAssertTrue(band.accessibilityLabel?.contains("Сутки") ?? false, "VoiceOver lost the day (\(context))")
-                window.isHidden = true
-
                 let path = AirPathView()
                 let pathWindow = host(path, width: width - 2 * KQSpace.x16, category: category)
                 path.configure(state: .relay, initials: "АС", name: "Амина Сафина")
@@ -281,7 +310,9 @@ class AirLargeTextLayoutTests: XCTestCase {
         }
     }
 
-    func testARowKeepsTheWholeNameAndReachAtTheLargestSizes() throws {
+    /// KHANDAQ (redesign v2, C02; docs/DESIGN-online-badge.md O1): the words of the reach left the row for the dot on
+    /// the tile and VoiceOver; the row keeps its name and its time whole at the largest sizes, and says the reach.
+    func testARowKeepsTheWholeNameAndTimeAtTheLargestSizes() throws {
         guard #available(iOS 17.0, *) else {
             throw XCTSkip("trait overrides of a window need iOS 17")
         }
@@ -311,8 +342,9 @@ class AirLargeTextLayoutTests: XCTestCase {
                     cell.layoutIfNeeded()
 
                     let reach = AirRowCell.reachText(entry.reach)
-                    let whole = labels(in: cell.contentView).filter { $0.isVisible && [entry.title, reach].contains($0.text ?? "") }
-                    XCTAssertEqual(whole.count, 2, "the name or the reach is not on the row (\(context))")
+                    XCTAssertTrue(cell.accessibilityLabel?.contains(reach) ?? false, "VoiceOver lost the reach (\(context))")
+                    let whole = labels(in: cell.contentView).filter { $0.isVisible && [entry.title, entry.timeText].contains($0.text ?? "") }
+                    XCTAssertEqual(whole.count, 2, "the name or the time is not on the row (\(context))")
                     for label in whole {
                         assertWholeWords(of: label, context)
                         // One line cut with "..." asks for no more height, only for more width.
@@ -435,64 +467,70 @@ class AirLargeTextLayoutTests: XCTestCase {
         }
     }
 
-    func testTheBandGivesTheLogItsShareAtTheLargestSizesAndDoesNotComeAndGo() {
-        let screen: CGFloat = 874
-        XCTAssertFalse(AirLogRoom.bandFolds(accessible: false, keyboardUp: true, log: 10, band: 172, bandShown: true, screen: screen),
-                       "the band folded below the accessibility text sizes")
-        XCTAssertTrue(AirLogRoom.bandFolds(accessible: true, keyboardUp: true, log: 600, band: 120, bandShown: true, screen: screen),
-                      "the band stayed with the keyboard up")
-        // The conversation at AX5 with a refused message: 45 points of log beside a band of 172.
-        XCTAssertTrue(AirLogRoom.bandFolds(accessible: true, keyboardUp: false, log: 45, band: 172, bandShown: true, screen: screen),
-                      "the band kept the log at 45 points")
-        // Folded, it comes back only where the log keeps its share with it.
-        XCTAssertTrue(AirLogRoom.bandFolds(accessible: true, keyboardUp: false, log: 259, band: 172, bandShown: false, screen: screen),
-                      "the band came back over a log it leaves less than its share")
-        XCTAssertFalse(AirLogRoom.bandFolds(accessible: true, keyboardUp: false, log: 511, band: 120, bandShown: false, screen: screen),
-                       "the band stayed away from a log with room for it")
-        // Whatever it decides, the next layout agrees with it.
-        for log in stride(from: CGFloat(0), through: 800, by: 7) {
-            for band: CGFloat in [60, 120, 172] {
-                if !AirLogRoom.bandFolds(accessible: true, keyboardUp: false, log: log, band: band, bandShown: false, screen: screen) {
-                    XCTAssertFalse(AirLogRoom.bandFolds(accessible: true, keyboardUp: false, log: log - band, band: band, bandShown: true, screen: screen),
-                                   "the band came back and folded again (log \(log), band \(band))")
-                }
-                if AirLogRoom.bandFolds(accessible: true, keyboardUp: false, log: log, band: band, bandShown: true, screen: screen) {
-                    XCTAssertTrue(AirLogRoom.bandFolds(accessible: true, keyboardUp: false, log: log + band, band: band, bandShown: false, screen: screen),
-                                  "the band folded and came back (log \(log), band \(band))")
-                }
-            }
-        }
-    }
-
-    func testTheRefusedMessagesScrollInTheRoomTheyAreGivenAndKeepTheirWords() throws {
+    /// KHANDAQ (redesign v2, C03 queue; the kit's .tray): at the corners of a card of the phone, the reason on the
+    /// heading's line in the colour of waiting, folded and open; no mark on an entry (VoiceOver still hears it waits),
+    /// its time in the colour of waiting; the pencil only on an entry that can be edited, and its tap edits it.
+    func testTheTrayIsTheKitsTrayWithThePencilOnWhatCanBeEdited() throws {
         guard #available(iOS 17.0, *) else {
             throw XCTSkip("trait overrides of a window need iOS 17")
         }
-        let items = (1...3).map { AirQueueItem(id: "f\($0)", text: "Во сколько обратный поезд? \($0)", time: "12:1\($0)", status: .failed) }
-        for category in [UIContentSizeCategory.large] + sizes {
-            // Where nothing presses them, they take their own height.
-            let free = AirFailedListView()
-            let freeWindow = host(free, width: 402, category: category)
-            free.configure(items: items)
-            freeWindow.layoutIfNeeded()
-            let freeScroll = try XCTUnwrap(scrollViews(in: free).first)
-            XCTAssertEqual(freeScroll.bounds.height, freeScroll.contentSize.height, accuracy: 1,
-                           "the refused messages do not take their own height (\(category.rawValue))")
-            assertNothingCut(in: free, category.rawValue)
-            freeWindow.isHidden = true
-
-            // Given less, they scroll in it, and no word of theirs is cut.
-            let pressed = AirFailedListView()
-            let window = host(pressed, width: 402, category: category, height: 160)
-            pressed.configure(items: items)
-            window.layoutIfNeeded()
-            let scroll = try XCTUnwrap(scrollViews(in: pressed).first)
-            XCTAssertEqual(pressed.bounds.height, 160, accuracy: 0.5, "the refused messages took more than their room (\(category.rawValue))")
-            XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height,
-                                 "the refused messages do not scroll in less room (\(category.rawValue))")
-            assertNothingCut(in: pressed, category.rawValue)
-            window.isHidden = true
+        var editable = AirQueueItem(id: "q1", text: "Bring water", time: "12:30", status: .transit)
+        editable.editable = true
+        let photo = AirQueueItem(id: "q2", text: "Photo", time: "12:31", status: .transit)
+        let tray = AirTrayView()
+        let window = host(tray, width: 402, category: .large)
+        let reason = "They go when Amina is online"
+        tray.configure(items: [editable, photo], collapsed: "2 in transit", expanded: "In transit: 2", detail: reason)
+        window.layoutIfNeeded()
+        let words = try XCTUnwrap(labels(in: tray).first { $0.text == reason }, "no reason")
+        XCTAssertTrue(words.isVisible, "the folded tray hides why they wait")
+        XCTAssertEqual(words.textColor, KQColor.transit)
+        tray.setExpanded(true, animated: false)
+        window.layoutIfNeeded()
+        XCTAssertTrue(words.isVisible, "the open tray hides why they wait")
+        let rows = tray.descendants(AirEntryRowView.self)
+        XCTAssertEqual(rows.count, 2)
+        for row in rows {
+            XCTAssertTrue(row.mark.isHidden, "an entry has a mark of its own")
+            XCTAssertEqual(row.timeLabel.textColor, KQColor.transit)
+            XCTAssertTrue(row.accessibilityValue?.contains(AirEntryStatus.transit.spokenText ?? "?") ?? false,
+                          "VoiceOver no longer hears that it waits")
         }
+        let pencil = try XCTUnwrap(rows.first { $0.textLabel.text == "Bring water" }?.editButton)
+        XCTAssertFalse(pencil.isHidden, "no pencil on a text that can be edited")
+        XCTAssertEqual(pencil.accessibilityLabel, String(localized: "chat_edit_action"))
+        XCTAssertEqual(rows.first { $0.textLabel.text == "Photo" }?.editButton.isHidden, true, "a pencil on a photo")
+        var acted: [(String, AirTrayAction)] = []
+        tray.onItemAction = { id, action in
+            acted.append((id, action))
+        }
+        pencil.sendActions(for: .touchUpInside)
+        XCTAssertEqual(acted.map { $0.0 }, ["q1"])
+        XCTAssertEqual(acted.first?.1, .edit)
+        window.isHidden = true
+    }
+
+    /// KHANDAQ (redesign v2, C03 delivery; mockup delivery-light): each refused message stands on the kit's refused
+    /// bubble, the failure fill in the shape of a bubble of ours, its tail corner at its author's end (mirrored right to
+    /// left), its words in ink, its time in the second ink, the red mark and Retry in danger under the words.
+    func testARefusedMessageStandsOnTheRefusedBubble() throws {
+        let items = [AirQueueItem(id: "f1", text: "I will pick you up", time: "12:04", status: .failed)]
+        let list = AirFailedListView()
+        list.frame = CGRect(x: 0, y: 0, width: 390, height: 200)
+        list.configure(items: items)
+        list.layoutIfNeeded()
+        let bubble = try XCTUnwrap(list.descendant(withIdentifier: "air.chat.failed.bubble"), "no refused bubble")
+        let fill = try XCTUnwrap(bubble.descendants(AirBubbleFillView.self).first, "no fill under it")
+        XCTAssertEqual(fill.color, KQColor.dangerSoft)
+        XCTAssertEqual(fill.corners, AirFailedListView.refusedCorners(rightToLeft: false))
+        XCTAssertEqual(AirFailedListView.refusedCorners(rightToLeft: false).bottomRight, KQRadius.tail)
+        XCTAssertEqual(AirFailedListView.refusedCorners(rightToLeft: true).bottomLeft, KQRadius.tail)
+        let row = try XCTUnwrap(bubble.descendants(AirEntryRowView.self).first)
+        XCTAssertEqual(row.textLabel.textColor, KQColor.ink)
+        XCTAssertEqual(row.timeLabel.textColor, KQColor.ink2)
+        XCTAssertEqual(row.mark.status, .failed)
+        let retry = try XCTUnwrap(bubble.descendant(withIdentifier: "air.chat.failed.retry"))
+        XCTAssertEqual(retry.accessibilityLabel, String(localized: "air_failed_retry"))
     }
 
     func testTheTrayFoldsAwayWithTheKeyboardAndComesBackWithItsMessages() {
@@ -515,16 +553,22 @@ class AirLargeTextLayoutTests: XCTestCase {
         XCTAssertTrue(tray.isHidden, "an empty tray came back after the keyboard")
     }
 
-    func testTheHeadOfARunPutsTheAuthorAfterTheTimeAtTheLargestSizes() {
+    /// KHANDAQ (owner, 28.11.2026): the time left the head of a run for the end of the entry; at the largest sizes the
+    /// author wraps at its words.
+    func testTheAuthorOverARunWrapsAtItsWordsAtTheLargestSizes() {
         let label = UILabel()
-        AirEntryMetrics.show(author: "Максимилиан", color: KQColor.ink, time: "10:04", stacked: true, in: label)
-        XCTAssertEqual(label.attributedText?.string, "10:04 Максимилиан")
+        AirEntryMetrics.show(author: "Максимилиан", color: KQColor.ink, category: .accessibilityExtraExtraExtraLarge, in: label)
+        XCTAssertEqual(label.text, "Максимилиан", "the head starts with the time again")
         XCTAssertEqual(label.numberOfLines, 0, "the head must wrap at its words")
 
-        AirEntryMetrics.show(author: "Максимилиан", color: KQColor.ink, time: "10:04", stacked: false, in: label)
+        AirEntryMetrics.show(author: "Максимилиан", color: KQColor.ink, category: .large, in: label)
         XCTAssertEqual(label.text, "Максимилиан")
         XCTAssertEqual(label.numberOfLines, 2)
-        XCTAssertEqual(label.font, KQFont.font(.label, weight: 600), "the head left its font on the author")
+        // The author's name at the message size (use author-name, 14/600 since f8310aee9; it was the label 15/600),
+        // the same face as the role at M.
+        XCTAssertSameFace(label.font, KQTypeScale.font(.authorName))
+        XCTAssertEqual(label.font.pointSize, KQTypeScale.font(.authorName).pointSize, accuracy: 0.001,
+                       "the head left its font on the author")
     }
 
     /// The controls that keep their size while the text grows show their glyph and name large on a long
@@ -607,7 +651,8 @@ class AirLargeTextLayoutTests: XCTestCase {
     /// A navigation bar shows the viewer for the views of its items itself, from their properties: the title
     /// and the buttons of a conversation's header keep the properties there and leave the interaction to the
     /// bar (with one of its own the title showed nothing at AX5), and a button out of a bar has its own
-    /// again. The round buttons of the older screens (back, add) have the properties too.
+    /// again. The buttons of the headers and the round buttons of the older screens (back, add) are the bar's own
+    /// items, named by their titles (HeaderBarItemsTests).
     func testTheViewsOfABarLeaveTheViewerToTheBar() throws {
         let root = UIViewController()
         let navigation = UINavigationController(rootViewController: root)
@@ -638,14 +683,12 @@ class AirLargeTextLayoutTests: XCTestCase {
                       "a button out of a bar has no interaction of the viewer")
         window.isHidden = true
 
-        let path = try XCTUnwrap(Bundle.main.path(forResource: "default-theme", ofType: "yaml"))
-        let theme = try Theme(yamlString: String(contentsOfFile: path, encoding: .utf8))
-        let back = ThemeChrome.makeCircleNavButton(theme: theme, image: UIImage(systemName: "chevron.backward"), target: nil,
-                                                   action: #selector(UIViewController.khandaqCircleBackTapped))
-        let backView = try XCTUnwrap(back.customView)
-        XCTAssertTrue(backView.showsLargeContentViewer, "the round back button does not show in the viewer of the bar")
-        XCTAssertNotNil(backView.largeContentImage, "the round back button has no glyph in the viewer")
-        XCTAssertTrue(backView.scalesLargeContentImage)
+        // KHANDAQ (TF 143033): the back button of the stacks is the bar's own item (StackBack, since 19.12.2026 for every
+        // pushed screen), which the bar shows in the viewer from its title and image.
+        let back = StackBack.makeItem(target: nil, action: #selector(KhandaqNavigationController.goBackFromTheBar))
+        XCTAssertNil(back.customView, "the back button is a view of its own again")
+        XCTAssertEqual(back.title, String(localized: "air_back"), "the back button has no name in the viewer")
+        XCTAssertNotNil(back.image, "the back button has no glyph in the viewer")
     }
 
     // MARK: - Helpers
@@ -744,6 +787,11 @@ class AirLargeTextLayoutTests: XCTestCase {
 }
 
 private extension UIView {
+    /// Every view of `type` under this one, depth first.
+    func descendants<T: UIView>(_ type: T.Type) -> [T] {
+        return subviews.flatMap { [$0 as? T].compactMap { $0 } + $0.descendants(type) }
+    }
+
     /// The first view under this one, itself included, with the accessibility identifier.
     func descendant(withIdentifier identifier: String) -> UIView? {
         if accessibilityIdentifier == identifier {
@@ -887,6 +935,133 @@ class ShareInboxTests: XCTestCase {
         XCTAssertEqual(ShareInboxStorage.loadPendingShare()?.items.first?.text, "Salam")
         ShareInboxStorage.clearPendingShare()
         XCTAssertNil(ShareInboxStorage.loadPendingShare(), "the share stayed after it was taken")
+    }
+
+    /// KHANDAQ (task 14, DESIGN-media-albums.md 1.1): the photos and videos of a share go through the preview of the
+    /// chat it goes to; a document, an animation, a voice note and a text go as before.
+    func testThePhotosAndVideosOfAShareGoThroughThePreview() {
+        func file(_ name: String) -> ShareInboxItem {
+            return ShareInboxItem(type: .file, text: nil, fileName: name, relativePath: "inbox/" + name)
+        }
+        for name in ["IMG_1.jpg", "IMG_2.HEIC", "shot.png", "clip.mov", "clip.mp4"] {
+            XCTAssertTrue(ShareInboxStorage.isPhotoOrVideo(file(name)), name)
+        }
+        for name in ["paper.pdf", "notes.txt", "smile.gif", "voice.m4a", "archive.zip", "noext"] {
+            XCTAssertFalse(ShareInboxStorage.isPhotoOrVideo(file(name)), name)
+        }
+        XCTAssertFalse(ShareInboxStorage.isPhotoOrVideo(ShareInboxItem(type: .text, text: "IMG_1.jpg", fileName: "IMG_1.jpg",
+                                                                       relativePath: nil)))
+    }
+
+    /// Saved Messages keeps every file as it came; a photo or a video that is not in the inbox goes as before.
+    func testOnlyThePhotosAndVideosInTheInboxGoThroughThePreviewOfAChat() {
+        let items = ["IMG_1.jpg", "paper.pdf", "clip.mov"].map {
+            ShareInboxItem(type: .file, text: nil, fileName: $0, relativePath: "inbox/" + $0)
+        } + [ShareInboxItem(type: .file, text: nil, fileName: "gone.jpg", relativePath: nil)]
+        let inbox: (ShareInboxItem) -> String? = { $0.relativePath.map { "/inbox/" + $0 } }
+        XCTAssertEqual(ShareInboxStorage.throughPreview(items, toSavedMessages: false, at: inbox), [true, false, true, false])
+        XCTAssertEqual(ShareInboxStorage.throughPreview(items, toSavedMessages: true, at: inbox), [false, false, false, false])
+    }
+
+    /// The items of the preview are read out of the inbox before it is cleared: a photo's bytes, a video copied to a file
+    /// of its own (the preview removes the copy of an item it drops); one that cannot be read goes as a file, as before.
+    func testTheItemsOfThePreviewOutliveTheInbox() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("share-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: nil)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 3), format: format).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 3))
+        }
+        try XCTUnwrap(UIImageJPEGRepresentation(picture, 0.9)).write(to: folder.appendingPathComponent("IMG_1.jpg"))
+        try Data([0, 0, 0, 20]).write(to: folder.appendingPathComponent("clip.mov"))
+        try Data([1, 2, 3]).write(to: folder.appendingPathComponent("broken.jpg"))
+        let shared = ["IMG_1.jpg", "clip.mov", "broken.jpg"].map {
+            ShareInboxItem(type: .file, text: nil, fileName: $0, relativePath: $0)
+        }
+
+        let read = SharedMediaHandoff.previewItems(of: shared) { folder.appendingPathComponent($0.relativePath ?? "").path }
+        try FileManager.default.removeItem(at: folder)
+
+        XCTAssertEqual(read.items.count, 2)
+        XCTAssertEqual(read.unread.map { $0.fileName }, ["broken.jpg"], "a photo that cannot be read is lost")
+        guard case .image(let photo, let photoName)? = read.items.first else {
+            return XCTFail("no photo")
+        }
+        XCTAssertEqual(photoName, "IMG_1.jpg")
+        XCTAssertEqual(photo.size, CGSize(width: 4, height: 3))
+        guard case .video(let copy, let clipName) = read.items[1] else {
+            return XCTFail("no video")
+        }
+        XCTAssertEqual(clipName, "clip.mov")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path), "the video went with the inbox")
+        try? FileManager.default.removeItem(at: copy)
+    }
+
+    /// KHANDAQ (task 14, MED-14): a shared video over the limit is weighed as a picked one is and refused before the
+    /// preview, named, rather than sent as a file or made smaller after Send; one under it still goes to the preview.
+    func testASharedVideoOverTheLimitIsRefusedAsAPickedOne() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("share-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: nil)
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let bytes = VideoSendPreprocessor.maxInputBytes + 1
+        // Of that length without its bytes: a sparse file.
+        for name in ["big.mov", "huge.mp4"] {
+            let url = folder.appendingPathComponent(name)
+            XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.truncate(atOffset: UInt64(bytes))
+            try handle.close()
+        }
+        try Data([0, 0, 0, 20]).write(to: folder.appendingPathComponent("clip.mov"))
+        let shared = ["big.mov", "clip.mov", "huge.mp4"].map {
+            ShareInboxItem(type: .file, text: nil, fileName: $0, relativePath: $0)
+        }
+
+        let read = SharedMediaHandoff.previewItems(of: shared) { folder.appendingPathComponent($0.relativePath ?? "").path }
+
+        XCTAssertEqual(read.refusal, .fileTooLarge(name: "big.mov", bytes: bytes), "the first video over the limit is not named")
+        XCTAssertEqual(read.unread.map { $0.fileName }, [], "a video over the limit goes as a file")
+        XCTAssertEqual(read.items.count, 1)
+        guard case .video(let copy, let name)? = read.items.first else {
+            return XCTFail("the video under the limit did not go to the preview")
+        }
+        XCTAssertEqual(name, "clip.mov")
+        try? FileManager.default.removeItem(at: copy)
+    }
+
+    /// What waits for a chat keeps why a shared video was refused, the first one, and a refusal alone waits too: the chat
+    /// says it once it is on screen.
+    func testTheHandoffKeepsWhyAVideoWasRefused() throws {
+        let handoff = SharedMediaHandoff()
+        let tooLarge = VideoSendError.fileTooLarge(name: "big.mov", bytes: 600_000_000)
+        handoff.hand([], toChat: "nothing")
+        XCTAssertNil(handoff.take(forChat: "nothing"), "nothing to say waits")
+        handoff.hand([], problem: tooLarge, toChat: "alone")
+        let alone = try XCTUnwrap(handoff.take(forChat: "alone"), "a refusal alone does not wait")
+        XCTAssertEqual(alone.items.count, 0)
+        XCTAssertEqual(alone.problem as? VideoSendError, tooLarge)
+        handoff.hand([.image(UIImage(), fileName: "a.jpg")], problem: tooLarge, toChat: "both")
+        handoff.hand([.image(UIImage(), fileName: "b.jpg")], problem: VideoSendError.noRoom(name: "c.mov"), toChat: "both")
+        let both = try XCTUnwrap(handoff.take(forChat: "both"))
+        XCTAssertEqual(both.items.count, 2)
+        XCTAssertEqual(both.problem as? VideoSendError, tooLarge, "a later refusal took the place of the first")
+    }
+
+    /// The share extension takes twenty photos, videos and files at once, as the attach sheet does.
+    func testTheShareExtensionTakesTwenty() throws {
+        let plugIns = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
+        let info = try XCTUnwrap(NSDictionary(contentsOf: plugIns.appendingPathComponent("shareextension.appex/Info.plist")),
+                                 "no share extension in the app")
+        let attributes = (info["NSExtension"] as? [String: Any])?["NSExtensionAttributes"] as? [String: Any]
+        let rule = try XCTUnwrap(attributes?["NSExtensionActivationRule"] as? [String: Any])
+        for key in ["NSExtensionActivationSupportsImageWithMaxCount", "NSExtensionActivationSupportsMovieWithMaxCount",
+                    "NSExtensionActivationSupportsFileWithMaxCount"] {
+            XCTAssertEqual(rule[key] as? Int, 20, key)
+        }
     }
 
     /// Texts, a page link, a file that answers under a text type (a .txt from Files) and a picture as

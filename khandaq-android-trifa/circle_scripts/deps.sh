@@ -92,7 +92,11 @@ _VPX_ANDROID_PATCH_HASH_="4a2f4ac18136b794294fc9c8f32aafd697f7709710945705f641eb
 export ASAN_CLANG_FLAGS=" "
 
 ## set this to make c-toxcore log more verbose -------------
-export DEBUG_TOXCORE_LOGGING=" -DMIN_LOGGER_LEVEL=1 "
+# KHANDAQ (power, task 10): WARNING and up only (0 TRACE, 1 DEBUG, 2 INFO, 3 WARNING, 4 ERROR). At 1 every toxcore
+# debug line was formatted and handed over JNI as three Java strings, on the tox_iterate thread, to
+# MainActivity.android_tox_log_cb_method, which drops it (CTOXCORE_NATIVE_LOGGING is a compile-time false).
+# Set 1 for a local debugging build only.
+export DEBUG_TOXCORE_LOGGING=" -DMIN_LOGGER_LEVEL=3 "
 ## set this to make c-toxcore log more verbose -------------
 
 #_HOME2_=$(dirname $0)
@@ -541,6 +545,18 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_ngc_chroma
 # the libvpx CVE backport is applied here rather than committed. Fail-fast: a silent skip means an
 # .so built without the fix while the build reports success.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_audio_length.py toxav/audio.c || exit 1 ; cd "$_s_"
+# KHANDAQ (C1, audio loss concealment): a lost audio packet is decoded from the in-band FEC copy the next one
+# carries, and that packet is played instead of dropped. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_audio_conceal.py toxav || exit 1 ; cd "$_s_"
+# KHANDAQ (C2, VP8 rate control): the VP8 encoder is given its time in its own units (0.1 ms), so its rate
+# control meets the bitrate; Android keeps cpu-used 16. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_vp8_rate.py toxav || exit 1 ; cd "$_s_"
+# KHANDAQ (C3, video keyframe recovery): a damaged H264 frame is not decoded until a whole IDR (1.5 s at most),
+# and the sender is asked for a keyframe. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_keyframe_wait.py toxav || exit 1 ; cd "$_s_"
 # KHANDAQ (join by ID): a friend's invite can finish a join by group ID — Messenger.c stops dropping it,
 # and gc_accept_invite() replaces the chat no peer has answered. The iOS copy of toxcore carries the
 # same change. Fail-fast, like the patches above.
@@ -564,6 +580,17 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_ipv6_mtu.py t
 # own id, and a kept copy of what then comes in order goes. The sending side is apply_khandaq_media_resend.py
 # (#201) above. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc held broadcasts, inbox #75 and #78): a private message sent to a group member around a new handshake is
+# not lost, and late copies of handshake datagrams no longer hold up a member that joins. A broadcast from a peer not
+# yet confirmed is kept until it is, the messages a new handshake left unacknowledged go again after our peer info, a
+# late copy of a handshake request no longer resets the connection, a late copy of the response no longer sets the
+# receive id back, and a packet held in the send array counts as sent. KHANDAQ (gc held broadcasts, custom packets):
+# the custom packets a new handshake left unacknowledged go again too, of the types whose receivers take a copy as
+# they took the first. KHANDAQ (gc held broadcasts, private message length): a private message of 1372 bytes is taken.
+# KHANDAQ (gc held broadcasts, fragment ids): a packet in fragments that does not fit leaves the next message id whole.
+# Runs right after the receive gap patch, whose text it leaves as it is. The desktop and iOS copies of toxcore carry
+# the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_held_broadcasts.py toxcore || exit 1 ; cd "$_s_"
 # KHANDAQ (0.2.60, group roaming): a group member whose address changes (Wi-Fi to mobile data) gets what
 # we send it at its new address within seconds. It was sent everything at the old address until it
 # timed us out a minute later, as its packets from the new one kept the connection direct. Nothing
@@ -571,6 +598,33 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py t
 # patches above.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_roaming.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_tcp_relays.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (wave 2, C2): toxcore counts the stalls of each TCP relay across its own reconnects, and the app
+# can drop a relay that stalled twice within 600 s and carries no friend, so that relays that freeze do
+# not keep the 3 onion slots for good. Nothing changes on the wire. The desktop and iOS copies of
+# toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_tcp_stalls.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc deferred invite): a member restored from its save (a founder that restarted, say) stayed
+# connecting with a member that had just joined, which dropped its invite request. The newcomer now keeps the
+# request until the peer pings it or 15 s pass, and the restored member sends it again after its state. Nothing
+# new goes on the wire. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches
+# above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_deferred_invite.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc oob handshake): group members that reach each other only through a TCP relay never connected: after a
+# handshake request sent out of band the requester numbered its acknowledgement 1, which the peer dropped as a copy of
+# the request. What goes after such a request is numbered from 2 now, and an old requester's acknowledgement numbered 1
+# is taken; and a saved peer that came back without an address keeps the one we had. Nothing new goes on the wire. The
+# desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_oob_handshake.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (PWR-01, prompt ack): net_crypto acknowledges a lossless packet that comes at a slow pace in the pass that
+# takes it, not with the request of every second: a text no longer waits up to 1 s for its acknowledgement, and its
+# sender for the receipt. Nothing changes on the wire. The desktop and iOS copies of toxcore carry the same change.
+# Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_net_crypto_ack.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (PWR-01, quiet connection): a friend at rest is sent a request packet every 3 s, not every second, while
+# nothing is missing either way, no call goes and no loss was seen within 60 s. Nothing changes on the wire. It runs
+# after the prompt ack, whose acknowledgement it counts. The desktop and iOS copies of toxcore carry the same change.
+# Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_net_crypto_quiet.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && if [ -n "$KHQ201_INSTRUMENT" ]; then python3 /root/work/patches/apply_khandaq_201_instrument.py toxcore/group_connection.c || exit 1; fi ; cd "$_s_"
 
 # ------ set c-toxcore git commit hash ------
@@ -1170,6 +1224,18 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_ngc_chroma
 # the libvpx CVE backport is applied here rather than committed. Fail-fast: a silent skip means an
 # .so built without the fix while the build reports success.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_audio_length.py toxav/audio.c || exit 1 ; cd "$_s_"
+# KHANDAQ (C1, audio loss concealment): a lost audio packet is decoded from the in-band FEC copy the next one
+# carries, and that packet is played instead of dropped. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_audio_conceal.py toxav || exit 1 ; cd "$_s_"
+# KHANDAQ (C2, VP8 rate control): the VP8 encoder is given its time in its own units (0.1 ms), so its rate
+# control meets the bitrate; Android keeps cpu-used 16. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_vp8_rate.py toxav || exit 1 ; cd "$_s_"
+# KHANDAQ (C3, video keyframe recovery): a damaged H264 frame is not decoded until a whole IDR (1.5 s at most),
+# and the sender is asked for a keyframe. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_keyframe_wait.py toxav || exit 1 ; cd "$_s_"
 # KHANDAQ (join by ID): a friend's invite can finish a join by group ID — Messenger.c stops dropping it,
 # and gc_accept_invite() replaces the chat no peer has answered. The iOS copy of toxcore carries the
 # same change. Fail-fast, like the patches above.
@@ -1193,6 +1259,17 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_ipv6_mtu.py t
 # own id, and a kept copy of what then comes in order goes. The sending side is apply_khandaq_media_resend.py
 # (#201) above. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc held broadcasts, inbox #75 and #78): a private message sent to a group member around a new handshake is
+# not lost, and late copies of handshake datagrams no longer hold up a member that joins. A broadcast from a peer not
+# yet confirmed is kept until it is, the messages a new handshake left unacknowledged go again after our peer info, a
+# late copy of a handshake request no longer resets the connection, a late copy of the response no longer sets the
+# receive id back, and a packet held in the send array counts as sent. KHANDAQ (gc held broadcasts, custom packets):
+# the custom packets a new handshake left unacknowledged go again too, of the types whose receivers take a copy as
+# they took the first. KHANDAQ (gc held broadcasts, private message length): a private message of 1372 bytes is taken.
+# KHANDAQ (gc held broadcasts, fragment ids): a packet in fragments that does not fit leaves the next message id whole.
+# Runs right after the receive gap patch, whose text it leaves as it is. The desktop and iOS copies of toxcore carry
+# the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_held_broadcasts.py toxcore || exit 1 ; cd "$_s_"
 # KHANDAQ (0.2.60, group roaming): a group member whose address changes (Wi-Fi to mobile data) gets what
 # we send it at its new address within seconds. It was sent everything at the old address until it
 # timed us out a minute later, as its packets from the new one kept the connection direct. Nothing
@@ -1200,6 +1277,33 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py t
 # patches above.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_roaming.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_tcp_relays.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (wave 2, C2): toxcore counts the stalls of each TCP relay across its own reconnects, and the app
+# can drop a relay that stalled twice within 600 s and carries no friend, so that relays that freeze do
+# not keep the 3 onion slots for good. Nothing changes on the wire. The desktop and iOS copies of
+# toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_tcp_stalls.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc deferred invite): a member restored from its save (a founder that restarted, say) stayed
+# connecting with a member that had just joined, which dropped its invite request. The newcomer now keeps the
+# request until the peer pings it or 15 s pass, and the restored member sends it again after its state. Nothing
+# new goes on the wire. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches
+# above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_deferred_invite.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc oob handshake): group members that reach each other only through a TCP relay never connected: after a
+# handshake request sent out of band the requester numbered its acknowledgement 1, which the peer dropped as a copy of
+# the request. What goes after such a request is numbered from 2 now, and an old requester's acknowledgement numbered 1
+# is taken; and a saved peer that came back without an address keeps the one we had. Nothing new goes on the wire. The
+# desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_oob_handshake.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (PWR-01, prompt ack): net_crypto acknowledges a lossless packet that comes at a slow pace in the pass that
+# takes it, not with the request of every second: a text no longer waits up to 1 s for its acknowledgement, and its
+# sender for the receipt. Nothing changes on the wire. The desktop and iOS copies of toxcore carry the same change.
+# Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_net_crypto_ack.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (PWR-01, quiet connection): a friend at rest is sent a request packet every 3 s, not every second, while
+# nothing is missing either way, no call goes and no loss was seen within 60 s. Nothing changes on the wire. It runs
+# after the prompt ack, whose acknowledgement it counts. The desktop and iOS copies of toxcore carry the same change.
+# Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_net_crypto_quiet.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && if [ -n "$KHQ201_INSTRUMENT" ]; then python3 /root/work/patches/apply_khandaq_201_instrument.py toxcore/group_connection.c || exit 1; fi ; cd "$_s_"
 
 # ------ set c-toxcore git commit hash ------
@@ -1800,6 +1904,18 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_ngc_chroma
 # the libvpx CVE backport is applied here rather than committed. Fail-fast: a silent skip means an
 # .so built without the fix while the build reports success.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_audio_length.py toxav/audio.c || exit 1 ; cd "$_s_"
+# KHANDAQ (C1, audio loss concealment): a lost audio packet is decoded from the in-band FEC copy the next one
+# carries, and that packet is played instead of dropped. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_audio_conceal.py toxav || exit 1 ; cd "$_s_"
+# KHANDAQ (C2, VP8 rate control): the VP8 encoder is given its time in its own units (0.1 ms), so its rate
+# control meets the bitrate; Android keeps cpu-used 16. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_vp8_rate.py toxav || exit 1 ; cd "$_s_"
+# KHANDAQ (C3, video keyframe recovery): a damaged H264 frame is not decoded until a whole IDR (1.5 s at most),
+# and the sender is asked for a keyframe. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_keyframe_wait.py toxav || exit 1 ; cd "$_s_"
 # KHANDAQ (join by ID): a friend's invite can finish a join by group ID — Messenger.c stops dropping it,
 # and gc_accept_invite() replaces the chat no peer has answered. The iOS copy of toxcore carries the
 # same change. Fail-fast, like the patches above.
@@ -1823,6 +1939,17 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_ipv6_mtu.py t
 # own id, and a kept copy of what then comes in order goes. The sending side is apply_khandaq_media_resend.py
 # (#201) above. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc held broadcasts, inbox #75 and #78): a private message sent to a group member around a new handshake is
+# not lost, and late copies of handshake datagrams no longer hold up a member that joins. A broadcast from a peer not
+# yet confirmed is kept until it is, the messages a new handshake left unacknowledged go again after our peer info, a
+# late copy of a handshake request no longer resets the connection, a late copy of the response no longer sets the
+# receive id back, and a packet held in the send array counts as sent. KHANDAQ (gc held broadcasts, custom packets):
+# the custom packets a new handshake left unacknowledged go again too, of the types whose receivers take a copy as
+# they took the first. KHANDAQ (gc held broadcasts, private message length): a private message of 1372 bytes is taken.
+# KHANDAQ (gc held broadcasts, fragment ids): a packet in fragments that does not fit leaves the next message id whole.
+# Runs right after the receive gap patch, whose text it leaves as it is. The desktop and iOS copies of toxcore carry
+# the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_held_broadcasts.py toxcore || exit 1 ; cd "$_s_"
 # KHANDAQ (0.2.60, group roaming): a group member whose address changes (Wi-Fi to mobile data) gets what
 # we send it at its new address within seconds. It was sent everything at the old address until it
 # timed us out a minute later, as its packets from the new one kept the connection direct. Nothing
@@ -1830,6 +1957,33 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py t
 # patches above.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_roaming.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_tcp_relays.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (wave 2, C2): toxcore counts the stalls of each TCP relay across its own reconnects, and the app
+# can drop a relay that stalled twice within 600 s and carries no friend, so that relays that freeze do
+# not keep the 3 onion slots for good. Nothing changes on the wire. The desktop and iOS copies of
+# toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_tcp_stalls.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc deferred invite): a member restored from its save (a founder that restarted, say) stayed
+# connecting with a member that had just joined, which dropped its invite request. The newcomer now keeps the
+# request until the peer pings it or 15 s pass, and the restored member sends it again after its state. Nothing
+# new goes on the wire. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches
+# above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_deferred_invite.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc oob handshake): group members that reach each other only through a TCP relay never connected: after a
+# handshake request sent out of band the requester numbered its acknowledgement 1, which the peer dropped as a copy of
+# the request. What goes after such a request is numbered from 2 now, and an old requester's acknowledgement numbered 1
+# is taken; and a saved peer that came back without an address keeps the one we had. Nothing new goes on the wire. The
+# desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_oob_handshake.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (PWR-01, prompt ack): net_crypto acknowledges a lossless packet that comes at a slow pace in the pass that
+# takes it, not with the request of every second: a text no longer waits up to 1 s for its acknowledgement, and its
+# sender for the receipt. Nothing changes on the wire. The desktop and iOS copies of toxcore carry the same change.
+# Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_net_crypto_ack.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (PWR-01, quiet connection): a friend at rest is sent a request packet every 3 s, not every second, while
+# nothing is missing either way, no call goes and no loss was seen within 60 s. Nothing changes on the wire. It runs
+# after the prompt ack, whose acknowledgement it counts. The desktop and iOS copies of toxcore carry the same change.
+# Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_net_crypto_quiet.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && if [ -n "$KHQ201_INSTRUMENT" ]; then python3 /root/work/patches/apply_khandaq_201_instrument.py toxcore/group_connection.c || exit 1; fi ; cd "$_s_"
 
 # ------ set c-toxcore git commit hash ------
@@ -2276,6 +2430,18 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_ngc_chroma
 # the libvpx CVE backport is applied here rather than committed. Fail-fast: a silent skip means an
 # .so built without the fix while the build reports success.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_audio_length.py toxav/audio.c || exit 1 ; cd "$_s_"
+# KHANDAQ (C1, audio loss concealment): a lost audio packet is decoded from the in-band FEC copy the next one
+# carries, and that packet is played instead of dropped. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_audio_conceal.py toxav || exit 1 ; cd "$_s_"
+# KHANDAQ (C2, VP8 rate control): the VP8 encoder is given its time in its own units (0.1 ms), so its rate
+# control meets the bitrate; Android keeps cpu-used 16. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_vp8_rate.py toxav || exit 1 ; cd "$_s_"
+# KHANDAQ (C3, video keyframe recovery): a damaged H264 frame is not decoded until a whole IDR (1.5 s at most),
+# and the sender is asked for a keyframe. The desktop copy of toxcore carries the same text
+# (scripts/check-toxav-calls.py). Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_toxav_keyframe_wait.py toxav || exit 1 ; cd "$_s_"
 # KHANDAQ (join by ID): a friend's invite can finish a join by group ID — Messenger.c stops dropping it,
 # and gc_accept_invite() replaces the chat no peer has answered. The iOS copy of toxcore carries the
 # same change. Fail-fast, like the patches above.
@@ -2299,6 +2465,17 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_ipv6_mtu.py t
 # own id, and a kept copy of what then comes in order goes. The sending side is apply_khandaq_media_resend.py
 # (#201) above. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc held broadcasts, inbox #75 and #78): a private message sent to a group member around a new handshake is
+# not lost, and late copies of handshake datagrams no longer hold up a member that joins. A broadcast from a peer not
+# yet confirmed is kept until it is, the messages a new handshake left unacknowledged go again after our peer info, a
+# late copy of a handshake request no longer resets the connection, a late copy of the response no longer sets the
+# receive id back, and a packet held in the send array counts as sent. KHANDAQ (gc held broadcasts, custom packets):
+# the custom packets a new handshake left unacknowledged go again too, of the types whose receivers take a copy as
+# they took the first. KHANDAQ (gc held broadcasts, private message length): a private message of 1372 bytes is taken.
+# KHANDAQ (gc held broadcasts, fragment ids): a packet in fragments that does not fit leaves the next message id whole.
+# Runs right after the receive gap patch, whose text it leaves as it is. The desktop and iOS copies of toxcore carry
+# the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_held_broadcasts.py toxcore || exit 1 ; cd "$_s_"
 # KHANDAQ (0.2.60, group roaming): a group member whose address changes (Wi-Fi to mobile data) gets what
 # we send it at its new address within seconds. It was sent everything at the old address until it
 # timed us out a minute later, as its packets from the new one kept the connection direct. Nothing
@@ -2306,6 +2483,33 @@ cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_recv_gap.py t
 # patches above.
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_roaming.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_tcp_relays.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (wave 2, C2): toxcore counts the stalls of each TCP relay across its own reconnects, and the app
+# can drop a relay that stalled twice within 600 s and carries no friend, so that relays that freeze do
+# not keep the 3 onion slots for good. Nothing changes on the wire. The desktop and iOS copies of
+# toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_tcp_stalls.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc deferred invite): a member restored from its save (a founder that restarted, say) stayed
+# connecting with a member that had just joined, which dropped its invite request. The newcomer now keeps the
+# request until the peer pings it or 15 s pass, and the restored member sends it again after its state. Nothing
+# new goes on the wire. The desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches
+# above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_deferred_invite.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (gc oob handshake): group members that reach each other only through a TCP relay never connected: after a
+# handshake request sent out of band the requester numbered its acknowledgement 1, which the peer dropped as a copy of
+# the request. What goes after such a request is numbered from 2 now, and an old requester's acknowledgement numbered 1
+# is taken; and a saved peer that came back without an address keeps the one we had. Nothing new goes on the wire. The
+# desktop and iOS copies of toxcore carry the same change. Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_gc_oob_handshake.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (PWR-01, prompt ack): net_crypto acknowledges a lossless packet that comes at a slow pace in the pass that
+# takes it, not with the request of every second: a text no longer waits up to 1 s for its acknowledgement, and its
+# sender for the receipt. Nothing changes on the wire. The desktop and iOS copies of toxcore carry the same change.
+# Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_net_crypto_ack.py toxcore || exit 1 ; cd "$_s_"
+# KHANDAQ (PWR-01, quiet connection): a friend at rest is sent a request packet every 3 s, not every second, while
+# nothing is missing either way, no call goes and no loss was seen within 60 s. Nothing changes on the wire. It runs
+# after the prompt ack, whose acknowledgement it counts. The desktop and iOS copies of toxcore carry the same change.
+# Fail-fast, like the patches above.
+cd "$_s_"/c-toxcore && python3 /root/work/patches/apply_khandaq_net_crypto_quiet.py toxcore || exit 1 ; cd "$_s_"
 cd "$_s_"/c-toxcore && if [ -n "$KHQ201_INSTRUMENT" ]; then python3 /root/work/patches/apply_khandaq_201_instrument.py toxcore/group_connection.c || exit 1; fi ; cd "$_s_"
 
 # ------ set c-toxcore git commit hash ------

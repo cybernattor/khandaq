@@ -7,9 +7,11 @@
 
 #import "OCTToxConstants.h"
 #import "OCTGroupContactExchange.h"
+#import "OCTGroupPhoto.h"
 
 @class OCTChat;
 @class OCTMessageAbstract;
+@class OCTOnlineSeenMember;
 @class RLMResults;
 
 FOUNDATION_EXPORT NSNotificationName const kOCTGroupConnectionStatusChangeNotification;
@@ -96,6 +98,13 @@ didReceiveInviteFromFriendNumber:(OCTToxFriendNumber)friendNumber
 
 - (RLMResults *)peersForChat:(OCTChat *)chat;
 
+/**
+ * KHANDAQ (inbox #50): the members this device knew in the group, by their key in it (OCTGroupMember): the ones
+ * toxcore lists now (also in peersForChat:) and the ones it does not. After a start toxcore lists only the members
+ * that have reconnected; the others are offline. A member that left, and you, are not among them.
+ */
+- (RLMResults *)knownMembersForChat:(OCTChat *)chat;
+
 - (void)refreshPeersForChat:(OCTChat *)chat;
 
 // KHANDAQ (#25): force an immediate reconnect of a stalled group when its chat is opened.
@@ -113,6 +122,38 @@ didReceiveInviteFromFriendNumber:(OCTToxFriendNumber)friendNumber
                                                password:(nullable NSString *)password
                                                   error:(NSError **)error;
 
+/**
+ * KHANDAQ (GRP-10, docs/GROUP-SETTINGS.md section 4, rules 8 and 9.1): Join (`typedPassword` nil) or Join with a password
+ * on an invitation. It is taken with what was typed, its white space around taken off, else with the password kept for
+ * the group (a join of it by its ID that waits for its first sync), else with none. A password past 32 bytes takes
+ * nothing: nil with OCTToxErrorGroupInviteAcceptTooLong.
+ */
+- (nullable OCTChat *)joinGroupInviteFromFriendNumber:(OCTToxFriendNumber)friendNumber
+                                           inviteData:(NSData *)inviteData
+                                            groupName:(nullable NSString *)groupName
+                                        typedPassword:(nullable NSString *)typedPassword
+                                                error:(NSError **)error;
+
+/// KHANDAQ (GRP-10, section 4, rules 6 and 9.2): whether Enter password is offered for the chat's group now: its
+/// members refused it for its password last, and it never synced on this device, or it is public.
+- (BOOL)groupOffersPasswordEntryForChat:(OCTChat *)chat;
+
+/// KHANDAQ (GRP-10, section 4, rule 6): whether Enter password joins the group as a new member: this device synced
+/// it. The history stays, the role does not; the person is told so before.
+- (BOOL)groupPasswordEntryRejoinsAsNewMemberForChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (GRP-10, section 4, rules 6 and 9.3): Enter password. Leaves the instance this device has of the group and
+ * joins the group by its ID with the password typed, white space around it taken off, which is kept beside the chat
+ * id; an invitation into the group is taken by itself with it then. NO with an error when it is not offered, empty or
+ * past 32 bytes, or when toxcore refuses the join.
+ */
+- (BOOL)enterGroupPassword:(NSString *)typedPassword forChat:(OCTChat *)chat error:(NSError **)error;
+
+/// KHANDAQ (GRP-10, section 4, rule 9.4): while a join of the group by its ID after Enter password waits for an
+/// invitation, the key of the contact whose invitation was taken last ("" when there was none); nil when none waits.
+- (nullable NSString *)groupPasswordJoinInviterKeyForChat:(OCTChat *)chat;
+
 - (BOOL)inviteFriendWithNumber:(OCTToxFriendNumber)friendNumber
                  toGroupNumber:(OCTToxGroupNumber)groupNumber
                          error:(NSError **)error;
@@ -129,6 +170,77 @@ didReceiveInviteFromFriendNumber:(OCTToxFriendNumber)friendNumber
           successBlock:(void (^)(OCTMessageAbstract *message))successBlock
           failureBlock:(void (^)(NSError *error))failureBlock;
 
+/**
+ * KHANDAQ (28.11.2026): as sendFileAtPath:toChat:moveToUploads:successBlock:failureBlock:, for a file sent as a reply.
+ * `replyHeader` is the header a text reply carries, with an empty body: the file's message keeps it, and the group
+ * gets it in packet 0x45 each time the file starts (its live packet or its BEGIN). nil, or one that is not a reply
+ * header, sends the file as before.
+ */
+- (void)sendFileAtPath:(NSString *)filePath
+                toChat:(OCTChat *)chat
+          moveToUploads:(BOOL)moveToUploads
+           replyHeader:(nullable NSString *)replyHeader
+          successBlock:(void (^)(OCTMessageAbstract *message))successBlock
+          failureBlock:(void (^)(NSError *error))failureBlock;
+
+/**
+ * KHANDAQ (inbox #77): as sendFileAtPath:toChat:moveToUploads:replyHeader:successBlock:failureBlock:, and
+ * `offeredBlock` runs on the main queue, with the file's message, once this send handed the file's offer to toxcore:
+ * its single packet, or the BEGIN of a file in chunks, before the chunks and before successBlock. A member takes a text
+ * of the file's author that comes 0 to 5 s after the offer for its caption, so a caption sent from here stays with the
+ * file however long its chunks take. It does not run for a file that waits for the group (successBlock runs at once
+ * then), for a file refused on the spot, for one that stops before its offer went, or once the chat or the message
+ * has been removed.
+ */
+- (void)sendFileAtPath:(NSString *)filePath
+                toChat:(OCTChat *)chat
+          moveToUploads:(BOOL)moveToUploads
+           replyHeader:(nullable NSString *)replyHeader
+          offeredBlock:(nullable void (^)(OCTMessageAbstract *message))offeredBlock
+          successBlock:(void (^)(OCTMessageAbstract *message))successBlock
+          failureBlock:(void (^)(NSError *error))failureBlock;
+
+/**
+ * KHANDAQ (media albums, DESIGN-media-albums.md 2.5): as
+ * sendFileAtPath:toChat:moveToUploads:replyHeader:offeredBlock:successBlock:failureBlock:, with the 32-byte id the file
+ * goes with: `msgIdHex`, 64 hex, the item's album tag. nil, or one of another length, makes a random id, as before.
+ */
+- (void)sendFileAtPath:(NSString *)filePath
+                toChat:(OCTChat *)chat
+          moveToUploads:(BOOL)moveToUploads
+           replyHeader:(nullable NSString *)replyHeader
+              msgIdHex:(nullable NSString *)msgIdHex
+          offeredBlock:(nullable void (^)(OCTMessageAbstract *message))offeredBlock
+          successBlock:(void (^)(OCTMessageAbstract *message))successBlock
+          failureBlock:(void (^)(NSError *error))failureBlock;
+
+/**
+ * KHANDAQ (wave 1, 30.11.2026): the caption of several photos or videos sent at once, as Android writes it
+ * (MediaSendPreviewHelper.writeWaitingGroupCaption, GroupCaptionHold). Its rows are written now, waiting for the
+ * group, the first one flagged as the caption, so that it stands under its file in the sender's feed at once. They are
+ * held: no flush of the group sends them until -releaseHeldGroupMessagesWithIdentifiers:inChat: lets them go, once
+ * their file's offer went. The hold is kept in memory only: after a restart the rows go with the group's next flush.
+ * `parts` are the texts of the caption in order, each within one group message. Returns the unique identifiers of the
+ * rows written, in order; nil when none could be. Main queue.
+ */
+- (nullable NSArray<NSString *> *)addHeldGroupCaptionWithParts:(NSArray<NSString *> *)parts toChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (wave 1, 30.11.2026): lets rows held by -addHeldGroupCaptionWithParts:toChat: go. They are sent now when the
+ * group can take them and wait for it otherwise; either way the away contacts wake for them, as for a text sent now.
+ * Identifiers that are not held are left as they are. Main queue.
+ */
+- (void)releaseHeldGroupMessagesWithIdentifiers:(NSArray<NSString *> *)identifiers inChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (media albums, DESIGN-media-albums.md 5.6): as -releaseHeldGroupMessagesWithIdentifiers:inChat:, and
+ * `wakeAway` says whether the away contacts wake for the rows let go. The caption of an album wakes nobody: the wake of
+ * its item 0 carried it. Main queue.
+ */
+- (void)releaseHeldGroupMessagesWithIdentifiers:(NSArray<NSString *> *)identifiers
+                                         inChat:(OCTChat *)chat
+                                       wakeAway:(BOOL)wakeAway;
+
 - (void)removeAllMessagesInChat:(OCTChat *)chat removeChat:(BOOL)removeChat leaveGroup:(BOOL)leaveGroup;
 
 - (NSUInteger)removeGroupSystemMessagesInChat:(OCTChat *)chat;
@@ -140,6 +252,9 @@ didReceiveInviteFromFriendNumber:(OCTToxFriendNumber)friendNumber
  * proved a row that is probably already on screen wearing the "sender not verified" marker. The
  * verdict is not part of the message object, so no Realm notification fires for it — an open chat
  * has to be told to ask again. Declared here as well so the UI layer can observe it.
+ *
+ * KHANDAQ (inbox #72): posted the same way when the author's live copy has proved such a row
+ * (-isGroupMessageAttributable:inChat:).
  */
 extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 
@@ -153,6 +268,7 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
  *
  * @return NO whenever the claim is merely unproved, which is every message until both sides run a
  *         client that announces a signing key. "Unproved" is not "forged": the UI says so in words.
+ *         NO too for a row only the author's live copy proved (inbox #72): that is no signature.
  */
 - (BOOL)isGroupMessageAuthorVerified:(nullable OCTMessageAbstract *)message inChat:(nullable OCTChat *)chat;
 
@@ -168,12 +284,19 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
  * The row itself is kept — discarding it would lose real history whenever a peer loses its key — but
  * the caller must render it as relayed content of unknown authorship.
  *
- * CONSERVATIVE COMPARED WITH ANDROID, deliberately and in the safe direction. Android also knows
- * whether the peer that RELAYED the row was the author (it stores the syncer pubkey) and keeps the
- * name in that case, because the transport authenticated it. iOS does not store the syncer, so it
- * passes NO and withholds the name there too. That case is rare — an author present enough to relay
- * has just announced, which refreshes their key and takes them out of the stale window — and
- * withholding a name is never the unsafe answer.
+ * KHANDAQ (inbox #72, K-01): YES as well once the author's live copy proved the row: a live text
+ * toxcore took from the peer with the key the row claims, with its message id and exact words. A
+ * row under a key that was ours stays NO.
+ *
+ * KHANDAQ (inbox #88): and once the author's own peer served the row as history (syncerIsAuthor, as
+ * Android and the desktop name it): a text by its message id and exact words, a file only for the row
+ * that copy made. The row does not say who relayed it, so the sync stores that proof when the copy
+ * comes (OCTNgcSignedHistory). A copy another member relays stays NO, as before.
+ *
+ * KHANDAQ (05.12.2026, K-01, docs/DESIGN-history-new-members.md rule 28): and NO for every other relayed row that
+ * nothing proved, also of an author who never announced a signing key (an older client, or the desktop): such a row was
+ * named for the author its relaying member claimed. A row stored before this rule takes the name as any row does, once
+ * one of the proofs is recorded for it.
  */
 - (BOOL)isGroupMessageAttributable:(nullable OCTMessageAbstract *)message inChat:(nullable OCTChat *)chat;
 
@@ -191,19 +314,142 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 
 - (uint32_t)groupSelfPeerIdForChat:(OCTChat *)chat;
 
+/**
+ * KHANDAQ (28.11.2026, the tap on a quote): your own public key in the group (NGC keys are per group), in hex; nil while
+ * toxcore does not have the group. A reply to your own message names you by its tail, as Android and the desktop do.
+ */
+- (nullable NSString *)groupSelfPublicKeyForChat:(OCTChat *)chat;
+
 - (BOOL)setGroupSelfPeerName:(NSString *)name forChat:(OCTChat *)chat error:(NSError **)error;
 
 - (BOOL)cancelGroupFileTransferForMessage:(OCTMessageAbstract *)message error:(NSError **)error;
 
+/**
+ * KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 2): whether a file of a member that comes in chunks comes by
+ * itself, as the downloads rule of the app says (a file of Khandaq Community: yes, held there); asked on the main thread
+ * at its BEGIN. nil takes every file, as before. One not taken keeps nothing, and its row waits for a tap
+ * (fetchGroupFileForMessage:error:) with its size.
+ */
+@property (nonatomic, copy, nullable) BOOL (^groupFileComesByItself)(OCTChat *_Nonnull chat,
+                                                                     NSString *_Nonnull fileName,
+                                                                     OCTToxFileSize fileSize);
+
+/**
+ * KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 3): the notice for old members of a member's file of v2.
+ * largeFileNoticeNamed hears that a BEGIN of v2 named it, by its hash, on the main thread, whether the file is taken or
+ * not. largeFileNoticeFate answers for a member's text (its sender's key in upper case, when it came): shown, hidden,
+ * or held for its BEGIN, when it is asked again noticeHoldMs later with `released`; `synced` for one history sync
+ * brings. nil shows every text, as before.
+ */
+@property (nonatomic, copy, nullable) void (^largeFileNoticeNamed)(OCTChat *_Nonnull chat,
+                                                                   NSString *_Nonnull senderPublicKeyHex,
+                                                                   NSData *_Nonnull noticeHash);
+@property (nonatomic, copy, nullable) NSInteger (^largeFileNoticeFate)(OCTChat *_Nonnull chat,
+                                                                       NSString *_Nonnull senderPublicKeyHex,
+                                                                       NSString *_Nonnull text,
+                                                                       int64_t textAtMs,
+                                                                       BOOL synced,
+                                                                       BOOL released);
+
+/**
+ * KHANDAQ (PWR-01 step 4, inbox #87): whether a member's text holds toxcore's pace (OCTTox holdToxcorePace), asked on
+ * the main thread for each text that comes, after its drops (a group being left, our own echo, a blocked member, a
+ * notice hidden or held): the text, our key and our name in the group (nil when toxcore cannot say), whether the
+ * group is private (YES when toxcore cannot say, as on Android) and whether the text came to us alone. No other
+ * callback of a group holds the pace (OCTTox). nil: no text holds it.
+ */
+@property (nonatomic, copy, nullable) BOOL (^groupMessageHoldsPace)(NSString *_Nonnull text,
+                                                                    NSString *_Nullable selfPublicKeyHex,
+                                                                    NSString *_Nullable selfName,
+                                                                    BOOL privateGroup,
+                                                                    BOOL privateMessage);
+
+/**
+ * KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 3): a file of ours over 200 MiB goes as v2 while
+ * largeFileV2Send is on (the app's LargeFileRules.groupV2Send); off, nothing over 200 MiB leaves. largeFileNoticeText
+ * words its notice for old members in the language of the app, on any thread; largeFileNoticeWent says, on the main
+ * thread, whether the notice of the file `msgIdHex` went before; largeFileNoticeSent hears, on the main thread, that it
+ * went now, with our key in the group in upper case and its hash, which the file's BEGIN names.
+ */
+@property (nonatomic, assign) BOOL largeFileV2Send;
+@property (nonatomic, copy, nullable) NSString *_Nullable (^largeFileNoticeText)(NSString *_Nonnull fileName,
+                                                                                 uint64_t fileSize);
+@property (nonatomic, copy, nullable) BOOL (^largeFileNoticeWent)(NSString *_Nonnull msgIdHex);
+@property (nonatomic, copy, nullable) void (^largeFileNoticeSent)(OCTChat *_Nonnull chat,
+                                                                  NSString *_Nonnull msgIdHex,
+                                                                  NSString *_Nonnull selfPublicKeyHex,
+                                                                  NSData *_Nonnull noticeHash);
+
+/**
+ * KHANDAQ (inbox #106, task 14): Accept on a file of a member that waits for a tap, or Download again on one that
+ * stopped, was declined or was cancelled here: the group is asked for it again (the whole file while nothing of it is
+ * here), and it comes into its row while its sender keeps it.
+ */
+- (BOOL)fetchGroupFileForMessage:(OCTMessageAbstract *)message error:(NSError **)error;
+
+/**
+ * KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 10): whether the file of a member a tap asked for (Accept,
+ * Download again) was given up in this run with nothing of it here: its sender did not send it. Until it is asked
+ * for again. Main thread.
+ */
+- (BOOL)groupFileWasNotSentAgain:(OCTMessageAbstract *)message;
+
+/**
+ * KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 3): the pace a file of ours goes at in `chat`, for the question
+ * before a long send, as the pace of the group's files counts it: the members a file goes to now (the peers but this
+ * device) and whether toxcore reaches one of them only through a TCP relay. Read on the tox queue, never on the main
+ * thread; `completion` runs on the main queue, with 0 members for a chat that is no group here.
+ */
+- (void)groupFilePaceForChat:(OCTChat *)chat
+                  completion:(void (^)(NSUInteger members, BOOL relayed))completion
+    NS_SWIFT_NAME(groupFilePace(for:completion:));
+
+/**
+ * KHANDAQ (inbox #106, task 14): Decline on a file of a member that waits for a tap, or Cancel on one that comes: what
+ * came of it goes, nothing more of it is kept or asked for, after a restart too, until a fetch; nothing is sent to the
+ * group. Its row is cancelled by the person (OCTMessageFilePausedByUserCancel).
+ */
+- (BOOL)stopGroupFileForMessage:(OCTMessageAbstract *)message error:(NSError **)error;
+
+/**
+ * KHANDAQ (02.12.2026, MED-13): Send again on a file of ours in a group that did not go, cancelled or failed. The same
+ * entry goes again, with the same id: it shows as going at once, a member who has a part of it completes that one, and
+ * a member who asks for it later gets it. It waits for the group as a new file does when nobody there can get it now.
+ *
+ * @return NO, with `error`, when the message is no such file, its file is gone, or we may send nothing in its group.
+ */
+- (BOOL)sendGroupFileAgainForMessage:(OCTMessageAbstract *)message error:(NSError **)error;
+
 - (void)setGroupNotificationsSilent:(BOOL)silent forChat:(OCTChat *)chat;
 
 - (void)setPeerNotificationsSilent:(BOOL)silent peerId:(uint32_t)peerId forChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 7, rule 2): a member muted in the group, kept by their key in it, listed
+ * or not: the rows of the peers that have the key now and later say so (OCTGroupPeer.peerNotificationsSilent), and a
+ * peer number toxcore gives to the next member who joins takes nothing of it.
+ */
+- (BOOL)isGroupMemberMutedWithPublicKeyHex:(NSString *)publicKeyHex inChat:(OCTChat *)chat;
+
+- (void)setGroupMemberMuted:(BOOL)muted publicKeyHex:(NSString *)publicKeyHex forChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (GRP-09): a member was hidden or shown again (OCTSubmanagerChats.groupMemberHidden): the 190/03 sets go to
+ * the friends online again a little later, as after a member is muted (docs/PUSH_PREVIEWS.md, "Group message wakes").
+ */
+- (void)groupMembersHiddenChanged;
 
 - (BOOL)canKickPeerWithId:(uint32_t)peerId inChat:(OCTChat *)chat;
 
 - (BOOL)kickPeerWithId:(uint32_t)peerId inChat:(OCTChat *)chat error:(NSError **)error;
 
 - (OCTToxGroupRole)peerRoleWithId:(uint32_t)peerId inChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 7, rule 5): how this device reaches a member toxcore lists now: UDP
+ * (direct, with no relay), TCP (via a relay), or none.
+ */
+- (OCTToxConnectionStatus)groupPeerConnectionStatusWithId:(uint32_t)peerId inChat:(OCTChat *)chat;
 
 - (BOOL)canSetPeerRole:(OCTToxGroupRole)role peerId:(uint32_t)peerId inChat:(OCTChat *)chat;
 
@@ -248,7 +494,40 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 
 - (BOOL)isGroupJoinRetryRunningForChat:(OCTChat *)chat;
 
+/**
+ * Who can join, as toxcore holds it. KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 6, rule 6): private before the group
+ * synced on this device, as toxcore holds its own default then (public), not the group's: a privacy that cannot be read
+ * is not public (docs/DESIGN-history-new-members.md, rule 38), and -isGroupSyncedForChat: says it is not known.
+ */
 - (OCTToxGroupPrivacyState)groupPrivacyStateForChat:(OCTChat *)chat error:(NSError **)error;
+
+/**
+ * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 6, rule 6): whether this device has the group's shared state: a join by
+ * its ID or an invitation taken that no member answered yet has none, and toxcore's settings of it are its own
+ * defaults. toxcore gives a group a name with its shared state, never an empty one. NO for a group not in toxcore.
+ */
+- (BOOL)isGroupSyncedForChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 3, rule 2): the member limit toxcore holds for the group, 0 while it is
+ * not known: toxcore answers 0, or the group has not synced on this device (its limit is toxcore's default then).
+ */
+- (int32_t)knownGroupPeerLimitForChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8): a group left with its history: it stays in the list, read only, with
+ * the members this device saw last, and nothing joins it again by itself (a start of the app, opening it, the
+ * maintenance). An invitation taken into it or a join by its ID makes it ours again, the same chat.
+ */
+- (BOOL)isGroupLeftForChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8, rule 2): Leave and keep the history: the group is left as
+ * -leaveGroupWithNumber: leaves it (the leave notice, then toxcore's leave) and its chat stays, without a group number,
+ * marked as left. NO, with `error`, when toxcore did not leave it; the chat is left as it was then.
+ */
+- (BOOL)leaveGroupKeepingHistoryInChat:(OCTChat *)chat error:(NSError **)error;
+
 
 - (BOOL)setGroupPrivacyState:(OCTToxGroupPrivacyState)privacyState forChat:(OCTChat *)chat error:(NSError **)error;
 
@@ -275,14 +554,48 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 
 - (BOOL)isGroupLiveVideoHighQuality;
 
+/**
+ * KHANDAQ (W6, 17.12.2026, parity with Android): Flip of the group call: our camera turns to the other side, front or
+ * back, on the capture queue. Nothing while no video goes.
+ */
+- (void)switchGroupLiveVideoCamera;
+
+/// Whether our picture in the group call comes from the front camera.
+- (BOOL)isGroupLiveVideoFrontCamera;
+
+/**
+ * KHANDAQ (W6, 17.12.2026, parity with Android): Camera of the group call: off, our camera stops and no picture of ours
+ * goes while the others' video goes on coming; on, it starts again. Nothing while no video goes.
+ */
+- (void)setGroupLiveVideoCameraEnabled:(BOOL)enabled;
+
+/// Whether our camera sends in the group call.
+- (BOOL)isGroupLiveVideoCameraEnabled;
+
+/**
+ * KHANDAQ (W6, 17.12.2026, parity with Android): Next of the group call: the next member who sends video in `chat` is
+ * shown from their next frame, in the order of their keys; the name of the one shown follows
+ * (primaryRecentIncomingGroupLiveVideoPeerNameForChat). Nothing with no other sender.
+ */
+- (void)showNextGroupLiveVideoSenderForChat:(OCTChat *)chat;
+
 - (OCTGroupLiveVideoIconState)groupLiveVideoIconStateForChat:(OCTChat *)chat;
 
 - (NSUInteger)recentIncomingGroupLiveVideoPeerCountForChat:(OCTChat *)chat;
 
 - (nullable NSString *)primaryRecentIncomingGroupLiveVideoPeerNameForChat:(OCTChat *)chat;
 
+/**
+ * KHANDAQ (29.11.2026): a private message of the group to the member whose key in the group is `peerPublicKeyHex`
+ * (64 hex digits). toxcore gives a freed peer number to the next member who joins, so a number a screen kept can
+ * name someone else by the time it is used. The member's number now is found by the key and checked against it on
+ * the tox queue, in the same block as the send, and nothing leaves when the key is not in the group: the failure
+ * carries OCTToxErrorGroupSendPrivateMessagePeerNotFound. The row kept of the message names the key asked for.
+ * KHANDAQ (30.11.2026): a text longer than kOCTToxGroupMaxPrivateMessageLength bytes is refused before anything else,
+ * with OCTToxErrorGroupSendPrivateMessageTooLong.
+ */
 - (void)sendPrivateMessage:(NSString *)text
-                  toPeerId:(uint32_t)peerId
+           toPeerPublicKey:(NSString *)peerPublicKeyHex
                     inChat:(OCTChat *)chat
               successBlock:(void (^)(OCTMessageAbstract *message))successBlock
               failureBlock:(void (^)(NSError *error))failureBlock;
@@ -324,12 +637,37 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 - (void)editGroupMessage:(OCTMessageAbstract *)message inChat:(OCTChat *)chat newText:(NSString *)newText;
 
 /**
+ * KHANDAQ (13.12.2026, docs/MESSAGE-TIME-AND-EDITS.md 3.1, MSG-03): the words of a text of ours that waits for its
+ * group (groupPendingSend, no message id yet) changed where it waits, on the main queue, where the queue of the group
+ * is sent from: it goes with the new words, no packet, no "edited" mark. YES when it still waited and changed; NO when
+ * it had left meanwhile or is gone.
+ */
+- (BOOL)changeQueuedGroupMessage:(OCTMessageAbstract *)message toText:(NSString *)text;
+
+/**
  * KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): "Add to contacts" on a member. A member's key is
  * theirs in this group only, so it never makes a contact: the offer asks the member over the group to exchange IDs,
- * and they accept it as a contact request. Nothing goes while the member is not online in the group.
+ * and they accept it as a contact request. To a member who is not online in the group (29.11.2026,
+ * DESIGN-contact-ids.md §3) the offer waits, for up to 30 days, and goes by itself the first time they are online
+ * there: OCTGroupContactOfferResultMemberOffline.
  */
 - (OCTGroupContactOfferResult)sendContactOfferToMemberWithPublicKeyHex:(nonnull NSString *)memberPublicKeyHex
                                                                 inChat:(nonnull OCTChat *)chat;
+
+/**
+ * KHANDAQ (29.11.2026, DESIGN-contact-ids.md §3): whether an offer to that member of this group waits for them to be
+ * back in it (nothing has gone yet).
+ */
+- (BOOL)hasWaitingContactOfferToMemberWithPublicKeyHex:(nonnull NSString *)memberPublicKeyHex inChat:(nonnull OCTChat *)chat;
+
+/**
+ * KHANDAQ (29.11.2026, DESIGN-contact-ids.md §3): the name of the member of this group whose key in it is
+ * `memberPublicKeyHex`, found among every member this device knows of, whether in the group now or not: the members
+ * toxcore lists now, the members it keeps by key (knownMembersForChat:), the authors of its messages and files and the
+ * other side of its private messages (the name kept with their newest message), and our offers to them. An empty string for a member known
+ * without a name; nil for you, and for a key no member of the group had.
+ */
+- (nullable NSString *)knownMemberNameForPublicKeyHex:(nonnull NSString *)memberPublicKeyHex inChat:(nonnull OCTChat *)chat;
 
 /**
  * KHANDAQ (26.11.2026): the key (64 hex, upper case) of the contact behind a member of this group, once the two of you
@@ -338,10 +676,51 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
 - (nullable NSString *)contactPublicKeyForMemberPublicKeyHex:(nonnull NSString *)memberPublicKeyHex inChat:(nonnull OCTChat *)chat;
 
 /**
- * KHANDAQ (26.11.2026): the whole ID (76 hex, upper case) of the contact behind a member of this group, when the
- * exchange brought it; nil otherwise.
+ * KHANDAQ (26.11.2026): the whole ID (76 hex, upper case) of the contact behind a member of this group: the one the
+ * contact's own screen copies (29.11.2026, DESIGN-contact-ids.md §2), else the one the exchange brought; nil otherwise.
  */
 - (nullable NSString *)contactAddressForMemberPublicKeyHex:(nonnull NSString *)memberPublicKeyHex inChat:(nonnull OCTChat *)chat;
+
+/**
+ * KHANDAQ (inbox #161, docs/DESIGN-group-member-proof.md section 8): whether this member's link to one of your
+ * contacts, kept before the proof, waits for that contact to confirm it, while that contact is still yours. NO for a
+ * link, for a claim made since and for none. It names no contact.
+ */
+- (BOOL)keptLinkWaitsForMemberPublicKeyHex:(nonnull NSString *)memberPublicKeyHex inChat:(nonnull OCTChat *)chat
+    NS_SWIFT_NAME(keptLinkWaits(forMemberPublicKeyHex:in:));
+
+/**
+ * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.5, rule 2): whether this member asks the Khandaq apps not to show
+ * that they are online (their 0x72), kept on their row or, before it is written, in memory. It stays while they are
+ * offline or an observer, and goes when they are gone.
+ */
+- (BOOL)groupMemberHidesOnlineWithPublicKeyHex:(nonnull NSString *)memberPublicKeyHex inChat:(nonnull OCTChat *)chat
+    NS_SWIFT_NAME(groupMemberHidesOnline(withPublicKeyHex:in:));
+
+/**
+ * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 2): what decides how the presence of the members of this group
+ * shows, for those who ask not to be shown online and those behind whom a contact of ours stands (the exchange of IDs):
+ * by the member's key (64 hex, upper case), in one read of their rows, the links and the contacts. A member not in it
+ * neither asks nor has a contact behind them.
+ */
+- (nonnull NSDictionary<NSString *, OCTOnlineSeenMember *> *)onlineSeenOfMembersInChat:(nonnull OCTChat *)chat
+    NS_SWIFT_NAME(onlineSeenOfMembers(in:));
+
+/**
+ * KHANDAQ (inbox #81): every member of this group behind whom contactPublicKeyForMemberPublicKeyHex:inChat: finds a
+ * contact, in one read of the links: the member's key to the contact's, both 64 hex, upper case. Empty when there is
+ * none.
+ */
+- (nonnull NSDictionary<NSString *, NSString *> *)contactPublicKeysByMemberPublicKeyHexInChat:(nonnull OCTChat *)chat
+    NS_SWIFT_NAME(contactPublicKeysByMemberPublicKeyHex(in:));
+
+/**
+ * KHANDAQ (inbox #81): the members known as this contact, in one read of the links of every group: by the chat id of
+ * each group (64 hex, upper case), the keys there of the members the two of you exchanged IDs as (64 hex, upper case).
+ * Empty when there is none, and for a key that is not one of your contacts.
+ */
+- (nonnull NSDictionary<NSString *, NSArray<NSString *> *> *)memberPublicKeysByChatIdHexForContactPublicKeyHex:(nonnull NSString *)contactPublicKeyHex
+    NS_SWIFT_NAME(memberPublicKeysByChatIdHex(forContactPublicKeyHex:));
 
 /**
  * KHANDAQ (0.2.57): the folder of the files that come in the group with this chat id, files/group/<chat id in lower
@@ -354,5 +733,66 @@ extern NSString *const kOCTNgcSignedHistoryVerdictStoredNotification;
  * delete them.
  */
 - (nonnull NSSet<NSString *> *)incomingGroupFilePathsInProgress;
+
+/**
+ * KHANDAQ (inbox #137, docs/DESIGN-history-new-members.md section 1): whether the founder of this group lets a new member
+ * get up to 500 messages of the last 7 days from a member online (Visible). Khandaq Community always does; a group whose
+ * founder this device never heard says Hidden (rule 3).
+ */
+- (BOOL)isNewMemberHistoryVisibleInChat:(nonnull OCTChat *)chat NS_SWIFT_NAME(isNewMemberHistoryVisible(in:));
+
+/// KHANDAQ (inbox #137): whether this device may choose it: the founder's, never Khandaq Community's (rules 2 and 4).
+- (BOOL)canChooseNewMemberHistoryInChat:(nonnull OCTChat *)chat NS_SWIFT_NAME(canChooseNewMemberHistory(in:));
+
+/**
+ * KHANDAQ (inbox #137, rule 6): the founder chooses. The choice goes to the group (`02 66`) and is kept on this device,
+ * which tells it to every member that joins from then on; NO, and nothing kept, when toxcore did not take it (the group
+ * is not connected) or this device is not the founder.
+ */
+- (BOOL)setNewMemberHistoryVisible:(BOOL)visible inChat:(nonnull OCTChat *)chat error:(NSError *_Nullable *_Nullable)error
+    NS_SWIFT_NAME(setNewMemberHistoryVisible(_:in:));
+
+/// KHANDAQ (inbox #137, rule 31): whether `message` is a picture this device got as a preview when it joined the group.
+- (BOOL)isNewMemberHistoryPreview:(nonnull OCTMessageAbstract *)message NS_SWIFT_NAME(isNewMemberHistoryPreview(_:));
+
+/**
+ * KHANDAQ (GRP-25, docs/GROUP-PHOTO.md section 1): whether this device may set, change or remove the group's photo now:
+ * Done for its founder and moderators while the group is connected here (toxcore's role and connection now);
+ * NotConnected while it is not, which the controls say (rule 2); NotAllowed for anyone else and for Khandaq Community
+ * (rules 1 and 3). The photo itself is the chat's: OCTChat.groupPhotoData, observed through Realm.
+ */
+- (OCTGroupPhotoResult)groupPhotoEditCheckInChat:(nonnull OCTChat *)chat NS_SWIFT_NAME(groupPhotoEditCheck(in:));
+
+/// KHANDAQ (GRP-25): groupPhotoEditCheckInChat: is Done.
+- (BOOL)canEditGroupPhotoInChat:(nonnull OCTChat *)chat NS_SWIFT_NAME(canEditGroupPhoto(in:));
+
+/**
+ * KHANDAQ (GRP-25, rules 6, 7, 13, 19 and 26): sets or changes the group's photo from the square the person chose. The
+ * picture is encoded anew off the main thread (upright, sRGB, over white, by the ladder 512/85 to 256/55, cleaned by
+ * groupPhotoClean); the group's chat then holds it at once, a line says so in its log, and the state and the photo go
+ * to the group, at most one change in 30 s (a sooner one goes when they end, the last alone). `completion` on the main
+ * thread: Done, NotAllowed, NotConnected, TooSmall (a shorter side under 64 px), Unusable (no step fits 36,701 bytes,
+ * or no picture) or Failed (the profile did not keep it). Main thread.
+ */
+- (void)setGroupPhoto:(nonnull UIImage *)image
+               inChat:(nonnull OCTChat *)chat
+           completion:(nullable void (^)(OCTGroupPhotoResult result))completion NS_SWIFT_NAME(setGroupPhoto(_:in:completion:));
+
+/// KHANDAQ (GRP-25): the same from the bytes of the square (any picture the system decodes).
+- (void)setGroupPhotoData:(nonnull NSData *)data
+                   inChat:(nonnull OCTChat *)chat
+               completion:(nullable void (^)(OCTGroupPhotoResult result))completion
+    NS_SWIFT_NAME(setGroupPhoto(data:in:completion:));
+
+/// KHANDAQ (GRP-25, rule 19): removes the group's photo: the chat shows its initials at once, a line says so in its
+/// log, and the removal goes to the group as a change does. Main thread.
+- (OCTGroupPhotoResult)removeGroupPhotoInChat:(nonnull OCTChat *)chat NS_SWIFT_NAME(removeGroupPhoto(in:));
+
+/**
+ * KHANDAQ (GRP-25, rule 8, docs/MEDIA-METADATA.md section 4): what the app's cleaning of metadata makes of a JPEG the
+ * encoder wrote (UIKit writes an Exif of its own); nil for one it cannot clean, which no step keeps. Any thread. nil:
+ * the encoder's bytes go as they are.
+ */
+@property (nonatomic, copy, nullable) NSData *_Nullable (^groupPhotoClean)(NSData *_Nonnull jpeg);
 
 @end

@@ -75,7 +75,7 @@ private extension GroupCreateNameController {
 
     func buildFields() {
         let hint = UILabel()
-        hint.font = UIFont.preferredFont(forTextStyle: .footnote)
+        hint.font = KQFont.font(.label, weight: 400)
         hint.textColor = theme.colorForType(.NormalText)
         hint.numberOfLines = 0
         hint.text = isPrivate ? String(localized: "group_create_private_hint") : nil
@@ -260,7 +260,7 @@ extension GroupCreateContactsController: UITableViewDataSource, UITableViewDeleg
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "contact", for: indexPath)
         let friend = friends[indexPath.row]
-        let name = friend.nickname
+        let name = friend.displayName
 
         cell.textLabel?.text = name
         cell.textLabel?.textColor = theme.colorForType(.NormalText)

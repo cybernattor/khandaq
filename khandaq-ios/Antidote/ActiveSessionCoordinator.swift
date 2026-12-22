@@ -17,6 +17,8 @@ private struct Options {
     static let StoredOptions = "StoredOptions"
     static let ThemeReloadOnlyKey = "ThemeReloadOnly"
     static let SelectedTabIndexKey = "SelectedTabIndex"
+    /// KHANDAQ (redesign v2, the tabs): the chat open in the stack of Chats, brought back after a rebuild.
+    static let OpenChatKey = "OpenChat"
 
     enum Coordinator {
         case none
@@ -41,19 +43,67 @@ private struct IphoneObjects {
         case air = 1
         case settings = 2
         case profile = 3
-        /// Settings > Appearance, where the theme and the language change (E18).
+        /// Settings > Appearance, where the theme changes (E18); the language changes on Settings itself.
         case appearance = 4
+        /// KHANDAQ (task 16, stage 2b, part 3): Settings > Appearance > Your colours, whose Apply makes the app again.
+        case yourColours = 5
+        /// KHANDAQ (task 16, stage 3): Settings > Appearance > Chat wallpaper, whose Apply makes the app again.
+        case chatWallpaper = 6
+        /// KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 1): Settings > Chats, whose Text formatting and Colored names
+        /// in groups make the app again.
+        case chats = 7
+        /// KHANDAQ (redesign v2, the tabs): the tab of Contacts, and of Calls, in front.
+        case contacts = 8
+        case calls = 9
     }
 
     let chatsCoordinator: ChatsTabCoordinator
 
-    /// One stack for the whole phone UI: the Air screen at its root, everything else pushed above it.
+    /// The stack of the tab Chats: the Air screen at its root, a chat, My profile and New contact pushed above it.
     let navigationController: UINavigationController
+    /// KHANDAQ (redesign v2, COORDINATION 13a): the tabs, the root of the window; Settings is a stack of its own.
+    let tabs: AirTabsController
+    let settingsNavigation: UINavigationController
+
+    /// The stack of Chats in front, as a chat, a request or a new contact opens.
+    @discardableResult
+    func chatsInFront() -> UINavigationController {
+        tabs.bringToFront(.chats)
+        return navigationController
+    }
+
+    /// The screens of the tab in front, the root first.
+    private var screensInFront: [UIViewController] {
+        let inFront = tabs.selectedViewController as? UINavigationController
+        return inFront?.viewControllers ?? navigationController.viewControllers
+    }
+
+    /// The chat open in the stack of Chats, whichever tab is in front.
+    var openChat: OCTChat? {
+        for controller in navigationController.viewControllers.reversed() {
+            if let group = controller as? ChatGroupController {
+                return group.chat
+            }
+            if let person = controller as? ChatPrivateController {
+                return person.chat
+            }
+        }
+        return nil
+    }
 
     var currentScreen: Screen {
-        for controller in navigationController.viewControllers.reversed() {
+        for controller in screensInFront.reversed() {
+            if controller is AirYourColoursController {
+                return .yourColours
+            }
+            if controller is AirChatWallpaperController {
+                return .chatWallpaper
+            }
             if controller is AirAppearanceController {
                 return .appearance
+            }
+            if controller is AirChatsController {
+                return .chats
             }
             if controller is SettingsMainController {
                 return .settings
@@ -62,7 +112,14 @@ private struct IphoneObjects {
                 return .profile
             }
         }
-        return .air
+        switch tabs.chosenTab {
+            case .contacts?:
+                return .contacts
+            case .calls?:
+                return .calls
+            default:
+                return .air
+        }
     }
 }
 
@@ -99,18 +156,25 @@ class ActiveSessionCoordinator: NSObject {
         return iPhone.currentScreen.rawValue
     }
 
-    /// The phone's single navigation stack, created before the coordinators that push onto it.
+    /// KHANDAQ (redesign v2, the tabs): the identifier of the chat open in the stack of Chats, for a rebuild to bring
+    /// it back (nil on iPad).
+    var openChatIdentifier: String? {
+        guard case .iPhone = InterfaceIdiom.current(), let iPhone = iPhone else { return nil }
+        return iPhone.openChat?.uniqueIdentifier
+    }
+
+    /// The phone's stack of Chats, created before the coordinators that push onto it.
     fileprivate let phoneNavigationController: UINavigationController?
+    /// KHANDAQ (redesign v2, the tabs): the phone's stack of Settings, a tab of its own.
+    fileprivate let settingsNavigationController: UINavigationController?
     /// "You" growing out of the "you" block (E17); the stack's delegate, which holds it weakly.
     fileprivate let youTransition = AirYouTransition()
 
     fileprivate var isPresentingSharePicker = false
     fileprivate var pendingSharePayload: ShareInboxPayload?
-    fileprivate var pendingOpenInFilePath: String?
 
     fileprivate let networkReachabilityMonitor = ToxNetworkReachabilityMonitor()
     fileprivate var qualityObserver: NSObjectProtocol?
-    fileprivate var degradedNagTimer: Timer?
     // KHANDAQ (#iOS connect-pill): the connecting pill clears via the connectionStatusUpdate delegate,
     // which fires only on a TRANSITION. A fast cold connect (fresh live DHT nodes) can flip 0 to UDP before
     // the delegate is observing, so the transition is lost and the pill hangs even though tox is online.
@@ -118,7 +182,6 @@ class ActiveSessionCoordinator: NSObject {
     // never saw the connected transition. `didReportConnectedPill` makes it idempotent (no green re-flash).
     fileprivate var connectPillReconcileTimer: Timer?
     fileprivate var didReportConnectedPill = false
-    fileprivate var presenceRecorder: AirPresenceRecorder?
     fileprivate var blockGuard: AirBlockGuard?
     fileprivate var outgoingInviteSender: AirOutgoingInviteSender?
     fileprivate var communityFileKeeper: KhandaqCommunityFileKeeper?
@@ -128,22 +191,34 @@ class ActiveSessionCoordinator: NSObject {
         self.theme = theme
         self.window = window
         self.toxManager = toxManager
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6 and 12.9): what this profile chose of who sees it online, and
+        // when it was last restored, before any screen shows somebody's presence. Each session sets it as it starts: the
+        // one before may go only after this one came.
+        OnlineSeenNow.update(from: toxManager.user)
 
-        // The phone has no tabs: Contacts, Settings and Profile push onto the Air screen's stack.
+        // KHANDAQ (redesign v2, the tabs): the phone's tabs Chats and Settings are stacks of their own; New contact and
+        // My profile push onto the stack of Chats, the Air screen at its root.
         let phoneNavigation: UINavigationController?
+        let settingsNavigation: UINavigationController?
         switch InterfaceIdiom.current() {
             case .iPhone:
-                phoneNavigation = UINavigationController()
+                phoneNavigation = KhandaqNavigationController(navigationBarClass: nil, toolbarClass: nil)
+                settingsNavigation = KhandaqNavigationController(navigationBarClass: nil, toolbarClass: nil)
             case .iPad:
                 phoneNavigation = nil
+                settingsNavigation = nil
         }
         self.phoneNavigationController = phoneNavigation
+        self.settingsNavigationController = settingsNavigation
 
         self.friendsCoordinator = FriendsTabCoordinator(theme: theme, toxManager: toxManager, navigationController: phoneNavigation)
-        self.settingsCoordinator = SettingsTabCoordinator(theme: theme, submanagerObjects: toxManager.objects, toxManager: toxManager, navigationController: phoneNavigation)
+        self.settingsCoordinator = SettingsTabCoordinator(theme: theme, submanagerObjects: toxManager.objects, toxManager: toxManager, navigationController: settingsNavigation)
         self.profileCoordinator = ProfileTabCoordinator(theme: theme, toxManager: toxManager, navigationController: phoneNavigation)
         self.notificationCoordinator = NotificationCoordinator(theme: theme, submanagerObjects: toxManager.objects)
-        self.automationCoordinator = AutomationCoordinator(submanagerObjects: toxManager.objects, submanagerFiles: toxManager.files)
+        self.automationCoordinator = AutomationCoordinator(submanagerObjects: toxManager.objects,
+                                                           submanagerFiles: toxManager.files,
+                                                           submanagerGroups: toxManager.groups,
+                                                           submanagerChats: toxManager.chats)
 
         super.init()
 
@@ -168,14 +243,15 @@ class ActiveSessionCoordinator: NSObject {
         // KHANDAQ: ensure the local-only "Saved Messages" chat exists so it's always reachable.
         _ = toxManager.objects.getOrCreateSavedMessagesChat()
 
-        // KHANDAQ (redesign stage 2): the day strip of the conversation. The hours each contact is seen
-        // online are kept next to the profile, outside Realm, and never leave the device (AirLocalStore).
-        if let profile = UserDefaultsManager().lastActiveProfile {
+        // KHANDAQ (redesign stage 2): the marks of the conversation (mute, verification, refused messages, blocked keys)
+        // are kept next to the profile, outside Realm, and never leave the device (AirLocalStore). Task 19A: no hours a
+        // contact is seen online are recorded any more.
+        // KHANDAQ (task 18, I8): the folder of the profile open, the second space's too, from its own configuration.
+        if let open = OpenSpace.current {
+            AirLocalStore.shared.attach(directory: open.folder, spaceSealing: AirSpaceSealing(key: open.localKey))
+        } else if let profile = UserDefaultsManager().lastActiveProfile {
             AirLocalStore.shared.attach(directory: URL(fileURLWithPath: ProfileManager().pathForProfileWithName(profile), isDirectory: true))
         }
-        let recorder = AirPresenceRecorder(submanagerObjects: toxManager.objects)
-        recorder.start()
-        presenceRecorder = recorder
         // KHANDAQ (redesign stage 3): requests from a blocked key are dropped as they land.
         let guardian = AirBlockGuard(submanagerObjects: toxManager.objects, submanagerFriends: toxManager.friends)
         guardian.start()
@@ -206,6 +282,12 @@ class ActiveSessionCoordinator: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(ActiveSessionCoordinator.applicationWillTerminate), name: NSNotification.Name.UIApplicationWillTerminate, object: nil)
         // KHANDAQ (26.11.2026, DESIGN-group-contacts-private-mentions.md): a member we asked in a group accepted.
         NotificationCenter.default.addObserver(self, selector: #selector(ActiveSessionCoordinator.groupContactAdded(_:)), name: .octGroupContactAdded, object: nil)
+        // KHANDAQ (29.11.2026, inbox #70, DESIGN-group-invite-members.md): a contact told which member of a group they are.
+        NotificationCenter.default.addObserver(self, selector: #selector(ActiveSessionCoordinator.groupInviteMember(_:)), name: .octGroupInviteMember, object: nil)
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 8): an earlier Android refused a file of ours for its size.
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(ActiveSessionCoordinator.fileOverTheirLimit(_:)),
+                                               name: .octFileOverTheirLimit, object: nil)
         notificationCoordinator.groupSelfIdentity = { [weak self] chat in
             guard let groups = self?.toxManager?.groups, !chat.isInvalidated else {
                 return (nil, nil)
@@ -214,8 +296,19 @@ class ActiveSessionCoordinator: NSObject {
             let name = members.first(where: { $0.isSelf })?.name
             return (AirGroupMembers.selfKey(in: members), name)
         }
+        notificationCoordinator.groupPrivateUnread = { [weak self] chat in
+            guard let groups = self?.toxManager?.groups, !chat.isInvalidated else {
+                return 0
+            }
+            return AirHiddenMembers.privateUnread(in: chat, groups: groups, objects: self?.toxManager?.objects)
+        }
         notificationCoordinator.groupContactOffer = { [weak self] request in
             return self?.toxManager?.friends.groupContactOffer(for: request)
+        }
+        notificationCoordinator.groupContactRequesterName = { [weak self] offer in
+            return AirGroupContactOffer.requesterName(of: offer,
+                                                      submanagerGroups: self?.toxManager?.groups,
+                                                      submanagerObjects: self?.toxManager?.objects)
         }
 
         MessageDeliveryWatchdog.shared.bind(toxManager: toxManager)
@@ -228,9 +321,22 @@ class ActiveSessionCoordinator: NSObject {
             return manager.user.connectionStatus != .none
         }, isReachable: { [weak self] in
             return self?.networkReachabilityMonitor.isReachable ?? false
-        })
+        }, restricted: .shared)
         watchdog.start()
         offlineWatchdog = watchdog
+        // KHANDAQ (RU wave 1, C5): the watchdog feeds the restricted-network mode, every bootstrap pass asks it how it
+        // goes (on the tox queue), and the line under the name and the Network screen say when it comes and goes.
+        // KHANDAQ (task 10, power P8): offline, the one backoff of the passes lets them through first.
+        BootstrapPassBackoff.shared.noteOnline(toxManager.user.connectionStatus != .none)
+        toxManager.bootstrap.passPace = { connectedRelays in
+            return BootstrapPassBackoff.shared.pace {
+                RestrictedNetworkMode.shared.pace(connectedRelays: connectedRelays)
+            }
+        }
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(ActiveSessionCoordinator.restrictedNetworkModeChanged),
+                                               name: RestrictedNetworkMode.didChange,
+                                               object: RestrictedNetworkMode.shared)
 
         // Surface connection-quality changes so the user can watch their link stability: yellow nag while
         // weak, a one-shot green "stable" when it recovers.
@@ -241,7 +347,6 @@ class ActiveSessionCoordinator: NSObject {
     }
 
     deinit {
-        presenceRecorder?.stop()
         blockGuard?.stop()
         outgoingInviteSender?.stop()
         communityFileKeeper?.stop()
@@ -249,7 +354,6 @@ class ActiveSessionCoordinator: NSObject {
         MessageDeliveryWatchdog.shared.stop()
         NotificationCenter.default.removeObserver(self, name: .khandaqManualReconnectRequested, object: nil)
         networkReachabilityMonitor.stop()
-        degradedNagTimer?.invalidate()
         connectPillReconcileTimer?.invalidate()
         if let qualityObserver = qualityObserver {
             NotificationCenter.default.removeObserver(qualityObserver)
@@ -266,41 +370,20 @@ class ActiveSessionCoordinator: NSObject {
 
         switch new {
             case .weak, .medium:
-                // Show the yellow warning now and keep nagging periodically while it stays weak.
+                // Show the yellow warning. KHANDAQ (task 10, power P3): it was also repeated every 30 s while the
+                // link stayed weak, which it always did after a rebootstrap, and setConnectionState draws nothing.
                 notificationCoordinator.setConnectionState(.degraded, animated: true)
-                startDegradedNag()
 
             case .strong:
-                stopDegradedNag()
                 // Only announce recovery if we were actually degraded/offline before.
                 if let old = old, old != .strong {
                     notificationCoordinator.setConnectionState(.stable, animated: true)
                 }
 
             case .offline:
-                // Red offline pill is driven by the tox connection-status path; just stop nagging.
-                stopDegradedNag()
+                // Red offline pill is driven by the tox connection-status path.
+                break
         }
-    }
-
-    fileprivate func startDegradedNag() {
-        degradedNagTimer?.invalidate()
-        degradedNagTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
-            guard let self = self else {
-                return
-            }
-            let level = ConnectionQualityMonitor.shared.level
-            if level == .weak || level == .medium {
-                self.notificationCoordinator.setConnectionState(.degraded, animated: true)
-            } else {
-                self.stopDegradedNag()
-            }
-        }
-    }
-
-    fileprivate func stopDegradedNag() {
-        degradedNagTimer?.invalidate()
-        degradedNagTimer = nil
     }
 
     /// KHANDAQ (0.2.57, SPEC-community part B): Khandaq Community, joined once per profile by itself while
@@ -310,6 +393,12 @@ class ActiveSessionCoordinator: NSObject {
     /// makes a real profile on a simulator with a network, which would otherwise join the real Community.
     fileprivate func joinCommunityIfDue() {
         guard !(toxManager is OCTManagerMock), !ProcessInfo.processInfo.arguments.contains("UI_TESTING_REAL") else {
+            return
+        }
+        // KHANDAQ (task 18, I9; DESIGN-spaces.md 8): the second space joins no public group by itself: its ID beside the
+        // main space's in Khandaq Community, from the same address, would tie the two together. The person may join by
+        // hand.
+        guard OpenSpace.current == nil else {
             return
         }
         KhandaqCommunity.restoreSoundIfDue(manager: toxManager)
@@ -332,6 +421,7 @@ class ActiveSessionCoordinator: NSObject {
             if online && !self.didReportConnectedPill {
                 self.didReportConnectedPill = true
                 SelfConnectionTracker.update(isOnline: true)
+                BootstrapPassBackoff.shared.noteOnline(true)
                 self.notificationCoordinator.setConnectionState(.connected, animated: true)
                 self.updatePhoneNetworkState()
                 // The connection the delegate did not tell of is a connection for the Community too.
@@ -345,19 +435,26 @@ class ActiveSessionCoordinator: NSObject {
     }
 
     fileprivate func handleNetworkPathChange() {
+        // KHANDAQ (task 10, power P8): another network, the passes start over.
+        BootstrapPassBackoff.shared.restart()
         updatePhoneNetworkState()
         NetworkDiagnosticsLog.log("network_path_change", detail: "reachability")
         ConnectionQualityMonitor.shared.onBootstrapStarted()
         ReconnectBackoffCoordinator.shared.scheduleReconnect(reason: .networkChange, urgent: true)
         toxManager.chats.broadcastOwnPushURLToConnectedFriends()
+        offlineWatchdog?.poke()
     }
 
     fileprivate func startNetworkMonitoringAndPushBinding() {
         KhandaqPushManager.shared.bind(toxManager: toxManager)
 
         // KHANDAQ (0.2.57): the band of no network hears the system's network both ways (SPEC-network part 2).
-        networkReachabilityMonitor.start(onReachabilityChange: { usable in
+        networkReachabilityMonitor.start(onReachabilityChange: { [weak self] usable in
             AirNetworkNotice.shared.networkChanged(available: usable)
+            // KHANDAQ (task 10, power P8): with no network there is no pass; its return starts the passes over.
+            BootstrapPassBackoff.shared.noteNetwork(usable)
+            // KHANDAQ (task 10, power P3): the offline watchdog looks when the network comes or goes.
+            self?.offlineWatchdog?.poke()
         }) { [weak self] in
             self?.handleNetworkPathChange()
         }
@@ -388,15 +485,58 @@ class ActiveSessionCoordinator: NSObject {
         shutdownForToxRestart()
     }
 
+    @objc func restrictedNetworkModeChanged() {
+        updatePhoneNetworkState()
+    }
+
     /// A member we offered to add from a group accepted and is a contact now: said over whatever is open.
     @objc func groupContactAdded(_ notification: Notification) {
-        let name = notification.userInfo?[kOCTGroupContactAddedNameKey] as? String ?? ""
+        // KHANDAQ (names, docs/NAMES.md §5): the member's name cleaned, isolated in the sentence.
+        let name = NameDisplay.memberCleanName(notification.userInfo?[kOCTGroupContactAddedNameKey] as? String)
         DispatchQueue.main.async { [weak self] in
             guard let window = self?.window else {
                 return
             }
             let shown = name.isEmpty ? String(localized: "air_group_author_unknown") : name
-            AirToast.show(String(localized: "air_group_contact_now_format", shown), in: window)
+            AirToast.show(String(localized: "air_group_contact_now_format", NameDisplay.isolate(shown)), in: window)
+        }
+    }
+
+    /// KHANDAQ (29.11.2026, inbox #70): kept for the invite list; when they were in the group already and we invited
+    /// them less than two minutes ago, the toast of the invite screen says so.
+    @objc func groupInviteMember(_ notification: Notification) {
+        guard let info = notification.userInfo,
+              let reason = (info[kOCTGroupInviteMemberReasonKey] as? NSNumber)?.uint8Value,
+              let groupKey = info[kOCTGroupInviteMemberGroupChatIdKey] as? String,
+              let memberKey = info[kOCTGroupInviteMemberPublicKeyKey] as? String,
+              let friendKey = info[kOCTGroupInviteMemberContactPublicKeyKey] as? String else {
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard AirInviteMembers.receive(reason: reason, groupKey: groupKey, friendKey: friendKey, memberKey: memberKey),
+                  let self = self, let objects = self.toxManager?.objects else {
+                return
+            }
+            let found = objects.friends(predicate: NSPredicate(format: "publicKey ==[c] %@", friendKey))
+            guard found.count > 0, !found.firstObject.isInvalidated else {
+                return
+            }
+            AirToast.show(String(localized: "air_invite_already_member_format", NameDisplay.isolate(AirInviteCandidates.name(of: found.firstObject))),
+                          in: self.window)
+        }
+    }
+
+    /// KHANDAQ (task 14, docs/LARGE-FILES.md section 8): a file of ours to a person that their earlier Android called
+    /// off at its offer for its size; its entry says it was cancelled, this says why, as the desktop's toast does.
+    @objc func fileOverTheirLimit(_ notification: Notification) {
+        guard notification.userInfo?[kOCTFileOverTheirLimitPublicKeyKey] is String else {
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else {
+                return
+            }
+            AirToast.show(AirFileLimits.theirLimitText, in: self.window)
         }
     }
 
@@ -408,23 +548,25 @@ class ActiveSessionCoordinator: NSObject {
         offlineWatchdog?.stop()
         networkReachabilityMonitor.stop()
         KhandaqPushManager.shared.unbind()
-        presenceRecorder?.stop()
-        presenceRecorder = nil
         blockGuard?.stop()
         blockGuard = nil
         outgoingInviteSender?.stop()
         outgoingInviteSender = nil
         communityFileKeeper?.stop()
         communityFileKeeper = nil
+        ChatNotifications.Clock.shared.stop()
+        ChatNotifications.PushMirror.shared.stop()
+        AutoDeleteSweeper.shared.stop()
+        // KHANDAQ (task 19C, NOT-09): no session, no Busy: a push rings again.
+        AirOwnStatus.current = OCTToxUserStatus.none
+        PushNameMirror.shared.stop()
         AirLocalStore.shared.detach()
         ActiveSessionCoordinator.releaseDelegates(user: toxManager?.user, groups: toxManager?.groups, heldBy: self)
         callCoordinator = nil
     }
 
     func shutdownForThemeReload() {
-        // The new session already records for the same profile.
-        presenceRecorder?.stop()
-        presenceRecorder = nil
+        // The new session already watches the same profile.
         blockGuard?.stop()
         blockGuard = nil
         outgoingInviteSender?.stop()
@@ -452,9 +594,13 @@ class ActiveSessionCoordinator: NSObject {
 
 extension ActiveSessionCoordinator: TopCoordinatorProtocol {
     func startWithOptions(_ options: CoordinatorOptions?) {
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md 6.8): the messages whose end came go before the chat list or any
+        // notification shows, and again whenever the app comes to the front.
+        AutoDeleteSweeper.shared.start(chats: toxManager.chats)
+
         switch InterfaceIdiom.current() {
             case .iPhone:
-                window.rootViewController = iPhone.navigationController
+                window.rootViewController = iPhone.tabs
             case .iPad:
                 primaryIpadControllerShowFriends(iPad.primaryController)
                 window.rootViewController = iPad.splitController
@@ -472,9 +618,11 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
 
         switch InterfaceIdiom.current() {
             case .iPhone:
-                // Only the Air screen starts: the other coordinators share its stack and push their
-                // screens when asked (starting them would replace the stack's root).
+                // The Air screen and Settings start, each at the root of its tab; Contacts and Profile push onto
+                // the stack of Chats when asked (starting them would replace its root).
                 iPhone.chatsCoordinator.startWithOptions(nil)
+                settingsCoordinator.startWithOptions(nil)
+                iPhone.tabs.preloadPages()
             case .iPad:
                 friendsCoordinator.startWithOptions(nil)
                 settingsCoordinator.startWithOptions(settingsOptions)
@@ -503,10 +651,20 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
         // KHANDAQ (0.2.57): Khandaq Community, at once when the node is online already; otherwise when it
         // comes online.
         joinCommunityIfDue()
+        // KHANDAQ (mute for a time, 30.11.2026, docs/SOUNDS.md rule 11): the old switches become muted_until once per
+        // profile, after Community's restoreSound; the screens follow a mute that runs out.
+        ChatNotifications.convertOldMutes(objects: toxManager.objects)
+        ChatNotifications.Clock.shared.start()
+        // KHANDAQ (push sounds, 30.11.2026): the push extension plays the chats' sets and keeps muted chats passive.
+        ChatNotifications.PushMirror.shared.start()
+        // KHANDAQ (task 19C, CNT-11, NOT-09): the status the profile keeps, for the sounds and the push extension.
+        AirOwnStatus.current = toxManager.user.userStatus
+        // KHANDAQ (names, docs/NAMES.md §9): and titles a preview with the names this device gives its contacts and groups.
+        PushNameMirror.shared.start(objects: toxManager.objects)
 
         if case .iPhone = InterfaceIdiom.current() {
-            iPhone.navigationController.view.setNeedsLayout()
-            iPhone.navigationController.view.layoutIfNeeded()
+            iPhone.tabs.view.setNeedsLayout()
+            iPhone.tabs.view.layoutIfNeeded()
         }
 
         let themeReloadOnly = options?[Options.ThemeReloadOnlyKey] as? Bool ?? false
@@ -535,11 +693,17 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
                 // KHANDAQ (#98): on a theme reload come back to the screen the person was on (the
                 // toggle lives in Settings); a fresh session starts on the Air screen.
                 let isThemeReload = options?[Options.ThemeReloadOnlyKey] as? Bool ?? false
-                if case .iPhone = InterfaceIdiom.current(),
-                   isThemeReload,
-                   let index = options?[Options.SelectedTabIndexKey] as? Int,
-                   let screen = IphoneObjects.Screen(rawValue: index) {
-                    showPhoneScreen(screen)
+                if case .iPhone = InterfaceIdiom.current(), isThemeReload {
+                    // KHANDAQ (redesign v2, the tabs): the chat open in Chats comes back too, whichever tab is in
+                    // front, then the tab and its screen.
+                    if let identifier = options?[Options.OpenChatKey] as? String,
+                       let chat = toxManager.objects.object(withUniqueIdentifier: identifier, for: .chat) as? OCTChat {
+                        iPhone.chatsCoordinator.showChat(chat, animated: false)
+                    }
+                    if let index = options?[Options.SelectedTabIndexKey] as? Int,
+                       let screen = IphoneObjects.Screen(rawValue: index) {
+                        showPhoneScreen(screen)
+                    }
                 }
             case .settings:
                 showSettings(options: settingsOptions, animated: false)
@@ -558,6 +722,10 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
         if !themeReloadOnly {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 self?.processPendingShareIfNeeded()
+                // KHANDAQ (21.12.2026): the copies of files opened in Khandaq that nobody needs any more.
+                if let objects = self?.toxManager?.objects {
+                    OpenedFileCopies.clean(objects: objects)
+                }
             }
         }
 
@@ -602,18 +770,8 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
     }
 
     func handleInboxURL(_ url: URL) {
-        // KHANDAQ (ideas 1): tox:<ID>, tox://<ID> and khandaq://add?id=<ID> open New contact with the ID. While
-        // the profile is closed or locked, AppCoordinator keeps the link until it is open in front of the person.
-        if AirContactLink.matches(url) {
-            if let address = AirContactLink.address(from: url) {
-                showNewContact(prefilledAddress: address)
-            }
-            else {
-                NSLog("Khandaq: ignored a contact link with no ID in it")
-            }
-            return
-        }
-
+        // KHANDAQ (links, task 11): links (https, khandaq:, tox:) go to KhandaqLinkRouter in AppCoordinator; files and
+        // the platform routes khandaq://share and khandaq://qa/... come here.
         guard url.scheme?.lowercased() == "khandaq" else {
             handleNonKhandaqInboxURL(url)
             return
@@ -628,73 +786,37 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
             return
         }
 
-        if let chatIdHex = GroupJoinHelper.normalizedGroupChatIdHex(from: url.absoluteString) {
-            presentGroupJoin(chatIdHex: chatIdHex)
-            return
-        }
-
         NSLog("Khandaq: ignored deep link %@", url.absoluteString)
     }
 
+    /// KHANDAQ (21.12.2026): a file opened in Khandaq from another app: its question, the steps after it and the end of
+    /// its copy are OpenedFileQuestion's.
     private func handleNonKhandaqInboxURL(_ url: URL) {
-        let fileName = url.lastPathComponent
-        let filePath = url.path
-        let isToxFile = url.isToxURL()
-
-        let style: UIAlertControllerStyle
-
-        switch InterfaceIdiom.current() {
-            case .iPhone:
-                style = .actionSheet
-            case .iPad:
-                style = .alert
+        // KHANDAQ (task 18, S2): the second space imports no profile (OpenSpace.offersProfileActions); the file can
+        // still be sent.
+        var moveIn: ((URL) -> Void)?
+        if ActiveSessionCoordinator.offersImport(isToxFile: url.isProfileURL()) {
+            moveIn = { [weak self] file in
+                self?.logout(importToxProfileFromURL: file)
+            }
         }
-
-        let alert = UIAlertController(title: nil, message: fileName, preferredStyle: style)
-
-        if isToxFile {
-            alert.addAction(UIAlertAction(title: String(localized: "air_share_import_action"), style: .default) { [unowned self] _ -> Void in
-                self.confirmImport(url)
-            })
-        }
-
-        alert.addAction(UIAlertAction(title: String(localized: "file_send_to_contact"), style: .default) { [unowned self] _ -> Void in
-            self.sendFileToChats(filePath, fileName: fileName)
+        let answers = OpenedFileQuestion.Answers(moveIn: moveIn, toPerson: { [weak self] file, friend in
+            guard let self = self, let chat = self.toxManager.chats.getOrCreateChat(with: friend) else {
+                return
+            }
+            self.sendFile(file.path, toChat: chat)
+            self.askAgainOfShare()
+        }, toGroup: { [weak self] file, chat in
+            self?.sendOpenedFile(file.path, toGroup: chat)
+            self?.askAgainOfShare()
         })
-
-        alert.addAction(UIAlertAction(title: String(localized: "file_send_to_group"), style: .default) { [unowned self] _ -> Void in
-            self.sendFileToGroup(filePath, fileName: fileName)
-        })
-
-        alert.addAction(UIAlertAction(title: String(localized: "alert_cancel"), style: .cancel, handler: nil))
-
-        switch InterfaceIdiom.current() {
-            case .iPhone:
-                iPhone.navigationController.present(alert, animated: true, completion: nil)
-            case .iPad:
-                iPad.splitController.present(alert, animated: true, completion: nil)
-        }
+        OpenedFileQuestion(file: url, objects: toxManager.objects, groups: toxManager.groups, theme: theme,
+                           root: { [weak self] in self?.rootViewController() }, answers: answers).ask()
     }
 
-    /// Moving a profile in from a file logs out of this one first: said before it happens (E21), in the
-    /// words of Settings > Transfer.
-    private func confirmImport(_ url: URL) {
-        let host: UIViewController
-        switch InterfaceIdiom.current() {
-            case .iPhone:
-                host = iPhone.navigationController
-            case .iPad:
-                host = iPad.splitController
-        }
-        let message = ProfileDeviceKey.activeProfileHasKey ? "air_settings_import_message_device" : "air_settings_import_message"
-        let sheet = AirConfirm.sheet(title: String(localized: "import_profile"),
-                                     message: String(localized: message),
-                                     verb: String(localized: "air_share_import_verb"),
-                                     style: .default,
-                                     source: host.view) { [weak self] in
-            self?.logout(importToxProfileFromURL: url)
-        }
-        host.present(sheet, animated: true, completion: nil)
+    /// Whether a file opened in the app is offered as a profile to import: a Tox save, in the main space.
+    static func offersImport(isToxFile: Bool) -> Bool {
+        return isToxFile && OpenSpace.offersProfileActions
     }
 
     /// KHANDAQ (redesign stage 5): what another app shared through the extension waits in the app group's
@@ -743,37 +865,76 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
         }
     }
 
-    /// The chats a share can go to, in the order of Forward, under what is shared.
-    private func shareTargetsSheet(for payload: ShareInboxPayload, source: UIView) -> UIAlertController {
-        let style: UIAlertControllerStyle = InterfaceIdiom.current() == .iPad ? .alert : .actionSheet
-        let sheet = UIAlertController(title: String(localized: "air_share_in_title"),
-                                      message: ShareInboxStorage.summary(of: payload),
-                                      preferredStyle: style)
-        sheet.popoverPresentationController?.sourceView = source
-        sheet.popoverPresentationController?.sourceRect = CGRect(x: source.bounds.midX, y: source.bounds.midY, width: 0, height: 0)
-
-        sheet.addAction(UIAlertAction(title: String(localized: "saved_messages_title"), style: .default) { [weak self] _ in
-            guard let self = self, let saved = self.toxManager.objects.getOrCreateSavedMessagesChat() else {
-                return
-            }
-            self.deliverShare(payload, to: saved)
-        })
-        let chats = toxManager.objects.chats().sortedResultsUsingProperty("lastActivityDateInterval", ascending: false)
-        var offered = 0
-        for index in 0..<chats.count where offered < 25 {
-            let chat = chats[index]
-            if chat.isSavedMessages {
-                continue
-            }
-            offered += 1
-            sheet.addAction(UIAlertAction(title: MessageForwarder.displayName(for: chat), style: .default) { [weak self] _ in
-                self?.deliverShare(payload, to: chat)
-            })
+    /// The chats a share can go to: the picker of a forward (inbox #122, DESIGN-forward-multi.md section 7), with what
+    /// is shared under its title. One chat goes as before, the comment first; several each get the comment and the
+    /// share, with one sound and a toast that counts them.
+    private func shareTargetsSheet(for payload: ShareInboxPayload, source: UIView) -> UIViewController {
+        let chosen: ShareChosen = { [weak self] chats, comment, targets in
+            self?.deliverShare(payload, to: chats, comment: comment, targets: targets)
         }
-        sheet.addAction(UIAlertAction(title: String(localized: "alert_cancel"), style: .cancel) { [weak self] _ in
+        let left: () -> Void = { [weak self] in
             self?.confirmDroppingShare(payload)
-        })
-        return sheet
+        }
+        return ActiveSessionCoordinator.sharePicker(for: payload, manager: toxManager, chosen: chosen, left: left)
+    }
+
+    /// What Send of the picker of a share hands on: the chats marked, the comment, the targets by their id.
+    typealias ShareChosen = (_ chats: [ForwardTargets.Chat], _ comment: String,
+                             _ targets: [String: MessageForwarder.Target]) -> Void
+
+    /// The picker of a share over the chats of `manager`, as MessageForwarder.targets lists them.
+    static func sharePicker(for payload: ShareInboxPayload, manager: OCTManager, chosen: @escaping ShareChosen,
+                            left: @escaping () -> Void) -> ForwardPicker {
+        let targets = MessageForwarder.targets(manager: manager)
+        var byId: [String: MessageForwarder.Target] = [:]
+        var tiles: [String: (style: AirTileView.Style, photo: UIImage?)] = [:]
+        for target in targets {
+            byId[target.chat.id] = target
+            tiles[target.chat.id] = target.tile
+        }
+        return ForwardPicker(title: String(localized: "air_share_in_title"),
+                             summary: ShareInboxStorage.summary(of: payload),
+                             chats: targets.map { $0.chat },
+                             tiles: tiles,
+                             people: MessageForwarder.people(of: targets),
+                             submanagerObjects: manager.objects,
+                             privateOf: nil,
+                             chosen: { chats, comment in
+                                 chosen(chats, comment, byId)
+                             },
+                             left: left)
+    }
+
+    private func deliverShare(_ payload: ShareInboxPayload,
+                              to chosen: [ForwardTargets.Chat],
+                              comment: String,
+                              targets: [String: MessageForwarder.Target]) {
+        let words = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chats = chosen.compactMap { targets[$0.id] }.compactMap { target -> (ForwardTargets.Chat, OCTChat)? in
+            MessageForwarder.resolve(target, manager: toxManager).map { (target.chat, $0) }
+        }
+        guard chats.count > 1 else {
+            if let chat = chats.first?.1 {
+                if !words.isEmpty {
+                    MessageForwarder.sendComment(words, to: chat, manager: toxManager)
+                }
+                deliverShare(payload, to: chat)
+            }
+            else {
+                finishShare(payload)
+            }
+            return
+        }
+        var outcomes: [ForwardTargets.Outcome] = []
+        for (target, chat) in chats {
+            if !words.isEmpty {
+                MessageForwarder.sendComment(words, to: chat, manager: toxManager)
+            }
+            sendSharePayload(payload, to: chat, playsSound: false)
+            outcomes.append(ForwardTargets.Outcome(id: target.id, title: target.title, went: true, refusal: ""))
+        }
+        finishShare(payload)
+        MessageForwarder.told(ForwardTargets.result(outcomes, deleted: 0), opening: nil, in: rootViewController().view.window)
     }
 
     /// KHANDAQ (QA 2026-11-13): on an iPhone the list's Cancel also answers a tap beside the list, and it
@@ -800,10 +961,45 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
         }
     }
 
-    private func deliverShare(_ payload: ShareInboxPayload, to chat: OCTChat) {
-        sendSharePayload(payload, to: chat)
-        finishShare(payload)
+    /// KHANDAQ (inbox #122): the one chat a forward went to opens, as a chat opens from the list.
+    func showChatAfterForward(_ chat: OCTChat) {
         showChat(chat)
+    }
+
+    private func deliverShare(_ payload: ShareInboxPayload, to chat: OCTChat) {
+        // KHANDAQ (task 14, DESIGN-media-albums.md 1.1): the photos and videos shared to a person or a group go through
+        // the chat's send preview, as from the attach sheet, and from there as one album; the rest goes as before.
+        // Saved Messages keeps every file as it came.
+        let toPreview = ShareInboxStorage.throughPreview(payload.items, toSavedMessages: chat.isSavedMessages,
+                                                         at: ShareInboxStorage.absolutePath(for:))
+        // A chat with no id (none is stored so) sends everything as files, as before.
+        guard toPreview.contains(true), let chatId = chat.uniqueIdentifier else {
+            sendSharePayload(payload, to: chat)
+            finishShare(payload)
+            showChat(chat)
+            return
+        }
+        var rest = payload
+        rest.items = zip(payload.items, toPreview).filter { !$0.1 }.map { $0.0 }
+        let media = zip(payload.items, toPreview).filter { $0.1 }.map { $0.0 }
+        sendSharePayload(rest, to: chat)
+        showChat(chat)
+        // The photos are read off the main queue; the inbox is cleared once they were.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let read = SharedMediaHandoff.previewItems(of: media, at: ShareInboxStorage.absolutePath(for:))
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else {
+                    return
+                }
+                SharedMediaHandoff.shared.hand(read.items, problem: read.refusal, toChat: chatId)
+                if !read.unread.isEmpty, let chat = self.toxManager.objects.object(withUniqueIdentifier: chatId, for: .chat) as? OCTChat {
+                    var unread = payload
+                    unread.items = read.unread
+                    self.sendSharePayload(unread, to: chat)
+                }
+                self.finishShare(payload)
+            }
+        }
     }
 
     /// The question is answered: what it was about leaves the inbox, and a share that came in while it
@@ -811,6 +1007,10 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
     /// on it when the step was put up after the question's state was let go.
     private func finishShare(_ payload: ShareInboxPayload) {
         ShareInboxStorage.clearPendingShare(payload)
+        shareQuestionClosed()
+    }
+
+    private func shareQuestionClosed() {
         pendingSharePayload = nil
         isPresentingSharePicker = false
         DispatchQueue.main.async { [weak self] in
@@ -818,21 +1018,42 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
         }
     }
 
-    func presentGroupJoin(chatIdHex: String) {
-        switch InterfaceIdiom.current() {
-            case .iPhone:
-                iPhone.chatsCoordinator.joinGroupFromExternal(chatIdHex: chatIdHex)
-            case .iPad:
-                iPad.chatsCoordinator.joinGroupFromExternal(chatIdHex: chatIdHex)
+    /// KHANDAQ (21.12.2026): a file opened in Khandaq went to a chat, and all that stood over the tabs was closed for it.
+    /// Where the question of a share was among it, the share waits in the inbox still and gets its question again.
+    private func askAgainOfShare() {
+        if isPresentingSharePicker {
+            shareQuestionClosed()
         }
     }
 
-    /// KHANDAQ (ideas 1): New contact with the ID of a link from another app, right over the Air list (the
-    /// contacts on the iPad), as a chat opened from a notification is over the list.
-    func showNewContact(prefilledAddress address: String) {
+    /// KHANDAQ (links, task 11): the join sheet of a group link, over `presenter` (what is on screen).
+    func presentGroupJoin(chatIdHex: String, from presenter: UIViewController? = nil) {
         switch InterfaceIdiom.current() {
             case .iPhone:
-                iPhone.navigationController.popToRootViewController(animated: false)
+                iPhone.chatsInFront()
+                iPhone.chatsCoordinator.joinGroupFromExternal(chatIdHex: chatIdHex, from: presenter)
+            case .iPad:
+                iPad.chatsCoordinator.joinGroupFromExternal(chatIdHex: chatIdHex, from: presenter)
+        }
+    }
+
+    /// KHANDAQ (links, task 11): what the card of a link and its alerts are shown over.
+    func linkHost() -> UIViewController {
+        return rootViewController()
+    }
+
+    /// KHANDAQ (links, task 11): "Open the chat" on the card of a contact.
+    func openLinkChat(publicKey: String) {
+        openChatWithSenderPublicKey(publicKey)
+    }
+
+    /// KHANDAQ (ideas 1): New contact with the ID of a link from another app, right over the Air list (the
+    /// contacts on the iPad), as a chat opened from a notification is over the list. KHANDAQ (links, task 11): empty
+    /// for "Enter an ID yourself" under a damaged link.
+    func showNewContact(prefilledAddress address: String?) {
+        switch InterfaceIdiom.current() {
+            case .iPhone:
+                iPhone.chatsInFront().popToRootViewController(animated: false)
             case .iPad:
                 primaryIpadControllerShowFriends(iPad.primaryController)
                 friendsCoordinator.navigationController.popToRootViewController(animated: false)
@@ -844,6 +1065,8 @@ extension ActiveSessionCoordinator: TopCoordinatorProtocol {
 extension ActiveSessionCoordinator: OCTSubmanagerUserDelegate {
     func submanagerUser(_ submanager: OCTSubmanagerUser, connectionStatusUpdate connectionStatus: OCTToxConnectionStatus) {
         SelfConnectionTracker.update(isOnline: connectionStatus != .none)
+        // KHANDAQ (task 10, power P8): connecting or dropping starts the passes' backoff over.
+        BootstrapPassBackoff.shared.noteOnline(connectionStatus != .none)
         updateUserStatusView()
 
         if connectionStatus == .none {
@@ -868,7 +1091,11 @@ extension ActiveSessionCoordinator: OCTSubmanagerUserDelegate {
             notificationCoordinator.setConnectionState(.connected, animated: true)
             ConnectionQualityMonitor.shared.onBootstrapFinished(connected: true)
             joinCommunityIfDue()
+            // KHANDAQ (task 10, power P3): online again, what waits to go is retried at once.
+            MessageDeliveryWatchdog.shared.retryNow()
         }
+        // KHANDAQ (task 10, power P3): the offline watchdog looks when our node's status changes.
+        offlineWatchdog?.poke()
     }
 }
 
@@ -906,6 +1133,14 @@ extension ActiveSessionCoordinator: OCTSubmanagerGroupsDelegate {
                 message = String(localized: "group_join_failed")
         }
 
+        // KHANDAQ (GRP-10, section 4, rules 6 and 9.2): a refusal for the password, told once, with a way to give
+        // another where objcTox offers it.
+        if failType == .invalidPassword,
+           let alert = AirGroupPasswordEntry.refusal(message: message, chat: chat, submanagerGroups: submanager) {
+            UIAlertController.presentOverVisible(alert)
+            return
+        }
+
         UIAlertController.showErrorWithMessage(message, retryBlock: nil)
     }
 }
@@ -923,8 +1158,7 @@ extension ActiveSessionCoordinator: NotificationCoordinatorDelegate {
         switch InterfaceIdiom.current() {
             case .iPhone:
                 // Invitations are answered right in the Air list, with the requests.
-                iPhone.navigationController.popToRootViewController(animated: false)
-                iPhone.chatsCoordinator.listController?.showRequests()
+                showRequestsInChats(animated: false)
             case .iPad:
                 primaryIpadControllerShowFriends(iPad.primaryController)
         }
@@ -935,7 +1169,7 @@ extension ActiveSessionCoordinator: NotificationCoordinatorDelegate {
     }
 
     func notificationCoordinator(_ coordinator: NotificationCoordinator, updateFriendsBadge badge: Int) {
-        let text: String? = (badge > 0) ? "\(badge)" : nil
+        let text: String? = (badge > 0) ? AppDigits.number(badge) : nil
 
         switch InterfaceIdiom.current() {
             case .iPhone:
@@ -950,23 +1184,27 @@ extension ActiveSessionCoordinator: NotificationCoordinatorDelegate {
     func notificationCoordinator(_ coordinator: NotificationCoordinator, updateChatsBadge badge: Int) {
         switch InterfaceIdiom.current() {
             case .iPhone, .iPad:
-                // The Air screen shows unread counts on its rows; there is no tab to badge.
+                // The Air screen shows unread counts on its rows; the kit draws no count on the tab of Chats.
                 break
         }
     }
 }
 
 extension ActiveSessionCoordinator: CallCoordinatorDelegate {
-    func callCoordinator(_ coordinator: CallCoordinator, notifyAboutBackgroundCallFrom caller: String, userInfo: String) {
-        notificationCoordinator.showCallNotificationWithCaller(caller, userInfo: userInfo)
+    func callCoordinator(_ coordinator: CallCoordinator, notifyAboutBackgroundCallFrom caller: String, userInfo: String,
+                         ringtone: KhandaqSound?) {
+        notificationCoordinator.showCallNotificationWithCaller(caller, userInfo: userInfo, ringtone: ringtone)
     }
 
     func callCoordinatorDidStartCall(_ coordinator: CallCoordinator) {
         delegate?.activeSessionCoordinatorDidStartCall(self)
+        // KHANDAQ (PWR-01, inbox #87): a call is toxcore's pace at once, on the calm list too.
+        IdleIterationPolicy.screensChanged(force: true)
     }
 
     func callCoordinatorDidFinishCall(_ coordinator: CallCoordinator) {
         delegate?.activeSessionCoordinatorDidFinishCall(self)
+        IdleIterationPolicy.screensChanged(force: true)
     }
 }
 
@@ -992,8 +1230,7 @@ extension ActiveSessionCoordinator: FriendsTabCoordinatorDelegate {
     func friendsTabCoordinatorShowRequests(_ coordinator: FriendsTabCoordinator) {
         switch InterfaceIdiom.current() {
             case .iPhone:
-                iPhone.navigationController.popToRootViewController(animated: true)
-                iPhone.chatsCoordinator.listController?.showRequests()
+                showRequestsInChats(animated: true)
             case .iPad:
                 primaryIpadControllerShowFriends(iPad.primaryController)
                 friendsCoordinator.navigationController.popToRootViewController(animated: true)
@@ -1004,10 +1241,12 @@ extension ActiveSessionCoordinator: FriendsTabCoordinatorDelegate {
 extension ActiveSessionCoordinator: ChatsTabCoordinatorDelegate {
     func chatsTabCoordinator(_ coordinator: ChatsTabCoordinator, chatWillAppear chat: OCTChat) {
         notificationCoordinator.banNotificationsForChat(chat)
+        IdleIterationPolicy.chatShown(chat.uniqueIdentifier, true)
     }
 
     func chatsTabCoordinator(_ coordinator: ChatsTabCoordinator, chatWillDisapper chat: OCTChat) {
         notificationCoordinator.unbanNotificationsForChat(chat)
+        IdleIterationPolicy.chatShown(chat.uniqueIdentifier, false)
     }
 
     func chatsTabCoordinator(_ coordinator: ChatsTabCoordinator, callToChat chat: OCTChat, enableVideo: Bool) {
@@ -1022,6 +1261,10 @@ extension ActiveSessionCoordinator: ChatsTabCoordinatorDelegate {
         showSettings(options: nil, animated: true)
     }
 
+    func chatsTabCoordinatorShowPrivacySettings(_ coordinator: ChatsTabCoordinator) {
+        showSettings(options: SettingsTabCoordinator.privacyOptions, animated: true)
+    }
+
     func chatsTabCoordinator(_ coordinator: ChatsTabCoordinator, showAddContactWithAddress address: String?) {
         if case .iPad = InterfaceIdiom.current() {
             primaryIpadControllerShowFriends(iPad.primaryController)
@@ -1033,10 +1276,12 @@ extension ActiveSessionCoordinator: ChatsTabCoordinatorDelegate {
 extension ActiveSessionCoordinator: ChatGroupControllerDelegate {
     func chatGroupControllerWillAppear(_ controller: ChatGroupController) {
         notificationCoordinator.banNotificationsForChat(controller.chat)
+        IdleIterationPolicy.chatShown(controller.chat.uniqueIdentifier, true)
     }
 
     func chatGroupControllerWillDisappear(_ controller: ChatGroupController) {
         notificationCoordinator.unbanNotificationsForChat(controller.chat)
+        IdleIterationPolicy.chatShown(controller.chat.uniqueIdentifier, false)
     }
 
     func chatGroupControllerDidRequestGroupInfo(_ controller: ChatGroupController) {
@@ -1063,6 +1308,11 @@ extension ActiveSessionCoordinator: SettingsTabCoordinatorDelegate {
 
 extension ActiveSessionCoordinator: ProfileTabCoordinatorDelegate {
     func profileTabCoordinatorDelegateLogout(_ coordinator: ProfileTabCoordinator) {
+        // KHANDAQ (task 18, S2): never from the second space, whose You has no Log out: the mark below is the device's,
+        // and the main space would then open only with its password.
+        guard OpenSpace.offersProfileActions else {
+            return
+        }
         // Log out on "You" asks for the profile password next time (E17); see SessionAutoLogin.
         SessionAutoLogin.isLoggedOutByUser = true
         logout()
@@ -1094,6 +1344,18 @@ extension ActiveSessionCoordinator: PrimaryIpadControllerDelegate {
         showGroupInfo(chat)
     }
 
+    func primaryIpadController(_ controller: PrimaryIpadController, didRequestPersonInfo chat: OCTChat) {
+        showChat(chat)
+        (iPadDetailController() as? ChatPrivateController)?.opensDossierOnAppear()
+    }
+
+    func primaryIpadController(_ controller: PrimaryIpadController, didRequestNewGroupWith friend: OCTFriend) {
+        guard !friend.isInvalidated else {
+            return
+        }
+        iPad.chatsCoordinator.presentCreateGroupAlert(from: controller, isPrivate: false, chosen: [friend.publicKey])
+    }
+
     func primaryIpadControllerShowFriends(_ controller: PrimaryIpadController) {
         iPad.splitController.showDetailViewController(friendsCoordinator.navigationController, sender: nil)
     }
@@ -1110,10 +1372,12 @@ extension ActiveSessionCoordinator: PrimaryIpadControllerDelegate {
 extension ActiveSessionCoordinator: ChatPrivateControllerDelegate {
     func chatPrivateControllerWillAppear(_ controller: ChatPrivateController) {
         notificationCoordinator.banNotificationsForChat(controller.chat)
+        IdleIterationPolicy.chatShown(controller.chat.uniqueIdentifier, true)
     }
 
     func chatPrivateControllerWillDisappear(_ controller: ChatPrivateController) {
         notificationCoordinator.unbanNotificationsForChat(controller.chat)
+        IdleIterationPolicy.chatShown(controller.chat.uniqueIdentifier, false)
     }
 
     func chatPrivateControllerCallToChat(_ controller: ChatPrivateController, enableVideo: Bool) {
@@ -1129,7 +1393,8 @@ extension ActiveSessionCoordinator: ChatPrivateControllerDelegate {
         // (PDF, doc...) has no gallery index, so fall through to QuickLook, which previews everything.
         if let fp = dataSource as? FilePreviewControllerDataSource,
            let start = fp.galleryStartIndex(forMessageIndex: selectedIndex) {
-            let items = fp.galleryItems(myName: toxManager?.user.userName() ?? "")
+            // KHANDAQ (names, docs/NAMES.md §7): your name as others see it.
+            let items = fp.galleryItems(myName: NameDisplay.clean(toxManager?.user.userName()))
             if !items.isEmpty {
                 let gallery = MediaGalleryViewController(items: items, startIndex: start)
                 iPad.splitController.present(gallery, animated: true, completion: nil)
@@ -1149,6 +1414,11 @@ extension ActiveSessionCoordinator: ChatPrivateControllerDelegate {
     func chatPrivateControllerShowAttachments(_ controller: ChatPrivateController, forChat chat: OCTChat) {
         let attachments = ChatAttachmentsController(theme: theme, chat: chat,
                                                     submanagerObjects: toxManager.objects)
+        // KHANDAQ (redesign v2, MED-29): the gallery leaves out the rows of the tray, and names us in its viewer.
+        attachments.trayIds = { [weak controller] in controller?.trayHeldIds ?? [] }
+        attachments.ownName = NameDisplay.clean(toxManager?.user.userName())
+        // A file of the person's that is not here starts coming from its item (docs/CHAT-GALLERY.md section 6, item 5).
+        attachments.submanagerFiles = toxManager?.files
         // Push onto whatever stack is showing the chat: on iPad that is the detail column, and in the
         // group-info preview it is that screen's own navigation controller.
         controller.navigationController?.pushViewController(attachments, animated: true)
@@ -1177,72 +1447,103 @@ extension ActiveSessionCoordinator: ChatPrivateControllerDelegate {
     }
 }
 
-extension ActiveSessionCoordinator: GroupSelectControllerDelegate {
-    func groupSelectController(_ controller: GroupSelectController, didSelectGroup chat: OCTChat) {
-        rootViewController().dismiss(animated: true) { [unowned self] in
-            guard let payload = self.pendingSharePayload else {
-                self.isPresentingSharePicker = false
-                return
-            }
-
-            self.sendSharePayload(payload, to: chat)
-            ShareInboxStorage.clearPendingShare(payload)
-            self.pendingSharePayload = nil
-            self.pendingOpenInFilePath = nil
-            self.isPresentingSharePicker = false
-            self.showChat(chat)
+extension ActiveSessionCoordinator {
+    /// The person chosen for New call: their conversation, which places an audio call once it is shown.
+    func callFromCallsTab(_ friend: OCTFriend) {
+        guard !friend.isInvalidated, let chat = toxManager.chats.getOrCreateChat(with: friend) else {
+            return
         }
-    }
-
-    func groupSelectControllerCancel(_ controller: GroupSelectController) {
-        rootViewController().dismiss(animated: true) { [unowned self] in
-            if let filePath = self.pendingOpenInFilePath {
-                _ = try? FileManager.default.removeItem(atPath: filePath)
-            }
-
-            if let payload = self.pendingSharePayload {
-                ShareInboxStorage.clearPendingShare(payload)
-            }
-            self.pendingSharePayload = nil
-            self.pendingOpenInFilePath = nil
-            self.isPresentingSharePicker = false
+        showChat(chat)
+        guard case .iPhone = InterfaceIdiom.current() else {
+            return
         }
+        iPhone.chatsCoordinator.activeChatController()?.startAudioCallWhenShown()
     }
 }
 
+/// The contacts New call opens (pickPersonToCall).
 extension ActiveSessionCoordinator: FriendSelectControllerDelegate {
     func friendSelectController(_ controller: FriendSelectController, didSelectFriend friend: OCTFriend) {
-        rootViewController().dismiss(animated: true) { [unowned self] in
-            guard let filePath = controller.userInfo as? String else {
-                return
-            }
-
-            let chat = self.toxManager.chats.getOrCreateChat(with: friend)
-            self.sendFile(filePath, toChat: chat!)
+        rootViewController().dismiss(animated: true) { [weak self] in
+            self?.callFromCallsTab(friend)
         }
     }
 
     func friendSelectControllerCancel(_ controller: FriendSelectController) {
-        rootViewController().dismiss(animated: true, completion: nil)
-
-        guard let filePath = controller.userInfo as? String else {
-            return
+        // Swiped away, the list is gone already.
+        if controller.presentingViewController != nil {
+            controller.dismiss(animated: true, completion: nil)
         }
-        _ = try? FileManager.default.removeItem(atPath: filePath)
     }
 }
 
 private extension ActiveSessionCoordinator {
+    /// KHANDAQ (redesign v2, COORDINATION 13a): the page of a tab the session does not build itself, nil while its
+    /// screen gives none: Contacts (dsg-ios-onboard) and Calls (dsg-ios-media) give theirs here, each the root of a
+    /// stack of its own. A tab with no page is not shown, as on Android.
+    func tabPage(_ tab: AirTab) -> UIViewController? {
+        switch tab {
+            case .contacts:
+                // The page of dsg-ios-onboard (C08): New contact opens on the tab's own stack, Requests and a person
+                // on Chats, where they are answered and talked to.
+                let page = AirContactsPage(objects: toxManager.objects)
+                page.onNewContact = { [weak self, weak page] in
+                    guard let self = self, let navigation = page?.navigationController else {
+                        return
+                    }
+                    self.friendsCoordinator.showAddFriend(prefilledAddress: nil, animated: true, on: navigation)
+                }
+                page.onRequests = { [weak self] in
+                    self?.showRequestsInChats(animated: true)
+                }
+                page.onOpenPerson = { [weak self] publicKey in
+                    self?.openChatWithSenderPublicKey(publicKey)
+                }
+                return page
+            case .calls:
+                // KHANDAQ (redesign v2, C07 `calls`): the calls with people; a row opens the person's conversation.
+                let page = AirCallsPage(objects: toxManager.objects)
+                page.onOpenChat = { [weak self] publicKey in
+                    self?.openChatWithSenderPublicKey(publicKey)
+                }
+                page.onNewCall = { [weak self] in
+                    self?.pickPersonToCall()
+                }
+                return page
+            case .chats, .settings:
+                // Built by their coordinators.
+                return nil
+        }
+    }
+
     func createDeviceSpecificObjects() {
         switch InterfaceIdiom.current() {
             case .iPhone:
-                guard let navigationController = phoneNavigationController else {
-                    preconditionFailure("The phone stack is created in init")
+                guard let navigationController = phoneNavigationController,
+                      let settingsNavigation = settingsNavigationController else {
+                    preconditionFailure("The phone stacks are created in init")
                 }
                 let chatsCoordinator = ChatsTabCoordinator(theme: theme, submanagerObjects: toxManager.objects, submanagerChats: toxManager.chats, submanagerGroups: toxManager.groups, submanagerFiles: toxManager.files, submanagerUser: toxManager.user, submanagerFriends: toxManager.friends, navigationController: navigationController)
                 chatsCoordinator.delegate = self
 
-                iPhone = IphoneObjects(chatsCoordinator: chatsCoordinator, navigationController: navigationController)
+                var pages: [AirTab: UINavigationController] = [.chats: navigationController,
+                                                               .settings: settingsNavigation]
+                for tab in [AirTab.contacts, .calls] {
+                    if let page = tabPage(tab) {
+                        pages[tab] = KhandaqNavigationController(rootViewController: page)
+                    }
+                }
+                let tabs = AirTabsController(theme: theme, pages: pages)
+                tabs.onReselect = { [weak chatsCoordinator, weak tabs] tab in
+                    if tab == .chats {
+                        chatsCoordinator?.listController?.scrollToTop()
+                    }
+                    if tab == .calls {
+                        (tabs?.navigation(for: .calls)?.viewControllers.first as? AirCallsPage)?.scrollToTop()
+                    }
+                }
+                iPhone = IphoneObjects(chatsCoordinator: chatsCoordinator, navigationController: navigationController,
+                                       tabs: tabs, settingsNavigation: settingsNavigation)
 
             case .iPad:
                 let splitController = UISplitViewController()
@@ -1255,9 +1556,10 @@ private extension ActiveSessionCoordinator {
                     self?.showChat(chat)
                 }
 
-                let primaryController = PrimaryIpadController(theme: theme, submanagerChats: toxManager.chats, submanagerGroups: toxManager.groups, submanagerObjects: toxManager.objects)
+                let primaryController = PrimaryIpadController(theme: theme, submanagerChats: toxManager.chats, submanagerGroups: toxManager.groups, submanagerObjects: toxManager.objects,
+                                                              submanagerFriends: toxManager.friends)
                 primaryController.delegate = self
-                splitController.viewControllers = [UINavigationController(rootViewController: primaryController)]
+                splitController.viewControllers = [KhandaqNavigationController(rootViewController: primaryController)]
 
                 iPad = IpadObjects(splitController: splitController, primaryController: primaryController, chatsCoordinator: chatsCoordinator)
         }
@@ -1268,7 +1570,7 @@ private extension ActiveSessionCoordinator {
 
         switch InterfaceIdiom.current() {
             case .iPhone:
-                presentingController = iPhone.navigationController
+                presentingController = iPhone.tabs
             case .iPad:
                 presentingController = iPad.splitController
         }
@@ -1279,14 +1581,24 @@ private extension ActiveSessionCoordinator {
                 submanagerCalls: toxManager.calls,
                 submanagerObjects: toxManager.objects)
         callCoordinator.delegate = self
+        let chats = toxManager.chats
+        callCoordinator.callStarted = { [weak chats] chat in
+            chats?.wakeForCall(in: chat)
+        }
+    }
+
+    /// KHANDAQ (redesign v2, the tabs): the requests on the phone, answered right in the Air list: Chats in front, at
+    /// its root, showing them.
+    func showRequestsInChats(animated: Bool) {
+        iPhone.chatsInFront().popToRootViewController(animated: animated)
+        iPhone.chatsCoordinator.listController?.showRequests()
     }
 
     func showFriendRequest(_ request: OCTFriendRequest) {
         switch InterfaceIdiom.current() {
             case .iPhone:
                 // Requests are answered right in the Air list.
-                iPhone.navigationController.popToRootViewController(animated: false)
-                iPhone.chatsCoordinator.listController?.showRequests()
+                showRequestsInChats(animated: false)
             case .iPad:
                 primaryIpadControllerShowFriends(iPad.primaryController)
                 friendsCoordinator.showRequest(request, animated: false)
@@ -1344,6 +1656,7 @@ private extension ActiveSessionCoordinator {
     func showChat(_ chat: OCTChat) {
         switch InterfaceIdiom.current() {
             case .iPhone:
+                iPhone.chatsInFront()
                 iPhone.chatsCoordinator.showChat(chat, animated: false)
             case .iPad:
                 if chat.isGroup {
@@ -1375,10 +1688,11 @@ private extension ActiveSessionCoordinator {
                             submanagerObjects: toxManager.objects,
                             submanagerFiles: toxManager.files,
                             submanagerUser: toxManager.user,
+                            submanagerGroups: toxManager.groups,
                             delegate: self,
                             showKeyboardOnAppear: iPad.keyboardObserver.keyboardVisible)
                 }
-                let navigation = UINavigationController(rootViewController: rootController)
+                let navigation = KhandaqNavigationController(rootViewController: rootController)
 
                 iPad.splitController.showDetailViewController(navigation, sender: nil)
         }
@@ -1398,16 +1712,20 @@ private extension ActiveSessionCoordinator {
         infoController.onOpenFriend = { [weak self] friend in
             self?.openChatWithSenderPublicKey(friend.publicKey)
         }
+        // KHANDAQ (redesign v2, MED-29): Show in chat of the gallery opened from the dossier.
+        infoController.onOpenChat = { [weak self] chat in
+            self?.showChat(chat)
+        }
 
         switch InterfaceIdiom.current() {
             case .iPhone:
-                iPhone.navigationController.pushViewController(infoController, animated: true)
+                iPhone.chatsInFront().pushViewController(infoController, animated: true)
             case .iPad:
                 if let navigation = iPadDetailController()?.navigationController {
                     navigation.pushViewController(infoController, animated: true)
                 }
                 else {
-                    let navigation = UINavigationController(rootViewController: infoController)
+                    let navigation = KhandaqNavigationController(rootViewController: infoController)
                     iPad.splitController.showDetailViewController(navigation, sender: nil)
                 }
         }
@@ -1417,7 +1735,8 @@ private extension ActiveSessionCoordinator {
         let friendDisplayName = friendDisplayName(for: friendNumber)
         // KHANDAQ (#15): the invited group name can arrive nil or as the literal "(null)"; fall
         // back to the default title instead of showing "(null)" in the alert.
-        let cleanGroupName = (groupName?.isEmpty == false && groupName != "(null)") ? groupName : nil
+        // KHANDAQ (names, docs/NAMES.md §8): and display-safe.
+        let cleanGroupName = groupName != "(null)" ? NameDisplay.text(groupName) : nil
         let resolvedGroupName = KhandaqCommunity.displayName(forInviteData: inviteData) ?? cleanGroupName ?? String(localized: "group_chat_default_title")
         let title = String(localized: "group_invite_alert_title")
         // KHANDAQ (#15): String(localized:) is a custom initializer that ALREADY runs String(format:)
@@ -1425,15 +1744,18 @@ private extension ActiveSessionCoordinator {
         // with NO arguments, so its internal format ran "%@ ... %@" with zero args and gave "(null) ... (null)",
         // and the outer String(format:) then had nothing left to fill. Pass the args straight to
         // String(localized:) instead.
-        let message = String(localized: "group_invite_alert_message_format", friendDisplayName as NSString, resolvedGroupName as NSString)
+        let message = String(localized: "group_invite_alert_message_format", NameDisplay.isolate(friendDisplayName) as NSString,
+                                 NameDisplay.isolate(resolvedGroupName) as NSString)
 
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "group_invite_accept"), style: .default) { [unowned self] _ in
+        // KHANDAQ (GRP-10, section 4, rules 8 and 9.1): taken with the password objcTox keeps for the group, or with
+        // the one typed.
+        let take: (String?) -> Void = { [unowned self] typed in
             do {
-                let chat = try self.toxManager.groups.acceptGroupInvite(fromFriendNumber: friendNumber,
-                                                                        invite: inviteData,
-                                                                        groupName: groupName,
-                                                                        password: nil)
+                let chat = try self.toxManager.groups.joinGroupInvite(fromFriendNumber: friendNumber,
+                                                                      invite: inviteData,
+                                                                      groupName: groupName,
+                                                                      typedPassword: typed)
                 DispatchQueue.main.async {
                     self.showChat(chat)
                 }
@@ -1441,6 +1763,14 @@ private extension ActiveSessionCoordinator {
             catch let error as NSError {
                 handleErrorWithType(.acceptGroupInvite, error: error)
             }
+        }
+        alert.addAction(UIAlertAction(title: String(localized: "group_invite_accept"), style: .default) { _ in
+            take(nil)
+        })
+        alert.addAction(UIAlertAction(title: String(localized: "air_invite_join_password"), style: .default) { _ in
+            UIAlertController.presentOverVisible(AirGroupPasswordPrompt.make(kind: .invitation) { typed in
+                take(typed)
+            })
         })
         alert.addAction(UIAlertAction(title: String(localized: "alert_cancel"), style: .cancel, handler: nil))
 
@@ -1450,7 +1780,7 @@ private extension ActiveSessionCoordinator {
         let base: UIViewController
         switch InterfaceIdiom.current() {
             case .iPhone:
-                base = iPhone.navigationController
+                base = iPhone.tabs
             case .iPad:
                 base = iPad.splitController
         }
@@ -1478,10 +1808,9 @@ private extension ActiveSessionCoordinator {
                 continue
             }
             if friend.friendNumber == friendNumber {
-                if let name = friend.name, !name.isEmpty, name != "(null)" {
-                    return name
-                }
-                return friend.publicKey
+                // KHANDAQ (names, docs/NAMES.md §5): cleaned, else "Contact #A1B2C3".
+                let name = NameDisplay.contactCleanName(nickname: nil, name: friend.name, publicKey: friend.publicKey)
+                return name.isEmpty || name.lowercased() == "null" ? friend.displayName : name
             }
         }
         return String(localized: "group_invite_unknown_friend")
@@ -1491,6 +1820,7 @@ private extension ActiveSessionCoordinator {
     func showSettings(options settingsOptions: CoordinatorOptions?, animated: Bool) {
         switch InterfaceIdiom.current() {
             case .iPhone:
+                iPhone.tabs.bringToFront(.settings)
                 settingsCoordinator.pushSettings(options: settingsOptions, animated: animated)
             case .iPad:
                 primaryIpadControllerShowFriends(iPad.primaryController)
@@ -1500,6 +1830,7 @@ private extension ActiveSessionCoordinator {
     func showProfile(animated: Bool) {
         switch InterfaceIdiom.current() {
             case .iPhone:
+                iPhone.chatsInFront()
                 profileCoordinator.pushProfile(animated: animated)
             case .iPad:
                 primaryIpadControllerShowProfile(iPad.primaryController)
@@ -1511,19 +1842,30 @@ private extension ActiveSessionCoordinator {
         switch screen {
             case .air:
                 break
+            case .contacts:
+                iPhone.tabs.bringToFront(.contacts)
+            case .calls:
+                iPhone.tabs.bringToFront(.calls)
             case .settings:
                 showSettings(options: nil, animated: false)
             case .profile:
                 showProfile(animated: false)
             case .appearance:
                 showSettings(options: SettingsTabCoordinator.appearanceOptions, animated: false)
+            case .yourColours:
+                showSettings(options: SettingsTabCoordinator.yourColoursOptions, animated: false)
+            case .chatWallpaper:
+                showSettings(options: SettingsTabCoordinator.chatWallpaperOptions, animated: false)
+            case .chats:
+                showSettings(options: SettingsTabCoordinator.chatsOptions, animated: false)
         }
     }
 
     /// The phone's "you" block says how this device is connected.
     func updatePhoneNetworkState() {
         let state = AirNetworkState(connection: toxManager.user.connectionStatus,
-                                    networkReachable: networkReachabilityMonitor.isReachable)
+                                    networkReachable: networkReachabilityMonitor.isReachable,
+                                    restricted: RestrictedNetworkMode.shared.isRestricted)
         // Conversations and the Network screen follow it on every device (E4).
         AirSelfNetwork.update(state)
         // KHANDAQ (0.2.57): "Connecting" on the band of no network lasts until our node is online.
@@ -1566,7 +1908,7 @@ private extension ActiveSessionCoordinator {
             case .iPhone:
                 iPhone.chatsCoordinator.listController?.refreshSelf()
             case .iPad:
-                iPad.primaryController.userName = toxManager.user.userName()
+                iPad.primaryController.userName = NameDisplay.clean(toxManager.user.userName())
         }
     }
 
@@ -1587,49 +1929,52 @@ private extension ActiveSessionCoordinator {
     func rootViewController() -> UIViewController {
         switch InterfaceIdiom.current() {
             case .iPhone:
-                return iPhone.navigationController
+                return iPhone.tabs
             case .iPad:
                 return iPad.splitController
         }
     }
 
-    func sendFileToChats(_ filePath: String, fileName: String) {
-        let controller = FriendSelectController(theme: theme, submanagerObjects: toxManager.objects)
+    /// KHANDAQ (redesign v2, C07, as Android's 145651cb5): New call of the Calls tab: the contact picker of the app (the
+    /// people offline too, no groups, no Saved Messages); the one chosen opens their conversation, which places the call
+    /// (ChatPrivateController.startAudioCallWhenShown). Nothing is called before a person is chosen.
+    func pickPersonToCall() {
+        let controller = FriendSelectController(submanagerObjects: toxManager.objects)
         controller.delegate = self
-        controller.title = String(localized: "file_send_to_contact")
-        controller.userInfo = filePath as AnyObject?
-
-        let navigation = UINavigationController(rootViewController: controller)
-
-        rootViewController().present(navigation, animated: true, completion: nil)
+        controller.title = String(localized: "air_call_new")
+        rootViewController().present(AirPickSheet.around(controller), animated: true, completion: nil)
     }
 
-    func sendFileToGroup(_ filePath: String, fileName: String) {
-        pendingOpenInFilePath = filePath
-        pendingSharePayload = ShareInboxPayload(
-            version: 1,
-            createdAt: Date().timeIntervalSince1970,
-            items: [ShareInboxItem(type: .file, text: nil, fileName: fileName, relativePath: nil)]
-        )
-        isPresentingSharePicker = true
-
-        let controller = GroupSelectController(theme: theme, submanagerObjects: toxManager.objects)
-        controller.delegate = self
-        controller.title = String(localized: "file_send_to_group")
-
-        let navigation = UINavigationController(rootViewController: controller)
-        rootViewController().present(navigation, animated: true, completion: nil)
+    /// A file opened in Khandaq goes to a group as a share of one file: refused over the group's cap, asked about when it
+    /// would take long, else as it is.
+    func sendOpenedFile(_ filePath: String, toGroup chat: OCTChat) {
+        let item = ShareInboxItem(type: .file, text: nil, fileName: (filePath as NSString).lastPathComponent, relativePath: nil)
+        let payload = ShareInboxPayload(version: 1, createdAt: Date().timeIntervalSince1970, items: [item])
+        sendSharePayload(payload, to: chat, openedFile: filePath)
+        showChat(chat)
     }
 
     /// Sends what was shared into `chat`: a group and a person through the calls of their composers,
     /// Saved Messages kept on this device, as its composer keeps it.
-    func sendSharePayload(_ payload: ShareInboxPayload, to chat: OCTChat) {
+    /// `playsSound`: false when a share goes to several chats, which play one sound for all of them. `openedFile`: the
+    /// file of an item that has no place in the inbox (sendOpenedFile).
+    func sendSharePayload(_ payload: ShareInboxPayload, to chat: OCTChat, playsSound: Bool = true,
+                          openedFile: String? = nil) {
+        // KHANDAQ (sounds, 29.11.2026): one message_out for what was shared, however many items it holds.
+        var handed = false
+        var refusals: [String] = []
+        // KHANDAQ (task 24, D2): the files of a share to one group wait for the question of a long send.
+        var groupFiles: [String] = []
+        // KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 6): copies of the photos and videos that could not be
+        // cleaned, and their names, for the question of sending them as files (the share's inbox is cleared before).
+        var unprepared: [(copy: URL, name: String, video: Bool)] = []
         for item in payload.items {
             switch item.type {
                 case .text:
                     guard let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
                         continue
                     }
+                    handed = true
 
                     if chat.isSavedMessages {
                         toxManager.objects.addSavedTextMessage(text, to: chat)
@@ -1649,21 +1994,60 @@ private extension ActiveSessionCoordinator {
                     }
 
                 case .file:
-                    let path = ShareInboxStorage.absolutePath(for: item) ?? pendingOpenInFilePath
-                    guard let filePath = path else {
+                    let path = ShareInboxStorage.absolutePath(for: item) ?? openedFile
+                    guard var filePath = path else {
                         continue
                     }
+                    // KHANDAQ (task 14, MED-14): a file over the cap of a group is refused before the core takes it,
+                    // named, as one from File is; it went to the core, which moved it out of the inbox and refused it.
+                    if chat.isGroup, !chat.isSavedMessages,
+                       let refusal = AirFileLimits.groupRefusal(forFileAt: filePath, name: item.fileName) {
+                        refusals.append(refusal)
+                        continue
+                    }
+                    // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): and one over the cap of a person's file.
+                    if !chat.isGroup, !chat.isSavedMessages,
+                       let refusal = AirFileLimits.personRefusal(forFileAt: filePath, name: item.fileName) {
+                        refusals.append(refusal)
+                        continue
+                    }
+                    // KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 1): a photo or a video shared from another app
+                    // goes as media, a clean copy under a name of its own; one that cannot be made does not go. A file
+                    // opened in Khandaq ("Open in", no place in the inbox), a document and one whose bytes hold no photo
+                    // or video (section 7) go as they are.
+                    if !chat.isSavedMessages, item.relativePath != nil,
+                       let isVideo = OutgoingMedia.sharedMediaIsVideo(fileName: item.fileName ?? filePath) {
+                        // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): its clean copy needs room for it first;
+                        // without, it is refused at once with the room it needs.
+                        let sharedName = item.fileName ?? (filePath as NSString).lastPathComponent
+                        if let size = AirFileLimits.byteCount(atPath: filePath),
+                           let words = AirFileLimits.noRoomText(name: sharedName, sizeBytes: size) {
+                            refusals.append(words)
+                            continue
+                        }
+                        let prepared = OutgoingMedia.cleanCopy(of: .file(filePath), isVideo: isVideo)
+                        if case .ready(let clean) = prepared {
+                            filePath = clean.path
+                        }
+                        else if prepared != .notMedia {
+                            let name = item.fileName ?? (filePath as NSString).lastPathComponent
+                            if let copy = OutgoingMedia.heldCopy(ofFileAt: filePath, name: item.fileName) {
+                                unprepared.append((copy: copy, name: name, video: isVideo))
+                            }
+                            else {
+                                let words = isVideo ? "video_send_preparation_failed" : "error_failed_pick_media"
+                                refusals.append(String(localized: words))
+                            }
+                            continue
+                        }
+                    }
+                    handed = true
 
                     if chat.isSavedMessages {
                         keepSharedFileInSaved(filePath, fileName: item.fileName ?? (filePath as NSString).lastPathComponent, chat: chat)
                     }
                     else if chat.isGroup {
-                        toxManager.groups.sendFile(atPath: filePath, to: chat, moveToUploads: true, successBlock: { _ in
-                        }, failureBlock: { error in
-                            DispatchQueue.main.async {
-                                handleErrorWithType(.sendFileToFriend, error: error as NSError?)
-                            }
-                        })
+                        groupFiles.append(filePath)
                     }
                     else {
                         // objcTox may answer from its own queue; the alert belongs on the main one.
@@ -1676,7 +2060,80 @@ private extension ActiveSessionCoordinator {
             }
         }
 
-        pendingOpenInFilePath = nil
+        if !groupFiles.isEmpty {
+            // KHANDAQ (task 24, D2, docs/LARGE-FILES.md section 3): to one group they ask first when they would take
+            // more than 15 minutes to reach everyone, and the sound of the send comes when they go; a share to several
+            // chats sends them at once, as Forward does.
+            let send: ([String]) -> Void = { [weak self] paths in
+                guard let self = self, !chat.isInvalidated else {
+                    return
+                }
+                self.sendGroupFiles(paths, to: chat)
+                if playsSound {
+                    AlertAudioPlayer.shared.playMessageSent()
+                }
+            }
+            if playsSound {
+                AirLongSend.sendShared(groupFiles, to: chat, groups: toxManager.groups,
+                                       root: { [weak self] in self?.rootViewController() }, send: send)
+            }
+            else {
+                send(groupFiles)
+            }
+            handed = false
+        }
+        if handed && playsSound {
+            AlertAudioPlayer.shared.playMessageSent()
+        }
+        if !refusals.isEmpty {
+            UIAlertController.showWithTitle(String(localized: "error_failed_send_file"), message: refusals.joined(separator: "\n"),
+                                            retryBlock: nil)
+        }
+        if !unprepared.isEmpty {
+            offerSharedAsFiles(unprepared, to: chat)
+        }
+    }
+
+    /// KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 6): the photos and videos of a share that could not be
+    /// cleaned: Send sends their copies as files, as they are, as a share's files go to that chat; Cancel removes them.
+    private func offerSharedAsFiles(_ unprepared: [(copy: URL, name: String, video: Bool)], to chat: OCTChat) {
+        let copies = unprepared.map { $0.copy }
+        let words = unprepared.contains { $0.video } ? "video_send_preparation_failed" : "error_failed_pick_media"
+        let reason = String(localized: words)
+        let drop = {
+            copies.forEach { try? FileManager.default.removeItem(at: $0.deletingLastPathComponent()) }
+        }
+        OutgoingMedia.offerAsFiles(copies, names: unprepared.map { $0.name }, reason: reason, send: { [weak self] in
+            guard let self = self, !chat.isInvalidated else {
+                drop()
+                return
+            }
+            if chat.isGroup {
+                self.sendGroupFiles(copies.map { $0.path }, to: chat)
+            }
+            else {
+                for copy in copies {
+                    self.toxManager.files.sendFile(atPath: copy.path, moveToUploads: true, to: chat, failureBlock: { error in
+                        DispatchQueue.main.async {
+                            handleErrorWithType(.sendFileToFriend, error: error as NSError)
+                        }
+                    })
+                }
+            }
+            AlertAudioPlayer.shared.playMessageSent()
+        }, cancel: drop)
+    }
+
+    /// The files of a share to a group, handed to the core as its composer hands a file.
+    private func sendGroupFiles(_ paths: [String], to chat: OCTChat) {
+        for path in paths {
+            toxManager.groups.sendFile(atPath: path, to: chat, moveToUploads: true, successBlock: { _ in
+            }, failureBlock: { error in
+                DispatchQueue.main.async {
+                    handleErrorWithType(.sendFileToFriend, error: error as NSError?)
+                }
+            })
+        }
     }
 
     /// A text to a person, as its composer sends one, in the parts that each fit a message: with the
@@ -1725,9 +2182,14 @@ private extension ActiveSessionCoordinator {
     func sendFile(_ filePath: String, toChat chat: OCTChat) {
         showChat(chat)
 
+        var refused = false
         toxManager.files.sendFile(atPath: filePath, moveToUploads: true, to: chat, failureBlock: { (error: Error) in
+            refused = true
             handleErrorWithType(.sendFileToFriend, error: error as NSError)
 
         })
+        if !refused {
+            AlertAudioPlayer.shared.playMessageSent()
+        }
     }
 }

@@ -19,13 +19,19 @@
 
 #include "airsource.h"
 
+#include "src/model/names/namerules.h"
 #include "src/core/core.h"
 #include "src/core/groupid.h"
 #include "src/core/networkdiagnostics.h"
+#include "src/core/restrictednetworkmode.h"
 #include "src/core/toxpk.h"
 #include "src/friendlist.h"
 #include "src/grouplist.h"
+#include "src/model/air/airabsence.h"
+#include "src/model/air/airalbum.h"
 #include "src/model/air/aircommunity.h"
+#include "src/model/air/airgroupcontact.h"
+#include "src/model/chatbadgebook.h"
 #include "src/model/chatlogitem.h"
 #include "src/model/friend.h"
 #include "src/model/group.h"
@@ -37,7 +43,6 @@
 #include "src/widget/air/airstrings.h"
 
 #include <QLocale>
-#include <QNetworkInterface>
 #include <QTimer>
 
 #include <algorithm>
@@ -59,20 +64,6 @@ QString flat(QString text)
     text.replace(QLatin1Char('\n'), QLatin1Char(' '));
     text.replace(QLatin1Char('\r'), QLatin1Char(' '));
     return text.simplified();
-}
-
-Air::Delivery messageDelivery(MessageState state, bool group)
-{
-    switch (state) {
-    case MessageState::pending:
-        return Air::Delivery::Transit;
-    case MessageState::broken:
-        return Air::Delivery::Failed;
-    case MessageState::complete:
-        // A friend confirms each message; a group has nobody to confirm it, so it is only sent.
-        return group ? Air::Delivery::Sent : Air::Delivery::Delivered;
-    }
-    return Air::Delivery::None;
 }
 
 Air::Delivery fileDelivery(ToxFile::FileStatus status)
@@ -106,6 +97,7 @@ AirSource::AirSource(Core& core_, Profile& profile_, Settings& settings_, Friend
     connect(&core, &Core::friendLastSeenChanged, this, &AirSource::onFriendLastSeen);
     connect(&core, &Core::selfLinkChanged, this, &AirSource::onSelfLink);
     connect(&core, &Core::relaysChanged, this, &AirSource::onRelays);
+    connect(&core, &Core::restrictedChanged, this, &AirSource::onRestricted);
     // Toxcore says nothing when the computer loses or gets back its network while the node is not
     // linked; the line would keep the old words until the node linked.
     auto* const reachabilityTimer = new QTimer(this);
@@ -137,6 +129,17 @@ QString AirSource::groupEntryId(const GroupId& groupId)
 QString AirSource::savedEntryId()
 {
     return QStringLiteral("saved");
+}
+
+QString AirSource::rowWords(const ChatLogItem& item, bool named, const QString& words)
+{
+    if (!named) {
+        return words;
+    }
+    const QString name = item.isAuthorUnconfirmed()
+                             ? AirStrings::text(AirStrings::Text::AuthorUnconfirmed)
+                             : item.getDisplayName();
+    return AirStrings::groupRowWords(words, name, item.getSender().toString());
 }
 
 void AirSource::watchNotes(const IChatLog& notesLog)
@@ -171,8 +174,13 @@ void AirSource::watchFriend(Friend& frnd, std::shared_ptr<IChatLog> chatLog)
     connect(&frnd, &QObject::destroyed, this, [this, id] { forget(id); });
     if (entry.log) {
         connect(entry.log.get(), &IChatLog::itemUpdated, this, &AirSource::changed);
+        // KHANDAQ (task 19C, CNT-12): Clear history in the dossier empties the row's words too.
+        connect(entry.log.get(), &IChatLog::cleared, this, &AirSource::changed);
+        // KHANDAQ (GRP-09): the row shows the newest message the log shows.
+        connect(entry.log.get(), &IChatLog::shownChanged, this, &AirSource::changed);
     }
     watched.insert(id, entry);
+    restoreUnread(id);
     reloadAvatar(frnd.getPublicKey());
     emit changed();
 }
@@ -187,11 +195,28 @@ void AirSource::watchGroup(Group& group, std::shared_ptr<IChatLog> chatLog)
     connect(&group, &Chat::displayedNameChanged, this, &AirSource::changed);
     connect(&group, &Group::numPeersChanged, this, &AirSource::changed);
     connect(&group, &Group::titleChanged, this, &AirSource::changed);
+    // KHANDAQ (CNT-11, inbox #141): a name that comes for a member names a request they sent.
+    const QString groupKey = group.getPersistentId().toString();
+    connect(&group, &Group::shownNamesChanged, this, [this, groupKey] {
+        if (!local) {
+            return;
+        }
+        for (const Air::LocalStore::WaitingRequest& waiting : local->requests()) {
+            if (waiting.fromGroup() && waiting.groupKey == groupKey) {
+                emit changed();
+                return;
+            }
+        }
+    });
     connect(&group, &QObject::destroyed, this, [this, id] { forget(id); });
     if (entry.log) {
         connect(entry.log.get(), &IChatLog::itemUpdated, this, &AirSource::changed);
+        connect(entry.log.get(), &IChatLog::cleared, this, &AirSource::changed);
+        // KHANDAQ (GRP-09): the row shows the newest message the log shows.
+        connect(entry.log.get(), &IChatLog::shownChanged, this, &AirSource::changed);
     }
     watched.insert(id, entry);
+    restoreUnread(id);
     emit changed();
 }
 
@@ -225,6 +250,10 @@ QVector<Air::Entry> AirSource::entries()
 {
     const qint64 nowSeconds = QDateTime::currentSecsSinceEpoch();
     const bool settling = selfLinkSettling();
+    // KHANDAQ (UX-1, 03.12.2026): while our own node is not online, the rows say nobody's presence
+    // (Air::Reach::whileOwnNode), as the header does (head-and-field, "Our own node is off or
+    // connecting").
+    const bool nodeOnline = Air::nodeOnline(networkState());
     const QStringList favoriteList = settings.getFavoriteChats();
     // A loop rather than the range constructor, which Qt 5.12 lacks.
     QSet<QString> favorites;
@@ -237,33 +266,66 @@ QVector<Air::Entry> AirSource::entries()
     for (Friend* frnd : friendList.getAllFriends()) {
         const auto it = watched.constFind(friendEntryId(frnd->getPublicKey()));
         const IChatLog* log = it != watched.constEnd() ? it->log.get() : nullptr;
-        result.append(friendEntry(*frnd, log, nowSeconds, settling, favorites));
+        result.append(friendEntry(*frnd, log, nowSeconds, settling, nodeOnline, favorites));
     }
     for (Group* group : groupList.getAllGroups()) {
         const auto it = watched.constFind(groupEntryId(group->getPersistentId()));
         const IChatLog* log = it != watched.constEnd() ? it->log.get() : nullptr;
-        result.append(groupEntry(*group, log, favorites));
+        Air::Entry entry = groupEntry(*group, log, favorites);
+        entry.reach = entry.reach.whileOwnNode(nodeOnline);
+        result.append(entry);
     }
     result.append(savedEntry(favorites));
+    // KHANDAQ (wave 1, 30.11.2026): Saved Messages and the chats the person pinned stand first.
+    Air::applyPins(&result, settings.getPinnedChats(), settings.getSavedUnpinned());
     return result;
 }
 
+QVector<Air::Entry> AirSource::groupsInListOrder(const QVector<GroupId>& groups)
+{
+    QVector<Air::Entry> rows;
+    for (const GroupId& groupId : groups) {
+        Group* const group = groupList.findGroup(groupId);
+        if (!group) {
+            continue;
+        }
+        const auto it = watched.constFind(groupEntryId(groupId));
+        // The stars change no place in the list.
+        rows.append(groupEntry(*group, it != watched.constEnd() ? it->log.get() : nullptr, {}));
+    }
+    // KHANDAQ (wave 1, 30.11.2026): the pins do, as the list stands them.
+    Air::applyPins(&rows, settings.getPinnedChats(), true);
+    QVector<Air::Entry> ordered;
+    const Air::Snapshot list = Air::build(rows, {}, {}, Air::Filter::All, QString());
+    for (const Air::Section& section : list.sections) {
+        for (const Air::Item& item : section.items) {
+            if (item.type == Air::Item::Type::Entry) {
+                ordered.append(item.entry);
+            }
+        }
+    }
+    return ordered;
+}
+
 Air::Entry AirSource::friendEntry(Friend& frnd, const IChatLog* log, qint64 nowSeconds,
-                                  bool settling, const QSet<QString>& favorites)
+                                  bool settling, bool nodeOnline, const QSet<QString>& favorites)
 {
     const ToxPk& publicKey = frnd.getPublicKey();
     const QString key = publicKey.toString();
 
     Air::Entry entry;
     entry.id = friendEntryId(publicKey);
-    entry.title = frnd.getDisplayedName().trimmed();
+    // KHANDAQ (task 25, batch 0): the mark of a key at the end of a name written right to left
+    // stays as it is written (Names::shownKeyMark).
+    entry.title = Names::shownKeyMark(frnd.getDisplayedName().trimmed());
     if (entry.title.isEmpty()) {
         entry.title = key;
     }
     entry.tone = Air::toneIndex(key);
     entry.reach = Air::Reach::friendReach(friendLinks.value(frnd.getId(), Air::toxConnectionNone),
                                           lastSeen.value(frnd.getId(), 0), nowSeconds, settling,
-                                          askedSeconds(publicKey));
+                                          askedSeconds(publicKey))
+                      .whileOwnNode(nodeOnline);
     entry.isFavorite = favorites.contains(entry.id);
     entry.photoKey = avatars.contains(key) ? key : QString();
 
@@ -299,19 +361,22 @@ Air::Entry AirSource::friendEntry(Friend& frnd, const IChatLog* log, qint64 nowS
             Air::seenDelivery(entry.lastDelivery,
                               seenUpTo >= 0 && !conversation.lastFileMoving
                                   && conversation.lastTime.toMSecsSinceEpoch() <= seenUpTo);
-        entry.timeText = timeText(conversation.lastTime);
+        entry.timeText = timeText(conversation.shownTime);
         if (entry.preview.isEmpty() && pending) {
             entry.preview = AirStrings::text(Text::HintRequestSent);
             entry.previewStyle = Air::PreviewStyle::Hint;
         }
     }
     showDraft(entry);
-    if (typing.contains(key)) {
+    // KHANDAQ (task 28): only while they are linked to us, as the presence line in the title says
+    // it (AirStrings::presenceText): while our own node is off, nobody's presence is known.
+    if (typing.contains(key) && entry.reach.isLive()) {
         entry.preview = AirStrings::text(Text::Typing);
         entry.previewStyle = Air::PreviewStyle::Typing;
         entry.lastDelivery = Air::Delivery::None;
     }
     entry.unreadCount = unreadFor(entry.id, frnd.getEventFlag());
+    showBadges(entry, key);
     return entry;
 }
 
@@ -344,14 +409,16 @@ Air::Entry AirSource::groupEntry(Group& group, const IChatLog* log, const QSet<Q
         entry.preview = conversation.preview;
         entry.previewStyle = Air::PreviewStyle::Message;
         entry.lastDelivery = conversation.delivery;
-        entry.timeText = timeText(conversation.lastTime);
+        entry.timeText = timeText(conversation.shownTime);
     } else {
         entry.preview = AirStrings::text(Text::HintNoMessages);
         entry.previewStyle = Air::PreviewStyle::Hint;
     }
     showDraft(entry);
-    entry.mentioned = group.getMentionedFlag();
     entry.unreadCount = unreadFor(entry.id, group.getEventFlag());
+    // KHANDAQ (task 19 B, 03.12.2026): the @ by our key until the message is seen, kept across
+    // starts (ChatBadgeBook), where it was a flag of this run that a match by name set too.
+    showBadges(entry, key);
     return entry;
 }
 
@@ -369,7 +436,7 @@ Air::Entry AirSource::savedEntry(const QSet<QString>& favorites) const
         entry.activity = std::max<qint64>(0, conversation.lastTime.toMSecsSinceEpoch());
         entry.preview = conversation.preview;
         entry.previewStyle = Air::PreviewStyle::Message;
-        entry.timeText = timeText(conversation.lastTime);
+        entry.timeText = timeText(conversation.shownTime);
     } else {
         // Nothing written yet: the row says where notes stay.
         entry.preview = AirStrings::text(Text::HintSaved);
@@ -386,7 +453,8 @@ void AirSource::showDraft(Air::Entry& entry) const
     if (words.isEmpty()) {
         return;
     }
-    entry.preview = AirStrings::text(Text::DraftPreview).arg(words);
+    // KHANDAQ (task 27, docs/DESIGN-emoji.md): as drawn, without the emoji the rules hide.
+    entry.preview = AirStrings::text(Text::DraftPreview).arg(AirStrings::emojiLine(words));
     entry.previewStyle = Air::PreviewStyle::Draft;
     // A draft has no mark in front of it: nothing of it went anywhere.
     entry.lastDelivery = Air::Delivery::None;
@@ -397,8 +465,10 @@ int AirSource::unreadFor(const QString& entryId, bool hasEvent)
     // The event flag is what every way of opening a conversation clears, so it decides; the count
     // only says how many arrived since it went up.
     if (!hasEvent) {
-        unread.remove(entryId);
         unreadSince.remove(entryId);
+        if (unread.remove(entryId) > 0) {
+            keepUnread(entryId);
+        }
         return 0;
     }
     return std::max(1, unread.value(entryId, 0));
@@ -412,7 +482,47 @@ int AirSource::takeUnread(const QString& entryId, bool hasEvent, QDateTime* sinc
     }
     unread.remove(entryId);
     unreadSince.remove(entryId);
+    keepUnread(entryId);
     return count;
+}
+
+void AirSource::settleUnread()
+{
+    for (auto it = watched.cbegin(); it != watched.cend(); ++it) {
+        // Read once into a plain pointer: GCC's -Wnull-dereference, an error in the Windows
+        // build, cannot tell that a QPointer checked is still set when read again.
+        const Chat* const chat = it->chat.data();
+        if (chat != nullptr && !chat->getEventFlag()) {
+            unreadFor(it.key(), false);
+        }
+    }
+}
+
+void AirSource::restoreUnread(const QString& entryId)
+{
+    const auto it = watched.constFind(entryId);
+    Chat* const chat = it == watched.cend() ? nullptr : it->chat.data();
+    AirLocal* const store = local.data();
+    if (store == nullptr || chat == nullptr || unread.contains(entryId)) {
+        return;
+    }
+    // The key of the contact or of the group, as the mute is kept under it.
+    const QString key = entryId.mid(2);
+    const int count = store->unreadCount(key);
+    if (count <= 0) {
+        return;
+    }
+    unread.insert(entryId, count);
+    unreadSince.insert(entryId, store->unreadSince(key));
+    // The row and the opening of the conversation go by the flag (unreadFor, takeUnread).
+    chat->setEventFlag(true);
+}
+
+void AirSource::keepUnread(const QString& entryId)
+{
+    if (AirLocal* const store = local.data()) {
+        store->setUnread(entryId.mid(2), unread.value(entryId, 0), unreadSince.value(entryId));
+    }
 }
 
 AirSource::Conversation AirSource::read(const IChatLog& log, bool group) const
@@ -443,9 +553,11 @@ AirSource::Conversation AirSource::read(const IChatLog& log, bool group) const
             if (!result.hasItem) {
                 result.hasItem = true;
                 result.lastTime = message.message.timestamp;
-                result.preview = flat(AirStrings::messageWords(message.message.content));
+                result.shownTime = shownTime(message.message);
+                result.preview = rowWords(item, group && !outgoing,
+                                          flat(AirStrings::messageWords(message.message.content)));
                 result.delivery =
-                    outgoing ? messageDelivery(message.state, group) : Air::Delivery::None;
+                    outgoing ? ownTextDelivery(log, index, group) : Air::Delivery::None;
                 result.lastPending = pending;
             }
             break;
@@ -456,7 +568,22 @@ AirSource::Conversation AirSource::read(const IChatLog& log, bool group) const
                 const bool outgoing = file.file.direction == ToxFile::SENDING;
                 result.hasItem = true;
                 result.lastTime = file.timestamp;
-                result.preview = AirStrings::fileWords(flat(file.file.fileName));
+                // KHANDAQ (GRP-24): a file of a member says when it was sent; the row keeps its
+                // place by when it came (lastTime).
+                result.shownTime = shownTime(file);
+                // KHANDAQ (30.11.2026): an item of an album reads as the album, "Album: 5 photos"
+                // (DESIGN-media-albums.md 5.5); its caption, when it came last, as its words.
+                // KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 5): a circle reads "Video
+                // message, 0:12" (AirStrings::fileRowWords).
+                Air::Album::Tag album;
+                const QString words =
+                    Air::Album::readTag(file.file.resumeFileId, Air::Album::Where::File, &album)
+                        ? AirStrings::albumText(album.count, album.videos)
+                        : AirStrings::fileRowWords(
+                            flat(file.file.fileName),
+                            static_cast<qint64>(file.file.progress.getFileSize()),
+                            file.file.resumeFileId);
+                result.preview = rowWords(item, group && !outgoing, words);
                 result.delivery = outgoing ? fileDelivery(file.file.status) : Air::Delivery::None;
                 result.lastFileMoving = result.delivery == Air::Delivery::Sent;
             }
@@ -469,6 +596,68 @@ AirSource::Conversation AirSource::read(const IChatLog& log, bool group) const
     return result;
 }
 
+Air::Delivery AirSource::ownTextDelivery(const IChatLog& log, size_t index, bool group)
+{
+    const ChatLogIdx idx(index);
+    const ChatLogMessage& message = log.at(idx).getContentAsMessage();
+    if (group) {
+        return Air::rowDelivery(Air::groupTextStatus(message.state == MessageState::pending,
+                                                     message.state == MessageState::broken,
+                                                     !log.privateEntry(idx).isNull(),
+                                                     message.confirmers.size()));
+    }
+    switch (message.state) {
+    case MessageState::pending:
+        return Air::Delivery::Transit;
+    case MessageState::broken:
+        return Air::Delivery::Failed;
+    case MessageState::complete:
+        // A friend confirms each message.
+        return Air::Delivery::Delivered;
+    }
+    return Air::Delivery::None;
+}
+
+void AirSource::setBadges(ChatBadgeBook* book)
+{
+    if (badges) {
+        disconnect(badges, nullptr, this, nullptr);
+    }
+    badges = book;
+    if (badges) {
+        connect(badges, &ChatBadgeBook::changed, this, &AirSource::changed);
+    }
+    emit changed();
+}
+
+bool AirSource::unreadAt(const QString& entryId, qint64 messageMs) const
+{
+    if (unread.value(entryId, 0) <= 0) {
+        return false;
+    }
+    const QDateTime since = unreadSince.value(entryId);
+    return !since.isValid()
+           || messageMs >= since.toMSecsSinceEpoch() - Air::absenceSlackMs;
+}
+
+void AirSource::showBadges(Air::Entry& entry, const QString& chatKey) const
+{
+    if (!badges) {
+        return;
+    }
+    const Air::BadgeSummary& summary = badges->summary(chatKey);
+    entry.mentionCount = summary.mentions;
+    entry.mentioned = summary.mentions > 0;
+    entry.reactionCount = summary.reactions;
+    entry.reactionEmoji = summary.emoji;
+}
+
+void AirSource::setMemberNames(MemberNames names)
+{
+    memberNames = std::move(names);
+    emit changed();
+}
+
 void AirSource::setLocal(AirLocal* local_)
 {
     if (local) {
@@ -478,6 +667,10 @@ void AirSource::setLocal(AirLocal* local_)
     if (local) {
         connect(local, &AirLocal::requestsChanged, this, &AirSource::changed);
         connect(local, &AirLocal::seenChanged, this, &AirSource::changed);
+        // KHANDAQ (parity 28.11.2026): conversations watched before the store came.
+        for (auto it = watched.cbegin(); it != watched.cend(); ++it) {
+            restoreUnread(it.key());
+        }
     }
     emit changed();
 }
@@ -494,14 +687,18 @@ QVector<Air::Request> AirSource::requests() const
         }
         const QString time = timeText(QDateTime::fromMSecsSinceEpoch(waiting.date));
         // KHANDAQ (26.11.2026): an offer of a member of a group says who they are there, and where.
+        // KHANDAQ (CNT-11, inbox #141): one sent before their name was known takes it once it is.
+        const bool unnamed = Names::keptNameIsNone(waiting.memberName, waiting.memberKey);
+        const QString known = waiting.fromGroup() && memberNames && unnamed
+                                  ? memberNames(waiting.groupKey, waiting.memberKey)
+                                  : QString();
         cards.append(waiting.fromGroup()
                          ? Air::Request::fromMember(waiting.publicKey,
-                                                    waiting.memberName.trimmed().isEmpty()
-                                                        ? Air::unnamedAuthorName(waiting.memberKey)
-                                                        : waiting.memberName,
-                                                    waiting.groupName.trimmed().isEmpty()
+                                                    Air::requesterName(waiting.memberName, known,
+                                                                       waiting.memberKey),
+                                                    Names::sanitizeDisplayText(waiting.groupName).isEmpty()
                                                         ? Air::groupedKey(waiting.groupKey)
-                                                        : waiting.groupName,
+                                                        : Names::sanitizeDisplayText(waiting.groupName),
                                                     time, waiting.date)
                          : Air::Request::make(waiting.publicKey, waiting.message, time,
                                               waiting.date));
@@ -515,7 +712,8 @@ QVector<Air::Request> AirSource::requests() const
         const QString name =
             inviter ? inviter->getDisplayedName() : Air::groupedKey(invite.inviterKey);
         const bool online = inviter && reachOf(*inviter).isLive();
-        cards.append(Air::Request::invitation(invite.id, invite.inviterKey, invite.groupName, name,
+        cards.append(Air::Request::invitation(invite.id, invite.inviterKey,
+                                              Names::sanitizeDisplayText(invite.groupName), name,
                                               online,
                                               timeText(QDateTime::fromMSecsSinceEpoch(invite.date)),
                                               invite.date));
@@ -607,7 +805,13 @@ QVector<Air::MessageHit> AirSource::search(const QString& query) const
 
 Air::NetworkState AirSource::networkState() const
 {
-    return Air::networkState(selfLink, selfLink != Air::toxConnectionNone || networkReachable());
+    return Air::networkState(selfLink, selfLink != Air::toxConnectionNone || networkReachable(),
+                             restrictedNetwork);
+}
+
+bool AirSource::networkHeld() const
+{
+    return core.networkHeldFor() != ToxOptions::ProxyFault::None;
 }
 
 bool AirSource::computerHasNetwork()
@@ -643,6 +847,13 @@ QString AirSource::networkReport() const
     snapshot.relays = now.relays;
     snapshot.directContacts = now.directContacts;
     return NetworkDiagnostics::supportReport(snapshot);
+}
+
+QString AirSource::networkDiagnostics() const
+{
+    NetworkDiagnostics::Diagnostics now = core.networkDiagnostics();
+    now.internet = networkState() != Air::NetworkState::Offline;
+    return NetworkDiagnostics::diagnosticsReport(now);
 }
 
 #ifdef KHANDAQ_SCREENSHOT_HOOK
@@ -681,12 +892,56 @@ QPixmap AirSource::selfAvatar() const
     return ownAvatar;
 }
 
+int AirSource::unreadCount(const QString& entryId) const
+{
+    return unread.value(entryId, 0);
+}
+
+bool AirSource::anyUnread() const
+{
+    return !unread.isEmpty();
+}
+
+void AirSource::dropUnread(const QString& entryId, int count)
+{
+    const auto it = unread.find(entryId);
+    if (count <= 0 || it == unread.end()) {
+        return;
+    }
+    if (it.value() > count) {
+        it.value() -= count;
+    } else {
+        unread.erase(it);
+        unreadSince.remove(entryId);
+        const auto chat = watched.constFind(entryId);
+        if (Chat* const shown = chat == watched.cend() ? nullptr : chat->chat.data()) {
+            shown->setEventFlag(false);
+        }
+    }
+    keepUnread(entryId);
+    emit changed();
+}
+
+bool AirSource::dropKeptUnread(const QString& entryId, qint64 messageMs)
+{
+    if (unread.contains(entryId)) {
+        if (!unreadAt(entryId, messageMs)) {
+            return false;
+        }
+        dropUnread(entryId, 1);
+        return true;
+    }
+    AirLocal* const store = local.data();
+    return store != nullptr && store->dropUnreadAt(entryId.mid(2), messageMs, Air::absenceSlackMs);
+}
+
 void AirSource::noteUnread(const QString& entryId)
 {
     if (!unread.contains(entryId)) {
         unreadSince.insert(entryId, QDateTime::currentDateTime());
     }
     unread[entryId] = unread.value(entryId, 0) + 1;
+    keepUnread(entryId);
     emit changed();
 }
 
@@ -729,15 +984,17 @@ QString AirSource::timeText(const QDateTime& when) const
     const QDateTime localTime = when.toLocalTime();
     const QDate day = localTime.date();
     const QDate today = QDate::currentDate();
-    // Today the time, within the week the day, before that the date: as short as stays clear.
+    // Today the time, within the week the day, before that the date: as short as stays clear, in
+    // the digits of the language.
     if (day == today) {
-        return QLocale::c().toString(localTime.time(), QStringLiteral("H:mm"));
+        // KHANDAQ (parity MSG-31): on the system's clock, as the bubble writes it.
+        return AirStrings::messageTimeText(localTime.time(), locale);
     }
     const qint64 daysAgo = day.daysTo(today);
     if (daysAgo > 0 && daysAgo < 7) {
         return locale.dayName(day.dayOfWeek(), QLocale::ShortFormat);
     }
-    return AirStrings::latinDigits(locale.toString(day, QLocale::ShortFormat), locale);
+    return AirStrings::localDigits(locale.toString(day, QLocale::ShortFormat), locale);
 }
 
 bool AirSource::networkReachable() const
@@ -752,20 +1009,7 @@ bool AirSource::networkReachable() const
         return reachable;
     }
 #endif
-    // Link-local addresses come with every interface that is merely up, so they do not count.
-    for (const QNetworkInterface& interface : QNetworkInterface::allInterfaces()) {
-        const auto flags = interface.flags();
-        if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning)
-            || flags.testFlag(QNetworkInterface::IsLoopBack)) {
-            continue;
-        }
-        for (const QNetworkAddressEntry& address : interface.addressEntries()) {
-            if (address.ip().isGlobal()) {
-                reachable = true;
-                return reachable;
-            }
-        }
-    }
+    reachable = RestrictedNetworkMode::systemReportsNetwork();
     return reachable;
 }
 
@@ -807,6 +1051,15 @@ void AirSource::onFriendLink(uint32_t friendNumber, int toxConnection)
         return;
     }
     friendLinks.insert(friendNumber, toxConnection);
+    // KHANDAQ (task 28): toxcore tells no end of typing when someone leaves, and gives the state
+    // again when they come back: their mark goes with their link.
+    if (toxConnection == Air::toxConnectionNone) {
+        for (auto it = watched.constBegin(); it != watched.constEnd(); ++it) {
+            if (!it->group && it->friendNumber == friendNumber) {
+                typing.remove(it.key().mid(2));
+            }
+        }
+    }
     // A contact reached directly is one of the nodes the line counts.
     if ((before == Air::toxConnectionUdp) != (toxConnection == Air::toxConnectionUdp)) {
         emit networkChanged();
@@ -847,6 +1100,16 @@ void AirSource::onRelays(int count)
         return;
     }
     relays = count;
+    emit networkChanged();
+    emit changed();
+}
+
+void AirSource::onRestricted(bool restricted)
+{
+    if (restrictedNetwork == restricted) {
+        return;
+    }
+    restrictedNetwork = restricted;
     emit networkChanged();
     emit changed();
 }

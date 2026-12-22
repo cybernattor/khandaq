@@ -16,13 +16,29 @@ enum AirFilter: Int {
     case requests
     case transit
     case favorites
+    /// KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md): the people online now, by their real presence; no
+    /// groups. Appended after the cases that were, so their raw values stay (section 1).
+    case online
 
     /// The pills, in the order they stand on screen. KHANDAQ (0.2.65, tester feedback): everything has a pill
     /// of its own, first; without it the list a swipe or a second tap led to was a folder nobody could see.
-    static let pills: [AirFilter] = [.all, .requests, .transit, .favorites]
+    /// KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md section 1): All, Online, In transit, Requests,
+    /// Favorites.
+    static let pills: [AirFilter] = [.all, .online, .transit, .requests, .favorites]
 
     /// Order for the sideways swipe on the list: the pills from left to right.
     static let swipeOrder: [AirFilter] = pills
+
+    /// KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md section 1): a filter by the name it is kept by; a
+    /// name this version does not know (a later version's, or none) is All.
+    init(name: String) {
+        self = AirFilter.pills.first { $0.accessibilityName == name } ?? .all
+    }
+
+    /// The filter a tap on `tapped` shows while `self` shows: the pill shown again goes back to All.
+    func afterTap(on tapped: AirFilter) -> AirFilter {
+        return tapped == self ? .all : tapped
+    }
 
     /// Kept for the life of the process: a theme or language rebuild keeps the filter, a cold start
     /// always opens on everything.
@@ -39,6 +55,8 @@ enum AirFilter: Int {
                 return "transit"
             case .favorites:
                 return "favorites"
+            case .online:
+                return "online"
         }
     }
 }
@@ -51,18 +69,34 @@ enum AirNetworkState: Equatable {
     case relay
     /// The device has a network, Tox is not connected yet.
     case connecting
+    /// KHANDAQ (RU wave 1, C5): the device has a network, and for 3 minutes nothing got through it
+    /// (RestrictedNetworkMode): a whitelist or a shutdown of mobile internet, usually. Tox keeps trying, slowly.
+    case restricted
     /// No network at all: whatever is sent waits on this device.
     case offline
 
-    init(connection: OCTToxConnectionStatus, networkReachable: Bool) {
+    /// `restricted`: the restricted-network mode is on; it turns connecting into restricted.
+    init(connection: OCTToxConnectionStatus, networkReachable: Bool, restricted: Bool = false) {
         switch connection {
             case .UDP:
                 self = .direct
             case .TCP:
                 self = .relay
             case .none:
-                self = networkReachable ? .connecting : .offline
+                if !networkReachable {
+                    self = .offline
+                }
+                else {
+                    self = restricted ? .restricted : .connecting
+                }
         }
+    }
+
+    /// KHANDAQ (UX-1, NET-01): our own node is online, directly or through a relay: toxcore says so
+    /// (tox_self_get_connection_status), which a network of only the local peers satisfies too. Off, connecting and a
+    /// restricted network are not: nothing leaves this device then, and nothing of the others' presence is known.
+    var isOnline: Bool {
+        return self == .direct || self == .relay
     }
 }
 
@@ -79,6 +113,42 @@ enum AirSelfNetwork {
         }
         state = newState
         NotificationCenter.default.post(name: didChange, object: nil)
+    }
+}
+
+/// KHANDAQ (PRS-03, O5, the owner's task 36; docs/DESIGN-online-badge.md section 4): as our own node comes online,
+/// toxcore reports the contacts one after another, and each came and went as a dot of its own while the list moved.
+/// The list keeps showing our node as it was until those reports settle: no change of presence for `quiet` seconds,
+/// and at most `longest` seconds after our node came online. Then the dots of that moment come together. Times are
+/// the system's uptime.
+struct AirPresenceSettling: Equatable {
+    static let quiet: TimeInterval = 1.5
+    static let longest: TimeInterval = 6
+
+    /// Our own node as the list shows it until `ends`: as it was before it came online.
+    let shown: AirNetworkState
+    let began: TimeInterval
+    private(set) var ends: TimeInterval
+
+    /// Our node came online at `now`; `before` is what the list showed of it.
+    init(shown before: AirNetworkState, at now: TimeInterval) {
+        shown = before
+        began = now
+        ends = now + AirPresenceSettling.quiet
+    }
+
+    /// A contact or a member came or went at `now`: the reports go on, and so does the hold, never past `longest`.
+    mutating func presenceChanged(at now: TimeInterval) {
+        ends = min(max(ends, now + AirPresenceSettling.quiet), began + AirPresenceSettling.longest)
+    }
+
+    func holds(at now: TimeInterval) -> Bool {
+        return now < ends
+    }
+
+    /// Our node as the list shows it at `now`: as it was while the hold lasts, then as it is.
+    func ownNode(_ actual: AirNetworkState, at now: TimeInterval) -> AirNetworkState {
+        return holds(at: now) && actual.isOnline ? shown : actual
     }
 }
 
@@ -282,6 +352,15 @@ enum AirReach: Equatable {
     case group(online: Int)
     /// Saved messages: never sent anywhere.
     case local
+    /// KHANDAQ (UX-1, NET-01): our own node is not online (head-and-field, "Our own node is off or connecting"): nothing
+    /// of the person's or the group's presence is known until it is back. The header says the state of our node in the
+    /// words of the Network screen; a row of the list says nothing of presence.
+    case ownNode(AirNetworkState)
+    /// KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6): a person whose presence shows approximately: they asked not to
+    /// be shown online, or we ask the same of them (it is mutual). Inside is the reach as toxcore has it, which sending,
+    /// the tray and the marks go by (`isLive`); what shows is no dot and the words of 12.7 (`approximateWords`), in place
+    /// of "online", "connecting" and any time last seen. Made by `shownAs(approximately:)` only.
+    indirect case approximate(AirReach)
 
     /// A message sent now would arrive now.
     var isLive: Bool {
@@ -290,20 +369,106 @@ enum AirReach: Equatable {
                 return true
             case .group(let online):
                 return online > 0
-            case .away, .pending, .connecting, .local:
+            case .approximate(let reach):
+                return reach.isLive
+            case .away, .pending, .connecting, .local, .ownNode:
                 return false
         }
+    }
+
+    /// KHANDAQ (PRS-02): shown as online, with the dot and the word "online": linked now, and nothing asks to show it
+    /// approximately. The filter Online and the order of a list to choose from go by it too.
+    var showsOnline: Bool {
+        if case .approximate = self {
+            return false
+        }
+        return isLive
+    }
+
+    /// KHANDAQ (PRS-02): the reach as toxcore has it, however it shows.
+    var connection: AirReach {
+        if case .approximate(let reach) = self {
+            return reach
+        }
+        return self
+    }
+
+    /// KHANDAQ (PRS-02): whether it shows approximately.
+    var isApproximate: Bool {
+        if case .approximate = self {
+            return true
+        }
+        return false
+    }
+
+    /// KHANDAQ (PRS-02, 12.6): the same reach, shown `approximately` or exactly. A request not answered yet keeps its
+    /// words (rule 7); a group, Saved Messages and our own node not online say nothing of a person: they stay as they
+    /// are.
+    func shownAs(approximately: Bool) -> AirReach {
+        let reach = connection
+        switch reach {
+            case .direct, .relay, .away, .connecting:
+                return approximately ? .approximate(reach) : reach
+            case .pending, .group, .local, .ownNode, .approximate:
+                return reach
+        }
+    }
+
+    /// KHANDAQ (PRS-02, 12.7): the words in place of the person's presence while it shows approximately; nil while it
+    /// is exact. Somebody linked or still connecting was here within the day.
+    var approximateWords: OnlineSeenWords? {
+        guard case .approximate(let reach) = self else {
+            return nil
+        }
+        if case .away(let secondsAgo) = reach {
+            return OnlineSeenWords.of(online: false, secondsAgo: secondsAgo)
+        }
+        return OnlineSeenWords.of(online: true, secondsAgo: nil)
+    }
+
+    /// KHANDAQ (UX-1, NET-01): the reach as this device knows it while our own node is `ownNode`: itself while our node
+    /// is online; otherwise presence is not known (`ownNode`), whatever toxcore still counts. toxcore keeps a link, and
+    /// the members of a group, for a while after the network goes. Saved Messages and a request not answered yet are not
+    /// presence and stay.
+    func known(ownNode: AirNetworkState) -> AirReach {
+        guard !ownNode.isOnline else {
+            return self
+        }
+        switch self {
+            case .local, .pending:
+                return self
+            default:
+                return .ownNode(ownNode)
+        }
+    }
+
+    /// KHANDAQ (PRS-01, docs/DESIGN-online-badge.md section 3; on Android AirPresence): whether a contact is online as a
+    /// list of people says it, with the dot on the tile and in words: the link to them is up, straight or through a
+    /// relay, and our own node is online. The rows of the chat list say the same by `friend` and `known`.
+    static func isOnline(connection: OCTToxConnectionStatus, ownNode: AirNetworkState = AirSelfNetwork.state) -> Bool {
+        return connection != .none && ownNode.isOnline
     }
 
     /// `selfLinkSettling`: our own node came online less than a minute ago
     /// (SelfConnectionTracker.friendLinksMayStillBeConnecting). `askedAt`: for a contact made by
     /// accepting their request, when it came (AirLocalStore.askedAt); nil for a contact made by our own
-    /// request.
+    /// request. KHANDAQ (PRS-02): `approximate`: what shows of their presence is approximate (OnlineSeenNow.contact).
     static func friend(connection: OCTToxConnectionStatus,
                        lastSeenOnlineInterval: TimeInterval,
                        now: TimeInterval,
                        selfLinkSettling: Bool = false,
-                       askedAt: Date? = nil) -> AirReach {
+                       askedAt: Date? = nil,
+                       approximate: Bool = false) -> AirReach {
+        return link(connection: connection, lastSeenOnlineInterval: lastSeenOnlineInterval, now: now,
+                    selfLinkSettling: selfLinkSettling, askedAt: askedAt).shownAs(approximately: approximate)
+    }
+
+    /// KHANDAQ (PRS-02): the contact's reach as toxcore has it, however it shows (`friend`).
+    private static func link(connection: OCTToxConnectionStatus,
+                             lastSeenOnlineInterval: TimeInterval,
+                             now: TimeInterval,
+                             selfLinkSettling: Bool,
+                             askedAt: Date?) -> AirReach {
         switch connection {
             case .UDP:
                 return .direct
@@ -397,20 +562,45 @@ struct AirEntry: Equatable {
     let tone: Int
     /// KHANDAQ (0.2.57): Khandaq Community, which stands above the other conversations.
     var isPinned = false
+    /// KHANDAQ (wave 1, 30.11.2026): the place among the pinned at the top of the list (ChatPinsStore): 0 for Saved
+    /// Messages, then the chats the person pinned, the one pinned last first; nil when not pinned. Khandaq Community,
+    /// pinned by the app (isPinned), has none and stands last of them.
+    var pinOrder: Int?
+    /// KHANDAQ (task 19 B, docs/DESIGN-chatlist-badges.md): the marks of the chat from ChatBadgeBook's summary: its new
+    /// reactions to our messages (the disc shows the newest emoji) and its unread mentions of us (the `@`), with the
+    /// first message of each kind in the log, where the chat opens when nothing is unread (§4).
+    var reactionCount = 0
+    var reactionEmoji: String?
+    var reactionTarget: String?
+    var mentionCount = 0
+    var mentionTarget: String?
+    /// KHANDAQ (redesign v2, C02, docs/DESIGN-chatlist-badges.md §3): the chat's notifications are muted now
+    /// (muted_until, docs/SOUNDS.md rule 11): the row shows the bell off after its preview. Not a flag: it changes none
+    /// of them. Saved Messages, a contact without a chat and a request are never muted.
+    var isMuted = false
+    /// KHANDAQ (redesign v2, C02; on Android Entry.previewAuthor): who wrote a group's last message, when it is a
+    /// member's message and not ours: the row puts the name, strong, before a middle dot and the preview. Empty
+    /// otherwise.
+    var previewAuthor = ""
 
     /// KHANDAQ (0.2.60): Khandaq Community, the one group pinned, whose tile is the logo of the app.
     var isCommunity: Bool {
         return kind == .group && isPinned
     }
 
-    var section: AirSectionKind {
+    /// KHANDAQ (PRS-03, O5, the owner's task 36; docs/DESIGN-online-badge.md section 4): the section of the row,
+    /// whatever anybody's presence and our own node: the pinned, Saved Messages once unpinned, and every other row in
+    /// Chats, by its last activity. Until 22.12.2026 the rows stood in Online now and Offline while our node was online,
+    /// and a phone coming online moved them between the two one by one. Who is online shows by the dot and the filter
+    /// Online, whose rows stand in Online now (`underOnline`).
+    func section(underOnline: Bool = false) -> AirSectionKind {
+        if isPinned || pinOrder != nil {
+            return .pinned
+        }
         if kind == .saved {
             return .saved
         }
-        if isPinned {
-            return .pinned
-        }
-        return reach.isLive ? .live : .away
+        return underOnline ? .live : .chats
     }
 }
 
@@ -453,26 +643,35 @@ struct AirMessageHit: Equatable {
     let title: String
     let snippet: String
     let timeText: String
+    /// KHANDAQ (redesign v2, C02; on Android MessageHit.author, 6415e2188): who wrote it in a group, before the words
+    /// and the dot between them (ForwardHeaders.dot); "" for our own messages and in a person's chat, where the title
+    /// says who.
+    var author = ""
 }
 
 enum AirSectionKind: Equatable {
     case requests
     /// KHANDAQ (0.2.57, owner 2026-11-16): Khandaq Community, at the top of the conversations wherever it is
-    /// in the list (the filter or the query keeps it) and online or not, as Saved Messages is on the iPad.
+    /// in the list (the filter or the query keeps it) and online or not. KHANDAQ (wave 1, 30.11.2026): with Saved
+    /// Messages above it and the chats the person pinned between them, at the top of the list, above the requests.
     case pinned
+    /// KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md section 2): the rows under the filter Online.
     case live
-    case away
+    /// KHANDAQ (PRS-03, O5): every conversation not pinned, whatever anybody's presence (docs/DESIGN-online-badge.md
+    /// section 4). Until 22.12.2026 only while our own node was not online, in place of Online now and Offline.
+    case chats
+    /// Saved Messages, once the person unpinned it.
     case saved
     case messages
 
-    /// Request cards carry their own label, and the pinned row stands alone; every other section has a
+    /// Request cards carry their own label, and the pinned rows stand alone; every other section has a
     /// heading with its count.
     var hasHeading: Bool {
         return self != .requests && self != .pinned
     }
 
     /// The order sections stand in, top to bottom.
-    static let order: [AirSectionKind] = [.requests, .pinned, .live, .away, .saved, .messages]
+    static let order: [AirSectionKind] = [.pinned, .requests, .live, .chats, .saved, .messages]
 }
 
 enum AirItem: Equatable {
@@ -503,6 +702,15 @@ enum AirEmptyState: Equatable {
     case noTransit
     /// Nothing starred: only saved messages.
     case noFavorites
+    /// KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md section 4): our own node is online and no person is.
+    case noOnline
+    /// The Online filter while our own node is not online (the state it is in): nothing of anyone's presence is known,
+    /// so the list never says that nobody is online then.
+    case presenceUnknown(AirNetworkState)
+    /// KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): the Online filter while we ask everybody not to show that we
+    /// are online (Nobody): it is mutual, so nobody's presence shows, and the list says why, with a button to the
+    /// setting; while our own node is offline too, since waiting would not help.
+    case presenceHidden
 }
 
 /// The numbers on the pills, counted over everything whatever the filter or the query.
@@ -547,11 +755,16 @@ struct AirSnapshot: Equatable {
 }
 
 enum AirListBuilder {
+    /// `ownNode`: our own node; while it is not online the filter Online shows nobody (NET-01). It changes no section.
+    /// KHANDAQ (PRS-02, 12.8): `onlineSeenBy`: who sees that we are online; under Nobody the filter Online says why it is
+    /// empty. It changes no section either.
     static func build(entries: [AirEntry],
                       requests: [AirRequest],
                       messageHits: [AirMessageHit] = [],
                       filter: AirFilter,
-                      query: String) -> AirSnapshot {
+                      query: String,
+                      ownNode: AirNetworkState = .direct,
+                      onlineSeenBy: OnlineSeenBy = .everyone) -> AirSnapshot {
         var counts = AirCounts()
         counts.requests = requests.count
         counts.transit = entries.reduce(0) { $0 + $1.transitCount }
@@ -560,13 +773,20 @@ enum AirListBuilder {
         let searching = !needle.isEmpty
 
         let visible = entries.filter { entry in
-            guard matches(entry, filter: filter) else {
+            guard matches(entry, filter: filter, ownNode: ownNode) else {
                 return false
             }
             return !searching || entry.title.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
 
         var sections: [AirSnapshot.Section] = []
+
+        // KHANDAQ (wave 1, 30.11.2026): the pinned stand first, above the requests (ChatPinsStore).
+        let underOnline = filter == .online
+        let pinned = visible.filter { $0.section(underOnline: underOnline) == .pinned }.sorted(by: pinnedOrder)
+        if !pinned.isEmpty {
+            sections.append(AirSnapshot.Section(kind: .pinned, items: pinned.map { .entry($0) }))
+        }
 
         if !searching && (filter == .all || filter == .requests) && !requests.isEmpty {
             let newestFirst = requests.sorted { first, second in
@@ -578,8 +798,8 @@ enum AirListBuilder {
             sections.append(AirSnapshot.Section(kind: .requests, items: newestFirst.map { .request($0) }))
         }
 
-        for kind in [AirSectionKind.pinned, .live, .away, .saved] {
-            let items = visible.filter { $0.section == kind }.sorted(by: rowOrder)
+        for kind in [AirSectionKind.live, .chats, .saved] {
+            let items = visible.filter { $0.section(underOnline: underOnline) == kind }.sorted(by: rowOrder)
             if !items.isEmpty {
                 sections.append(AirSnapshot.Section(kind: kind, items: items.map { .entry($0) }))
             }
@@ -590,11 +810,12 @@ enum AirListBuilder {
         }
 
         let state = emptyState(sections: sections, entries: entries, visible: visible, requests: requests,
-                               filter: filter, searching: searching)
+                               filter: filter, searching: searching, ownNode: ownNode, onlineSeenBy: onlineSeenBy)
         return AirSnapshot(sections: sections, counts: counts, emptyState: state)
     }
 
-    static func matches(_ entry: AirEntry, filter: AirFilter) -> Bool {
+    /// `ownNode`: our own node; under Online nobody matches while it is not online.
+    static func matches(_ entry: AirEntry, filter: AirFilter, ownNode: AirNetworkState = .direct) -> Bool {
         switch filter {
             case .all:
                 return true
@@ -604,19 +825,57 @@ enum AirListBuilder {
                 return entry.transitCount > 0
             case .favorites:
                 return entry.isFavorite || entry.kind == .saved
+            case .online:
+                return isOnline(entry, ownNode: ownNode)
         }
+    }
+
+    /// KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md section 2): a person (a conversation with a contact
+    /// or a contact without one) whose link is up, straight or through a relay, while our own node is online: the rows
+    /// whose tile carries the online dot (DESIGN-online-badge.md section 3). Never a group, Khandaq Community, Saved
+    /// Messages, a person still being linked, away, or who has not answered our request. KHANDAQ (PRS-02, 12.6 rule 5):
+    /// nor somebody whose presence shows approximately (`.approximate`), linked or not.
+    static func isOnline(_ entry: AirEntry, ownNode: AirNetworkState) -> Bool {
+        guard entry.kind == .direct || entry.kind == .contact else {
+            return false
+        }
+        switch entry.reach.known(ownNode: ownNode) {
+            case .direct, .relay:
+                return true
+            default:
+                return false
+        }
+    }
+
+    /// KHANDAQ (wave 1, 30.11.2026): the pinned by their place (Saved Messages, then the one pinned last first), then
+    /// Khandaq Community, which has none; rows of one place as rowOrder.
+    static func pinnedOrder(_ first: AirEntry, _ second: AirEntry) -> Bool {
+        let firstPlace = first.pinOrder ?? Int.max
+        let secondPlace = second.pinOrder ?? Int.max
+        if firstPlace != secondPlace {
+            return firstPlace < secondPlace
+        }
+        return rowOrder(first, second)
     }
 
     /// Latest activity first; contacts without a conversation (no activity) last, by name.
     static func rowOrder(_ first: AirEntry, _ second: AirEntry) -> Bool {
-        if first.activity != second.activity {
-            return first.activity > second.activity
+        return rowOrder(activity: first.activity, title: first.title, id: first.id,
+                        before: second.activity, title: second.title, id: second.id)
+    }
+
+    /// KHANDAQ (inbox #81): the order of rowOrder for what has no entry of its own, as the group a conversation names
+    /// (AirContactInGroup): when it last moved, its title and its id.
+    static func rowOrder(activity: TimeInterval, title: String, id: String,
+                         before otherActivity: TimeInterval, title otherTitle: String, id otherId: String) -> Bool {
+        if activity != otherActivity {
+            return activity > otherActivity
         }
-        let byName = first.title.localizedCaseInsensitiveCompare(second.title)
+        let byName = title.localizedCaseInsensitiveCompare(otherTitle)
         if byName != .orderedSame {
             return byName == .orderedAscending
         }
-        return first.id < second.id
+        return id < otherId
     }
 
     private static func emptyState(sections: [AirSnapshot.Section],
@@ -624,7 +883,9 @@ enum AirListBuilder {
                                    visible: [AirEntry],
                                    requests: [AirRequest],
                                    filter: AirFilter,
-                                   searching: Bool) -> AirEmptyState? {
+                                   searching: Bool,
+                                   ownNode: AirNetworkState,
+                                   onlineSeenBy: OnlineSeenBy) -> AirEmptyState? {
         if searching {
             return sections.isEmpty ? .noMatch : nil
         }
@@ -639,6 +900,19 @@ enum AirListBuilder {
                 return sections.isEmpty ? .noTransit : nil
             case .favorites:
                 return visible.contains { $0.kind != .saved } ? nil : .noFavorites
+            case .online:
+                // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): under Nobody no row is there, and the list says
+                // why (OnlineSeenRules.emptyOnline).
+                switch OnlineSeenRules.emptyOnline(setting: onlineSeenBy, ownNodeOnline: ownNode.isOnline, searching: false) {
+                    case .presenceHidden:
+                        return .presenceHidden
+                    case .presenceUnknown:
+                        // KHANDAQ (16.12.2026, docs/DESIGN-chatlist-online-filter.md section 4): a presence not known
+                        // is not written as nobody online.
+                        return .presenceUnknown(ownNode)
+                    case .noOnline, .noMatch:
+                        return sections.isEmpty ? .noOnline : nil
+                }
         }
     }
 }
@@ -670,6 +944,17 @@ struct AirListChanges: Equatable {
 enum AirListDiff {
     /// Beyond this many operations an animation reads as noise; the caller reloads instead.
     static let maximumAnimatedChanges = 40
+
+    /// KHANDAQ (PRS-03, the owner's task 36): whether every section and every row stands where it stood, by kind and
+    /// id. What is new in the rows then (a dot, a mark, a count) is taken in place: nothing to insert, delete or move.
+    static func sameRows(_ old: AirSnapshot, _ new: AirSnapshot) -> Bool {
+        guard old.sections.map({ $0.kind }) == new.sections.map({ $0.kind }) else {
+            return false
+        }
+        return zip(old.sections, new.sections).allSatisfy { pair in
+            pair.0.items.map { $0.id } == pair.1.items.map { $0.id }
+        }
+    }
 
     /**
      The batch update that turns `old` into `new`, or nil when it should not be animated: too many

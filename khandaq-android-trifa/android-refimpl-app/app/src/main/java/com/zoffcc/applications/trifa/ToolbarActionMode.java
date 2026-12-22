@@ -29,6 +29,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 
+import androidx.annotation.Nullable;
 import androidx.appcompat.view.ActionMode;
 import androidx.core.view.MenuItemCompat;
 
@@ -58,17 +59,29 @@ import static com.zoffcc.applications.trifa.MessageListActivity.amode_save_menu_
 public class ToolbarActionMode implements ActionMode.Callback
 {
     private static final String TAG = "trifa.ToolbarActionMode";
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): "Message Info", the dump of a message's fields, is for debugging only: its item
+     * shows in a debug build with trace logging (as the developer details of a contact), never in the menu people use.
+     */
+    static final boolean MESSAGE_INFO = org.khandaq.messenger.BuildConfig.DEBUG && MainActivity.INSANE_TRACE_LOGGING;
+    private static final Runnable NOTHING = () -> {
+    };
 
     private Context context;
+    /**
+     * KHANDAQ (redesign v2, C03 Select): the chat whose field gives its place to the bar of the messages picked while
+     * Select is on (AirSelectBar); null in a conference, whose Select keeps all its items here.
+     */
+    @Nullable
+    private final AirSelectBar.Host host;
     private boolean action_active = false;
     // KHANDAQ (0.2.60): the chat bar, hidden while the selection bar lies over it.
     private View hidden_toolbar = null;
-    // KHANDAQ (testers' ideas, 0.2.67): the seven quick reactions over the message held down (AirReactionBar).
-    private AirReactionBar reaction_bar = null;
 
     public ToolbarActionMode(Context context)
     {
         this.context = context;
+        this.host = AirSelectBar.hostOf(context);
     }
 
     @Override
@@ -78,7 +91,16 @@ public class ToolbarActionMode implements ActionMode.Callback
         mode.getMenuInflater().inflate(R.menu.toolbar_message_activity, menu); // Inflate the menu over action mode
         action_active = false;
         hide_chat_toolbar();
-        reaction_bar = new AirReactionBar(context);
+        // KHANDAQ (task 19 B): the jump buttons hide in Select (docs/DESIGN-chatlist-badges.md §5).
+        ChatBadgeJumps.setSelecting(true);
+        // KHANDAQ (inbox #123): and so does the down button (docs/DESIGN-resume-position.md §6).
+        ChatResumeView.setSelecting(true);
+        // KHANDAQ (redesign v2, C03 Select; design/DESIGN.md Select): the bar of the messages picked takes the place of
+        // the field, the keyboard going down with it; Back ends this mode first, and the field comes back as it was.
+        if (host != null)
+        {
+            host.selectTakesComposer(true);
+        }
         return true;
     }
 
@@ -151,7 +173,8 @@ public class ToolbarActionMode implements ActionMode.Callback
         final MenuItem editItem = menu.findItem(R.id.action_edit);
         if (editItem != null)
         {
-            editItem.setVisible(HelperMessageEdit.isOwnSingleTextSelection());
+            // KHANDAQ (X-9, docs/MESSAGE-TIME-AND-EDITS.md 3.1): only when the rule gives a way, as in the menu.
+            editItem.setVisible(HelperMessageEdit.canEditCurrentSelection());
         }
 
         // KHANDAQ (#192): "Реакция" — exactly one message that can hold a reaction
@@ -161,12 +184,10 @@ public class ToolbarActionMode implements ActionMode.Callback
         {
             reactItem.setVisible(can_react);
         }
-        // KHANDAQ (testers' ideas, 0.2.67): the same reactions one tap away, in a bar over the message; asked
-        // again after every change of the selection (the chats invalidate this mode then). A pick ends it.
-        if (reaction_bar != null)
-        {
-            reaction_bar.update(can_react, mode::finish);
-        }
+        // KHANDAQ (redesign v2, C03 Select; design/DESIGN.md Select): no pill of reactions over the message picked, as
+        // there was from 0.2.67: it stood over the message above and took the tap that would pick it (an emulator
+        // with Android 16, 20.12.2026). The seven stand over the menu of a message held down; React stays in this
+        // bar's menu.
 
         // KHANDAQ (0.2.57, SPEC-community item 5): Report — exactly one message someone else wrote in a group
         final MenuItem reportItem = menu.findItem(R.id.action_report);
@@ -175,31 +196,37 @@ public class ToolbarActionMode implements ActionMode.Callback
             reportItem.setVisible(HelperMessageReport.canReportCurrentSelection());
         }
 
-        // KHANDAQ (#Saved): hide "В избранное" (forward-to-self) when we are ALREADY inside the
-        // Favorites/Saved chat — re-saving a Saved message into Saved is meaningless. Only the 1:1 view
-        // can be the Favorites chat, so gate on the same null-checks the forward click-handler uses.
+        // KHANDAQ (wave 1, 30.11.2026): Forward goes to any chat (AirForwardPicker), Saved Messages among them, so it
+        // is offered in Saved Messages too; a conference, the old kind of group, has no forward.
         final MenuItem forwardVisItem = menu.findItem(R.id.action_forward);
         if (forwardVisItem != null)
         {
-            boolean inFavoritesChat = false;
-            try
-            {
-                if (MainActivity.message_list_activity != null
-                        && MainActivity.group_message_list_activity == null
-                        && MainActivity.conference_message_list_activity == null)
-                {
-                    inFavoritesChat = FavoritesChatHelper.isFavoritesChat(
-                            MainActivity.message_list_activity.get_friend_pubkey());
-                }
-            }
-            catch (Exception ignored)
-            {
-            }
-            forwardVisItem.setVisible(!inFavoritesChat);
+            forwardVisItem.setVisible(selected_conference_messages.isEmpty()
+                                      && MainActivity.conference_message_list_activity == null);
+        }
+
+        // KHANDAQ (redesign v2, C03 Select; design/DESIGN.md Select): in a chat with a person and in a group, Forward,
+        // Copy and Delete stand on the bar in the place of the field (AirSelectBar), which counts the messages picked
+        // as the title here did; this bar keeps what acts on one message. A conference keeps them all here.
+        if (host != null)
+        {
+            hideItem(menu, R.id.action_forward);
+            hideItem(menu, R.id.action_copy);
+            hideItem(menu, R.id.action_delete);
+            host.selectionChanged();
         }
 
         action_active = false;
         return true;
+    }
+
+    private static void hideItem(final Menu menu, final int itemId)
+    {
+        final MenuItem item = menu.findItem(itemId);
+        if (item != null)
+        {
+            item.setVisible(false);
+        }
     }
 
     @Override
@@ -214,10 +241,33 @@ public class ToolbarActionMode implements ActionMode.Callback
             mode.finish();
             return false;
         }
-        switch (item.getItemId())
+        return act(item.getItemId(), mode::finish, NOTHING);
+    }
+
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): an item of the selection bar ({@code itemId}, R.id.action_*) done on the selection
+     * as it is, without the bar: the menu of a message held down (AirMessagePopup) puts the message in the selection
+     * and does its Reply, Edit and Delete here, as the bar does. {@code end} ends the selection when the item is done;
+     * {@code cancelled} when the question of Delete is let go without an answer.
+     */
+    static boolean perform(final Context context, final int itemId, final Runnable end, final Runnable cancelled)
+    {
+        return new ToolbarActionMode(context).act(itemId, end, cancelled);
+    }
+
+    private boolean act(final int itemId, final Runnable end, final Runnable cancelled)
+    {
+        switch (itemId)
         {
             case R.id.action_delete:
                 action_active = true;
+                // KHANDAQ (redesign v2, C03 delete): how many the person chose, before an album and a caption join
+                // them, for the question (askDelete).
+                final int chosen = ((selected_group_messages.isEmpty())
+                                    && (MainActivity.group_message_list_activity == null))
+                                   ? selected_messages.size() : selected_group_messages.size();
+                // KHANDAQ (owner task 4): a media album in the selection goes whole (DESIGN-media-albums.md 5.3).
+                MediaAlbumActions.expandSelectionForDelete();
                 // Toast.makeText(context, "You selected Delete menu.", Toast.LENGTH_SHORT).show(); // Show toast
                 if ((selected_conference_messages.isEmpty()) && (MainActivity.conference_message_list_activity == null))
                 {
@@ -226,13 +276,15 @@ public class ToolbarActionMode implements ActionMode.Callback
                     {
                         // normal 1:1 chat view — KHANDAQ (#205): offer «у всех»/«у меня» when the
                         // selection has an own message; the dialog owns mode.finish(), so return early.
-                        showDeleteScopeFor1on1(mode);
+                        showDeleteScopeFor1on1(chosen, end, cancelled);
                         return true;
                     }
                     else
                     {
-                        // group chat view
-                        delete_selected_group_messages(context, true, "deleting Messages ...");
+                        // group chat view: KHANDAQ (docs/MESSAGE-MENU.md 2.2, 14.12.2026): the group's question, as the
+                        // chat with a person's; it owns the end too.
+                        showDeleteScopeForGroup(chosen, end, cancelled);
+                        return true;
                     }
                 }
                 else
@@ -240,36 +292,32 @@ public class ToolbarActionMode implements ActionMode.Callback
                     // conference view
                     delete_selected_conference_messages(context, true, "deleting Messages ...");
                 }
-                mode.finish(); // Finish action mode
+                end.run(); // Finish action mode
                 break;
 
             case R.id.action_forward:
+            {
+                // KHANDAQ (wave 1, 30.11.2026): to any chat, chosen in AirForwardPicker; the texts go with whose they
+                // were, as to Saved Messages before. They are read while the selection is still there.
+                // KHANDAQ (inbox #122): every message chosen, files, voice notes and albums too, each as a message of
+                // its own, to several chats at once; a file not here yet stops it, and says so.
                 action_active = true;
+                AirForwardSend.Source forwarded = null;
                 if ((selected_group_messages.isEmpty()) && (MainActivity.group_message_list_activity == null))
                 {
-                    FavoritesChatHelper.forwardSelectedDirectMessages(context);
+                    forwarded = AirForwardSend.sourceOf(context, false, selected_messages);
                 }
                 else if ((selected_conference_messages.isEmpty())
                         && (MainActivity.conference_message_list_activity == null))
                 {
-                    FavoritesChatHelper.forwardSelectedGroupMessages(context);
+                    forwarded = AirForwardSend.sourceOf(context, true, selected_group_messages);
                 }
-                try
-                {
-                    if (MainActivity.message_list_fragment != null)
-                    {
-                        MainActivity.message_list_fragment.adapter.redraw_all_items();
-                    }
-                    if (MainActivity.group_message_list_fragment != null)
-                    {
-                        MainActivity.group_message_list_fragment.adapter.redraw_all_items();
-                    }
-                }
-                catch (Exception ignored)
-                {
-                }
-                mode.finish();
+                // KHANDAQ (inbox #168, docs/DESIGN-forward-multi.md 9): the selection stays while the picker is open:
+                // Cancel, Back and a tap outside bring it back as it was, and Send ends it. Files not here yet keep the
+                // picker shut, and the toast says why.
+                AirForwardPicker.forward(context, forwarded, end);
                 break;
+            }
 
             case R.id.action_reply:
                 action_active = true;
@@ -282,7 +330,7 @@ public class ToolbarActionMode implements ActionMode.Callback
                 {
                     replyToSelectedGroupMessage(context);
                 }
-                mode.finish();
+                end.run();
                 break;
 
             case R.id.action_edit:
@@ -303,7 +351,7 @@ public class ToolbarActionMode implements ActionMode.Callback
                 {
                     HelperMessageEdit.editSelectedGroupMessage(context);
                 }
-                mode.finish();
+                end.run();
                 break;
 
             case R.id.action_react:
@@ -321,7 +369,7 @@ public class ToolbarActionMode implements ActionMode.Callback
                 {
                     HelperMessageReaction.reactSelectedGroupMessage(context);
                 }
-                mode.finish();
+                end.run();
                 break;
 
             case R.id.action_copy:
@@ -345,24 +393,22 @@ public class ToolbarActionMode implements ActionMode.Callback
                     // conference view
                     copy_selected_conference_messages(context);
                 }
-                mode.finish(); // Finish action mode
+                end.run(); // Finish action mode
                 break;
 
             case R.id.action_save:
                 action_active = true;
                 // Toast.makeText(context, "You selected Copy menu.", Toast.LENGTH_SHORT).show(); // Show toast
+                // KHANDAQ (wave 1, 30.11.2026): Export is the conversation's only. A group's file has its own export
+                // button on its row (GroupMessageListHolder_file_incoming_state_cancel), and the group's selection
+                // no longer offers the item (GroupMessageListActivity), which did nothing there.
                 if ((selected_group_messages.isEmpty()) && (MainActivity.group_message_list_activity == null))
                 {
                     // normal chat view
                     save_selected_messages(context);
                 }
-                else
-                {
-                    // group chat view
-                    // TODO: write me
-                }
 
-                mode.finish(); // Finish action mode
+                end.run(); // Finish action mode
                 break;
 
             case R.id.action_info:
@@ -386,7 +432,7 @@ public class ToolbarActionMode implements ActionMode.Callback
                     // conference view
                     show_select_conference_message_info(context);
                 }
-                mode.finish(); // Finish action mode
+                end.run(); // Finish action mode
                 break;
         }
         return false;
@@ -395,7 +441,9 @@ public class ToolbarActionMode implements ActionMode.Callback
     // KHANDAQ (#205): Telegram-style delete scope for a 1:1 chat. If the selection has at least one
     // OWN message in a real (non-Favorites) chat, ask «Удалить у всех» (retract on the peer) vs
     // «Удалить у меня» (local only). Otherwise (incoming-only / Saved Messages) delete locally.
-    private void showDeleteScopeFor1on1(final ActionMode mode)
+    // KHANDAQ (wave 1, 30.11.2026): {@code end} once deleted; {@code cancelled} when the question is let go (the
+    // selection bar stays, the menu of a message lets the message go).
+    private void showDeleteScopeFor1on1(final int chosen, final Runnable end, final Runnable cancelled)
     {
         boolean hasOwn = false;
         try
@@ -417,47 +465,103 @@ public class ToolbarActionMode implements ActionMode.Callback
 
         if (!hasOwn)
         {
-            // only incoming / Saved Messages — local removal is the only meaningful action
-            delete_selected_messages(context, true, false, "deleting Messages ...");
-            mode.finish();
+            // Only theirs, or Saved Messages: they go from this device alone, after the question (W2, as the kit).
+            askDelete(chosen, new int[]{R.string.layout___delete}, answer -> {
+                delete_selected_messages(context, true, false, "deleting Messages ...");
+                end.run();
+            }, cancelled);
             return;
         }
 
-        final CharSequence[] items = new CharSequence[]{
-                context.getString(R.string.delete_for_everyone),
-                context.getString(R.string.delete_for_me)};
+        // KHANDAQ (#205): with one of ours, for everyone (send_to_peer) or for me (this device alone).
+        askDelete(chosen, new int[]{R.string.delete_for_everyone, R.string.delete_for_me}, answer -> {
+            delete_selected_messages(context, true, false, "deleting Messages ...",
+                                     answer == R.string.delete_for_everyone);
+            end.run();
+        }, cancelled);
+    }
 
+    /**
+     * KHANDAQ (redesign v2, C03 delete; W2): the question before messages chosen are deleted, as the kit's card from
+     * below (AirSheet): "Delete this message?", or of {@code chosen} messages, each of {@code answers} a verb in the
+     * danger colour (X-8: Delete, or Delete for everyone and Delete for me), Cancel apart, where the focus starts.
+     * {@code answer} gets the string of the verb tapped, once the sheet is gone; Cancel, Back, a tap outside and a
+     * swipe down run {@code cancelled}, as before. Nothing is deleted without an answer: where the sheet cannot show
+     * (the screen went), it is as if let go.
+     */
+    private void askDelete(final int chosen, final int[] answers, final java.util.function.IntConsumer answer,
+                           final Runnable cancelled)
+    {
+        final String question = (chosen <= 1) ? context.getString(R.string.air_delete_message_question)
+                                              : context.getResources().getQuantityString(
+                R.plurals.air_delete_messages_question, chosen, chosen);
+        final AirSheet sheet = AirSheet.create(context, question, null);
+        if (sheet == null)
+        {
+            cancelled.run();
+            return;
+        }
+        for (final int verb : answers)
+        {
+            sheet.verbThen(context.getString(verb), true, () -> answer.accept(verb));
+        }
+        sheet.cancel(cancelled);
+        sheet.dialog.setOnCancelListener(d -> cancelled.run());
+        if (!sheet.show())
+        {
+            cancelled.run();
+        }
+    }
+
+    /**
+     * KHANDAQ (docs/MESSAGE-MENU.md 2.2, main 14.12.2026): the Delete of a group asks as the chat with a person's does,
+     * by HelperMessageDelete.groupDeleteReach: Delete for everyone and Delete for me when every message chosen is ours
+     * with its delete for everyone; Delete for me alone when one of ours cannot go for everyone (a private message of
+     * the group, a text not sent yet) or a member's is with ours; nothing when none is ours, deleted here as before.
+     * Before, a message of ours went for everyone with no question. {@code end} once deleted; {@code cancelled} when
+     * the question is let go.
+     */
+    private void showDeleteScopeForGroup(final int chosen, final Runnable end, final Runnable cancelled)
+    {
+        final java.util.List<com.zoffcc.applications.sorm.GroupMessage> rows_chosen = new java.util.ArrayList<>();
         try
         {
-            new androidx.appcompat.app.AlertDialog.Builder(context).setItems(items,
-                    new android.content.DialogInterface.OnClickListener()
-                    {
-                        @Override
-                        public void onClick(android.content.DialogInterface d, int which)
-                        {
-                            // 0 = у всех (send_to_peer=true), 1 = у меня (local only)
-                            delete_selected_messages(context, true, false, "deleting Messages ...", which == 0);
-                            mode.finish();
-                        }
-                    }).setNegativeButton(android.R.string.cancel, null).show();
+            for (Long mid : selected_group_messages)
+            {
+                final java.util.List<com.zoffcc.applications.sorm.GroupMessage> rows =
+                        TrifaToxService.orma.selectFromGroupMessage().idEq(mid).toList();
+                if (rows != null && !rows.isEmpty())
+                {
+                    rows_chosen.add(rows.get(0));
+                }
+            }
         }
-        catch (Exception e)
+        catch (Exception ignored)
         {
-            // fall back to a plain retract-for-both if the dialog can't be shown
-            delete_selected_messages(context, true, false, "deleting Messages ...");
-            mode.finish();
         }
+
+        final int[] choices = HelperMessageDelete.groupDeleteChoices(HelperMessageDelete.groupDeleteReach(rows_chosen));
+        // None of ours: they go from this device alone, after the question (W2, as the kit), as in a chat with a person.
+        final int[] answers = (choices.length == 0) ? new int[]{R.string.layout___delete} : choices;
+        askDelete(chosen, answers, answer -> {
+            delete_selected_group_messages(context, true, "deleting Messages ...",
+                                           answer == R.string.delete_for_everyone);
+            end.run();
+        }, cancelled);
     }
 
     @Override
     public void onDestroyActionMode(ActionMode mode)
     {
         show_chat_toolbar();
-        if (reaction_bar != null)
+        // KHANDAQ (redesign v2, C03 Select): the field comes back with its words and the plate of a reply or an edit as
+        // they were, the keyboard staying down.
+        if (host != null)
         {
-            reaction_bar.dismiss();
-            reaction_bar = null;
+            host.selectTakesComposer(false);
         }
+        ChatBadgeJumps.setSelecting(false);
+        ChatResumeView.setSelecting(false);
         try
         {
             // KHANDAQ: ALWAYS clear the selection + redraw when the action mode ends. This used to be
@@ -465,6 +569,61 @@ public class ToolbarActionMode implements ActionMode.Callback
             // rows in selected_messages — the translucent-teal highlight stuck to the row AND the next
             // plain tap silently re-entered multi-select on a phantom, still-non-empty selection.
             // Delete/Forward already refresh the list themselves; a second redraw here is cheap.
+            clear_selection();
+
+            try
+            {
+                if (amode != null)
+                {
+                    amode = null;
+                    amode_save_menu_item = null;
+                    amode_info_menu_item = null;
+                }
+            }
+            catch (Exception ignored)
+            {
+            }
+
+            try
+            {
+                if (GroupMessageListActivity.amode != null)
+                {
+                    GroupMessageListActivity.amode = null;
+                    GroupMessageListActivity.amode_save_menu_item = null;
+                    GroupMessageListActivity.amode_info_menu_item = null;
+                }
+            }
+            catch (Exception ignored)
+            {
+            }
+
+            try
+            {
+                if (ConferenceMessageListActivity.amode != null)
+                {
+                    ConferenceMessageListActivity.amode = null;
+                    ConferenceMessageListActivity.amode_save_menu_item = null;
+                    ConferenceMessageListActivity.amode_info_menu_item = null;
+                }
+            }
+            catch (Exception ignored)
+            {
+            }
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Nothing selected any more, and the rows say so. KHANDAQ (wave 1, 30.11.2026): also when the menu of a message
+     * (AirMessagePopup) lets its message go, with no selection bar to end.
+     */
+    static void clear_selection()
+    {
+        try
+        {
             {
                 selected_conference_messages.clear();
 
@@ -520,45 +679,6 @@ public class ToolbarActionMode implements ActionMode.Callback
                 {
                     e.printStackTrace();
                 }
-            }
-
-            try
-            {
-                if (amode != null)
-                {
-                    amode = null;
-                    amode_save_menu_item = null;
-                    amode_info_menu_item = null;
-                }
-            }
-            catch (Exception ignored)
-            {
-            }
-
-            try
-            {
-                if (GroupMessageListActivity.amode != null)
-                {
-                    GroupMessageListActivity.amode = null;
-                    GroupMessageListActivity.amode_save_menu_item = null;
-                    GroupMessageListActivity.amode_info_menu_item = null;
-                }
-            }
-            catch (Exception ignored)
-            {
-            }
-
-            try
-            {
-                if (ConferenceMessageListActivity.amode != null)
-                {
-                    ConferenceMessageListActivity.amode = null;
-                    ConferenceMessageListActivity.amode_save_menu_item = null;
-                    ConferenceMessageListActivity.amode_info_menu_item = null;
-                }
-            }
-            catch (Exception ignored)
-            {
             }
         }
         catch (Exception e)

@@ -1,0 +1,549 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+import UIKit
+
+/// KHANDAQ (media albums, DESIGN-media-albums.md 1.4 and 5): what the menu of an album does, the same in a chat with a
+/// person and in a group.
+enum MediaAlbumActions {
+    /// What the menu knows of `album`, whose grid shows `tiles`.
+    static func menuFacts(for album: MediaAlbumLog.Album, tiles: [MediaAlbumTileModel]) -> ChatMessageMenuAlbum {
+        // KHANDAQ (X-1, docs/MESSAGE-MENU.md section 1): an album is here when every item of it is: none missing, none
+        // still coming or offered, none of Khandaq Community waiting for its tap.
+        let isHere = !tiles.isEmpty && !album.items.contains { $0 == nil } && tiles.allSatisfy { tile in
+            !tile.isEmpty && tile.path != nil && (tile.state == .done || !tile.incoming) && showHandle(of: tile) == nil
+        }
+        return ChatMessageMenuAlbum(caption: album.captionText,
+                                    canSave: tiles.contains { $0.path != nil },
+                                    canDownload: tiles.contains { downloadHandle(of: $0) != nil },
+                                    canShowAll: tiles.contains { showHandle(of: $0) != nil },
+                                    canSendAgain: tiles.contains { sendAgainHandle(of: $0) != nil },
+                                    isHere: isHere,
+                                    canCancelSending: tiles.contains { cancelSendingHandle(of: $0) != nil })
+    }
+
+    /// The menu's facts of `album`: what it copies, saves and downloads, and the link Copy Link takes from its caption,
+    /// the words the menu copies, in place of those of the row the menu was opened on.
+    static func fill(_ facts: inout ChatMessageMenuFacts, with album: MediaAlbumLog.Album, tiles: [MediaAlbumTileModel],
+                     pressedLink: String?) {
+        facts.album = menuFacts(for: album, tiles: tiles)
+        facts.link = (album.captionText.map { ChatMessageCopy.text($0) } ?? .nothing).link(pressed: pressedLink)
+    }
+
+    /// What the quote of a reply to the album says (section 5.1): its caption, else "Album: 5 photos". KHANDAQ (task 25,
+    /// docs/APP-LANGUAGES.md decision 5): the quote travels in the reply's header, so a device in a language other than
+    /// those every client reads (AppStrings.wireLanguages) writes it in English.
+    static func quote(of album: MediaAlbumLog.Album) -> String {
+        return quote(of: album, language: AppLanguage.current)
+    }
+
+    /// The quote of `album` written by a device in `language`.
+    static func quote(of album: MediaAlbumLog.Album, language: String) -> String {
+        return album.captionText ?? quote(count: album.grid.shape.count, videos: album.grid.shape.videos, language: language)
+    }
+
+    /// The quote of an album of `count` items, `videos` of them videos, with no caption, written by a device in
+    /// `language`: "Album: 5 photos" in the words every client reads ("labelsOnTheWire" of tools/replies).
+    static func quote(count: Int, videos: Int, language: String) -> String {
+        return MediaAlbum.title(count: count, videos: videos, language: AppStrings.wireLanguage(language))
+    }
+
+    /// Download all: every item of someone else that waits for Accept, or whose download stopped, starts.
+    static func downloadAll(tiles: [MediaAlbumTileModel]) {
+        for tile in tiles {
+            downloadHandle(of: tile)?()
+        }
+    }
+
+    /// KHANDAQ (02.12.2026, inbox #106): Show all: every item of Khandaq Community that is here already and waits for
+    /// the tap shows, as its own Show does. What is shown is read first: each one shown redraws the album.
+    static func showAll(tiles: [MediaAlbumTileModel]) {
+        let handles = tiles.compactMap { showHandle(of: $0) }
+        for show in handles {
+            show()
+        }
+    }
+
+    /// KHANDAQ (task 14, DESIGN-media-albums.md 1.4): Send again: every item of ours that failed goes again, each under
+    /// its id as a tap on its cell sends it; one a person called off, and one that went or goes, do not. What goes is
+    /// read first: each one sent redraws the album.
+    static func sendAgainAll(tiles: [MediaAlbumTileModel]) {
+        let handles = tiles.compactMap { sendAgainHandle(of: $0) }
+        for send in handles {
+            send()
+        }
+    }
+
+    /// KHANDAQ (X-1, docs/MESSAGE-MENU.md section 2.2): Cancel sending: every item of ours that still goes or waits to
+    /// go stops, as the Cancel of its own cell stops it. What stops is read first: each one stopped redraws the album.
+    static func cancelSendingAll(tiles: [MediaAlbumTileModel]) {
+        let handles = tiles.compactMap { cancelSendingHandle(of: $0) }
+        for cancel in handles {
+            cancel()
+        }
+    }
+
+    /// Save all: the system's sheet with every item that is here (Save N Images, Save to Files, another app), as the
+    /// viewer saves the one it shows.
+    static func presentSaveAll(tiles: [MediaAlbumTileModel], from controller: UIViewController, sourceView: UIView) {
+        presentSave(paths: tiles.compactMap { $0.path }, from: controller, sourceView: sourceView)
+    }
+
+    /// KHANDAQ (17.12.2026, docs/MESSAGE-MENU.md version 3, section 2.2): Save to phone of a photo or a video alone,
+    /// asked first as a file's Save is on Android (a copy outside Khandaq is not encrypted), then the sheet of Save all
+    /// with the one item.
+    static func presentSaveToPhone(path: String, from controller: UIViewController, sourceView: UIView) {
+        let question = AirConfirm.sheet(title: String(localized: "air_file_export_title"),
+                                        message: String(localized: "air_file_export_message"),
+                                        verb: String(localized: "air_file_export_action"),
+                                        style: .default,
+                                        source: sourceView) { [weak controller, weak sourceView] in
+            guard let controller = controller else {
+                return
+            }
+            presentSave(paths: [path], from: controller, sourceView: sourceView ?? controller.view)
+        }
+        controller.present(question, animated: true, completion: nil)
+    }
+
+    /// The system's sheet with each of `paths` that is here (Save N Images, Save to Files, another app).
+    private static func presentSave(paths candidates: [String], from controller: UIViewController, sourceView: UIView) {
+        let paths = candidates.filter { FileManager.default.fileExists(atPath: $0) }
+        // KHANDAQ (task 18, I8; DESIGN-spaces.md F12): the files of the open second space go from copies made now and
+        // removed with the sheet.
+        let urls = paths.compactMap { SpaceMedia.openCopy($0, holder: nil) }.map { URL(fileURLWithPath: $0) }
+        guard !urls.isEmpty else {
+            return
+        }
+        let sheet = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        paths.forEach { SpaceCopyHolder.keep($0, by: sheet) }
+        sheet.popoverPresentationController?.sourceView = sourceView
+        sheet.popoverPresentationController?.sourceRect = sourceView.bounds
+        controller.present(sheet, animated: true, completion: nil)
+    }
+
+    private static func downloadHandle(of tile: MediaAlbumTileModel) -> (() -> Void)? {
+        guard tile.incoming, !tile.isEmpty else {
+            return nil
+        }
+        switch tile.state {
+            case .waitingConfirmation:
+                // One of Khandaq Community that is here already has nothing to download: Show all shows it.
+                return tile.showsOnTap ? nil : tile.startLoadingHandle
+            case .cancelled:
+                return tile.retryHandle ?? tile.startLoadingHandle
+            default:
+                return nil
+        }
+    }
+
+    /// The cell of an item of ours that failed has Send again (albumTile keeps it for those alone).
+    private static func sendAgainHandle(of tile: MediaAlbumTileModel) -> (() -> Void)? {
+        guard !tile.incoming, !tile.isEmpty, tile.state == .cancelled else {
+            return nil
+        }
+        return tile.retryHandle
+    }
+
+    /// The Cancel of the cell of an item of ours that still goes, or waits for the person or the connection to go.
+    private static func cancelSendingHandle(of tile: MediaAlbumTileModel) -> (() -> Void)? {
+        guard !tile.incoming, !tile.isEmpty else {
+            return nil
+        }
+        switch tile.state {
+            case .waitingConfirmation, .waitingConnection, .loading, .paused:
+                return tile.cancelHandle
+            case .cancelled, .done:
+                return nil
+        }
+    }
+
+    private static func showHandle(of tile: MediaAlbumTileModel) -> (() -> Void)? {
+        guard tile.incoming, !tile.isEmpty, tile.showsOnTap, tile.state == .waitingConfirmation else {
+            return nil
+        }
+        return tile.startLoadingHandle
+    }
+}
+
+/// KHANDAQ (task 14, DESIGN-media-albums.md 1.2 and 1.4): what failed, in one place, for the cells of an album, its menu
+/// and its tests.
+extension OCTMessageAbstract {
+    /// KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md section 2.4): the moment the message is dated by (MessageClock
+    /// .shownInterval): a text of a person by when its trailer says it was sent (tssent), never later than it came here
+    /// (dateInterval); a row of a group's history is kept by its record already, bounded so (objcTox); ours and anything
+    /// else by dateInterval. The bubble said tssent, later than it came for a clock that runs ahead, and the list said
+    /// when it came.
+    func shownDate() -> Date {
+        let outgoing = isOutgoing()
+        return Date(timeIntervalSince1970: MessageClock.shownInterval(ours: outgoing,
+                                                                    sent: outgoing ? dateInterval : tssent,
+                                                                    arrived: outgoing ? 0 : dateInterval))
+    }
+
+    /// A file of ours, cancelled, that nobody called off (OCTMessageFilePausedByUserCancel): it failed, and Send again
+    /// offers it. One a person called off did not fail; one cancelled before the mark was kept has none, and counts as
+    /// failed. "Not sent" of the album counts both.
+    var isFailedOutgoingFile: Bool {
+        guard !isInvalidated, isOutgoing(), let file = messageFile, file.fileType == .canceled else {
+            return false
+        }
+        return (file.pausedBy.rawValue & OCTMessageFilePausedBy.userCancel.rawValue) == 0
+    }
+}
+
+/// KHANDAQ (media albums, DESIGN-media-albums.md 5.2): an album forwarded goes as a new album, its items that are here in
+/// their order under a new album id, with its caption as the caption; into Saved Messages too (savedSteps).
+extension MessageForwarder {
+    /// KHANDAQ (inbox #122): the picker of several chats for an album, which goes whole, as a new album to each.
+    static func presentForwardPicker(forAlbum album: MediaAlbumLog.Album, from controller: UIViewController, sourceView: UIView) {
+        present([.album(album)], from: controller)
+    }
+
+    /// Forwards `album` to `chat`: as a new album, kept in Saved Messages as one too. True when anything went. KHANDAQ
+    /// (16.12.2026, docs/DESIGN-forward-multi.md 5.1): `then` as forwardAlbum's.
+    @discardableResult
+    static func forward(_ album: MediaAlbumLog.Album, to chat: OCTChat, manager: OCTManager,
+                        unprepared: Unprepared? = nil, then: (() -> Void)? = nil) -> Bool {
+        let items = forwardableItems(of: album, manager: manager)
+        guard !items.isEmpty else {
+            then?()
+            return false
+        }
+        guard chat.isSavedMessages else {
+            // KHANDAQ (15.12.2026, docs/DESIGN-forward-multi.md 5.1, inbox #171): with its line, "Forwarded from" and
+            // the name, its caption after it, under the tags of a new album that say so.
+            let words = album.captionText.map(EmojiRules.typed).flatMap { EmojiRules.isBlank($0) ? nil : $0 }
+            let kept = album.isForwarded ? album.lineText : nil
+            if let line = forwardedLine(of: album.anchor, lineText: kept, words: words, toSaved: false,
+                                        manager: manager) {
+                // The header alone, over each of its files but the last should the album go as files of their own.
+                let header = forwardedLine(of: album.anchor, lineText: kept, words: nil, toSaved: false,
+                                           manager: manager)
+                return forwardAlbum(items, caption: line, isLine: true, header: header, to: chat, manager: manager,
+                                    unprepared: unprepared, then: then)
+            }
+            return forwardAlbum(items, caption: album.captionText, to: chat, manager: manager, unprepared: unprepared,
+                                then: then)
+        }
+        let steps = savedSteps(of: album, to: chat, manager: manager)
+        keepInSaved(steps)
+        then?()
+        return !steps.isEmpty
+    }
+
+    /// KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 4): the steps that keep `album` in Saved Messages: its
+    /// files, copied off the main thread one at a time, then its caption. KHANDAQ (16.12.2026,
+    /// docs/DESIGN-forward-multi.md 5.1, G5): as an album, as Android and the desktop keep one: its items under the
+    /// tags of a new album, then its caption, the note after them under the tag of its caption; with its line, written
+    /// as for a text of its row into Saved Messages (forwardedLine), under tags that say so (savedAlbumSteps). It was
+    /// kept as its files and its words, with no line. With fewer than two of its items here: its files, then the words
+    /// of its caption as a note of its own, without a line (inbox #153: a forwarded text is never a caption).
+    static func savedSteps(of album: MediaAlbumLog.Album, to chat: OCTChat,
+                           manager: OCTManager) -> [SavedMessagesQueue.Step] {
+        let rows = forwardableItems(of: album, manager: manager).filter { !$0.isInvalidated }
+        let kept = album.isForwarded
+            ? album.captionText.map(EmojiRules.typed).flatMap { EmojiRules.isBlank($0) ? nil : $0 }
+            : album.caption.flatMap { captionWords(of: $0) }
+        let line = forwardedLine(of: album.anchor, lineText: album.isForwarded ? album.lineText : nil, words: kept,
+                                 toSaved: true, manager: manager)
+        if let steps = savedAlbumSteps(rows, line: line, words: kept, to: chat, manager: manager) {
+            return steps
+        }
+        let items = rows.flatMap { row in
+            savedSteps(of: row, to: chat, manager: manager) ?? []
+        }
+        guard !items.isEmpty, let words = kept else {
+            return items
+        }
+        return items + [.text {
+            if !chat.isInvalidated {
+                manager.objects.addSavedTextMessage(words, to: chat)
+            }
+        }]
+    }
+
+    /// KHANDAQ (16.12.2026): the steps that keep `rows` in Saved Messages as a new album, its items in their order,
+    /// then its caption: `line`, the line of a forward, kept whole under tags that say so (flags bit 1), Saved
+    /// Messages having no limit of a message, or else `words`, under the tag of the caption when it fits one, as a note
+    /// after the album when it is longer, as a caption is sent. Nil when they go as no album: fewer than two, or a row
+    /// not here.
+    private static func savedAlbumSteps(_ rows: [OCTMessageAbstract], line: String?, words: String?, to chat: OCTChat,
+                                        manager: OCTManager) -> [SavedMessagesQueue.Step]? {
+        let videos = rows.filter { row in
+            guard let file = row.messageFile else {
+                return false
+            }
+            return ChatFileMediaLoader.isVideoFile(uti: ChatFileMediaLoader.inferredUTI(for: file),
+                                                   fileName: file.fileName)
+        }.count
+        let tagged = line != nil || (words.map { MediaAlbum.captionFits($0) } ?? false)
+        guard var plan = MediaAlbum.plan(count: rows.count, videos: videos, hasCaption: tagged) else {
+            return nil
+        }
+        if line != nil {
+            plan.itemIds = plan.itemIds.map { ForwardLine.forwardedAlbum($0) }
+            plan.captionId = plan.captionId.map { ForwardLine.forwardedAlbum($0) }
+        }
+        var steps: [SavedMessagesQueue.Step] = []
+        for (index, row) in rows.enumerated() {
+            guard let item = savedSteps(of: row, to: chat, manager: manager, idHex: plan.itemIds[index]) else {
+                return nil
+            }
+            steps += item
+        }
+        if let caption = line ?? words {
+            let id = tagged ? plan.captionId : nil
+            steps.append(.text {
+                if !chat.isInvalidated {
+                    manager.objects.addSavedTextMessage(caption, msgv3HashHex: id, to: chat)
+                }
+            })
+        }
+        return steps
+    }
+
+    /// The items of `album` that can go: here, on the disk, and not waiting for Accept in Khandaq Community.
+    static func forwardableItems(of album: MediaAlbumLog.Album, manager: OCTManager) -> [OCTMessageAbstract] {
+        let source = album.anchor.isInvalidated ? nil
+            : manager.objects.object(withUniqueIdentifier: album.anchor.chatUniqueIdentifier, for: .chat) as? OCTChat
+        return album.itemsHere.filter { item in
+            guard !item.isInvalidated, let path = item.messageFile?.filePath(),
+                  FileManager.default.fileExists(atPath: path) else {
+                return false
+            }
+            return source.map { KhandaqCommunity.fileHold(of: item, in: $0) == .none } ?? true
+        }
+    }
+
+    /// Sends `items` to `chat` as a new album with `caption`; one item alone goes as a file, and its caption after it.
+    /// True when anything went.
+    /// KHANDAQ (task 27): the caption goes without the removed emoji; one with nothing left goes as none. KHANDAQ
+    /// (15.12.2026, inbox #171): `isLine`, the caption is the line of a forward (its words without them already): the
+    /// tags of the album say so (flags bit 1) and the wake says the words alone. A line longer than one message goes after
+    /// the album, as a caption does, the album then no forward's. KHANDAQ (16.12.2026,
+    /// docs/DESIGN-forward-multi.md 5.1): an album of a line that goes as files of their own (one item alone, more
+    /// than an album holds, or items not copied) sends each with a line of its own, `header` (the line when nil) over
+    /// each but the last, the line over the last, as its caption goes with its last file. `then` runs once, on the
+    /// main queue, when the line went or will not: in a group the rest of a forward waits for it, so that nothing
+    /// comes between the album and its line; at once elsewhere.
+    @discardableResult
+    static func forwardAlbum(_ items: [OCTMessageAbstract], caption original: String?, isLine: Bool = false,
+                             header: String? = nil, to chat: OCTChat, manager: OCTManager,
+                             unprepared: Unprepared? = nil, then: (() -> Void)? = nil) -> Bool {
+        var thenOnce = then
+        let done = {
+            let next = thenOnce
+            thenOnce = nil
+            next?()
+        }
+        let caption = isLine ? original : original.map(EmojiRules.typed).flatMap { EmojiRules.isBlank($0) ? nil : $0 }
+        let files = stagedCopies(of: items)
+        let videos = files.filter { $0.isVideo }.count
+        let fits = caption.map { MediaAlbum.captionFits($0) } ?? false
+        guard files.count == items.count,
+              let shaped = MediaAlbum.plan(count: files.count, videos: videos, hasCaption: fits) else {
+            if isLine, let line = caption {
+                return forwardOneByOne(items, line: line, header: header ?? line, to: chat, manager: manager,
+                                       unprepared: unprepared, then: done)
+            }
+            var handed = false
+            for item in items {
+                handed = forward(item, to: chat, manager: manager, unprepared: unprepared) || handed
+            }
+            if handed, let caption = caption {
+                sendPlainCaption(caption, to: chat, manager: manager)
+            }
+            done()
+            return handed
+        }
+        var plan = shaped
+        if isLine && fits {
+            plan.itemIds = plan.itemIds.map { ForwardLine.forwardedAlbum($0) }
+            plan.captionId = plan.captionId.map { ForwardLine.forwardedAlbum($0) }
+        }
+        let wakeWords = isLine ? caption.map(ForwardHeaders.lineWords).flatMap { EmojiRules.isBlank($0) ? nil : $0 } : caption
+        OCTPushPreview.setAlbumCaption(fits ? wakeWords : nil, forAlbumIdHex: plan.shape.album)
+        // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): and whom the line of an album forwarded names (fn), its words
+        // being the caption above.
+        let named = isLine && fits ? caption.flatMap(ForwardHeaders.parseLine)?.names.first?.name : nil
+        OCTPushPreview.setForwardedName(named, words: nil, forIdHex: plan.shape.album)
+
+        let batchCaption = fits ? (caption ?? "") : ""
+        if chat.isGroup {
+            var stagedAny = false
+            let steps = GroupMediaBatch.Steps(stage: { index, _, staged, settled in
+                var settledOnce = false
+                let settle = {
+                    DispatchQueue.main.async {
+                        guard !settledOnce else {
+                            return
+                        }
+                        settledOnce = true
+                        settled()
+                    }
+                }
+                var refused = false
+                manager.groups.sendFile(atPath: files[index].path, to: chat, moveToUploads: true, replyHeader: nil,
+                                        msgIdHex: plan.itemIds[index],
+                                        offeredBlock: { _ in settle() },
+                                        successBlock: { _ in settle() },
+                                        failureBlock: { _ in
+                                            refused = true
+                                            settle()
+                                        })
+                if !refused {
+                    stagedAny = true
+                }
+                else if !stagedAny {
+                    // Refused on the spot before any item went: neither the album nor its line goes, and the rest of
+                    // the forward may.
+                    DispatchQueue.main.async(execute: done)
+                }
+                staged(refused ? .stopped : .staged)
+            }, holdCaption: { text in
+                manager.groups.addHeldGroupCaption(withParts: groupCaptionParts(text), to: chat)
+            }, releaseCaption: { identifiers in
+                manager.groups.releaseHeldGroupMessages(withIdentifiers: identifiers, in: chat, wakeAway: false)
+                done()
+            }, sendCaption: { text in
+                defer { done() }
+                if let identifiers = manager.groups.addHeldGroupCaption(withParts: groupCaptionParts(text), to: chat),
+                   !identifiers.isEmpty {
+                    manager.groups.releaseHeldGroupMessages(withIdentifiers: identifiers, in: chat, wakeAway: false)
+                    return
+                }
+                sendPlainCaption(text, to: chat, manager: manager)
+            }, playSent: {})
+            GroupMediaBatch(count: files.count, caption: batchCaption, replyHeader: nil, steps: steps).start()
+        }
+        else {
+            for (index, file) in files.enumerated() {
+                manager.files.sendFile(atPath: file.path, moveToUploads: true, replyHeader: nil, fileIdHex: plan.itemIds[index],
+                                       to: chat) { _ in }
+            }
+            if fits, let caption = caption, let captionId = plan.captionId {
+                manager.chats.sendAlbumCaption(to: chat, text: caption, messageIdHex: captionId, successBlock: { message in
+                    if let message = message {
+                        manager.objects.markMessage(asCaption: message)
+                    }
+                }, failureBlock: { _ in })
+            }
+        }
+        if !fits, let caption = caption {
+            // A caption longer than an album's goes after it, as plain text.
+            sendPlainCaption(caption, to: chat, manager: manager)
+        }
+        // The rest of a forward goes on now, unless a group waits for the caption held above.
+        if !chat.isGroup || batchCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            done()
+        }
+        return true
+    }
+
+    /// KHANDAQ (16.12.2026, docs/DESIGN-forward-multi.md 5.1): the items of an album forwarded that go as files of
+    /// their own, each with a line of its own tied to it: `header` over each but the last, `line` over the last. In a
+    /// group each waits for the line of the one before it, so that nothing comes between a file and its line; `then`
+    /// runs once, when the last line went or will not. True when any went that went at once (in a group, the first).
+    private static func forwardOneByOne(_ items: [OCTMessageAbstract], line: String, header: String, to chat: OCTChat,
+                                        manager: OCTManager, unprepared: Unprepared?,
+                                        then: @escaping () -> Void) -> Bool {
+        var handed = false
+        func go(_ index: Int) {
+            guard index < items.count else {
+                then()
+                return
+            }
+            let next = { go(index + 1) }
+            let went: Bool
+            if let forwardId = ForwardLine.newForwardId(),
+               let lineTag = ForwardLine.tagHex(forwardId: forwardId, index: ForwardLine.lineIndex) {
+                went = forward(items[index], line: index == items.count - 1 ? line : header, forwardId: forwardId,
+                               lineTag: lineTag, to: chat, manager: manager, failed: nil, unprepared: unprepared,
+                               then: chat.isGroup ? next : {})
+            }
+            else {
+                went = forward(items[index], to: chat, manager: manager, unprepared: unprepared)
+                if chat.isGroup {
+                    next()
+                }
+            }
+            handed = handed || went
+            if !chat.isGroup {
+                next()
+            }
+        }
+        go(0)
+        return handed
+    }
+
+    /// Copies of the items' files, each under a name of its own in a folder of its own, for sendFile(moveToUploads:).
+    private static func stagedCopies(of items: [OCTMessageAbstract]) -> [(path: String, isVideo: Bool)] {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("album-" + UUID().uuidString, isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+            return []
+        }
+        let sources: [(path: String, name: String, isVideo: Bool, media: Bool?)] = items.compactMap { item in
+            guard !item.isInvalidated, let file = item.messageFile, let path = file.filePath() else {
+                return nil
+            }
+            let uti = ChatFileMediaLoader.inferredUTI(for: file)
+            let isVideo = ChatFileMediaLoader.isVideoFile(uti: uti, fileName: file.fileName)
+            return (path, forwardFileName(for: file, diskPath: path), isVideo,
+                    OutgoingMedia.forwardedMediaIsVideo(uti: uti, fileName: file.fileName))
+        }
+        let names = MediaAlbum.distinctNames(sources.map { $0.name })
+        var copies: [(path: String, isVideo: Bool)] = []
+        for (index, source) in sources.enumerated() {
+            // KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md sections 1 and 7): a photo or a video of an album goes again as
+            // media, a clean copy under a name of its own; one that cannot be cleaned leaves the album to go item by item
+            // (each forwarded on its own, where it does not go either); one whose bytes hold no photo or video goes as it
+            // came.
+            if let isVideo = source.media {
+                // KHANDAQ (task 18, I8): a file of the open second space is read plain for the send only.
+                let plain: OutgoingMedia.Source? = SpaceMedia.isSealed(source.path)
+                    ? SpaceMedia.data(source.path).map { OutgoingMedia.Source.bytes($0) } : OutgoingMedia.Source.file(source.path)
+                let prepared = plain.map { OutgoingMedia.cleanCopy(of: $0, isVideo: isVideo, into: folder) } ?? .refused
+                if case .ready(let clean) = prepared {
+                    copies.append((clean.path, source.isVideo))
+                    continue
+                }
+                guard prepared == .notMedia else {
+                    return []
+                }
+            }
+            let target = folder.appendingPathComponent(names[index])
+            // KHANDAQ (task 18, I8): a file of the open second space is written plain for the send only (its upload
+            // seals it again), from its bytes in memory.
+            let copied: Bool
+            if SpaceMedia.isSealed(source.path) {
+                copied = SpaceMedia.data(source.path).map { (try? $0.write(to: target)) != nil } ?? false
+            } else {
+                copied = (try? FileManager.default.copyItem(atPath: source.path, toPath: target.path)) != nil
+            }
+            guard copied else {
+                return []
+            }
+            copies.append((target.path, source.isVideo))
+        }
+        return copies
+    }
+
+    static func groupCaptionParts(_ text: String) -> [String] {
+        return AirComposeLimit.parts(ofComposed: text, body: text, maxBytes: AirGroupComposeLimit.bytes)
+    }
+
+    /// A caption, or the comment of a forward, as plain text of `chat`, in parts that fit.
+    static func sendPlainCaption(_ caption: String, to chat: OCTChat, manager: OCTManager) {
+        if chat.isGroup {
+            for part in groupCaptionParts(caption) {
+                manager.groups.sendMessage(to: chat, text: part, type: .normal, successBlock: { _ in }, failureBlock: { _ in })
+            }
+        }
+        else {
+            manager.chats.sendMessageParts(to: chat, parts: AirComposeLimit.parts(ofComposed: caption, body: caption),
+                                           type: .normal, successBlock: { _, _ in }, failureBlock: { _, _ in })
+        }
+    }
+}

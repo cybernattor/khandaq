@@ -126,7 +126,17 @@ prepare() {
     tar -xf "$archive" -C "$SRC_DIR" --strip-components 1
 }
 
-stamp_of() { printf '%s\n' "$STAMPS/$1-$2-macos$TARGET"; }
+# stamp_of NAME VERSION -> the stamp of NAME at VERSION for $TARGET. A file name holds at most 255
+# bytes (APFS, HFS+), and toxcore's version names each of its changes: a name too long keeps the
+# start of the version and ends with a hash of all of it, so a new change still makes a new stamp.
+# Every other stamp keeps its name, and a kept prefix skips what it has built.
+stamp_of() {
+    local stamp="$1-$2-macos$TARGET"
+    if [ "${#stamp}" -gt 255 ]; then
+        stamp="$1-${2:0:160}+$(printf '%s' "$2" | shasum -a 256 | cut -c1-16)-macos$TARGET"
+    fi
+    printf '%s\n' "$STAMPS/$stamp"
+}
 
 # sdk_newer_than_target NAME... -> the NAMEs the SDK declares only for a macOS newer than $TARGET.
 # Configure-time function checks link a dummy prototype against the SDK, which lists every symbol
@@ -424,6 +434,16 @@ build_openal() {
     cmake --install "$d/_build"
 }
 
+# KHANDAQ (parity 28.11.2026, calls #240): the echo canceller of calls, at the release and digest
+# khandaq-desktop/buildscripts/download/download_speexdsp.sh pins for Windows.
+build_speexdsp() {
+    local v=1.2.1 d
+    prepare speexdsp "https://downloads.xiph.org/releases/speex/speexdsp-$v.tar.gz" 8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d
+    d="$SRC_DIR"
+    (cd "$d" && ./configure --prefix="$PREFIX" --disable-static --enable-shared --disable-examples \
+        --disable-dependency-tracking && make -j"$JOBS" && make install)
+}
+
 build_sqlcipher() {
     # CommonCrypto instead of OpenSSL: it is part of macOS, so the bundle needs no OpenSSL at all
     # (QtNetwork already uses Secure Transport). The database format does not depend on the crypto
@@ -497,8 +517,8 @@ ALL=(
     "pcre2 10.49" "zstd 1.5.7" "gettext 1.0" "glib 2.88.2" "libpng 1.6.59" "md4c 0.5.3"
     "xz 5.8.4" "jpeg 3.2.1" "tiff 4.7.2" "webp 1.6.0" "freetype 2.15.0"
     "sodium 1.0.22" "opus 1.6.1" "vpx 1.16.0" "x264 r3222" "ffmpeg 8.1.3+mov-hardening+aac-enc"
-    "openal 1.25.2" "sqlcipher 4.16.0" "qrencode 4.1.1" "libexif 0.6.26"
-    "toxcore 2e7a0675+msgv3-cap+gc-search-key+ftv2-stale-accept+gc-ipv6-mtu+gc-recv-gap+join-by-id+gc-rehandshake+gc-roaming+gc-tcp-relays" "toxext 0.0.3" "toxext_messages 0.0.3"
+    "openal 1.25.2" "speexdsp 1.2.1" "sqlcipher 4.16.0" "qrencode 4.1.1" "libexif 0.6.26"
+    "toxcore 2e7a0675+msgv3-cap+gc-search-key+ftv2-stale-accept+gc-ipv6-mtu+gc-recv-gap+join-by-id+gc-rehandshake+gc-roaming+gc-tcp-relays+tcp-stalls+gc-held-broadcasts+gc-custom-resend+av-audio-conceal+av-vp8-rate+av-keyframe-wait+av-h264-no-frame-threads+gc-deferred-invite+gc-oob-handshake+gc-oob-saved-address+nc-prompt-ack+nc-quiet" "toxext 0.0.3" "toxext_messages 0.0.3"
 )
 
 # wanted NAME REQUESTED... -> whether NAME is among the requested libraries

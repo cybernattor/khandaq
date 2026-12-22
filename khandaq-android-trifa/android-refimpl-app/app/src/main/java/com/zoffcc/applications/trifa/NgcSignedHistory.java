@@ -95,12 +95,51 @@ final class NgcSignedHistory
             }
 
             return NgcHistSigParser.buildSignedText(msgId, authorPub, ts,
-                                                    peerNameField(groupIdentifier, m.tox_group_peer_pubkey),
+                                                    peerNameField(m),
                                                     textUtf8, sig);
         }
         catch (Exception e)
         {
             HelperGeneric.logI(TAG, "buildSignedText:EE:" + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * KHANDAQ (task 40, DESIGN-ngc-signed-history-sync.md section 11 rule 3): the signed copy of ANOTHER member's text,
+     * made of the signature its author sent with it (02 51) and this device kept, as it verified over the row's words
+     * (GroupLiveSignature): the author's key, the message id, the kept time and signature, and the name and words the
+     * unsigned copy of the row carries. A member cannot sign another's row; it can carry the author's signature.
+     *
+     * @return the packet, or null when the row keeps no signature: ours (buildSignedText signs those), a private one,
+     *         or a member's text that came without one or was edited since.
+     */
+    static byte[] buildKeptSignedText(final GroupMessage m)
+    {
+        try
+        {
+            if (m == null || m.direction != 0 || m.private_message != 0 || m.text == null || m.author_sig == null)
+            {
+                return null;
+            }
+            final byte[] authorPub = NgcHskStore.fromHex(m.tox_group_peer_pubkey);
+            final byte[] sig = NgcHskStore.fromHex(m.author_sig);
+            if (authorPub == null || authorPub.length != NgcHistSig.PUBKEY_SIZE
+                || sig == null || sig.length != NgcHistSigParser.SIGNATURE_SIZE)
+            {
+                return null;
+            }
+            final byte[] textUtf8 = m.text.getBytes(StandardCharsets.UTF_8);
+            if (textUtf8.length > NgcHistSigParser.MAX_TEXT_BYTES)
+            {
+                return null;
+            }
+            return NgcHistSigParser.buildSignedText(msgIdBytes(m.message_id_tox), authorPub, m.author_sig_ts,
+                                                    peerNameField(m), textUtf8, sig);
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "buildKeptSignedText:EE:" + e.getMessage());
             return null;
         }
     }
@@ -123,18 +162,18 @@ final class NgcSignedHistory
         return out;
     }
 
-    /** Exactly 25 bytes: the display name truncated or null-padded, as the wire format fixes it. */
-    private static byte[] peerNameField(final String groupIdentifier, final String authorPubHex)
+    /**
+     * Exactly 25 bytes: the name null-padded, as the wire format fixes it. KHANDAQ (docs/NAMES.md §5.2, §9): the
+     * name the unsigned history goes out under (HelperGroup.history_sync_author_name: never a label of the key), cut
+     * on a code point boundary.
+     */
+    private static byte[] peerNameField(final GroupMessage m)
     {
         final byte[] out = new byte[NgcHistSigParser.PEERNAME_SIZE];
         try
         {
-            final String name = HelperGroup.tox_group_peer_get_name__wrapper(groupIdentifier, authorPubHex);
-            if (name != null)
-            {
-                final byte[] raw = name.getBytes(StandardCharsets.UTF_8);
-                System.arraycopy(raw, 0, out, 0, Math.min(raw.length, out.length));
-            }
+            final byte[] raw = HelperGroup.history_sync_name_field(HelperGroup.history_sync_author_name(m));
+            System.arraycopy(raw, 0, out, 0, Math.min(raw.length, out.length));
         }
         catch (Exception ignored)
         {
@@ -144,14 +183,14 @@ final class NgcSignedHistory
 
     /** {@link #sendSignedTextTo}: the signed copy was handed to toxcore. */
     static final int SIGNED_COPY_SENT = 1;
-    /** {@link #sendSignedTextTo}: the row has no signed copy: not ours, or it cannot be signed. */
+    /** {@link #sendSignedTextTo}: the row has no signed copy: ours that cannot be signed, or theirs with none kept. */
     static final int SIGNED_COPY_NONE = 0;
     /** {@link #sendSignedTextTo}: the signed copy was built, and toxcore did not take it. */
     static final int SIGNED_COPY_NOT_SENT = -1;
 
     /**
-     * Sends the signed copy of one of our messages to one peer, in addition to the unsigned packet
-     * the caller already sent.
+     * Sends the signed copy of a text to one peer, right before the unsigned packet the caller sends: of one of our
+     * messages, signed now, or of another member's whose signature this device kept (buildKeptSignedText).
      *
      * @return {@link #SIGNED_COPY_SENT}, {@link #SIGNED_COPY_NONE} when there is no signed copy to send,
      *         or {@link #SIGNED_COPY_NOT_SENT} when there is one and it did not go. KHANDAQ (0.2.56): the
@@ -162,12 +201,20 @@ final class NgcSignedHistory
     {
         try
         {
-            final String selfToxPub = NgcHskStore.toxPubFromToxId(MainActivity.get_my_toxid());
-            if (selfToxPub == null)
+            final byte[] packet;
+            if (m != null && m.direction == 1)
             {
-                return SIGNED_COPY_NONE;
+                final String selfToxPub = NgcHskStore.toxPubFromToxId(MainActivity.get_my_toxid());
+                if (selfToxPub == null)
+                {
+                    return SIGNED_COPY_NONE;
+                }
+                packet = buildSignedText(groupIdentifier, m, selfToxPub);
             }
-            final byte[] packet = buildSignedText(groupIdentifier, m, selfToxPub);
+            else
+            {
+                packet = buildKeptSignedText(m);
+            }
             if (packet == null)
             {
                 return SIGNED_COPY_NONE;
@@ -204,9 +251,10 @@ final class NgcSignedHistory
      * up by. But msg_id is four attacker-chosen bytes, so a key alone would let a verdict earned by
      * one message vouch for a different one: relay a genuine signed record, then relay an unsigned
      * row carrying the same msg_id and author but any text at all, and the second row would render
-     * as verified. Storing the timestamp and the text hash the signature actually covered, and
-     * re-checking them against the row being rendered, is what makes the verdict a statement about
-     * THIS message rather than about a pair of identifiers.
+     * as verified. Storing the text hash the signature actually covered, and re-checking it against
+     * the row being rendered ({@link #verdictCoversText}), is what makes the verdict a statement
+     * about THIS message rather than about a pair of identifiers. The signed seconds are stored with
+     * it, and not compared.
      */
     static String verdictValue(final long timestampSeconds, final byte[] textUtf8)
     {
@@ -219,7 +267,34 @@ final class NgcSignedHistory
     }
 
     /**
-     * Whether a signature verdict already exists that covers exactly THIS unsigned row.
+     * KHANDAQ (inbox #65, 29.11.2026; iOS #367): whether a stored verdict covers this exact text, by the hash after
+     * its colon; the time before it is not compared. A row another member relays carries the time that member
+     * received the text (the history sync serves the member's own row; an NGC message carries no time of its own),
+     * the signature the time the author sent it. The exact match on "seconds:hash" left such a row unproved whenever
+     * the two differed, which they mostly do: the K-01 gate took a copy relayed after the author's signed one for a
+     * downgrade, and a row the signed copy named kept the "sender not verified" marker. The time never made a verdict
+     * worth anything: the author's own copy gives it to every member. What is stored stays {@link #verdictValue}'s,
+     * so a verdict of an older build reads the same; a value without a colon proves nothing.
+     */
+    static boolean verdictCoversText(final String stored, final byte[] textUtf8)
+    {
+        if (stored == null)
+        {
+            return false;
+        }
+        final int colon = stored.indexOf(':');
+        if (colon < 0)
+        {
+            return false;
+        }
+        final byte[] hash = NgcHistSig.sha256Public(textUtf8);
+        return (hash != null) && stored.substring(colon + 1).equals(NgcHskStore.toHex(hash));
+    }
+
+    /**
+     * Whether a signature verdict already exists that covers exactly THIS unsigned row: its group,
+     * message id and author, and the hash of its exact text ({@link #verdictCoversText}). Not its
+     * time, {@code timestampSeconds}: a member relaying the row gives the time it received it.
      *
      * <p>Same question {@link #isAuthorVerified} answers, asked from the receive path instead of from
      * the renderer, i.e. before a GroupMessage exists. {@link NgcHistoryDowngradePolicy} needs it to
@@ -246,8 +321,7 @@ final class NgcSignedHistory
             {
                 return false;
             }
-            final String expected = verdictValue(timestampSeconds, textUtf8);
-            return expected != null && expected.equals(HelperGeneric.get_g_opts(row));
+            return verdictCoversText(HelperGeneric.get_g_opts(row), textUtf8);
         }
         catch (Exception e)
         {
@@ -294,6 +368,15 @@ final class NgcSignedHistory
             {
                 return;
             }
+            // KHANDAQ (11.12.2026, docs/DESIGN-history-new-members.md rule 38): as its unsigned copy, only in a public
+            // group or from the server of our open session (rule 27).
+            final String syncer = HelperGroup.tox_group_peer_get_public_key__wrapper(groupNum, peerId);
+            if (!NgcHistoryPrivacy.takesRecent(groupNum, NewMemberHistoryClient.accept(groupIdentifier, syncer,
+                                                                                        st.timestamp)
+                                                         == NewMemberHistory.ACCEPT_SESSION))
+            {
+                return;
+            }
             final byte[] groupId = NgcHskStore.fromHex(groupIdentifier);
             if (groupId == null || groupId.length != NgcHistSig.GROUP_ID_SIZE)
             {
@@ -335,6 +418,13 @@ final class NgcSignedHistory
             final String value = verdictValue(st.timestamp, st.textUtf8);
             if (row != null && value != null)
             {
+                // KHANDAQ (inbox #65, 29.11.2026; iOS #342): a text another member relayed before its author
+                // came is kept without the author's name (the K-01 gate in HelperGroup); this copy proves it.
+                // Whatever happens to the verdict below: a row taking its name grows nothing, so neither the
+                // verdict budget nor a verdict recorded before the row came stands in its way. A read, and a
+                // write only when there is such a row.
+                attributeRowsOf(groupIdentifier, st);
+
                 final String existing = HelperGeneric.get_g_opts(row);
                 if (value.equals(existing))
                 {
@@ -374,8 +464,20 @@ final class NgcSignedHistory
     }
 
     /**
-     * @return true when a signature has proved THIS row — its author, its timestamp and its exact
-     *         text. A missing row simply means "not proved", which is every message today.
+     * KHANDAQ (inbox #65, 29.11.2026; iOS #342): the rows of this signed text that the history brought without its
+     * author's name take it (HelperGroup.attribute_synced_text_rows). Asked only once the signature checked out.
+     */
+    private static void attributeRowsOf(final String groupIdentifier, final NgcHistSigParser.SignedText st)
+    {
+        HelperGroup.attribute_synced_text_rows(groupIdentifier, NgcHskStore.toHex(st.authorPub),
+                                               NgcHskStore.toHex(st.msgId),
+                                               new String(st.textUtf8, StandardCharsets.UTF_8));
+    }
+
+    /**
+     * @return true when a signature has proved THIS row — its author, its message id and its exact
+     *         text, whatever time the row carries (verdictCoversText). A missing row simply means "not
+     *         proved", which is every message today.
      *
      * The stored verdict is re-checked against the message being rendered rather than merely found:
      * looking a row up by (group, msg_id, author) and trusting whatever is there would let a verdict
@@ -400,11 +502,8 @@ final class NgcSignedHistory
             {
                 return false;
             }
-            final String stored = HelperGeneric.get_g_opts(row);
-            // Seconds, exactly as the signed packet carried them and as the emitter derived them.
-            final String expected = verdictValue(m.sent_timestamp / 1000L,
-                                                 m.text.getBytes(StandardCharsets.UTF_8));
-            return expected != null && expected.equals(stored);
+            // Not the row's time: one a member relayed carries the time the member received it.
+            return verdictCoversText(HelperGeneric.get_g_opts(row), m.text.getBytes(StandardCharsets.UTF_8));
         }
         catch (Exception e)
         {

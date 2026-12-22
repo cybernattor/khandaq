@@ -22,7 +22,6 @@ package com.zoffcc.applications.trifa;
 import org.khandaq.messenger.R;
 
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 
 import android.app.ProgressDialog;
 import android.content.Context;
@@ -40,7 +39,6 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.concurrent.ExecutionException;
 
-import static com.zoffcc.applications.trifa.CallingActivity.initializeScreenshotSecurity;
 import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
 import static com.zoffcc.applications.trifa.HelperGeneric.io_file_copy;
 import static com.zoffcc.applications.trifa.MainActivity.DB_SHM_EXT;
@@ -48,12 +46,11 @@ import static com.zoffcc.applications.trifa.MainActivity.DB_WAL_EXT;
 import static com.zoffcc.applications.trifa.MainActivity.MAIN_DB_NAME;
 import static com.zoffcc.applications.trifa.MainActivity.MAIN_VFS_NAME;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__DB_secrect_key;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__window_security;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_FULL_FILES_EXPORT_DIR;
 import static com.zoffcc.applications.trifa.MainActivity.export_savedata_file_unsecure;
 import static com.zoffcc.applications.trifa.MainActivity.manually_log_out;
 
-public class ExportActivity extends AppCompatActivity
+public class ExportActivity extends KqActivity
 {
     /**
      * KHANDAQ (audit2 #6): destination picker for the ENCRYPTED backup, so this screen can offer it as
@@ -70,6 +67,12 @@ public class ExportActivity extends AppCompatActivity
     protected void onCreate(Bundle savedInstanceState)
     {
         super.onCreate(savedInstanceState);
+        if (Spaces.secondLive())
+        {
+            // KHANDAQ (task 18, A9): the whole export, which logs out first, is the main space's only.
+            finish();
+            return;
+        }
         setContentView(R.layout.activity_export);
         ViewUtil.fitRootToSystemBars(this); // KHANDAQ (inbox #3, 27.11): Android 16 draws this screen edge to edge.
 
@@ -100,12 +103,6 @@ public class ExportActivity extends AppCompatActivity
         // bundle the user just made. The wipe therefore happens where it cannot destroy a finished
         // export: right before a new export writes, and on any failed/aborted export.
 
-        if (PREF__window_security)
-        {
-            // prevent screenshots and also dont show the window content in recent activity screen
-            initializeScreenshotSecurity(this);
-        }
-
         TextView text_toxpass = findViewById(R.id.text_toxpass);
         TextView text_dbpass = findViewById(R.id.text_dbpass);
 
@@ -132,7 +129,7 @@ public class ExportActivity extends AppCompatActivity
             {
                 try
                 {
-                    AlertDialog.Builder builder = new AlertDialog.Builder(v.getContext());
+                    AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(v.getContext());
                     builder.setTitle(R.string.maintenance_export_all_files_title);
                     // KHANDAQ (audit #15): this used to name SD_CARD_FILES_EXPORT_DIR (= .../vfs_export/)
                     // + SD_CARD_FULL_FILES_EXPORT_DIR, a directory nothing is ever written to. The user
@@ -242,48 +239,13 @@ public class ExportActivity extends AppCompatActivity
                 return;
             }
 
-            final File[] stale = new File(dir_path).listFiles();
-
-            if (stale == null)
-            {
-                return;
-            }
-
-            for (File f : stale)
-            {
-                if (f.isDirectory())
-                {
-                    sweep_dir_recursive(f);
-                }
-
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
-            }
+            // KHANDAQ (22.12.2026): through DeleteGuard, which empties only a folder of the app's own (never the
+            // external files folder itself, were SD_CARD_FULL_FILES_EXPORT_DIR empty) and goes through no link.
+            DeleteGuard.emptyFolder(context, new File(dir_path), null);
         }
         catch (Exception e)
         {
             e.printStackTrace();
-        }
-    }
-
-    private static void sweep_dir_recursive(final File dir)
-    {
-        final File[] children = dir.listFiles();
-
-        if (children == null)
-        {
-            return;
-        }
-
-        for (File f : children)
-        {
-            if (f.isDirectory())
-            {
-                sweep_dir_recursive(f);
-            }
-
-            //noinspection ResultOfMethodCallIgnored
-            f.delete();
         }
     }
 

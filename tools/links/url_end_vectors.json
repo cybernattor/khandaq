@@ -1,0 +1,882 @@
+{
+ "rule": "docs/LINKS.md section 16",
+ "ending": ".,:;!?'*|\u263a",
+ "now": "what a client finds today where it differs from the rule; none does today",
+ "cases": [
+  {
+   "id": "plain",
+   "text": "look https://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "plain-in-the-middle",
+   "text": "look https://example.com/page and tell me",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-a-line-break",
+   "text": "look\nhttps://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "no-break-spaces",
+   "text": "look\u00a0https://example.com/page\u00a0now",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "wide-space",
+   "text": "look\u3000https://example.com/page\u3000now",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-a-colon",
+   "text": "look:https://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-each-sign",
+   "text": "a.https://example.com/1 b:https://example.com/2 c;https://example.com/3 d?https://example.com/4 e-https://example.com/5 f]https://example.com/6 g<https://example.com/7 h(https://example.com/8",
+   "links": [
+    "https://example.com/1",
+    "https://example.com/2",
+    "https://example.com/3",
+    "https://example.com/4",
+    "https://example.com/5",
+    "https://example.com/6",
+    "https://example.com/7",
+    "https://example.com/8"
+   ]
+  },
+  {
+   "id": "after-a-letter",
+   "text": "lookhttps://example.com/page",
+   "links": []
+  },
+  {
+   "id": "line-break",
+   "text": "https://example.com/page\nnext line",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "full-stop",
+   "text": "look https://example.com/page.",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "full-stop-in-the-middle",
+   "text": "look https://example.com/page. Then",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "comma",
+   "text": "look https://example.com/page, then",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "colon",
+   "text": "look https://example.com/page:",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "semicolon",
+   "text": "look https://example.com/page;",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "exclamation",
+   "text": "look https://example.com/page!",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "exclamation-in-the-middle",
+   "text": "look https://example.com/page! Then",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "exclamation-after-a-host",
+   "text": "look https://example.com!",
+   "links": [
+    "https://example.com"
+   ]
+  },
+  {
+   "id": "question",
+   "text": "look https://example.com/page?",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "several-signs",
+   "text": "look https://example.com/page?!...",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "ellipsis",
+   "text": "look https://example.com/page\u2026",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "dash",
+   "text": "look https://example.com/page\u2014then",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "quote",
+   "text": "he wrote \"look https://example.com/page\"",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "apostrophe",
+   "text": "he wrote 'look https://example.com/page'",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "guillemets",
+   "text": "\u00absee https://example.com/page\u00bb",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "curly-quotes",
+   "text": "\u201csee https://example.com/page\u201d",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "asterisk",
+   "text": "*look https://example.com/page*",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "bar",
+   "text": "look https://example.com/page| next",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "smiley",
+   "text": "look https://example.com/page\u263a",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "smiley-inside",
+   "text": "look http://\u263a.example.com/\u263a.",
+   "links": [
+    "http://\u263a.example.com/"
+   ]
+  },
+  {
+   "id": "emoji",
+   "text": "look https://example.com/page\ud83d\ude00",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "arabic-comma",
+   "text": "look https://example.com/page\u060c then",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "arabic-question-mark",
+   "text": "look https://example.com/page\u061f",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "arabic-semicolon",
+   "text": "look https://example.com/page\u061b",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "chinese-enumeration-comma",
+   "text": "look https://example.com/page\u3001",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "chinese-comma",
+   "text": "look https://example.com/page\uff0cthen",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "chinese-full-stop",
+   "text": "look https://example.com/page\u3002",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "chinese-exclamation",
+   "text": "look https://example.com/page\uff01",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "in-brackets",
+   "text": "(https://example.com/page)",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "in-brackets-with-words",
+   "text": "(look https://example.com/page)",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "in-brackets-with-a-full-stop",
+   "text": "(look https://example.com/page).",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "full-stop-in-brackets",
+   "text": "(look https://example.com/page.)",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "in-square-brackets",
+   "text": "[look https://example.com/page]",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "in-angle-brackets",
+   "text": "<https://example.com/page>",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "paired",
+   "text": "look https://example.com/Halal_(food)",
+   "links": [
+    "https://example.com/Halal_(food)"
+   ]
+  },
+  {
+   "id": "paired-in-the-middle",
+   "text": "look https://example.com/Halal_(food) and more",
+   "links": [
+    "https://example.com/Halal_(food)"
+   ]
+  },
+  {
+   "id": "paired-with-a-full-stop",
+   "text": "look https://example.com/Halal_(food).",
+   "links": [
+    "https://example.com/Halal_(food)"
+   ]
+  },
+  {
+   "id": "paired-with-an-exclamation",
+   "text": "look https://example.com/Halal_(food)!",
+   "links": [
+    "https://example.com/Halal_(food)"
+   ]
+  },
+  {
+   "id": "paired-in-brackets",
+   "text": "(look https://example.com/Halal_(food))",
+   "links": [
+    "https://example.com/Halal_(food)"
+   ]
+  },
+  {
+   "id": "paired-inside",
+   "text": "look https://example.com/Halal_(food)/more,",
+   "links": [
+    "https://example.com/Halal_(food)/more"
+   ]
+  },
+  {
+   "id": "paired-twice",
+   "text": "look https://example.com/a_(b_(c))",
+   "links": [
+    "https://example.com/a_(b_(c))"
+   ]
+  },
+  {
+   "id": "paired-empty",
+   "text": "look https://example.com/a()",
+   "links": [
+    "https://example.com/a()"
+   ]
+  },
+  {
+   "id": "paired-square",
+   "text": "look https://example.com/a[0]",
+   "links": [
+    "https://example.com/a[0]"
+   ]
+  },
+  {
+   "id": "paired-square-in-brackets",
+   "text": "[look https://example.com/a[0]]",
+   "links": [
+    "https://example.com/a[0]"
+   ]
+  },
+  {
+   "id": "closed-then-opened",
+   "text": "look https://example.com/a)(",
+   "links": [
+    "https://example.com/a"
+   ]
+  },
+  {
+   "id": "square-closed-then-opened",
+   "text": "look https://example.com/a][",
+   "links": [
+    "https://example.com/a"
+   ]
+  },
+  {
+   "id": "square-opened-at-the-end",
+   "text": "look https://example.com/page[",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "opened-at-the-end",
+   "text": "look https://example.com/page(",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "opened-inside",
+   "text": "look https://example.com/(page",
+   "links": [
+    "https://example.com/(page"
+   ]
+  },
+  {
+   "id": "closed-inside",
+   "text": "look https://example.com/a)b",
+   "links": [
+    "https://example.com/a)b"
+   ]
+  },
+  {
+   "id": "address-in-brackets",
+   "text": "look http://[::1]:8080/a",
+   "links": [
+    "http://[::1]:8080/a"
+   ]
+  },
+  {
+   "id": "after-a-quote",
+   "text": "he wrote \"https://example.com/page\"",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-a-quote-with-a-full-stop",
+   "text": "\"https://example.com/page\".",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-an-apostrophe",
+   "text": "'https://example.com/page'",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-guillemets",
+   "text": "\u00abhttps://example.com/page\u00bb",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-curly-quotes",
+   "text": "\u201chttps://example.com/page\u201d",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-single-curly-quotes",
+   "text": "\u2018https://example.com/page\u2019",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-a-low-quote",
+   "text": "\u201ehttps://example.com/page\u201c",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-closing-quotes",
+   "text": "\u00bbhttps://example.com/page\u00ab and \u201dhttps://example.com/page\u201d",
+   "links": [
+    "https://example.com/page",
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-a-square-bracket",
+   "text": "[https://example.com/page]",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "paired-square-after-a-square-bracket",
+   "text": "[https://example.com/a[0]]",
+   "links": [
+    "https://example.com/a[0]"
+   ]
+  },
+  {
+   "id": "after-a-brace",
+   "text": "{https://example.com/page}",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-corner-brackets",
+   "text": "\u300chttps://example.com/page\u300d",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-double-angle-brackets",
+   "text": "\u300ahttps://example.com/page\u300b",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-a-fullwidth-bracket",
+   "text": "\uff08https://example.com/page\uff09",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "arabic-guillemets",
+   "text": "\u0642\u0627\u0644 \u00abhttps://example.com/page\u00bb.",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "chinese-quotes",
+   "text": "\u8bf7\u770b\u201chttps://example.com/page\u201d\u3002",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "www-after-a-quote",
+   "text": "\"www.example.com\"",
+   "links": [
+    "www.example.com"
+   ]
+  },
+  {
+   "id": "after-a-digit",
+   "text": "2https://example.com/page",
+   "links": []
+  },
+  {
+   "id": "quote-inside",
+   "text": "look https://example.com/a\"b",
+   "links": [
+    "https://example.com/a"
+   ]
+  },
+  {
+   "id": "apostrophe-inside",
+   "text": "look https://example.com/it's",
+   "links": [
+    "https://example.com/it's"
+   ]
+  },
+  {
+   "id": "apostrophe-inside-quoted",
+   "text": "'https://example.com/it's'",
+   "links": [
+    "https://example.com/it's"
+   ]
+  },
+  {
+   "id": "after-a-comma",
+   "text": "see,https://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "numbered",
+   "text": "1)https://example.com/1 2)https://example.com/2",
+   "links": [
+    "https://example.com/1",
+    "https://example.com/2"
+   ]
+  },
+  {
+   "id": "after-an-exclamation",
+   "text": "wow!https://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-an-asterisk",
+   "text": "*https://example.com/page*",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-a-slash",
+   "text": "a/https://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-an-equals-sign",
+   "text": "?u=https://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-an-emoji",
+   "text": "\ud83d\ude00https://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "after-an-underscore",
+   "text": "_https://example.com/page_",
+   "links": []
+  },
+  {
+   "id": "after-a-mark",
+   "text": "e\u0301https://example.com/page",
+   "links": []
+  },
+  {
+   "id": "archive",
+   "text": "look https://web.archive.org/web/2020/https://example.com/page",
+   "links": [
+    "https://web.archive.org/web/2020/https://example.com/page"
+   ]
+  },
+  {
+   "id": "archive-in-brackets",
+   "text": "(https://web.archive.org/web/2020/https://example.com/page)",
+   "links": [
+    "https://web.archive.org/web/2020/https://example.com/page"
+   ]
+  },
+  {
+   "id": "query",
+   "text": "look https://example.com/?a=1&b=2",
+   "links": [
+    "https://example.com/?a=1&b=2"
+   ]
+  },
+  {
+   "id": "query-with-a-question-mark",
+   "text": "look https://example.com/?a=1?",
+   "links": [
+    "https://example.com/?a=1"
+   ]
+  },
+  {
+   "id": "equals",
+   "text": "look https://example.com/?q=",
+   "links": [
+    "https://example.com/?q="
+   ]
+  },
+  {
+   "id": "equals-twice",
+   "text": "look https://example.com/?t=YWJj==",
+   "links": [
+    "https://example.com/?t=YWJj=="
+   ]
+  },
+  {
+   "id": "equals-with-an-exclamation",
+   "text": "look https://example.com/?t=YWJj==!",
+   "links": [
+    "https://example.com/?t=YWJj=="
+   ]
+  },
+  {
+   "id": "ampersand",
+   "text": "look https://example.com/page&",
+   "links": [
+    "https://example.com/page&"
+   ]
+  },
+  {
+   "id": "hyphen",
+   "text": "look https://example.com/abcDEF123x-",
+   "links": [
+    "https://example.com/abcDEF123x-"
+   ]
+  },
+  {
+   "id": "underscore",
+   "text": "look https://example.com/page_",
+   "links": [
+    "https://example.com/page_"
+   ]
+  },
+  {
+   "id": "slash",
+   "text": "look https://example.com/",
+   "links": [
+    "https://example.com/"
+   ]
+  },
+  {
+   "id": "slash-with-an-exclamation",
+   "text": "look https://example.com/!",
+   "links": [
+    "https://example.com/"
+   ]
+  },
+  {
+   "id": "hash",
+   "text": "look https://example.com/page#",
+   "links": [
+    "https://example.com/page#"
+   ]
+  },
+  {
+   "id": "percent-plus-tilde",
+   "text": "look https://example.com/page%20+~",
+   "links": [
+    "https://example.com/page%20+~"
+   ]
+  },
+  {
+   "id": "signs-inside",
+   "text": "look https://example.com/a,b;c!d*e'f|g:h@i.j",
+   "links": [
+    "https://example.com/a,b;c!d*e'f|g:h@i.j"
+   ]
+  },
+  {
+   "id": "signs-of-a-host",
+   "text": "look https://me+you@example.com:8080/$a~b%25c#d&e=f",
+   "links": [
+    "https://me+you@example.com:8080/$a~b%25c#d&e=f"
+   ]
+  },
+  {
+   "id": "address-inside",
+   "text": "look https://example.com/?https://example.org/",
+   "links": [
+    "https://example.com/?https://example.org/"
+   ]
+  },
+  {
+   "id": "joiner",
+   "text": "look https://example.com/\u0645\u06cc\u200c\u0634",
+   "links": [
+    "https://example.com/\u0645\u06cc\u200c\u0634"
+   ]
+  },
+  {
+   "id": "mark",
+   "text": "look https://example.com/cafe\u0301",
+   "links": [
+    "https://example.com/cafe\u0301"
+   ]
+  },
+  {
+   "id": "arabic-digit",
+   "text": "look https://example.com/\u0663",
+   "links": [
+    "https://example.com/\u0663"
+   ]
+  },
+  {
+   "id": "russian",
+   "text": "look https://example.com/\u0425\u0430\u043b\u044f\u043b\u044c_(\u0435\u0434\u0430)!",
+   "links": [
+    "https://example.com/\u0425\u0430\u043b\u044f\u043b\u044c_(\u0435\u0434\u0430)"
+   ]
+  },
+  {
+   "id": "arabic",
+   "text": "look https://example.com/\u062d\u0644\u0627\u0644\u060c \u062b\u0645",
+   "links": [
+    "https://example.com/\u062d\u0644\u0627\u0644"
+   ]
+  },
+  {
+   "id": "chinese",
+   "text": "look https://example.com/\u5370\u7ae0\u3002",
+   "links": [
+    "https://example.com/\u5370\u7ae0"
+   ]
+  },
+  {
+   "id": "www",
+   "text": "look www.example.com!",
+   "links": [
+    "www.example.com"
+   ]
+  },
+  {
+   "id": "pic",
+   "text": "look pic.twitter.com/abc!",
+   "links": [
+    "pic.twitter.com/abc"
+   ]
+  },
+  {
+   "id": "www-page",
+   "text": "look www.example.com/page\u2026",
+   "links": [
+    "www.example.com/page"
+   ]
+  },
+  {
+   "id": "two",
+   "text": "https://example.com/1, https://example.org/2!",
+   "links": [
+    "https://example.com/1",
+    "https://example.org/2"
+   ]
+  },
+  {
+   "id": "two-after-a-sign",
+   "text": "https://example.com/1! (www.example.org/2)?",
+   "links": [
+    "https://example.com/1",
+    "www.example.org/2"
+   ]
+  },
+  {
+   "id": "one-letter",
+   "text": "look https://a",
+   "links": []
+  },
+  {
+   "id": "two-letters",
+   "text": "look https://ab",
+   "links": [
+    "https://ab"
+   ]
+  },
+  {
+   "id": "scheme-only",
+   "text": "the scheme is https://",
+   "links": []
+  },
+  {
+   "id": "scheme-and-signs",
+   "text": "https://!.. and www...",
+   "links": []
+  },
+  {
+   "id": "hashtag-and-mention",
+   "text": "#news from @isa: look https://example.com/page",
+   "links": [
+    "https://example.com/page"
+   ]
+  },
+  {
+   "id": "hashtags-alone",
+   "text": "#halal #food_2026",
+   "links": []
+  },
+  {
+   "id": "mentions-alone",
+   "text": "@amina, @isa_2!",
+   "links": []
+  },
+  {
+   "id": "hashtag-in-an-address",
+   "text": "look https://example.com/#news @isa",
+   "links": [
+    "https://example.com/#news"
+   ]
+  }
+ ]
+}

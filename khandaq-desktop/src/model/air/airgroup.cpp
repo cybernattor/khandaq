@@ -20,11 +20,15 @@
 #include "airgroup.h"
 
 #include "src/model/air/airmodel.h"
+#include "src/model/names/namerules.h"
 
+#include <QHash>
 #include <QRegularExpression>
+#include <QSet>
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace Air {
 
@@ -81,14 +85,159 @@ QString GroupMember::toneKey() const
 
 bool GroupMember::operator==(const GroupMember& other) const
 {
-    return peerId == other.peerId && name == other.name && publicKey == other.publicKey
-           && role == other.role && online == other.online && isSelf == other.isSelf;
+    return peerId == other.peerId && name == other.name && handleName == other.handleName
+           && publicKey == other.publicKey && role == other.role && online == other.online
+           && isSelf == other.isSelf && listed == other.listed && old == other.old;
+}
+
+bool KnownMember::operator==(const KnownMember& other) const
+{
+    return key == other.key && name == other.name && role == other.role && seenMs == other.seenMs;
+}
+
+bool seenRecently(qint64 seenMs, qint64 nowMs)
+{
+    return seenMs > 0 && nowMs - seenMs <= groupRecentMs;
+}
+
+QVector<GroupMember> withKnownMembers(QVector<GroupMember> listed,
+                                      const QVector<KnownMember>& known, const QString& selfKey,
+                                      qint64 nowMs)
+{
+    return withKnownMembers(std::move(listed), known, QStringList{selfKey}, nowMs);
+}
+
+QVector<GroupMember> withKnownMembers(QVector<GroupMember> listed,
+                                      const QVector<KnownMember>& known, const QStringList& ownKeys,
+                                      qint64 nowMs)
+{
+    QHash<QString, qint64> seen;
+    for (const KnownMember& member : known) {
+        seen.insert(member.key.toUpper(), member.seenMs);
+    }
+    QSet<QString> keys;
+    for (GroupMember& member : listed) {
+        if (!member.publicKey.isEmpty()) {
+            const QString key = member.publicKey.toUpper();
+            keys.insert(key);
+            member.seenMs = member.isSelf ? 0 : seen.value(key);
+        }
+    }
+    for (const QString& ownKey : ownKeys) {
+        if (!ownKey.isEmpty()) {
+            keys.insert(ownKey.toUpper());
+        }
+    }
+    for (const KnownMember& member : known) {
+        const QString key = member.key.toUpper();
+        if (key.isEmpty() || keys.contains(key)) {
+            continue;
+        }
+        keys.insert(key);
+        GroupMember unlisted;
+        unlisted.peerId = std::numeric_limits<quint32>::max();
+        // KHANDAQ (names, 30.11.2026): kept as it came, shown cleaned (NAMES.md §5.3).
+        unlisted.name = Names::keptName(member.name, key, Names::Role::Member);
+        unlisted.handleName = Names::sanitizeIncomingName(member.name);
+        unlisted.publicKey = key;
+        unlisted.role = member.role;
+        unlisted.online = false;
+        unlisted.listed = false;
+        unlisted.seenMs = member.seenMs;
+        unlisted.old = !seenRecently(member.seenMs, nowMs);
+        listed.append(unlisted);
+    }
+    return listed;
+}
+
+QVector<GroupMember> withSharedNamesMarked(QVector<GroupMember> members)
+{
+    QStringList names;
+    QStringList keys;
+    for (const GroupMember& member : members) {
+        names.append(member.name);
+        keys.append(member.publicKey);
+    }
+    const QStringList shown = Names::withSharedNamesMarked(names, keys);
+    for (int i = 0; i < members.size(); ++i) {
+        members[i].name = shown.at(i);
+    }
+    return members;
+}
+
+bool isAutomatedTestName(const QString& name)
+{
+    // Java's String.trim(): every character up to U+0020 off both ends, and nothing else.
+    int start = 0;
+    int end = name.size();
+    while (start < end && name.at(start).unicode() <= 0x20) {
+        ++start;
+    }
+    while (end > start && name.at(end - 1).unicode() <= 0x20) {
+        --end;
+    }
+    const QString n = name.mid(start, end - start);
+    // The reference's \s and \d are ASCII only, and its .* takes no line feed.
+    static const QRegularExpression numbered(
+        QStringLiteral("\\A(?:tt2|uh2)[\\t\\n\\v\\f\\r ]+[0-9]+\\z"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression seid(QStringLiteral("\\A0seid0[-_][^\\n]*\\z"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression venom(QStringLiteral("\\Avenom-ngc[^\\n]*\\z"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    return numbered.match(n).hasMatch() || n.contains(QStringLiteral("TrifaMaterial"))
+           || n.contains(QStringLiteral("envsh")) || n.startsWith(QStringLiteral("zzzzzoffline"))
+           || seid.match(n).hasMatch() || venom.match(n).hasMatch();
+}
+
+QSet<QString> testClientKeys(const QString& selfKey, const QVector<KnownMember>& listed,
+                             const QVector<KnownMember>& known, const QSet<QString>& contacts)
+{
+    const QString you = selfKey.toUpper();
+    QSet<QString> linked;
+    for (const QString& contact : contacts) {
+        linked.insert(contact.toUpper());
+    }
+    // The name toxcore lists a member by wins over the one kept.
+    QHash<QString, QString> names;
+    for (const KnownMember& member : known) {
+        if (!member.key.isEmpty()) {
+            names.insert(member.key.toUpper(), member.name);
+        }
+    }
+    for (const KnownMember& member : listed) {
+        if (!member.key.isEmpty()) {
+            names.insert(member.key.toUpper(), member.name);
+        }
+    }
+    QSet<QString> keys;
+    for (auto it = names.cbegin(); it != names.cend(); ++it) {
+        if (it.key() != you && !linked.contains(it.key()) && isAutomatedTestName(it.value())) {
+            keys.insert(it.key());
+        }
+    }
+    return keys;
+}
+
+QVector<GroupMember> withoutTestClients(const QVector<GroupMember>& members,
+                                        const QSet<QString>& testKeys)
+{
+    QVector<GroupMember> kept;
+    for (const GroupMember& member : members) {
+        if (member.isSelf || !testKeys.contains(member.publicKey.toUpper())) {
+            kept.append(member);
+        }
+    }
+    return kept;
 }
 
 QVector<GroupMember> sortedRoster(QVector<GroupMember> members)
 {
     std::stable_sort(members.begin(), members.end(),
                      [](const GroupMember& left, const GroupMember& right) {
+                         if (left.old != right.old) {
+                             return right.old;
+                         }
                          const int leftRank = roleRank(left.role);
                          const int rightRank = roleRank(right.role);
                          if (leftRank != rightRank) {
@@ -97,12 +246,28 @@ QVector<GroupMember> sortedRoster(QVector<GroupMember> members)
                          if (left.online != right.online) {
                              return left.online;
                          }
+                         if (!left.online && left.seenMs != right.seenMs) {
+                             return left.seenMs > right.seenMs;
+                         }
                          const int order = compareTitles(left.name, right.name);
                          if (order != 0) {
                              return order < 0;
                          }
+                         if (left.publicKey != right.publicKey) {
+                             return left.publicKey < right.publicKey;
+                         }
                          return left.peerId < right.peerId;
                      });
+    return members;
+}
+
+QVector<GroupMember> membersWhileOwnNode(QVector<GroupMember> members, bool nodeOnline)
+{
+    if (!nodeOnline) {
+        for (GroupMember& member : members) {
+            member.online = member.online && member.isSelf;
+        }
+    }
     return members;
 }
 
@@ -119,17 +284,6 @@ QVector<GroupMember> filteredRoster(const QVector<GroupMember>& members, const Q
         }
     }
     return kept;
-}
-
-QVector<GroupMember> reachableNow(const QVector<GroupMember>& members)
-{
-    QVector<GroupMember> online;
-    for (const GroupMember& member : members) {
-        if (member.online && !member.isSelf) {
-            online.append(member);
-        }
-    }
-    return sortedRoster(online);
 }
 
 bool memberWithKey(const QVector<GroupMember>& members, const QString& publicKey, GroupMember* found)
@@ -150,7 +304,7 @@ QVector<GroupMember> askable(const QVector<GroupMember>& members, bool founderOn
 {
     QVector<GroupMember> kept;
     for (const GroupMember& member : members) {
-        if (member.isSelf) {
+        if (member.isSelf || !member.listed) {
             continue;
         }
         if (member.role == GroupRole::Founder || (!founderOnly && member.role == GroupRole::Moderator)) {
@@ -167,12 +321,15 @@ QVector<GroupMember> askable(const QVector<GroupMember>& members, bool founderOn
     return kept;
 }
 
-GroupReach GroupReach::make(int peerCount, int knownMembers, int online, bool connected)
+GroupReach GroupReach::make(int peerCount, int countedMembers, int online, bool connected,
+                            GroupPrivacy privacy, bool anyOld)
 {
     GroupReach reach;
-    reach.total = std::max({peerCount, knownMembers, 1});
+    reach.total = std::max({peerCount, countedMembers, 1});
     reach.connected = connected;
     reach.online = connected ? std::min(std::max(online, 0), reach.total - 1) : 0;
+    reach.open = privacy != GroupPrivacy::InviteOnly;
+    reach.anyOld = anyOld;
     return reach;
 }
 
@@ -183,12 +340,72 @@ int GroupReach::recipients() const
 
 bool GroupReach::operator==(const GroupReach& other) const
 {
-    return total == other.total && online == other.online && connected == other.connected;
+    return total == other.total && online == other.online && connected == other.connected
+           && open == other.open && anyOld == other.anyOld;
 }
 
 bool groupTakesText(int connection, quint32 peerCount)
 {
     return connection >= 0 && peerCount > 1 && peerCount != std::numeric_limits<quint32>::max();
+}
+
+constexpr qint64 NodeReturn::quietMs;
+constexpr qint64 NodeReturn::longestMs;
+
+NodeReturn::NodeReturn(qint64 quiet_, qint64 longest_)
+    : quiet{quiet_}
+    , longest{longest_}
+{
+}
+
+void NodeReturn::setOnline(bool online_, qint64 nowMs)
+{
+    if (online_ == online) {
+        return;
+    }
+    online = online_;
+    settling = online;
+    backMs = nowMs;
+    grewMs = nowMs;
+    // The members it confirms from here on are the ones that came back.
+    most = 0;
+}
+
+void NodeReturn::setMembers(int confirmed, qint64 nowMs)
+{
+    if (settling && leftMs(nowMs) == 0) {
+        settling = false;
+    }
+    if (confirmed <= most) {
+        return;
+    }
+    if (settling) {
+        grewMs = nowMs;
+    }
+    most = confirmed;
+}
+
+bool NodeReturn::isOnline() const
+{
+    return online;
+}
+
+bool NodeReturn::settled(qint64 nowMs) const
+{
+    return leftMs(nowMs) == 0;
+}
+
+qint64 NodeReturn::leftMs(qint64 nowMs) const
+{
+    if (!online) {
+        return -1;
+    }
+    if (!settling) {
+        return 0;
+    }
+    const qint64 untilLongest = longest - (nowMs - backMs);
+    const qint64 untilQuiet = quiet - (nowMs - grewMs);
+    return std::max<qint64>(0, std::min(untilLongest, untilQuiet));
 }
 
 bool groupPeerReachable(int peerConnection, int groupRelays)
@@ -199,37 +416,55 @@ bool groupPeerReachable(int peerConnection, int groupRelays)
     return peerConnection == udp || (peerConnection == tcp && groupRelays > 0);
 }
 
+MemberLink memberLinkOf(int peerConnection, int groupRelays)
+{
+    // TOX_CONNECTION_UDP: a direct path.
+    constexpr int udp = 2;
+    if (!groupPeerReachable(peerConnection, groupRelays)) {
+        return MemberLink::None;
+    }
+    return peerConnection == udp ? MemberLink::Direct : MemberLink::Relay;
+}
+
 GroupHint GroupHint::make(const GroupReach& reach, NetworkState self)
 {
-    // No amber dot: nothing waits in transit, Send waits instead (sendWaits).
+    // No amber dot where Send waits instead (sendWaits): nothing waits in transit then.
     GroupHint hint;
-    if (!reach.connected) {
-        // Without a connection to the group, the line says why when the reason is our own node.
-        hint.kind = self == NetworkState::Connecting ? Kind::SelfConnecting
-                    : self == NetworkState::Offline  ? Kind::SelfOffline
-                                                     : Kind::Offline;
+    if (!nodeOnline(self)) {
+        // KHANDAQ (UX-1, 02.12.2026): our own node first, as in a person's chat and on the phones
+        // (head-and-field, "Our own node is off or connecting"). toxcore counts a group connected,
+        // and its members online, for a while after the network goes: the line said "All 6 get it
+        // now" and Send let a message go that reached nobody. On a restricted network the app
+        // keeps connecting, more slowly (C5). KHANDAQ (UX-1, 03.12.2026): what is sent then waits
+        // on this computer, in transit, as on the phones.
+        hint.kind = self == NetworkState::Offline ? Kind::SelfOffline : Kind::SelfConnecting;
+        hint.dot = ComposeHint::Dot::Transit;
+    } else if (!reach.connected) {
+        hint.kind = Kind::Offline;
         hint.dot = ComposeHint::Dot::None;
-    } else if (reach.recipients() == 0) {
+    } else if (!reach.open && reach.recipients() == 0 && !reach.anyOld) {
+        // Never in an open group: this device may not have seen the others yet.
         hint.kind = Kind::Alone;
         hint.dot = ComposeHint::Dot::None;
     } else if (reach.online == 0) {
         hint.kind = Kind::Nobody;
         hint.dot = ComposeHint::Dot::None;
+    } else if (reach.open || (reach.online == reach.recipients() && reach.anyOld)) {
+        // KHANDAQ (task 19A, 03.12.2026): someone gets it now; the field says nothing then, so
+        // these kinds have no dot. They are still told apart for the dossier and the cases.
+        hint.kind = Kind::Open;
     } else if (reach.online == reach.recipients()) {
         // One other member is a case of its own, not a plural form: Russian takes 21 as "one" too.
         hint.kind = reach.recipients() == 1 ? Kind::OneOther : Kind::All;
-        hint.dot = ComposeHint::Dot::Live;
     } else {
         hint.kind = Kind::Some;
-        hint.dot = ComposeHint::Dot::Live;
     }
     return hint;
 }
 
 bool GroupHint::sendWaits() const
 {
-    return kind == Kind::Offline || kind == Kind::SelfConnecting || kind == Kind::SelfOffline
-           || kind == Kind::Alone || kind == Kind::Nobody;
+    return kind == Kind::Offline || kind == Kind::Alone || kind == Kind::Nobody;
 }
 
 bool GroupHint::operator==(const GroupHint& other) const
@@ -297,6 +532,88 @@ QVector<MemberAction> memberActions(GroupRole target, GroupRole actor)
     return actions;
 }
 
+QVector<MemberItem> memberItems(const MemberFacts& member)
+{
+    QVector<MemberItem> items;
+    if (member.self || member.groupLeft) {
+        return items;
+    }
+    // toxcore refuses an observer's private message (gc_send_private_message).
+    if (member.listed && member.selfRole != GroupRole::Observer) {
+        items.append(MemberItem::Write);
+    }
+    if (member.contact) {
+        items.append(MemberItem::Open);
+    } else if (member.key) {
+        items.append(MemberItem::Add);
+    }
+    if (member.contact && member.id) {
+        items.append(MemberItem::CopyId);
+    }
+    if (member.key) {
+        items.append(member.muted ? MemberItem::Unmute : MemberItem::Mute);
+        items.append(member.hidden ? MemberItem::Show : MemberItem::Hide);
+        items.append(MemberItem::Details);
+    }
+    if (!member.contact && isAutomatedTestName(member.name)) {
+        items.append(MemberItem::BotInfo);
+    }
+    if (member.listed) {
+        for (const MemberAction action : memberActions(member.role, member.selfRole)) {
+            switch (action) {
+            case MemberAction::MakeModerator:
+                items.append(MemberItem::MakeModerator);
+                break;
+            case MemberAction::MakeMember:
+                items.append(MemberItem::MakeMember);
+                break;
+            case MemberAction::MakeObserver:
+                items.append(MemberItem::MakeObserver);
+                break;
+            case MemberAction::Remove:
+                items.append(MemberItem::Remove);
+                break;
+            }
+        }
+    }
+    return items;
+}
+
+bool memberPageShowsKey(const MemberFacts& member)
+{
+    return memberItems(member).contains(MemberItem::Details) && !member.contact;
+}
+
+bool memberItemAction(MemberItem item, MemberAction* action)
+{
+    switch (item) {
+    case MemberItem::MakeModerator:
+        *action = MemberAction::MakeModerator;
+        return true;
+    case MemberItem::MakeMember:
+        *action = MemberAction::MakeMember;
+        return true;
+    case MemberItem::MakeObserver:
+        *action = MemberAction::MakeObserver;
+        return true;
+    case MemberItem::Remove:
+        *action = MemberAction::Remove;
+        return true;
+    case MemberItem::Write:
+    case MemberItem::Open:
+    case MemberItem::Add:
+    case MemberItem::CopyId:
+    case MemberItem::Mute:
+    case MemberItem::Unmute:
+    case MemberItem::Hide:
+    case MemberItem::Show:
+    case MemberItem::Details:
+    case MemberItem::BotInfo:
+        break;
+    }
+    return false;
+}
+
 QString cleanGroupName(const QString& text)
 {
     static const QRegularExpression space(QStringLiteral("\\s+"));
@@ -311,13 +628,13 @@ int groupNameOverflow(const QString& text)
 
 bool InviteCandidate::canInvite() const
 {
-    return friendId >= 0;
+    return friendId >= 0 && !alreadyMember;
 }
 
 bool InviteCandidate::operator==(const InviteCandidate& other) const
 {
     return friendId == other.friendId && publicKey == other.publicKey && name == other.name
-           && online == other.online;
+           && online == other.online && alreadyMember == other.alreadyMember;
 }
 
 QVector<InviteCandidate> arrangedInvites(QVector<InviteCandidate> candidates, const QString& query)

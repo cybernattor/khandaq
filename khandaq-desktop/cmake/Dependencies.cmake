@@ -133,6 +133,10 @@ search_dependency(LIBSODIUM           PACKAGE libsodium)
 search_dependency(LIBSWSCALE          PACKAGE libswscale)
 search_dependency(SQLCIPHER           PACKAGE sqlcipher)
 search_dependency(VPX                 PACKAGE vpx)
+# KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 7): the video messages the desktop records are
+# coded by x264 itself, the library every build already ships for the H.264 of calls (toxav links
+# it): the same file in the bundle, the installer and the AppImage, not a second copy.
+search_dependency(X264                PACKAGE x264)
 
 if(${SPELL_CHECK})
     find_package(KF5Sonnet)
@@ -142,6 +146,19 @@ if(${SPELL_CHECK})
     else()
       message(WARNING "Sonnet not found. Spell checking will be disabled.")
     endif()
+endif()
+
+# KHANDAQ (29.11.2026, C11, docs/NETWORK.md rule 22): logind says when the computer woke, on the
+# system bus (src/platform/sleepwatch_linux.cpp). Without Qt5DBus the build goes on, and the core
+# sees a wake by the gaps of its loop alone.
+if(UNIX AND NOT APPLE)
+  find_package(Qt5DBus)
+  if(Qt5DBus_FOUND)
+    add_definitions(-DKHANDAQ_LOGIND_WAKE)
+    add_dependency(Qt5::DBus)
+  else()
+    message(STATUS "Qt5DBus not found: a wake is seen by the gaps of the tox loop alone")
+  endif()
 endif()
 
 # Try to find cmake toxcore libraries
@@ -159,6 +176,13 @@ if (NOT TOXCORE_FOUND)
 endif()
 
 search_dependency(OPENAL              PACKAGE openal)
+# KHANDAQ (parity 28.11.2026, calls #240): the echo canceller of calls
+# (audio/src/backend/echocanceller.cpp). The release builds take it from
+# buildscripts/build_speexdsp.sh (Windows), scripts/build-macos-deps.sh and Ubuntu's libspeexdsp-dev.
+# KHANDAQ (review of #240, 29.11.2026): every build needs it, and the other ways to build install it
+# too: the images of buildscripts/docker (the flatpak and the AppImage among them), osx/Brewfile,
+# .ci-scripts/build-osx-deps.sh, simple_make.sh and shell.nix.
+search_dependency(SPEEXDSP            PACKAGE speexdsp)
 
 if (PLATFORM_EXTENSIONS AND UNIX AND NOT APPLE)
   # Automatic auto-away support. (X11 also using for capslock detection)

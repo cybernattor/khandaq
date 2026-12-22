@@ -5,6 +5,7 @@
 #import <Foundation/Foundation.h>
 
 #import "OCTToxConstants.h"
+#import "OCTNewMemberHistory.h"
 
 @class OCTChat;
 @class OCTMessageAbstract;
@@ -58,9 +59,86 @@ typedef OCTMessageAbstract *(^OCTNgcGroupHistSyncInsertSyncedFileBlock)(OCTChat 
 typedef NSString *(^OCTNgcGroupHistSyncIncomingFilesDirectoryBlock)(uint32_t groupNumber);
 typedef NSString *(^OCTNgcGroupHistSyncFileUTIBlock)(NSString *fileName);
 
+/// KHANDAQ (inbox #74): what a relayed text is when its author key may be one we had in the group (ownRelayedTextBlock).
+typedef NS_ENUM(NSInteger, OCTNgcGroupHistSyncOwnText) {
+    /// Not under a key we had in the group before the one we have now: the record goes the usual way (spec B5, B6).
+    OCTNgcGroupHistSyncOwnTextNotOurs = 0,
+    /// Under a key we had before, and the ledger of what we sent does not hold it: it goes the usual way, unproved (no
+    /// receipt, never attributed to the key: spec B3).
+    OCTNgcGroupHistSyncOwnTextUnproved = 1,
+    /// One of ours: it is stored as ours, or a copy here already holds it (spec B1, B2). Nothing more is done with it.
+    OCTNgcGroupHistSyncOwnTextTaken = 2,
+};
+
+typedef OCTNgcGroupHistSyncOwnText (^OCTNgcGroupHistSyncOwnRelayedTextBlock)(uint32_t groupNumber,
+                                                                             uint32_t syncerPeerId,
+                                                                             NSString *authorPubkeyHex,
+                                                                             uint32_t messageId,
+                                                                             NSData *textData,
+                                                                             NSString *text);
+
+/**
+ * KHANDAQ (inbox #137): the window of a new member's open session (docs/DESIGN-history-new-members.md, rules 27 to 30),
+ * which a history row from the session's server takes in place of the 200 minutes. Asked on the thread of the row.
+ */
+@protocol OCTNgcGroupHistSyncSessionWindow <NSObject>
+
+/// What a history row from `peerId`, taken at `timestamp`, does against the open session of the group.
+- (OCTNewMemberHistoryAccept)sessionWindowAcceptInGroupNumber:(uint32_t)groupNumber
+                                                       peerId:(uint32_t)peerId
+                                                    timestamp:(uint64_t)timestamp;
+
+/// Whether one more row of the session, of `bytes`, stays within its own 500 rows and 8 MiB (rule 30).
+- (BOOL)sessionWindowFitsInGroupNumber:(uint32_t)groupNumber bytes:(uint64_t)bytes;
+
+/// A row of the session was stored as `message`: it counts for the session (rule 19) and is read (rule 29).
+- (void)sessionWindowStored:(OCTMessageAbstract *)message
+                     inChat:(OCTChat *)chat
+                groupNumber:(uint32_t)groupNumber
+                     peerId:(uint32_t)peerId
+                  timestamp:(uint64_t)timestamp
+                      bytes:(uint64_t)bytes;
+
+@end
+
 @interface OCTNgcGroupHistSync : NSObject
 
+/// KHANDAQ (inbox #137): the sessions of a new member; nil keeps every row to the 200 minutes, as before.
+@property (nonatomic, weak, nullable) id<OCTNgcGroupHistSyncSessionWindow> sessionWindow;
+
 @property (nonatomic, copy, nullable) NSArray<NSData *> *(^historySyncPacketsForGroupBlock)(uint32_t groupNumber);
+
+/**
+ * KHANDAQ (inbox #74): asked first for every text record (0x02), before the anti-downgrade gate (K-01): is it one of our
+ * own texts under a key we had in the group before, as the ledger of what we sent proves (OCTGroupOwnSentLedger)? Nil
+ * leaves every record to the usual way, as before this property existed.
+ */
+@property (nonatomic, copy, nullable) OCTNgcGroupHistSyncOwnRelayedTextBlock ownRelayedTextBlock;
+
+/**
+ * KHANDAQ (inbox #88, K-01): a text record the author's own peer served (syncerIsAuthor: toxcore names the member a
+ * private packet came from, and it is the one with the key the record claims), after it was stored or found stored
+ * already. The text with this message id and these words under that key is the author's, as their live copy proves it
+ * (inbox #72), whatever the gate decided for it. Nil names such a row by nothing more, as before this property existed.
+ */
+@property (nonatomic, copy, nullable) void (^authorRelayedTextBlock)(OCTChat *chat, uint32_t messageId, NSString *text,
+                                                                      NSString *authorPubkeyHex);
+
+/**
+ * KHANDAQ (inbox #88, K-01): a file record the author's own peer served, once it is stored as `message`. Only the copy
+ * that made the row counts: a file record has no words to compare, so a later copy of a row another member served
+ * proves nothing of what that member put in it (as on Android, which names such a row at its insert only).
+ */
+@property (nonatomic, copy, nullable) void (^authorRelayedFileBlock)(OCTChat *chat, OCTMessageAbstract *message);
+
+/**
+ * KHANDAQ (task 31, docs/AUTO-DELETE.md section 8 rule 1, version 2.1): a row of a serve is about to be stored, right
+ * before its insert block: the member `serverPeerId` served it, a text by its message id (`fileIdHex` nil) or a file by
+ * its id. Only that member's relayed end may name the row, within a minute. Nil: nothing is kept of where a row came from.
+ */
+@property (nonatomic, copy, nullable) void (^servedRowBlock)(OCTChat *chat, uint32_t groupNumber, uint32_t serverPeerId,
+                                                              NSString *authorPubkeyHex, uint32_t messageId,
+                                                              NSString *_Nullable fileIdHex);
 
 /// KHANDAQ (0.2.57): the names, in lower case, the messages of the group give their files in its folder, gone or
 /// not, for the name of a file the group's history brings (OCTFileTools createNewGroupFilePathInDirectory:...).
@@ -100,6 +178,21 @@ typedef NSString *(^OCTNgcGroupHistSyncFileUTIBlock)(NSString *fileName);
 - (void)handleIncomingPrivatePacketWithGroupNumber:(uint32_t)groupNumber
                                             peerId:(uint32_t)peerId
                                               data:(NSData *)data;
+
+/**
+ * KHANDAQ (inbox #137): a file of a new member's session, a preview (`02 62`) or a voice note put together (`02 63`,
+ * `02 64`), kept as a file of history sync is kept (rule 28): the author's own and deleted checks, the same id, stored
+ * as relayed and named by the author's own serve only, outside the budget of the run and read. Nil when nothing was
+ * stored: a file with this id is here already, or the author is blocked.
+ */
+- (nullable OCTMessageAbstract *)storeNewMemberFileWithGroupNumber:(uint32_t)groupNumber
+                                                            peerId:(uint32_t)peerId
+                                                   senderPubkeyHex:(NSString *)senderPubkeyHex
+                                                         timestamp:(uint64_t)timestamp
+                                                          peerName:(nullable NSString *)peerName
+                                                          fileName:(NSString *)fileName
+                                                      msgIdHashHex:(NSString *)msgIdHashHex
+                                                          fileData:(NSData *)fileData;
 
 - (void)handlePeerJoinedWithGroupNumber:(uint32_t)groupNumber peerId:(uint32_t)peerId;
 

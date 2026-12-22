@@ -1,19 +1,21 @@
 package com.zoffcc.applications.trifa;
 
+import org.khandaq.messenger.BuildConfig;
 import org.khandaq.messenger.R;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.preference.PreferenceManager;
+import android.os.SystemClock;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -32,6 +34,13 @@ final class ThemeTransitionHelper
     @Nullable
     private static Bitmap pendingSnapshot;
     private static boolean pendingCrossfade;
+    /**
+     * KHANDAQ (task 16, stage 2b, design/DESIGN.md "Performance"): in a debug build, when the activity was asked to be
+     * made again and for what (a mode or a theme); its first frame logs the time it took (tag KqThemeTiming).
+     */
+    private static long remakeAskedAt = 0L;
+    @Nullable
+    private static String remakeKind = null;
 
     private ThemeTransitionHelper()
     {
@@ -39,14 +48,45 @@ final class ThemeTransitionHelper
 
     static void recreateWithThemeCrossfade(@NonNull final Activity activity, @NonNull final String darkModePrefValue)
     {
+        recreateWithThemeCrossfade(activity, darkModePrefValue, null);
+    }
+
+    /**
+     * KHANDAQ (accessibility A-22, 22.12.2026): every remake of this helper says which control the screen made again
+     * gives the focus back to, {@code focusKey} (AirFocusKeep), or none; a remake without one keeps none.
+     */
+    private static void recreateWithThemeCrossfade(@NonNull final Activity activity,
+                                                   @NonNull final String darkModePrefValue,
+                                                   @Nullable final String focusKey)
+    {
+        timeRemake("mode");
         captureSnapshot(activity);
-        final SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(activity);
-        settings.edit().putString("dark_mode_pref", darkModePrefValue).apply();
+        AirFocusKeep.keepAcrossRemake(focusKey);
+        // KHANDAQ (task 16, stage 2): the choice is the open profile's (ProfileAppearance), and the launch screen
+        // follows the system whatever it is.
         // KHANDAQ: AppCompatDelegate.setDefaultNightMode() already recreates the started activity
         // (MainActivity does NOT handle uiMode in configChanges). The previous explicit
         // activity.recreate() ran a SECOND recreate → the slow/janky double-rebuild. Let night-mode
         // do the single recreate; scheduleCrossfadeAfterCreate() still plays the crossfade after it.
-        MainApplication.applyDarkModeFromPref(darkModePrefValue);
+        ProfileAppearance.choose(darkModePrefValue);
+    }
+
+    /**
+     * KHANDAQ (task 16, stage 4): the activity made again in what was chosen that no recreate of AppCompat follows
+     * (the interface size, KqInterfaceSize), under the same cross-fade as a new theme.
+     */
+    static void recreateWithCrossfade(@NonNull final Activity activity)
+    {
+        recreateWithCrossfade(activity, null);
+    }
+
+    /** The same, the focus given back to the control with {@code focusKey} (AirFocusKeep) in the screen made again. */
+    static void recreateWithCrossfade(@NonNull final Activity activity, @Nullable final String focusKey)
+    {
+        timeRemake("theme");
+        captureSnapshot(activity);
+        AirFocusKeep.keepAcrossRemake(focusKey);
+        activity.recreate();
     }
 
     /**
@@ -56,32 +96,62 @@ final class ThemeTransitionHelper
      */
     static void applyThemeChoice(@NonNull final Activity activity, @NonNull final String darkModePrefValue)
     {
-        final boolean nightNow = HelperGeneric.is_nightmode_active(activity);
-        final boolean nightNext;
-        if ("1".equals(darkModePrefValue))
+        applyThemeChoice(activity, darkModePrefValue, null);
+    }
+
+    /** The same, the focus given back to the control with {@code focusKey} when the activity is made again. */
+    static void applyThemeChoice(@NonNull final Activity activity, @NonNull final String darkModePrefValue,
+                                 @Nullable final String focusKey)
+    {
+        if (nightOf(darkModePrefValue) != HelperGeneric.is_nightmode_active(activity))
         {
-            nightNext = true;
-        }
-        else if ("2".equals(darkModePrefValue))
-        {
-            nightNext = false;
-        }
-        else
-        {
-            nightNext = (Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
-        }
-        if (nightNext != nightNow)
-        {
-            recreateWithThemeCrossfade(activity, darkModePrefValue);
+            recreateWithThemeCrossfade(activity, darkModePrefValue, focusKey);
             return;
         }
-        PreferenceManager.getDefaultSharedPreferences(activity).edit().putString("dark_mode_pref", darkModePrefValue).apply();
-        MainApplication.applyDarkModeFromPref(darkModePrefValue);
+        ProfileAppearance.choose(darkModePrefValue);
+    }
+
+    /**
+     * KHANDAQ (task 16, stage 2b, part 2): Restore default appearance. The mode it leaves is put in force; the activity
+     * is made again under the cross-fade once, by AppCompat when the mode turns the window to the other side, by
+     * itself otherwise (the theme, black, the text settings).
+     */
+    static void remakeInChoice(@NonNull final Activity activity, @NonNull final String darkModePrefValue)
+    {
+        remakeInChoice(activity, darkModePrefValue, null);
+    }
+
+    /** The same, the focus given back to the control with {@code focusKey} in the activity made again. */
+    static void remakeInChoice(@NonNull final Activity activity, @NonNull final String darkModePrefValue,
+                               @Nullable final String focusKey)
+    {
+        if (nightOf(darkModePrefValue) != HelperGeneric.is_nightmode_active(activity))
+        {
+            recreateWithThemeCrossfade(activity, darkModePrefValue, focusKey);
+            return;
+        }
+        ProfileAppearance.choose(darkModePrefValue);
+        recreateWithCrossfade(activity, focusKey);
+    }
+
+    /** Whether a dark_mode_pref value draws dark now: "1" dark, "2" light, anything else as the system. */
+    private static boolean nightOf(@NonNull final String darkModePrefValue)
+    {
+        if ("1".equals(darkModePrefValue))
+        {
+            return true;
+        }
+        if ("2".equals(darkModePrefValue))
+        {
+            return false;
+        }
+        return (Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+               == Configuration.UI_MODE_NIGHT_YES;
     }
 
     static void scheduleCrossfadeAfterCreate(@NonNull final Activity activity)
     {
+        logFirstFrame(activity);
         if (!pendingCrossfade || pendingSnapshot == null)
         {
             return;
@@ -94,6 +164,45 @@ final class ThemeTransitionHelper
         {
             activity.getWindow().getDecorView().post(fade);
         }
+    }
+
+    private static void timeRemake(@NonNull final String kind)
+    {
+        if (BuildConfig.DEBUG)
+        {
+            remakeAskedAt = SystemClock.elapsedRealtime();
+            remakeKind = kind;
+        }
+    }
+
+    /** The time from the request to the first frame of the activity made again, once, in a debug build. */
+    private static void logFirstFrame(@NonNull final Activity activity)
+    {
+        if (!BuildConfig.DEBUG || remakeKind == null)
+        {
+            return;
+        }
+        final String kind = remakeKind;
+        final long asked = remakeAskedAt;
+        remakeKind = null;
+        final View decor = activity.getWindow().getDecorView();
+        decor.getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener()
+        {
+            private boolean logged = false;
+
+            @Override
+            public void onDraw()
+            {
+                if (logged)
+                {
+                    return;
+                }
+                logged = true;
+                Log.i("KqThemeTiming", kind + " " + (SystemClock.elapsedRealtime() - asked) + " ms");
+                // A listener cannot leave the observer while it draws.
+                decor.post(() -> decor.getViewTreeObserver().removeOnDrawListener(this));
+            }
+        });
     }
 
     private static void captureSnapshot(@NonNull final Activity activity)

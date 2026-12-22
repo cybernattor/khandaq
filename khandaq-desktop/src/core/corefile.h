@@ -25,18 +25,22 @@
 #include "toxfile.h"
 #include "src/core/core.h"
 #include "src/core/toxpk.h"
+#include "src/model/air/airlargefiles.h"
 #include "src/model/status.h"
 
 #include "util/compatiblerecursivemutex.h"
 
 #include <QHash>
 #include <QMutex>
+
+#include <atomic>
 #include <QObject>
 #include <QSet>
 #include <QString>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 struct Tox;
@@ -55,10 +59,20 @@ public:
     /**
      * fileId: KHANDAQ (0.2.57), the Tox file id the file had before (Send again), so its receiver
      * can go on with what it has of it; empty for a new file, which toxcore gives an id of its own.
+     * replyHeader: KHANDAQ (28.11.2026), the head of the reply it goes as (ToxFile::replyHeader).
      */
     void sendFile(uint32_t friendId, QString filename, QString filePath, long long filesize,
-                  const QByteArray& fileId = QByteArray());
+                  const QByteArray& fileId = QByteArray(),
+                  const QString& replyHeader = QString());
     void sendAvatarFile(uint32_t friendId, const QByteArray& data);
+    /**
+     * KHANDAQ (task 31, docs/AUTO-DELETE.md section 6, rule 2): what goes to the friend right
+     * before each offer of a file of ours (the end of a file sent under the timer); empty for
+     * nothing. With it set, a new file takes an id made here, so that its end can name it first.
+     */
+    using BeforeOffer =
+        std::function<QByteArray(const ToxPk& friendPk, const QByteArray& fileId, qint64 offeredMs)>;
+    void setBeforeOffer(BeforeOffer before);
     void pauseResumeFile(uint32_t friendId, uint32_t fileId);
     void cancelFileSend(uint32_t friendId, uint32_t fileId);
 
@@ -68,20 +82,29 @@ public:
      * Accepts an offer of a file to path. KHANDAQ (0.2.57): it is written to its part
      * (Air::partFilePath) until all of it is here, and takes path only then; a part there already,
      * which may still go on, gives it the next free name beside.
+     * KHANDAQ (0.2.91): offerId, the Tox file id of the offer the answer is for, where one is
+     * given: the answer goes only while the file under that number is still that offer, waiting
+     * for one. The window answers a while after the offer came (Widget::dispatchFile), and by then
+     * the offer may have ended and another taken its number.
      */
-    void acceptFileRecvRequest(uint32_t friendId, uint32_t fileId, QString path);
+    void acceptFileRecvRequest(uint32_t friendId, uint32_t fileId, QString path,
+                               const QByteArray& offerId = QByteArray(), bool placeChosen = false);
     /**
      * KHANDAQ (0.2.57): accepts an offer of a file partly here (Air::fileResume): toxcore seeks to
      * offset before the accept, and what comes is appended to path from there. path is the part
      * it left (or, from an older build, the file under its own name), or a free part beside it
-     * (Air::freePartPath) for one that starts again.
+     * (Air::freePartPath) for one that starts again. offerId as for acceptFileRecvRequest.
+     * KHANDAQ (15.12.2026): placeChosen, the person chose that place before (ToxFile::placeChosen).
      */
-    void resumeFileRecv(uint32_t friendId, uint32_t fileId, QString path, uint64_t offset);
+    void resumeFileRecv(uint32_t friendId, uint32_t fileId, QString path, uint64_t offset,
+                        const QByteArray& offerId = QByteArray(), bool placeChosen = false);
     /**
      * KHANDAQ (0.2.57): accepts an offer of a file that is all here already from offset, its last
-     * byte, so both sides end; nothing is written and nothing is signalled for it.
+     * byte, so both sides end; nothing is written and nothing is signalled for it. offerId as for
+     * acceptFileRecvRequest.
      */
-    void finishFileRecvQuietly(uint32_t friendId, uint32_t fileId, uint64_t offset);
+    void finishFileRecvQuietly(uint32_t friendId, uint32_t fileId, uint64_t offset,
+                               const QByteArray& offerId = QByteArray());
     /**
      * KHANDAQ (0.2.57): an offer of a file the person cancelled or declined before
      * (Air::FileResume::Step::AskAgain) stays theirs to answer, also once its sender went offline
@@ -89,8 +112,25 @@ public:
      * under a number of its own already.
      */
     void markFileRecvRefused(uint32_t friendId, const QByteArray& resumeFileId);
+    /**
+     * KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): Download again on a file of
+     * the person that stopped, was declined or was cancelled here. Its sender is asked to offer it
+     * again (packet 164) while they are online, at once or once they are back; the offer of it that
+     * comes is taken (takeAskedAgain). No offer within reofferWaitMs of the ask is said once
+     * (fileNotOfferedAgain); a later one is still taken.
+     */
+    void askFileAgain(uint32_t friendId, const QByteArray& fileId);
+    /** KHANDAQ (inbox #106): whether the person's offer of fileId was asked for; the ask ends. */
+    bool takeAskedAgain(uint32_t friendId, const QByteArray& fileId);
+    /** KHANDAQ (inbox #106): whether our file of this Tox file id goes to the person, or waits. */
+    bool sendsFile(uint32_t friendId, const QByteArray& fileId) const;
 
     unsigned corefileIterationInterval();
+    /**
+     * KHANDAQ (task 15): a file (not an avatar) is moving, to or from a friend who is online, as the
+     * core loop last saw it; any thread. An update waits for it to end.
+     */
+    bool transferring() const;
     /**
      * KHANDAQ (0.2.57): the friend was removed, and toxcore forgot their transfers without a word
      * (m_delfriend). Nothing of theirs is kept, waiting or not: a friend added later can get their
@@ -113,6 +153,11 @@ public:
     static constexpr qint64 offerAgainAfterMs = 2000;
 
 signals:
+    /**
+     * KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md): a file of ours to a friend whose link went waits for them (keepForFriend);
+     * the window may wake their phone once.
+     */
+    void fileSendCut(ToxFile file);
     void fileSendStarted(ToxFile file);
     void fileReceiveRequested(ToxFile file);
     void fileTransferAccepted(ToxFile file);
@@ -123,9 +168,31 @@ signals:
     void fileTransferRemotePausedUnpaused(ToxFile file, bool paused);
     void fileTransferBrokenUnbroken(ToxFile file, bool broken);
     void fileSendFailed(uint32_t friendId, const QString& fname);
+    /**
+     * KHANDAQ (task 14, docs/LARGE-FILES.md section 2): the person offered a file over the cap,
+     * which was refused at its offer; it makes no entry.
+     */
+    void fileOverLimit(uint32_t friendId, qint64 bytes);
+    /** KHANDAQ (task 14, section 8): an earlier Khandaq of the person refused our file for its size. */
+    void fileOverTheirLimit(uint32_t friendId);
+    /**
+     * KHANDAQ (task 14, section 2): a file of the person finds no room where it goes: it needs
+     * neededBytes, freeBytes are free. One not yet accepted still waits for Accept.
+     */
+    void fileNoRoom(uint32_t friendId, const QString& fileName, qint64 neededBytes, qint64 freeBytes);
+    /** KHANDAQ (task 14, section 5): writing a file of the person failed with room to spare. */
+    void fileWriteFailed(uint32_t friendId);
+    /** KHANDAQ (inbox #106, section 10): the person asks for our file of this Tox file id again. */
+    void fileAskedAgain(uint32_t friendId, const QByteArray& fileId);
+    /** KHANDAQ (inbox #106, section 10): no offer answered an ask of ours to the person in time. */
+    void fileNotOfferedAgain(uint32_t friendId);
 
 private:
     CoreFile(Tox* core_, CompatibleRecursiveMutex& coreLoopLock_);
+    /** Sends what goes before an offer of this file made at offeredMs, under the core loop's lock. */
+    void sendBeforeOffer(uint32_t friendId, const QByteArray& fileId, qint64 offeredMs);
+
+    BeforeOffer beforeOffer;
 
     ToxFile* findFile(uint32_t friendId, uint32_t fileId);
     void addFile(uint32_t friendId, uint32_t fileId, const ToxFile& file);
@@ -161,6 +228,23 @@ private:
     void giveWholeName(ToxFile& file);
     /** KHANDAQ (0.2.57): the part of a file of the person that will not come any more goes. */
     void dropPart(ToxFile& file);
+    /**
+     * KHANDAQ (task 14): whether there is room at path for what is left of a file of the person
+     * from offset; fileNoRoom says so when there is not.
+     */
+    bool hasRoomFor(const ToxFile& file, const QString& path, uint64_t offset);
+    /**
+     * KHANDAQ (task 14): the bytes of a file of the person written to its part, or flushed at its
+     * end (data empty). A write that fails, as on a full disk, ends the transfer on both sides,
+     * its part going (it may lack what the buffer held), and says why; false then.
+     */
+    bool writeReceived(ToxFile& file, const char* data, qint64 length);
+    /**
+     * KHANDAQ (28.11.2026): the reply a file of ours goes as (packet 191, Air::FileReply), right
+     * after toxcore took its offer: lossless packets keep their order behind the offer, so the
+     * friend has the entry of the file when it comes. Nothing for a file sent as no reply.
+     */
+    void sendFileReply(uint32_t friendId, const ToxFile& file);
     static constexpr uint64_t getFriendKey(uint32_t friendId, uint32_t fileId)
     {
         return (static_cast<std::uint64_t>(friendId) << 32) + fileId;
@@ -179,6 +263,16 @@ private:
 
     static QString getCleanFileName(QString filename);
 
+public:
+    /**
+     * KHANDAQ (names, 30.11.2026): the name of a file a person sends, as every view shows it and the
+     * disk takes it: display-safe (Names::sanitizeDisplayText), and on Windows without the
+     * characters its file names refuse.
+     */
+    static QString incomingFileName(const QByteArray& raw);
+
+private:
+
 private slots:
     /** Called on the core thread, in tox_iterate (Qt::DirectConnection). */
     void onFriendLinkChanged(uint32_t friendId, int toxConnection);
@@ -191,6 +285,11 @@ private:
      */
     QHash<uint32_t, qint64> friendsBack;
     /**
+     * KHANDAQ (inbox #106, task 14): the files of the people asked for again, by friend number;
+     * process sends each ask while its person is online. Under coreLoopLock.
+     */
+    QHash<uint32_t, Air::LargeFiles::ReofferAsks> askedAgain;
+    /**
      * Incoming files that wait for their sender, by key: when the sender came back (monotonic ms),
      * or -1 while they are offline.
      */
@@ -201,4 +300,6 @@ private:
     uint32_t nextWaitingNumber = 0;
     Tox* tox;
     CompatibleRecursiveMutex* coreLoopLock = nullptr;
+    /** What corefileIterationInterval saw, for transferring(). */
+    std::atomic<bool> movingFiles{false};
 };

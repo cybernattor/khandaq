@@ -5,13 +5,19 @@ import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Base64;
+import android.view.View;
 
 import androidx.preference.PreferenceManager;
 
+import java.io.File;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 import static com.zoffcc.applications.trifa.TRIFAGlobals.PREF__DB_secrect_key__user_hash;
 
@@ -25,15 +31,49 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.PREF__DB_secrect_key__u
  */
 public class AppLockHelper
 {
+    // KHANDAQ (task 18, A8; docs/DESIGN-spaces.md 13.1): whether the lock is on, erasing after ten, the PIN record of
+    // the builds before and an erase under way belong to the device (Spaces.devicePreferences); the interval to each
+    // space, in its own preferences.
     static final String PREF_ENABLED = "PREF__app_lock_enabled";
     static final String PREF_TIMEOUT = "PREF__app_lock_timeout_sec";
     // KHANDAQ PIN: a LOCAL UI gate only. This SHA-256(salt+pin) hash never touches DB encryption /
     // DbSecretKeyStorage — the DB still opens with its own key; the PIN merely covers the UI.
+    // KHANDAQ (task 18, A3; docs/DESIGN-spaces.md 14): the record of the builds before the lock vault. With the vault
+    // on (LOCK_VAULT) no PIN is written here: the first right entry of this PIN makes the vault (LockSession) and
+    // removes the record. With it off, as until now, this record is the lock.
     static final String PREF_PIN_HASH = "PREF__app_lock_pin_hash";
     static final String PREF_PIN_SALT = "PREF__app_lock_pin_salt";
 
+    /**
+     * KHANDAQ (task 18, A3; docs/DESIGN-spaces.md 14, 17): whether this build uses the lock vault: new locks, the
+     * move of the old PIN into a vault, and Change the PIN. It was off until the way back came: a binding key the
+     * Keystore loses (a screen lock removed or changed on some phones, a restore, a bug of the phone) would have left
+     * the person nothing but clearing the app's data. A11 brings the recovery key and Forgot PIN, and turns it on.
+     * With it off (the JVM tests only), the PIN record above is the lock, as before, and its tries wait as section 6
+     * says. A constant of the build, not a setting.
+     */
+    static final boolean LOCK_VAULT = true;
+    /** LOCK_VAULT, which only the device tests change, for their own process. */
+    static volatile boolean vaultOn = LOCK_VAULT;
+
+    /**
+     * KHANDAQ (task 18, A11; docs/DESIGN-spaces.md 6, 13.1): erase after ten wrong tries in a row, a setting of the
+     * device, off by default (F13: no erasing without the person's own setting).
+     */
+    static final String PREF_ERASE_AFTER_TEN = "PREF__lock_erase_after_ten";
+    /**
+     * Erase everything is under way (DESIGN-spaces.md 11, 13.3): written with the default preferences cleared in one
+     * commit, before the lock goes; the next start finishes the erase before anything of the profile is read, and
+     * this goes last.
+     */
+    static final String PREF_ERASE_PENDING = "PREF__erase_everything_pending";
+
     private static int started_count = 0;
     private static long backgrounded_at_ms = 0L;
+    // KHANDAQ (security, 05.12.2026): when the app left by the clock that counts deep sleep and cannot be set
+    // (SystemClock.elapsedRealtime). The wall clock alone was read: set back an hour while the app was away, it said the
+    // timeout had not passed, and the app opened without the PIN (awayPastTimeout).
+    private static long backgrounded_at_elapsed_ms = 0L;
     private static boolean was_backgrounded = false;
     // KHANDAQ (audit #8): the lock was armed only on a foreground TRANSITION, so a COLD process start
     // (reboot, force-stop, OEM low-memory kill, or a process that so far existed only for the service /
@@ -51,26 +91,49 @@ public class AppLockHelper
     // reveals content (further activity starts, the deferred notification chat-open) must key off
     // this instead. Cleared only by a real authentication — see markProcessUnlocked().
     private static volatile boolean gate_raised = false;
+    // KHANDAQ (SYS-03, docs/DESIGN-start-without-screen.md §4): the screens the gate raised the PIN over, whose content
+    // stays hidden until the PIN is in (hideUnderLock). Main thread only; a screen that ends goes from it by itself.
+    private static final Set<Activity> hidden_under_lock = Collections.newSetFromMap(new WeakHashMap<>());
     // KHANDAQ (#12): set right before the app launches its OWN picker (file/camera/gallery/audio).
     // The system picker sends us to the background, and coming back would otherwise trip the lock.
     // This suppresses exactly one lock check — the return from that picker. Real backgrounding
     // (no pending internal picker) still locks normally.
     private static volatile boolean suppress_next_lock = false;
-    private static volatile long suppress_next_lock_ts = 0L;   // KHANDAQ (audit #25): scope the suppression in time
+    // KHANDAQ (audit #25): scope the suppression in time. KHANDAQ (security, 05.12.2026): by elapsedRealtime: a wall clock
+    // set back kept a picker's suppression good, and the next real backgrounding was let through.
+    private static volatile long suppress_next_lock_ts = 0L;
     private static final long SUPPRESS_LOCK_WINDOW_MS = 60_000L;
 
     /** Call just before startActivityForResult() for an in-app picker so the return doesn't re-lock. */
     static void suppressNextLock()
     {
         suppress_next_lock = true;
-        suppress_next_lock_ts = System.currentTimeMillis();
+        suppress_next_lock_ts = SystemClock.elapsedRealtime();
+    }
+
+    /**
+     * KHANDAQ (security, 05.12.2026): whether the app was away for timeoutMs or more, by either clock: the one that counts
+     * deep sleep and cannot be set (elapsedRealtime) or the wall clock. Neither a wall clock set back nor a phone that
+     * slept opens the app before its timeout, as on iOS and the desktop.
+     */
+    static boolean awayPastTimeout(final long elapsedNow, final long elapsedThen, final long wallNow, final long wallThen,
+                                   final long timeoutMs)
+    {
+        return (elapsedNow - elapsedThen >= timeoutMs) || (wallNow - wallThen >= timeoutMs);
+    }
+
+    /** KHANDAQ (audit #25): whether the return from our own picker came within its window, by elapsedRealtime. */
+    static boolean withinPickerWindow(final long elapsedNow, final long pickedAt)
+    {
+        final long since = elapsedNow - pickedAt;
+        return since >= 0 && since < SUPPRESS_LOCK_WINDOW_MS;
     }
 
     static boolean isEnabled(final Context c)
     {
         try
         {
-            return PreferenceManager.getDefaultSharedPreferences(c).getBoolean(PREF_ENABLED, false);
+            return Spaces.devicePreferences(c).getBoolean(PREF_ENABLED, false);
         }
         catch (Exception e)
         {
@@ -85,6 +148,20 @@ public class AppLockHelper
     // Set when the user picks a timeout in the picker themselves. Older builds (≤0.2.11) stored an
     // implicit 0 without any user choice — a stored 0 WITHOUT this marker is migrated to the default.
     static final String PREF_TIMEOUT_USER_SET = "PREF__app_lock_timeout_user_set";
+
+    /**
+     * KHANDAQ (task 18, A4; docs/DESIGN-spaces.md 13.1): the lock on, its PIN set. A lock turned on for the first time
+     * locks after 1 minute; an interval the person chose stays.
+     */
+    static void turnedOn(final android.content.SharedPreferences prefs)
+    {
+        final android.content.SharedPreferences.Editor edit = prefs.edit().putBoolean(PREF_ENABLED, true);
+        if (!prefs.getBoolean(PREF_TIMEOUT_USER_SET, false))
+        {
+            edit.putInt(PREF_TIMEOUT, DEFAULT_TIMEOUT_SEC);
+        }
+        edit.apply();
+    }
 
     static int timeoutSec(final Context c)
     {
@@ -112,12 +189,35 @@ public class AppLockHelper
         return !TextUtils.isEmpty(PREF__DB_secrect_key__user_hash);
     }
 
-    /** True once a local PIN has been set (the preferred unlock method). */
+    /**
+     * True once a lock is set (the preferred unlock method): with the vault on, the lock vault, or the PIN record of
+     * the builds before it until its first right entry moves it into one (a vault this version cannot read is no
+     * lock); with it off, the PIN record (LockSession reads no vault then).
+     */
     static boolean hasPin(final Context c)
+    {
+        return lockSession(c).hasLock();
+    }
+
+    /** Erase after ten wrong tries in a row: on only where the person turned it on (13.1). */
+    static boolean eraseAfterTen(final Context c)
     {
         try
         {
-            final String h = PreferenceManager.getDefaultSharedPreferences(c).getString(PREF_PIN_HASH, "");
+            return Spaces.devicePreferences(c).getBoolean(PREF_ERASE_AFTER_TEN, false);
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
+    }
+
+    /** The PIN record of the builds before the vault (14). */
+    static boolean hasOldPin(final Context c)
+    {
+        try
+        {
+            final String h = Spaces.devicePreferences(c).getString(PREF_PIN_HASH, "");
             return !TextUtils.isEmpty(h);
         }
         catch (Exception e)
@@ -126,7 +226,66 @@ public class AppLockHelper
         }
     }
 
-    /** Persist a freshly chosen PIN as SHA-256(salt + pin). Does NOT enable the lock — caller decides. */
+    /** The vault of the lock (docs/DESIGN-spaces.md 5.4). */
+    static File vaultFile(final Context c)
+    {
+        return new File(new File(c.getApplicationContext().getFilesDir(), "lock"), "vault.bin");
+    }
+
+    /**
+     * The lock of this phone: the vault, the wrong tries (erasing after ten when the person turned it on, A11), the
+     * binding's keys, the device's clocks and the old PIN record; without the vault (vaultOn), the record and its wrong
+     * tries. Its work runs off the main thread, except the reading of the vault's header.
+     */
+    static LockSession lockSession(final Context c)
+    {
+        final Context app = c.getApplicationContext();
+        return new LockSession(vaultFile(app), LockStateStore.of(app, eraseAfterTen(app)), LockVault.NATIVE,
+                               new LockKeystoreBinding.Keys(app), new LockSession.Clock()
+        {
+            @Override
+            public String boot()
+            {
+                return LockStateStore.bootId(app);
+            }
+
+            @Override
+            public long monotonic()
+            {
+                return LockStateStore.monotonicSeconds();
+            }
+
+            @Override
+            public long wall()
+            {
+                return System.currentTimeMillis() / 1000L;
+            }
+        }, new LockSession.OldPin()
+        {
+            @Override
+            public boolean has()
+            {
+                return hasOldPin(app);
+            }
+
+            @Override
+            public boolean verify(final String typed)
+            {
+                return verifyPin(app, typed);
+            }
+
+            @Override
+            public void clear()
+            {
+                clearOldPin(app);
+            }
+        }, LockVault.DEFAULT_PASSES, LockVault.DEFAULT_MEMORY_KIB, vaultOn, Spaces.spacesOn, SpaceKeeper.folders(app));
+    }
+
+    /**
+     * The PIN record, the lock while the vault is off: a freshly chosen PIN as SHA-256(salt + pin). Does NOT enable the
+     * lock: the caller decides.
+     */
     static void savePin(final Context c, final String pin)
     {
         try
@@ -134,7 +293,7 @@ public class AppLockHelper
             final byte[] saltBytes = new byte[16];
             new SecureRandom().nextBytes(saltBytes);
             final String salt = Base64.encodeToString(saltBytes, Base64.NO_WRAP);
-            PreferenceManager.getDefaultSharedPreferences(c).edit()
+            Spaces.devicePreferences(c).edit()
                     .putString(PREF_PIN_SALT, salt)
                     .putString(PREF_PIN_HASH, hashPin(salt, pin))
                     .apply();
@@ -144,19 +303,19 @@ public class AppLockHelper
         }
     }
 
-    /** Constant enough for a local gate: recompute SHA-256(salt + pin) and compare to the stored hash. */
+    /** The PIN record: recompute SHA-256(salt + pin) and compare to the stored hash. */
     static boolean verifyPin(final Context c, final String pin)
     {
         try
         {
-            final android.content.SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(c);
+            final android.content.SharedPreferences p = Spaces.devicePreferences(c);
             final String salt = p.getString(PREF_PIN_SALT, "");
             final String stored = p.getString(PREF_PIN_HASH, "");
             if (TextUtils.isEmpty(stored))
             {
                 return false;
             }
-            return stored.equals(hashPin(salt, pin));
+            return MessageDigest.isEqual(stored.getBytes("UTF-8"), hashPin(salt, pin).getBytes("UTF-8"));
         }
         catch (Exception e)
         {
@@ -164,15 +323,148 @@ public class AppLockHelper
         }
     }
 
-    /** Forget the local PIN (used when the lock is turned off). Never touches DB encryption. */
+    /**
+     * Forget the lock (used when the lock is turned off): the wrong tries and the PIN record, and with the vault on the
+     * vault and the binding's keys. Never touches DB encryption.
+     */
     static void clearPin(final Context c)
+    {
+        if (lockSession(c).levelTwo())
+        {
+            // KHANDAQ (task 18, A7): at level 2 key.bin holds the only copy of the profile's key, and it goes with the
+            // lock; the lock goes only after the way back to level 1 (toLevelOne), which Settings asks for first.
+            return;
+        }
+        lockSession(c).remove();
+        // The biometric copy of the slot and its key go with the lock (task 18, A5).
+        LockBiometric.turnOff(c);
+    }
+
+    /**
+     * KHANDAQ (task 18, A11): everything of the lock on this phone taken away, whatever level it is at: the lock
+     * folder (the vault, key.bin, lock/bio.bin, lock/state), the copy of the tries, the keys of the binding, of the
+     * tries' record and of biometrics. Part of Erase everything and of deleting the profile (wipeUserProfile), never of
+     * turning the lock off, which keeps level 2's key.bin until level 1 (clearPin).
+     */
+    static void eraseLock(final Context c)
+    {
+        final Context app = c.getApplicationContext();
+        LockBiometric.turnOff(app);
+        new LockKeystoreBinding.Keys(app).deleteKeys();
+        LockStateStore.of(app, false).delete();
+        LockStateStore.deleteKey();
+        deleteTree(app, vaultFile(app).getParentFile());
+    }
+
+    /** The file or folder with all it holds, through no link, inside the app's folders only (DeleteGuard). */
+    static void deleteTree(final Context context, final File file)
+    {
+        DeleteGuard.deleteTree(context, file);
+    }
+
+    /**
+     * KHANDAQ (task 18, A11; docs/DESIGN-spaces.md 6, 11, 13.3): Erase everything, the first step, at once: the default
+     * preferences cleared with the marker of an erase under way in one commit (the keys of the database go with them,
+     * so nothing opens the profile from then), then the lock. False, and nothing touched, when the marker could not be
+     * written.
+     */
+    static boolean beginErase(final Context c)
+    {
+        final boolean marked;
+        try
+        {
+            marked = Spaces.devicePreferences(c).edit().clear()
+                                      .putBoolean(PREF_ERASE_PENDING, true).commit();
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
+        if (!marked)
+        {
+            return false;
+        }
+        eraseLock(c);
+        return true;
+    }
+
+    /** An erase was begun and is not finished yet. */
+    static boolean erasePending(final Context c)
     {
         try
         {
-            PreferenceManager.getDefaultSharedPreferences(c).edit()
+            return Spaces.devicePreferences(c).getBoolean(PREF_ERASE_PENDING, false);
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * The second step, in a fresh process before anything of the profile is read (StartMainActivityWrapper): the
+     * profile with its files, keys and chat wallpaper photos (wipeUserProfile, which takes the lock again in case the
+     * first step was cut short), then the default preferences cleared once more, the marker with them, last. A start
+     * that finds the marker runs it again, whatever stopped the last one.
+     */
+    static void finishErase(final Context c)
+    {
+        DbSecretKeyStorage.wipeUserProfile(c);
+        try
+        {
+            Spaces.devicePreferences(c).edit().clear().commit();
+        }
+        catch (Exception ignored)
+        {
+        }
+    }
+
+    /**
+     * Erase everything from the lock screen or Settings: the first step, then the process ends and the app starts
+     * again, where the second step runs before the first start's screens. False when the erase could not begin.
+     */
+    static boolean eraseEverything(final Activity a)
+    {
+        if (!beginErase(a))
+        {
+            return false;
+        }
+        try
+        {
+            MainActivity.manually_log_out();
+        }
+        catch (Exception ignored)
+        {
+        }
+        try
+        {
+            final Intent restart = new Intent(a.getApplicationContext(), StartMainActivityWrapper.class);
+            restart.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            a.startActivity(restart);
+        }
+        catch (Exception e)
+        {
+            try
+            {
+                a.finishAffinity();
+            }
+            catch (Exception ignored)
+            {
+            }
+        }
+        System.exit(0);
+        return true;
+    }
+
+    /** The old PIN record removed, written at once: the vault that replaces it is already on disk. */
+    static void clearOldPin(final Context c)
+    {
+        try
+        {
+            Spaces.devicePreferences(c).edit()
                     .remove(PREF_PIN_HASH)
                     .remove(PREF_PIN_SALT)
-                    .apply();
+                    .commit();
         }
         catch (Exception ignored)
         {
@@ -185,6 +477,106 @@ public class AppLockHelper
         md.update((salt == null ? "" : salt).getBytes("UTF-8"));
         final byte[] digest = md.digest((pin == null ? "" : pin).getBytes("UTF-8"));
         return Base64.encodeToString(digest, Base64.NO_WRAP);
+    }
+
+    /**
+     * KHANDAQ (task 18, A7; docs/DESIGN-spaces.md 5.1, 5.6): the main space to level 2, open with its slot and its PIN
+     * typed again: key.bin first (the database key under the space's SK), then the slot sealed again with level 2,
+     * then the device copies of the key go. A move cut short leaves key.bin beside the copies, and key.bin is what says
+     * level 2: the next start finishes it (finishLevelTwo). False, and nothing moved, when key.bin or the slot could
+     * not be written.
+     */
+    static boolean toLevelTwo(final Context c, final LockVault.Slot main, final String typed, final String dbKey)
+    {
+        if (!vaultOn || TextUtils.isEmpty(dbKey) || !DbSecretKeyStorage.opensDatabase(c, dbKey))
+        {
+            // Only a key that opens this profile's database goes into key.bin.
+            return false;
+        }
+        final LockSession session = lockSession(c);
+        final byte[] secret = dbKey.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        final boolean written = session.writeProfileSecret(main, secret);
+        java.util.Arrays.fill(secret, (byte) 0);
+        if (!written)
+        {
+            return false;
+        }
+        if (!session.setLevel(main, typed, 2))
+        {
+            session.removeProfileSecret();
+            return false;
+        }
+        DbSecretKeyStorage.dropDeviceCopies(c);
+        return true;
+    }
+
+    /**
+     * Back to level 1: the device copies of the key written again while key.bin still holds it, then key.bin goes,
+     * then the slot says level 1. A way back cut short leaves both, which is level 2 again (finishLevelTwo); one whose
+     * copy does not read back leaves key.bin and returns false.
+     */
+    static boolean toLevelOne(final Context c, final LockVault.Slot main, final String typed)
+    {
+        if (!vaultOn)
+        {
+            return false;
+        }
+        final LockSession session = lockSession(c);
+        final byte[] secret = session.profileSecret(main);
+        if (secret == null)
+        {
+            return false;
+        }
+        final boolean restored =
+                DbSecretKeyStorage.restoreDeviceCopies(c, new String(secret, java.nio.charset.StandardCharsets.UTF_8));
+        java.util.Arrays.fill(secret, (byte) 0);
+        if (!restored)
+        {
+            // No copy opens the profile without key.bin: it stays, and so does level 2.
+            return false;
+        }
+        session.removeProfileSecret();
+        // The level in the slot follows; key.bin gone is level 1 already, so its failure moves nothing back.
+        session.setLevel(main, typed, 1);
+        return true;
+    }
+
+    /** A start of the profile at level 2 with device copies still there, from a move cut short: they go. */
+    static void finishLevelTwo(final Context c)
+    {
+        if (DbSecretKeyStorage.deviceCopiesForbidden(c))
+        {
+            DbSecretKeyStorage.dropDeviceCopies(c);
+        }
+    }
+
+    /**
+     * KHANDAQ (task 18, A4; docs/DESIGN-spaces.md 13.1): Lock, by hand: the lock screen at once, as after the timeout,
+     * and every further screen held behind it until the PIN. Nothing happens without a PIN lock.
+     */
+    static void lockNow(final Activity a)
+    {
+        if (Spaces.secondLive())
+        {
+            // KHANDAQ (task 18, A9; 3.3): the second space's lock ends its process; the main space starts locked.
+            SpaceKeeper.close(a, true);
+            return;
+        }
+        if (!isEnabled(a) || !hasPin(a))
+        {
+            return;
+        }
+        try
+        {
+            final Intent i = new Intent(a, PinActivity.class);
+            i.putExtra(PinActivity.EXTRA_MODE, PinActivity.MODE_UNLOCK);
+            i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            a.startActivity(i);
+            gate_raised = true;
+        }
+        catch (Exception ignored)
+        {
+        }
     }
 
     /** Never re-lock while on the auth / onboarding screens themselves. */
@@ -239,6 +631,72 @@ public class AppLockHelper
         return !process_unlocked && isEnabled(c) && hasPin(c);
     }
 
+    /**
+     * KHANDAQ (links, task 11): isGateUp, or the PIN the next screen start will ask for because the app was away past
+     * the timeout. A link that comes now waits for that PIN (LinkRouter) instead of opening a card under it.
+     */
+    static boolean isLockDue(final Context c)
+    {
+        if (isGateUp(c))
+        {
+            return true;
+        }
+        return was_backgrounded && isEnabled(c) && hasPin(c)
+               && awayPastTimeout(SystemClock.elapsedRealtime(), backgrounded_at_elapsed_ms, System.currentTimeMillis(),
+                                  backgrounded_at_ms, (long) timeoutSec(c) * 1000L);
+    }
+
+    /**
+     * KHANDAQ (SYS-03, docs/DESIGN-start-without-screen.md §4): the first screen put the PIN in front of the screen it
+     * opens. The gate is up until the PIN is in, as when the gate raises the PIN over a screen, so nothing shows over
+     * the PIN meanwhile (the chat of a notification waits for it).
+     */
+    static void markGateRaised()
+    {
+        gate_raised = true;
+    }
+
+    /**
+     * KHANDAQ (SYS-03, docs/DESIGN-start-without-screen.md §4): the gate raised the PIN over a screen as it started,
+     * and the screen draws before the PIN comes: a chat the system brings back from the recent apps, the main screen
+     * it makes again after the process died, a screen back after the interval. What the screen shows is hidden until
+     * the PIN is in; its window shows only its background. Never the screens a person must reach under the lock, the
+     * calls and the crash screen (isColdStartLockExempt).
+     */
+    private static void hideUnderLock(final Activity a)
+    {
+        if (isColdStartLockExempt(a) || a.getWindow() == null)
+        {
+            return;
+        }
+        final View content = a.getWindow().getDecorView().findViewById(android.R.id.content);
+        if (content != null && content.getVisibility() == View.VISIBLE)
+        {
+            content.setVisibility(View.INVISIBLE);
+            hidden_under_lock.add(a);
+        }
+    }
+
+    /** What hideUnderLock hid shows again as the screen comes back once the PIN is in. */
+    private static void showOnceUnlocked(final Activity a)
+    {
+        if (gate_raised || !process_unlocked || !hidden_under_lock.remove(a))
+        {
+            return;
+        }
+        final View content = a.getWindow().getDecorView().findViewById(android.R.id.content);
+        if (content != null)
+        {
+            content.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /** Whether a screen of ours is open, the lock's own included; main thread only. */
+    static boolean screenOpen()
+    {
+        return started_count > 0;
+    }
+
     static void register(final Application app)
     {
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks()
@@ -247,6 +705,9 @@ public class AppLockHelper
             public void onActivityStarted(final Activity a)
             {
                 started_count++;
+                StartNotice.opened(a);
+                // KHANDAQ (task 18, A9): back before the second space's interval passed: it stays open.
+                SpaceAutoLock.back();
                 // KHANDAQ (audit #8): nothing has been unlocked in this process yet — gate this screen,
                 // and keep gating every further one until the user actually authenticates. No timeout
                 // check: the process died, which is a stronger "left the app" than any background timer,
@@ -274,6 +735,7 @@ public class AppLockHelper
                             i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                             a.startActivity(i);
                             gate_raised = true;
+                            hideUnderLock(a);
                         }
                         catch (Exception ignored)
                         {
@@ -313,7 +775,7 @@ public class AppLockHelper
                     if (suppress_next_lock)
                     {
                         suppress_next_lock = false;
-                        if (System.currentTimeMillis() - suppress_next_lock_ts < SUPPRESS_LOCK_WINDOW_MS)
+                        if (withinPickerWindow(SystemClock.elapsedRealtime(), suppress_next_lock_ts))
                         {
                             return;
                         }
@@ -330,9 +792,15 @@ public class AppLockHelper
                         {
                             return;
                         }
-                        final long elapsed = System.currentTimeMillis() - backgrounded_at_ms;
-                        if (elapsed >= (long) timeoutSec(a) * 1000L)
+                        if (awayPastTimeout(SystemClock.elapsedRealtime(), backgrounded_at_elapsed_ms,
+                                            System.currentTimeMillis(), backgrounded_at_ms, (long) timeoutSec(a) * 1000L))
                         {
+                            if (Spaces.secondLive())
+                            {
+                                // KHANDAQ (task 18, A9; 3.3): the second space locks by ending; main starts locked.
+                                SpaceKeeper.close(a, true);
+                                return;
+                            }
                             final Intent i;
                             if (pin)
                             {
@@ -354,6 +822,7 @@ public class AppLockHelper
                                 // the PIN screen. Only for the PIN: the password fallback auto-unlocks a
                                 // still logged-in session, so it is not a gate we can hold anything on.
                                 gate_raised = true;
+                                hideUnderLock(a);
                             }
                         }
                     }
@@ -378,6 +847,14 @@ public class AppLockHelper
                     }
                     was_backgrounded = true;
                     backgrounded_at_ms = System.currentTimeMillis();
+                    backgrounded_at_elapsed_ms = SystemClock.elapsedRealtime();
+                    // KHANDAQ (task 18, A9; 3.3, 13.1): the second space closes once its interval passed away from
+                    // the screen, whether or not the person comes back; at once with "immediately". The return from
+                    // our own picker waits as long as it may.
+                    final boolean picker = suppress_next_lock
+                                           && withinPickerWindow(SystemClock.elapsedRealtime(), suppress_next_lock_ts);
+                    SpaceAutoLock.left(a.getApplicationContext(), (long) timeoutSec(a) * 1000L
+                                                                  + (picker ? SUPPRESS_LOCK_WINDOW_MS : 0L));
                 }
             }
 
@@ -385,7 +862,10 @@ public class AppLockHelper
             public void onActivityCreated(final Activity a, final Bundle b) { }
 
             @Override
-            public void onActivityResumed(final Activity a) { }
+            public void onActivityResumed(final Activity a)
+            {
+                showOnceUnlocked(a);
+            }
 
             @Override
             public void onActivityPaused(final Activity a) { }

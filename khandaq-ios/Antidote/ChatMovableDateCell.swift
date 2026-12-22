@@ -14,6 +14,12 @@ protocol ChatMovableDateCellDelegate: class {
     func chatMovableDateCellReactPressed(_ cell: ChatMovableDateCell)
     func chatMovableDateCellEditPressed(_ cell: ChatMovableDateCell)
     func chatMovableDateCellPinPressed(_ cell: ChatMovableDateCell)
+    /// KHANDAQ (21.12.2026; design/DESIGN.md, "Reactions inside the bubble"): a tap on the chip of `emoji` of the
+    /// entry: ours with that emoji, or none where the chip holds ours, as a pick in the bar of quick reactions.
+    func chatMovableDateCellReactionTapped(_ cell: ChatMovableDateCell, emoji: String)
+    /// KHANDAQ (inbox #185; design/DESIGN.md, "The history of an edit"): a tap on "edited" of the entry: what the words
+    /// it stands under, a text's or a caption's, said before.
+    func chatMovableDateCellEditedTapped(_ cell: ChatMovableDateCell)
 }
 
 extension ChatMovableDateCellDelegate {
@@ -24,6 +30,10 @@ extension ChatMovableDateCellDelegate {
     func chatMovableDateCellEditPressed(_ cell: ChatMovableDateCell) {}
     // KHANDAQ (#G5): default no-op so delegates without pin keep compiling
     func chatMovableDateCellPinPressed(_ cell: ChatMovableDateCell) {}
+    // A screen without reactions takes no tap on a chip.
+    func chatMovableDateCellReactionTapped(_ cell: ChatMovableDateCell, emoji: String) {}
+    // A screen whose messages are never edited shows no "edited".
+    func chatMovableDateCellEditedTapped(_ cell: ChatMovableDateCell) {}
 }
 
 class ChatMovableDateCell: BaseCell {
@@ -51,6 +61,20 @@ class ChatMovableDateCell: BaseCell {
     var canBeReacted = false
     // KHANDAQ (#208): gates the "Изменить" menu item; set for own outgoing text messages only
     var canBeEdited = false
+
+    /// KHANDAQ (inbox #172; design/DESIGN.md, "Who reacted, in a group"): Who reacted, which a screen reader offers on
+    /// an entry of a group with reactions, as a long press on its chips opens it (ChatGroupController.offerWhoReacted):
+    /// to a screen reader the entry is one element, and its chips no element of their own. Nil elsewhere.
+    var whoReactedAction: UIAccessibilityCustomAction? {
+        didSet {
+            // In place of the one before, beside any other action of the row.
+            var actions = (accessibilityCustomActions ?? []).filter { $0 !== oldValue }
+            if let action = whoReactedAction {
+                actions.append(action)
+            }
+            accessibilityCustomActions = actions.isEmpty ? nil : actions
+        }
+    }
 
     /// KHANDAQ (redesign stage 2): false for a transcript entry, which shows its time in its own column,
     /// so the pan that reveals the time and the permanent shift of "time on every message" do nothing.
@@ -106,45 +130,17 @@ class ChatMovableDateCell: BaseCell {
     fileprivate var movableContentViewLeftConstraint: Constraint!
     fileprivate var dateLabel: UILabel!
 
-    // KHANDAQ (#99): Telegram-style day separator pinned at the cell's coordinate-top (= visual top,
-    // since the table's y-flip is cancelled by the per-cell y-flip — content is upright). Added to
-    // contentView (NOT movableContentView) so it stays put during the swipe-to-reveal-time pan. When
-    // the model carries no dateSeparator, the pill is hidden and movableContentView fills the cell as
-    // before (top offset 0) — zero layout impact on the vast majority of rows.
-    static let daySeparatorReservedHeight: CGFloat = 34.0
-    // KHANDAQ (Figma): reserved band height for the "Непрочитанные сообщения" divider.
-    static let unreadSeparatorReservedHeight: CGFloat = 32.0
+    /// The marks over the entry, in the content view and not in movableContentView, which stands under them: they stay
+    /// where they are while the row slides aside. Made on first use: few rows have one.
     fileprivate var movableContentViewTopConstraint: Constraint!
-    fileprivate var daySeparatorContainer: UIView!
-    fileprivate var daySeparatorLabel: UILabel!
-    fileprivate var unreadSeparatorContainer: UIView!
-    fileprivate var unreadSeparatorLabel: UILabel!
-    fileprivate var unreadSeparatorTopConstraint: Constraint!
-    // KHANDAQ (redesign stage 2): the transcript marks, created on first use.
-    fileprivate var transcriptDayLabel: UILabel?
-    fileprivate var transcriptUnreadLabel: UILabel?
-    fileprivate var transcriptUnreadTopConstraint: Constraint?
-    fileprivate var transcriptLeadingConstraints: [Constraint] = []
-
-    /// Room above the entry for the transcript day mark: 10 above the words, 4 below, as .kq-day.
-    static func transcriptDayReservedHeight() -> CGFloat {
-        return 14.0 + ceil(KQFont.lineHeight(.caption))
-    }
-
-    /// Room above the entry for the transcript unread mark.
-    static func transcriptUnreadReservedHeight() -> CGFloat {
-        return 12.0 + ceil(KQFont.lineHeight(.caption))
-    }
-
-    /// The room a row needs above its content for the marks it carries.
-    static func reservedMarksHeight(day: Bool, unread: Bool, transcript: Bool) -> CGFloat {
-        if transcript {
-            return (day ? transcriptDayReservedHeight() : 0) + (unread ? transcriptUnreadReservedHeight() : 0)
-        }
-        return (day ? daySeparatorReservedHeight : 0) + (unread ? unreadSeparatorReservedHeight : 0)
-    }
+    fileprivate var dayPlate: AirServicePlateView?
+    fileprivate var unreadPlate: AirServicePlateView?
+    private var knownMarks: (logWidth: CGFloat, category: UIContentSizeCategory, marks: AirServiceMarks)?
 
     fileprivate var isShowingMenu: Bool = false
+    /// The selected grounds of the row, which draw nothing (setupWithTheme).
+    private let clearSelectedGround = ChatMovableDateCell.clearGround()
+    private let clearPickedGround = ChatMovableDateCell.clearGround()
     fileprivate static var setupOnceToken: Int = 0
 
     override func setupWithTheme(_ theme: Theme, model: BaseCellModel) {
@@ -167,48 +163,21 @@ class ChatMovableDateCell: BaseCell {
             automaticallyUpdatesBackgroundConfiguration = false
             backgroundConfiguration = UIBackgroundConfiguration.clear()
         }
+        // KHANDAQ (redesign v2, C06-group Select): nor a selected ground of the system's. Clear as the configuration
+        // is, UIKit gave the rows of a group one of its own (UITableViewCellSelectedBackground, systemGray4 at a
+        // touch), and in Select it stood under a message picked in systemGray6, a band across the row (19.12.2026); a
+        // picked message is lit on its bubble only. Clear views of ours take its places, after the configuration,
+        // which takes them away when it is set, and the cell keeps its clear ground without it.
+        selectedBackgroundView = clearSelectedGround
+        multipleSelectionBackgroundView = clearPickedGround
+        backgroundColor = .clear
 
         dateLabel.text = movableModel.dateString
         dateLabel.numberOfLines = 0 // --> multiline label
         dateLabel.textColor = theme.colorForType(.ChatListCellMessage)
         dateLabel.isHidden = !revealsTime
 
-        if movableModel.transcriptMarks {
-            setupTranscriptMarks(movableModel)
-            return
-        }
-        transcriptDayLabel?.isHidden = true
-        transcriptUnreadLabel?.isHidden = true
-
-        // KHANDAQ (#99): show/hide the day separator and reserve top space only when present. The
-        // reserved offset is reset on every reuse, so a recycled separator cell lays out cleanly.
-        // KHANDAQ (Figma): the "Непрочитанные сообщения" band stacks BELOW the day pill when both
-        // land on the same row; offsets are additive and reset on reuse.
-        let dayVisible: Bool
-        if let separator = movableModel.dateSeparator, !separator.isEmpty {
-            daySeparatorLabel.text = separator
-            daySeparatorContainer.isHidden = false
-            daySeparatorContainer.backgroundColor = theme.colorForType(.ChatIncomingBubble)
-            daySeparatorLabel.textColor = theme.colorForType(.ChatListCellMessage)
-            dayVisible = true
-        } else {
-            daySeparatorContainer.isHidden = true
-            dayVisible = false
-        }
-
-        let unreadVisible = movableModel.unreadSeparator
-        if unreadVisible {
-            unreadSeparatorLabel.text = String(localized: "unread_messages_separator")
-            unreadSeparatorContainer.isHidden = false
-            unreadSeparatorContainer.backgroundColor = theme.colorForType(.ChatIncomingBubble).withAlphaComponent(0.92)
-            unreadSeparatorLabel.textColor = theme.colorForType(.ChatListCellMessage)
-        } else {
-            unreadSeparatorContainer.isHidden = true
-        }
-
-        let dayOffset = dayVisible ? ChatMovableDateCell.daySeparatorReservedHeight : 0.0
-        unreadSeparatorTopConstraint.update(offset: dayOffset + 3.0)
-        movableContentViewTopConstraint.update(offset: dayOffset + (unreadVisible ? ChatMovableDateCell.unreadSeparatorReservedHeight : 0.0))
+        showMarks(movableModel)
     }
 
     override func createViews() {
@@ -219,49 +188,9 @@ class ChatMovableDateCell: BaseCell {
         contentView.addSubview(movableContentView)
 
         dateLabel = UILabel()
-        dateLabel.font = UIFont.khandaqFontWithSize(11.0, weight: .medium)
+        // Redesign v2: the kit's day words, use dayMark (the time role at 500; it was the caption at 500).
+        dateLabel.font = AirServicePlateView.dayFont
         movableContentView.addSubview(dateLabel)
-
-        // KHANDAQ (#99): day separator pill (hidden unless the model sets dateSeparator).
-        daySeparatorContainer = UIView()
-        daySeparatorContainer.layer.cornerRadius = 13.0
-        daySeparatorContainer.layer.masksToBounds = true
-        daySeparatorContainer.isUserInteractionEnabled = false
-        daySeparatorContainer.isHidden = true
-        contentView.addSubview(daySeparatorContainer)
-
-        daySeparatorLabel = UILabel()
-        daySeparatorLabel.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
-        daySeparatorLabel.textAlignment = .center
-        daySeparatorContainer.addSubview(daySeparatorLabel)
-
-        // KHANDAQ (Figma): full-width "Непрочитанные сообщения" band (hidden unless the model sets it).
-        unreadSeparatorContainer = UIView()
-        unreadSeparatorContainer.isUserInteractionEnabled = false
-        unreadSeparatorContainer.isHidden = true
-        contentView.addSubview(unreadSeparatorContainer)
-
-        unreadSeparatorLabel = UILabel()
-        unreadSeparatorLabel.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
-        unreadSeparatorLabel.textAlignment = .center
-        unreadSeparatorContainer.addSubview(unreadSeparatorLabel)
-
-        // KHANDAQ (redesign stage 2): the transcript marks, hidden until a model asks for them.
-        let dayLabel = UILabel()
-        dayLabel.font = KQFont.font(.caption, weight: 500)
-        dayLabel.adjustsFontForContentSizeCategory = true
-        dayLabel.isHidden = true
-        dayLabel.isAccessibilityElement = false
-        contentView.addSubview(dayLabel)
-        transcriptDayLabel = dayLabel
-
-        let unreadLabel = UILabel()
-        unreadLabel.font = KQFont.font(.caption, weight: 600)
-        unreadLabel.adjustsFontForContentSizeCategory = true
-        unreadLabel.isHidden = true
-        unreadLabel.isAccessibilityElement = false
-        contentView.addSubview(unreadLabel)
-        transcriptUnreadLabel = unreadLabel
 
         // KHANDAQ (0.2.56): swipe toward the start edge to answer, as in Telegram. It replaces the swipe to
         // the right that answered from the other edge, so no drag answers twice.
@@ -275,8 +204,7 @@ class ChatMovableDateCell: BaseCell {
         super.installConstraints()
 
         movableContentView.snp.makeConstraints {
-            // KHANDAQ (#99): split the old `size.equalTo(contentView)` into width + bottom so the TOP can
-            // be pushed down by the day-separator's reserved height (0 by default → identical layout).
+            // Under the marks of the row, which push it down by their room.
             movableContentViewTopConstraint = $0.top.equalTo(contentView).constraint
             if revealsTime && UserDefaultsManager().DateonmessageMode == true {
                 movableContentViewLeftConstraint = $0.leading.equalTo(contentView).constraint.update(offset: -39)
@@ -292,85 +220,123 @@ class ChatMovableDateCell: BaseCell {
             $0.leading.equalTo(movableContentView.snp.trailing)
         }
 
-        // Pill centred at the coordinate-top (visual top) of the cell, within the reserved band.
-        daySeparatorContainer.snp.makeConstraints {
-            $0.top.equalTo(contentView).offset(4.0)
-            $0.centerX.equalTo(contentView)
-            $0.height.equalTo(26.0)
-        }
-        daySeparatorLabel.snp.makeConstraints {
-            $0.top.bottom.equalTo(daySeparatorContainer)
-            $0.leading.equalTo(daySeparatorContainer).offset(12.0)
-            $0.trailing.equalTo(daySeparatorContainer).offset(-12.0)
-        }
+    }
 
-        // Full-width band sits under the day pill's reserved area (offset updated in setup).
-        unreadSeparatorContainer.snp.makeConstraints {
-            unreadSeparatorTopConstraint = $0.top.equalTo(contentView).offset(3.0).constraint
-            $0.leading.trailing.equalTo(contentView)
-            $0.height.equalTo(26.0)
-        }
-        unreadSeparatorLabel.snp.makeConstraints {
-            $0.edges.equalTo(unreadSeparatorContainer)
-        }
+    // MARK: Marks
 
-        if let dayLabel = transcriptDayLabel, let unreadLabel = transcriptUnreadLabel {
-            dayLabel.snp.makeConstraints {
-                $0.top.equalTo(contentView).offset(10.0)
-                transcriptLeadingConstraints.append($0.leading.equalTo(contentView).constraint)
-                $0.trailing.lessThanOrEqualTo(contentView).offset(-KQSpace.x16)
+    /// The day ("Today", "Yesterday", "12 March") over the first message of it, and the unread mark: centred words on a
+    /// plate (AirServicePlateView).
+    private func showMarks(_ model: ChatMovableDateCellModel) {
+        ChatMovableDateCell.show(model.dateSeparator, ink: KQColor.ink2, on: &dayPlate, in: contentView)
+        ChatMovableDateCell.show(model.unreadSeparator ? String(localized: "unread_messages_separator") : nil,
+                                 ink: KQColor.ink, on: &unreadPlate, in: contentView)
+        knownMarks = nil
+        if contentView.bounds.width > 0 {
+            makeRoomForMarks(logWidth: contentView.bounds.width)
+        }
+        setNeedsLayout()
+    }
+
+    private static func show(_ text: String?, ink: UIColor, on plate: inout AirServicePlateView?, in content: UIView) {
+        guard let text = text, !text.isEmpty else {
+            plate?.isHidden = true
+            return
+        }
+        let shown = plate ?? AirServicePlateView.day()
+        if plate == nil {
+            // KHANDAQ (redesign v2, C03 chat): the kit's plain words over a message, no plate.
+            shown.showsPlate = false
+            content.addSubview(shown)
+            plate = shown
+        }
+        shown.isHidden = false
+        shown.show(text, ink: ink)
+    }
+
+    /// Where the marks of the row stand in a log `logWidth` wide; worked out once for what they say.
+    private func marks(logWidth: CGFloat) -> AirServiceMarks {
+        let category = UIApplication.shared.preferredContentSizeCategory
+        if let known = knownMarks, known.logWidth == logWidth, known.category == category {
+            return known.marks
+        }
+        let widest = AirServicePlate.widest(logWidth: logWidth)
+        func size(_ plate: AirServicePlateView?) -> CGSize? {
+            guard let plate = plate, !plate.isHidden else {
+                return nil
             }
-            unreadLabel.snp.makeConstraints {
-                transcriptUnreadTopConstraint = $0.top.equalTo(contentView).offset(8.0).constraint
-                transcriptLeadingConstraints.append($0.leading.equalTo(contentView).constraint)
-                $0.trailing.lessThanOrEqualTo(contentView).offset(-KQSpace.x16)
-            }
+            return plate.sizeThatFits(CGSize(width: widest, height: CGFloat.greatestFiniteMagnitude))
+        }
+        let made = AirServiceMarks(day: size(dayPlate), unread: size(unreadPlate), logWidth: logWidth)
+        knownMarks = (logWidth, category, made)
+        return made
+    }
+
+    /// The room the marks of the row take over its entry in a log `logWidth` wide.
+    func marksHeight(logWidth: CGFloat) -> CGFloat {
+        return marks(logWidth: logWidth).height
+    }
+
+    private func placeMarks() {
+        let width = contentView.bounds.width
+        guard width > 0 else {
+            return
+        }
+        makeRoomForMarks(logWidth: width)
+        let placed = marks(logWidth: width)
+        if let day = placed.day {
+            dayPlate?.frame = day
+        }
+        if let unread = placed.unread {
+            unreadPlate?.frame = unread
         }
     }
 
-    /// The day ("Today", "Yesterday", "12 March") heads its messages where their text starts, in grey
-    /// words without a plate or rules; the unread mark sits the same way, in ink.
-    fileprivate func setupTranscriptMarks(_ model: ChatMovableDateCellModel) {
-        daySeparatorContainer.isHidden = true
-        unreadSeparatorContainer.isHidden = true
+    private func makeRoomForMarks(logWidth: CGFloat) {
+        movableContentViewTopConstraint.update(offset: marksHeight(logWidth: logWidth))
+    }
 
-        let textStart = AirEntryMetrics.textStart()
-        transcriptLeadingConstraints.forEach { $0.update(offset: textStart) }
+    /// The width of the log in a row `width` wide: what the table's editing and the safe area leave the content view.
+    /// UIKit gives the content view its width as it lays the cell out, so the cell is laid out in `width` first: a content
+    /// view still as wide as another width left it (a new cell, a cell of another row, Select begun or ended, the device
+    /// turned) gave the row the height of that width, taller or shorter than what it showed.
+    func logWidth(forRow width: CGFloat) -> CGFloat {
+        guard width > 0 else {
+            return 0
+        }
+        if bounds.width != width {
+            bounds.size.width = width
+        }
+        layoutIfNeeded()
+        return contentView.bounds.width
+    }
 
-        let dayVisible: Bool
-        if let separator = model.dateSeparator, !separator.isEmpty {
-            transcriptDayLabel?.text = separator
-            transcriptDayLabel?.textColor = KQColor.ink3
-            transcriptDayLabel?.isHidden = false
-            dayVisible = true
-        }
-        else {
-            transcriptDayLabel?.isHidden = true
-            dayVisible = false
-        }
+    override func systemLayoutSizeFitting(_ targetSize: CGSize,
+                                          withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
+                                          verticalFittingPriority: UILayoutPriority) -> CGSize {
+        // The marks wrap where the row is narrow.
+        makeRoomForMarks(logWidth: logWidth(forRow: targetSize.width))
+        return super.systemLayoutSizeFitting(targetSize,
+                                             withHorizontalFittingPriority: horizontalFittingPriority,
+                                             verticalFittingPriority: verticalFittingPriority)
+    }
 
-        if model.unreadSeparator {
-            transcriptUnreadLabel?.text = String(localized: "unread_messages_separator")
-            transcriptUnreadLabel?.textColor = KQColor.ink
-            transcriptUnreadLabel?.isHidden = false
-        }
-        else {
-            transcriptUnreadLabel?.isHidden = true
-        }
+    /// KHANDAQ (owner, 01.12.2026, bubbles): the bubble of the row; nil for a row without one.
+    var bubble: BubbleView? {
+        return nil
+    }
 
-        let dayHeight = dayVisible ? ChatMovableDateCell.transcriptDayReservedHeight() : 0.0
-        transcriptUnreadTopConstraint?.update(offset: dayHeight + 8.0)
-        movableContentViewTopConstraint.update(offset: ChatMovableDateCell.reservedMarksHeight(day: dayVisible,
-                                                                                            unread: model.unreadSeparator,
-                                                                                            transcript: true))
+    /// KHANDAQ (owner, 01.12.2026, bubbles): the bubble goes to `place` in its run; false when it stands there already, or
+    /// the row has no bubble.
+    func move(to place: AirBubbleRunPlace) -> Bool {
+        return false
     }
 
     /// What the marks above the entry say, for VoiceOver.
     var transcriptMarksSpoken: String? {
-        let parts = [transcriptDayLabel, transcriptUnreadLabel]
+        let parts = [dayPlate, unreadPlate]
             .compactMap { $0 }
             .filter { !$0.isHidden }
-            .compactMap { $0.text }
+            .compactMap { $0.label.text }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
@@ -381,23 +347,46 @@ class ChatMovableDateCell: BaseCell {
         }
 
         super.setSelected(selected, animated: animated)
+        // A chosen bubble is lit; the row has no ground (owner, 01.12.2026, bubbles).
+        bubble?.light.showChosen(selected, animated: animated)
+    }
+
+    override func setEditing(_ editing: Bool, animated: Bool) {
+        let changed = editing != isEditing
+        super.setEditing(editing, animated: animated)
+        // No message is chosen as Select opens, and none after it.
+        if changed {
+            bubble?.light.showChosen(false, animated: animated)
+        }
+    }
+
+    /// A ground that draws nothing: the selected backgrounds of a row of the log (setupWithTheme).
+    fileprivate static func clearGround() -> UIView {
+        let ground = UIView()
+        ground.backgroundColor = .clear
+        ground.isUserInteractionEnabled = false
+        return ground
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         // A swipe under way belongs to the message the row showed, not to the one it shows next.
         replySwipe.reset()
+        // So does its light: of a quote's tap (28.11.2026), of a choice, of an open menu.
+        bubble?.light.reset()
     }
 
     /// The day and unread marks above the message, which stay where they are while the swipe to reply
     /// moves the row.
     fileprivate var replySwipeStillViews: [UIView] {
-        let marks: [UIView?] = [daySeparatorContainer, unreadSeparatorContainer, transcriptDayLabel, transcriptUnreadLabel]
+        let marks: [UIView?] = [dayPlate, unreadPlate]
         return marks.compactMap { $0 }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+
+        placeMarks()
 
         // KHANDAQ (#iOS multi-select): the day-separator reserved band pushes the bubble
         // (movableContentView) DOWN inside the cell, but UIKit centers the multi-select checkmark on the
@@ -449,10 +438,12 @@ extension ChatMovableDateCell: ChatEditable {
 
     @objc func willShowMenu() {
         isShowingMenu = true
+        bubble?.light.showMenu(true, animated: true)
     }
 
     @objc func willHideMenu() {
         isShowingMenu = false
+        bubble?.light.showMenu(false, animated: true)
     }
 }
 
@@ -517,7 +508,7 @@ extension ChatMovableDateCell {
 /// KHANDAQ (0.2.56, owner decision 3): swipe a message toward the start edge to answer it, as in Telegram
 /// and as ReplySwipeCallback does on Android: left, or right in a right-to-left layout; the other way does
 /// nothing. The row follows the finger up to ChatReplySwipeGeometry.maxOffset while a reply badge in the
-/// colours of the day pill grows in the strip it leaves; past the reply point the finger feels one light
+/// colours of the day plate grows in the strip it leaves; past the reply point the finger feels one light
 /// tick and a release answers. The row springs back either way; the day and unread marks above the message
 /// stay where they are.
 ///
@@ -529,8 +520,8 @@ extension ChatMovableDateCell {
 /// can be answered does (ChatPrivateController.gestureRecognizerShouldBegin), so the two never meet.
 ///
 /// The row is moved by a transform on each view of its content rather than on the content view, whose
-/// frame the cell sets on every layout and whose transform the arrival of an entry animates
-/// (AirEntryTextCell): Auto Layout keeps a transform it did not set, so the row stays with the finger
+/// frame the cell sets on every layout and whose place the arrival of an entry animates
+/// (AirArrivals): Auto Layout keeps a transform it did not set, so the row stays with the finger
 /// through a layout pass.
 fileprivate final class ChatReplySwipe: NSObject, UIGestureRecognizerDelegate {
     private weak var cell: ChatMovableDateCell?
@@ -557,9 +548,8 @@ fileprivate final class ChatReplySwipe: NSObject, UIGestureRecognizerDelegate {
         let iconSize = ChatReplySwipeGeometry.iconSize
         badge.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
         badge.layer.cornerRadius = diameter / 2
-        // The colours of the day pill: the theme's chat-incoming-bubble and chat-list-cell-message are
-        // these tokens, which follow the light and the dark theme by themselves.
-        badge.backgroundColor = KQColor.sunken
+        // The colours of the day plate, which follow the light and the dark theme by themselves.
+        badge.backgroundColor = KQColor.servicePlate
         badge.isUserInteractionEnabled = false
         badge.isAccessibilityElement = false
         badge.alpha = 0
@@ -727,7 +717,7 @@ fileprivate final class ChatReplySwipe: NSObject, UIGestureRecognizerDelegate {
 // coordinator so it works from both 1:1 and group controllers (which each hold only a subset of
 // submanagers). Wire format unchanged, so forwarded content stays cross-platform.
 enum MessageForwarder {
-    private static var toxManager: OCTManager? {
+    static var toxManager: OCTManager? {
         guard let appDelegate = UIApplication.shared.delegate as? AppDelegate,
               let running = appDelegate.coordinator?.activeCoordinator as? RunningCoordinator else {
             return nil
@@ -740,159 +730,578 @@ enum MessageForwarder {
             return String(localized: "saved_messages_title")
         }
         if chat.isGroup {
-            let name = KhandaqCommunity.displayName(for: chat) ?? chat.groupName ?? ""
+            let name = KhandaqCommunity.displayName(for: chat) ?? NameDisplay.text(chat.groupName) ?? ""
             return name.isEmpty ? "—" : name
         }
         if let friend = chat.friends.lastObject() as? OCTFriend {
-            return friend.nickname.isEmpty ? friend.publicKey : friend.nickname
+            return friend.displayName
         }
         return "?"
     }
 
-    static func presentForwardPicker(for message: OCTMessageAbstract, from controller: UIViewController, sourceView: UIView) {
-        guard let manager = toxManager else {
-            return
-        }
+    /// KHANDAQ (29.11.2026, P0): whether `chat` is offered for forwarding `messages`. A private message of a group is
+    /// never offered its own group, where every member would read it: the chats are listed by their last activity, so
+    /// that group came first, one tap away.
+    static func offersTarget(_ chat: OCTChat, forwarding messages: [OCTMessageAbstract]) -> Bool {
+        return !messages.contains { $0.groupPrivateMessage && $0.chatUniqueIdentifier == chat.uniqueIdentifier }
+    }
 
-        let chats = manager.objects.chats().sortedResultsUsingProperty("lastActivityDateInterval", ascending: false)
-        let alert = UIAlertController(title: String(localized: "chat_forward_action"), message: nil, preferredStyle: .actionSheet)
-        alert.popoverPresentationController?.sourceView = sourceView
-        alert.popoverPresentationController?.sourceRect = sourceView.bounds
+    /// KHANDAQ (inbox #122): Forward of one message: the picker of several chats (ForwardPicker). `sourceView` was the
+    /// anchor of the old action sheet; the picker is a sheet of its own. KHANDAQ (inbox #153): `caption`, the caption
+    /// the chat shows under a photo or a video, goes with it.
+    static func presentForwardPicker(for message: OCTMessageAbstract, caption: OCTMessageAbstract? = nil,
+                                     line: OCTMessageAbstract? = nil,
+                                     from controller: UIViewController, sourceView: UIView) {
+        present([picked(message, caption: caption, line: line)], from: controller)
+    }
 
-        // Saved Messages always available as first option (created on demand).
-        alert.addAction(UIAlertAction(title: String(localized: "saved_messages_title"), style: .default) { _ in
-            guard let saved = manager.objects.getOrCreateSavedMessagesChat() else { return }
-            forward(message, to: saved, manager: manager)
-        })
+    /// One entry of a forward, in the order of the log: a message, or an album, which goes whole
+    /// (DESIGN-media-albums.md 5.2), or (inbox #153) a photo or a video with the caption the chat shows under it, which
+    /// goes with it (docs/DESIGN-forward-multi.md section 5).
+    enum Picked {
+        case message(OCTMessageAbstract)
+        case album(MediaAlbumLog.Album)
+        case picture(OCTMessageAbstract, caption: OCTMessageAbstract)
+        /// KHANDAQ (15.12.2026, docs/DESIGN-forward-multi.md 5.1, inbox #171): a file with the line it came with, which
+        /// the header of the forward is written from and which never goes apart from it.
+        case lined(OCTMessageAbstract, line: OCTMessageAbstract)
 
-        let limit = min(chats.count, 25)
-        for index in 0..<limit {
-            let chat = chats[index]
-            if chat.isSavedMessages {
-                continue
+        /// The rows it stands for.
+        var rows: [OCTMessageAbstract] {
+            switch self {
+                case .message(let message):
+                    return [message]
+                case .album(let album):
+                    return album.allRows
+                case .picture(let message, let caption):
+                    return [message, caption]
+                case .lined(let message, let line):
+                    return [message, line]
             }
-            alert.addAction(UIAlertAction(title: displayName(for: chat), style: .default) { _ in
-                forward(message, to: chat, manager: manager)
-            })
         }
-        alert.addAction(UIAlertAction(title: String(localized: "alert_cancel"), style: .cancel, handler: nil))
-        controller.present(alert, animated: true, completion: nil)
     }
 
-    /// KHANDAQ (#G3): bulk forward — pick one destination, forward every selected message into it
-    /// (caller passes them in chronological order). Same chat picker as the single-message path.
-    static func presentForwardPicker(forMessages messages: [OCTMessageAbstract], from controller: UIViewController, sourceView: UIView) {
-        guard let manager = toxManager, !messages.isEmpty else {
-            return
+    /// KHANDAQ (inbox #153): `message` as a forward takes it: with the caption the chat shows under it (nil for none),
+    /// which is never forwarded apart from its picture. KHANDAQ (inbox #171): with `line`, the line it came with (nil for
+    /// none), which holds the caption of a forwarded picture.
+    static func picked(_ message: OCTMessageAbstract, caption: OCTMessageAbstract?,
+                       line: OCTMessageAbstract? = nil) -> Picked {
+        if let line = line, !line.isInvalidated, message.messageFile != nil {
+            return .lined(message, line: line)
         }
-        let chats = manager.objects.chats().sortedResultsUsingProperty("lastActivityDateInterval", ascending: false)
-        let alert = UIAlertController(title: String(localized: "chat_forward_action"), message: nil, preferredStyle: .actionSheet)
-        alert.popoverPresentationController?.sourceView = sourceView
-        alert.popoverPresentationController?.sourceRect = sourceView.bounds
+        guard let caption = caption, !caption.isInvalidated, message.messageFile != nil else {
+            return .message(message)
+        }
+        return .picture(message, caption: caption)
+    }
 
-        let send: (OCTChat) -> Void = { chat in messages.forEach { forward($0, to: chat, manager: manager) } }
+    /// KHANDAQ (inbox #122): the picker of several chats for every entry picked, each going as a message of its own.
+    @discardableResult
+    static func presentForwardPicker(forPicked picked: [Picked], from controller: UIViewController, sourceView: UIView) -> Bool {
+        return present(picked, from: controller)
+    }
 
-        alert.addAction(UIAlertAction(title: String(localized: "saved_messages_title"), style: .default) { _ in
-            guard let saved = manager.objects.getOrCreateSavedMessagesChat() else { return }
-            send(saved)
-        })
+    /// KHANDAQ (02.12.2026, inbox #113): who and where a forwarded row is from, as the header of a forward names them.
+    struct ForwardSource: Equatable {
+        /// We sent the row: every row of Saved Messages is ours.
+        var ours: Bool
+        /// The name its author gave themselves, ours for ours; never the alias this device gives them. Ours, and a
+        /// member's, as they were kept: ForwardHeaders.ownName cleans every one where a header writes or shows it.
+        var authorName: String?
+        /// Somebody confirmed the author (AirGroupTranscript.withholdsAuthor).
+        var confirmed: Bool
+        /// The row is a member's of a group, or ours there.
+        var isGroup: Bool
+        /// The title of that group, which a forward into Saved Messages names too.
+        var groupTitle: String?
+        /// The label of the author's key ("Member #A1B2C3", "Contact #A1B2C3"); "" when the key is not known.
+        var authorLabel: String
+    }
 
-        let limit = min(chats.count, 25)
-        for index in 0..<limit {
-            let chat = chats[index]
-            if chat.isSavedMessages {
-                continue
+    /// The source of a row of the chat it is in (`chat`, nil when it is gone), as the managers know it.
+    private static func forwardSource(of message: OCTMessageAbstract, manager: OCTManager) -> ForwardSource {
+        let chat = manager.objects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat
+        let withholds = AirGroupTranscript.withholdsAuthor(of: message, in: chat, groups: manager.groups)
+        let title = chat.flatMap { $0.isGroup ? KhandaqCommunity.displayName(for: $0) ?? NameDisplay.text($0.groupName) : nil }
+        // Our name as the profile keeps it: the only reader of ForwardSource.authorName, ForwardHeaders.goes, cleans it
+        // (ownName: sanitize_incoming_name, docs/NAMES.md §5.1 and §7) and writes nobody for a word for nobody or for
+        // us, as the writes of tools/forwards ask (ForwardVectorsTests).
+        return forwardSource(of: message,
+                             ownName: manager.user.userName(), // names: raw (ForwardHeaders.ownName cleans it)
+                             inSavedMessages: chat?.isSavedMessages ?? false,
+                             isGroup: chat?.isGroup ?? false,
+                             groupTitle: title,
+                             withholdsAuthor: withholds) {
+            manager.objects.object(withUniqueIdentifier: $0, for: .friend) as? OCTFriend
+        }
+    }
+
+    /// KHANDAQ (02.12.2026, inbox #113): the source of `message`: ours (`ownName` is our name), of a member of a group by
+    /// the name the row kept of them and the key it kept, or of a contact by their own name, which `friend` finds by
+    /// their unique identifier. `withholdsAuthor`: nobody confirmed the author of a relayed row.
+    static func forwardSource(of message: OCTMessageAbstract,
+                              ownName: String?,
+                              inSavedMessages: Bool,
+                              isGroup: Bool,
+                              groupTitle: String?,
+                              withholdsAuthor: Bool,
+                              language: String = NameDisplay.language,
+                              friend: (String) -> OCTFriend?) -> ForwardSource {
+        var source = ForwardSource(ours: inSavedMessages || message.isOutgoing(),
+                                   authorName: nil,
+                                   confirmed: !withholdsAuthor,
+                                   isGroup: isGroup,
+                                   groupTitle: groupTitle.flatMap { $0.isEmpty ? nil : $0 },
+                                   authorLabel: "")
+        // KHANDAQ (task 25): the label of a key goes into the header, which travels: in the words every client reads
+        // (ForwardHeaders.headerLine), those of the device's `language` or English.
+        let wireLanguage = AppStrings.wireLanguage(language)
+        if source.ours {
+            source.authorName = ownName
+        }
+        else if let senderId = message.senderUniqueIdentifier, let author = friend(senderId) {
+            // KHANDAQ (01.12.2026): the header travels, so it has the name they give themselves: the alias you gave them
+            // stays on this device (docs/NAMES.md §1).
+            source.authorName = NameDisplay.contactCleanName(nickname: nil, name: author.name, publicKey: author.publicKey)
+            source.authorLabel = KhandaqNames.fallbackLabel(publicKey: author.publicKey, role: .contact, language: wireLanguage)
+        }
+        else {
+            // A member by the name and the key the row kept of them (#83: a file keeps them on its file).
+            source.authorName = AirGroupTranscript.authorName(of: message)
+            let key = AirGroupTranscript.authorKey(of: message).uppercased()
+            if key.count == 64 {
+                source.authorLabel = KhandaqNames.fallbackLabel(publicKey: key, role: .member, language: wireLanguage)
             }
-            alert.addAction(UIAlertAction(title: displayName(for: chat), style: .default) { _ in send(chat) })
         }
-        alert.addAction(UIAlertAction(title: String(localized: "alert_cancel"), style: .cancel, handler: nil))
-        controller.present(alert, animated: true, completion: nil)
+        return source
     }
 
-    /// KHANDAQ (#39): the original author's display name for a "Forwarded from …" header — own
-    /// messages → "You"; group messages → the frozen group peer name; 1:1 → the friend's nickname.
-    private static func forwardSourceName(for message: OCTMessageAbstract, manager: OCTManager) -> String {
-        // KHANDAQ (#G2): sanitize — a stale/cross-platform peer name can arrive as the literal
-        // string "(null)"/"null" (or empty), which non-empty checks let through and produced
-        // "↪ Переслано от (null)". Never surface those; fall back to "Неизвестно".
-        func clean(_ raw: String) -> String? {
-            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty || t == "(null)" || t.lowercased() == "null" { return nil }
-            return t
+    /// KHANDAQ (02.12.2026, inbox #113): what a forward of the text of `message` sends, to people or into Saved Messages
+    /// (ForwardHeaders.goes): one header line in the words of this device, nil for none, and the words; nil when there is
+    /// nothing to forward. KHANDAQ (#39/#32): the words as the bubble shows them, without the markup of a reply or a
+    /// mention; every header line in front of them goes, and the header names the author of the row, never whom those
+    /// lines name.
+    static func forwardedText(_ message: OCTMessageAbstract,
+                              source: ForwardSource,
+                              toSaved: Bool,
+                              language: String = AppLanguage.current) -> (header: String?, words: String)? {
+        guard let raw = message.messageText?.text, !raw.isEmpty else {
+            return nil
         }
-
-        if message.isOutgoing() {
-            return String(localized: "chat_reply_self_name")
+        // KHANDAQ (task 27, docs/DESIGN-emoji.md): without the removed emoji; a text with nothing left is not forwarded.
+        let text = EmojiRules.typed(MessageReplyHelper.plainBody(for: message) ?? raw)
+        guard !EmojiRules.isBlank(text), let goes = ForwardHeaders.goes(text: text,
+                                             ours: source.ours,
+                                             authorName: source.authorName,
+                                             confirmed: source.confirmed,
+                                             group: source.isGroup ? source.groupTitle : nil,
+                                             toSaved: toSaved) else {
+            return nil
         }
-        if let peerName = message.messageText?.groupPeerName, let name = clean(peerName) {
-            return name
-        }
-        if let senderId = message.senderUniqueIdentifier,
-           let friend = manager.objects.object(withUniqueIdentifier: senderId, for: .friend) as? OCTFriend {
-            if let nick = clean(friend.nickname) { return nick }
-            if let pk = clean(friend.publicKey) { return pk }
-        }
-        return String(localized: "chat_reply_unknown_sender")
+        return (goes.header.map { ForwardHeaders.headerLine($0, label: source.authorLabel, language: language) }, goes.words)
     }
 
-    private static func forward(_ message: OCTMessageAbstract, to chat: OCTChat, manager: OCTManager) {
+    /// KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 6): what hears of a photo or a video of a forward that could
+    /// not be cleaned, which did not go. KHANDAQ (16.12.2026, docs/DESIGN-forward-multi.md 5.1): with the line it was
+    /// to go with (nil for none), which goes with it should it go as a file.
+    typealias Unprepared = (_ file: OCTMessageAbstract, _ line: String?) -> Void
+
+    /// True when the message went: handed to the core, or kept in Saved Messages (KHANDAQ sounds, 29.11.2026).
+    /// KHANDAQ (inbox #122, G4): `failed` hears, with why, of a part the core refused after it was handed over.
+    /// KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 6): `unprepared` hears of a photo or a video that could not be
+    /// cleaned, which did not go; `asFile`, the person's answer to the question that follows: it goes as it is.
+    @discardableResult
+    static func forward(_ message: OCTMessageAbstract, to chat: OCTChat, manager: OCTManager,
+                        failed: ((String) -> Void)? = nil, unprepared: Unprepared? = nil,
+                        asFile: Bool = false) -> Bool {
         // KHANDAQ (0.2.57, SPEC-community item 6): a file of Khandaq Community that waits for Accept stays
         // where it is, in a selection too.
         if message.messageFile != nil,
            let source = manager.objects.object(withUniqueIdentifier: message.chatUniqueIdentifier, for: .chat) as? OCTChat,
            KhandaqCommunity.fileHold(of: message, in: source) != .none {
-            return
+            return false
         }
 
+        // KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 4): kept in Saved Messages in its turn, a file copied
+        // off the main thread.
         if chat.isSavedMessages {
-            saveLocally(message, to: chat, manager: manager)
-            return
+            guard let steps = savedSteps(of: message, to: chat, manager: manager) else {
+                return false
+            }
+            keepInSaved(steps)
+            return true
         }
 
         if let raw = message.messageText?.text, !raw.isEmpty {
-            // KHANDAQ (#39/#32): forward the clean visible body, NOT the original reply/mention wire
-            // markup. Re-sending the raw text made the forward masquerade as a reply (leaked quote) and
-            // left a tappable quote that could fuzzy-jump to an unrelated local message on the receiver.
-            // KHANDAQ (#iOS forward): strip any existing "↪ Переслано от …" header so re-forwards don't
-            // stack headers (and don't carry a stale "(null)" from a cross-platform/legacy sender).
-            let body = MessageReplyHelper.stripForwardedHeader(MessageReplyHelper.plainBody(for: message) ?? raw)
-            // KHANDAQ (#39): Telegram-style "Forwarded from <name>" attribution line above the body.
-            // String(localized:) formats by itself; formatting its result again sent "(null)" for the name.
-            let header = MessageReplyHelper.forwardMark + String(localized: "chat_forwarded_from_format",
-                                                                 forwardSourceName(for: message, manager: manager) as NSString)
+            // KHANDAQ (#39): a "Forwarded from" line over the words, Telegram-style; one line, never stacked (inbox #113).
+            guard let text = forwardedText(message, source: forwardSource(of: message, manager: manager), toSaved: false),
+                  let header = text.header else {
+                return false
+            }
             let maxBytes = chat.isGroup ? AirGroupComposeLimit.bytes : AirComposeLimit.bytes
-            let parts = forwardTextParts(header: header, body: body, maxBytes: maxBytes)
+            let parts = forwardTextParts(header: header, body: text.words, maxBytes: maxBytes)
             if chat.isGroup {
                 // One after another, in order, as a shared text goes to a group.
                 for part in parts {
-                    manager.groups.sendMessage(to: chat, text: part, type: .normal, successBlock: { _ in }, failureBlock: { _ in })
+                    manager.groups.sendMessage(to: chat, text: part, type: .normal, successBlock: { _ in }, failureBlock: { _ in
+                        failed?(String(localized: "group_error_send_failed"))
+                    })
                 }
             }
             else {
                 manager.chats.sendMessageParts(to: chat, parts: parts, type: .normal, successBlock: nil, failureBlock: nil)
             }
-            return
+            return true
         }
 
+        guard let prepared = preparedFile(of: message, asFile: asFile, unprepared: { unprepared?($0, nil) }) else {
+            return false
+        }
+        let tempURL = prepared.url
+        let circleTag = prepared.circleTag
+
+        if chat.isGroup {
+            manager.groups.sendFile(atPath: tempURL.path, to: chat, moveToUploads: true, replyHeader: nil, msgIdHex: circleTag,
+                                    offeredBlock: { _ in }, successBlock: { _ in }, failureBlock: { _ in
+                failed?(String(localized: "group_file_send_failed"))
+            })
+        }
+        else {
+            manager.files.sendFile(atPath: tempURL.path, moveToUploads: true, replyHeader: nil, fileIdHex: circleTag, to: chat) { _ in
+                failed?(String(localized: "group_file_send_failed"))
+            }
+        }
+        return true
+    }
+
+    /// The copy of the file of `message` a forward sends, and the tag of a circle; nil when its file is not here or, a
+    /// photo or a video that could not be cleaned, it may not go (`unprepared` hears of it). `asFile`: it goes as it is.
+    static func preparedFile(of message: OCTMessageAbstract, asFile: Bool = false,
+                             unprepared: ((OCTMessageAbstract) -> Void)? = nil) -> (url: URL, circleTag: String?)? {
         guard let file = message.messageFile,
               let path = file.filePath(),
               FileManager.default.fileExists(atPath: path) else {
-            return
+            return nil
         }
 
-        // Copy to a temp path so sendFile(moveToUploads:) doesn't move the source message's file away.
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(forwardFileName(for: file, diskPath: path))
-        try? FileManager.default.removeItem(at: tempURL)
-        guard (try? FileManager.default.copyItem(atPath: path, toPath: tempURL.path)) != nil else {
-            return
-        }
+        // KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 3): a circle forwarded is a new circle: a new tag of the same
+        // length and side, under a new circle's name.
+        let circleTag = VideoMessage.circleTag(of: message).flatMap { VideoMessage.newTagHex(durationMs: $0.durationMs, side: $0.side) }
+        let name = circleTag != nil ? VideoMessage.newFileName() : forwardFileName(for: file, diskPath: path)
 
-        if chat.isGroup {
-            manager.groups.sendFile(atPath: tempURL.path, to: chat, moveToUploads: true, successBlock: { _ in }, failureBlock: { _ in })
+        // KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md sections 1 and 7): a photo or a video (a circle too) goes again as
+        // media: a clean copy under a name of its own, so that what an older client left in it is not passed on; one that
+        // cannot be cleaned does not go. Any other file, and one whose bytes hold no photo or video, goes as it came.
+        let mediaIsVideo = asFile ? nil : circleTag != nil ? true
+            : OutgoingMedia.forwardedMediaIsVideo(uti: ChatFileMediaLoader.inferredUTI(for: file), fileName: file.fileName)
+        var prepared = OutgoingMedia.Prepared.notMedia
+        if let isVideo = mediaIsVideo {
+            // KHANDAQ (task 18, I8): a file of the open second space is read plain for the send only.
+            let source: OutgoingMedia.Source? = SpaceMedia.isSealed(path)
+                ? SpaceMedia.data(path).map { OutgoingMedia.Source.bytes($0) } : OutgoingMedia.Source.file(path)
+            let keeping = circleTag != nil ? name : nil
+            prepared = source.map { OutgoingMedia.cleanCopy(of: $0, isVideo: isVideo, keepingName: keeping) } ?? .refused
+        }
+        let tempURL: URL
+        if case .ready(let clean) = prepared {
+            tempURL = clean
+        }
+        else if prepared != .notMedia {
+            unprepared?(message)
+            return nil
         }
         else {
-            manager.files.sendFile(atPath: tempURL.path, moveToUploads: true, to: chat) { _ in }
+            // Copy to a temp path so sendFile(moveToUploads:) doesn't move the source message's file away.
+            tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: tempURL)
+            // KHANDAQ (task 18, I8): a file of the open second space is written plain for the send only, from its bytes
+            // in memory; its upload seals it again.
+            let copied = SpaceMedia.isSealed(path)
+                ? SpaceMedia.data(path).map { (try? $0.write(to: tempURL)) != nil } ?? false
+                : (try? FileManager.default.copyItem(atPath: path, toPath: tempURL.path)) != nil
+            guard copied else {
+                return nil
+            }
         }
+        return (tempURL, circleTag)
+    }
+
+    /// KHANDAQ (inbox #153, docs/DESIGN-forward-multi.md section 5): a photo or a video with the caption the chat shows
+    /// under it goes as one message, as the Send of a picture with a caption sends it: the file, then its caption right
+    /// after it as a text without a header; to a group once the file's offer went (GroupMediaBatch, inbox #77), to a
+    /// person marked as the caption of its file. True when the file went. `then` runs once, on the main queue, when the
+    /// caption went or will not (in a group the rest of a forward waits for it, so that nothing comes between a picture
+    /// and its caption, as the group sends what comes after a held caption first); at once elsewhere.
+    @discardableResult
+    static func forward(_ picture: OCTMessageAbstract, caption: OCTMessageAbstract, to chat: OCTChat, manager: OCTManager,
+                        failed: ((String) -> Void)? = nil, unprepared: Unprepared? = nil,
+                        then: (() -> Void)? = nil) -> Bool {
+        var thenOnce = then
+        let done = {
+            let next = thenOnce
+            thenOnce = nil
+            next?()
+        }
+        guard let words = captionWords(of: caption), !chat.isSavedMessages,
+              VideoMessage.circleTag(of: picture) == nil else {
+            defer { done() }
+            return forward(picture, to: chat, manager: manager, failed: failed, unprepared: unprepared)
+        }
+        if let source = manager.objects.object(withUniqueIdentifier: picture.chatUniqueIdentifier, for: .chat) as? OCTChat,
+           KhandaqCommunity.fileHold(of: picture, in: source) != .none {
+            done()
+            return false
+        }
+        guard let prepared = preparedFile(of: picture, unprepared: { unprepared?($0, nil) }) else {
+            done()
+            return false
+        }
+        guard chat.isGroup else {
+            defer { done() }
+            manager.files.sendFile(atPath: prepared.url.path, moveToUploads: true, replyHeader: nil, fileIdHex: nil, to: chat) { _ in
+                failed?(String(localized: "group_file_send_failed"))
+            }
+            manager.chats.sendMessageParts(to: chat, parts: AirComposeLimit.parts(ofComposed: words, body: words), type: .normal,
+                                           successBlock: { message, index in
+                if index == 0, let message = message {
+                    manager.objects.markMessage(asCaption: message)
+                }
+            }, failureBlock: { _, _ in })
+            return true
+        }
+        let steps = GroupMediaBatch.Steps(stage: { _, _, staged, settled in
+            var settledOnce = false
+            let settle = {
+                DispatchQueue.main.async {
+                    guard !settledOnce else {
+                        return
+                    }
+                    settledOnce = true
+                    settled()
+                }
+            }
+            var refused = false
+            manager.groups.sendFile(atPath: prepared.url.path, to: chat, moveToUploads: true, replyHeader: nil, msgIdHex: nil,
+                                    offeredBlock: { _ in settle() },
+                                    successBlock: { _ in settle() },
+                                    failureBlock: { _ in
+                                        refused = true
+                                        failed?(String(localized: "group_file_send_failed"))
+                                        settle()
+                                    })
+            staged(refused ? .stopped : .staged)
+            if refused {
+                // Refused on the spot: neither the file nor its caption goes, and the rest of the forward may.
+                DispatchQueue.main.async(execute: done)
+            }
+        }, holdCaption: { text in
+            manager.groups.addHeldGroupCaption(withParts: groupCaptionParts(text), to: chat)
+        }, releaseCaption: { identifiers in
+            manager.groups.releaseHeldGroupMessages(withIdentifiers: identifiers, in: chat, wakeAway: false)
+            done()
+        }, sendCaption: { text in
+            sendPlainCaption(text, to: chat, manager: manager)
+            done()
+        }, playSent: {})
+        GroupMediaBatch(count: 1, caption: words, replyHeader: nil, steps: steps).start()
+        return true
+    }
+
+    // MARK: - The line of a forwarded file (15.12.2026, docs/DESIGN-forward-multi.md 5.1, inbox #171)
+
+    /// The line a forward of the file `file` sends with it, in the words of this device: the header a forward of a text
+    /// of its row writes (ForwardHeaders.lineGoes), from `lineText`, the text of the line it came with here (nil for
+    /// none), then `words`, the caption of a picture or an album (nil for none). Nil for no line: a file of ours goes into
+    /// Saved Messages with its caption alone, as before.
+    static func forwardedLine(of file: OCTMessageAbstract, lineText kept: String?, words: String?, toSaved: Bool,
+                              manager: OCTManager, language: String = AppLanguage.current) -> String? {
+        let source = forwardSource(of: file, manager: manager)
+        guard let goes = ForwardHeaders.lineGoes(line: kept, words: words ?? "", ours: source.ours,
+                                                 authorName: source.authorName, confirmed: source.confirmed,
+                                                 group: source.isGroup ? source.groupTitle : nil, toSaved: toSaved) else {
+            return nil
+        }
+        return ForwardHeaders.lineText(goes, label: source.authorLabel, language: language)
+    }
+
+    /// The text of the line `line`, without the markup of a reply or a mention; nil for none.
+    static func lineText(of line: OCTMessageAbstract?) -> String? {
+        return line.flatMap { $0.isInvalidated ? nil : (MessageReplyHelper.plainBody(for: $0) ?? $0.messageText?.text) }
+    }
+
+    /// The words of the caption a forward of the picture `file` takes: those of its line, or of the caption under it;
+    /// nil for none, and for a file that is no photo or video, a circle too.
+    static func pictureWords(of file: OCTMessageAbstract, line: OCTMessageAbstract?, caption: OCTMessageAbstract?) -> String? {
+        guard let name = file.messageFile?.fileName, VideoMessage.circleTag(of: file) == nil,
+              [.photo, .video].contains(VideoMessage.kindOfName(name)) else {
+            return nil
+        }
+        if let line = line, !line.isInvalidated,
+           let words = ForwardHeaders.parseLine(MessageReplyHelper.plainBody(for: line) ?? line.messageText?.text ?? "")?.words {
+            let typed = EmojiRules.typed(words)
+            return EmojiRules.isBlank(typed) ? nil : typed
+        }
+        return caption.flatMap { captionWords(of: $0) }
+    }
+
+    /// Forwards the file `file` with its line, tied to it by its id: the forward tag of a new forward id, a circle's new
+    /// tag that says so, and the line after it, to a person with the tag of the line as its msgV3 id, in a group as the
+    /// first text of ours after the file's offer (GroupMediaBatch), into Saved Messages as the note after its copy.
+    /// `line`: the line it came with here; `caption`: the caption the chat shows under a picture; nil for none. Without a
+    /// line to write (ours into Saved Messages), as before. True when the file went; `then` as `forward(_:caption:)`.
+    @discardableResult
+    static func forwardWithLine(_ file: OCTMessageAbstract, line: OCTMessageAbstract?, caption: OCTMessageAbstract?,
+                                to chat: OCTChat, manager: OCTManager, failed: ((String) -> Void)? = nil,
+                                unprepared: Unprepared? = nil, then: (() -> Void)? = nil) -> Bool {
+        var thenOnce = then
+        let done = {
+            let next = thenOnce
+            thenOnce = nil
+            next?()
+        }
+        let words = pictureWords(of: file, line: line, caption: caption)
+        guard file.messageFile != nil, !chat.isSavedMessages,
+              let text = forwardedLine(of: file, lineText: lineText(of: line), words: words, toSaved: false, manager: manager),
+              let forwardId = ForwardLine.newForwardId(),
+              let lineTag = ForwardLine.tagHex(forwardId: forwardId, index: ForwardLine.lineIndex) else {
+            if let caption = caption, line == nil {
+                return forward(file, caption: caption, to: chat, manager: manager, failed: failed, unprepared: unprepared,
+                               then: then)
+            }
+            defer { done() }
+            return forward(file, to: chat, manager: manager, failed: failed, unprepared: unprepared)
+        }
+        return forward(file, line: text, forwardId: forwardId, lineTag: lineTag, to: chat, manager: manager,
+                       failed: failed, unprepared: unprepared, then: done)
+    }
+
+    /// KHANDAQ (16.12.2026, docs/DESIGN-forward-multi.md 5.1): the file `file` with the line `text`, under the
+    /// forward tag of `forwardId` (a circle under its new tag that says so), and the line after it under `lineTag`:
+    /// to a person as the msgV3 text of that tag, in a group as the first text of ours after the file's offer. True
+    /// when the file went; `then` runs once, on the main queue, when the line went or will not, as
+    /// `forward(_:caption:)`'s. A photo or a video that cannot be cleaned does not go: `unprepared` hears of it with
+    /// `text`; `asFile`, the person's answer to the question that follows: it goes as it is, with its line.
+    @discardableResult
+    static func forward(_ file: OCTMessageAbstract, line text: String, forwardId: [UInt8], lineTag: String,
+                        to chat: OCTChat, manager: OCTManager, failed: ((String) -> Void)?,
+                        unprepared: Unprepared?, asFile: Bool = false, then done: @escaping () -> Void) -> Bool {
+        if let source = manager.objects.object(withUniqueIdentifier: file.chatUniqueIdentifier, for: .chat) as? OCTChat,
+           KhandaqCommunity.fileHold(of: file, in: source) != .none {
+            done()
+            return false
+        }
+        guard let prepared = preparedFile(of: file, asFile: asFile, unprepared: { unprepared?($0, text) }),
+              let fileTag = prepared.circleTag.map({ ForwardLine.forwardedCircle($0, forwardId: forwardId) })
+                ?? ForwardLine.tagHex(forwardId: forwardId, index: ForwardLine.fileIndex) else {
+            done()
+            return false
+        }
+        // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): a line that fits one message goes tied to its file and wakes
+        // nobody; the wake of the file says whom it names and its words (fn, fc). KHANDAQ (16.12.2026): a longer one
+        // wakes as any text, in a group too, and the wake of its file says nothing of it.
+        let wakesAsText = !MediaAlbum.captionFits(text)
+        if !wakesAsText, let said = ForwardHeaders.parseLine(text), let named = said.names.first {
+            OCTPushPreview.setForwardedName(named.name, words: said.words, forIdHex: fileTag)
+        }
+        guard chat.isGroup else {
+            defer { done() }
+            manager.files.sendFile(atPath: prepared.url.path, moveToUploads: true, replyHeader: nil, fileIdHex: fileTag,
+                                   to: chat) { _ in
+                failed?(String(localized: "group_file_send_failed"))
+            }
+            if MediaAlbum.captionFits(text) {
+                manager.chats.sendAlbumCaption(to: chat, text: text, messageIdHex: lineTag, successBlock: { _ in },
+                                               failureBlock: { _ in })
+            }
+            else {
+                // Longer than one message: its parts, the line no longer tied to the file.
+                sendPlainCaption(text, to: chat, manager: manager)
+            }
+            return true
+        }
+        let steps = GroupMediaBatch.Steps(stage: { _, _, staged, settled in
+            var settledOnce = false
+            let settle = {
+                DispatchQueue.main.async {
+                    guard !settledOnce else {
+                        return
+                    }
+                    settledOnce = true
+                    settled()
+                }
+            }
+            var refused = false
+            manager.groups.sendFile(atPath: prepared.url.path, to: chat, moveToUploads: true, replyHeader: nil, msgIdHex: fileTag,
+                                    offeredBlock: { _ in settle() },
+                                    successBlock: { _ in settle() },
+                                    failureBlock: { _ in
+                                        refused = true
+                                        failed?(String(localized: "group_file_send_failed"))
+                                        settle()
+                                    })
+            staged(refused ? .stopped : .staged)
+            if refused {
+                DispatchQueue.main.async(execute: done)
+            }
+        }, holdCaption: { words in
+            manager.groups.addHeldGroupCaption(withParts: groupCaptionParts(words), to: chat)
+        }, releaseCaption: { identifiers in
+            manager.groups.releaseHeldGroupMessages(withIdentifiers: identifiers, in: chat, wakeAway: wakesAsText)
+            done()
+        }, sendCaption: { words in
+            sendPlainCaption(words, to: chat, manager: manager)
+            done()
+        }, playSent: {})
+        GroupMediaBatch(count: 1, caption: text, replyHeader: nil, steps: steps).start()
+        return true
+    }
+
+    /// The steps that keep the file `file` in Saved Messages with its line, the note after its copy, under the forward
+    /// tag of a new forward id (a circle's new tag that says so); as savedSteps without a line to write (ours).
+    static func savedStepsWithLine(of file: OCTMessageAbstract, line: OCTMessageAbstract?, caption: OCTMessageAbstract?,
+                                   to chat: OCTChat, manager: OCTManager) -> [SavedMessagesQueue.Step]? {
+        let words = pictureWords(of: file, line: line, caption: caption)
+        guard let text = forwardedLine(of: file, lineText: lineText(of: line), words: words, toSaved: true, manager: manager),
+              let forwardId = ForwardLine.newForwardId(),
+              var steps = savedSteps(of: file, to: chat, manager: manager, forwardId: forwardId) else {
+            if let caption = caption, line == nil {
+                return savedSteps(of: file, caption: caption, to: chat, manager: manager)
+            }
+            return savedSteps(of: file, to: chat, manager: manager)
+        }
+        steps.append(.text {
+            if !chat.isInvalidated {
+                manager.objects.addSavedTextMessage(text, to: chat)
+            }
+        })
+        return steps
+    }
+
+    /// KHANDAQ (inbox #153): the words of a caption as a forward sends it: as the chat shows them, without the markup of
+    /// a reply and the removed emoji (task 27); nil when nothing is left.
+    static func captionWords(of caption: OCTMessageAbstract) -> String? {
+        guard !caption.isInvalidated, caption.messageText != nil, let body = MessageReplyHelper.plainBody(for: caption) else {
+            return nil
+        }
+        let words = EmojiRules.typed(body)
+        return EmojiRules.isBlank(words) ? nil : words
+    }
+
+    /// KHANDAQ (inbox #153): the steps that keep a photo or a video and its caption in Saved Messages: its copy, then the
+    /// caption as a note right after it; nil when the file cannot be kept.
+    static func savedSteps(of picture: OCTMessageAbstract, caption: OCTMessageAbstract, to chat: OCTChat,
+                           manager: OCTManager) -> [SavedMessagesQueue.Step]? {
+        guard var steps = savedSteps(of: picture, to: chat, manager: manager) else {
+            return nil
+        }
+        if let words = captionWords(of: caption) {
+            steps.append(.text {
+                if !chat.isInvalidated {
+                    manager.objects.addSavedTextMessage(words, to: chat)
+                }
+            })
+        }
+        return steps
     }
 
     /// The messages a forwarded text goes as: the header line, then the body, in parts that each fit one
@@ -919,42 +1328,95 @@ enum MessageForwarder {
         return name
     }
 
-    /// Persistent directory for files stored in Saved Messages (Tox never transfers these).
-    private static func savedFilesDirectory() -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let dir = base.appendingPathComponent("KhandaqSaved", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
-        return dir
-    }
-
-    private static func saveLocally(_ message: OCTMessageAbstract, to chat: OCTChat, manager: OCTManager) {
+    /// KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 4): the steps that keep `message` in Saved Messages, in
+    /// the turn of SavedMessagesQueue: its words, or a copy of its file made off the main thread; nil when nothing of
+    /// it can be kept. KHANDAQ (02.12.2026, inbox #113): a row of somebody else keeps whose it is, by the header of a
+    /// forward, and the group of a member's; one of ours goes without one and stays ours. `idHex`: the id a file is
+    /// kept under, an item's of an album kept as one (MediaAlbumActions).
+    static func savedSteps(of message: OCTMessageAbstract, to chat: OCTChat, manager: OCTManager,
+                           forwardId: [UInt8]? = nil, idHex: String? = nil) -> [SavedMessagesQueue.Step]? {
         if let raw = message.messageText?.text, !raw.isEmpty {
-            // KHANDAQ (#39): store the clean body, not the reply/mention wire markup.
-            // KHANDAQ (#iOS forward): also strip any "↪ Переслано от …" header so Saved copies aren't doubled.
-            manager.objects.addSavedTextMessage(
-                MessageReplyHelper.stripForwardedHeader(MessageReplyHelper.plainBody(for: message) ?? raw), to: chat)
-            return
+            guard let text = forwardedText(message, source: forwardSource(of: message, manager: manager), toSaved: true) else {
+                return nil
+            }
+            let words = text.header.map { $0 + "\n" + text.words } ?? text.words
+            return [.text {
+                if !chat.isInvalidated {
+                    manager.objects.addSavedTextMessage(words, to: chat)
+                }
+            }]
         }
-
         guard let file = message.messageFile,
               let path = file.filePath(),
-              FileManager.default.fileExists(atPath: path),
-              let dir = savedFilesDirectory() else {
+              FileManager.default.fileExists(atPath: path) else {
+            return nil
+        }
+        // KHANDAQ (16.12.2026): the name it came with when that is a plain name of a file, as a forward takes it.
+        let name = forwardFileName(for: file, diskPath: path)
+        let size = file.fileSize
+        let uti = file.fileUTI
+        // KHANDAQ (task 30, docs/VIDEO-MESSAGES.md section 6): a circle forwarded into Saved Messages is a new circle
+        // there, a new tag of its length and side, as a forward to anyone else.
+        let newCircle = VideoMessage.circleTag(of: message).flatMap { VideoMessage.newTagHex(durationMs: $0.durationMs, side: $0.side) }
+        // KHANDAQ (15.12.2026, inbox #171): kept with its line, under the tag of its forward (savedStepsWithLine).
+        let circleTag = idHex ?? forwardId.map { id in
+            newCircle.map { ForwardLine.forwardedCircle($0, forwardId: id) }
+                ?? ForwardLine.tagHex(forwardId: id, index: ForwardLine.fileIndex)
+        } ?? newCircle
+        return [.file(.path(path, move: false), named: name) { copy in
+            guard let copy = copy, !chat.isInvalidated else {
+                return
+            }
+            if let tag = circleTag {
+                manager.objects.addSavedFileMessage(withPath: copy, fileName: name, fileSize: size, fileUTI: uti,
+                                                    fileIdHex: tag, to: chat)
+            }
+            else {
+                manager.objects.addSavedFileMessage(withPath: copy, fileName: name, fileSize: size, fileUTI: uti, to: chat)
+            }
+        }]
+    }
+
+    /// Keeps `steps` in Saved Messages as one send: "Saving to Saved Messages" while it still copies after 1 s, and how
+    /// many of its files failed, over the key window.
+    /// KHANDAQ (task 14, docs/LARGE-FILES.md section 2): a file without room for its copy is refused at once, with the
+    /// room it needs.
+    static func keepInSaved(_ steps: [SavedMessagesQueue.Step]) {
+        let window = { UIApplication.shared.windows.first(where: { $0.isKeyWindow }) }
+        let roomy = SavedMessagesQueue.withRoom(steps)
+        if !roomy.refused.isEmpty, let shown = window() {
+            _ = AirToast.show(roomy.refused.joined(separator: "\n"), in: shown)
+        }
+        SavedMessagesQueue.shared.run(roomy.kept, slow: {
+            if let shown = window() {
+                _ = AirToast.show(String(localized: "air_saved_saving"), in: shown)
+            }
+        }, done: { count, failed in
+            if failed > 0, let shown = window() {
+                _ = AirToast.show(SavedMessagesQueue.failedText(failed: failed, of: count), in: shown)
+            }
+        })
+    }
+}
+
+extension UITableView {
+    /// Select begins or ends in a conversation. Its check mark takes width from every row, or gives it back, and the table
+    /// keeps the heights it measured in the width before: the rows are measured again in the width they get now, or a long
+    /// text or a voice note would run past its row, or leave a gap under it.
+    func airSetEditing(_ editing: Bool, animated: Bool) {
+        let changed = editing != isEditing
+        setEditing(editing, animated: animated)
+        // KHANDAQ (TF 143033): not while the source has another count of rows than the table was told: UIKit throws on an
+        // update that leaves them out. The reload that tells the table measures every row in its width then.
+        guard changed, holdsTheRowsOfItsSource else {
             return
         }
-
-        let originalName = (file.fileName?.isEmpty == false) ? file.fileName! : (path as NSString).lastPathComponent
-        let dest = dir.appendingPathComponent("\(UUID().uuidString)_\(originalName)")
-        guard (try? FileManager.default.copyItem(atPath: path, toPath: dest.path)) != nil else {
-            return
+        let measure = { self.performBatchUpdates(nil) }
+        if animated {
+            measure()
         }
-
-        manager.objects.addSavedFileMessage(withPath: dest.path,
-                                            fileName: originalName,
-                                            fileSize: file.fileSize,
-                                            fileUTI: file.fileUTI,
-                                            to: chat)
+        else {
+            UIView.performWithoutAnimation(measure)
+        }
     }
 }

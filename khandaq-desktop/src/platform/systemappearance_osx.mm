@@ -26,6 +26,16 @@
 bool SystemAppearance::prefersDark()
 {
     @autoreleasepool {
+        // KHANDAQ (SET-05, 13.12.2026): once a profile chose light or dark, NSApp carries that
+        // appearance of its own (setApplicationAppearance) and its effective appearance is the
+        // profile's: the system's is then the global AppleInterfaceStyle that System Settings
+        // writes (Dark, or none for light). The lock and the screens before a profile asked it
+        // and took the profile's mode for the system's.
+        if (NSApp != nil && [NSApp appearance] != nil) {
+            NSString* const style =
+                [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
+            return style != nil && [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame;
+        }
         // While the app follows the system, NSApp carries no appearance of its own, so its
         // effective appearance is the system's. Before NSApp exists the current one is the same.
         NSAppearance* appearance =
@@ -53,6 +63,19 @@ bool SystemAppearance::prefersReducedMotion()
     @autoreleasepool {
         return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
     }
+}
+
+bool SystemAppearance::prefersLessPower()
+{
+    if (qEnvironmentVariableIntValue("KHANDAQ_LOW_POWER") == 1) {
+        return true;
+    }
+    if (@available(macOS 12.0, *)) {
+        @autoreleasepool {
+            return [[NSProcessInfo processInfo] isLowPowerModeEnabled];
+        }
+    }
+    return false;
 }
 
 void SystemAppearance::setApplicationAppearance(Appearance appearance)

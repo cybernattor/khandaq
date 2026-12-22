@@ -29,10 +29,13 @@
 #include <QPointer>
 #include <QSet>
 
+#include <functional>
 #include <memory>
 
 class AirLocal;
 class Chat;
+class ChatBadgeBook;
+class ChatLogItem;
 class Core;
 class Friend;
 class FriendList;
@@ -64,6 +67,20 @@ public:
     static QString groupEntryId(const GroupId& groupId);
     /** Saved Messages: the notes to yourself. */
     static QString savedEntryId();
+    /**
+     * KHANDAQ (parity 28.11.2026): the words of the last entry as its row reads them; in a group,
+     * someone else's after the name they wrote it under (AirStrings::groupRowWords). Ours stand
+     * alone: the mark before them tells whose they are. KHANDAQ (K-01, 29.11.2026, inbox #72): one
+     * whose author nothing proved after "Author not confirmed", as the transcript names it. Public
+     * for the tests.
+     */
+    static QString rowWords(const ChatLogItem& item, bool named, const QString& words);
+    /**
+     * The mark of the row for our text at index (a ChatLogIdx) of log. KHANDAQ (30.11.2026): in a
+     * group the one the transcript shows (ChatWidget::statusOf): one check once it went, two once
+     * a member confirmed it, one for a private message to a member. Public for the tests.
+     */
+    static Air::Delivery ownTextDelivery(const IChatLog& log, size_t index, bool group);
 
     /** A conversation joined the list; changes in it update its row until it is destroyed. */
     void watchFriend(Friend& frnd, std::shared_ptr<IChatLog> chatLog);
@@ -76,7 +93,30 @@ public:
 
     /** Where the requests and invitations waiting for an answer are kept (E12). */
     void setLocal(AirLocal* local);
+    /**
+     * KHANDAQ (CNT-11, inbox #141): the name a member of a group (its key, upper case) is known by
+     * there now, without asking the database (ChatHistory::memberNameNow): a request a member sent
+     * before their name was known takes it from there (Air::requesterName). Empty for none.
+     */
+    using MemberNames = std::function<QString(const QString& groupKey, const QString& memberKey)>;
+    void setMemberNames(MemberNames names);
+    /**
+     * KHANDAQ (task 19 B, 03.12.2026): where the new reactions and the unread mentions of the chats
+     * are kept: the rows show them from its summaries, which cost no query (ChatBadgeBook).
+     */
+    void setBadges(ChatBadgeBook* book);
+    /**
+     * KHANDAQ (task 19 B, 03.12.2026): whether a message of the chat of entryId written at
+     * messageMs still counts as unread there: the chat has unread messages since it came.
+     */
+    bool unreadAt(const QString& entryId, qint64 messageMs) const;
     QVector<Air::Entry> entries();
+    /**
+     * KHANDAQ (inbox #81): the rows of these groups, in the order the list stands them (Air::build:
+     * the pinned row, the live ones, the others, each by its last activity); a group not in the
+     * list is left out. The conversation with a person names the first of them that shows them.
+     */
+    QVector<Air::Entry> groupsInListOrder(const QVector<GroupId>& groups);
     /**
      * The friend requests and group invitations waiting for an answer, as their cards: everything
      * the local store keeps but the ones being answered right now.
@@ -91,6 +131,11 @@ public:
     QVector<Air::MessageHit> search(const QString& query) const;
     Air::NetworkState networkState() const;
     /**
+     * KHANDAQ (NET-02, docs/NETWORK.md rule 48): the proxy switched on could not be used when the core was made, so
+     * the node holds its network until the profile opens again (Core::networkHeldFor).
+     */
+    bool networkHeld() const;
+    /**
      * KHANDAQ (0.2.57): whether this computer has a network, asked of the system now rather than
      * within 5 s: the band of no network goes by it. A change found is told as networkChanged, so
      * the line under the name follows at the same moment.
@@ -100,6 +145,11 @@ public:
     Air::Nodes nodes() const;
     /** The network part of the log for support (NetworkDiagnostics::supportReport). */
     QString networkReport() const;
+    /**
+     * KHANDAQ (28.11.2026, C10): the text of "Copy diagnostics" in Settings, Network
+     * (NetworkDiagnostics::diagnosticsReport), as the node and this computer say it now.
+     */
+    QString networkDiagnostics() const;
 #ifdef KHANDAQ_SCREENSHOT_HOOK
     /**
      * The walk runs where the computer always has a network: this makes the node read it as gone,
@@ -116,6 +166,24 @@ public:
 
     /** A message or a file arrived in a conversation that is not in front of the user. */
     void noteUnread(const QString& entryId);
+    /** KHANDAQ (GRP-09): how many arrived in the conversation as its row counts them; 0 for none. */
+    int unreadCount(const QString& entryId) const;
+    /** KHANDAQ (task 31): whether any conversation has unread messages: the tray's mark stands for them. */
+    bool anyUnread() const;
+    /**
+     * KHANDAQ (GRP-09, 10.12.2026): count of those it counts are read now (the messages of a
+     * member hidden here, docs/DESIGN-group-mentions-hidden.md 3.3 rule 2); with none left, the row
+     * has no unread messages any more.
+     */
+    void dropUnread(const QString& entryId, int count);
+    /**
+     * KHANDAQ (task 31, the audit of MSG-34, 2i): a message of theirs at messageMs went from the
+     * history alone, its conversation's log had not loaded it. A row that counts it loses it as
+     * one loaded does (unreadAt, dropUnread); a row not here yet (the start sweeps before the rows
+     * come) loses it from the count the profile keeps, which the row takes when it comes
+     * (restoreUnread). True when it counted.
+     */
+    bool dropKeptUnread(const QString& entryId, qint64 messageMs);
     /**
      * KHANDAQ (beta ideas 2026-11-20): what arrived while a conversation was not in front, as its
      * row counts it, taken as it opens (Widget::openDialog): the count starts again from none.
@@ -123,6 +191,13 @@ public:
      * given, takes when the first of them came.
      */
     int takeUnread(const QString& entryId, bool hasEvent, QDateTime* since = nullptr);
+    /**
+     * KHANDAQ (parity 28.11.2026): the counts are kept in the local store as they change, and a
+     * conversation that comes to the list with one kept counts it again, its flag up. Before the
+     * profile closes, the counts of the conversations whose flag went down since the list was
+     * last built go, as that build would drop them (unreadFor).
+     */
+    void settleUnread();
     void setTyping(const ToxPk& publicKey, bool typing);
     /**
      * KHANDAQ (beta ideas 2026-11-20): the words in the message field of a conversation, typed and
@@ -153,7 +228,13 @@ private:
     struct Conversation
     {
         bool hasItem = false;
+        /** When the last item came, which places the row among the others. */
         QDateTime lastTime;
+        /**
+         * KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md 2.4): the moment its bubble shows
+         * (shownTime), which the row says: a text of a person that came late, when it was sent.
+         */
+        QDateTime shownTime;
         QString preview;
         Air::Delivery delivery = Air::Delivery::None;
         /** The last item is our own message still waiting for its receipt. */
@@ -171,13 +252,19 @@ private:
     /** When the request of a contact made by accepting it came, in seconds since 1970; else 0. */
     qint64 askedSeconds(const ToxPk& publicKey) const;
     Conversation read(const IChatLog& log, bool group) const;
+    /** nodeOnline: whether our own node is online (Air::nodeOnline); if not, no presence shows. */
     Air::Entry friendEntry(Friend& frnd, const IChatLog* log, qint64 nowSeconds, bool settling,
-                           const QSet<QString>& favorites);
+                           bool nodeOnline, const QSet<QString>& favorites);
     Air::Entry groupEntry(Group& group, const IChatLog* log, const QSet<QString>& favorites);
     Air::Entry savedEntry(const QSet<QString>& favorites) const;
     /** A draft comes before what was said last; the person typing to us comes before it. */
     void showDraft(Air::Entry& entry) const;
+    /** KHANDAQ (task 19 B, 03.12.2026): the marks of the chat of chatKey on its row. */
+    void showBadges(Air::Entry& entry, const QString& chatKey) const;
     int unreadFor(const QString& entryId, bool hasEvent);
+    /** KHANDAQ (parity 28.11.2026): the count of the conversation, as kept in the local store. */
+    void restoreUnread(const QString& entryId);
+    void keepUnread(const QString& entryId);
     QString timeText(const QDateTime& when) const;
     bool networkReachable() const;
     void reloadAvatar(const ToxPk& publicKey);
@@ -186,6 +273,8 @@ private:
     void onFriendLastSeen(uint32_t friendNumber, const QDateTime& when);
     void onSelfLink(int toxConnection);
     void onRelays(int count);
+    /** KHANDAQ (28.11.2026, C5): the restricted-network mode came or went (Core). */
+    void onRestricted(bool restricted);
     /** While the node is not linked, looks again whether the computer has a network. */
     void watchReachability();
 
@@ -195,6 +284,8 @@ private:
     FriendList& friendList;
     GroupList& groupList;
     QPointer<AirLocal> local;
+    MemberNames memberNames;
+    QPointer<ChatBadgeBook> badges;
     /** The cards being answered: request ids. */
     QSet<QString> hiddenRequests;
 
@@ -213,6 +304,8 @@ private:
 
     int selfLink = 0;
     int relays = 0;
+    /** KHANDAQ (28.11.2026, C5): the network at hand let nothing through for 3 minutes. */
+    bool restrictedNetwork = false;
     QElapsedTimer linkedFor;
 
     mutable QElapsedTimer reachabilityAge;

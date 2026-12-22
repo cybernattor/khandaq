@@ -23,42 +23,33 @@
         <item quantity="other">%1$d contacts online will be asked to let you in. Open groups only.</item>
     </plurals>
     <!-- Advanced settings rows (stage 3b): titles and summaries in plain words, for the keys of pref_general.xml -->
-    <string name="air_pref_font_size_title">Text size in conversations</string>
-    <string name="air_pref_font_size_summary">The size of message text in conversations. The rest of Khandaq follows the text size set on the phone.</string>
     <string name="air_pref_incognito_title">Incognito keyboard</string>
     <string name="air_pref_incognito_summary">Asks the keyboard not to learn from what you type in messages. Whether it does is up to the keyboard.</string>
     <string name="air_pref_screenshots_title">Block screenshots</string>
     <string name="air_pref_screenshots_summary">The chat list, conversations and calls stay out of screenshots and screen recordings, and recent apps show them blank.</string>
     <string name="air_pref_page_size_title">Messages per page</string>
     <string name="air_pref_page_size_summary">A conversation shows this many messages at a time, and earlier ones are a tap away. 0 shows them all at once, which can be slow in a long conversation.</string>
-    <string name="air_pref_group_notes_title">Show who joins and leaves</string>
-    <string name="air_pref_group_notes_summary">In group conversations, a line says when someone joins, leaves or changes their name.</string>
-    <string name="air_pref_irc_name_1_title">First hidden IRC name</string>
-    <string name="air_pref_irc_name_2_title">Second hidden IRC name</string>
-    <string name="air_pref_irc_name_3_title">Third hidden IRC name</string>
-    <string name="air_pref_irc_name_1_summary">In a group with an IRC bridge, the messages it relays from this name are hidden. Leave empty if you do not use one.</string>
-    <string name="air_pref_irc_name_more_summary">Another name to hide, or leave empty.</string>
-    <string name="air_pref_accept_pictures_title">Accept pictures automatically</string>
-    <string name="air_pref_accept_pictures_summary">Pictures up to 12 MB download without asking.</string>
-    <string name="air_pref_accept_videos_title">Accept videos automatically</string>
-    <string name="air_pref_accept_videos_summary">Videos up to 200 MB download without asking.</string>
-    <string name="air_pref_accept_files_title">Accept all files automatically</string>
-    <string name="air_pref_accept_files_summary">Any file up to 200 MB downloads without asking, which takes storage and data.</string>
+    <string name="air_pref_group_notes_title">Group system messages</string>
+    <string name="air_pref_group_notes_summary">Who joined, left or changed their name</string>
+    <!-- Parity X-2 (PARITY-settings.md, Data and storage, row 1): the line under Download attachments -->
+    <string name="air_settings_attachments_note">Files that do not download by themselves wait for Accept in the chat.</string>
     <string name="air_pref_share_in_title">Sharing from other apps</string>
     <string name="air_pref_share_in_summary">Lets you send photos and files to a conversation from the Share menu of another app.</string>
     <string name="air_pref_open_out_title">Open files in other apps</string>
     <string name="air_pref_open_out_summary">A received file opens straight in another app, without being saved to the phone first. A harmful app could then also read other files that Khandaq keeps encrypted.</string>
     <string name="air_pref_screen_off_title">Screen off at your ear</string>
     <string name="air_pref_screen_off_summary">In a voice call the screen turns off while the phone is at your ear. If it then does not come back on, turn this off: the screen only goes blank instead.</string>
+    <string name="air_pref_echo_title">Echo cancellation</string>
+    <string name="air_pref_echo_summary">Takes the sound of your speaker out of your microphone, so the other side does not hear itself. Applies from the next call.</string>
     <string name="air_pref_auto_level_title">Automatic microphone level</string>
-    <string name="air_pref_auto_level_summary">Raises a quiet voice automatically in calls. If calls sound distorted, turn this off.</string>
+    <string name="air_pref_auto_level_summary">Raises a quiet voice automatically in calls. If calls sound distorted, turn this off. Applies from the next call.</string>
     <string name="air_pref_mic_boost_title">Microphone boost</string>
     <string name="air_pref_mic_boost_summary">Makes your voice louder in calls when your microphone is quiet. 1 means no boost.</string>
     <string name="air_pref_boost_lowers_title">Boost lowers the volume</string>
     <string name="air_pref_boost_lowers_summary">For a microphone that is too loud: the boost above then makes your voice quieter instead of louder.</string>
-    <string name="air_pref_noise_title">Reduce background noise</string>
-    <string name="air_pref_noise_summary">Filters background noise, such as traffic or a fan, out of your voice in calls. Uses a little more battery.</string>
-    <string name="air_pref_call_quality_title">Call sound quality</string>
+    <string name="air_pref_noise_title">Noise reduction</string>
+    <string name="air_pref_noise_summary">Filters background noise, such as traffic or a fan, out of your voice in calls. Uses a little more battery. Applies from the next call.</string>
+    <string name="air_pref_call_quality_title">Audio quality</string>
     <string name="air_pref_call_quality_summary">Higher quality sounds clearer and uses more data. Applies from the next call.</string>
     <string name="air_pref_swap_colours_title">Swap camera colours</string>
     <string name="air_pref_swap_colours_summary">If your video comes out in the wrong colours, such as blue skin, switch this the other way.</string>
@@ -76,24 +67,72 @@
     <string name="air_pref_camera_fps_summary">Asks the camera for 15 frames per second. On some phones Khandaq may then close when the camera starts.</string>
     <string name="air_pref_direct_only_title">Direct connections only</string>
     <string name="air_pref_direct_only_summary">Khandaq connects only directly, never through a relay, so contacts on networks that block direct paths cannot be reached. Applies the next time Khandaq starts.</string>
+    <string name="air_pref_udp_title">Use UDP</string>
+    <string name="air_pref_ipv6_title">Use IPv6</string>
+    <string name="air_pref_lan_title">Find contacts on the local network</string>
+    <string name="air_pref_network_next_start">Applies the next time Khandaq starts.</string>
+    <string name="air_pref_udp_proxy">Off while a proxy is set: a proxy carries TCP only.</string>
     <string name="air_pref_tor_title">Connect through Tor</string>
     <string name="air_pref_tor_summary">Your traffic goes through the Tor network, so contacts do not see your internet address. It needs the Orbot app, is slower, and applies the next time Khandaq starts.</string>
+    <!-- KHANDAQ (RU 2026-11, C7): the user's own SOCKS5 proxy (SocksProxy) -->
+    <string name="air_pref_own_proxy_title">Connect through your own proxy</string>
+    <!-- Parity X-2 (PARITY-settings.md, Network, row 5): its choices SOCKS5 and HTTP are the same in every language -->
+    <string name="air_pref_own_proxy_type_title">Proxy type</string>
+    <string name="air_pref_own_proxy_summary">Khandaq connects through a proxy you run, such as the local port of v2rayNG, NekoBox or Hiddify, and then only by relays. The proxy must not ask for a password. Applies the next time Khandaq starts.</string>
+    <string name="air_pref_own_proxy_host_title">Proxy address</string>
+    <string name="air_pref_own_proxy_host_summary">An IP address, such as 127.0.0.1 for an app on this phone. A name is not accepted: looking it up would go past the proxy.</string>
+    <string name="air_pref_own_proxy_port_title">Proxy port</string>
+    <string name="air_pref_own_proxy_port_summary">The port the proxy app shows, from 1 to 65535.</string>
+    <string name="air_pref_own_proxy_needs_address">Enter the address of the proxy first: an IP address, such as 127.0.0.1.</string>
+    <string name="air_pref_own_proxy_bad_host">That is not an IP address. Enter one such as 127.0.0.1 or ::1: a name is not accepted, because looking it up would go past the proxy.</string>
+    <string name="air_pref_own_proxy_bad_port">Enter a port from 1 to 65535.</string>
+    <string name="air_pref_own_proxy_tor_on">Tor is on. Khandaq connects through one proxy at a time: turn Tor off first.</string>
+    <string name="air_pref_tor_own_proxy_on">Your own proxy is on. Khandaq connects through one proxy at a time: turn it off first.</string>
+    <string name="air_pref_direct_only_proxy_on">Tor or your own proxy is on. Through a proxy Khandaq connects only through a relay, never directly: turn the proxy off first.</string>
+    <string name="air_pref_proxy_direct_only_on">“Direct connections only” is on. Through a proxy Khandaq connects only through a relay, never directly: turn it off first.</string>
+    <!-- KHANDAQ (task 45, NET-08; docs/NETWORK.md rules 53 to 61): the person's own bootstrap nodes, Network, row 6 -->
+    <string name="air_own_nodes_title">Bootstrap nodes</string>
+    <string name="air_own_nodes_value_built_in">Built-in</string>
+    <string name="air_own_nodes_value_yours_first">Yours, then built-in</string>
+    <string name="air_own_nodes_value_yours_only">Yours only</string>
+    <string name="air_own_nodes_note">Khandaq enters the Tox network through your nodes before the built-in ones. Once in, it talks to other nodes and to your contacts\' relays, as Tox does.</string>
+    <string name="air_own_nodes_only_mine">Only my nodes</string>
+    <string name="air_own_nodes_only_mine_line">Khandaq enters the network only through your nodes, never through the built-in ones. If none of yours answers, Khandaq stays offline. Applies the next time Khandaq starts.</string>
+    <string name="air_own_nodes_add">Add a node</string>
+    <string name="air_own_nodes_address">Address</string>
+    <string name="air_own_nodes_address_hint">IPv4, IPv6 or a name</string>
+    <string name="air_own_nodes_port">Port</string>
+    <string name="air_own_nodes_key">Public key</string>
+    <string name="air_own_nodes_key_hint">64 characters, 0 to 9 and A to F</string>
+    <string name="air_own_nodes_tcp_port">TCP port</string>
+    <string name="air_own_nodes_tcp_port_hint">Empty: the same as Port</string>
+    <string name="air_own_nodes_bad_address">Enter an IP address or a name, such as 203.0.113.5 or node.example.org.</string>
+    <string name="air_own_nodes_address_name">Through your own proxy, enter an IP address: a name would be looked up past the proxy.</string>
+    <string name="air_own_nodes_bad_port">Enter a port from 1 to 65535.</string>
+    <string name="air_own_nodes_bad_key">Enter the key: 64 characters, 0 to 9 and A to F.</string>
+    <string name="air_own_nodes_same">This node is already in the list.</string>
+    <string name="air_own_nodes_full">Up to 8 nodes. Delete one to add another.</string>
+    <string name="air_own_nodes_state_connected">Connected</string>
+    <string name="air_own_nodes_state_trying">Connecting</string>
+    <string name="air_own_nodes_state_no_answer">Does not answer</string>
+    <string name="air_own_nodes_state_name_not_found">Name not found</string>
+    <string name="air_own_nodes_state_udp">Used for UDP</string>
+    <string name="air_own_nodes_state_ipv6_off">Not used: IPv6 is off.</string>
+    <string name="air_own_nodes_state_name_proxy">Not used: a name does not go through your own proxy.</string>
+    <string name="air_own_nodes_delete_question">Delete this node?</string>
+    <string name="air_own_nodes_delete_last_question">Delete your last node? Khandaq goes back to the built-in nodes.</string>
+    <string name="air_own_nodes_none_answers">None of your nodes answers, and Khandaq uses only them. Check the nodes or turn off Only my nodes.</string>
     <string name="air_pref_start_after_restart_title">Start after a restart</string>
     <string name="air_pref_start_after_restart_summary">Opens Khandaq after the phone restarts, on Android 9 and earlier. Android 10 and later do not allow it: open Khandaq once after a restart.</string>
+    <!-- KHANDAQ (task 19C, SYS-04): Advanced > System, the battery exemption asked for again. -->
+    <string name="air_pref_background_work">Work in the background</string>
+    <string name="air_pref_background_work_on">Allowed: new messages come in at once.</string>
+    <string name="air_pref_background_work_off">Android may pause Khandaq to save battery, and new messages then come in later.</string>
     <!-- The shown choices of the Advanced lists; their stored values stay the arrays of strings.xml -->
-    <string-array name="air_pref_font_size_entries">
-        <item>Smallest</item>
-        <item>Small</item>
-        <item>Default</item>
-        <item>Large</item>
-        <item>Larger</item>
-        <item>Very large</item>
-        <item>Largest</item>
-    </string-array>
     <string-array name="air_pref_call_quality_entries">
-        <item>Low</item>
-        <item>Normal</item>
         <item>High</item>
+        <item>Medium</item>
+        <item>Low</item>
     </string-array>
     <string-array name="air_pref_picture_format_entries">
         <item>Standard</item>
@@ -102,10 +141,32 @@
     <string-array name="air_pref_resolution_entries">
         <item>Standard</item>
         <item>HD</item>
-        <item>Full HD</item>
     </string-array>
     <!-- Testers' ideas (0.2.67): Settings > Privacy, what this phone tells others; the desktop's words for typing -->
     <string name="air_privacy_read_receipts">Send read receipts</string>
     <string name="air_privacy_read_receipts_note">Turned off, others don\'t see that you have read their messages.</string>
     <string name="air_privacy_typing">Show that I\'m typing</string>
+    <!-- PRS-02, docs/DESIGN-online-badge.md sections 6 and 8: a request the other Khandaq apps honour. The note stands
+         under the setting whatever is chosen. -->
+    <string name="air_privacy_online_seen">Who sees that I\'m online</string>
+    <string name="air_privacy_online_seen_everyone">Everyone</string>
+    <string name="air_privacy_online_seen_contacts">My contacts</string>
+    <string name="air_privacy_online_seen_nobody">Nobody</string>
+    <string name="air_privacy_online_seen_note">Khandaq apps of your contacts and group members won\'t show that you\'re online. Your contacts still see when their messages reach you, and older versions of Khandaq and other Tox apps may still show it. It is mutual: you won\'t see when the people you hide it from are online either.</string>
+    <!-- KHANDAQ (task 19C, SET-07): Settings, Language, the first choice: the phone's language, in the theme's words. -->
+    <string name="air_settings_language_system">Match system</string>
+    <!-- KHANDAQ (task 19C, G-28): sections of Settings that open a screen each (design/DESIGN.md); Debugging only in debug builds. -->
+    <string name="air_settings_data_storage">Data and storage</string>
+    <string name="air_settings_calls">Calls</string>
+    <string name="air_settings_startup">Startup</string>
+    <string name="air_settings_help">Help</string>
+    <string name="air_settings_debug">Debugging</string>
+    <!-- KHANDAQ (task 18, A6): Settings, Notifications, Notification content: the four levels of DESIGN-spaces.md 9.2, in the desktop's words, and what No text says of a file. -->
+    <string name="air_settings_notify_level">Notification content</string>
+    <string name="air_notify_level_off">Off</string>
+    <string name="air_notify_level_no_text">No text</string>
+    <string name="air_notify_level_no_sender">No sender name</string>
+    <string name="air_notify_level_normal">Normal</string>
+    <string name="air_settings_notify_level_note">No text names who wrote and keeps the words out. No sender name shows the words without the name, the group or the photo, though the words themselves can tell who wrote them. Off shows nothing for this profile.</string>
+    <string name="air_notify_new_file">New file</string>
 </resources>

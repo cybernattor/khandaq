@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
@@ -32,6 +34,18 @@
 				<string>org.khandaq.tox-profile</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeIconFiles</key>
+			<array/>
+			<key>CFBundleTypeName</key>
+			<string>Khandaq backup</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.khandaq.backup</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>${EXECUTABLE_NAME}</string>
@@ -43,10 +57,43 @@
 	<string>6.0</string>
 	<key>CFBundleLocalizations</key>
 	<array>
-		<string>en</string>
 		<string>ru</string>
+		<string>en</string>
 		<string>ar</string>
+		<string>tr</string>
+		<string>id</string>
+		<string>ms</string>
+		<string>ur</string>
+		<string>fa</string>
+		<string>hi</string>
+		<string>bn</string>
+		<string>uz</string>
+		<string>kk</string>
+		<string>ky</string>
+		<string>tg</string>
+		<string>az</string>
+		<string>tk</string>
+		<string>uk</string>
+		<string>bs</string>
+		<string>sq</string>
+		<string>fr</string>
+		<string>de</string>
+		<string>es</string>
+		<string>pt</string>
+		<string>it</string>
+		<string>nl</string>
+		<string>sw</string>
+		<string>am</string>
+		<string>so</string>
+		<string>ha</string>
+		<string>ps</string>
 		<string>zh</string>
+		<string>ja</string>
+		<string>ku</string>
+		<string>pa-Arab</string>
+		<string>sd</string>
+		<string>ug</string>
+		<string>yo</string>
 	</array>
 	<key>CFBundleName</key>
 	<string>Khandaq</string>
@@ -83,6 +130,8 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>KhandaqKeychainPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
 	<key>KhandaqPushRelayAuthSecret</key>
 	<string>$(KHANDAQ_PUSH_AUTH_SECRET)</string>
 	<key>LSApplicationCategoryType</key>
@@ -142,11 +191,20 @@
 		<string>IBMPlexSansArabic-Medium.ttf</string>
 		<string>IBMPlexSansArabic-Regular.ttf</string>
 		<string>IBMPlexSansArabic-SemiBold.ttf</string>
+		<string>NotoNaskhArabic-Regular.ttf</string>
+		<string>NotoNaskhArabic-SemiBold.ttf</string>
 	</array>
 	<key>UIDesignRequiresCompatibility</key>
 	<true/>
-	<key>UILaunchStoryboardName</key>
-	<string>Launch Screen</string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+		<key>UIImageName</key>
+		<string>launch-tile</string>
+		<key>UIImageRespectsSafeAreaInsets</key>
+		<false/>
+	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>armv7</string>
@@ -163,6 +221,43 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Khandaq appearance</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.khandaq.appearance</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>khandaq-appearance</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Khandaq backup</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.khandaq.backup</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>kbk</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>

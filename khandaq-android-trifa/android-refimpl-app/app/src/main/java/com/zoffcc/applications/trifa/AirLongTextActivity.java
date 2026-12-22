@@ -18,13 +18,16 @@ import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.luseen.autolinklibrary.AutoLinkMode;
 import com.luseen.autolinklibrary.EmojiTextViewLinks;
 import com.zoffcc.applications.sorm.GroupMessage;
 import com.zoffcc.applications.sorm.Message;
 
 import org.khandaq.messenger.R;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,7 +38,8 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.TOXURL_PATTERN;
  * by Read more under the entry. The text is read from the database by the message's id, off the main thread, so
  * the screen also comes back after the system has ended the app behind it. It is laid out in pieces in a list,
  * which lays out only the pieces on the screen, however long the text. Links open as in the conversation; Copy
- * takes the whole text.
+ * takes the whole text. KHANDAQ (task 19C, SET-14): it also shows the licences of the software the app is made with,
+ * from its own assets, so Settings > About > Licenses works offline, as on iOS.
  */
 public final class AirLongTextActivity extends AirScreenActivity
 {
@@ -47,6 +51,9 @@ public final class AirLongTextActivity extends AirScreenActivity
     static final int KIND_DIRECT = 1;
     /** A message of a group: a GroupMessage row. */
     static final int KIND_GROUP = 2;
+    /** The licences of the software the app is made with: the asset LICENSES_ASSET. */
+    static final int KIND_LICENSES = 3;
+    static final String LICENSES_ASSET = "licenses.txt";
 
     private final Pieces pieces = new Pieces();
     private TextView copy;
@@ -61,10 +68,17 @@ public final class AirLongTextActivity extends AirScreenActivity
         context.startActivity(intent);
     }
 
+    /** Settings > About > Licenses. */
+    static void openLicenses(final Context context)
+    {
+        open(context, KIND_LICENSES, 0L);
+    }
+
     @Override
     protected int screenTitle()
     {
-        return R.string.air_long_text_title;
+        return getIntent().getIntExtra(EXTRA_KIND, 0) == KIND_LICENSES ? R.string.Aboutpage_opensource
+                                                                        : R.string.air_long_text_title;
     }
 
     @Override
@@ -116,10 +130,17 @@ public final class AirLongTextActivity extends AirScreenActivity
         copy.setEnabled(true);
     }
 
-    /** The text the entry of the message shows the start of, or null when the message cannot be read. */
+    /**
+     * The text the entry of the message shows the start of, or the licences; null when the message or the asset
+     * cannot be read.
+     */
     @Nullable
     private static String readText(final Context context, final int kind, final long messageId)
     {
+        if (kind == KIND_LICENSES)
+        {
+            return readAsset(context, LICENSES_ASSET);
+        }
         if (TrifaToxService.orma == null || messageId < 0)
         {
             return null;
@@ -133,7 +154,8 @@ public final class AirLongTextActivity extends AirScreenActivity
                 {
                     return null;
                 }
-                return MessageReplyHelper.parse(rows.get(0).text).bodyText;
+                // KHANDAQ (task 27, docs/DESIGN-emoji.md): the words as drawn, without the emoji the rules hide.
+                return KhandaqEmojiShown.line(context, MessageReplyHelper.parse(rows.get(0).text).bodyText);
             }
             if (kind == KIND_GROUP)
             {
@@ -142,8 +164,8 @@ public final class AirLongTextActivity extends AirScreenActivity
                 {
                     return null;
                 }
-                return GroupMentionHelper.parse(GroupMessageLayoutHelper.displayTextForMessage(context, rows.get(0)))
-                        .bodyText;
+                return KhandaqEmojiShown.line(context, GroupMentionHelper.parse(
+                        GroupMessageLayoutHelper.displayTextForMessage(context, rows.get(0))).bodyText);
             }
         }
         catch (Exception e)
@@ -151,6 +173,28 @@ public final class AirLongTextActivity extends AirScreenActivity
             Log.w(TAG, "readText:EE:" + e.getMessage());
         }
         return null;
+    }
+
+    /** A text asset of the app in UTF-8, or null when it cannot be read. */
+    @Nullable
+    private static String readAsset(final Context context, final String name)
+    {
+        try (InputStream in = context.getAssets().open(name))
+        {
+            final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            final byte[] buffer = new byte[16 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1)
+            {
+                bytes.write(buffer, 0, read);
+            }
+            return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+        }
+        catch (IOException e)
+        {
+            Log.w(TAG, "readAsset:EE:" + e.getMessage());
+            return null;
+        }
     }
 
     private void copyText()
@@ -178,24 +222,26 @@ public final class AirLongTextActivity extends AirScreenActivity
         }
     }
 
-    private static void openLink(final Context context, final AutoLinkMode mode, final String matched)
+    /**
+     * A view for a piece of a text, in the body face of an entry, at the size picked in the app's settings; its links
+     * open after their question. The words of an earlier version of a message are drawn in it too (AirEditHistory).
+     */
+    static EmojiTextViewLinks pieceView(final Context context)
     {
-        final String link = matched.replaceFirst("^\\s", "");
-        if (mode == AutoLinkMode.MODE_URL)
-        {
-            AirLinkQuestion.openLink(context, link);
-        }
-        else if (mode == AutoLinkMode.MODE_EMAIL)
-        {
-            AirLinkQuestion.writeEmail(context, link);
-        }
-        else if (mode == AutoLinkMode.MODE_CUSTOM)
-        {
-            AirLinkQuestion.requestContact(context, link);
-        }
+        final EmojiTextViewLinks text = new EmojiTextViewLinks(context);
+        text.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                                           ViewGroup.LayoutParams.WRAP_CONTENT));
+        AirTranscript.bodyFace(text);
+        AirTranscript.bodySize(text, null);
+        text.setCustomRegex(TOXURL_PATTERN);
+        text.addAutoLinkMode(ChatLinkModes.words());
+        text.setAutoLinkOnClickListener((mode, matched) -> AirLinkQuestion.open(context, mode, matched));
+        // KHANDAQ (X-6, section 5): a quote line in the second ink of the page, code on the plate of a bubble.
+        text.setFormatInks(AirUi.color(context, R.color.kq_ink_2), AirUi.color(context, R.color.kq_bubble_other_plate));
+        return text;
     }
 
-    /** The pieces of the text, each in the body face of an entry, at the size picked in the app's settings. */
+    /** The pieces of the text ({@link #pieceView}). */
     private static final class Pieces extends RecyclerView.Adapter<PieceHolder>
     {
         private final List<String> parts = new ArrayList<>();
@@ -218,6 +264,8 @@ public final class AirLongTextActivity extends AirScreenActivity
         @Override
         public void onBindViewHolder(@NonNull final PieceHolder holder, final int position)
         {
+            // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 2): the whole words, formatted as in the bubble.
+            holder.text.formatNextWords(null);
             holder.text.setAutoLinkText(parts.get(position));
         }
 
@@ -234,15 +282,8 @@ public final class AirLongTextActivity extends AirScreenActivity
 
         PieceHolder(final Context context)
         {
-            super(new EmojiTextViewLinks(context));
+            super(pieceView(context));
             text = (EmojiTextViewLinks) itemView;
-            text.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                                                               ViewGroup.LayoutParams.WRAP_CONTENT));
-            AirTranscript.bodyFace(text);
-            AirTranscript.bodySize(text, null);
-            text.setCustomRegex(TOXURL_PATTERN);
-            text.addAutoLinkMode(AutoLinkMode.MODE_URL, AutoLinkMode.MODE_EMAIL, AutoLinkMode.MODE_CUSTOM);
-            text.setAutoLinkOnClickListener((mode, matched) -> openLink(context, mode, matched));
         }
     }
 }

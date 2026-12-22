@@ -565,12 +565,12 @@ public class GroupMessageTombstonesTest
         assertBefore(live, "HelperMessageDelete.isDeletedGroupText(", "change_msg_notification(");
 
         // The history of the group's members and the relay's both come through here.
-        final String history = bare(body(helper, "static void group_message_add_from_sync(final String group_identifier,"));
+        final String history = bare(body(helper, "static boolean group_message_add_from_sync(final String group_identifier,"));
         assertBefore(history, "HelperMessageDelete.isDeletedGroupText(group_identifier,peer_pubkey,message_id,message)",
                      "find_group_message_by_msgid_and_text(");
         assertTrue(bare(code("MainActivity.java")).contains("group_message_add_from_sync(real_conference_id,"));
 
-        final String historyFile = bare(body(helper, "private static void group_file_add_from_sync("));
+        final String historyFile = bare(body(helper, "private static boolean group_file_add_from_sync("));
         assertBefore(historyFile, "HelperMessageDelete.isDeletedGroupFile(group_identifier,original_sender_peerpubkey,"
                                   + "message_id_hash)", "ngc_incoming_download_allowed(");
 

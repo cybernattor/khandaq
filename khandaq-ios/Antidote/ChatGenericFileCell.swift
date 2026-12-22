@@ -5,11 +5,11 @@
 import UIKit
 import SnapKit
 
-/// A file, a photo or a video, or a voice note as an entry of the transcript (redesign stage 3, E8):
-/// the time column and the author as for a text (AirEntryFrame), then the attachment. A photo or a
-/// video shows its preview with the caption under it; a file shows its name and size, and while it
-/// moves the bar, what is left and the actions (AirFileRowView); a voice note shows its play button, its wave
-/// and its length. Our own entries carry the status mark at the far end. ChatIncomingFileCell and
+/// A file, a photo or a video, or a voice note as an entry of the log (redesign stage 3, E8): a bubble as that of a text
+/// (AirBubbleEntry) with the attachment in it. The preview of a photo or a video fills the bubble with the caption under
+/// it; a file shows its name and size, and while it moves the bar, what is left and the actions (AirFileRowView); a voice
+/// note shows its play button, its wave and its length. The time, and the status mark of our own entries, end the caption,
+/// stand over a picture that has nothing under it, or beside the lowest line of a file. ChatIncomingFileCell and
 /// ChatOutgoingFileCell only say which way the file goes.
 class ChatGenericFileCell: ChatMovableDateCell {
     /// The preview of a photo or a video.
@@ -17,29 +17,50 @@ class ChatGenericFileCell: ChatMovableDateCell {
     /// The name, the size and the transfer of a file; under a preview, the transfer alone.
     var fileRow: AirFileRowView!
     var voiceMessageView: ChatVoiceMessageView!
-    // KHANDAQ: the caption sent with a photo, shown under it in the same entry.
-    var captionLabel: UILabel!
-    // KHANDAQ (#192, 0.2.61): the reactions under the attachment, as chips.
-    var reactionsView: AirReactionChipsView!
-    var onReactionsTap: (() -> Void)?
 
-    let entry = AirEntryFrame()
-    /// The attachment, top to bottom: the preview or the voice note, the file row (under them, only the
-    /// transfer), the caption and the reactions. A hidden part takes no room.
-    private let body = UIStackView()
-    private let previewHolder = UIView()
-    private let videoBadge = UIView()
-    private let videoBadgeLabel = UILabel()
+    /// The bubble, its meta, its reactions and its author's tile.
+    let entry = AirBubbleEntry()
+    /// The player and the file row, between the paddings of the bubble.
+    private var fileBody: AirFileBodyView!
+    private var showsPreview = false
+    private var shownCaption: String?
+    /// KHANDAQ (redesign v2, C05): a video's length with the play glyph before it (AirMediaLengthView).
+    private let videoBadge = AirMediaLengthView()
     private lazy var summaryElement = ChatFileEntryElement(cell: self)
+    /// The delegate of the tap of the file row (the recognizer keeps its delegate weakly).
+    private let fileRowTapFilter = ChatFileRowTapFilter()
     private var fileModel: ChatGenericFileCellModel?
-    /// The height of the first line of the body, for the time column and the mark.
-    private var firstLine: CGFloat = 0
     private var personName: String?
     private var personOnline = true
+    private var notSentAgain = false
+    private var ownNodeWait: AirNetworkState?
+    /// KHANDAQ (task 24): the mark of a photo or a video of theirs before its bytes (model.placeholder).
+    private var placeholder: LargeFileRules.TheirFileKind?
+    private var stoppedNote: LargeFileRules.StoppedNote?
+    private var preparingNote: String?
+    /// KHANDAQ (35b, docs/LARGE-FILES.md section 11.1): the one mark in the middle of the box of a photo or a video
+    /// (refreshBoxMark), light on the media shade as the marks of an album's cells and of the gallery's tiles.
+    private let boxMark = ChatGalleryMarkView(onMedia: true)
+    /// The box is of a video that is here: Play stands over its frame, or on its plate where none could be read.
+    private var playsVideo = false
 
     /// The way the file goes; ChatOutgoingFileCell says false.
     var isIncoming: Bool {
         return true
+    }
+
+    /// KHANDAQ (media albums): what VoiceOver says of an attachment a subclass draws itself as the picture of the bubble
+    /// (ChatAlbumCell), which then hides the preview and the file row of one file; nil for the cell's own.
+    var ownAttachmentSpokenText: String? {
+        return nil
+    }
+
+    /// The elements VoiceOver reaches in the attachment, in the order they stand: the voice note and the transfer; the
+    /// tiles of an album.
+    var attachmentElements: [Any] {
+        // An audio file's row stands over its player (AirFileBodyView.rowFirst).
+        let parts: [UIView] = fileBody.rowFirst ? [fileRow, voiceMessageView] : [voiceMessageView, fileRow]
+        return parts.filter { !$0.isHidden }
     }
 
     // KHANDAQ (#36): remembered after a full voice configure, so a refresh driven by the player (timer
@@ -49,8 +70,19 @@ class ChatGenericFileCell: ChatMovableDateCell {
     private var voicePlaybackDuration: TimeInterval = 0
     private var voicePlaybackEnabled = false
 
-    static var captionFont: UIFont {
-        return KQFont.font(.body)
+    var bubbleView: BubbleView {
+        return entry.bubble
+    }
+
+    /// KHANDAQ (28.11.2026): the quote of the message a file sent as a reply answers, over the attachment, as over a
+    /// text reply.
+    var replyQuoteView: ChatReplyQuoteView {
+        return entry.bubble.replyQuoteView
+    }
+
+    // KHANDAQ (#192, 0.2.61): the reactions under the attachment, as chips.
+    var reactionsView: AirReactionChipsView {
+        return entry.bubble.reactionsView
     }
 
     var progressObject: ChatProgressProtocol? {
@@ -68,8 +100,14 @@ class ChatGenericFileCell: ChatMovableDateCell {
 
     var state: ChatGenericFileCellModel.State = .waitingConfirmation
     private var transferBytesTotal: Int64 = 0
+    /// KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 6): the line of the file while it moves, and whether the
+    /// table shows the cell (displayChanged): on screen is shown there and in a window.
+    private var transferLine: AirTransferLine?
+    private var displayed = false
 
     var startLoadingHandle: (() -> Void)?
+    /// KHANDAQ (02.12.2026, inbox #106): `startLoadingHandle` shows a file that is here already (Show, not Accept).
+    var showsOnTap = false
     var cancelHandle: (() -> Void)?
     var retryHandle: (() -> Void)?
     var pauseOrResumeHandle: (() -> Void)?
@@ -97,22 +135,31 @@ class ChatGenericFileCell: ChatMovableDateCell {
         if fileModel?.previewSize == nil {
             loadingView.setPreviewSize(image.size)
         }
-        previewHolder.isHidden = false
+        showsPreview = true
         if fileModel?.isVoiceMessage == false, state == .done {
             fileRow.isHidden = true
         }
+        showAttachment()
     }
 
-    /// A video: the play mark in the middle of its preview.
+    /// A video that is here: Play in the middle of its box, over its frame, or on its plate where no frame can be read
+    /// (KHANDAQ 35b; it was an outline drawn in white alone, which a light frame hid).
     func setVideoPlayOverlay() {
-        loadingView.centerImageView.image = UIImage.templateNamed("chat-file-play-big")
-        loadingView.centerImageView.tintColor = KQColor.fixedWhite
+        loadingView.centerImageView.image = nil
+        playsVideo = true
+        refreshBoxMark()
+    }
+
+    /// What the mark in the middle of the box shows, for the tests: its symbol and the share of its ring, nil for none.
+    var boxMarkShown: (symbol: String?, ring: Float?) {
+        return boxMark.isHidden ? (nil, nil) : (boxMark.symbol, boxMark.ring)
     }
 
     /// A video: its length in the corner of its preview.
     func setVideoDurationLabel(_ text: String) {
-        videoBadgeLabel.text = text
+        videoBadge.text = text
         videoBadge.isHidden = text.isEmpty
+        setNeedsLayout()
         refreshSpokenText()
     }
 
@@ -127,13 +174,20 @@ class ChatGenericFileCell: ChatMovableDateCell {
 
         state = fileModel.state
         transferBytesTotal = fileModel.fileSizeBytes
+        bindTransferLine(fileModel)
         startLoadingHandle = fileModel.startLoadingHandle
+        showsOnTap = fileModel.showsOnTap
         cancelHandle = fileModel.cancelHandle
         retryHandle = fileModel.retryHandle
         pauseOrResumeHandle = fileModel.pauseOrResumeHandle
         openHandle = fileModel.openHandle
         personName = fileModel.personName
         personOnline = fileModel.personOnline
+        notSentAgain = fileModel.notSentAgain
+        ownNodeWait = fileModel.ownNodeWait
+        placeholder = fileModel.placeholder
+        stoppedNote = fileModel.stoppedNote
+        preparingNote = fileModel.preparingNote
 
         let isVoice = fileModel.isVoiceMessage
         // KHANDAQ (tester 8263): a voice note, or an audio file, which keeps its name row under the player.
@@ -148,64 +202,211 @@ class ChatGenericFileCell: ChatMovableDateCell {
         loadingView.topLabel.isHidden = true
         loadingView.bottomLabel.isHidden = true
         loadingView.backgroundColor = KQColor.sunken
-        videoBadgeLabel.text = nil
+        videoBadge.text = nil
         videoBadge.isHidden = true
+        showsPreview = false
         if let size = previewSize {
             loadingView.setPreviewSize(size)
         }
         else {
             loadingView.resetPreviewSize()
         }
-        previewHolder.isHidden = previewSize == nil
+        // KHANDAQ (media albums): a subclass that draws its own attachment (ChatAlbumCell) shows no preview and no
+        // file row of one file; its picture is its own.
+        let drawsOwnAttachment = ownAttachmentSpokenText != nil
+        showsPreview = previewSize != nil && !drawsOwnAttachment
+        // KHANDAQ (task 24, docs/LARGE-FILES.md section 11.1): a photo or a video of theirs before its bytes: its box on
+        // the ground of a picture, with the mark of where its bytes are (refreshBoxMark), and nothing of the file.
+        if showsPreview, placeholder != nil {
+            // KHANDAQ (task 24, D1, section 11.3): the poster its BEGIN sent, blurred under the mark, and the length of a
+            // video in its corner.
+            if let poster = fileModel.beforePoster {
+                loadingView.imageButton.imageView?.contentMode = .scaleAspectFill
+                loadingView.imageButton.imageView?.clipsToBounds = true
+                loadingView.imageButton.contentHorizontalAlignment = .fill
+                loadingView.imageButton.contentVerticalAlignment = .fill
+                // As drawn, never tinted as a template by the button.
+                loadingView.imageButton.setImage(poster.withRenderingMode(.alwaysOriginal), for: UIControlState())
+            }
+            setVideoDurationLabel(fileModel.beforeLength ?? "")
+        }
+        // A video's Play comes with its box once the chat knows it is one (setVideoPlayOverlay).
+        playsVideo = false
+        refreshBoxMark()
 
         // The file row: the whole row for a file, the transfer alone under a preview or a voice note.
         let showsHead = previewSize == nil && !isVoice
         let text = entryText(progress: fileModel.transferProgress)
         let saysSomething = text.progress != nil || !(text.note ?? "").isEmpty || !text.actions.isEmpty
-        fileRow.isHidden = !showsHead && (state == .done || !saysSomething)
+        fileRow.isHidden = drawsOwnAttachment || (!showsHead && (state == .done || !saysSomething))
+        fileRow.underPicture = previewSize != nil
         fileRow.configure(name: fileModel.fileName ?? "",
                           size: fileModel.fileSize ?? "",
                           text: text,
                           incoming: isIncoming,
-                          showsHead: showsHead)
+                          showsHead: showsHead,
+                          searched: fileModel.searchHighlight)
 
         voiceMessageView.isHidden = !playsInline
+        // An audio file: the line of its name over its player (MED-06).
+        fileBody.rowFirst = showsHead && playsInline
         configureVoiceMessagePresentation(fileModel: fileModel, theme: theme)
 
-        // KHANDAQ: the caption sent with a photo; none for a voice note.
-        let caption = isVoice ? nil : fileModel.caption
-        captionLabel.text = caption
-        captionLabel.font = ChatGenericFileCell.captionFont
-        captionLabel.textColor = KQColor.ink
-        captionLabel.isHidden = (caption ?? "").isEmpty
+        entry.show(fileModel, fill: AirBubbleFill.of(side: fileModel.side, isPrivate: false, mentionsYou: false))
+        bubbleView.bindReplyQuote(fileModel.replyMeta, theme: theme, inGroup: fileModel.inGroup)
+        bubbleView.onReplyQuoteTap = fileModel.onReplyQuoteTap
+        // KHANDAQ (15.12.2026, inbox #171): whom a forwarded file came from, over it as over a forwarded text.
+        bubbleView.showForwarded(fileModel.forwardedLine)
+
+        // KHANDAQ: the caption sent with a photo, under it in the same bubble; none for a voice note.
+        // KHANDAQ (task 27): as drawn, without the emoji the rules hide; a caption with nothing left goes.
+        shownCaption = isVoice ? nil : fileModel.caption.flatMap { caption in
+            let drawn = EmojiShown.drawn(caption)
+            return EmojiRules.isBlank(drawn) ? nil : drawn
+        }
+        // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 2): a caption is formatted as a text is.
+        bubbleView.showText(shownCaption ?? "", searched: fileModel.searchHighlight, formatted: true)
 
         canBeCopied = false
         // KHANDAQ (#192): files, photos and voice notes take reactions too.
         canBeReacted = true
         bindReactions(fileModel.reactionChips)
-        onReactionsTap = { [weak self] in
+        // KHANDAQ (21.12.2026): a tap on a chip toggles ours with its emoji (the delegate).
+        bubbleView.onReactionTap = { [weak self] emoji in
             guard let cell = self else {
                 return
             }
-            cell.delegate?.chatMovableDateCellReactPressed(cell)
+            cell.delegate?.chatMovableDateCellReactionTapped(cell, emoji: emoji)
         }
 
-        if previewSize != nil {
-            firstLine = ceil(KQFont.lineHeight(.caption))
-        }
-        else if playsInline {
-            firstLine = KQSize.targetIos
-        }
-        else {
-            firstLine = AirFileRowView.firstLineHeight
-        }
-        entry.configure(fileModel, firstLine: firstLine)
         let status = entryStatus()
-        entry.mark.takesReadReceipts = (fileModel as? ChatOutgoingFileCellModel)?.takesReadReceipts ?? false
         entry.mark.set(status, animated: false)
         entry.mark.isHidden = isIncoming || status == .none
+        showAttachment()
 
         refreshSpokenText()
+        transferLine?.shown(isOnScreen)
+    }
+
+    /// KHANDAQ (task 14, part 2): the line of the file while it moves, the one of its message across the cells that show
+    /// it; a file that moves no more lets its line go, so its next bytes start a new pass.
+    private func bindTransferLine(_ model: ChatGenericFileCellModel) {
+        releaseTransferLine()
+        guard let id = model.transferId else {
+            return
+        }
+        guard state == .loading else {
+            AirTransferLines.stopped(id)
+            return
+        }
+        let line = AirTransferLines.line(for: id)
+        line.outgoing = !isIncoming
+        line.draw = { [weak self] share, note in
+            self?.drawTransfer(share: share, note: note)
+        }
+        transferLine = line
+    }
+
+    private func releaseTransferLine() {
+        transferLine?.draw = nil
+        transferLine?.shown(false)
+        transferLine = nil
+    }
+
+    private var isOnScreen: Bool {
+        return displayed && window != nil
+    }
+
+    /// KHANDAQ (task 14, part 2): the table shows the cell, or no longer does; its line's clock runs only on screen.
+    func displayChanged(_ shown: Bool) {
+        displayed = shown
+        transferLine?.shown(isOnScreen)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        transferLine?.shown(isOnScreen)
+    }
+
+    private func drawTransfer(share: Float, note: String?) {
+        guard state == .loading else {
+            return
+        }
+        fileModel?.transferProgress = share
+        let shown = note ?? AirFileEntryText.leftText(bytesTotal: transferBytesTotal, progress: share)
+        if fileRow.updateProgress(share, note: shown) {
+            measureRowAgain()
+        }
+        // KHANDAQ (35b): the ring of the box of one of theirs before its bytes follows the bar.
+        if placeholder != nil {
+            refreshBoxMark()
+        }
+        refreshSpokenText()
+    }
+
+    /// KHANDAQ (35b, docs/LARGE-FILES.md section 11.1): the one mark in the middle of the box of a photo or a video.
+    /// Before its bytes: Play for a video and a picture for a photo while it waits for a tap (to be accepted, or to go on
+    /// after a pause), the ring of the share that came while it comes or waits for its connection to go on, Download
+    /// again once it stopped. A video that is here: Play, over its frame or on its plate. Nothing on a photo that is
+    /// here, nor on what is not shown as a picture.
+    private func refreshBoxMark() {
+        guard showsPreview else {
+            boxMark.show(symbol: nil, ring: nil)
+            return
+        }
+        if let kind = placeholder, state != .done {
+            switch state {
+                case .loading, .waitingConnection:
+                    boxMark.show(symbol: nil, ring: fileModel?.transferProgress ?? 0)
+                case .cancelled where retryHandle != nil:
+                    boxMark.show(.stopped, progress: 0)
+                default:
+                    boxMark.show(symbol: kind == .video ? ChatGenericFileCell.playSymbol : "photo", ring: nil)
+            }
+            return
+        }
+        boxMark.show(symbol: playsVideo ? ChatGenericFileCell.playSymbol : nil, ring: nil)
+    }
+
+    /// The symbol of Play in the box of a video, as an album's cell has it.
+    static let playSymbol = "play.fill"
+
+    /// KHANDAQ (MED-16, docs/LARGE-FILES.md section 5): the line "Keep Khandaq open until the file is sent" came
+    /// under the file or went: the table measures the row again, without animation, and only while it holds the rows
+    /// of its source (UIKit throws on an update that leaves a row out; the change that tells it measures the rows
+    /// then).
+    private func measureRowAgain() {
+        var view = superview
+        while let current = view, !(current is UITableView) {
+            view = current.superview
+        }
+        guard let table = view as? UITableView, table.window != nil, table.holdsTheRowsOfItsSource else {
+            setNeedsLayout()
+            return
+        }
+        UIView.performWithoutAnimation {
+            table.performBatchUpdates(nil)
+        }
+    }
+
+    /// What fills the bubble: the preview of a photo or a video where the entry has one; a kind of entry that draws its
+    /// own says what it is and how large.
+    var picture: (view: UIView, size: CGSize)? {
+        return showsPreview ? (loadingView, loadingView.box) : nil
+    }
+
+    /// Puts the picture and what stands under it in the bubble, and the time where they leave it its place.
+    func showAttachment() {
+        guard let model = fileModel else {
+            return
+        }
+        let picture = self.picture
+        bubbleView.showPicture(picture?.view, size: picture?.size ?? .zero)
+        fileBody.setNeedsLayout()
+        bubbleView.showBody(fileBody.isEmpty ? nil : fileBody)
+        // KHANDAQ (task 24): an edited caption says so, as an edited text does.
+        entry.showMeta(time: model.timeText.isEmpty ? model.dateString : model.timeText,
+                       edited: model.captionEdited && !(model.caption ?? "").isEmpty)
     }
 
     override func createViews() {
@@ -213,23 +414,28 @@ class ChatGenericFileCell: ChatMovableDateCell {
         super.createViews()
 
         loadingView = LoadingImageView()
-        loadingView.layer.cornerRadius = KQRadius.card
-        loadingView.clipsToBounds = true
         loadingView.pressedHandle = { [weak self] in
             self?.loadingViewPressed()
         }
+        loadingView.onBoxChange = { [weak self] in
+            guard let self = self, self.showsPreview else {
+                return
+            }
+            self.showAttachment()
+        }
         // For the UI tests only: VoiceOver reaches the preview through the entry.
         loadingView.imageButton.accessibilityIdentifier = "air.file.preview"
-        previewHolder.addSubview(loadingView)
 
-        videoBadge.backgroundColor = KQColor.mediaShade
-        videoBadge.layer.cornerRadius = KQRadius.small
-        videoBadge.isUserInteractionEnabled = false
+        // The length of a video, on the plate the time of a picture has, in its top start corner.
         videoBadge.isHidden = true
-        videoBadgeLabel.font = KQFont.tabular(KQFont.font(.caption))
-        videoBadgeLabel.textColor = KQColor.fixedWhite
-        videoBadge.addSubview(videoBadgeLabel)
-        previewHolder.addSubview(videoBadge)
+        loadingView.addSubview(videoBadge)
+        // KHANDAQ (35b): the mark in the middle of the box; the tap goes through it to the box.
+        boxMark.isHidden = true
+        loadingView.addSubview(boxMark)
+        boxMark.snp.makeConstraints {
+            $0.center.equalTo(loadingView)
+            $0.size.equalTo(KQSize.control)
+        }
 
         fileRow = AirFileRowView()
         fileRow.onAction = { [weak self] action in
@@ -237,9 +443,13 @@ class ChatGenericFileCell: ChatMovableDateCell {
         }
         // A file without a preview opens with a tap on its row, as a photo does with a tap on its preview
         // (0.2.61): the row had only the buttons of the transfer, so a file that was here opened nothing.
-        // A button of the row keeps its own tap: UIKit gives it to the control, not to this recognizer.
-        fileRow.addGestureRecognizer(
-            UITapGestureRecognizer(target: self, action: #selector(ChatGenericFileCell.fileRowTapped)))
+        // KHANDAQ (inbox #59, #60): UIKit keeps the tap of a UIButton from a tap recognizer of a view above it, but
+        // not the tap of a control of another kind, such as the actions of this row (AirQuietButton): the recognizer
+        // took their tap and cancelled the touch in the control, so Pause, Cancel and Send again did nothing. It
+        // takes no touch on a control now (ChatFileRowTapFilter).
+        let rowTap = UITapGestureRecognizer(target: self, action: #selector(ChatGenericFileCell.fileRowTapped))
+        rowTap.delegate = fileRowTapFilter
+        fileRow.addGestureRecognizer(rowTap)
 
         voiceMessageView = ChatVoiceMessageView()
         voiceMessageView.isHidden = true
@@ -251,54 +461,44 @@ class ChatGenericFileCell: ChatMovableDateCell {
             ChatVoiceMessagePlayer.shared.cycleSpeed()
         }
 
-        captionLabel = UILabel()
-        captionLabel.font = ChatGenericFileCell.captionFont
-        captionLabel.adjustsFontForContentSizeCategory = true
-        captionLabel.numberOfLines = 0
-        captionLabel.isHidden = true
-        captionLabel.isAccessibilityElement = false
-
-        reactionsView = AirReactionChipsView()
-        reactionsView.isHidden = true
+        fileBody = AirFileBodyView(player: voiceMessageView, row: fileRow)
+        entry.install(in: self)
         // The entry says the reactions (refreshSpokenText).
         reactionsView.isAccessibilityElement = false
-        reactionsView.onTap = { [weak self] in
-            self?.onReactionsTap?()
-        }
-
-        body.axis = .vertical
-        body.alignment = .fill
-        body.spacing = KQSpace.x6
-        [previewHolder, voiceMessageView, fileRow, captionLabel, reactionsView].forEach {
-            body.addArrangedSubview($0)
-        }
-        movableContentView.addSubview(body)
     }
 
-    override func installConstraints() {
-        super.installConstraints()
+    override func move(to place: AirBubbleRunPlace) -> Bool {
+        return entry.move(to: place)
+    }
 
-        entry.install(in: self, body: body)
-        loadingView.snp.makeConstraints {
-            $0.top.leading.equalToSuperview()
-            $0.trailing.lessThanOrEqualToSuperview()
-            // Gives way while the stack hides the preview, instead of fighting its zero height.
-            $0.bottom.equalToSuperview().priority(999)
+    override func systemLayoutSizeFitting(_ targetSize: CGSize,
+                                          withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
+                                          verticalFittingPriority: UILayoutPriority) -> CGSize {
+        return CGSize(width: targetSize.width, height: entry.height(rowWidth: targetSize.width))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        entry.place()
+        placeVideoBadge()
+    }
+
+    private func placeVideoBadge() {
+        guard !videoBadge.isHidden else {
+            return
         }
-        videoBadge.snp.makeConstraints {
-            $0.leading.equalTo(loadingView).offset(KQSpace.x8)
-            $0.bottom.equalTo(loadingView).offset(-KQSpace.x8)
-        }
-        videoBadgeLabel.snp.makeConstraints {
-            $0.top.bottom.equalToSuperview().inset(KQSpace.x2)
-            $0.leading.trailing.equalToSuperview().inset(KQSpace.x6)
-        }
+        let inset = AirBubbleMetrics.mediaInset
+        let size = videoBadge.sizeThatFits(.zero)
+        let x = bubbleView.interfaceRunsRightToLeft ? loadingView.bounds.width - inset - size.width : inset
+        videoBadge.frame = CGRect(origin: CGPoint(x: x, y: inset), size: size)
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         progressObject = nil
         fileModel = nil
+        releaseTransferLine()
+        displayed = false
     }
 
     // KHANDAQ (0.2.56): a drag on the wave of a voice note scrubs it and never answers the message.
@@ -306,12 +506,14 @@ class ChatGenericFileCell: ChatMovableDateCell {
         return [voiceMessageView.scrubArea]
     }
 
+    override var bubble: BubbleView? {
+        return bubbleView
+    }
+
     override func setEditing(_ editing: Bool, animated: Bool) {
         super.setEditing(editing, animated: animated)
 
-        loadingView.isUserInteractionEnabled = !editing
-        fileRow.isUserInteractionEnabled = !editing
-        voiceMessageView.isUserInteractionEnabled = !editing
+        bubbleView.isUserInteractionEnabled = !editing
     }
 
     func updateProgress(_ progress: CGFloat) {
@@ -319,9 +521,14 @@ class ChatGenericFileCell: ChatMovableDateCell {
             return
         }
         let share = Float(progress)
-        fileModel?.transferProgress = share
-        fileRow.updateProgress(share, note: AirFileEntryText.leftText(bytesTotal: transferBytesTotal, progress: share))
-        refreshSpokenText()
+        // KHANDAQ (task 14, part 2, section 6): its line draws it, at most twice a second, with the speed and the time
+        // left; an entry without one draws what is left at once, as before.
+        if let line = transferLine {
+            fileModel?.transferProgress = share
+            line.bytes(share: share, total: transferBytesTotal)
+            return
+        }
+        drawTransfer(share: share, note: preparingNote)
     }
 
     // The note says what is left; the time left and the speed would change it every second.
@@ -331,17 +538,37 @@ class ChatGenericFileCell: ChatMovableDateCell {
 
     // KHANDAQ (#192): the reactions under the attachment, or none.
     func bindReactions(_ chips: [AirReactionChip]) {
-        reactionsView.bind(chips)
-        reactionsView.isHidden = chips.isEmpty
+        bubbleView.bindReactions(chips)
+        entry.contentChanged()
     }
 
     /// A tap on the preview: open it once it is here.
     func loadingViewPressed() {
         guard state == .done else {
+            // KHANDAQ (task 24, 35b, docs/LARGE-FILES.md section 11.1): the box of one of theirs not here starts it, goes
+            // on with it or asks for it again, as its entry's Accept (Show), Resume or Download again does; it never
+            // pauses, cancels or declines it, which its row's buttons do.
+            guard let kind = placeholder else {
+                return
+            }
+            let actions = entryText(progress: fileModel?.transferProgress ?? 0).actions
+            if let start = actions.first(where: ChatGenericFileCell.boxTapActions.contains) {
+                perform(start)
+            }
+            else if kind == .video, state == .loading || state == .waitingConnection {
+                // A tap on a video on its way asks for it too: a screen reader hears when it is here.
+                fileModel?.askedForHandle?()
+            }
             return
         }
         openHandle?()
     }
+
+    /// What a tap on the box of a photo or a video of theirs before its bytes may do (section 11.1).
+    static let boxTapActions: Set<AirFileAction> = [.show, .accept, .resume, .retry]
+
+    /// The actions that ask for a video of theirs before its bytes (section 11.1): a screen reader hears once it is here.
+    static let askActions: Set<AirFileAction> = [.accept, .resume, .retry]
 
     /// A tap on the row of a file: open it once it is here; a voice note plays from its own button.
     @objc func fileRowTapped() {
@@ -430,20 +657,43 @@ class ChatGenericFileCell: ChatMovableDateCell {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        guard let model = fileModel else {
-            return
+        // The fixed-size fonts of the time and of a video's length are made again for a new text size.
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            videoBadge.refreshFont()
+            showAttachment()
         }
-        // The fixed-size font of the time is made again for a new text size.
-        entry.configure(model, firstLine: firstLine)
+        setNeedsLayout()
     }
 }
 
 // The transfer.
+extension ChatGenericFileCell {
+    /// KHANDAQ (wave 1, 30.11.2026): the mark of an outgoing file as its entry shows it, for the footer of its menu
+    /// (ChatPrivateController.menuFooter).
+    var shownStatus: AirEntryStatus {
+        return entryStatus()
+    }
+
+    /// KHANDAQ (task 26): what a kind of entry that draws its own transfer needs (ChatCircleCell): the actions of its state
+    /// as a file row would offer them, doing one, and saying the entry again.
+    var transferActions: [AirFileAction] {
+        return entryText(progress: 0).actions
+    }
+
+    func performTransferAction(_ action: AirFileAction) {
+        perform(action)
+    }
+
+    func respeak() {
+        refreshSpokenText()
+    }
+}
+
 private extension ChatGenericFileCell {
     func availableActions() -> Set<AirFileAction> {
         var actions = Set<AirFileAction>()
         if startLoadingHandle != nil {
-            actions.insert(.accept)
+            actions.insert(showsOnTap ? .show : .accept)
         }
         if cancelHandle != nil {
             actions.formUnion([.decline, .cancel])
@@ -464,22 +714,31 @@ private extension ChatGenericFileCell {
                                      progress: progress,
                                      available: availableActions(),
                                      personName: personName,
-                                     personOnline: personOnline)
+                                     personOnline: personOnline,
+                                     ownNodeWait: ownNodeWait,
+                                     notSentAgain: notSentAgain,
+                                     movingNote: preparingNote ?? transferLine?.note,
+                                     stopped: stoppedNote,
+                                     sizeInNote: placeholder != nil)
     }
 
     func entryStatus() -> AirEntryStatus {
-        guard !isIncoming else {
+        let outgoingModel = fileModel as? ChatOutgoingFileCellModel
+        guard !isIncoming, outgoingModel?.isSaved != true else {
             return .none
         }
-        let outgoingModel = fileModel as? ChatOutgoingFileCellModel
         let delivered = outgoingModel?.delivered ?? false
         return AirFileEntryText.status(state: state, delivered: delivered, personOnline: personOnline)
             .applyingSeen(outgoingModel?.seen ?? false)
     }
 
     func perform(_ action: AirFileAction) {
+        // KHANDAQ (35b, section 11.1): from the box, the row or a screen reader's action alike.
+        if placeholder == .video, ChatGenericFileCell.askActions.contains(action) {
+            fileModel?.askedForHandle?()
+        }
         switch action {
-            case .accept:
+            case .accept, .show:
                 startLoadingHandle?()
             case .decline, .cancel:
                 cancelHandle?()
@@ -500,15 +759,30 @@ private extension ChatGenericFileCell {
         if let marks = transcriptMarksSpoken {
             value.append(marks)
         }
-        if model.isVoiceMessage {
+        // KHANDAQ (15.12.2026, inbox #171): whom a forwarded file came from, as over a forwarded text.
+        if let line = model.forwardedLine {
+            value.append(line)
+        }
+        // KHANDAQ (28.11.2026): a file sent as a reply says whom and what it answers first, as a text reply does.
+        if let quote = MessageReplyHelper.spokenQuote(model.replyMeta) {
+            value.append(quote)
+        }
+        if let own = ownAttachmentSpokenText {
+            value.append(own)
+        }
+        else if model.isVoiceMessage {
             value.append(String(localized: "air_voice_spoken"))
             value.append(voiceMessageView.spokenText)
         }
-        else if !previewHolder.isHidden {
+        else if showsPreview {
             value.append(model.fileName ?? "")
-            if let length = videoBadgeLabel.text, !videoBadge.isHidden {
+            if let length = videoBadge.text, !videoBadge.isHidden {
                 value.append(length)
             }
+        }
+        // KHANDAQ (inbox #137, rule 31): a picture a new member got as a preview says so.
+        if let previewOnly = model.previewOnlyNote {
+            value.append(previewOnly)
         }
         let row = fileRow.isHidden ? "" : fileRow.spokenText
         if !row.isEmpty {
@@ -518,7 +792,7 @@ private extension ChatGenericFileCell {
         if model.isAudioFile {
             value.append(voiceMessageView.spokenText)
         }
-        if let caption = captionLabel.text, !captionLabel.isHidden {
+        if let caption = shownCaption {
             value.append(caption)
         }
         if !reactionsView.isHidden {
@@ -527,14 +801,14 @@ private extension ChatGenericFileCell {
         if !isIncoming, let spoken = entryStatus().spokenText {
             value.append(spoken)
         }
-        summaryElement.accessibilityLabel = entry.spokenLabel(model)
+        summaryElement.accessibilityLabel = AirBubbleEntry.spokenLabel(model)
         summaryElement.accessibilityValue = value.filter { !$0.isEmpty }.joined(separator: ", ")
         summaryElement.accessibilityTraits = state == .done && !model.isVoiceMessage ? UIAccessibilityTraitButton : UIAccessibilityTraitNone
     }
 }
 
 // Accessibility: the entry, the author's button while it opens the member (AirAuthorLabel), then the
-// buttons of the voice note and of the transfer.
+// buttons of the voice note and of the transfer, then "edited" of the caption under them (AirEditedMark).
 extension ChatGenericFileCell {
     override var isAccessibilityElement: Bool {
         get {
@@ -546,17 +820,11 @@ extension ChatGenericFileCell {
     override var accessibilityElements: [Any]? {
         get {
             summaryElement.accessibilityFrameInContainerSpace = bounds
-            var elements: [Any] = [summaryElement]
-            if entry.authorLabel.opensMember {
-                elements.append(entry.authorLabel)
-            }
-            if !voiceMessageView.isHidden {
-                elements.append(voiceMessageView)
-            }
-            if !fileRow.isHidden {
-                elements.append(fileRow)
-            }
-            return elements
+            // KHANDAQ (inbox #172): the entry offers what the row does (ChatMovableDateCell.whoReactedAction).
+            summaryElement.accessibilityCustomActions = accessibilityCustomActions
+            let author: [Any] = entry.authorLabel.opensMember ? [entry.authorLabel] : []
+            let edited: [Any] = entry.editedMark.opens ? [entry.editedMark.element] : []
+            return [summaryElement] + author + attachmentElements + edited
         }
         set {}
     }
@@ -576,9 +844,25 @@ extension ChatGenericFileCell {
         guard let window = window, voiceMessageView.isHidden else {
             return nil
         }
-        let target: UIView = previewHolder.isHidden ? body : loadingView
+        let target: UIView = picture?.view ?? fileBody
         let frame = window.convert(target.convert(target.bounds, to: nil), to: window.screen.coordinateSpace)
         return CGPoint(x: frame.midX, y: frame.midY)
+    }
+}
+
+/// KHANDAQ (inbox #59, #60): the tap of a file row takes no touch that lands on a control of the row (an action
+/// of the transfer), so the control has its tap. A touch elsewhere on the row still opens the file, and a long
+/// press on the message still opens its menu.
+private final class ChatFileRowTapFilter: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view, current !== gestureRecognizer.view {
+            if current is UIControl {
+                return false
+            }
+            view = current.superview
+        }
+        return true
     }
 }
 
@@ -607,6 +891,14 @@ private final class ChatFileEntryElement: UIAccessibilityElement {
     }
 }
 
+extension ChatGenericFileCell: ChatPressedLinkFinding {
+    /// KHANDAQ (MSG-17): the address of the link of the caption under `point`, in the cell's coordinates, as a text's
+    /// (BubbleView.link(at:)); nil off a link and for a file without words.
+    func link(at point: CGPoint) -> String? {
+        return bubbleView.link(at: convert(point, to: bubbleView))
+    }
+}
+
 // ChatEditable
 extension ChatGenericFileCell {
     override func shouldShowMenu() -> Bool {
@@ -614,6 +906,18 @@ extension ChatGenericFileCell {
     }
 
     override func menuTargetRect() -> CGRect {
-        return body.frame
+        return bubbleView.frame
+    }
+
+    override func willShowMenu() {
+        super.willShowMenu()
+
+        bubbleView.selectable = false
+    }
+
+    override func willHideMenu() {
+        super.willHideMenu()
+
+        bubbleView.selectable = true
     }
 }

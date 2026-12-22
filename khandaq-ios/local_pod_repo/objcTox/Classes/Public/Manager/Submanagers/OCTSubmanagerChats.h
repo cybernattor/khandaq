@@ -6,7 +6,9 @@
 
 #import "OCTToxConstants.h"
 
+@class OCTAutoDeleteBook;
 @class OCTChat;
+@class OCTManagerConfiguration;
 @class OCTFriend;
 @class OCTMessageAbstract;
 
@@ -24,6 +26,94 @@ FOUNDATION_EXPORT NSString *const kOCTMessageReactionEmojiKey;
 FOUNDATION_EXPORT NSString *const kOCTMessageReactionReactorNameKey;
 /// The event key of docs/PUSH_PREVIEWS.md (`r:<anchor>:<emoji>`), to match a push already shown for it.
 FOUNDATION_EXPORT NSString *const kOCTMessageReactionEventKeyKey;
+
+/**
+ * KHANDAQ (task 31, docs/AUTO-DELETE.md section 7): messages went from this device at their end. Posted on the manager's
+ * notification center (the app's ToxNotificationBridge passes it on), on the main thread, with the keys below, after the
+ * rows went.
+ */
+FOUNDATION_EXPORT NSNotificationName const kOCTAutoDeleteDidRemoveMessagesNotification;
+/// The uniqueIdentifiers of the messages that went.
+FOUNDATION_EXPORT NSString *const kOCTAutoDeleteRemovedIdentifiersKey;
+/// Their events as a push preview names them in `khq_ev` (docs/PUSH_PREVIEWS.md: "t:" and a msgV3 id, "f:" and a Tox
+/// file id), so that the notifications shown for them go too.
+FOUNDATION_EXPORT NSString *const kOCTAutoDeleteRemovedEventKeysKey;
+/// The uniqueIdentifiers of their chats.
+FOUNDATION_EXPORT NSString *const kOCTAutoDeleteRemovedChatsKey;
+
+NS_ASSUME_NONNULL_BEGIN
+
+/**
+ * KHANDAQ (RU wave 1, C4): a call to the push relay rides a connection of its own. Every wake went through one shared
+ * session, and the push host keeps HTTP/2 connections alive, so one connection carried them all and the bytes it
+ * brought from the server kept adding up: some 5 KB of TLS handshake, then every answer. A filter that freezes a
+ * connection once about 16 KB have come from the server (mobile networks in Russia, T1 of the network report) freezes
+ * that one, and the retries, 21 s apart, could land on it each time. Each call to the relay now opens a session of its
+ * own, which lets its connection go once the answer is in: one TLS handshake (about 5 KB) for every call, none carried
+ * over. The wakes go through it, and so do the app's other calls to the relay.
+ */
+/// KHANDAQ (NET-02; docs/WAKE.md 5.6, docs/NETWORK.md rules 47 to 49): how a call to the push relay goes.
+typedef NS_ENUM(NSInteger, KhandaqRelayRouteKind) {
+    /// No proxy of the person's own: the usual way (the system's proxy or VPN, if any).
+    KhandaqRelayRouteKindDirect = 0,
+    /// Through the person's own proxy, SOCKS5 or HTTP, as the core goes; the relay's name is looked up by the proxy.
+    KhandaqRelayRouteKindProxy,
+    /// A proxy switched on that cannot be used: the network is held, and nothing is sent.
+    KhandaqRelayRouteKindHeld,
+};
+
+/**
+ * KHANDAQ (NET-02; docs/WAKE.md 5.6): the way the calls of a profile to the push relay go, which is the way its core
+ * goes. A person who sends Tox through a proxy or Tor does so to hide the device's address: a wake or a registration
+ * sent past that proxy gave the address, and the moment, to the relay and to the local network. Through a proxy that
+ * cannot carry a call there is no call: never a direct one.
+ */
+@interface KhandaqRelayRoute : NSObject
+
+@property (nonatomic, readonly) KhandaqRelayRouteKind kind;
+/// For KhandaqRelayRouteKindProxy: OCTToxProxyTypeSocks5 or OCTToxProxyTypeHTTP; OCTToxProxyTypeNone otherwise.
+@property (nonatomic, readonly) OCTToxProxyType proxyType;
+/// For KhandaqRelayRouteKindProxy: the proxy's IP address and port; empty and 0 otherwise.
+@property (nonatomic, readonly, copy) NSString *proxyHost;
+@property (nonatomic, readonly) uint16_t proxyPort;
+
++ (instancetype)directRoute NS_SWIFT_NAME(direct());
++ (instancetype)heldRoute NS_SWIFT_NAME(held());
+/// Through a proxy of `type` (SOCKS5 or HTTP; another type gives the held route) at `host` and `port`; an empty host
+/// or port 0 gives the held route.
++ (instancetype)routeThroughProxyOfType:(OCTToxProxyType)type host:(NSString *)host port:(uint16_t)port
+    NS_SWIFT_NAME(proxy(type:host:port:));
+/// The route of the core `configuration` starts: held when it holds the network, through its proxy when it has one,
+/// else direct.
++ (instancetype)routeOfConfiguration:(OCTManagerConfiguration *)configuration NS_SWIFT_NAME(route(of:));
+
+- (instancetype)init NS_UNAVAILABLE;
+
+/// The proxy settings a session takes for this route (URLSessionConfiguration.connectionProxyDictionary): empty for
+/// the direct route, nil for the held one.
+- (nullable NSDictionary<NSString *, id> *)connectionProxyDictionary;
+
+@end
+
+@interface KhandaqPushWakeTransport : NSObject
+
+/// `request` on a new session of `configuration` and `delegate`, by `route`, returned; the session is invalidated as
+/// soon as its one task is done, and with it its connection. The held route sends nothing: no session, and
+/// `completion` comes with the error NSURLErrorNotConnectedToInternet on a queue of its own.
++ (nullable NSURLSession *)sendRequest:(NSURLRequest *)request
+                                route:(KhandaqRelayRoute *)route
+                        configuration:(NSURLSessionConfiguration *)configuration
+                             delegate:(nullable id<NSURLSessionDelegate>)delegate
+                           completion:(void (^)(NSData *_Nullable data, NSURLResponse *_Nullable response,
+                                                NSError *_Nullable error))completion
+    NS_SWIFT_NAME(send(_:route:configuration:delegate:completion:));
+
+/// The delegate a call to our relay goes with: the anchors of the relay's certificate (docs/WAKE.md 5.5).
++ (id<NSURLSessionDelegate>)pinningDelegate;
+
+@end
+
+NS_ASSUME_NONNULL_END
 
 @protocol OCTSubmanagerChats <NSObject>
 
@@ -127,6 +217,23 @@ FOUNDATION_EXPORT NSString *const kOCTMessageReactionEventKeyKey;
                   failureBlock:(void (^)(NSError *error, NSInteger index))userFailureBlock;
 
 /**
+ * KHANDAQ (media albums, DESIGN-media-albums.md 2.3 and 5.6): the caption of an album to a person: one text whose msgV3
+ * id is `messageIdHex`, the album's caption tag (64 hex), which its row keeps for every resend. It wakes nobody: the
+ * wake of the album's item 0 says what the album holds and carries the caption. The text fits one message.
+ *
+ * @param chat Chat to send the caption to.
+ * @param text The caption.
+ * @param messageIdHex The caption tag of the album.
+ * @param successBlock Block called once the caption was sent, or stored to go once the friend is back.
+ * @param failureBlock Block called when the caption could not be sent.
+ */
+- (void)sendAlbumCaptionToChat:(OCTChat *)chat
+                          text:(NSString *)text
+                  messageIdHex:(NSString *)messageIdHex
+                  successBlock:(void (^)(OCTMessageAbstract *message))successBlock
+                  failureBlock:(void (^)(NSError *error))failureBlock;
+
+/**
  * Trigger PUSH Message to yourself
  */
 - (void)sendOwnPush;
@@ -147,6 +254,34 @@ FOUNDATION_EXPORT NSString *const kOCTMessageReactionEventKeyKey;
  * Wake a friend's device with a push notification when they are offline.
  */
 - (void)triggerWakePushForChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (NOT-03, CALL-02; docs/WAKE.md W1, W4, W6): Wait and call for the friend of `chat` begins now: their phone is
+ * woken by the slots of the contract while they stay offline and the wait goes on, until
+ * -stopWakingForCallInChat:.
+ */
+- (void)startWakingForCallInChat:(OCTChat *)chat;
+- (void)stopWakingForCallInChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (NOT-03, docs/WAKE.md W10): our call to the friend of `chat` started while they are online: their phone is
+ * woken once, at once, with the call preview under an event id of its own, held by W3, W7 and W8 and not by their
+ * being online (their app may sleep while its link lasts).
+ */
+- (void)wakeForCallInChat:(OCTChat *)chat;
+
+/**
+ * KHANDAQ (NOT-03; docs/WAKE.md W3, 5.6): whether a wake can go to the friend's phone now: an address of the contract
+ * that is alive and came within 180 days, and a network that is not held. The words of a wait say a signal goes to
+ * their phone only then.
+ */
+- (BOOL)canWakeFriend:(OCTFriend *)friend;
+
+/**
+ * KHANDAQ (NOT-03): whether the friend's phone published an address a wake can take (of the contract, alive, within
+ * 180 days), whatever this profile's network: what their notifications are, as the dossier says.
+ */
+- (BOOL)friendHasWakeAddress:(OCTFriend *)friend;
 
 /**
  * Set our typing status for a chat. You are responsible for turning it on or off.
@@ -183,8 +318,73 @@ FOUNDATION_EXPORT NSString *const kOCTMessageReactionEventKeyKey;
 - (void)setSendsSeenReceipts:(BOOL)sends;
 
 /**
+ * KHANDAQ (wave 1, 30.11.2026): when this device learned that the friend had seen our own `message` of a 1:1 chat:
+ * the moment the first read receipt that reached past it came (the footer of the menu of a message).
+ *
+ * nil for a message of the friend, of a group or of the Saved chat, one not seen yet, and one seen before this
+ * device kept those moments: the chat shows it read without a time. Kept in the app's defaults per chat, the
+ * newest 300 receipts of each; removing the chat forgets them.
+ */
+- (NSDate *)seenDateOfMessage:(OCTMessageAbstract *)message;
+
+/**
+ * KHANDAQ (wave 1, 30.11.2026): when the friend's device confirmed our own text `message` of a 1:1 chat. nil for a
+ * text not delivered yet, a file, and a text delivered before this device kept those moments. Kept as the moments of
+ * seenDateOfMessage:, the newest 300 of each chat.
+ */
+- (NSDate *)deliveredDateOfMessage:(OCTMessageAbstract *)message;
+
+/**
  * Retry stale undelivered direct messages (watchdog tick, ~5s cadence).
  */
 - (void)tickDeliveryWatchdog;
+
+/**
+ * KHANDAQ (13.12.2026, docs/MESSAGE-TIME-AND-EDITS.md 3.1, MSG-03): the words of a text of ours to a person that never
+ * left (its message id still -1, no receipt) changed where it waits, in one step with the queue that sends it: no send
+ * of its old words may leave after it. completion (main queue): YES when it still waited there and changed, NO when it
+ * had left meanwhile or is gone.
+ */
+- (void)changeQueuedText:(OCTMessageAbstract *)message
+                  toText:(NSString *)text
+              completion:(void (^)(BOOL changed))completion;
+
+/**
+ * KHANDAQ (GRP-09, docs/DESIGN-group-mentions-hidden.md section 3): the keys (64 hex) of the members of groups whose
+ * messages this device hides, as the app keeps its list; asked on the main thread. The rows of such a member are kept
+ * as they come; here their files wait for a tap, their offers to become a contact are not taken, their reactions to ours
+ * tell of nothing, and the 190/03 set for their contact leaves their group out. nil hides nobody.
+ */
+@property (nonatomic, copy, nullable) NSArray<NSString *> *_Nonnull (^groupHiddenMemberKeys)(void);
+
+/**
+ * KHANDAQ (GRP-09): whether `memberPublicKeyHex` (any case) is on that list.
+ */
+- (BOOL)isGroupMemberHidden:(nullable NSString *)memberPublicKeyHex;
+
+/**
+ * KHANDAQ (task 10, power P3): the retry of the app's delivery watchdog, which comes on a backoff and when our node
+ * comes online, a push wakes the app or it comes to the front. It retries what tickDeliveryWatchdog retries, files
+ * first, for the connected friends known to take msgV3 (OCTFriend.msgv3Capability) alone: their client keeps a text it
+ * already has once, by its hash, where a client without msgV3 would show a text sent again twice. The others keep the
+ * retries they had before: when they come online, and tickDeliveryWatchdog once a bootstrap has found the network.
+ */
+- (void)tickDeliveryWatchdogForMsgV3Friends;
+
+@optional
+
+/**
+ * KHANDAQ (task 31, docs/AUTO-DELETE.md): auto-delete on this device: the timers, the ends of messages, the default.
+ * Nil before the manager is configured.
+ */
+@property (nonatomic, strong, readonly, nullable) OCTAutoDeleteBook *autoDeleteBook;
+
+/**
+ * KHANDAQ (task 31, docs/AUTO-DELETE.md 6.8): every message whose end came goes from this device now, as a delete for
+ * this device goes (its transfer cancelled, its files, its row; kOCTAutoDeleteDidRemoveMessagesNotification tells the
+ * app), and the sweep is planned for the next end. The app calls it at a start before any list shows, and when it comes
+ * to the front. Main thread.
+ */
+- (void)sweepAutoDelete;
 
 @end

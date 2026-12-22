@@ -51,6 +51,13 @@ namespace DbUtility
     extern const std::vector<SqliteMasterEntry> schema13;
     extern const std::vector<SqliteMasterEntry> schema14;
     extern const std::vector<SqliteMasterEntry> schema15;
+    extern const std::vector<SqliteMasterEntry> schema16;
+    extern const std::vector<SqliteMasterEntry> schema17;
+    extern const std::vector<SqliteMasterEntry> schema18;
+    extern const std::vector<SqliteMasterEntry> schema19;
+    extern const std::vector<SqliteMasterEntry> schema20;
+    extern const std::vector<SqliteMasterEntry> schema21;
+    extern const std::vector<SqliteMasterEntry> schema22;
 
     void createSchemaAtVersion(std::shared_ptr<RawDatabase> db, const std::vector<DbUtility::SqliteMasterEntry>& schema);
     void verifyDb(std::shared_ptr<RawDatabase> db, const std::vector<DbUtility::SqliteMasterEntry>& expectedSql);

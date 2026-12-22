@@ -18,17 +18,47 @@
 */
 
 #include "src/model/air/airmodel.h"
+#include "src/model/names/namerules.h"
 #include "src/widget/air/airstrings.h"
+#include "src/widget/air/airtokens.h"
 
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QTranslator>
 #include <QtTest/QtTest>
 
 #include <functional>
 
+#ifndef KHANDAQ_THEME_VECTORS
+#error "KHANDAQ_THEME_VECTORS names tools/appearance/theme_vectors.json (cmake/Testing.cmake)"
+#endif
+
 using namespace Air;
 
 namespace {
+
+// The vectors every client reads (task 16), where the repository keeps them; empty when the file is not there.
+QJsonObject themeVectors()
+{
+    QFile file(QString::fromUtf8(KHANDAQ_THEME_VECTORS));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QJsonObject();
+    }
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+// A colour of the token tables as the vectors write it, #rrggbb.
+QString tileHex(const QRgb* table, AirTokens::Color color)
+{
+    const QRgb value = table[static_cast<int>(color)];
+    return QStringLiteral("#%1%2%3")
+        .arg(qRed(value), 2, 16, QLatin1Char('0'))
+        .arg(qGreen(value), 2, 16, QLatin1Char('0'))
+        .arg(qBlue(value), 2, 16, QLatin1Char('0'));
+}
 
 Entry entry(const QString& id, Reach reach = Reach::away(3600), qint64 activity = 0, int transit = 0)
 {
@@ -59,10 +89,30 @@ Entry favorite(const QString& id, Reach reach = Reach::direct())
     return value;
 }
 
+/** KHANDAQ (wave 1, 30.11.2026): Saved Messages as AirSource gives it by default: pinned. */
 Entry saved()
 {
-    return titled(QStringLiteral("saved"), QStringLiteral("Saved"), EntryKind::Saved,
-                  Reach::local(), 1);
+    Entry value =
+        titled(QStringLiteral("saved"), QStringLiteral("Saved"), EntryKind::Saved, Reach::local(), 1);
+    value.pinned = true;
+    return value;
+}
+
+/** KHANDAQ (wave 1, 30.11.2026): Saved Messages the person unpinned: last, as it stood before. */
+Entry unpinnedSaved()
+{
+    Entry value = saved();
+    value.pinned = false;
+    return value;
+}
+
+/** KHANDAQ (wave 1, 30.11.2026): a chat the person pinned, at index among their pins. */
+Entry pinnedBy(const QString& id, int index, Reach reach = Reach::away(3600), qint64 activity = 0)
+{
+    Entry value = entry(id, reach, activity);
+    value.pinned = true;
+    value.pinIndex = index;
+    return value;
 }
 
 /** KHANDAQ (0.2.57): the row of Khandaq Community, pinned as AirSource marks it. */
@@ -304,6 +354,7 @@ class TestAirModel : public QObject
 private slots:
     void sectionsStandInTheirOrderAndRowsSortByActivity();
     void contactsWithoutAConversationComeLastByName();
+    void theNewestEntryGoneTakesItsActivityAlong();
     void missingSectionsAreNull();
     void requestsFilterKeepsCardsAndUnansweredContacts();
     void invitationsAreCardsAmongTheRequests();
@@ -317,6 +368,12 @@ private slots:
     void thePinnedRowStandsFirstWhateverItsReachOrActivity();
     void thePinnedRowIsFirstInEveryFilterAndSearchThatKeepsIt();
     void thePinnedRowStaysPutWhileTheListMoves();
+    void savedMessagesStandsFirstUntilUnpinned();
+    void theChatsThePersonPinnedStandBetweenSavedAndCommunity();
+    void aPinGoesFirstAndNoMoreThanFiveChatsArePinned();
+    void thePinsMarkTheRowsTheyName();
+    void aChatThatIsGoneLeavesThePins();
+    void onlyThePersonsPinsWearThePin();
     void messageHitsAreIgnoredWithoutAQuery();
     void highlightsCoverEveryMatchInTheOriginalText();
     void countsIgnoreTheFilterAndTheQuery();
@@ -334,6 +391,7 @@ private slots:
     void theIdFieldTakesAnIdInAnyUsualShape();
     void theCheckIsReallyChecked();
     void theVerdictsComeInTheirOrder();
+    void aKeyToxcoreRefusesIsNamedBeforeTheRequestGoes();
     void theRulerCountsEachPart();
     void theIdFieldKeepsItsGroupsAndTheCaret();
     void theCommandLineReadsTheStartOfAnId();
@@ -341,6 +399,7 @@ private slots:
     void requestKeyShowsTheFirstTwelveDigitsInFours();
     void oneCardPerPersonWhateverCaseTheKeyArrivesIn();
     void previewsShowTheBodyWithoutReplyAndMentionMarkup();
+    void aGroupRowNamesWhoWroteItsLastEntry();
     void markupThisBuildCannotReadIsShownInWords();
     void anEntryShowsAPlainMessageAsItCame();
     void ownWordsBeginAfterTheQuote();
@@ -349,13 +408,18 @@ private slots:
     void aContactWhoseRequestWeAcceptedIsNotWaitingForAReply();
     void onlyAWorkingLinkCountsAsLive();
     void networkStateFromTheToxLinkAndTheDevice();
+    void ourNodeIsOnlineOnlyDirectlyOrThroughARelay();
+    void presenceIsUnknownWhileOurNodeIsNotOnline();
+    void theSectionsByPresenceGiveWayToChatsWhileOurNodeIsNotOnline();
     void awayWordsChangeUnitAtTheSameSecondsAsOnIos();
     void toneIsTheSameOnEveryLaunchAndEveryClient();
     void tonesSpreadOverAllSix();
+    void aTileWithoutAPhotoHasTheColoursOfTheVectors();
     void initialsTakeTheFirstLettersOfTwoWords();
     void everyAirStringExistsInEveryLanguageWithTheSameArguments();
     void aScreenReaderHearsWhatARowShows();
     void aDraftShowsOnOneLine();
+    void aDraftReadsTheFieldOnlyAsFarAsTheRowGoes();
     void aScreenReaderHearsACardAMessageAndAnEntry();
 };
 
@@ -375,13 +439,15 @@ void TestAirModel::sectionsStandInTheirOrderAndRowsSortByActivity()
 
     const Snapshot snapshot = buildAll(entries, requests);
 
-    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Requests, SectionKind::Live,
-                                                    SectionKind::Away, SectionKind::Saved}));
+    // KHANDAQ (wave 1, 30.11.2026): Saved Messages, pinned, first of all, over the requests.
+    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Requests,
+                                                    SectionKind::Live, SectionKind::Away}));
+    QCOMPARE(ids(snapshot, SectionKind::Pinned), (QStringList{"saved"}));
     QCOMPARE(ids(snapshot, SectionKind::Requests), (QStringList{"newer", "older"}));
     QCOMPARE(ids(snapshot, SectionKind::Live), (QStringList{"live-new", "relay", "group-live"}));
     QCOMPARE(ids(snapshot, SectionKind::Away),
              (QStringList{"group-empty", "linking", "away-old", "pending"}));
-    QCOMPARE(ids(snapshot, SectionKind::Saved), (QStringList{"saved"}));
+    QVERIFY(snapshot.section(SectionKind::Saved) == nullptr);
     QCOMPARE(snapshot.emptyState, EmptyState::None);
     QCOMPARE(snapshot.itemCount(), 10);
 }
@@ -398,6 +464,33 @@ void TestAirModel::contactsWithoutAConversationComeLastByName()
     const Snapshot snapshot = buildAll(entries);
 
     QCOMPARE(ids(snapshot, SectionKind::Away), (QStringList{"chat", "k1", "k3", "k2"}));
+}
+
+/**
+ * KHANDAQ (inbox #61): the person deleted their newest message, or we took ours back before it
+ * went: the conversation's activity goes back to the newest entry left, or to none, and the row
+ * sorts by that one again. An older entry that goes changes nothing, and neither does an entry
+ * when the activity is that of what is left already.
+ */
+void TestAirModel::theNewestEntryGoneTakesItsActivityAlong()
+{
+    const qint64 left = 1795867200000;
+    const qint64 gone = left + 60 * 1000;
+    // Theirs raised the activity as it came; ours as it went, a second behind its time at most
+    // (MsgV3::sentMsAfter).
+    QCOMPARE(Air::activityAfterRemoval(gone + 3, gone, left), left);
+    QCOMPARE(Air::activityAfterRemoval(gone - 900, gone, left), left);
+    // A call after the newest entry is among the entries left (GenericChatForm::getLatestTime).
+    QCOMPARE(Air::activityAfterRemoval(gone + 3, gone, gone + 3), gone + 3);
+    QCOMPARE(Air::activityAfterRemoval(gone + 3, gone, 0), qint64{0});
+    QCOMPARE(Air::activityAfterRemoval(gone + 3, gone, -1), qint64{0});
+
+    const qint64 older = left - 60 * 1000;
+    QCOMPARE(Air::activityAfterRemoval(left + 3, older, left), left + 3);
+    QCOMPARE(Air::activityAfterRemoval(left, gone, left), left);
+    QCOMPARE(Air::activityAfterRemoval(older, gone, left), older);
+    // An entry without a time is no entry the activity could have come from.
+    QCOMPARE(Air::activityAfterRemoval(gone + 3, 0, left), gone + 3);
 }
 
 void TestAirModel::missingSectionsAreNull()
@@ -477,8 +570,12 @@ void TestAirModel::favoritesFilterKeepsStarredRowsAndSavedMessages()
 
     const Snapshot snapshot = buildAll(entries, {}, Filter::Favorites);
 
-    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Live, SectionKind::Saved}));
+    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Live}));
+    QCOMPARE(ids(snapshot, SectionKind::Pinned), (QStringList{"saved"}));
     QCOMPARE(ids(snapshot, SectionKind::Live), (QStringList{"star"}));
+    // Unpinned, it stands last there as well.
+    QCOMPARE(kinds(buildAll({favorite("star"), unpinnedSaved()}, {}, Filter::Favorites)),
+             (QVector<SectionKind>{SectionKind::Live, SectionKind::Saved}));
     QCOMPARE(snapshot.emptyState, EmptyState::None);
 }
 
@@ -489,7 +586,7 @@ void TestAirModel::favoritesFilterDoesNotMatchEveryRow()
 
     const Snapshot snapshot = buildAll(entries, {}, Filter::Favorites);
 
-    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Saved}));
+    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Pinned}));
     QCOMPARE(snapshot.emptyState, EmptyState::NoFavorites);
 }
 
@@ -526,42 +623,50 @@ void TestAirModel::queryMatchesTitlesIgnoringCaseAndMarksAndHidesRequests()
 void TestAirModel::thePinnedRowStandsFirstWhateverItsReachOrActivity()
 {
     // Nobody online in it and its last message the oldest: it still comes first of the
-    // conversations, under the request cards; Saved Messages keeps its place at the end.
+    // conversations. KHANDAQ (wave 1, 30.11.2026): the pinned rows stand over the request cards,
+    // Saved Messages first and Khandaq Community last of them.
     const QVector<Entry> entries{entry("live-new", Reach::direct(), 300),
                                  entry("away-old", Reach::away(7200), 10), community(), saved()};
 
     const Snapshot snapshot = buildAll(entries, {request("r", 1)});
 
     QCOMPARE(kinds(snapshot),
-             (QVector<SectionKind>{SectionKind::Requests, SectionKind::Pinned, SectionKind::Live,
-                                   SectionKind::Away, SectionKind::Saved}));
-    QCOMPARE(ids(snapshot, SectionKind::Pinned), (QStringList{"community"}));
+             (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Requests, SectionKind::Live,
+                                   SectionKind::Away}));
+    QCOMPARE(ids(snapshot, SectionKind::Pinned), (QStringList{"saved", "community"}));
     QCOMPARE(ids(snapshot, SectionKind::Away), (QStringList{"away-old"}));
     QCOMPARE(snapshot.emptyState, EmptyState::None);
 
-    // Drawn: the card, the pinned row with no heading of its own, then the sections, whose
-    // counts leave it out.
+    // Drawn: the pinned rows with no heading of their own, the card, then the sections, whose
+    // counts leave them out.
     const QVector<Row> rows = snapshot.rows();
-    QCOMPARE(rows.size(), 8);
-    QCOMPARE(rows.at(0).type, Row::Type::Request);
+    QCOMPARE(rows.size(), 7);
+    QCOMPARE(rows.at(0).type, Row::Type::Entry);
+    QCOMPARE(rows.at(0).item.entry.id, QStringLiteral("saved"));
     QCOMPARE(rows.at(1).type, Row::Type::Entry);
     QCOMPARE(rows.at(1).item.entry.id, QStringLiteral("community"));
-    QCOMPARE(rows.at(2).type, Row::Type::Header);
-    QCOMPARE(rows.at(2).section, SectionKind::Live);
-    QCOMPARE(rows.at(2).count, 1);
+    QCOMPARE(rows.at(2).type, Row::Type::Request);
+    QCOMPARE(rows.at(3).type, Row::Type::Header);
+    QCOMPARE(rows.at(3).section, SectionKind::Live);
+    QCOMPARE(rows.at(3).count, 1);
     QVERIFY(!sectionHasHeading(SectionKind::Pinned));
 
-    // Online and with the newest message, it is first all the same.
+    // Online and with the newest message, it is first after Saved Messages all the same; with
+    // Saved Messages unpinned, first of all.
     const Snapshot busy = buildAll(
         {entry("live-new", Reach::direct(), 300), community(Reach::group(3), 500), saved()});
-    QCOMPARE(kinds(busy),
+    QCOMPARE(kinds(busy), (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Live}));
+    QCOMPARE(ids(busy, SectionKind::Pinned), (QStringList{"saved", "community"}));
+    const Snapshot unpinned = buildAll({entry("live-new", Reach::direct(), 300),
+                                        community(Reach::group(3), 500), unpinnedSaved()});
+    QCOMPARE(kinds(unpinned),
              (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Live, SectionKind::Saved}));
-    QCOMPARE(busy.rows().first().item.entry.id, QStringLiteral("community"));
+    QCOMPARE(unpinned.rows().first().item.entry.id, QStringLiteral("community"));
 
     // Any other group, and the same one unpinned, sorts as before.
-    Entry unpinned = community();
-    unpinned.pinned = false;
-    QCOMPARE(ids(buildAll({entry("away-old", Reach::away(7200), 10), unpinned}), SectionKind::Away),
+    Entry plain = community();
+    plain.pinned = false;
+    QCOMPARE(ids(buildAll({entry("away-old", Reach::away(7200), 10), plain}), SectionKind::Away),
              (QStringList{"away-old", "community"}));
 }
 
@@ -577,10 +682,11 @@ void TestAirModel::thePinnedRowIsFirstInEveryFilterAndSearchThatKeepsIt()
     // Starred, it heads the favorites; not starred, it is none of them.
     Entry starred = community();
     starred.isFavorite = true;
-    snapshot = buildAll({favorite("star"), starred, saved()}, {}, Filter::Favorites);
+    snapshot = buildAll({favorite("star"), starred, unpinnedSaved()}, {}, Filter::Favorites);
     QCOMPARE(kinds(snapshot),
              (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Live, SectionKind::Saved}));
-    snapshot = buildAll({favorite("star"), community(), saved()}, {}, Filter::Favorites);
+    QCOMPARE(ids(snapshot, SectionKind::Pinned), (QStringList{"community"}));
+    snapshot = buildAll({favorite("star"), community(), unpinnedSaved()}, {}, Filter::Favorites);
     QVERIFY(snapshot.section(SectionKind::Pinned) == nullptr);
 
     // The Requests filter keeps cards and contacts who did not answer: never a group.
@@ -603,8 +709,9 @@ void TestAirModel::thePinnedRowIsFirstInEveryFilterAndSearchThatKeepsIt()
 
 void TestAirModel::thePinnedRowStaysPutWhileTheListMoves()
 {
+    // Saved Messages unpinned, so that Khandaq Community is the pinned section alone.
     const QVector<Entry> before{entry("a", Reach::direct(), 10), entry("b", Reach::away(60), 20),
-                                community(), saved()};
+                                community(), unpinnedSaved()};
     QVector<Entry> after = before;
     after[0].activity = 30;
     after[1].reach = Reach::direct();
@@ -639,6 +746,147 @@ void TestAirModel::thePinnedRowStaysPutWhileTheListMoves()
     QVERIFY(changes.deletedSections.contains(0));
     QVERIFY(replay(changes, oldSnapshot, without, replayed));
     QCOMPARE(replayed, sectionIds(without));
+}
+
+void TestAirModel::savedMessagesStandsFirstUntilUnpinned()
+{
+    const QVector<Entry> entries{entry("live", Reach::direct(), 300),
+                                 entry("away", Reach::away(60), 900), saved()};
+
+    // Pinned (as it is by default): first, before the requests and the busiest chat.
+    Snapshot snapshot = buildAll(entries, {request("r", 1)});
+    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Requests,
+                                                    SectionKind::Live, SectionKind::Away}));
+    QCOMPARE(snapshot.rows().first().item.entry.id, QStringLiteral("saved"));
+
+    // Unpinned: back at its old place, the last section.
+    QVector<Entry> unpinned = entries;
+    unpinned[2] = unpinnedSaved();
+    snapshot = buildAll(unpinned, {request("r", 1)});
+    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Requests, SectionKind::Live,
+                                                    SectionKind::Away, SectionKind::Saved}));
+    QCOMPARE(snapshot.rows().last().item.entry.id, QStringLiteral("saved"));
+
+    // Pinned again: first again, and the list moves the row rather than drawing it anew.
+    const Snapshot before = buildAll(unpinned);
+    const Snapshot after = buildAll(entries);
+    QCOMPARE(after.rows().first().item.entry.id, QStringLiteral("saved"));
+    Changes changes;
+    QVERIFY(diff(before, after, changes));
+    QVector<QStringList> replayed;
+    QVERIFY(replay(changes, before, after, replayed));
+    QCOMPARE(replayed, sectionIds(after));
+}
+
+void TestAirModel::theChatsThePersonPinnedStandBetweenSavedAndCommunity()
+{
+    // The one pinned last stands first of the person's pins, whatever its reach or activity.
+    const QVector<Entry> entries{entry("busy", Reach::direct(), 900),
+                                 pinnedBy("older-pin", 1, Reach::direct(), 800),
+                                 pinnedBy("newest-pin", 0, Reach::away(7200), 1),
+                                 community(Reach::group(4), 999), saved()};
+
+    const Snapshot snapshot = buildAll(entries, {request("r", 1)});
+    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Requests,
+                                                    SectionKind::Live}));
+    QCOMPARE(ids(snapshot, SectionKind::Pinned),
+             (QStringList{"saved", "newest-pin", "older-pin", "community"}));
+    QCOMPARE(ids(snapshot, SectionKind::Live), (QStringList{"busy"}));
+
+    // A filter keeps the pins it matches, in the same order.
+    QVector<Entry> starred = entries;
+    starred[1].isFavorite = true;
+    QCOMPARE(ids(buildAll(starred, {}, Filter::Favorites), SectionKind::Pinned),
+             (QStringList{"saved", "older-pin"}));
+
+    // Unpinned, the chat goes back among the others by its reach and activity.
+    QVector<Entry> after = entries;
+    after[2].pinned = false;
+    after[2].pinIndex = -1;
+    const Snapshot moved = buildAll(after);
+    QCOMPARE(ids(moved, SectionKind::Pinned), (QStringList{"saved", "older-pin", "community"}));
+    QCOMPARE(ids(moved, SectionKind::Away), (QStringList{"newest-pin"}));
+    Changes changes;
+    QVERIFY(diff(buildAll(entries), moved, changes));
+    QVector<QStringList> replayed;
+    QVERIFY(replay(changes, buildAll(entries), moved, replayed));
+    QCOMPARE(replayed, sectionIds(moved));
+}
+
+void TestAirModel::aPinGoesFirstAndNoMoreThanFiveChatsArePinned()
+{
+    QCOMPARE(pinnedChatsLimit, 5);
+    QStringList pins;
+    for (int index = 1; index <= pinnedChatsLimit; ++index) {
+        QCOMPARE(pinChat(&pins, QStringLiteral("c%1").arg(index), true), PinChange::Pinned);
+    }
+    QCOMPARE(pins, (QStringList{"c5", "c4", "c3", "c2", "c1"}));
+
+    // The sixth is refused and nothing moves; one pinned already is the same.
+    QCOMPARE(pinChat(&pins, QStringLiteral("c6"), true), PinChange::Full);
+    QCOMPARE(pinChat(&pins, QStringLiteral("c3"), true), PinChange::Same);
+    QCOMPARE(pins, (QStringList{"c5", "c4", "c3", "c2", "c1"}));
+
+    // Unpinned, it leaves its place, and there is room for one more, which goes first.
+    QCOMPARE(pinChat(&pins, QStringLiteral("c3"), false), PinChange::Unpinned);
+    QCOMPARE(pinChat(&pins, QStringLiteral("c3"), false), PinChange::Same);
+    QCOMPARE(pins, (QStringList{"c5", "c4", "c2", "c1"}));
+    QCOMPARE(pinChat(&pins, QStringLiteral("c6"), true), PinChange::Pinned);
+    QCOMPARE(pins, (QStringList{"c6", "c5", "c4", "c2", "c1"}));
+}
+
+void TestAirModel::thePinsMarkTheRowsTheyName()
+{
+    QVector<Entry> entries{entry("f:A"), entry("f:B"), entry("c:G"), community(), saved()};
+    // Khandaq Community named among the pins by hand stays where the product put it.
+    applyPins(&entries, {QStringLiteral("c:G"), QStringLiteral("community"), QStringLiteral("f:A")},
+              false);
+    QCOMPARE(entries[0].pinIndex, 2);
+    QVERIFY(entries[0].pinned);
+    QCOMPARE(entries[1].pinIndex, -1);
+    QVERIFY(!entries[1].pinned);
+    QCOMPARE(entries[2].pinIndex, 0);
+    QVERIFY(entries[2].pinned);
+    QCOMPARE(entries[3].pinIndex, -1);
+    QVERIFY(entries[3].pinned);
+    QVERIFY(entries[4].pinned);
+    QCOMPARE(ids(buildAll(entries), SectionKind::Pinned),
+             (QStringList{"saved", "c:G", "f:A", "community"}));
+
+    // Saved Messages unpinned, as Settings keeps the flag; a chat no more among the pins is none.
+    applyPins(&entries, {QStringLiteral("f:A")}, true);
+    QVERIFY(!entries[4].pinned);
+    QVERIFY(!entries[2].pinned);
+    QCOMPARE(entries[0].pinIndex, 0);
+    QCOMPARE(ids(buildAll(entries), SectionKind::Pinned), (QStringList{"f:A", "community"}));
+    QCOMPARE(ids(buildAll(entries), SectionKind::Saved), (QStringList{"saved"}));
+}
+
+void TestAirModel::aChatThatIsGoneLeavesThePins()
+{
+    const QStringList pins{"f:A", "c:Gone", "f:B", "f:A"};
+    QCOMPARE(presentPins(pins, {QStringLiteral("f:A"), QStringLiteral("f:B")}),
+             (QStringList{"f:A", "f:B"}));
+    QCOMPARE(presentPins(pins, {}), QStringList());
+
+    // A pin of a chat that is gone counts no more against the limit.
+    QStringList full{"f:1", "f:2", "f:3", "f:4", "c:Gone"};
+    QCOMPARE(pinChat(&full, QStringLiteral("f:6"), true), PinChange::Full);
+    QStringList kept =
+        presentPins(full, {QStringLiteral("f:1"), QStringLiteral("f:2"), QStringLiteral("f:3"),
+                           QStringLiteral("f:4"), QStringLiteral("f:6")});
+    QCOMPARE(pinChat(&kept, QStringLiteral("f:6"), true), PinChange::Pinned);
+    QCOMPARE(kept, (QStringList{"f:6", "f:1", "f:2", "f:3", "f:4"}));
+}
+
+void TestAirModel::onlyThePersonsPinsWearThePin()
+{
+    QVERIFY(saved().showsPin());
+    QVERIFY(!unpinnedSaved().showsPin());
+    QVERIFY(pinnedBy("f:A", 0).showsPin());
+    // Pinned by the product: the row stands first without the mark.
+    QVERIFY(!community().showsPin());
+    QVERIFY(!entry("f:B").showsPin());
 }
 
 void TestAirModel::messageHitsAreIgnoredWithoutAQuery()
@@ -688,7 +936,8 @@ void TestAirModel::onlySavedMessagesMeansNothingYet()
     const Snapshot snapshot = buildAll({saved()});
 
     QCOMPARE(snapshot.emptyState, EmptyState::NothingYet);
-    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Saved}));
+    QCOMPARE(kinds(snapshot), (QVector<SectionKind>{SectionKind::Pinned}));
+    QCOMPARE(buildAll({unpinnedSaved()}).emptyState, EmptyState::NothingYet);
     QCOMPARE(buildAll({}).emptyState, EmptyState::NothingYet);
 }
 
@@ -993,6 +1242,33 @@ void TestAirModel::theVerdictsComeInTheirOrder()
     QCOMPARE(verdict(ownAddress).kind, IdVerdict::Kind::Own);
 }
 
+/**
+ * A key toxcore refuses, its last byte 0x80 or more (crypto_core.c, public_key_valid), with a
+ * check that holds: toxcore answers a request to it as a failed checksum, and the field said "The
+ * ID is fine". The verdict names it now, Send stays off, and the check part of the ruler holds
+ * (docs/PARITY.md CNT-13).
+ */
+void TestAirModel::aKeyToxcoreRefusesIsNamedBeforeTheRequestGoes()
+{
+    const QString refused = goodAddress.left(62) + QStringLiteral("D3914537A3");
+    const QString id = refused + checkFor(refused);
+    QVERIFY(toxIdCheckMatches(id));
+    QVERIFY(!toxIdKeyUsable(id));
+    QVERIFY(toxIdKeyUsable(goodAddress));
+    QVERIFY(!toxIdKeyUsable(goodAddress.left(64)));
+    const IdVerdict bad = verdict(id);
+    QCOMPARE(bad.kind, IdVerdict::Kind::BadKey);
+    QVERIFY(bad.address().isNull());
+    QCOMPARE(bad.check(), IdVerdict::Check::Good);
+    // The bit at its edge: 0x80 is refused, 0x7F is a key.
+    const QString edge = goodAddress.left(62) + QStringLiteral("80914537A3");
+    QCOMPARE(verdict(edge + checkFor(edge)).kind, IdVerdict::Kind::BadKey);
+    const QString under = goodAddress.left(62) + QStringLiteral("7F914537A3");
+    QCOMPARE(verdict(under + checkFor(under)).kind, IdVerdict::Kind::Ok);
+    // A failed check still says so first.
+    QCOMPARE(verdict(refused + QStringLiteral("0000")).kind, IdVerdict::Kind::BadCheck);
+}
+
 void TestAirModel::theRulerCountsEachPart()
 {
     const auto filled = [](int count) {
@@ -1226,10 +1502,50 @@ void TestAirModel::markupThisBuildCannotReadIsShownInWords()
              QStringLiteral("Салам"));
 
     // A file by its name; a voice note as one, not by the name of its file (0.2.60).
-    QCOMPARE(AirStrings::fileWords(QStringLiteral("plan.pdf")), QStringLiteral("File: plan.pdf"));
+    // KHANDAQ (names, 30.11.2026): the name isolated in the words (NAMES.md §6.2).
+    QCOMPARE(AirStrings::fileWords(QStringLiteral("plan.pdf")),
+             QStringLiteral("File: ") + Names::isolate(QStringLiteral("plan.pdf")));
     QCOMPARE(AirStrings::fileWords(QStringLiteral("voice_F5CD3544.file.m4a")),
              QStringLiteral("Voice message"));
-    QCOMPARE(AirStrings::fileWords(QStringLiteral("notes.m4a")), QStringLiteral("File: notes.m4a"));
+    QCOMPARE(AirStrings::fileWords(QStringLiteral("notes.m4a")),
+             QStringLiteral("File: ") + Names::isolate(QStringLiteral("notes.m4a")));
+    // KHANDAQ (parity 28.11.2026): a photo and a video by their kind, as the phones' lists read
+    // them.
+    QCOMPARE(AirStrings::fileWords(QStringLiteral("IMG_20261128_141503.jpg")),
+             QStringLiteral("Photo"));
+    QCOMPARE(AirStrings::fileWords(QStringLiteral("Screenshot.PNG")), QStringLiteral("Photo"));
+    QCOMPARE(AirStrings::fileWords(QStringLiteral("VID_20261128.mp4")), QStringLiteral("Video"));
+    QCOMPARE(AirStrings::fileWords(QStringLiteral("trip.mov")), QStringLiteral("Video"));
+    QCOMPARE(AirStrings::fileWords(QStringLiteral("jpg")),
+             QStringLiteral("File: ") + Names::isolate(QStringLiteral("jpg")));
+}
+
+/**
+ * KHANDAQ (parity 28.11.2026): the row of a group says who wrote its last entry, before its words,
+ * as the phones' lists do (Android ChatListUiHelper.air_group_preview): the name the transcript
+ * shows over the entry, the fallback label for an author the group did not know yet.
+ */
+void TestAirModel::aGroupRowNamesWhoWroteItsLastEntry()
+{
+    const QString bilalKey =
+        QStringLiteral("f2bba2e9da9b0a7a1c7cd418d0ea4a520f2f892147325b03538934617dba4e3a");
+    QCOMPARE(AirStrings::groupRowWords(AirStrings::fileWords(QStringLiteral("IMG_0412.jpg")),
+                                       QStringLiteral(" Bilal Rahman "), bilalKey),
+             Names::isolate(QStringLiteral("Bilal Rahman")) + QStringLiteral(": Photo"));
+    const QString mention = QStringLiteral("[KQ|m|ABCDEF12:amina][KQ/m]Салам");
+    QCOMPARE(AirStrings::groupRowWords(AirStrings::messageWords(mention), QStringLiteral("Bilal"),
+                                       bilalKey),
+             Names::isolate(QStringLiteral("Bilal")) + QStringLiteral(": Салам"));
+    // No name, or the key kept as the name: the fallback label (NAMES.md §5.2), as over the
+    // entry.
+    QCOMPARE(AirStrings::groupRowWords(QStringLiteral("See you at five"), QString(), bilalKey),
+             Names::isolate(QStringLiteral("Member #BA4E3A")) + QStringLiteral(": See you at five"));
+    QCOMPARE(AirStrings::groupRowWords(QStringLiteral("See you at five"), bilalKey.toUpper(),
+                                       bilalKey),
+             Names::isolate(QStringLiteral("Member #BA4E3A")) + QStringLiteral(": See you at five"));
+    // Nothing to name them by: the words alone.
+    QCOMPARE(AirStrings::groupRowWords(QStringLiteral("See you at five"), QString(), QString()),
+             QStringLiteral("See you at five"));
 }
 
 void TestAirModel::anEntryShowsAPlainMessageAsItCame()
@@ -1349,6 +1665,116 @@ void TestAirModel::networkStateFromTheToxLinkAndTheDevice()
     QCOMPARE(networkState(toxConnectionTcp, true), NetworkState::Relay);
     QCOMPARE(networkState(toxConnectionNone, true), NetworkState::Connecting);
     QCOMPARE(networkState(toxConnectionNone, false), NetworkState::Offline);
+    // KHANDAQ (28.11.2026, C5): a network that let nothing through for 3 minutes. Online, or
+    // without a network, the node says so whatever the mode.
+    QCOMPARE(networkState(toxConnectionNone, true, true), NetworkState::Restricted);
+    QCOMPARE(networkState(toxConnectionNone, true, false), NetworkState::Connecting);
+    QCOMPARE(networkState(toxConnectionNone, false, true), NetworkState::Offline);
+    QCOMPARE(networkState(toxConnectionTcp, true, true), NetworkState::Relay);
+    QCOMPARE(networkState(toxConnectionUdp, true, true), NetworkState::Direct);
+}
+
+void TestAirModel::ourNodeIsOnlineOnlyDirectlyOrThroughARelay()
+{
+    // KHANDAQ (UX-1, 02.12.2026, head-and-field, "Our own node is off or connecting"): offline,
+    // connecting or on a restricted network, the header says the state of our node in place of
+    // presence, in the words of the Network screen.
+    QVERIFY(nodeOnline(NetworkState::Direct));
+    QVERIFY(nodeOnline(NetworkState::Relay));
+    QVERIFY(!nodeOnline(NetworkState::Connecting));
+    QVERIFY(!nodeOnline(NetworkState::Restricted));
+    QVERIFY(!nodeOnline(NetworkState::Offline));
+    QCOMPARE(AirStrings::networkTitle(NetworkState::Offline), QStringLiteral("No network"));
+    QCOMPARE(AirStrings::networkTitle(NetworkState::Connecting), QStringLiteral("Connecting"));
+    QCOMPARE(AirStrings::networkTitle(NetworkState::Restricted),
+             QStringLiteral("No connection through this internet"));
+}
+
+/**
+ * KHANDAQ (UX-1, 03.12.2026, head-and-field, "Our own node is off or connecting"): toxcore counts a
+ * contact and a group online for a while after the network goes. While our node is not online a
+ * row says nothing of anyone's presence: no "online", no count, no link, no time away; what is not
+ * delivered waits in transit. A request not answered and Saved Messages stay what they are.
+ */
+void TestAirModel::presenceIsUnknownWhileOurNodeIsNotOnline()
+{
+    const QVector<Reach> known{Reach::direct(),     Reach::relay(),    Reach::away(120),
+                               Reach::awayLongAgo(), Reach::connecting(), Reach::group(6),
+                               Reach::group(0)};
+    for (const Reach& reach : known) {
+        QCOMPARE(reach.whileOwnNode(true), reach);
+        const Reach unknown = reach.whileOwnNode(false);
+        QCOMPARE(unknown, Reach::unknown());
+        QCOMPARE(unknown.kind, Reach::Kind::Unknown);
+        QVERIFY(!unknown.isLive());
+        QCOMPARE(unknown.messagesInTransit(3), 3);
+        QCOMPARE(AirStrings::reachText(unknown), QString());
+        QCOMPARE(AirStrings::presenceText(unknown, true, QString()), QString());
+        QCOMPARE(linkState(unknown), LinkState::None);
+    }
+    QCOMPARE(Reach::pending().whileOwnNode(false), Reach::pending());
+    QCOMPARE(Reach::local().whileOwnNode(false), Reach::local());
+    // What a screen reader hears of the row: no "online" either.
+    Entry row = entry(QStringLiteral("Amina"), Reach::direct().whileOwnNode(false), 5);
+    row.preview = QStringLiteral("Salam");
+    QVERIFY(!AirStrings::spokenRow(row).contains(AirStrings::reachText(Reach::direct())));
+    QVERIFY(!AirStrings::spokenRow(row).contains(
+        AirStrings::text(AirStrings::Text::PresenceRelay)));
+}
+
+/**
+ * KHANDAQ (UX-1, 03.12.2026): with nobody known online or offline, the sections by presence give
+ * way to one, Chats, in the usual order of the rows; the pinned rows, the requests and Saved
+ * Messages stay as they are. Its title is the word the list of chats has already.
+ */
+void TestAirModel::theSectionsByPresenceGiveWayToChatsWhileOurNodeIsNotOnline()
+{
+    QVector<Entry> entries{
+        pinnedBy("pinned", 0, Reach::direct(), 5),
+        entry("away-old", Reach::away(7200), 10),
+        entry("live-new", Reach::direct(), 300),
+        entry("relay", Reach::relay(), 200),
+        titled("group-live", "group-live", EntryKind::Group, Reach::group(2), 100),
+        titled("group-empty", "group-empty", EntryKind::Group, Reach::group(0), 50),
+        entry("linking", Reach::connecting(), 20),
+        entry("pending", Reach::pending()),
+        unpinnedSaved(),
+    };
+    const QVector<Request> requests{request("older", 1), request("newer", 2)};
+
+    const Snapshot known = build(entries, requests, {}, Filter::All, QString(), true);
+    QCOMPARE(kinds(known),
+             (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Requests, SectionKind::Live,
+                                   SectionKind::Away, SectionKind::Saved}));
+    QCOMPARE(kinds(known), kinds(buildAll(entries, requests)));
+
+    // As AirSource gives the rows then.
+    for (Entry& row : entries) {
+        row.reach = row.reach.whileOwnNode(false);
+    }
+    const Snapshot unknown = build(entries, requests, {}, Filter::All, QString(), false);
+    QCOMPARE(kinds(unknown), (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Requests,
+                                                   SectionKind::Chats, SectionKind::Saved}));
+    QCOMPARE(ids(unknown, SectionKind::Pinned), (QStringList{"pinned"}));
+    QCOMPARE(ids(unknown, SectionKind::Requests), (QStringList{"newer", "older"}));
+    QCOMPARE(ids(unknown, SectionKind::Chats),
+             (QStringList{"live-new", "relay", "group-live", "group-empty", "linking", "away-old",
+                          "pending"}));
+    QCOMPARE(ids(unknown, SectionKind::Saved), (QStringList{"saved"}));
+    QCOMPARE(unknown.itemCount(), known.itemCount());
+    // A filter and the search keep it so.
+    QCOMPARE(kinds(build(entries, requests, {}, Filter::All, QStringLiteral("e"), false)),
+             (QVector<SectionKind>{SectionKind::Pinned, SectionKind::Chats, SectionKind::Saved}));
+
+    QCOMPARE(sectionOf(entry("live", Reach::direct()), false), SectionKind::Chats);
+    QCOMPARE(sectionOf(entry("away", Reach::away(1)), false), SectionKind::Chats);
+    QCOMPARE(sectionOf(entry("live", Reach::direct()), true), SectionKind::Live);
+    QCOMPARE(sectionOf(pinnedBy("pinned", 0), false), SectionKind::Pinned);
+    QCOMPARE(sectionOf(unpinnedSaved(), false), SectionKind::Saved);
+    QCOMPARE(sectionName(SectionKind::Chats), QStringLiteral("chats"));
+    QCOMPARE(AirStrings::sectionTitle(SectionKind::Chats),
+             AirStrings::text(AirStrings::Text::ChatList));
+    QCOMPARE(AirStrings::sectionTitle(SectionKind::Chats), QStringLiteral("Chats"));
 }
 
 void TestAirModel::awayWordsChangeUnitAtTheSameSecondsAsOnIos()
@@ -1369,15 +1795,16 @@ void TestAirModel::awayWordsChangeUnitAtTheSameSecondsAsOnIos()
 
 void TestAirModel::toneIsTheSameOnEveryLaunchAndEveryClient()
 {
-    // FNV-1a over the upper-cased UTF-8 bytes, then mod 6: the iOS and Android vectors.
-    QCOMPARE(toneIndex(QString{}), 1);
-    QCOMPARE(toneIndex(QStringLiteral("A")), 0);
-    QCOMPARE(toneIndex(QStringLiteral("abc")), 3);
-    QCOMPARE(toneIndex(QStringLiteral("ABC")), 3);
-    QCOMPARE(toneIndex(QStringLiteral(
-                 "56A1ADE4B65B86BCD51CC73E2CD4E542179F47959FE3E0E21B4B0ACDADE51855")),
-             0);
-    QCOMPARE(toneIndex(QStringLiteral("group-chat-1")), 5);
+    // FNV-1a over the upper-cased UTF-8 bytes, then mod 6: the "tone_index" vectors every client reads
+    // (tools/appearance/theme_vectors.json, from derive.py), names whose upper case is longer among them.
+    const QJsonArray cases = themeVectors().value(QStringLiteral("tone_index")).toArray();
+    QVERIFY2(cases.size() >= 27, "tools/appearance/theme_vectors.json was not read: " KHANDAQ_THEME_VECTORS);
+    for (const QJsonValue& value : cases) {
+        const QJsonObject item = value.toObject();
+        const QString key = item.value(QStringLiteral("key")).toString();
+        QCOMPARE(key.toUpper(), item.value(QStringLiteral("upper")).toString());
+        QCOMPARE(toneIndex(key), item.value(QStringLiteral("index")).toInt(-1));
+    }
 }
 
 void TestAirModel::tonesSpreadOverAllSix()
@@ -1391,6 +1818,30 @@ void TestAirModel::tonesSpreadOverAllSix()
     QCOMPARE(wrapTone(6), 0);
 }
 
+void TestAirModel::aTileWithoutAPhotoHasTheColoursOfTheVectors()
+{
+    // The "tile" vectors: the initials in their tone on sunken inside a line, yours on-ink on ink (AirTileItem).
+    using AirTokens::Color;
+    const QJsonArray sides = themeVectors().value(QStringLiteral("tile")).toArray();
+    QCOMPARE(sides.size(), 2);
+    for (const QJsonValue& value : sides) {
+        const QJsonObject side = value.toObject();
+        const bool dark = side.value(QStringLiteral("scheme")).toString() == QStringLiteral("dark");
+        const QRgb* table = dark ? AirTokens::darkColors : AirTokens::lightColors;
+        QCOMPARE(tileHex(table, Color::Sunken), side.value(QStringLiteral("ground")).toString());
+        QCOMPARE(tileHex(table, Color::Line), side.value(QStringLiteral("outline")).toString());
+        const QJsonArray tones = side.value(QStringLiteral("tones")).toArray();
+        QCOMPARE(tones.size(), AirTokens::toneCount);
+        for (int index = 0; index < AirTokens::toneCount; ++index) {
+            QCOMPARE(tileHex(table, AirTokens::tones[index]),
+                     tones.at(index).toObject().value(QStringLiteral("ink")).toString());
+        }
+        const QJsonObject own = side.value(QStringLiteral("own")).toObject();
+        QCOMPARE(tileHex(table, Color::Ink), own.value(QStringLiteral("ground")).toString());
+        QCOMPARE(tileHex(table, Color::OnInk), own.value(QStringLiteral("ink")).toString());
+    }
+}
+
 void TestAirModel::initialsTakeTheFirstLettersOfTwoWords()
 {
     QCOMPARE(initials(QStringLiteral("anna maria lopez")), QStringLiteral("A‌M"));
@@ -1400,6 +1851,24 @@ void TestAirModel::initialsTakeTheFirstLettersOfTwoWords()
     // A letter with its combining mark stays one letter.
     QCOMPARE(initials(QStringLiteral("émile")), QStringLiteral("É"));
     QCOMPARE(initials(QStringLiteral("émile")), QStringLiteral("É"));
+    // KHANDAQ (task 25, batch 0): the mark of a key is no word of the name, as the list shows it
+    // too (between FSI and PDI), and a mark alone gives no letter.
+    const QString fsi(QChar(0x2068));
+    const QString pdi(QChar(0x2069));
+    QCOMPARE(initials(QStringLiteral("Contact #BA4E3A")), QStringLiteral("C"));
+    QCOMPARE(initials(QStringLiteral("عضو #BA4E3A")), QStringLiteral("ع"));
+    QCOMPARE(initials(QStringLiteral("عضو ") + fsi + QStringLiteral("#BA4E3A") + pdi),
+             QStringLiteral("ع"));
+    QCOMPARE(initials(QStringLiteral("Amina Rahimi #BA4E3A")),
+             QStringLiteral("A") + QChar(0x200C) + QStringLiteral("R"));
+    QCOMPARE(initials(QStringLiteral("جهة اتصال #BA4E3A")),
+             QStringLiteral("ج") + QChar(0x200C) + QStringLiteral("ا"));
+    QCOMPARE(initials(fsi + QStringLiteral("Amina") + pdi), QStringLiteral("A"));
+    QCOMPARE(initials(QStringLiteral("#BA4E3A")), QString());
+    // A word that only looks like one is a word.
+    QCOMPARE(initials(QStringLiteral("#Lessons")), QStringLiteral("#"));
+    QCOMPARE(initials(QStringLiteral("Room #ABBA")),
+             QStringLiteral("R") + QChar(0x200C) + QStringLiteral("#"));
 }
 
 void TestAirModel::everyAirStringExistsInEveryLanguageWithTheSameArguments()
@@ -1428,14 +1897,33 @@ void TestAirModel::everyAirStringExistsInEveryLanguageWithTheSameArguments()
             QVERIFY2(!numerus || translated.contains(QLatin1Char('5')), qPrintable(where));
             QVERIFY2(!translated.contains(QStringLiteral("%n")), qPrintable(where));
             // Chinese writes the units of size the Latin way, as the phones do; Russian joins
-            // two parts of a line with the same comma as English.
+            // two parts of a line with the same comma as English (KHANDAQ, 30.11.2026: what an
+            // album holds and its size too; 02.12.2026, #102: the name over a member's message and
+            // their role).
             const bool sameByConvention =
                 (language == QStringLiteral("zh_CN")
                  && (text == AirStrings::Text::SizeKilobytes || text == AirStrings::Text::SizeMegabytes
                      || text == AirStrings::Text::SizeGigabytes))
+                // KHANDAQ (task 14, docs/LARGE-FILES.md section 7): hours, then minutes, as English
+                // puts them.
+                || (language != QStringLiteral("ar") && text == AirStrings::Text::FileEtaHoursMinutes)
                 || (language == QStringLiteral("ru")
-                    && (text == AirStrings::Text::GroupMemberStatus
-                        || text == AirStrings::Text::FileNameAndSize));
+                    && (text == AirStrings::Text::GroupMemberStatus || text == AirStrings::Text::GroupAuthorRole
+                        || text == AirStrings::Text::FileNameAndSize
+                        || text == AirStrings::Text::AlbumPhotosVideos
+                        || text == AirStrings::Text::AlbumAndSize))
+                // KHANDAQ (task 16, stage 4): the name of a typeface stays as it is, Plex in every
+                // language and Naskh in Chinese, as iOS names them.
+                || text == AirStrings::Text::SettingsFontPlex
+                || (language == QStringLiteral("zh_CN") && text == AirStrings::Text::SettingsFontNaskh)
+                // KHANDAQ (05.12.2026): Russian and Arabic join the profile's name and the words of
+                // the sign-in page with the full stop of English; Chinese with its own.
+                || (language != QStringLiteral("zh_CN") && text == AirStrings::Text::SignInWindowName)
+                // KHANDAQ (task 16, stage 2b, part 3): a warning of Your colours is joined by the
+                // colon of English in Russian and Arabic, and the two parts of a side by the comma
+                // of English in Russian (design/DESIGN.md, the words of part 3).
+                || (language != QStringLiteral("zh_CN") && text == AirStrings::Text::ColoursWarning)
+                || (language == QStringLiteral("ru") && text == AirStrings::Text::ColoursWarningSide);
             QVERIFY2(sameByConvention || translated != english, qPrintable(where));
             QCOMPARE(formatArguments(translated), formatArguments(english));
             QVERIFY2(!hasForbiddenGlyph(translated), qPrintable(where));
@@ -1459,19 +1947,25 @@ void TestAirModel::aScreenReaderHearsWhatARowShows()
     entry.transitCount = 1;
     entry.unreadCount = 2;
     entry.mentioned = true;
+    // KHANDAQ (task 19 B, 03.12.2026): the marks after the unread part, with how many of each.
+    entry.mentionCount = 3;
+    entry.reactionCount = 1;
+    entry.reactionEmoji = QStringLiteral("❤️");
     QCOMPARE(AirStrings::spokenRow(entry),
-             QStringLiteral(
-                 "Марьям Хасанова, online, delivered, Напиши, когда освободишься, You were "
-                 "mentioned, 1 in transit, unread: 2, 12:05"));
+             QStringLiteral("\u2068Марьям Хасанова\u2069, online, delivered, Напиши, когда "
+                            "освободишься, 1 in transit, unread: 2, new reactions: 1, mentions of "
+                            "you: 3, 12:05"));
 
     // A draft has no mark in front of it.
     entry.previewStyle = PreviewStyle::Draft;
     entry.transitCount = 0;
     entry.unreadCount = 0;
     entry.mentioned = false;
+    entry.mentionCount = 0;
+    entry.reactionCount = 0;
     entry.timeText.clear();
     QCOMPARE(AirStrings::spokenRow(entry),
-             QStringLiteral("Марьям Хасанова, online, Напиши, когда освободишься"));
+             QStringLiteral("\u2068Марьям Хасанова\u2069, online, Напиши, когда освободишься"));
 }
 
 /**
@@ -1498,6 +1992,57 @@ void TestAirModel::aDraftShowsOnOneLine()
              before.left(Air::draftWordsLimit - 2) + face);
 }
 
+/**
+ * @brief KHANDAQ (parity 28.11.2026, Android #276): the words of a draft are read in one pass that
+ * stops where the row does; they are the words the whole field simplified and cut gave before.
+ */
+void TestAirModel::aDraftReadsTheFieldOnlyAsFarAsTheRowGoes()
+{
+    // As the row took them before: all of the field simplified, then cut, never half a pair.
+    const auto simplifiedAndCut = [](const QString& draft) {
+        QString words = draft.simplified();
+        if (words.size() > Air::draftWordsLimit) {
+            int end = Air::draftWordsLimit;
+            if (words.at(end - 1).isHighSurrogate()) {
+                --end;
+            }
+            words.truncate(end);
+        }
+        return words;
+    };
+    const QString parts[] = {QStringLiteral("a"),         QStringLiteral("word"),
+                             QStringLiteral(" "),         QStringLiteral("  "),
+                             QStringLiteral("\t"),        QStringLiteral("\n"),
+                             QStringLiteral("\r\n"),      QStringLiteral("\u00A0"),
+                             QStringLiteral("\u2028"),    QStringLiteral("\u3000"),
+                             QStringLiteral("слово"),     QStringLiteral("\U0001F600"),
+                             QStringLiteral("\U0001F44D\U0001F3FD"), QString(QChar(0xD83D)),
+                             QString(QChar(0xDE00))};
+    const int count = static_cast<int>(sizeof(parts) / sizeof(parts[0]));
+    quint32 seed = 2811;
+    // A small generator of its own, the same on every machine.
+    const auto nextPart = [&seed]() {
+        seed = seed * 1103515245u + 12345u;
+        return static_cast<int>((seed >> 16) % static_cast<quint32>(count));
+    };
+    for (int round = 0; round < 3000; ++round) {
+        QString draft;
+        const int length = round % 7 == 0 ? 2000 : 1 + round % 400;
+        while (draft.size() < length) {
+            draft += parts[nextPart()];
+        }
+        QCOMPARE(Air::draftWords(draft), simplifiedAndCut(draft));
+    }
+    // Words that end at the limit with the first half of a pair: cut before it only when more
+    // follows, as before.
+    const QString face = QStringLiteral("\U0001F600");
+    const QString before(Air::draftWordsLimit - 1, QLatin1Char('a'));
+    QCOMPARE(Air::draftWords(before + face + QStringLiteral("   ")),
+             simplifiedAndCut(before + face + QStringLiteral("   ")));
+    QCOMPARE(Air::draftWords(before + QChar(0xD83D) + QStringLiteral("   ")),
+             before + QChar(0xD83D));
+}
+
 void TestAirModel::aScreenReaderHearsACardAMessageAndAnEntry()
 {
     const QString key =
@@ -1517,7 +2062,8 @@ void TestAirModel::aScreenReaderHearsACardAMessageAndAnEntry()
                                                            QStringLiteral("Книжный клуб"),
                                                            QStringLiteral("Марьям Хасанова"), true,
                                                            QStringLiteral("11:52"), 1000)),
-             QStringLiteral("Group invitation, 11:52, Книжный клуб, Марьям Хасанова invites you."));
+             QStringLiteral("Group invitation, 11:52, \u2068Книжный клуб\u2069, \u2068Марьям "
+                            "Хасанова\u2069 invites you."));
     // KHANDAQ (26.11.2026): a member of a group who offers to become contacts: a card of a person,
     // under their name in the group, which says the group.
     const Request offer = Request::fromMember(key, QStringLiteral(" Maryam "),
@@ -1530,24 +2076,26 @@ void TestAirModel::aScreenReaderHearsACardAMessageAndAnEntry()
     QVERIFY(!Request::make(key, QString(), QStringLiteral("12:05"), 2000).fromGroup());
     QVERIFY(!(offer == Request::make(key, QString(), QStringLiteral("12:06"), 3000)));
     QCOMPARE(AirStrings::spokenRequest(offer),
-             QStringLiteral("Incoming request, 12:06, Maryam, From the group \u00abStudy circle\u00bb"));
+             QStringLiteral("Incoming request, 12:06, \u2068Maryam\u2069, From the group "
+                            "\u00ab\u2068Study circle\u2069\u00bb"));
 
     MessageHit hit;
     hit.title = QStringLiteral("Учебный кружок");
     hit.snippet = QStringLiteral("материалы к четвергу в закрепе");
     hit.timeText = QStringLiteral("вчера");
     QCOMPARE(AirStrings::spokenMessageHit(hit),
-             QStringLiteral("Учебный кружок, материалы к четвергу в закрепе, вчера"));
+             QStringLiteral("\u2068Учебный кружок\u2069, материалы к четвергу в закрепе, вчера"));
     QCOMPARE(AirStrings::spokenSection(SectionKind::Away, 3), QStringLiteral("Offline, 3"));
 
     // An entry of a transcript: who, when, the words, then what is shown beside them.
     QCOMPARE(AirStrings::spokenEntry(QStringLiteral("Ибрагим Алиев"), QStringLiteral("12:07"),
                                      QStringLiteral("@Амина, материалы в закрепе"),
                                      EntryStatus::None, true),
-             QStringLiteral("Ибрагим Алиев, 12:07, @Амина, материалы в закрепе, Mentions you"));
+             QStringLiteral(
+                 "\u2068Ибрагим Алиев\u2069, 12:07, @Амина, материалы в закрепе, Mentions you"));
     QCOMPARE(AirStrings::spokenEntry(QStringLiteral("You"), QStringLiteral("12:08"),
                                      QStringLiteral("Спасибо"), EntryStatus::Transit, false),
-             QStringLiteral("You, 12:08, Спасибо, in transit"));
+             QStringLiteral("\u2068You\u2069, 12:08, Спасибо, in transit"));
     // A note in Favorites has no author.
     QCOMPARE(AirStrings::spokenEntry(QString(), QStringLiteral("12:09"),
                                      QStringLiteral("Купить хлеб"), EntryStatus::None, false),
@@ -1555,13 +2103,23 @@ void TestAirModel::aScreenReaderHearsACardAMessageAndAnEntry()
     // A reply says what it answers before its words; its notes come after them.
     QCOMPARE(AirStrings::spokenEntry(QStringLiteral("Марьям Хасанова"), QStringLiteral("12:10"),
                                      QStringLiteral("В пятницу"), EntryStatus::None, false,
-                                     AirStrings::spokenQuote(QStringLiteral("Ибрагим Алиев"),
-                                                             QStringLiteral("Когда встреча?")),
+                                     AirStrings::spokenQuote(
+                                         QuotedAuthor(QuotedAuthor::Kind::Header,
+                                                      QStringLiteral("Ибрагим Алиев")),
+                                         QStringLiteral("Когда встреча?")),
                                      AirStrings::spokenNotes(true, QStringLiteral("👍 2"))),
-             QStringLiteral("Марьям Хасанова, 12:10, In reply to Ибрагим Алиев, Когда встреча?, "
+             QStringLiteral("\u2068Марьям Хасанова\u2069, 12:10, In reply to \u2068Ибрагим Алиев\u2069, "
+                            "Когда встреча?, "
                             "В пятницу, edited, 👍 2"));
-    QCOMPARE(AirStrings::spokenQuote(QString(), QStringLiteral("old quote")),
-             QStringLiteral("In reply to Unknown, old quote"));
+    // Of ours it says so; one that names nobody says what stands in place of the name.
+    QCOMPARE(AirStrings::spokenQuote(QuotedAuthor(QuotedAuthor::Kind::Us),
+                                     QStringLiteral("our quote")),
+             QStringLiteral("In reply to yourself, our quote"));
+    QCOMPARE(AirStrings::spokenQuote(QuotedAuthor(), QStringLiteral("old quote")),
+             QStringLiteral("Reply to a message, Unknown, old quote"));
+    QCOMPARE(AirStrings::spokenQuote(QuotedAuthor(QuotedAuthor::Kind::Unconfirmed),
+                                     QStringLiteral("a quote")),
+             QStringLiteral("Reply to a message, Author not confirmed, a quote"));
     QCOMPARE(AirStrings::spokenNotes(false, QString()), QString());
 }
 

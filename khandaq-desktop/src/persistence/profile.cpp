@@ -30,13 +30,17 @@
 #include <sodium.h>
 
 #include "profile.h"
+#include "locklevel.h"
 #include "profilelocker.h"
 #include "settings.h"
+#include "spacefiles.h"
+#include "spaces.h"
 #include "src/core/core.h"
 #include "src/core/coreav.h"
 #include "src/core/corefile.h"
 #include "src/model/air/airstart.h"
 #include "src/model/air/airyou.h"
+#include "src/model/names/namerules.h"
 #include "src/net/avatarbroadcaster.h"
 #include "src/net/bootstrapnodeupdater.h"
 #include "src/nexus.h"
@@ -324,8 +328,17 @@ bool Profile::initCore(const QByteArray& toxsave, Settings& s, bool isNewProfile
     if (isNewProfile) {
         // KHANDAQ (redesign E17): a new profile starts without a status line, as on the phones;
         // qTox wrote a joke into every new one. The name is the one typed on first launch (E19),
-        // which the name of the profile file only follows.
-        core->setUsername(initialUsername.isEmpty() ? name : initialUsername);
+        // which the name of the profile file only follows. KHANDAQ (names, 30.11.2026, NAMES.md
+        // §3.3, §3.4): a profile made without one takes the name of its file as the name rules
+        // clean it, and none when nothing is left: Core::setUsername takes no name they refuse.
+        // KHANDAQ (task 18, D8): a space takes no name from its file, whose name is the path of its folder: it starts
+        // without one, as its contacts must learn nothing of it.
+        const QString selfName = !initialUsername.isEmpty() ? initialUsername
+                                 : Spaces::isSpaceName(name) ? QString()
+                                                             : Names::sanitizeIncomingName(name);
+        if (!selfName.isEmpty()) {
+            core->setUsername(selfName);
+        }
         onSaveToxSave();
     } else if (Air::isLegacyDefaultStatus(core->getStatusMessage())) {
         // The joke an older build wrote, never chosen by the person: cleared once, at load.
@@ -365,7 +378,24 @@ bool Profile::initCore(const QByteArray& toxsave, Settings& s, bool isNewProfile
         settings.setUnsyncedGroupJoins(stored);
         settings.savePersonal();
     });
-    core->rejoinStoredGroups(settings.getUnsyncedGroupJoins());
+    // KHANDAQ (parity GRP-05): with the passwords they were joined with.
+    connect(core.get(), &Core::unsyncedGroupPasswordsChanged, this, [this](const QString& stored) {
+        if (isRemoved) {
+            return;
+        }
+        settings.setUnsyncedGroupPasswords(stored);
+        settings.savePersonal();
+    });
+    // KHANDAQ (GRP-10): and those of them that wait for an invitation after Enter password.
+    connect(core.get(), &Core::waitingGroupJoinsChanged, this, [this](const QString& stored) {
+        if (isRemoved) {
+            return;
+        }
+        settings.setWaitingGroupJoins(stored);
+        settings.savePersonal();
+    });
+    core->rejoinStoredGroups(settings.getUnsyncedGroupJoins(),
+                             settings.getUnsyncedGroupPasswords(), settings.getWaitingGroupJoins());
     // react to avatar changes
     connect(core.get(), &Core::friendAvatarRemoved, this, &Profile::removeAvatar);
     connect(core.get(), &Core::friendAvatarChanged, this, &Profile::setFriendAvatar);
@@ -373,6 +403,23 @@ bool Profile::initCore(const QByteArray& toxsave, Settings& s, bool isNewProfile
             Qt::ConnectionType::QueuedConnection);
     // broadcast our own avatar
     avatarBroadcaster = std::unique_ptr<AvatarBroadcaster>(new AvatarBroadcaster(*core));
+    // KHANDAQ (task 16, stage 3, part 3): the folder of the profile's photos, named by its public key, and the sweep
+    // that runs at each opening.
+    // KHANDAQ (task 18, D7): a space keeps them in its own folder, as everything of it.
+    const QString photosRoot =
+        Spaces::isSpaceName(name)
+            ? SpaceFiles::openFolder(Spaces::folderOfProfile(paths.getSettingsDirPath(), name))
+                  + QStringLiteral("wallpapers")
+            : WallpaperPhotos::root(paths);
+    const QString selfKey = core->getSelfPublicKey().toString();
+    const QString toxFile = name + Core::TOX_EXT;
+    // KHANDAQ (13.12.2026): a portable copy keeps its photos beside its profiles; what an earlier
+    // version of it left in the local application data comes over at this opening, its own only.
+    if (paths.isPortable() && !Spaces::isSpaceName(name)) {
+        WallpaperPhotos::bringOver(WallpaperPhotos::systemRoot(), photosRoot, selfKey, toxFile,
+                                   WallpaperPhotos::installedHas(toxFile));
+    }
+    s.openWallpaperPhotos(WallpaperPhotos::folderOf(photosRoot, selfKey), toxFile);
     return true;
 }
 
@@ -504,6 +551,8 @@ Profile::~Profile()
         if (core) {
             disconnect(core.get(), nullptr, this, nullptr);
             core->leavePendingGroupsNow();
+            // KHANDAQ (task 18 S2): its loop ends before the members it reads and calls go, as below.
+            core->stop();
         }
         settings.unloadPersonal(*this);
         return;
@@ -524,9 +573,18 @@ Profile::~Profile()
     // still turns. A group that syncs in between is then in both, and the next start keeps the one
     // in the save (Core::rejoinStoredGroups); read after the save, it was in neither, and lost.
     const QString unsyncedGroupJoins = core->getUnsyncedGroupJoins();
+    const QString unsyncedGroupPasswords = core->getUnsyncedGroupPasswords();
+    const QString waitingGroupJoins = core->getWaitingGroupJoins();
     onSaveToxSave();
     settings.setPendingGroupLeaves(core->getPendingGroupLeaves());
+    // KHANDAQ (task 18 S2, 09.12.2026): the loop of the core ends here, once nothing more is read of it. The members go
+    // in the reverse of their order, and the node list (bootstrapNodes) and the CoreAV go before the core, whose
+    // destructor stopped the loop only then: offline, the loop read the node list every five seconds, and one read
+    // that came after the list went called a pure virtual method on what was left of it, and the app aborted.
+    core->stop();
     settings.setUnsyncedGroupJoins(unsyncedGroupJoins);
+    settings.setUnsyncedGroupPasswords(unsyncedGroupPasswords);
+    settings.setWaitingGroupJoins(waitingGroupJoins);
     settings.savePersonal();
     settings.sync();
     settings.unloadPersonal(*this);
@@ -678,13 +736,19 @@ bool Profile::saveToxSave(QByteArray data)
  */
 QString Profile::avatarPath(const ToxPk& owner, bool forceUnencrypted)
 {
+    return avatarsFolder()
+           + avatarFileName(owner, core->getSelfPublicKey(), encrypted && !forceUnencrypted);
+}
+
+QString Profile::avatarFileName(const ToxPk& owner, const ToxPk& self, bool withPassword)
+{
     const QString ownerStr = owner.toString();
-    if (!encrypted || forceUnencrypted) {
-        return paths.getSettingsDirPath() + "avatars/" + ownerStr + ".png";
+    if (!withPassword) {
+        return ownerStr + ".png";
     }
 
     QByteArray idData = ownerStr.toUtf8();
-    QByteArray pubkeyData = core->getSelfPublicKey().getByteArray();
+    QByteArray pubkeyData = self.getByteArray();
     constexpr int hashSize = TOX_PUBLIC_KEY_SIZE;
     static_assert(hashSize >= crypto_generichash_BYTES_MIN && hashSize <= crypto_generichash_BYTES_MAX,
                   "Hash size not supported by libsodium");
@@ -694,7 +758,16 @@ QString Profile::avatarPath(const ToxPk& owner, bool forceUnencrypted)
     QByteArray hash(hashSize, 0);
     crypto_generichash(reinterpret_cast<uint8_t*>(hash.data()), hashSize, reinterpret_cast<uint8_t*>(idData.data()), idData.size(),
                        reinterpret_cast<uint8_t*>(pubkeyData.data()), pubkeyData.size());
-    return paths.getSettingsDirPath() + "avatars/" + QString::fromUtf8(hash.toHex()).toUpper() + ".png";
+    return QString::fromUtf8(hash.toHex()).toUpper() + ".png";
+}
+
+/**
+ * KHANDAQ (task 18, D7; docs/DESIGN-spaces.md 3.1): the folder of the avatars this profile keeps, ending with "/": the
+ * avatars folder of the settings folder, which every profile of the computer shares, or the one in a space's folder.
+ */
+QString Profile::avatarsFolder() const
+{
+    return Spaces::folderOfProfile(paths.getSettingsDirPath(), name) + QStringLiteral("avatars/");
 }
 
 /**
@@ -877,7 +950,7 @@ void Profile::saveAvatar(const ToxPk& owner, const QByteArray& avatar)
     const QByteArray& pic = needEncrypt ? passkey->encrypt(avatar) : avatar;
 
     QString path = avatarPath(owner);
-    QDir(paths.getSettingsDirPath()).mkdir("avatars");
+    QDir().mkpath(avatarsFolder());
     if (pic.isEmpty()) {
         QFile::remove(path);
     } else {
@@ -953,11 +1026,22 @@ void Profile::removeAvatar(const ToxPk& owner)
     }
 }
 
-QStringList Profile::removeFiles(const QString& name, Paths& paths)
+QString Profile::savedFilesFolder(const QString& name, Paths& paths)
+{
+    // KHANDAQ (task 18, D9): a space keeps them in its plain folder, sealed into its store (SpaceFiles).
+    if (Spaces::isSpaceName(name)) {
+        return SpaceFiles::openFolder(Spaces::folderOfProfile(paths.getSettingsDirPath(), name))
+               + QStringLiteral("saved");
+    }
+    return paths.getSettingsDirPath() + name + QStringLiteral(".saved");
+}
+
+QStringList Profile::removeFiles(const QString& name, Paths& paths, const QString& photosRoot)
 {
     const QString path = paths.getSettingsDirPath() + name;
-    const QStringList files{path + Core::TOX_EXT, path + QStringLiteral(".ini"),
-                            getDbPath(name, paths)};
+    // KHANDAQ (task 18, D6): with its password sealed under the lock, when it was at level 2.
+    const QStringList files{path + Core::TOX_EXT, path + QStringLiteral(".ini"), getDbPath(name, paths),
+                            LockLevel::pathOf(paths.getSettingsDirPath(), name)};
     // The files go only while this lock is held, so no instance can open the profile meanwhile. As
     // in ProfileLocker::lock(), the lock of another instance is stale only once its process is gone.
     QLockFile lock(ProfileLocker::lockPathFromName(name, paths));
@@ -974,12 +1058,27 @@ QStringList Profile::removeFiles(const QString& name, Paths& paths)
             left.append(file);
         }
     }
+    // KHANDAQ (task 14, desktop part 2, G6): and the copies its Saved Messages kept.
+    QDir saved(savedFilesFolder(name, paths));
+    if (saved.exists() && !saved.removeRecursively()) {
+        qWarning() << "Could not remove the folder of saved files" << saved.path();
+        left.append(saved.path());
+    }
+    // KHANDAQ (task 16, stage 3, part 3): and the folder of its photos, found by its owner file: the key that names
+    // it may be inside an encrypted file whose password is forgotten.
+    left += WallpaperPhotos::removeOwnedBy(
+        photosRoot.isNull() ? WallpaperPhotos::root(paths) : photosRoot, name + Core::TOX_EXT);
     profiles.removeAll(name);
     return left;
 }
 
 bool Profile::exists(QString name, Paths& paths)
 {
+    // KHANDAQ (task 18, D7; DESIGN-spaces.md 3.3): a space is never a profile to open by its name (-p, the current
+    // profile): it opens only through its PIN.
+    if (Spaces::isSpaceName(name)) {
+        return false;
+    }
     QString path = paths.getSettingsDirPath() + name;
     return QFile::exists(path + ".tox");
 }
@@ -1013,6 +1112,33 @@ bool Profile::isEncrypted(QString name, Paths& paths)
     saveFile.close();
 
     return tox_is_data_encrypted(data);
+}
+
+bool Profile::passwordOpens(const QString& name, const QString& password, Paths& paths)
+{
+    if (password.isEmpty()) {
+        return false;
+    }
+    QFile saveFile(paths.getSettingsDirPath() + name + ".tox");
+    if (!saveFile.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray data = saveFile.readAll();
+    saveFile.close();
+    if (!ToxEncrypt::isEncrypted(data)) {
+        return false;
+    }
+    const std::unique_ptr<ToxEncrypt> key = ToxEncrypt::makeToxEncrypt(password, data);
+    if (!key) {
+        return false;
+    }
+    QByteArray plain = key->decrypt(data);
+    const bool opens = !plain.isEmpty();
+    if (opens) {
+        // The saved profile, keys included: nothing of it outlives the answer.
+        sodium_memzero(plain.data(), static_cast<size_t>(plain.size()));
+    }
+    return opens;
 }
 
 /**
@@ -1058,6 +1184,19 @@ QStringList Profile::remove()
         ret.push_back(dbPath);
         qWarning() << "Could not remove file " << dbPath;
     }
+    // KHANDAQ (task 14, desktop part 2, G6): and the copies its Saved Messages kept.
+    QDir saved(savedFilesFolder(name, settings.getPaths()));
+    if (saved.exists() && !saved.removeRecursively()) {
+        ret.push_back(saved.path());
+        qWarning() << "Could not remove the folder of saved files" << saved.path();
+    }
+    // KHANDAQ (task 16, stage 3, part 3): and the folder of its photos with its owner file.
+    const QString photos = settings.getWallpaperPhotoFolder();
+    if (!WallpaperPhotos::removeFolder(photos)) {
+        ret.push_back(photos);
+    }
+    ret += WallpaperPhotos::removeOwnedBy(WallpaperPhotos::root(settings.getPaths()),
+                                          name + Core::TOX_EXT);
 
     history.reset();
     database.reset();
@@ -1072,6 +1211,10 @@ QStringList Profile::remove()
  */
 bool Profile::rename(QString newName)
 {
+    // KHANDAQ (task 18, D7): a space keeps the name of its folder; none takes the name of a space.
+    if (Spaces::isSpaceName(name) || Spaces::isSpaceName(newName)) {
+        return false;
+    }
     QString path = paths.getSettingsDirPath() + name,
             newPath = paths.getSettingsDirPath() + newName;
 
@@ -1081,9 +1224,22 @@ bool Profile::rename(QString newName)
 
     QFile::rename(path + ".tox", newPath + ".tox");
     QFile::rename(path + ".ini", newPath + ".ini");
+    // KHANDAQ (task 18, D6): at level 2 its password sealed under the lock goes with it.
+    if (!LockLevel::rename(paths.getSettingsDirPath(), name, newName)) {
+        qWarning() << "Could not rename the key file of the lock";
+    }
     if (database) {
         database->rename(newName);
     }
+    // KHANDAQ (task 14, desktop part 2, G6): the copies of Saved Messages go with the profile.
+    const QString saved = savedFilesFolder(name, paths);
+    if (QFileInfo::exists(saved) && !QDir().rename(saved, savedFilesFolder(newName, paths))) {
+        qWarning() << "Could not rename the folder of saved files";
+    }
+    // KHANDAQ (task 16, stage 3, part 3): the owner file of its photos' folder names the new file.
+    WallpaperPhotos::renameOwner(WallpaperPhotos::root(paths), name + Core::TOX_EXT,
+                                 newName + Core::TOX_EXT);
+    settings.renameWallpaperPhotos(newName + Core::TOX_EXT);
 
     bool resetAutorun = settings.getAutorun();
     settings.setAutorun(false);
@@ -1093,12 +1249,18 @@ bool Profile::rename(QString newName)
     }
 
     name = newName;
+    emit renamed(newName);
     return true;
 }
 
 const ToxEncrypt* Profile::getPasskey() const
 {
     return passkey.get();
+}
+
+std::shared_ptr<const ToxEncrypt> Profile::getSharedPasskey() const
+{
+    return passkey;
 }
 
 /**
@@ -1110,21 +1272,36 @@ const ToxEncrypt* Profile::getPasskey() const
  */
 QString Profile::setPassword(const QString& newPassword)
 {
-    if (newPassword.isEmpty()) {
-        // remove password
-        encrypted = false;
-    } else {
-        std::unique_ptr<ToxEncrypt> newpasskey = ToxEncrypt::makeToxEncrypt(newPassword);
+    std::shared_ptr<const ToxEncrypt> newpasskey;
+    if (!newPassword.isEmpty()) {
+        newpasskey = ToxEncrypt::makeToxEncrypt(newPassword);
         if (!newpasskey) {
             qCritical()
                 << "Failed to derive key from password, the profile won't use the new password";
-            return tr(
+            // KHANDAQ (task 25, batch 0): a mark of the failure, never shown: ProfileInfo only asks
+            // whether there is one, and You says its own words.
+            return QStringLiteral(
                 "Failed to derive key from password, the profile won't use the new password.");
         }
-        // apply change
-        passkey = std::move(newpasskey);
-        encrypted = true;
     }
+
+    // KHANDAQ (task 18, X3): the avatars are read with the key they were written with, before it changes, and
+    // written again below with the new one.
+    QVector<ToxPk> avatarOwners{core->getSelfPublicKey()};
+    for (const uint32_t friendId : core->getFriendList()) {
+        avatarOwners.append(core->getFriendPublicKey(friendId));
+    }
+    QVector<QByteArray> avatars;
+    QStringList oldAvatarPaths;
+    avatars.reserve(avatarOwners.size());
+    for (const ToxPk& owner : avatarOwners) {
+        avatars.append(loadAvatarData(owner));
+        oldAvatarPaths.append(avatarPath(owner));
+    }
+
+    // apply change: without a password the profile keeps no key at all
+    passkey = std::move(newpasskey);
+    encrypted = passkey != nullptr;
 
     // apply new encryption
     onSaveToxSave();
@@ -1138,19 +1315,20 @@ QString Profile::setPassword(const QString& newPassword)
 
     QString error{};
     if (!dbSuccess) {
-        error = tr("Couldn't change database password, it may be corrupted or use the old "
-                   "password.");
+        error = QStringLiteral("Couldn't change database password, it may be corrupted or use the "
+                               "old password.");
     }
 
-    QByteArray avatar = loadAvatarData(core->getSelfPublicKey());
-    saveAvatar(core->getSelfPublicKey(), avatar);
-
-    QVector<uint32_t> friendList = core->getFriendList();
-    QVectorIterator<uint32_t> i(friendList);
-    while (i.hasNext()) {
-        const ToxPk friendPublicKey = core->getFriendPublicKey(i.next());
-        saveAvatar(friendPublicKey, loadAvatarData(friendPublicKey));
+    for (int i = 0; i < avatarOwners.size(); ++i) {
+        saveAvatar(avatarOwners.at(i), avatars.at(i));
+        // An encrypted avatar is kept under another name than a plain one: the copy under the old name goes.
+        if (oldAvatarPaths.at(i) != avatarPath(avatarOwners.at(i))) {
+            QFile::remove(oldAvatarPaths.at(i));
+        }
     }
+
+    // The personal settings follow the profile's key, so that the next start opens them with what it is asked.
+    settings.savePersonal();
     return error;
 }
 

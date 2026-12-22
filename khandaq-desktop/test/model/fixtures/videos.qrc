@@ -1,0 +1,23 @@
+<!DOCTYPE RCC><RCC version="1.0">
+<!-- KHANDAQ (parity 28.11.2026): two tiny H.264 videos of 320x180, the left half blue (#2E86AB)
+     and the right half sand (#F6C85F), made with FFmpeg's libx264. The second says it was recorded
+     with the phone upright (display matrix -90 degrees) and has a silent AAC track, as a phone's.
+     KHANDAQ (task 26): a test circle of 480x480 at 30 frames a second, two seconds long, made with
+     FFmpeg's libx264 and aac from generated colours and a tone (lavfi color and sine): a second of
+     blue (#2E86AB), then a second of sand (#F6C85F), with a 440 Hz tone in AAC-LC, one channel at
+     48 kHz, as docs/VIDEO-MESSAGES.md section 2 writes a circle.
+     KHANDAQ (MED-04): a video of 320x180 at 10 frames a second, six seconds long, made with FFmpeg's
+     libx264 (Main, two B pictures, a key picture every three seconds) and aac from generated colours
+     and tones: each second its own colour, blue (#2E86AB), sand (#F6C85F), red (#C0392B), green
+     (#27AE60), white, black; the sound two channels at 44.1 kHz, 440 Hz on the left and 880 Hz on the
+     right. The viewer's seeks land on the colour of their second.
+     KHANDAQ (MED-04, step b): the same six seconds in H.265 (hvc1), as iOS sends a video, made by macOS's avconvert
+     (PresetHEVC1920x1080, which keeps the size) and remuxed by FFmpeg without its creation times. -->
+<qresource prefix="/videos">
+    <file>video-halves.mp4</file>
+    <file>video-turned.mp4</file>
+    <file>circle-two-seconds.mp4</file>
+    <file>video-six-seconds.mp4</file>
+    <file>video-six-seconds-h265.mp4</file>
+</qresource>
+</RCC>

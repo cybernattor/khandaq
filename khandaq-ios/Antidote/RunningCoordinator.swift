@@ -8,6 +8,13 @@ protocol RunningCoordinatorDelegate: class {
     func runningCoordinatorDidLogout(_ coordinator: RunningCoordinator, importToxProfileFromURL: URL?)
     func runningCoordinatorDeleteProfile(_ coordinator: RunningCoordinator)
     func runningCoordinatorRecreateCoordinatorsStack(_ coordinator: RunningCoordinator, options: CoordinatorOptions)
+    /// KHANDAQ (task 18, I11): Erase everything was held at the lock; the lock is gone, the rest goes now.
+    func runningCoordinatorEraseEverything(_ coordinator: RunningCoordinator)
+    /// KHANDAQ (task 18, I9; DESIGN-spaces.md 3.3): the second space's PIN opened its slot: the switch.
+    func runningCoordinator(_ coordinator: RunningCoordinator, openSecond slot: LockVault.Slot, secret: Data)
+    /// KHANDAQ (task 18, I9): the open second space locked, or was deleted (`deleted`): it closes, the main space
+    /// starts again, locked.
+    func runningCoordinatorCloseSecond(_ coordinator: RunningCoordinator, deleted: Bool)
 }
 
 class RunningCoordinator {
@@ -26,11 +33,31 @@ class RunningCoordinator {
         self.theme = theme
         self.window = window
         self.toxManager = toxManager
-        self.pinAuthorizationCoordinator = PinAuthorizationCoordinator(theme: theme,
-                                                                       submanagerObjects: toxManager.objects,
+        // KHANDAQ (task 19 B): the marks of the chat list read from the profile once, for the list and the chats.
+        _ = ChatBadgeBook.of(toxManager.objects)
+        // KHANDAQ (C04, 22.12.2026): the emoji panels keep the recents of this profile, in its own database.
+        EmojiRecents.open(toxManager.objects)
+        self.pinAuthorizationCoordinator = PinAuthorizationCoordinator(submanagerObjects: toxManager.objects,
                                                                        lockOnStartup: !skipAuthorizationChallenge)
 
         pinAuthorizationCoordinator.delegate = self
+        // KHANDAQ (task 18, I11): Erase everything held in Settings > Privacy > Lock; the lock is gone already.
+        NotificationCenter.default.addObserver(forName: .khandaqEraseEverything, object: nil, queue: .main) {
+            [weak self] _ in
+            guard let self = self else {
+                return
+            }
+            self.delegate?.runningCoordinatorEraseEverything(self)
+        }
+        // KHANDAQ (task 18, I9; DESIGN-spaces.md 13.3): Delete this space, from the second space's Lock screen; its
+        // slots are gone already.
+        NotificationCenter.default.addObserver(forName: .khandaqDeleteSecondSpace, object: nil, queue: .main) {
+            [weak self] _ in
+            guard let self = self, OpenSpace.current != nil else {
+                return
+            }
+            self.delegate?.runningCoordinatorCloseSecond(self, deleted: true)
+        }
     }
 }
 
@@ -70,6 +97,8 @@ extension RunningCoordinator: ActiveSessionCoordinatorDelegate {
     func activeSessionCoordinatorDeleteProfile(_ coordinator: ActiveSessionCoordinator) {
         // KHANDAQ (QA live, F11): the groups whose leave still waits for the notice's resends are left first.
         toxManager?.groups.leavePendingGroupsNow()
+        // KHANDAQ (task 19 B): the marks of the chat list let go of the profile's Realm before it goes.
+        ChatBadgeBook.forget()
         delegate?.runningCoordinatorDeleteProfile(self)
     }
 
@@ -90,14 +119,33 @@ extension RunningCoordinator: PinAuthorizationCoordinatorDelegate {
     func pinAuthorizationCoordinatorDidLogout(_ coordinator: PinAuthorizationCoordinator) {
         logoutUser()
     }
+
+    func pinAuthorizationCoordinatorEraseEverything(_ coordinator: PinAuthorizationCoordinator) {
+        delegate?.runningCoordinatorEraseEverything(self)
+    }
+
+    func pinAuthorizationCoordinator(_ coordinator: PinAuthorizationCoordinator, openSecond slot: LockVault.Slot,
+                                     secret: Data) {
+        delegate?.runningCoordinator(self, openSecond: slot, secret: secret)
+    }
+
+    func pinAuthorizationCoordinatorCloseSecond(_ coordinator: PinAuthorizationCoordinator) {
+        delegate?.runningCoordinatorCloseSecond(self, deleted: false)
+    }
 }
 
 extension RunningCoordinator {
+    /// KHANDAQ (task 18, I9): the lock of this session goes, before a switch of spaces tears the session down.
+    func leaveLock() {
+        pinAuthorizationCoordinator.leave()
+    }
+
     func shutdownForToxRestart() {
         KhandaqPushManager.shared.unbind()
         let session = activeSessionCoordinator
         activeSessionCoordinator = nil
         session?.shutdownForToxRestart()
+        ChatBadgeBook.forget()
         toxManager = nil
     }
 
@@ -108,14 +156,16 @@ extension RunningCoordinator {
         }
 
         theme = newTheme
-        // KHANDAQ (Figma): keep the (flat, theme-colored) lock screen in sync with the new theme.
-        pinAuthorizationCoordinator.updateTheme(newTheme)
         let preservedOptions = options ?? [:]
         var reloadOptions = preservedOptions
         reloadOptions["ThemeReloadOnly"] = true
         // KHANDAQ (#98): preserve the tab the user is currently on across the theme rebuild.
         if let tabIndex = activeSessionCoordinator?.currentTabIndex {
             reloadOptions["SelectedTabIndex"] = tabIndex
+        }
+        // KHANDAQ (redesign v2, the tabs): and the chat open in Chats.
+        if let chat = activeSessionCoordinator?.openChatIdentifier {
+            reloadOptions["OpenChat"] = chat
         }
 
         let oldSession = activeSessionCoordinator
@@ -134,19 +184,23 @@ extension RunningCoordinator {
 
 private extension RunningCoordinator {
     func logoutUser(importToxProfileFromURL url: URL? = nil) {
+        // KHANDAQ (task 18, I7): the secret of a profile at level 2 leaves memory with the profile.
+        LockLevelTwo.drop()
         // KHANDAQ (#11 Fix B): a plain logout must NOT wipe the keychain password: wiping it broke
         // auto-login for the encrypted profile and dropped the user into the create/import onboarding
         // even though the profile still exists. Keeping it lets AppCoordinator auto-login back into the
         // same profile after a PIN lockout; Log out on "You" sets SessionAutoLogin.isLoggedOutByUser
         // first, so that one opens the login form instead (E17). Import-on-logout still wipes so it can
         // go through the login flow.
-        if url != nil {
+        // KHANDAQ (task 18, S2): the stored password is the main space's: an import never starts in the second space.
+        if url != nil && OpenSpace.offersProfileActions {
             KeychainManager().deleteActiveAccountData()
         }
 
         // KHANDAQ (QA live, F11): a logout (also the way to another profile) leaves the groups whose leave still
         // waits for the notice's resends and saves the profile without them.
         toxManager?.groups.leavePendingGroupsNow()
+        ChatBadgeBook.forget()
         delegate?.runningCoordinatorDidLogout(self, importToxProfileFromURL: url)
     }
 }

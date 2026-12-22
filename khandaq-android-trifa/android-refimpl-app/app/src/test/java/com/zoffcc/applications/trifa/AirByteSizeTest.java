@@ -32,6 +32,8 @@ public class AirByteSizeTest
     public void megabytes_take_one_decimal_and_gigabytes_two()
     {
         assertAmount(12_600_000, MB, "12.6");
+        // 1.26 MB is "1.3 MB" on every client; the system Formatter wrote "1.26 MB".
+        assertAmount(1_260_000, MB, "1.3");
         assertAmount(12_649_999, MB, "12.6");
         assertAmount(12_650_000, MB, "12.7");
         assertAmount(8_000_000, MB, "8");
@@ -55,9 +57,11 @@ public class AirByteSizeTest
     }
 
     @Test
-    public void the_group_limit_reads_200_megabytes()
+    public void the_group_limit_reads_2_gigabytes()
     {
-        assertAmount(AirByteSize.GROUP_LIMIT_BYTES, MB, "200");
+        // MED-16: v2 sending on, a group takes the one cap of 2 GiB; the v1 cap of 200 MiB read "200" MB.
+        assertAmount(AirByteSize.GROUP_LIMIT_BYTES, GB, "2");
+        assertAmount(OutgoingFileLimit.shownBytes(LargeFileRules.V1_GROUP_CAP_BYTES), MB, "200");
     }
 
     @Test

@@ -58,6 +58,68 @@ class AirLocalStoreTests: XCTestCase {
         XCTAssertEqual(third.failedSends(chatId: "chat-yusuf").count, 1)
     }
 
+    /// KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 3): the files of ours of v2 whose notice for old members
+    /// went come back after a restart, hashed, the newest 512: Send again sends no second notice.
+    func testTheNoticesOfOurFilesThatWentComeBackAfterARestartHashed() {
+        let directory = makeDirectory()
+        let sealing = FixedKeySealing()
+        let first = AirLocalStore(sealing: sealing)
+        first.attach(directory: directory)
+        let file = String(repeating: "7a", count: 32)
+        XCTAssertFalse(first.hasNoticeSent(file))
+        first.markNoticeSent(file.uppercased())
+        XCTAssertTrue(first.hasNoticeSent(file))
+        first.flush()
+        XCTAssertFalse(fileText(directory).contains(file), "the id of a file is never in the clear")
+
+        let second = AirLocalStore(sealing: sealing)
+        second.attach(directory: directory)
+        XCTAssertTrue(second.hasNoticeSent(file))
+        for index in 0 ... AirLocalStore.noticeBeginLimit {
+            second.markNoticeSent("file-\(index)")
+        }
+        second.flush()
+        let third = AirLocalStore(sealing: sealing)
+        third.attach(directory: directory)
+        XCTAssertFalse(third.hasNoticeSent(file), "the oldest went")
+        XCTAssertFalse(third.hasNoticeSent("file-0"))
+        XCTAssertTrue(third.hasNoticeSent("file-1"))
+        XCTAssertTrue(third.hasNoticeSent("file-\(AirLocalStore.noticeBeginLimit)"))
+    }
+
+    /// KHANDAQ (decision X-5, 10.12.2026): the files of Khandaq Community a tap asked for come back after a restart,
+    /// hashed, the newest 512, until their bytes carry the mark of a file taken and they are forgotten.
+    func testTheCommunityFilesATapAskedForComeBackAfterARestartHashed() {
+        let directory = makeDirectory()
+        let sealing = FixedKeySealing()
+        let first = AirLocalStore(sealing: sealing)
+        first.attach(directory: directory)
+        let message = "6F1C2A3B-4D5E-4F60-8172-93A4B5C6D7E8"
+        XCTAssertFalse(first.isCommunityAsked(message))
+        first.markCommunityAsked(message)
+        first.markCommunityAsked("other-message")
+        XCTAssertTrue(first.isCommunityAsked(message.lowercased()))
+        first.flush()
+        XCTAssertFalse(fileText(directory).contains(message), "the id of a message is never in the clear")
+
+        let second = AirLocalStore(sealing: sealing)
+        second.attach(directory: directory)
+        XCTAssertTrue(second.isCommunityAsked(message))
+        second.forgetCommunityAsked([message])
+        XCTAssertFalse(second.isCommunityAsked(message))
+        XCTAssertTrue(second.isCommunityAsked("other-message"))
+        for index in 0 ..< AirLocalStore.communityAskedLimit {
+            second.markCommunityAsked("message-\(index)")
+        }
+        second.flush()
+        let third = AirLocalStore(sealing: sealing)
+        third.attach(directory: directory)
+        XCTAssertFalse(third.isCommunityAsked(message))
+        XCTAssertFalse(third.isCommunityAsked("other-message"), "the oldest went")
+        XCTAssertTrue(third.isCommunityAsked("message-0"))
+        XCTAssertTrue(third.isCommunityAsked("message-\(AirLocalStore.communityAskedLimit - 1)"))
+    }
+
     func testRemovingAContactDropsItsRefusedMessagesAndAKeyStaysBlocked() {
         let directory = makeDirectory()
         let sealing = FixedKeySealing()
@@ -117,13 +179,13 @@ class AirLocalStoreTests: XCTestCase {
         let locked = AirLocalStore(sealing: LockedSealing())
         locked.attach(directory: directory)
         XCTAssertTrue(locked.blockedKeys.isEmpty)
-        locked.markOnline(publicKey: yusufKey, at: Date())
+        locked.setMuted(true, publicKey: yusufKey)
         locked.flush()
 
         let unlocked = AirLocalStore(sealing: FixedKeySealing())
         unlocked.attach(directory: directory)
         XCTAssertEqual(unlocked.blockedKeys, [aminaKey])
-        XCTAssertEqual(unlocked.hours(publicKey: yusufKey).count, 1)
+        XCTAssertTrue(unlocked.isMuted(publicKey: yusufKey))
     }
 
     func testASealedPartWhoseKeyIsGoneMakesWayForANewOne() {
@@ -156,12 +218,15 @@ class AirLocalStoreTests: XCTestCase {
         try Data(legacy.utf8).write(to: directory.appendingPathComponent(AirLocalStore.fileName))
         let store = AirLocalStore(sealing: FixedKeySealing())
         store.attach(directory: directory)
-        XCTAssertEqual(store.hours(publicKey: aminaKey), [hour])
+        // Task 19A: the hours are read no more; the marks beside them are.
         XCTAssertTrue(store.isMuted(publicKey: aminaKey))
         XCTAssertTrue(store.blockedKeys.isEmpty)
     }
 
     func testTheKeychainSealOpensWhatItSealed() {
+        guard KeychainTestHost.isUsable() else {
+            return
+        }
         let sealing = AirKeychainSealing()
         let keyId = "test-" + UUID().uuidString
         defer {
@@ -180,6 +245,18 @@ class AirLocalStoreTests: XCTestCase {
         XCTAssertNotEqual(box, plain)
         XCTAssertEqual(sealing.open(box, keyId: keyId), .opened(plain))
         XCTAssertEqual(sealing.open(Data(box.reversed()), keyId: keyId), .lost, "a damaged box does not open")
+    }
+
+    /// A host built with CODE_SIGNING_ALLOWED=NO has no Keychain entitlement on a simulator: the Keychain tests then
+    /// stop on one line that names the build, not on every assertion as if the sealing were broken.
+    func testAHostWithoutTheKeychainEntitlementIsNamedAsTheCause() {
+        XCTAssertNil(KeychainTestHost.problem(status: errSecItemNotFound))
+        XCTAssertNil(KeychainTestHost.problem(status: errSecSuccess))
+        let missing = KeychainTestHost.problem(status: errSecMissingEntitlement)
+        XCTAssertTrue(missing?.contains("-34018") == true)
+        XCTAssertTrue(missing?.contains("CODE_SIGNING_ALLOWED=NO") == true)
+        XCTAssertEqual(KeychainTestHost.problem(status: errSecInteractionNotAllowed),
+                       "the Keychain of the test host cannot be used, status -25308")
     }
 
     func testRequestsFromABlockedKeyAreDroppedAndOthersStay() {
@@ -338,6 +415,62 @@ class AirLocalStoreTests: XCTestCase {
         }
         XCTAssertEqual(many.outgoingInvites.count, AirLocalStore.outgoingInviteLimit)
         XCTAssertEqual(many.outgoingInvites.first?.friendKey, friendKey(3))
+    }
+
+    /// KHANDAQ (29.11.2026, inbox #70, DESIGN-group-invite-members.md §2): the key a contact said is theirs in a group is
+    /// kept sealed across launches, one per contact and group, a new one in place of the old; leaving or deleting the
+    /// group takes the group's, removing the contact takes theirs.
+    func testTheKeyAContactSaidIsTheirsInAGroupIsKeptSealedUntilTheGroupOrTheContactGoes() {
+        let directory = makeDirectory()
+        let sealing = FixedKeySealing()
+        let store = AirLocalStore(sealing: sealing)
+        store.attach(directory: directory)
+        let bookClub = "8F2A41C07D3B9E6152A4F0C8B7D3E9A1C2F4B6D8E0A1C3E5F7B9D1F3A5C7E9B1"
+        let hikes = "1C3E5F7B9D1F3A5C7E9B18F2A41C07D3B9E6152A4F0C8B7D3E9A1C2F4B6D8E0A"
+        let first = String(repeating: "5D", count: 32)
+        let second = String(repeating: "6E", count: 32)
+        XCTAssertTrue(store.keepInviteMember(friendKey: aminaKey.lowercased(), groupKey: bookClub.lowercased(), memberKey: first.lowercased()))
+        XCTAssertEqual(store.inviteMemberKey(friendKey: aminaKey, groupKey: bookClub), first)
+        // The same key again changes nothing; a new one takes its place; keys that are not keys are not kept.
+        XCTAssertFalse(store.keepInviteMember(friendKey: aminaKey, groupKey: bookClub, memberKey: first))
+        XCTAssertTrue(store.keepInviteMember(friendKey: aminaKey, groupKey: bookClub, memberKey: second))
+        XCTAssertEqual(store.inviteMemberKey(friendKey: aminaKey, groupKey: bookClub), second)
+        XCTAssertFalse(store.keepInviteMember(friendKey: "1B3D", groupKey: bookClub, memberKey: first))
+        XCTAssertFalse(store.keepInviteMember(friendKey: yusufKey, groupKey: "", memberKey: first))
+        XCTAssertFalse(store.keepInviteMember(friendKey: yusufKey, groupKey: bookClub, memberKey: "zz"))
+        XCTAssertTrue(store.keepInviteMember(friendKey: yusufKey, groupKey: bookClub, memberKey: first))
+        XCTAssertTrue(store.keepInviteMember(friendKey: aminaKey, groupKey: hikes, memberKey: first))
+        XCTAssertEqual(store.inviteMemberKeys(groupKey: bookClub), [aminaKey: second, yusufKey: first])
+        store.flush()
+        let json = fileText(directory)
+        XCTAssertFalse(json.contains(aminaKey), "which member a contact is is never in the clear")
+        XCTAssertFalse(json.contains(second))
+
+        // A new launch: still there. Leaving Book club takes its keys, removing Amina takes hers.
+        let again = AirLocalStore(sealing: sealing)
+        again.attach(directory: directory)
+        XCTAssertEqual(again.inviteMemberKeys(groupKey: bookClub), [aminaKey: second, yusufKey: first])
+        XCTAssertTrue(again.dropInviteMembers(groupKey: bookClub.lowercased()))
+        XCTAssertFalse(again.dropInviteMembers(groupKey: bookClub))
+        XCTAssertTrue(again.inviteMemberKeys(groupKey: bookClub).isEmpty)
+        XCTAssertEqual(again.inviteMemberKey(friendKey: aminaKey, groupKey: hikes), first)
+        again.forget(publicKey: aminaKey.lowercased())
+        XCTAssertNil(again.inviteMemberKey(friendKey: aminaKey, groupKey: hikes))
+        again.flush()
+        let third = AirLocalStore(sealing: sealing)
+        third.attach(directory: directory)
+        XCTAssertTrue(third.inviteMemberKeys(groupKey: bookClub).isEmpty)
+        XCTAssertTrue(third.inviteMemberKeys(groupKey: hikes).isEmpty)
+
+        // At most inviteMemberLimit; the oldest make room.
+        let many = AirLocalStore(sealing: sealing)
+        let friendKey = { (index: Int) in String(repeating: "0", count: 60) + String(format: "%04X", index) }
+        for index in 0..<(AirLocalStore.inviteMemberLimit + 2) {
+            XCTAssertTrue(many.keepInviteMember(friendKey: friendKey(index), groupKey: bookClub, memberKey: first))
+        }
+        XCTAssertEqual(many.inviteMemberKeys(groupKey: bookClub).count, AirLocalStore.inviteMemberLimit)
+        XCTAssertNil(many.inviteMemberKey(friendKey: friendKey(1), groupKey: bookClub))
+        XCTAssertEqual(many.inviteMemberKey(friendKey: friendKey(2), groupKey: bookClub), first)
     }
 
     // MARK: - Helpers

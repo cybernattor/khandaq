@@ -17,6 +17,8 @@ typedef NS_ENUM(NSInteger, OCTFetchRequestType) {
     OCTFetchRequestTypeCall,
     OCTFetchRequestTypeMessageAbstract,
     OCTFetchRequestTypeGroupPeer,
+    /// KHANDAQ (task 19 B): the marks of the chat list (OCTChatBadge).
+    OCTFetchRequestTypeChatBadge,
 };
 
 typedef NS_ENUM(NSInteger, OCTMessageFileType) {
@@ -72,6 +74,21 @@ typedef NS_ENUM(NSInteger, OCTMessageFilePausedBy) {
      * cancelled it while nothing was live, so the next offer of it is refused.
      */
     OCTMessageFilePausedByConnection = 1 << 2,
+
+    /**
+     * KHANDAQ (task 14): no pause. A file of ours, cancelled, that a person called off: the user here, or the friend
+     * on their side, as the desktop marks it (CANCELED, not BROKEN). A cancelled file of ours without it failed, and
+     * Send again of an album offers it; one cancelled before the mark was kept has none, and counts as failed. Only
+     * on a cancelled file of ours: sending it again clears it.
+     */
+    OCTMessageFilePausedByUserCancel = 1 << 3,
+
+    /**
+     * KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): no pause. An incoming group file that was under way when the
+     * app was closed, cancelled at the next start (nothing of a group file is kept across a start on iOS): its entry
+     * says so. Asking for it again clears it.
+     */
+    OCTMessageFilePausedByAppClosed = 1 << 4,
 };
 
 typedef NS_ENUM(NSInteger, OCTMessageCallEvent) {
@@ -121,6 +138,30 @@ typedef NS_OPTIONS(NSInteger, OCTCallPausedStatus) {
 };
 
 extern NSString *const kOCTManagerErrorDomain;
+
+/**
+ * KHANDAQ (names, docs/NAMES.md §3.3): the check an own name goes through before toxcore or the profile keeps it: the
+ * profile's name (OCTSubmanagerUser), your name in a group (setGroupSelfPeerName:forChat:error:) and the alias you give a
+ * contact (changeFriend:nickname:). The app installs validate_own_name: it gives back the name to keep, normalized, or
+ * nil for a name that breaks a rule, which the setters then refuse with OCTOwnNameErrorRefused. With none installed
+ * every name goes through as before.
+ */
+typedef NSString *_Nullable (^OCTOwnNameValidator)(NSString *_Nonnull name);
+
+typedef NS_ENUM(NSInteger, OCTOwnNameError) {
+    /**
+     * The name breaks a rule of an own name (kOCTManagerErrorDomain).
+     */
+    OCTOwnNameErrorRefused = 1001,
+};
+
+extern void OCTSetOwnNameValidator(OCTOwnNameValidator _Nullable validator);
+
+/**
+ * The name to keep of `name`: what the installed validator gives back, `name` itself with none installed, nil when the
+ * validator refuses it.
+ */
+extern NSString *_Nullable OCTValidatedOwnName(NSString *_Nullable name);
 
 typedef NS_ENUM(NSInteger, OCTManagerInitError) {
     /**
@@ -298,6 +339,12 @@ typedef NS_ENUM(NSInteger, OCTSendFileError) {
      * is 256 per friend per direction (sending and receiving).
      */
     OCTSendFileErrorTooMany,
+
+    /**
+     * KHANDAQ (task 14, docs/LARGE-FILES.md section 2): the file is over the one cap of a file, 2 GiB
+     * (kOCTLargeFileCapBytes). Nothing of it was copied or offered.
+     */
+    OCTSendFileErrorTooLarge,
 };
 
 typedef NS_ENUM(NSInteger, OCTAcceptFileError) {

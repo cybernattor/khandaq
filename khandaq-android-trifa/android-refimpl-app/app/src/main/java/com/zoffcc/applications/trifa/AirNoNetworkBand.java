@@ -7,9 +7,14 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,6 +26,7 @@ import android.widget.TextView;
 import androidx.annotation.IntegerRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 import androidx.core.view.ViewCompat;
 import androidx.core.widget.ImageViewCompat;
 
@@ -46,7 +52,8 @@ import static com.zoffcc.applications.trifa.NoNetworkNotice.Phase.NO_NETWORK;
  * <li>It is a row of the screen, so it pushes what is under it down and never covers the message field. It opens
  * in the layout time with its words coming down from under the header and closes in the state time; with reduced
  * motion it is there or gone at once and its words fade, 120 ms at most.</li>
- * <li>No sound and no vibration. TalkBack hears the title once, when the band comes.</li>
+ * <li>No sound and no vibration. TalkBack hears the title once, when the band comes: the title says it, once the
+ * band is open (docs/SPOKEN.md section 4).</li>
  * </ul>
  */
 public final class AirNoNetworkBand extends ViewGroup
@@ -82,6 +89,13 @@ public final class AirNoNetworkBand extends ViewGroup
     /** True while the band goes away: it is gone once the motion ends. */
     private boolean leaving = false;
     private int contentHeight = 0;
+    /** The band of Saved Messages (setSavedNotes): its notes need no network. */
+    private boolean savedNotes = false;
+    /** KHANDAQ (accessibility A): the title says the band once it came, as it stands open; the rest is not said. */
+    @Nullable
+    private SpokenOnce titleSpoken = null;
+    /** Whether the band came and its title is to be said as the band stands open (settle). */
+    private boolean sayTitle = false;
 
     public AirNoNetworkBand(@NonNull final Context context)
     {
@@ -159,6 +173,10 @@ public final class AirNoNetworkBand extends ViewGroup
         icon = findViewById(R.id.air_no_network_icon);
         title = findViewById(R.id.air_no_network_title);
         note = findViewById(R.id.air_no_network_note);
+        if (title != null)
+        {
+            titleSpoken = new SpokenOnce(title);
+        }
         if (content != null)
         {
             // TalkBack reads the band as one: the title, then what the messages do.
@@ -187,6 +205,8 @@ public final class AirNoNetworkBand extends ViewGroup
     {
         BANDS.remove(this);
         stopMotion();
+        // A title not said by now is not said later, with another change of the band.
+        sayTitle = false;
         super.onDetachedFromWindow();
     }
 
@@ -199,6 +219,11 @@ public final class AirNoNetworkBand extends ViewGroup
         final boolean moving = event && personSeesIt();
         if (next == HIDDEN)
         {
+            sayTitle = false;
+            if (titleSpoken != null)
+            {
+                titleSpoken.end();
+            }
             if ((getVisibility() == VISIBLE) && !leaving)
             {
                 move(true, false, moving);
@@ -208,15 +233,13 @@ public final class AirNoNetworkBand extends ViewGroup
         final boolean coming = (getVisibility() != VISIBLE) || leaving;
         final boolean newWords = next != words;
         bind(next);
+        // The title once, as the band comes; the rest is there for whoever moves to it. Said by the title as the band
+        // stands open (settle): while it opens, the words are still coming into sight.
+        sayTitle = sayTitle || (event && (before == HIDDEN) && coming);
         if (coming || newWords)
         {
             setVisibility(VISIBLE);
             move(false, coming, moving);
-        }
-        if (event && (before == HIDDEN) && coming)
-        {
-            // The title once, as the band comes; the rest is there for whoever moves to it.
-            announceForAccessibility(title.getText());
         }
     }
 
@@ -224,31 +247,80 @@ public final class AirNoNetworkBand extends ViewGroup
     {
         final int image;
         final int tint;
-        final int text;
+        final int text = titleOf(next);
         if (next == CONNECTING)
         {
             image = R.drawable.kq_ic_clock;
             tint = R.color.kq_ink_2;
-            text = R.string.air_network_title_connecting;
         }
         else if (next == BACK_ONLINE)
         {
             image = R.drawable.kq_ic_check;
             tint = R.color.kq_live;
-            text = R.string.air_no_network_back;
         }
         else
         {
             image = R.drawable.kq_ic_wifi_off;
             tint = R.color.kq_ink_2;
-            text = R.string.air_network_title_offline;
         }
         icon.setImageResource(image);
         ImageViewCompat.setImageTintList(icon, ColorStateList.valueOf(AirUi.color(getContext(), tint)));
-        title.setText(text);
-        // What the messages do is said while there is no network; after that the title says it all.
-        note.setVisibility((next == NO_NETWORK) ? VISIBLE : GONE);
+        // KHANDAQ (redesign v2, C02): the kit's .netstrip: the title strong in ink, and while there is no network what
+        // the messages do after it in ink-2, on the same lines; after that the title says it all.
+        title.setText(stripWords(getContext(), text, (next == NO_NETWORK) ? noteOf(savedNotes) : 0));
+        note.setVisibility(GONE);
         words = next;
+    }
+
+    /**
+     * KHANDAQ (QA 20.12.2026): the band of Saved Messages ({@code saved}), set by its screen (AirChatPanel). Nothing
+     * there waits for the network, so with no network its words say the notes stay on this device (noteOf); the words
+     * in sight change at once.
+     */
+    void setSavedNotes(final boolean saved)
+    {
+        if (savedNotes == saved)
+        {
+            return;
+        }
+        savedNotes = saved;
+        if ((words != HIDDEN) && (icon != null) && (title != null) && (note != null))
+        {
+            bind(words);
+        }
+    }
+
+    /** What follows "No network": what the messages do, or in Saved Messages that the notes need no network. */
+    @StringRes
+    static int noteOf(final boolean saved)
+    {
+        return saved ? R.string.air_no_network_note_saved : R.string.air_no_network_note;
+    }
+
+    /** The title of a phase: Connecting, Back online, else No network. */
+    @StringRes
+    static int titleOf(final NoNetworkNotice.Phase phase)
+    {
+        if (phase == CONNECTING)
+        {
+            return R.string.air_network_title_connecting;
+        }
+        return (phase == BACK_ONLINE) ? R.string.air_no_network_back : R.string.air_network_title_offline;
+    }
+
+    /** The title strong in ink, then {@code note} (0 for none) in the text's own ink-2, one space apart. */
+    static CharSequence stripWords(final Context context, @StringRes final int title, @StringRes final int note)
+    {
+        final SpannableStringBuilder words = new SpannableStringBuilder(context.getString(title));
+        final int end = words.length();
+        words.setSpan(new StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        words.setSpan(new ForegroundColorSpan(AirUi.color(context, R.color.kq_ink)), 0, end,
+                      Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (note != 0)
+        {
+            words.append(' ').append(context.getString(note));
+        }
+        return words;
     }
 
     /** Whether a motion would be seen: the band's screen is in front and laid out. */
@@ -347,6 +419,11 @@ public final class AirNoNetworkBand extends ViewGroup
         {
             leaving = false;
             setVisibility(GONE);
+        }
+        else if (sayTitle && (titleSpoken != null))
+        {
+            sayTitle = false;
+            titleSpoken.say(getContext().getString(titleOf(words)));
         }
         requestLayout();
     }

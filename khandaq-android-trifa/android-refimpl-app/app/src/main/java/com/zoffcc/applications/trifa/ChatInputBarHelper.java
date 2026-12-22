@@ -8,7 +8,11 @@ import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.OvalShape;
 import android.util.TypedValue;
 import android.text.Editable;
+import android.text.NoCopySpan;
+import android.text.Spannable;
+import android.text.Spanned;
 import android.text.TextWatcher;
+import android.text.style.DynamicDrawableSpan;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
@@ -16,6 +20,7 @@ import android.view.View;
 import android.widget.ImageButton;
 import android.widget.TextView;
 
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.AppCompatEditText;
 
 import org.khandaq.messenger.R;
@@ -109,16 +114,72 @@ final class ChatInputBarHelper
         });
     }
 
-    /** The longest text with which the input field keeps EmojiCompat on (keepEmojiCompatToShortTexts). */
+    /**
+     * The longest text with which the input field keeps EmojiCompat on and the pictures of the emoji set
+     * (keepEmojiCompatToShortTexts).
+     */
     static final int EMOJI_COMPAT_UP_TO = 1024;
+
+    /**
+     * KHANDAQ (inbox #31, 28.11): the mark of an input field's text that is longer than EMOJI_COMPAT_UP_TO. Such a
+     * text holds none of the set's pictures: KhandaqGoogleEmojiProvider puts none on it. A picture is a span that
+     * changes the layout (DynamicDrawableSpan), and the field's layout (DynamicLayout) lays out the paragraph of
+     * each such span again, twice, whenever an edit moves it: one char typed before 1500 pictures in one paragraph
+     * of 9000 chars kept the main thread for 155 s, and deleting all of that draft for 29 s. Without them an edit
+     * lays out its own paragraph only; the system font draws the emoji until the text is short again.
+     */
+    private static final class LongText implements NoCopySpan
+    {
+        private static final LongText MARK = new LongText();
+
+        private LongText()
+        {
+        }
+    }
+
+    /** Whether {@code text} is the long text of an input field, which is to hold none of the set's pictures. */
+    static boolean isLongFieldText(final Spanned text)
+    {
+        return text != null && text.getSpanStart(LongText.MARK) >= 0;
+    }
+
+    /** Marks the text of an input field as long (LongText) and takes the set's pictures off it, or unmarks it. */
+    private static void markLongText(final Spannable text)
+    {
+        if (text == null)
+        {
+            return;
+        }
+        final boolean isLong = text.length() > EMOJI_COMPAT_UP_TO;
+        if (isLong == isLongFieldText(text))
+        {
+            return;
+        }
+        if (!isLong)
+        {
+            // EmojiEditText puts the pictures back on the whole text, short now, right after this.
+            text.removeSpan(LongText.MARK);
+            return;
+        }
+        text.setSpan(LongText.MARK, 0, 0, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+        for (final DynamicDrawableSpan span : text.getSpans(0, text.length(), DynamicDrawableSpan.class))
+        {
+            if (KhandaqGoogleEmojiProvider.isSetPicture(span))
+            {
+                text.removeSpan(span);
+            }
+        }
+    }
 
     /**
      * KHANDAQ (inbox #20, 27.11): EmojiCompat (androidx.emoji2, which AppCompatEditText turns on) is off in the
      * input field while it holds a long text. For each typed char it looks for emoji where the text changed and
      * then tells the field's layout that all of the text changed (SpannableBuilder.endBatchEdit), so the layout
      * laid all of it out again: with a long draft, every key took that long on the main thread. It goes off before
-     * a long text comes in and on again once the text is short. The set's pictures come either way
-     * (EmojiEditText); only an emoji that neither the set nor the system font has waits for a short text.
+     * a long text comes in and on again once the text is short. Only an emoji that the system font does not have
+     * waits for a short text.
+     * <p>
+     * KHANDAQ (inbox #31, 28.11): the set's pictures are off with it (LongText).
      */
     static void keepEmojiCompatToShortTexts(final AppCompatEditText inputField)
     {
@@ -130,6 +191,7 @@ final class ChatInputBarHelper
         {
             inputField.setEmojiCompatEnabled(false);
         }
+        markLongText(inputField.getText());
         inputField.addTextChangedListener(new TextWatcher()
         {
             @Override
@@ -145,6 +207,12 @@ final class ChatInputBarHelper
             @Override
             public void onTextChanged(final CharSequence text, final int start, final int before, final int count)
             {
+                // Before EmojiEditText puts the set's pictures on the change: the field's watchers hear of a change
+                // first, and then the field itself (TextView.handleTextChanged).
+                if (text instanceof Spannable)
+                {
+                    markLongText((Spannable) text);
+                }
             }
 
             @Override
@@ -195,6 +263,20 @@ final class ChatInputBarHelper
                                          && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
         return isSendKey(event.getKeyCode(), event.isShiftPressed(), event.getFlags(), event.getDeviceId(),
                          physicalKeyboard);
+    }
+
+    /**
+     * Whether a key event sends the message: a send key ({@link #isSendKeyEvent}) while the chat's input field has the
+     * focus. {@code field} is the field whose text the chat sends.
+     *
+     * KHANDAQ (accessibility A-09, WCAG 2.1.1, 22.12.2026): the chats of a person, of a group and of an old conference
+     * sent on every Enter of a hardware keyboard, whatever had the focus, so no other control of the chat could be
+     * pressed from a keyboard. Enter on any other view (the microphone, Attach, the header, a bubble, Retry, Read
+     * more) is that view's now, and presses it.
+     */
+    static boolean sendsFromField(final KeyEvent event, @Nullable final View focused, @Nullable final View field)
+    {
+        return (field != null) && (focused == field) && isSendKeyEvent(event);
     }
 
     /** The decision behind {@link #isSendKeyEvent}, on plain values so it can be unit tested. */
@@ -262,13 +344,23 @@ final class ChatInputBarHelper
             @Override
             public void afterTextChanged(final Editable s)
             {
-                updateMicSendIcon(micSendButton, micIcon, sendIcon, HelperGeneric.has_sendable_chat_text(s));
+                updateMicSendIcon(micSendButton, micIcon, sendIcon, showsSend(s));
+                // KHANDAQ (01.12.2026, inbox #104): typed on a keyboard on the screen, which is no touch of the chat's.
+                AirUnreadMark.personAtWork();
             }
         };
 
         inputField.addTextChangedListener(watcher);
-        updateMicSendIcon(micSendButton, micIcon, sendIcon,
-                HelperGeneric.has_sendable_chat_text(inputField.getText()));
+        updateMicSendIcon(micSendButton, micIcon, sendIcon, showsSend(inputField.getText()));
+    }
+
+    /**
+     * KHANDAQ (task 24): the button sends (or saves) what the field holds; an edit of a caption is saved empty too, and
+     * the caption then goes, so the button saves it rather than record a voice note.
+     */
+    static boolean showsSend(@Nullable final CharSequence fieldText)
+    {
+        return HelperGeneric.has_sendable_chat_text(fieldText) || ChatReplyPreviewController.isCaptionEditActive();
     }
 
     static boolean isSendMode(final ImageButton micSendButton)
@@ -288,9 +380,9 @@ final class ChatInputBarHelper
         micSendButton.setScaleY(1f);
         micSendButton.setAlpha(1f);
         micSendButton.setTag(TAG_MIC_SEND_MODE, Boolean.FALSE);
-        micSendButton.setContentDescription(micSendButton.getContext().getString(R.string.air_compose_voice));
         applyIconTint(micSendButton, false);
-        micSendButton.setImageDrawable(micIcon);
+        // KHANDAQ (task 26): the microphone or the camera, as the button was switched (CircleButton).
+        CircleButton.show(micSendButton, micIcon);
         micSendButton.setColorFilter(null);
     }
 
@@ -336,8 +428,10 @@ final class ChatInputBarHelper
 
         button.setTag(TAG_MIC_SEND_MODE, showSend);
         // KHANDAQ (redesign, E13): TalkBack hears what a tap does now, in groups as in a conversation.
+        // KHANDAQ (task 26): while it records, what it records (CircleButton).
         button.setContentDescription(button.getContext().getString(
-                showSend ? R.string.air_compose_send : R.string.air_compose_voice));
+                showSend ? R.string.air_compose_send : CircleButton.label(button.getContext())));
+        CircleButton.offerSwitch(button, micDrawable);
         button.animate().cancel();
 
         // KHANDAQ (redesign, stage 2): with animations removed in the system settings the icon just swaps.
@@ -347,7 +441,7 @@ final class ChatInputBarHelper
             button.setScaleY(1f);
             button.setAlpha(1f);
             applyIconTint(button, showSend);
-            button.setImageDrawable(showSend ? sendDrawable : micDrawable);
+            button.setImageDrawable(showSend ? sendDrawable : CircleButton.glyph(button.getContext(), micDrawable));
             return;
         }
 
@@ -361,7 +455,8 @@ final class ChatInputBarHelper
                     // brings its own colours (white plane on a green circle), and leaving the tint on
                     // flattened it into a plain grey disc — clear it in send mode, restore for the mic.
                     applyIconTint(button, showSend);
-                    button.setImageDrawable(showSend ? sendDrawable : micDrawable);
+                    button.setImageDrawable(showSend ? sendDrawable
+                                                     : CircleButton.glyph(button.getContext(), micDrawable));
                     button.animate()
                             .scaleX(1f)
                             .scaleY(1f)

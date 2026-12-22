@@ -31,16 +31,19 @@ final class AirModel
     enum Filter
     {
         ALL("all"),
+        /** KHANDAQ (CNT-14, docs/DESIGN-chatlist-online-filter.md): the people online now, no groups. */
+        ONLINE("online"),
         REQUESTS("requests"),
         TRANSIT("transit"),
         FAVORITES("favorites");
 
         /**
          * The pills, in the order they stand on screen. KHANDAQ (0.2.65, tester feedback): everything has a pill of
-         * its own, first; without it the list a swipe or a second tap led to was a folder nobody could see.
+         * its own, first; without it the list a swipe or a second tap led to was a folder nobody could see. KHANDAQ
+         * (CNT-14, redesign v2): All, Online, In transit, Requests, Favorites, as the kit and every client.
          */
         static final List<Filter> PILLS = Collections.unmodifiableList(
-                java.util.Arrays.asList(ALL, REQUESTS, TRANSIT, FAVORITES));
+                java.util.Arrays.asList(ALL, ONLINE, TRANSIT, REQUESTS, FAVORITES));
 
         /** Order for the sideways swipe on the list: the pills from left to right. */
         static final List<Filter> SWIPE_ORDER = PILLS;
@@ -75,6 +78,11 @@ final class AirModel
         RELAY,
         /** The device has a network, Tox is not connected yet. */
         CONNECTING,
+        /**
+         * KHANDAQ (RU 2026-11, C5): the device has a network, and for 3 minutes nothing got through it
+         * (RestrictedNetworkMode): a whitelist or a shutdown of mobile internet, usually. Tox keeps trying, slowly.
+         */
+        RESTRICTED,
         /** No network at all: whatever is sent waits on this device. */
         OFFLINE;
 
@@ -106,6 +114,24 @@ final class AirModel
             }
             return networkReachable ? CONNECTING : OFFLINE;
         }
+
+        /** As above; connecting on a network that let nothing through for 3 minutes is RESTRICTED. */
+        static NetworkState from(final int toxConnection, final boolean networkReachable,
+                                 final boolean defaultNetworkLost, final boolean restricted)
+        {
+            final NetworkState state = from(toxConnection, networkReachable, defaultNetworkLost);
+            return (state == CONNECTING && restricted) ? RESTRICTED : state;
+        }
+
+        /**
+         * KHANDAQ (UX-1, NET-01): our own node is online, directly or through a relay. Off, connecting and a restricted
+         * network are not: nothing leaves this device then, and nothing of the others' presence is known (head-and-field,
+         * "Our own node is off or connecting"). The isOnline of iOS (AirNetworkState).
+         */
+        boolean isOnline()
+        {
+            return this == DIRECT || this == RELAY;
+        }
     }
 
     static final int TOX_CONNECTION_NONE = 0;
@@ -136,7 +162,13 @@ final class AirModel
             /** A group and how many of its members are online; zero when nobody is or it is offline. */
             GROUP,
             /** Saved messages: never sent anywhere. */
-            LOCAL
+            LOCAL,
+            /**
+             * KHANDAQ (UX-1, NET-01): our own node is not online (head-and-field, "Our own node is off or connecting"):
+             * nothing of the person's or the group's presence is known until it is back. A row of the list says nothing
+             * of presence; the header says the state of our node in the words of the Network screen.
+             */
+            OWN_NODE
         }
 
         static final Reach DIRECT = new Reach(Kind.DIRECT, 0L, 0);
@@ -144,18 +176,33 @@ final class AirModel
         static final Reach PENDING = new Reach(Kind.PENDING, 0L, 0);
         static final Reach CONNECTING = new Reach(Kind.CONNECTING, 0L, 0);
         static final Reach LOCAL = new Reach(Kind.LOCAL, 0L, 0);
+        static final Reach OWN_NODE = new Reach(Kind.OWN_NODE, 0L, 0);
         /** Away for as long as anyone can tell: a removed contact, or one never seen with a date. */
         static final Reach AWAY_LONG_AGO = new Reach(Kind.AWAY, Long.MAX_VALUE, 0);
 
         final Kind kind;
         final long secondsAgo;
         final int online;
+        /**
+         * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md section 12.6): what shows of the person's presence is
+         * approximate (AirPresence.ofContact): they asked for it, or we ask the same of them. The kind is the
+         * connection
+         * still: sending, the tray and the marks go by {@link #isLive}, what is shown by {@link #showsOnline} and
+         * {@link #word}.
+         */
+        final boolean approximate;
 
         private Reach(final Kind kind, final long secondsAgo, final int online)
+        {
+            this(kind, secondsAgo, online, false);
+        }
+
+        private Reach(final Kind kind, final long secondsAgo, final int online, final boolean approximate)
         {
             this.kind = kind;
             this.secondsAgo = secondsAgo;
             this.online = online;
+            this.approximate = approximate;
         }
 
         static Reach away(final long secondsAgo)
@@ -166,6 +213,44 @@ final class AirModel
         static Reach group(final int online)
         {
             return new Reach(Kind.GROUP, 0L, Math.max(0, online));
+        }
+
+        /**
+         * KHANDAQ (PRS-02): the same reach, {@code approximately} or exactly shown. A request not answered yet keeps
+         * its
+         * words, and a group and Saved Messages have no presence of a person: they stay as they are.
+         */
+        Reach shownAs(final boolean approximately)
+        {
+            final boolean person = kind != Kind.PENDING && kind != Kind.GROUP && kind != Kind.LOCAL;
+            return person && approximately != approximate ? new Reach(kind, secondsAgo, online, approximately) : this;
+        }
+
+        /** KHANDAQ (PRS-02): shown as online: {@link #isLive}, and nothing asks to show it approximately. */
+        boolean showsOnline()
+        {
+            return isLive() && !approximate;
+        }
+
+        /** Whether a tile that stands for {@code tile} has the online dot (AirPresence). */
+        boolean dot(final AirPresence.Tile tile)
+        {
+            return AirPresence.dot(tile, kind == Kind.DIRECT || kind == Kind.RELAY, kind != Kind.OWN_NODE, approximate);
+        }
+
+        /**
+         * KHANDAQ (PRS-02): the words in place of the person's presence while it shows approximately; null while it is
+         * exact, and while our own node is not online, when nothing is said of it. Somebody still connecting was here
+         * within the day.
+         */
+        AirPresence.Word word()
+        {
+            if (!approximate || kind == Kind.OWN_NODE)
+            {
+                return null;
+            }
+            final boolean dated = kind == Kind.AWAY && secondsAgo != Long.MAX_VALUE;
+            return AirPresence.word(kind != Kind.AWAY, dated ? secondsAgo * 1000L : null);
         }
 
         /** A message sent now would arrive now. */
@@ -181,6 +266,42 @@ final class AirModel
                 default:
                     return false;
             }
+        }
+
+        /**
+         * KHANDAQ (UX-1, NET-01): the reach as this device knows it while our own node is {@code ownNode}: itself while
+         * our node is online (or its state is not known); otherwise presence is not known ({@link #OWN_NODE}), whatever
+         * toxcore still counts. toxcore keeps a link, and the members of a group, for a while after the network goes.
+         * Saved Messages and a request not answered yet are not presence and stay. The known(ownNode:) of iOS.
+         */
+        Reach known(final NetworkState ownNode)
+        {
+            if (ownNode == null || ownNode.isOnline() || kind == Kind.LOCAL || kind == Kind.PENDING)
+            {
+                return this;
+            }
+            return OWN_NODE.shownAs(approximate);
+        }
+
+        /**
+         * KHANDAQ (PRS-01, docs/DESIGN-online-badge.md section 4): {@code other} reads the same: the same dot and the
+         * same words. The seconds since a person was last seen move at every read; the words only by the minute, the
+         * hour or the day ({@link AwayWords}). KHANDAQ (PRS-02): of somebody approximate only the words are there:
+         * their
+         * link coming up or going moves nothing.
+         */
+        boolean reads(final Reach other)
+        {
+            if (other != null && approximate && other.approximate)
+            {
+                return word() == other.word();
+            }
+            if (other == null || approximate != other.approximate || kind != other.kind || online != other.online)
+            {
+                return false;
+            }
+            return secondsAgo == other.secondsAgo
+                   || AwayWords.of(secondsAgo).same(AwayWords.of(other.secondsAgo));
         }
 
         /**
@@ -248,26 +369,28 @@ final class AirModel
                 return false;
             }
             final Reach that = (Reach) other;
-            return kind == that.kind && secondsAgo == that.secondsAgo && online == that.online;
+            return kind == that.kind && secondsAgo == that.secondsAgo && online == that.online
+                   && approximate == that.approximate;
         }
 
         @Override
         public int hashCode()
         {
-            return Objects.hash(kind, secondsAgo, online);
+            return Objects.hash(kind, secondsAgo, online, approximate);
         }
 
         @Override
         public String toString()
         {
+            final String asked = approximate ? "~" : "";
             switch (kind)
             {
                 case AWAY:
-                    return "away(" + secondsAgo + ")";
+                    return asked + "away(" + secondsAgo + ")";
                 case GROUP:
                     return "group(" + online + ")";
                 default:
-                    return kind.name().toLowerCase(Locale.ROOT);
+                    return asked + kind.name().toLowerCase(Locale.ROOT);
             }
         }
     }
@@ -369,6 +492,18 @@ final class AirModel
         HINT
     }
 
+    /**
+     * KHANDAQ (redesign v2, C02): what a preview names when it names a photo, a video or a voice note by its kind
+     * (docs/PARITY.md MSG-26); the row draws the kind's glyph before the words, as the kit's list does.
+     */
+    enum PreviewMedia
+    {
+        NONE,
+        PHOTO,
+        VIDEO,
+        VOICE
+    }
+
     /** One row of the list: a conversation, or a contact who has no conversation yet. */
     static final class Entry
     {
@@ -379,6 +514,13 @@ final class AirModel
         final Reach reach;
         final String preview;
         final PreviewStyle previewStyle;
+        /**
+         * KHANDAQ (redesign v2, C02): who wrote the message a group's row shows, "" for our own and for any other row;
+         * {@link #preview} is then the message alone, and the row draws the name strong before it.
+         */
+        final String previewAuthor;
+        /** KHANDAQ (redesign v2, C02): the kind {@link #preview} names, drawn as its glyph. */
+        final PreviewMedia previewMedia;
         /** Null when the last message is not ours. */
         final Delivery lastDelivery;
         final String timeText;
@@ -393,9 +535,34 @@ final class AirModel
         final int tone;
         /**
          * KHANDAQ (0.2.57): the row stands at the top of the chats under no heading, whatever its reach
-         * (KhandaqCommunity.pinned: Khandaq Community while the person is in it).
+         * (KhandaqCommunity.pinned: Khandaq Community while the person is in it). KHANDAQ (wave 1, 30.11.2026): also
+         * Saved Messages until the person unpins it, and the chats the person pinned (ChatPins).
          */
         final boolean pinned;
+        /**
+         * KHANDAQ (wave 1): where a pinned row stands among the pinned, lower first: Saved Messages
+         * ({@link #PIN_SAVED}), the chats the person pinned (1 for the one pinned last), Khandaq Community
+         * ({@link #PIN_PRODUCT}); {@link #PIN_NONE} for a row that is not pinned.
+         */
+        final int pinRank;
+
+        static final int PIN_NONE = -1;
+        static final int PIN_SAVED = 0;
+        static final int PIN_PRODUCT = Integer.MAX_VALUE;
+
+        /**
+         * KHANDAQ (task 19 B, 03.12.2026): the marks of the row (docs/DESIGN-chatlist-badges.md §3), from the summary
+         * of its chat in memory (ChatBadgeBook): how many new reactions to our messages, the emoji of the newest ("" for
+         * none), and how many unread mentions of us.
+         */
+        final int reactionCount;
+        final String reactionEmoji;
+        final int mentionCount;
+        /**
+         * KHANDAQ (redesign v2, C02): the chat is muted now (ChatMute, its muted_until): the row shows the kit's bell
+         * off after its preview; its marks stay as they are (docs/DESIGN-chatlist-badges.md §3, f8).
+         */
+        final boolean muted;
 
         Entry(final String id, final EntryKind kind, final String title, final Reach reach, final String preview,
               final PreviewStyle previewStyle, final Delivery lastDelivery, final String timeText,
@@ -406,16 +573,32 @@ final class AirModel
                  unreadCount, isFavorite, photoKey, tone, false);
         }
 
+        /** {@code pinned}: pinned by the product (Khandaq Community), standing last among the pinned. */
         Entry(final String id, final EntryKind kind, final String title, final Reach reach, final String preview,
               final PreviewStyle previewStyle, final Delivery lastDelivery, final String timeText,
               final long activity, final int transitCount, final int unreadCount, final boolean isFavorite,
               final String photoKey, final int tone, final boolean pinned)
+        {
+            this(id, kind, title, reach, preview, "", PreviewMedia.NONE, previewStyle, lastDelivery, timeText,
+                 activity, transitCount, unreadCount, isFavorite, photoKey, tone, pinned ? PIN_PRODUCT : PIN_NONE, 0,
+                 "", 0, false);
+        }
+
+        private Entry(final String id, final EntryKind kind, final String title, final Reach reach,
+                      final String preview, final String previewAuthor, final PreviewMedia previewMedia,
+                      final PreviewStyle previewStyle, final Delivery lastDelivery,
+                      final String timeText, final long activity, final int transitCount, final int unreadCount,
+                      final boolean isFavorite, final String photoKey, final int tone, final int pinRank,
+                      final int reactionCount, final String reactionEmoji, final int mentionCount,
+                      final boolean muted)
         {
             this.id = id;
             this.kind = kind;
             this.title = title == null ? "" : title;
             this.reach = reach;
             this.preview = preview == null ? "" : preview;
+            this.previewAuthor = previewAuthor == null ? "" : previewAuthor;
+            this.previewMedia = previewMedia == null ? PreviewMedia.NONE : previewMedia;
             this.previewStyle = previewStyle;
             this.lastDelivery = lastDelivery;
             this.timeText = timeText == null ? "" : timeText;
@@ -425,10 +608,131 @@ final class AirModel
             this.isFavorite = isFavorite;
             this.photoKey = photoKey;
             this.tone = tone;
-            this.pinned = pinned;
+            this.pinRank = pinRank < 0 ? PIN_NONE : pinRank;
+            this.pinned = this.pinRank != PIN_NONE;
+            this.reactionCount = Math.max(0, reactionCount);
+            this.reactionEmoji = (this.reactionCount > 0 && reactionEmoji != null) ? reactionEmoji : "";
+            this.mentionCount = Math.max(0, mentionCount);
+            this.muted = muted;
         }
 
-        SectionKind section()
+        /**
+         * The same row at {@code rank} among the pinned ({@link #PIN_NONE} unpins it). A row pinned by the product
+         * keeps its place: the person neither pins nor unpins Khandaq Community.
+         */
+        Entry withPin(final int rank)
+        {
+            if (pinRank == PIN_PRODUCT || rank == pinRank)
+            {
+                return this;
+            }
+            return new Entry(id, kind, title, reach, preview, previewAuthor, previewMedia, previewStyle, lastDelivery,
+                             timeText, activity, transitCount, unreadCount, isFavorite, photoKey, tone, rank,
+                             reactionCount, reactionEmoji, mentionCount, muted);
+        }
+
+        /**
+         * KHANDAQ (redesign v2, C02): the same row with the parts of its preview drawn apart: {@code author}, who wrote
+         * the group's message {@link #preview} holds alone ("" for none), and the kind of media it names.
+         */
+        Entry withPreview(final String author, final PreviewMedia media)
+        {
+            final String shownAuthor = author == null ? "" : author;
+            final PreviewMedia shownMedia = media == null ? PreviewMedia.NONE : media;
+            if (shownAuthor.equals(previewAuthor) && shownMedia == previewMedia)
+            {
+                return this;
+            }
+            return new Entry(id, kind, title, reach, preview, shownAuthor, shownMedia, previewStyle, lastDelivery,
+                             timeText, activity, transitCount, unreadCount, isFavorite, photoKey, tone, pinRank,
+                             reactionCount, reactionEmoji, mentionCount, muted);
+        }
+
+        /** KHANDAQ (task 19 B): the same row with the marks of its chat (ChatBadgeBook.summaryOf). */
+        Entry withBadges(final ChatBadges.Summary badges)
+        {
+            final int reactions = badges == null ? 0 : badges.reactions;
+            final String emoji = badges == null ? "" : badges.emoji;
+            final int mentions = badges == null ? 0 : badges.mentions;
+            if (reactions == reactionCount && mentions == mentionCount && emoji.equals(reactionEmoji))
+            {
+                return this;
+            }
+            return new Entry(id, kind, title, reach, preview, previewAuthor, previewMedia, previewStyle, lastDelivery,
+                             timeText, activity, transitCount, unreadCount, isFavorite, photoKey, tone, pinRank,
+                             reactions, emoji, mentions, muted);
+        }
+
+        /** KHANDAQ (redesign v2, C02): the same row, muted now or not (ChatMute.isMuted of its muted_until). */
+        Entry withMuted(final boolean mutedNow)
+        {
+            if (mutedNow == muted)
+            {
+                return this;
+            }
+            return new Entry(id, kind, title, reach, preview, previewAuthor, previewMedia, previewStyle, lastDelivery,
+                             timeText, activity, transitCount, unreadCount, isFavorite, photoKey, tone, pinRank,
+                             reactionCount, reactionEmoji, mentionCount, mutedNow);
+        }
+
+        /** KHANDAQ (task 19 B): the flags at the end of the row, in their order (ChatBadges.rowFlags). */
+        java.util.List<ChatBadges.RowFlag> flags()
+        {
+            return ChatBadges.rowFlags(transitCount, reactionCount, mentionCount, unreadCount, showsPin());
+        }
+
+        /**
+         * KHANDAQ (wave 1): the row shows a pin: pinned by the person, Saved Messages included; Khandaq Community,
+         * pinned by the product, keeps its row as it was.
+         */
+        boolean showsPin()
+        {
+            return pinned && pinRank != PIN_PRODUCT;
+        }
+
+        /**
+         * The pin drawn in the row: as in Telegram, the unread count takes its place. KHANDAQ (task 19 B): a new
+         * reaction and an unread mention too (docs/DESIGN-chatlist-badges.md §3).
+         */
+        boolean pinMarkShows()
+        {
+            return showsPin() && unreadCount == 0 && reactionCount == 0 && mentionCount == 0;
+        }
+
+        /**
+         * KHANDAQ (PRS-01, docs/DESIGN-online-badge.md section 3, redesign v2): the online dot on the row's tile: a
+         * person (a conversation, or a contact without one) whose link is up, straight or through a relay. The reach
+         * of a row is already as known with our own node ({@link #known}), so none shows while our node is not online;
+         * never on a group, Khandaq Community, Saved Messages or a request not answered yet, and on nobody approximate.
+         */
+        boolean presenceDot()
+        {
+            return reach.dot(tile());
+        }
+
+        /** Whom or what the row's tile stands for (AirPresence). */
+        AirPresence.Tile tile()
+        {
+            switch (kind)
+            {
+                case SAVED:
+                    return AirPresence.Tile.SAVED;
+                case GROUP:
+                    return pinRank == PIN_PRODUCT ? AirPresence.Tile.COMMUNITY : AirPresence.Tile.GROUP;
+                case DIRECT:
+                case CONTACT:
+                default:
+                    return reach.kind == Reach.Kind.PENDING ? AirPresence.Tile.REQUEST : AirPresence.Tile.PERSON;
+            }
+        }
+
+        /**
+         * KHANDAQ (PRS-03, O5, the owner's task 36; docs/DESIGN-online-badge.md section 4): every row not pinned stands
+         * in Chats whatever anybody's presence and our own node, so a change of presence moves no row; the pinned and
+         * Saved Messages keep their places. {@code underOnline}: the filter Online, whose rows stand under Online now.
+         * Before 22.12.2026 All went by presence too, Online now and Offline, and its rows jumped as a phone connected.
+         */
+        SectionKind section(final boolean underOnline)
         {
             if (pinned)
             {
@@ -438,34 +742,66 @@ final class AirModel
             {
                 return SectionKind.SAVED;
             }
-            return reach.isLive() ? SectionKind.LIVE : SectionKind.AWAY;
+            return underOnline ? SectionKind.LIVE : SectionKind.CHATS;
+        }
+
+        /**
+         * KHANDAQ (UX-1, NET-01): the row as this device shows it while our own node is {@code ownNode}: its reach as
+         * known then ({@link Reach#known}). What it counts in transit and the mark of the last message stay as the
+         * conversation shows them.
+         */
+        Entry known(final NetworkState ownNode)
+        {
+            return withReach(reach.known(ownNode));
+        }
+
+        /** KHANDAQ (PRS-01): the same row with the presence read since (AirContactReach). */
+        Entry withReach(final Reach now)
+        {
+            if (now == null || now.equals(reach))
+            {
+                return this;
+            }
+            return new Entry(id, kind, title, now, preview, previewAuthor, previewMedia, previewStyle, lastDelivery,
+                             timeText, activity, transitCount, unreadCount, isFavorite, photoKey, tone, pinRank,
+                             reactionCount, reactionEmoji, mentionCount, muted);
         }
 
         @Override
         public boolean equals(final Object other)
         {
-            if (this == other)
-            {
-                return true;
-            }
-            if (!(other instanceof Entry))
-            {
-                return false;
-            }
-            final Entry that = (Entry) other;
+            return this == other || (other instanceof Entry && reach.equals(((Entry) other).reach)
+                                     && sameBesideReach((Entry) other));
+        }
+
+        /**
+         * KHANDAQ (PRS-01, docs/DESIGN-online-badge.md section 4): the row draws and says the same as {@code other}
+         * ({@link Reach#reads}), so it is not drawn again when somebody else's presence changed.
+         */
+        boolean sameRow(final Entry other)
+        {
+            return this == other || (other != null && reach.reads(other.reach) && sameBesideReach(other));
+        }
+
+        private boolean sameBesideReach(final Entry that)
+        {
             return activity == that.activity && transitCount == that.transitCount
                    && unreadCount == that.unreadCount && isFavorite == that.isFavorite && tone == that.tone
-                   && pinned == that.pinned && id.equals(that.id) && kind == that.kind && title.equals(that.title)
-                   && reach.equals(that.reach) && preview.equals(that.preview)
+                   && pinRank == that.pinRank && id.equals(that.id) && kind == that.kind && title.equals(that.title)
+                   && preview.equals(that.preview)
+                   && previewAuthor.equals(that.previewAuthor) && previewMedia == that.previewMedia
                    && previewStyle == that.previewStyle && lastDelivery == that.lastDelivery
-                   && timeText.equals(that.timeText) && Objects.equals(photoKey, that.photoKey);
+                   && timeText.equals(that.timeText) && Objects.equals(photoKey, that.photoKey)
+                   && reactionCount == that.reactionCount && mentionCount == that.mentionCount
+                   && reactionEmoji.equals(that.reactionEmoji) && muted == that.muted;
         }
 
         @Override
         public int hashCode()
         {
-            return Objects.hash(id, kind, title, reach, preview, previewStyle, lastDelivery, timeText, activity,
-                                transitCount, unreadCount, isFavorite, photoKey, tone, pinned);
+            return Objects.hash(id, kind, title, reach, preview, previewAuthor, previewMedia, previewStyle,
+                                lastDelivery, timeText, activity, transitCount, unreadCount, isFavorite, photoKey,
+                                tone, pinRank, reactionCount, reactionEmoji, mentionCount, muted);
         }
 
         @Override
@@ -506,15 +842,17 @@ final class AirModel
         final String groupName;
         final String inviterName;
         final boolean inviterOnline;
+        /** KHANDAQ (PRS-02): what shows of the inviter's presence is approximate ({@link Reach#approximate}). */
+        final boolean inviterApproximate;
 
         Request(final String publicKey, final String message, final String timeText, final long date)
         {
-            this(Kind.CONTACT, null, publicKey, message, timeText, date, "", "", false);
+            this(Kind.CONTACT, null, publicKey, message, timeText, date, "", "", false, false);
         }
 
         private Request(final Kind kind, final String id, final String publicKey, final String message,
                         final String timeText, final long date, final String groupName, final String inviterName,
-                        final boolean inviterOnline)
+                        final boolean inviterOnline, final boolean inviterApproximate)
         {
             this.kind = kind;
             this.publicKey = publicKey == null ? "" : publicKey.toUpperCase(Locale.ROOT);
@@ -522,23 +860,36 @@ final class AirModel
             this.message = message == null ? "" : message.trim();
             this.timeText = timeText == null ? "" : timeText;
             this.date = date;
-            this.groupName = groupName == null ? "" : groupName.trim();
+            // KHANDAQ (docs/NAMES.md §8): a card shows the group's name display-safe, whoever stored it.
+            this.groupName = NameRules.sanitizeDisplayText(groupName);
             this.inviterName = inviterName == null ? "" : inviterName.trim();
             this.inviterOnline = inviterOnline;
+            this.inviterApproximate = inviterApproximate;
         }
 
         /** An offer from a member of a group: one card per person, as a request is. */
         static Request groupContact(final String publicKey, final String memberName, final String groupName,
                                     final String timeText, final long date)
         {
-            return new Request(Kind.GROUP_CONTACT, null, publicKey, "", timeText, date, groupName, memberName, false);
+            return new Request(Kind.GROUP_CONTACT, null, publicKey, "", timeText, date, groupName, memberName, false,
+                               false);
         }
 
         static Request invite(final String id, final String inviterKey, final String groupName, final String inviterName,
-                              final boolean inviterOnline, final String timeText, final long date)
+                              final boolean inviterOnline, final boolean inviterApproximate, final String timeText,
+                              final long date)
         {
             return new Request(Kind.GROUP_INVITE, id, inviterKey, "", timeText, date, groupName, inviterName,
-                               inviterOnline);
+                               inviterOnline, inviterApproximate);
+        }
+
+        /**
+         * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 8): whether the card says that joining waits for the
+         * inviter. Of somebody approximate it says nothing: Join does, once it is tapped.
+         */
+        boolean saysInviterAway()
+        {
+            return !AirPresence.offeredAsOnline(inviterOnline, inviterApproximate);
         }
 
         @Override
@@ -554,6 +905,7 @@ final class AirModel
             }
             final Request that = (Request) other;
             return date == that.date && kind == that.kind && inviterOnline == that.inviterOnline && id.equals(that.id)
+                   && inviterApproximate == that.inviterApproximate
                    && message.equals(that.message) && timeText.equals(that.timeText)
                    && groupName.equals(that.groupName) && inviterName.equals(that.inviterName);
         }
@@ -561,7 +913,8 @@ final class AirModel
         @Override
         public int hashCode()
         {
-            return Objects.hash(id, kind, message, timeText, date, groupName, inviterName, inviterOnline);
+            return Objects.hash(id, kind, message, timeText, date, groupName, inviterName, inviterOnline,
+                                inviterApproximate);
         }
     }
 
@@ -574,15 +927,30 @@ final class AirModel
         final String title;
         final String snippet;
         final String timeText;
+        /** KHANDAQ (redesign v2, C02): who wrote a group's message, "" for our own and a person's (the kit's row). */
+        final String author;
 
         MessageHit(final String id, final String chatId, final String title, final String snippet,
                    final String timeText)
+        {
+            this(id, chatId, title, snippet, timeText, "");
+        }
+
+        private MessageHit(final String id, final String chatId, final String title, final String snippet,
+                           final String timeText, final String author)
         {
             this.id = id;
             this.chatId = chatId;
             this.title = title == null ? "" : title;
             this.snippet = snippet == null ? "" : snippet;
             this.timeText = timeText == null ? "" : timeText;
+            this.author = author == null ? "" : author;
+        }
+
+        /** The same hit written by {@code who} ("" for none). */
+        MessageHit by(final String who)
+        {
+            return new MessageHit(id, chatId, title, snippet, timeText, who);
         }
 
         @Override
@@ -598,29 +966,39 @@ final class AirModel
             }
             final MessageHit that = (MessageHit) other;
             return id.equals(that.id) && chatId.equals(that.chatId) && title.equals(that.title)
-                   && snippet.equals(that.snippet) && timeText.equals(that.timeText);
+                   && snippet.equals(that.snippet) && timeText.equals(that.timeText) && author.equals(that.author);
         }
 
         @Override
         public int hashCode()
         {
-            return Objects.hash(id, chatId, title, snippet, timeText);
+            return Objects.hash(id, chatId, title, snippet, timeText, author);
         }
     }
 
     enum SectionKind
     {
-        REQUESTS("requests"),
-        /** KHANDAQ (0.2.57): the pinned row (Entry.pinned), above every other chat, below the request cards. */
+        /**
+         * KHANDAQ (0.2.57): the pinned rows (Entry.pinned), above every other chat. KHANDAQ (wave 1, 30.11.2026): first
+         * in the list, above the request cards too, as in Telegram: Saved Messages, the chats the person pinned (the
+         * one pinned last first), then Khandaq Community.
+         */
         PINNED("pinned"),
+        REQUESTS("requests"),
+        /** KHANDAQ (PRS-03): the rows of the filter Online, Online now, and no other list's. */
         LIVE("live"),
-        AWAY("away"),
+        /**
+         * KHANDAQ (UX-1, NET-01): every conversation not pinned while our own node is not online. KHANDAQ (PRS-03, O5):
+         * whatever our node and anybody's presence since 22.12.2026, where Online now and Offline stood before.
+         */
+        CHATS("chats"),
+        /** Saved Messages once the person unpinned it. */
         SAVED("saved"),
         MESSAGES("messages");
 
-        /** The order sections stand in, top to bottom. */
+        /** The order sections stand in, top to bottom; ListBuilder.build follows it. */
         static final List<SectionKind> ORDER = Collections.unmodifiableList(
-                java.util.Arrays.asList(REQUESTS, PINNED, LIVE, AWAY, SAVED, MESSAGES));
+                java.util.Arrays.asList(PINNED, REQUESTS, LIVE, CHATS, SAVED, MESSAGES));
 
         final String accessibilityName;
 
@@ -715,7 +1093,20 @@ final class AirModel
         NO_REQUESTS,
         NO_TRANSIT,
         /** Nothing starred: only saved messages. */
-        NO_FAVORITES
+        NO_FAVORITES,
+        /** KHANDAQ (CNT-14): our node is online and no person is. */
+        NO_ONLINE,
+        /**
+         * KHANDAQ (CNT-14): under Online while our node is not online: nobody's presence is known, so the list says
+         * the state of our node, never "Nobody online".
+         */
+        PRESENCE_UNKNOWN,
+        /**
+         * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): under Online while we ask not to be shown online to
+         * anybody: it is mutual, so nobody's presence shows here; never "Nobody online". Whatever our node does:
+         * waiting for it would not help.
+         */
+        PRESENCE_HIDDEN
     }
 
     /** The numbers on the pills, counted over everything whatever the filter or the query. */
@@ -792,8 +1183,13 @@ final class AirModel
 
         boolean sameContent(final Row other)
         {
-            return other != null && type == other.type && section == other.section && count == other.count
-                   && Objects.equals(item, other.item);
+            if (other == null || type != other.type || section != other.section || count != other.count)
+            {
+                return false;
+            }
+            // KHANDAQ (PRS-01): a chat's row by what it draws and says, not by the seconds since the person was seen.
+            return item != null && other.item != null && item.entry != null
+                   ? item.entry.sameRow(other.item.entry) : Objects.equals(item, other.item);
         }
     }
 
@@ -861,6 +1257,29 @@ final class AirModel
         static Snapshot build(final List<Entry> entries, final List<Request> requests,
                               final List<MessageHit> messageHits, final Filter filter, final String query)
         {
+            return build(entries, requests, messageHits, filter, query, NetworkState.DIRECT);
+        }
+
+        static Snapshot build(final List<Entry> entries, final List<Request> requests,
+                              final List<MessageHit> messageHits, final Filter filter, final String query,
+                              final NetworkState ownNode)
+        {
+            return build(entries, requests, messageHits, filter, query, ownNode, OnlineSeenBy.EVERYONE);
+        }
+
+        /**
+         * KHANDAQ (UX-1, NET-01): {@code ownNode}, our own node; while it is not online the filter Online shows nobody,
+         * whatever the rows' reach still reads: the list asks our node, not the rows. KHANDAQ (PRS-02,
+         * docs/DESIGN-online-badge.md 12.8): {@code ours}, who sees that we are online; under Nobody the same, for then
+         * nobody's presence shows. KHANDAQ (PRS-03, O5, section 4): neither moves a row of any other filter: their rows
+         * stand in Chats whatever anybody's presence (Entry.section).
+         */
+        static Snapshot build(final List<Entry> entries, final List<Request> requests,
+                              final List<MessageHit> messageHits, final Filter filter, final String query,
+                              final NetworkState ownNode, final OnlineSeenBy ours)
+        {
+            final boolean byPresence = (ownNode == null || ownNode.isOnline()) && !ours.asksContacts();
+            final boolean underOnline = filter == Filter.ONLINE;
             int transit = 0;
             for (final Entry entry : entries)
             {
@@ -875,7 +1294,7 @@ final class AirModel
             final List<Entry> visible = new ArrayList<>();
             for (final Entry entry : entries)
             {
-                if (!matches(entry, filter))
+                if (!matches(entry, filter, byPresence))
                 {
                     continue;
                 }
@@ -887,73 +1306,68 @@ final class AirModel
             }
 
             final List<Section> sections = new ArrayList<>();
-
-            if (!searching && (filter == Filter.ALL || filter == Filter.REQUESTS) && !requests.isEmpty())
-            {
-                final List<Request> newestFirst = new ArrayList<>(requests);
-                Collections.sort(newestFirst, new Comparator<Request>()
-                {
-                    @Override
-                    public int compare(final Request first, final Request second)
-                    {
-                        if (first.date != second.date)
-                        {
-                            return first.date > second.date ? -1 : 1;
-                        }
-                        return first.id.compareTo(second.id);
-                    }
-                });
-                final List<Item> items = new ArrayList<>();
-                for (final Request request : newestFirst)
-                {
-                    items.add(Item.of(request));
-                }
-                sections.add(new Section(SectionKind.REQUESTS, items));
-            }
-
             final Comparator<Entry> order = rowOrder();
-            for (final SectionKind kind : new SectionKind[]{SectionKind.PINNED, SectionKind.LIVE, SectionKind.AWAY,
-                                                            SectionKind.SAVED})
-            {
-                final List<Entry> inSection = new ArrayList<>();
-                for (final Entry entry : visible)
-                {
-                    if (entry.section() == kind)
-                    {
-                        inSection.add(entry);
-                    }
-                }
-                if (inSection.isEmpty())
-                {
-                    continue;
-                }
-                Collections.sort(inSection, order);
-                final List<Item> items = new ArrayList<>();
-                for (final Entry entry : inSection)
-                {
-                    items.add(Item.of(entry));
-                }
-                sections.add(new Section(kind, items));
-            }
-
-            if (searching && messageHits != null && !messageHits.isEmpty())
+            final Comparator<Entry> pinOrder = pinOrder(order);
+            for (final SectionKind kind : SectionKind.ORDER)
             {
                 final List<Item> items = new ArrayList<>();
-                for (final MessageHit hit : messageHits)
+                switch (kind)
                 {
-                    items.add(Item.of(hit));
+                    case REQUESTS:
+                        if (!searching && (filter == Filter.ALL || filter == Filter.REQUESTS))
+                        {
+                            for (final Request request : newestFirst(requests))
+                            {
+                                items.add(Item.of(request));
+                            }
+                        }
+                        break;
+                    case MESSAGES:
+                        if (searching && messageHits != null)
+                        {
+                            for (final MessageHit hit : messageHits)
+                            {
+                                items.add(Item.of(hit));
+                            }
+                        }
+                        break;
+                    default:
+                        final List<Entry> inSection = new ArrayList<>();
+                        for (final Entry entry : visible)
+                        {
+                            if (entry.section(underOnline) == kind)
+                            {
+                                inSection.add(entry);
+                            }
+                        }
+                        Collections.sort(inSection, kind == SectionKind.PINNED ? pinOrder : order);
+                        for (final Entry entry : inSection)
+                        {
+                            items.add(Item.of(entry));
+                        }
+                        break;
                 }
-                sections.add(new Section(SectionKind.MESSAGES, items));
+                if (!items.isEmpty())
+                {
+                    sections.add(new Section(kind, items));
+                }
             }
 
-            final EmptyState state = emptyState(sections, entries, visible, requests, filter, searching);
+            final EmptyState state = emptyState(sections, entries, visible, requests, filter, searching, byPresence,
+                                                ours);
             return new Snapshot(sections, counts, state);
         }
 
-        static boolean matches(final Entry entry, final Filter filter)
+        /**
+         * KHANDAQ (CNT-14): Online keeps exactly the rows whose tile carries the online dot ({@link
+         * Entry#presenceDot}), and none while the list does not go by presence.
+         */
+        private static boolean matches(final Entry entry, final Filter filter, final boolean byPresence)
         {
             switch (filter)
             {
+                case ONLINE:
+                    return byPresence && entry.presenceDot();
                 case REQUESTS:
                     return entry.reach.kind == Reach.Kind.PENDING;
                 case TRANSIT:
@@ -968,11 +1382,48 @@ final class AirModel
 
         /**
          * Saved Messages, and the pinned row that stands wherever it does (KHANDAQ 0.2.57): every person has them, so
-         * they neither need a star to be among the favorites nor make the list any less empty.
+         * they neither need a star to be among the favorites nor make the list any less empty. KHANDAQ (wave 1): a
+         * chat the person pinned is a chat like any other here: the Favorites filter keeps going by the stars.
          */
         private static boolean alwaysListed(final Entry entry)
         {
-            return entry.kind == EntryKind.SAVED || entry.pinned;
+            return entry.kind == EntryKind.SAVED || entry.pinRank == Entry.PIN_PRODUCT;
+        }
+
+        /** The request cards, the newest first. */
+        private static List<Request> newestFirst(final List<Request> requests)
+        {
+            final List<Request> sorted = new ArrayList<>(requests);
+            Collections.sort(sorted, new Comparator<Request>()
+            {
+                @Override
+                public int compare(final Request first, final Request second)
+                {
+                    if (first.date != second.date)
+                    {
+                        return first.date > second.date ? -1 : 1;
+                    }
+                    return first.id.compareTo(second.id);
+                }
+            });
+            return sorted;
+        }
+
+        /** KHANDAQ (wave 1): the pinned rows by their rank (Entry.pinRank), then as any other rows. */
+        static Comparator<Entry> pinOrder(final Comparator<Entry> then)
+        {
+            return new Comparator<Entry>()
+            {
+                @Override
+                public int compare(final Entry first, final Entry second)
+                {
+                    if (first.pinRank != second.pinRank)
+                    {
+                        return first.pinRank < second.pinRank ? -1 : 1;
+                    }
+                    return then.compare(first, second);
+                }
+            };
         }
 
         /** Latest activity first; contacts without a conversation (no activity) last, by name. */
@@ -1001,7 +1452,8 @@ final class AirModel
 
         private static EmptyState emptyState(final List<Section> sections, final List<Entry> entries,
                                              final List<Entry> visible, final List<Request> requests,
-                                             final Filter filter, final boolean searching)
+                                             final Filter filter, final boolean searching, final boolean byPresence,
+                                             final OnlineSeenBy ours)
         {
             if (searching)
             {
@@ -1010,6 +1462,16 @@ final class AirModel
 
             switch (filter)
             {
+                case ONLINE:
+                    if (!sections.isEmpty())
+                    {
+                        return null;
+                    }
+                    if (ours.asksContacts())
+                    {
+                        return EmptyState.PRESENCE_HIDDEN;
+                    }
+                    return byPresence ? EmptyState.NO_ONLINE : EmptyState.PRESENCE_UNKNOWN;
                 case REQUESTS:
                     return sections.isEmpty() ? EmptyState.NO_REQUESTS : null;
                 case TRANSIT:
@@ -1128,7 +1590,8 @@ final class AirModel
             int words = 0;
             for (final String word : WHITESPACE.split(title))
             {
-                if (word.isEmpty())
+                // KHANDAQ (docs/NAMES.md §5.2, §5.5): " #A1B2C3" next to a name is the end of the key, not a word.
+                if (word.isEmpty() || word.charAt(0) == '#')
                 {
                     continue;
                 }
@@ -1336,6 +1799,12 @@ final class AirModel
         return grouped.toString();
     }
 
+    /** What a tap on the pill {@code tapped} shows while {@code shown} shows: the pill that shows goes back to All. */
+    static Filter afterTap(final Filter shown, final Filter tapped)
+    {
+        return shown == tapped ? Filter.ALL : tapped;
+    }
+
     /** Index of {@code filter} in {@link Filter#SWIPE_ORDER} moved by {@code step}, or null at either end. */
     static Filter neighbourFilter(final Filter filter, final int step)
     {
@@ -1396,6 +1865,12 @@ final class AirModel
                 return new AwayWords(Unit.DAYS, Math.max(1L, secondsAgo / ONE_DAY_SECONDS));
             }
             return new AwayWords(Unit.LONG_AGO, 0L);
+        }
+
+        /** The same words. */
+        boolean same(final AwayWords other)
+        {
+            return unit == other.unit && amount == other.amount;
         }
     }
 }

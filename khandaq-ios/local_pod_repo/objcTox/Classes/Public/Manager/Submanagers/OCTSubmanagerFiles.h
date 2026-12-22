@@ -6,7 +6,17 @@
 
 @class OCTMessageAbstract;
 @class OCTChat;
+@class OCTFriend;
 @protocol OCTSubmanagerFilesProgressSubscriber;
+
+/**
+ * KHANDAQ (task 14, docs/LARGE-FILES.md section 8): a friend called off a file of ours the way an earlier Android
+ * refuses a file over its cap (OCTLargeFileRules cancelledByTheirLimit...), so its sender says "Their Khandaq takes
+ * files up to 200 MB.". Posted on the main thread, once for the file; its userInfo names the friend's public key
+ * (kOCTFileOverTheirLimitPublicKeyKey).
+ */
+FOUNDATION_EXPORT NSNotificationName const kOCTFileOverTheirLimitNotification;
+FOUNDATION_EXPORT NSString *const kOCTFileOverTheirLimitPublicKeyKey;
 
 @protocol OCTSubmanagerFiles <NSObject>
 
@@ -16,6 +26,19 @@
  * went; a transfer the person had accepted goes on without asking. nil, or NO: the file waits for the tap.
  */
 @property (copy, nonatomic, nullable) BOOL (^reofferAutoAcceptPolicy)(OCTMessageAbstract *__nonnull message);
+
+/**
+ * KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): whether a person is blocked on this device, by their
+ * public key. A blocked person's ask for a file of ours again is not answered. nil: nobody is.
+ */
+@property (copy, nonatomic, nullable) BOOL (^friendBlockedPolicy)(NSString *__nonnull publicKey);
+
+/**
+ * KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): Download again (acceptFileTransfer:) on a file of a
+ * person that no transfer carries asks them to offer it again (packet 164). Whether that ask went and no offer of the
+ * file answered it within 30 s: its entry says so, and offers Download again. Until the next tap on it.
+ */
+- (BOOL)fileWasNotSentAgain:(nonnull OCTMessageAbstract *)message;
 
 /**
  * Send given data to particular chat. After sending OCTMessageAbstract with messageFile will be added to this chat.
@@ -48,6 +71,50 @@
  */
 - (void)sendFileAtPath:(nonnull NSString *)filePath
          moveToUploads:(BOOL)moveToUploads
+                toChat:(nonnull OCTChat *)chat
+          failureBlock:(nullable void (^)(NSError *__nonnull error))failureBlock;
+
+/**
+ * KHANDAQ (28.11.2026): as sendData:withFileName:toChat:failureBlock:, for a file sent as a reply. `replyHeader` is
+ * the header a text reply carries, with an empty body; the file's message keeps it, and the friend gets it in
+ * packet 191 each time the file is offered. nil, or one that is not a reply header, sends the file as before.
+ */
+- (void)sendData:(nonnull NSData *)data
+    withFileName:(nonnull NSString *)fileName
+     replyHeader:(nullable NSString *)replyHeader
+          toChat:(nonnull OCTChat *)chat
+    failureBlock:(nullable void (^)(NSError *__nonnull error))failureBlock;
+
+/**
+ * KHANDAQ (28.11.2026): as sendFileAtPath:moveToUploads:toChat:failureBlock:, for a file sent as a reply (see
+ * sendData:withFileName:replyHeader:toChat:failureBlock:).
+ */
+- (void)sendFileAtPath:(nonnull NSString *)filePath
+         moveToUploads:(BOOL)moveToUploads
+           replyHeader:(nullable NSString *)replyHeader
+                toChat:(nonnull OCTChat *)chat
+          failureBlock:(nullable void (^)(NSError *__nonnull error))failureBlock;
+
+/**
+ * KHANDAQ (media albums, DESIGN-media-albums.md 2.5): as sendData:withFileName:replyHeader:toChat:failureBlock:, with the
+ * Tox file id the file goes with: `fileIdHex`, 64 hex, the item's album tag. Every offer, retry and resume of the file
+ * keeps it. nil, or one of another length, lets toxcore choose the id, as before.
+ */
+- (void)sendData:(nonnull NSData *)data
+    withFileName:(nonnull NSString *)fileName
+     replyHeader:(nullable NSString *)replyHeader
+       fileIdHex:(nullable NSString *)fileIdHex
+          toChat:(nonnull OCTChat *)chat
+    failureBlock:(nullable void (^)(NSError *__nonnull error))failureBlock;
+
+/**
+ * KHANDAQ (media albums): as sendFileAtPath:moveToUploads:replyHeader:toChat:failureBlock:, with the Tox file id the
+ * file goes with (see sendData:withFileName:replyHeader:fileIdHex:toChat:failureBlock:).
+ */
+- (void)sendFileAtPath:(nonnull NSString *)filePath
+         moveToUploads:(BOOL)moveToUploads
+           replyHeader:(nullable NSString *)replyHeader
+             fileIdHex:(nullable NSString *)fileIdHex
                 toChat:(nonnull OCTChat *)chat
           failureBlock:(nullable void (^)(NSError *__nonnull error))failureBlock;
 
@@ -135,5 +202,11 @@
  * instead of relying solely on the one-shot friend-connection-status notification (which races).
  */
 - (void)resendPendingOutgoingFilesToAllOnlineFriends;
+
+/**
+ * KHANDAQ (task 10, power P3): resendPendingOutgoingFilesToAllOnlineFriends for one connected friend: the files of ours
+ * that wait for them go again (OCTSubmanagerChats tickDeliveryWatchdogForMsgV3Friends).
+ */
+- (void)resendPendingOutgoingFilesToFriend:(nonnull OCTFriend *)friend NS_SWIFT_NAME(resendPendingOutgoingFiles(to:));
 
 @end

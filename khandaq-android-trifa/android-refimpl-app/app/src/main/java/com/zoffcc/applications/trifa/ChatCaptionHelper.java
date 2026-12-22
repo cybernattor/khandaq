@@ -14,11 +14,13 @@ import org.khandaq.messenger.R;
 
 import java.util.List;
 
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 
 import static com.zoffcc.applications.trifa.MainActivity.PREF__global_font_size;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.MESSAGE_TEXT_SIZE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_FILE;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.TOXURL_PATTERN;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TRIFA_SYSTEM_MESSAGE_PEER_PUBKEY;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_CONTROL.TOX_FILE_CONTROL_CANCEL;
 
@@ -78,6 +80,19 @@ public class ChatCaptionHelper
         {
             return false;
         }
+        // KHANDAQ (inbox #153, docs/DESIGN-forward-multi.md section 5): a text forwarded right after a picture stands
+        // under its own line "Forwarded from", never as the picture's caption.
+        if (HelperMessageEdit.isForwarded(HelperMessageEdit.directEditBody(text_msg.text)))
+        {
+            return false;
+        }
+        // KHANDAQ (15.12.2026, inbox #171, section 5.1): a file forwarded with its line takes its caption from the line
+        // (ForwardLineUi), never from the text after it; and the line of a forwarded file, its header alone too, is
+        // the caption of no other picture.
+        if (ForwardLine.saysALineFollows(file_msg.ft_id_anchor_hex) || ForwardLine.isLineTag(text_msg.msg_idv3_hash))
+        {
+            return false;
+        }
         if (text_msg.direction != file_msg.direction)
         {
             return false;
@@ -94,6 +109,15 @@ public class ChatCaptionHelper
         // stored in seconds in Favorites), not when the row was written — a caption we send is paired
         // by sent_timestamp alone, only incoming rows may fall back to the receive clock.
         return (file_msg.direction == 0) && within_window(file_msg.rcvd_timestamp, text_msg.rcvd_timestamp);
+    }
+
+    /**
+     * KHANDAQ (14.12.2026, inbox #163): whether the chat draws {@code text}, the row right after {@code file}, under it
+     * as its caption (is_merged_caption, without the album that draws its own).
+     */
+    static boolean draws_as_caption(final Context c, final Message file, final Message text)
+    {
+        return is_caption_pair(file, text) && file_shows_inline_media(c, file);
     }
 
     // KHANDAQ (QA live, F3): whether a 1:1 file row shows its photo or video inline in this transfer state,
@@ -113,17 +137,29 @@ public class ChatCaptionHelper
         return HelperFiletransfer.incoming_file_is_here(state, filedb_id, filetransfer_id);
     }
 
-    private static boolean file_shows_inline_media(final Context c, final Message m)
+    static boolean file_shows_inline_media(final Context c, final Message m)
     {
         if ((m == null) || (m.TRIFA_MESSAGE_TYPE != TRIFA_MSG_FILE.value))
         {
             return false;
         }
-        if (!shows_media_inline(m.direction, m.state, m.filedb_id, m.filetransfer_id))
+        // KHANDAQ (task 26): a circle has no caption; a text after it stays a text.
+        if (CircleRows.direct(m) != null)
         {
             return false;
         }
-        if ((m.direction == 0) && (!HelperFiletransfer.is_message_file_complete(m)))
+        // KHANDAQ (task 24, docs/LARGE-FILES.md section 11.1): a photo or a video of theirs before its bytes stands in
+        // the box of its kind, by its name, and its caption under it, as under a picture.
+        // KHANDAQ (ANR, 17.12.2026): whole by its facts on the main thread (FileRowFacts.complete): every bind of a
+        // file row and of the text after it asked FileDB and the store here (the walk caught the main thread in its
+        // stat in a frame of 618 ms, opening a chat of 55 files).
+        if ((m.direction == 0)
+            && (!shows_media_inline(m.direction, m.state, m.filedb_id, m.filetransfer_id)
+                || !FileRowFacts.complete(m)))
+        {
+            return AirFileEntry.beforeBytes(AirFileEntry.directFileName(m)) != null;
+        }
+        if (!shows_media_inline(m.direction, m.state, m.filedb_id, m.filetransfer_id))
         {
             return false;
         }
@@ -137,6 +173,14 @@ public class ChatCaptionHelper
 
     static String caption_for_file(final Context c, final List<Message> items, final int pos)
     {
+        final Message caption = caption_message_for_file(c, items, pos);
+        return (caption == null) ? null : caption.text;
+    }
+
+    /** KHANDAQ (task 24): the text {@link #caption_for_file} shows, as its row; null for none. */
+    @Nullable
+    static Message caption_message_for_file(final Context c, final List<Message> items, final int pos)
+    {
         try
         {
             final Message file_msg = items.get(pos);
@@ -149,7 +193,7 @@ public class ChatCaptionHelper
                 return null;
             }
             final Message next = items.get(pos + 1);
-            return is_caption_pair(file_msg, next) ? next.text : null;
+            return is_caption_pair(file_msg, next) ? next : null;
         }
         catch (Exception e)
         {
@@ -175,19 +219,46 @@ public class ChatCaptionHelper
         }
     }
 
+    /**
+     * KHANDAQ (01.12.2026): as above in a chat with {@code albums}. A photo that an album draws takes no caption of its
+     * own, the album draws the one of the album (MediaAlbumUi): a text right after an album without one was folded into
+     * its last photo and shown by nobody.
+     */
+    static boolean is_merged_caption(final Context c, final List<Message> items, final int pos,
+                                     final MediaAlbumUi.Index albums)
+    {
+        return is_merged_caption(c, items, pos) && !albums.draws(items.get(pos - 1).id);
+    }
+
+    /**
+     * KHANDAQ (01.12.2026, #109): the text that the row of the photo or the video at {@code pos} shows as its caption;
+     * null for none.
+     */
+    @Nullable
+    static Message caption_row(final Context c, final List<Message> items, final int pos,
+                               final MediaAlbumUi.Index albums)
+    {
+        return ((pos >= 0) && ((pos + 1) < items.size()) && is_merged_caption(c, items, pos + 1, albums))
+               ? items.get(pos + 1) : null;
+    }
+
     static void apply_caption_state(final Context c, final List<Message> items, final int pos,
-                                    final RecyclerView.ViewHolder holder)
+                                    final RecyclerView.ViewHolder holder, final MediaAlbumUi.Index albums)
     {
         try
         {
             final Message m = items.get(pos);
             if (m.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
             {
-                show_caption_in_file_row(holder, caption_for_file(c, items, pos));
+                final Message caption = caption_message_for_file(c, items, pos);
+                show_caption(holder.itemView, (caption == null) ? null : caption.text,
+                             (caption != null) && caption.edited);
+                // KHANDAQ (inbox #185): a tap on "edited" shows what the caption said before.
+                AirEditHistory.bindCaption(holder.itemView, caption);
             }
             else
             {
-                collapse_text_row(holder, is_merged_caption(c, items, pos));
+                collapse_text_row(holder, is_merged_caption(c, items, pos, albums));
             }
         }
         catch (Exception ignored)
@@ -197,7 +268,17 @@ public class ChatCaptionHelper
 
     // ---------------------------------- NGC groups ----------------------------------
 
-    private static boolean is_group_caption_pair(final GroupMessage file_msg, final GroupMessage text_msg)
+    /**
+     * KHANDAQ (01.12.2026): whether the row names its author for certain. Ours does; a row whose author is not confirmed
+     * (KQ-03) is nobody's caption, and takes none.
+     */
+    static boolean author_confirmed(final GroupMessage m)
+    {
+        return (m.direction == 1)
+               || !GroupMessageListHolder_text_incoming_not_read.should_hide_claimed_author(false, m);
+    }
+
+    static boolean is_group_caption_pair(final GroupMessage file_msg, final GroupMessage text_msg)
     {
         if ((file_msg == null) || (text_msg == null))
         {
@@ -219,7 +300,22 @@ public class ChatCaptionHelper
         {
             return false;
         }
+        // KHANDAQ (inbox #153): nor is a text forwarded right after a picture its caption.
+        if (HelperMessageEdit.isForwarded(HelperMessageEdit.groupEditBody(text_msg.text)))
+        {
+            return false;
+        }
+        // KHANDAQ (15.12.2026, inbox #171): nor does a file forwarded with its line take another.
+        if (ForwardLine.saysALineFollows(file_msg.msg_id_hash))
+        {
+            return false;
+        }
         if (text_msg.direction != file_msg.direction)
+        {
+            return false;
+        }
+        // KHANDAQ (01.12.2026): a private message is for one member: no caption of what went to all.
+        if ((file_msg.private_message != 0) || (text_msg.private_message != 0))
         {
             return false;
         }
@@ -229,8 +325,18 @@ public class ChatCaptionHelper
         {
             return false;
         }
+        if (!author_confirmed(file_msg) || !author_confirmed(text_msg))
+        {
+            return false;
+        }
         return within_window(file_msg.sent_timestamp, text_msg.sent_timestamp)
                || within_window(file_msg.rcvd_timestamp, text_msg.rcvd_timestamp);
+    }
+
+    /** KHANDAQ (14.12.2026, inbox #163): as {@link #draws_as_caption}, in a group. */
+    static boolean draws_as_group_caption(final Context c, final GroupMessage file, final GroupMessage text)
+    {
+        return is_group_caption_pair(file, text) && group_file_is_media_bubble(c, file);
     }
 
     private static boolean group_file_is_media_bubble(final Context c, final GroupMessage m)
@@ -241,10 +347,23 @@ public class ChatCaptionHelper
         {
             return false;
         }
+        // KHANDAQ (task 26): a circle has no caption; a text after it stays a text.
+        if (CircleRows.group(m) != null)
+        {
+            return false;
+        }
         return HelperFiletransfer.isGroupImageMessage(c, m) || HelperFiletransfer.isGroupVideoMessage(c, m);
     }
 
     static String group_caption_for_file(final Context c, final List<GroupMessage> items, final int pos)
+    {
+        final GroupMessage caption = group_caption_message_for_file(c, items, pos);
+        return (caption == null) ? null : caption.text;
+    }
+
+    /** KHANDAQ (task 24): the text {@link #group_caption_for_file} shows, as its row; null for none. */
+    @Nullable
+    static GroupMessage group_caption_message_for_file(final Context c, final List<GroupMessage> items, final int pos)
     {
         try
         {
@@ -258,7 +377,7 @@ public class ChatCaptionHelper
                 return null;
             }
             final GroupMessage next = items.get(pos + 1);
-            return is_group_caption_pair(file_msg, next) ? next.text : null;
+            return is_group_caption_pair(file_msg, next) ? next : null;
         }
         catch (Exception e)
         {
@@ -284,19 +403,38 @@ public class ChatCaptionHelper
         }
     }
 
+    /** KHANDAQ (01.12.2026): as above in a group with {@code albums}: not into a photo that an album draws. */
+    static boolean is_merged_group_caption(final Context c, final List<GroupMessage> items, final int pos,
+                                           final MediaAlbumUi.Index albums)
+    {
+        return is_merged_group_caption(c, items, pos) && !albums.draws(items.get(pos - 1).id);
+    }
+
+    /** KHANDAQ (01.12.2026, #109): as {@link #caption_row}, in a group. */
+    @Nullable
+    static GroupMessage group_caption_row(final Context c, final List<GroupMessage> items, final int pos,
+                                          final MediaAlbumUi.Index albums)
+    {
+        return ((pos >= 0) && ((pos + 1) < items.size()) && is_merged_group_caption(c, items, pos + 1, albums))
+               ? items.get(pos + 1) : null;
+    }
+
     static void apply_group_caption_state(final Context c, final List<GroupMessage> items, final int pos,
-                                          final RecyclerView.ViewHolder holder)
+                                          final RecyclerView.ViewHolder holder, final MediaAlbumUi.Index albums)
     {
         try
         {
             final GroupMessage m = items.get(pos);
             if (m.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
             {
-                show_caption_in_file_row(holder, group_caption_for_file(c, items, pos));
+                final GroupMessage caption = group_caption_message_for_file(c, items, pos);
+                show_caption(holder.itemView, (caption == null) ? null : caption.text,
+                             (caption != null) && caption.edited);
+                AirEditHistory.bindCaption(holder.itemView, caption); // inbox #185
             }
             else
             {
-                collapse_text_row(holder, is_merged_group_caption(c, items, pos));
+                collapse_text_row(holder, is_merged_group_caption(c, items, pos, albums));
             }
         }
         catch (Exception ignored)
@@ -306,31 +444,79 @@ public class ChatCaptionHelper
 
     // ---------------------------------- view plumbing ----------------------------------
 
-    private static void show_caption_in_file_row(final RecyclerView.ViewHolder holder, final String caption)
+    /** The caption under a photo of this file row; none when null or blank. Also the caption of an album (MediaAlbumUi). */
+    static void show_caption(final View itemView, final String caption)
     {
-        final EmojiTextViewLinks tv = holder.itemView.findViewById(R.id.ft_caption_text);
+        show_caption(itemView, caption, false);
+    }
+
+    /** KHANDAQ (task 24): as above; {@code edited}, the caption was edited, and the time says so, as a text's does. */
+    static void show_caption(final View itemView, final String original, final boolean edited)
+    {
+        // KHANDAQ (task 27, docs/DESIGN-emoji.md): as drawn, without the emoji the rules hide; one with nothing left goes.
+        final String caption = original == null ? null : KhandaqEmojiShown.lineOrNothing(original);
+        final boolean shown = (caption != null) && (caption.trim().length() > 0);
+        final TextView editedView = itemView.findViewById(R.id.air_entry_edited);
+        if (editedView != null)
+        {
+            // Its words are the layout's (message_edited_marker), as the time's place is.
+            editedView.setVisibility(shown && edited ? View.VISIBLE : View.GONE);
+        }
+        final EmojiTextViewLinks tv = itemView.findViewById(R.id.ft_caption_text);
         if (tv == null)
         {
             return;
         }
-        if ((caption == null) || (caption.trim().length() == 0))
+        if (!shown)
         {
             tv.setVisibility(View.GONE);
             return;
         }
-        tv.setText(caption);
+        // KHANDAQ (MSG-17): the links of a caption are those of a text (docs/LINKS.md section 16): a web address where
+        // WebAddress starts and ends it, an e-mail address and a tox: ID, each opened after the question a text asks
+        // (AirLinkQuestion). Its view linked web addresses itself before (android:autoLink="web"), by Linkify's rules:
+        // a sign of the sentence was taken in, a bracket the address opened was left out, a domain without a scheme was
+        // a link, and a tap opened it without asking.
+        tv.setCustomRegex(TOXURL_PATTERN);
+        tv.addAutoLinkMode(ChatLinkModes.words());
+        final Context context = tv.getContext();
+        tv.setAutoLinkOnClickListener((mode, matched) -> AirLinkQuestion.open(context, mode, matched));
+        // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 2): a caption is formatted as a text is.
+        tv.formatNextWords(null);
+        // KHANDAQ (MSG-13, docs/CHAT-SEARCH.md section 3): a caption a search finds shows its places, as a text does.
+        final String query = ChatSearchMarks.queryOf(context);
+        if (query != null)
+        {
+            tv.setAutoLinkTextHighlight(caption, query);
+        }
+        else
+        {
+            tv.setAutoLinkText(caption);
+        }
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, MESSAGE_TEXT_SIZE[PREF__global_font_size]);
         // KHANDAQ (#emoji-caption): render the caption with the app's Google-sprite emoji (ft_caption_text
         // is now an EmojiTextViewLinks, not a plain TextView that fell back to the device font) and boost a
         // single-emoji caption to the sticker size — so 🦍 sent with a photo shows the SAME emoji the user
         // typed, at a readable size, instead of a tiny device-native glyph that looked like a different one.
         ChatBubbleUiHelper.configure_message_emoji_size(tv, caption, PREF__global_font_size, false);
+        // KHANDAQ (owner task 1, copy link): a caption with a link takes its touches itself; its long press is the
+        // entry's, as that of a text is, and opens the menu. One without a link leaves them to the entry.
+        final View container = itemView.findViewById(R.id.layout_message_container);
+        if (container != null && tv.getMovementMethod() != null)
+        {
+            tv.setOnLongClickListener(v -> container.performLongClick());
+        }
         tv.setVisibility(View.VISIBLE);
     }
 
     private static void collapse_text_row(final RecyclerView.ViewHolder holder, final boolean collapse)
     {
-        final View v = holder.itemView;
+        collapse_row(holder.itemView, collapse);
+    }
+
+    /** A row at no height, or back at its own when it was; also a row a media album holds (MediaAlbumUi). */
+    static void collapse_row(final View v, final boolean collapse)
+    {
         final ViewGroup.LayoutParams lp = v.getLayoutParams();
         if (lp == null)
         {

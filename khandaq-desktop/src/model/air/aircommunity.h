@@ -78,6 +78,27 @@ constexpr int reportUrlLimit = 2000;
 QUrl reportMailUrl(const GroupReport& report);
 
 /**
+ * KHANDAQ (task 19C, G-20): Settings > Help > Report a problem, a mail to support, the same from
+ * every client (Android's SupportActions, iOS's SupportMail): the subject "Khandaq <version>
+ * (<system>)", the body the system, the version and toxcore's version, nothing of the person.
+ */
+struct SupportMail
+{
+    QString system;
+    QString version;
+    QString build;
+    QString toxcore;
+
+    QString subject() const;
+    /** The lines of the mail, ended with LF, then an empty line for the person's words. */
+    QString body() const;
+    /** mailto: reportAddress, subject and body percent-encoded, the lines ended with CRLF. */
+    QUrl url() const;
+    /** What is copied when no mail app takes the mail: the address, then the lines of the mail. */
+    QString copied() const;
+};
+
+/**
  * KHANDAQ (0.2.57): Khandaq Community, the official group of the app (SPEC-community, part B).
  * Every profile joins it once by itself, muted, and never again once the person has left it;
  * otherwise it is a group like any other. Its founder is our bot on khandaq.org, whose state keeps
@@ -118,10 +139,67 @@ QString groupTitle(const QByteArray& groupChatId, const QString& title);
 bool shouldAutoJoin(bool connected, bool autoJoinDone, bool left, bool alreadyInGroup);
 
 /**
+ * KHANDAQ (05.12.2026, QA): the environment variable that keeps a test profile of a Debug build out
+ * of Khandaq Community: set (to anything but empty or "0"), autoJoin joins nothing in that run and
+ * marks nothing, so a two-client check on test profiles never shows them to the Community.
+ */
+constexpr char qaNoCommunityVariable[] = "KHANDAQ_QA_NO_COMMUNITY";
+
+/**
+ * Whether a build of this kind skips the join for this value of qaNoCommunityVariable: only a Debug
+ * build (debugBuild) with a value set. A Release build never does, whatever the environment says.
+ */
+bool qaSkipsAutoJoin(bool debugBuild, const QByteArray& value);
+
+/**
+ * qaSkipsAutoJoin for this build (a Debug build is one without NDEBUG) and the environment of this
+ * process.
+ */
+bool qaSkipsAutoJoinHere();
+
+/**
+ * KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 10): the environment variable that names, in a Debug
+ * build, a group of a test (the QA Community) that the card at the top of a chat and the section of
+ * the dossier take for Khandaq Community, and nothing else does: its name, its pin, its files, the
+ * auto-join and the marks stay those of any group. Its value is the group's chat id.
+ */
+constexpr char qaCommunityVariable[] = "KHANDAQ_QA_COMMUNITY";
+
+/**
+ * The chat id (32 bytes) value names in a build of this kind: only a Debug build (debugBuild), only 64
+ * hexadecimal digits in either case, white space around them allowed. Empty for anything else.
+ */
+QByteArray qaCommunity(bool debugBuild, const QByteArray& value);
+
+/** qaCommunity for this build (a Debug build is one without NDEBUG) and the environment of this process. */
+QByteArray qaCommunityHere();
+
+/**
+ * Whether a group (its chat id, 32 bytes) explains itself with the card and the section of the
+ * dossier: Khandaq Community, or the group qa names (qaCommunity; empty for none).
+ */
+bool explainsItself(const QByteArray& groupChatId, const QByteArray& qa);
+/** explainsItself for the group qaCommunityHere names. */
+bool explainsItself(const QByteArray& groupChatId);
+
+/**
+ * What a group's chat and dossier show of the explanation (docs/COMMUNITY-HINT.md sections 1 and 2):
+ * the section while the profile is a member of a group that explains itself (not left), and the card
+ * as well until Got it set the mark (seen).
+ */
+struct Hint
+{
+    bool card = false;
+    bool section = false;
+};
+Hint hintOf(bool explains, bool member, bool seen);
+
+/**
  * Joins it through join when shouldAutoJoin says so, with the marks store keeps. join says whether
  * the group now exists here, toxcore having taken the join. Only then is the join marked done in
  * store; a join that failed leaves store as it was, so the next start or connection tries again.
  * The group keeps its sound (0.2.60; the join of 0.2.57-0.2.59 muted it). True when it joined.
+ * KHANDAQ (05.12.2026, QA): nothing is joined or marked when qaSkipsAutoJoinHere says so.
  */
 bool autoJoin(LocalStore& store, bool connected, bool alreadyInGroup,
               const std::function<bool()>& join);
@@ -148,68 +226,6 @@ bool noteGroupLeft(LocalStore& store, const QByteArray& groupChatId);
  * when that changed store.
  */
 bool noteGroupHere(LocalStore& store, const QByteArray& groupChatId);
-
-/**
- * Whether a file that came whole in a group goes to the download folder at once, as in every
- * group, or waits for a tap: in Khandaq Community, where strangers write, the files of others
- * wait, whatever the download setting says (item 6). A relayed file (history sync) is never
- * fromSelf: the key it names is what the member who relayed it says, and every member sees ours.
- */
-bool savesFileAtOnce(const QByteArray& groupChatId, bool fromSelf, bool relayed);
-
-/**
- * The files of Khandaq Community that came and wait for a tap. The group file packets push every
- * byte to every member, so the files are here already: they are held in memory, out of the
- * download folder, their entries shown without a picture until Accept writes them. Up to
- * limitBytes together, the oldest going first to make room; none is kept across a restart.
- */
-class HeldFiles
-{
-public:
-    static constexpr qint64 limitBytes = 256LL * 1024 * 1024;
-
-    struct File
-    {
-        QByteArray groupChatId;
-        ToxPk sender;
-        /** Its entry in the transcript, which waits; the number is unique while the app runs. */
-        ToxFile entry;
-        QByteArray data;
-    };
-
-    /**
-     * Whether a file with this id (ToxFile::resumeFileId, the id in its packets) came in this
-     * group while the app runs, held, written or gone. An id is one message: a file that comes
-     * again under it, by history sync or from another member, is dropped before it has an entry,
-     * or it would take over the entry and the history row of the first, and show its own bytes
-     * under that entry's Accept.
-     */
-    bool known(const QByteArray& groupChatId, const QByteArray& fileId) const;
-    /**
-     * Holds a file whose id is not known, and returns those that went to make room for it, oldest
-     * first: their entries stop. A file bigger than limitBytes alone is not held and comes back
-     * itself. Its name plays no part: each file is its entry's, by number.
-     */
-    QVector<File> hold(const File& file);
-    /**
-     * The file of the entry with this number, left where it is, for Accept to write; false when
-     * none is held.
-     */
-    bool find(uint32_t number, File& file) const;
-    /** Takes out the file of the entry with this number, once written; false when none is held. */
-    bool take(uint32_t number, File& file);
-    /** The group is gone: its files go with it, and a join again starts over (known). */
-    void forgetGroup(const QByteArray& groupChatId);
-    qint64 bytes() const;
-    int count() const;
-
-private:
-    /** The oldest first. */
-    QVector<File> files;
-    qint64 total = 0;
-    /** The ids of the files that came, by group. */
-    QHash<QByteArray, QSet<QByteArray>> knownIds;
-};
 
 } // namespace Community
 } // namespace Air

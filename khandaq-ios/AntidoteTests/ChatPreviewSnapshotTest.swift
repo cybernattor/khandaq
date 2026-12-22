@@ -14,10 +14,30 @@ final class ChatPreviewSnapshotTest: SnapshotBaseTest {
     /// The file of the photo of the snapshots: none is read, its picture waits in the preview's own cache.
     private let photoPath = "/khandaq-preview-snapshot/photo.jpg"
 
+    /// KHANDAQ (task 23): the previews are drawn on the plain ground of no open profile, as their reference images
+    /// are. A profile an earlier test of the run left open drew its wallpaper under them (a pattern seen in runs of
+    /// AirErrorTests and this class on 06.12.2026); it is closed before and after each test.
+    override func setUp() {
+        super.setUp()
+        ThemeAppearance.closeProfile()
+    }
+
     override func tearDown() {
         window = nil
         ChatPreviewController.thumbnails.removeObject(forKey: photoPath as NSString)
+        ThemeAppearance.closeProfile()
         super.tearDown()
+    }
+
+    /// Runs first (digits before letters): a profile with a patterned wallpaper, opened here and left open as a test
+    /// that forgot to close it would; the preview draws that wallpaper, and the tests after it must not.
+    func test0AProfileLeftOpenIsNotDrawnUnderTheNextPreviews() throws {
+        let document: [String: Any] = ["format": AppearanceDocument.format, "version": 1, "mode": "light", "black": false,
+                                       "background": ["kind": "pattern", "pattern": "honeycomb"]]
+        let data = try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+        ThemeAppearance.openProfile(stored: String(decoding: data, as: UTF8.self), before: .system) { _ in }
+        XCTAssertEqual(ThemeAppearance.drawnBackground(forChat: nil).kind, .pattern)
+        // Left open on purpose; tearDown closes it, and setUp would.
     }
 
     func testAGroupsPreviewNamesItsAuthors() {
@@ -51,16 +71,17 @@ final class ChatPreviewSnapshotTest: SnapshotBaseTest {
     /// A member's video in a group under their name, with the glyph of a video while its frame is read, and a place
     /// with the glyph of its map while the map is made and its coordinates under it, as the conversation writes them.
     func testAPreviewShowsVideosAndPlaces() {
-        // A place no other test shows: the map MapKit makes for one of theirs is kept for every view of that place,
-        // and it stood in for the glyph here (AirAuthorTileTests and ChatLocationRowLayoutTest show 21.4225, 39.8262).
+        // No map comes from MapKit in the tests (ChatBaseTextCell.makesMapSnapshots): the glyph of the map being made.
+        XCTAssertFalse(ChatBaseTextCell.makesMapSnapshots, "a snapshot of a place waits on the network and MapKit's cache")
         let controller = preview(title: "Book club", tile: .group(initials: "BC", tone: 3),
                                  entries: videoAndPlace(latitude: 24.46861, longitude: 39.61417), theme: theme)
         host(controller, style: .light)
         verifyView(controller.view)
     }
 
+    /// TestFlight 143031: a real map of Istanbul from MapKit stood here in one run, its tiles cached on the simulator, and
+    /// the glyph in the other.
     func testAPreviewShowsVideosAndPlacesInTheDark() {
-        // Another place than the light one: a map made for that one while this runs must not stand in for the glyph.
         let controller = preview(title: "Book club", tile: .group(initials: "BC", tone: 3),
                                  entries: videoAndPlace(latitude: 41.00824, longitude: 28.97836), theme: darkTheme())
         host(controller, style: .dark)

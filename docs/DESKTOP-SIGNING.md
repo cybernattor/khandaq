@@ -28,13 +28,26 @@ ssh-keygen -Y verify -f allowed_signers -I releases@khandaq.org -n khandaq-relea
     -s khandaq-messenger_amd64.deb.sig < khandaq-messenger_amd64.deb
 ```
 
+The APK on khandaq.org (since 0.2.111, docs/UPDATES.md section 12.6) is signed the same way, as
+`khandaq-android.apk.sig` in the namespace `khandaq-release`, and listed in `SHA256SUMS.txt`: that is how a
+person checks it on a computer before it goes to a phone. Its own Android signature is Google Play's key,
+which Android checks at every install; `scripts/site_apk.py` lets no other APK onto the site.
+
 **Back up that private key.** Losing it does not break anything already published, but it forces a
 new public key onto every user who has learned the old one.
 
-To rotate: delete the key, re-run the signing script (it mints a new one), commit the new public
-half, and re-sign. Announce it — a public key that changes without notice is indistinguishable from
-an attack. Since the desktop app updates itself (section 5), the app trusts this key too, so a
-rotation takes two releases; see "Rotating the key" there before deleting anything.
+The signing script never makes a key. With no key on the machine it stops, and so it does with a
+key that is not the published `KHANDAQ-RELEASE-SIGNING.pub`, unless `--rotate` says this is a
+rotation: anywhere but the release machine it would otherwise publish a key of its own and sign
+with it, and every app in the field would refuse the next manifest.
+
+To rotate: move the old key aside, make the new one by hand
+(`ssh-keygen -t ed25519 -N "" -C khandaq-release-signing -f ~/.khandaq/release-signing/khandaq-release-ed25519`),
+run the signing script with `--rotate`, which re-signs everything and publishes the new public
+half, and commit that half. Announce it — a public key that changes without notice is
+indistinguishable from an attack. Since the desktop app updates itself (section 5), the app trusts
+this key too, so a rotation takes two releases; see "Rotating the key" there before deleting
+anything.
 
 ## 2. Windows Authenticode — NEEDS A CERTIFICATE
 
@@ -89,6 +102,12 @@ verification path; it does not give Windows or macOS a way to check the publishe
 needs sections 2 and 3.
 
 ## 5. The desktop update manifest
+
+**Since task 15** a second manifest stands beside this one: `khandaq-update.json`, the manifest of every platform,
+signed by the same key in the namespace `khandaq-update`, which the Android, iOS and new desktop apps read. Its
+contract, release steps and checks are [UPDATES.md](UPDATES.md). Its desktop entries are copied from this file on
+every deploy, so the two never name different bytes. This file stays exactly as described below for the desktops
+that read it, and a key rotation now has to reach the phones too (UPDATES.md, section 2.3).
 
 KHANDAQ (0.2.66). The desktop app checks for a newer release by itself and installs one when the
 person presses Update. What it trusts is `https://khandaq.org/downloads/khandaq-desktop-update.json`,
@@ -191,7 +210,7 @@ python3 -m http.server 8123 --bind 127.0.0.1 --directory /tmp/qa/site
 KHANDAQ_UPDATE_MANIFEST_URL=http://127.0.0.1:8123/khandaq-desktop-update.json ./khandaq
 ```
 
-Then Settings, About, Check now. Run a copy of the app, with a profile and a home of its own: on
+Then Settings, About, Check for updates. Run a copy of the app, with a profile and a home of its own: on
 macOS and in a portable Windows folder the swap replaces the copy that is running. On macOS the
 app's folders follow `CFFIXED_USER_HOME`, not `HOME`, so set both; a different `USER` keeps the copy
 from handing itself over to a Khandaq that is already running (the single-instance check is per

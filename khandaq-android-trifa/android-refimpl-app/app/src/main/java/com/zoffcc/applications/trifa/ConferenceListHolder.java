@@ -26,7 +26,10 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.drawable.Drawable;
-import android.text.Html;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
 import android.util.Log;
 import android.view.MenuItem;
 import android.view.View;
@@ -49,7 +52,6 @@ import static com.zoffcc.applications.trifa.HelperConference.delete_conference_a
 import static com.zoffcc.applications.trifa.HelperConference.get_conference_title_from_confid;
 import static com.zoffcc.applications.trifa.HelperConference.set_conference_inactive;
 import static com.zoffcc.applications.trifa.HelperGeneric.update_savedata_file_wrapper;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__dark_mode_pref;
 import static com.zoffcc.applications.trifa.MainActivity.cache_confid_confnum;
 import static com.zoffcc.applications.trifa.MainActivity.main_handler_s;
 import static com.zoffcc.applications.trifa.MainActivity.tox_conference_delete;
@@ -127,7 +129,7 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
         itemView.setOnClickListener(this);
         itemView.setOnLongClickListener(this);
 
-        if (fl.notification_silent)
+        if (ChatMute.isMutedNow(fl.muted_until))
         {
             final Drawable d_notification = new IconicsDrawable(context).
                     icon(GoogleMaterial.Icon.gmd_notifications_off).
@@ -173,24 +175,16 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
                     user_count = 0;
                 }
 
-                String peer_num_text_color = "#000000";
-                if (PREF__dark_mode_pref == 1)
-                {
-                    peer_num_text_color = "#ffffff";
-                }
-
-                String peer_num_text_color_text = "<font color=\"" + peer_num_text_color + "\">";
-                String peer_num_text_color_text_end = "</font>";
-                peer_num_text_color_text="";
-                peer_num_text_color_text_end="";
-
-                statusText.setText(Html.fromHtml("#" + fl.tox_conference_number + " "
-                                                 //
-                                                 + conference_identifier_short(fl.conference_identifier, true)
-                                                 //
-                                                 + " " + "<b>" + peer_num_text_color_text + "Users:" + user_count +
-                                                 "(" + offline_user_count + ")" + peer_num_text_color_text_end +
-                                                 "</b>"));
+                // KHANDAQ (docs/NAMES.md §6.1): plain text with a bold span, never through Html.fromHtml.
+                final SpannableStringBuilder status = new SpannableStringBuilder();
+                status.append("#").append(String.valueOf(fl.tox_conference_number)).append(" ")
+                      .append(conference_identifier_short(fl.conference_identifier, true)).append(" ");
+                final int bold_from = status.length();
+                status.append("Users:").append(String.valueOf(user_count)).append("(")
+                      .append(String.valueOf(offline_user_count)).append(")");
+                status.setSpan(new StyleSpan(Typeface.BOLD), bold_from, status.length(),
+                               Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                statusText.setText(status);
             }
             else
             {
@@ -253,11 +247,13 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
         {
             if (v.equals(f_notification))
             {
-                if (!this.conference.notification_silent)
+                // KHANDAQ (sounds v2, 30.11): the switch mutes for good and unmutes, through ChatMuteStore (rule 11).
+                if (!ChatMute.isMutedNow(this.conference.muted_until))
                 {
                     this.conference.notification_silent = true;
-                    orma.updateConferenceDB().conference_identifierEq(this.conference.conference_identifier).
-                            notification_silent(this.conference.notification_silent).execute();
+                    this.conference.muted_until = ChatMute.FOREVER;
+                    ChatMuteStore.set(ChatMuteStore.Kind.CONFERENCE, this.conference.conference_identifier,
+                                      ChatMute.FOREVER);
 
                     final Drawable d_notification = new IconicsDrawable(context).
                             icon(GoogleMaterial.Icon.gmd_notifications_off).
@@ -270,8 +266,8 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
                 else
                 {
                     this.conference.notification_silent = false;
-                    orma.updateConferenceDB().conference_identifierEq(this.conference.conference_identifier).
-                            notification_silent(this.conference.notification_silent).execute();
+                    this.conference.muted_until = 0L;
+                    ChatMuteStore.set(ChatMuteStore.Kind.CONFERENCE, this.conference.conference_identifier, 0L);
 
                     final Drawable d_notification = new IconicsDrawable(context).
                             icon(GoogleMaterial.Icon.gmd_notifications_active).
@@ -343,6 +339,10 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
                         ChatFavoritesHelper.toggleFavoriteConference(v.getContext(), f2);
                         FriendListHolder.notifyFavoriteChanged(v);
                         break;
+                    case R.id.item_toggle_pin:
+                        // KHANDAQ (wave 1, 30.11.2026): to the top of the list or back to its place.
+                        ChatPins.toggleFromMenu(v, ChatFavoritesHelper.conferenceKey(f2.conference_identifier));
+                        break;
                     case R.id.item_dummy01:
                         break;
                     case R.id.item_delete:
@@ -375,7 +375,13 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
                     ChatFavoritesHelper.conferenceKey(f2.conference_identifier));
             favoriteItem.setTitle(isFavorite ? R.string.chat_filter_remove_favorite : R.string.chat_filter_add_favorite);
         }
+        ChatPins.bindMenuItem(menu.getMenu().findItem(R.id.item_toggle_pin), v.getContext(),
+                              ChatFavoritesHelper.conferenceKey(f2.conference_identifier));
 
+        // KHANDAQ (sounds v2, 30.11): Mute notifications, a block of its own (ChatMuteMenu, docs/SOUNDS.md rule 11).
+        ChatMuteMenu.add(v.getContext(), menu.getMenu(),
+                new ChatMuteMenu.Chat(ChatMuteStore.Kind.CONFERENCE, f2.conference_identifier, f2.muted_until,
+                                      f2.chat_sound), null);
         menu.show();
 
         return true;
@@ -384,7 +390,7 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
 
     static void show_confirm_conference_leave_dialog(final View view, final ConferenceDB f2)
     {
-        AlertDialog.Builder builder = new AlertDialog.Builder(view.getContext());
+        AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(view.getContext());
         builder.setTitle("Leave Conference?");
         builder.setMessage("Do you want to leave this Conference?");
 
@@ -441,12 +447,13 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
         });
 
         AlertDialog dialog = builder.create();
-        dialog.show();
+        // KHANDAQ (task 16, X-8): this cannot be taken back: the action in danger, the way out in the second ink.
+        AirUi.showDialog(view.getContext(), dialog, true);
     }
 
     static void show_confirm_conference_del_dialog(final View view, final ConferenceDB f2)
     {
-        AlertDialog.Builder builder = new AlertDialog.Builder(view.getContext());
+        AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(view.getContext());
         builder.setTitle("Delete Conference?");
         builder.setMessage("Do you want to delete this Conference including all Messages?");
 
@@ -508,6 +515,7 @@ public class ConferenceListHolder extends RecyclerView.ViewHolder implements Vie
         });
 
         AlertDialog dialog = builder.create();
-        dialog.show();
+        // KHANDAQ (task 16, X-8): this cannot be taken back: the action in danger, the way out in the second ink.
+        AirUi.showDialog(view.getContext(), dialog, true);
     }
 }

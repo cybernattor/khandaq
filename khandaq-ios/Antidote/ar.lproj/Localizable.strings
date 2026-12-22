@@ -12,84 +12,36 @@
 */
 
 /* Login screen text */
-"login_or_label" = "أو";
-/* Login screen text */
-"create_account" = "حساب جديد";
-/* Login screen text */
 "import_profile" = "استيراد الملف الشخصي";
 /* Password field */
 "password" = "كلمة المرور";
 /* Login button */
-"log_in" = "دخول";
-/* Login screen text */
-"create_profile" = "إنشاء حساب";
-/* Login screen text */
-"import_to_khandaq" = "إنتقال الى انتيدوت";
-/* Login screen text */
-"create_account_username_title" = "كيف يتم مشاهدتك في قائمة الاتصال؟";
-/* Login screen text */
-"create_account_username_placeholder" = "إسم المستخدم";
-/* Login screen text */
-"create_account_profile_title" = "كيف تتصل بهذا الحساب؟";
-/* Login screen text */
-"create_account_profile_placeholder" = "إسم الحساب";
-/* Login screen text */
-"create_account_profile_hint" = "على سبيل المثال المنزل، الايفون";
-/* Login screen text */
-"set_password_title" = "ضع كلمة مرور";
-/* Login screen text */
-"set_password_hint" = "كلمة المرور تحمي بياناتك. استخدم 8 رموز على الأقل من الحروف والأرقام. احتفظ بها: إذا فقدتها فلا يمكن استعادتها.";
-/* Login button */
 "create_account_next_button" = "التالي";
 /* Login button */
 "create_account_go_button" = "إبدأ";
-/* Default status message */
-"default_user_status_message" = "Khandaq is Tox";
 
 /* PIN screen text */
-"pin_enter_to_unlock" = "أدخل رقم PIN الخاص بك للفتح";
+"pin_enter_to_unlock" = "أدخل رمز PIN";
 /* PIN screen text */
-"pin_set" = "تعيين PIN";
+"pin_set" = "تعيين رمز PIN";
 /* PIN screen text */
-"pin_confirm" = "تأكيد PIN";
+"pin_confirm" = "أعد إدخال رمز PIN";
 /* PIN screen error */
-"pin_do_not_match" = "الأرقام غير مطابقة. حاول ثانية";
+"pin_do_not_match" = "رمزا PIN غير متطابقين. عيّنه من جديد.";
 /* PIN screen error */
-"pin_incorrect" = "PIN غير صحيح";
-/* PIN screen error details */
-"pin_failed_attempts" = "المحاولات الفاشلة: %@";
+"pin_incorrect" = "رمز PIN غير صحيح.";
 /* PIN screen message shown on log out */
 "pin_logout_message" = "الكثير من المحاولات الفاشلة. لقد تم تسجيل خروجك.";
-/* PIN screen text shown while entering is blocked after too many failed attempts */
-"pin_locked_out" = "تم حظر إدخال رمز PIN";
-/* PIN screen details, %@ is the remaining time */
-"pin_locked_out_remaining" = "أعد المحاولة بعد %@";
 /* PIN screen screen */
 "pin_enabled" = "تفعيل PIN";
 /* PIN screen screen */
-"pin_touch_id_enabled" = "تفعيل الهوية باللمس";
-/* PIN screen screen */
-"pin_description" = "منع الوصول غير المصرح به إلى Khandaq مع PIN.";
-/* PIN screen screen */
 "pin_touch_id_description" = "استخدام بصمة الإصبع كبديل لإدخال رمز PIN.";
-/* PIN screen screen */
-"pin_lock_timeout" = "إقفال عند نفاذ الوقت";
-/* PIN screen screen */
-"pin_lock_immediately" = "فورا";
-/* PIN screen screen */
-"pin_lock_30_seconds" = "30 ثانية";
-/* PIN screen screen */
-"pin_lock_1_minute" = "1 دقيقة";
-/* PIN screen screen */
-"pin_lock_2_minutes" = "2 دقيقة";
-/* PIN screen screen */
-"pin_lock_5_minutes" = "5 دقيقة";
 
 /* Label shown when connecting to Tox network */
 "connecting_label" = "على قيد الإتصال...";
 
 /* Tab name and screen name */
-"contacts_title" = "القائمة";
+"contacts_title" = "الجهات";
 /* Tab name and screen name */
 "chats_title" = "المحادثات";
 /* Tab name and screen name */
@@ -152,34 +104,21 @@
 "my_tox_id" = "معرّفك";
 /* User public key text */
 "public_key" = "مفتاح المعلن المشفر";
-/* Share Tox ID text */
-"show_qr" = "عرض رمز الاستجابة السريع او الباركود";
 /* Profile menu item / screen name */
 "profile_details" = "بيانات الحساب";
-/* Profile button */
-"logout_button" = "تسجيل خروج";
 
 /* QR code screen button */
 "qr_close_button" = "إغلاق";
 
-/* Chat screen placeholder */
-"chat_no_chats" = "لا توجد محادثات";
+/* Scan QR: the line under the camera, as on Android (qr_scan_hint) */
+"qr_scan_hint" = "وجه الكاميرا نحو رمز QR";
+
 /* Chats screen message text */
 "chat_outgoing_file" = "الملف الصادر:";
 /* Chats screen message text */
 "chat_incoming_file" = "الملف الوارد:";
-/* Chats screen message text */
-"chat_call_finished" = "انتهت المكالمة";
-/* Chats screen message text */
-"chat_unanwered_call" = "لم تتم الإستجابة على المكالمة";
 /* Chat button */
 "chat_send_button" = "إرسال";
-/* Chat notification toast */
-"chat_new_messages" = "رسائل جديدة";
-/* Chat call information */
-"chat_call_message" = "اتصل، ";
-/* Chat call information */
-"chat_missed_call_message" = "مكالمة لم يرد عليها";
 /* Item present in the menu on long press on message */
 "chat_more_menu_item" = "المزيد";
 
@@ -205,46 +144,28 @@
 "settings_about" = "حول التطبيق";
 /* Settings menu / screen name */
 "settings_faq" = "الأسئلة الشائعة";
-/* Settings menu / screen name */
-"settings_advanced_settings" = "خصائص الاعدادات";
 /* About screen menu */
-"settings_khandaq_version" = "إصدار Khandaq";
+"settings_khandaq_version" = "الإصدار";
 /* About screen menu */
-"settings_khandaq_build" = "بناء Khandaq";
+"settings_khandaq_build" = "البناء";
 /* About screen menu */
 "settings_toxcore_version" = "إصدار Toxcore";
 /* About screen menu */
-"settings_acknowledgements" = "شكر وتنويه";
+"settings_acknowledgements" = "التراخيص";
 /* Settings screen menu */
 "settings_autodownload_images" = "تنزيل المرفقات";
 /* Settings screen menu */
-"settings_autodownload_images_description" = "تنزيل الملفات الواردة تلقائيا.";
-/* Settings screen menu */
-"settings_notifications_message_preview" = "عرض الإشعارات";
-/* Settings screen menu */
-"settings_notifications_description" = "حينما يتم عمل البرنامج في النظام، سيتم عرض الإشعارات حتى 10 دقائق.";
-/* Settings screen menu */
 "settings_udp_enabled" = "استخدام UDP";
-/* Settings screen menu */
-"settings_restore_default" = "استعادة الإعدادات الافتراضية";
+/* KHANDAQ (task 19C, NET-06): Settings, Network: Restore default network settings, done. */
+"air_settings_network_restored" = "تمت استعادة إعدادات الشبكة";
 /* Settings screen autodownload images option */
 "settings_never" = "أبدًا";
 /* Settings screen autodownload images option */
-"settings_wifi" = "إتصال لاسلكي او واي-فاي";
-/* Settings screen autodownload images option */
-"settings_using_wifi" = "عبر Wi-Fi";
+"settings_using_wifi" = "عبر Wi-Fi فقط";
 /* Settings screen autodownload images option */
 "settings_always" = "دائمًا";
 /* Profile settings menu */
 "change_password" = "تغيير كلمة المرور";
-/* Profile settings menu */
-"delete_password" = "إزالة كلمة المرور";
-/* Profile settings menu */
-"old_password" = "كلمة المرور القديمة";
-/* Change password text */
-"new_password" = "كلمة المرور الجديدة";
-/* Change password text */
-"repeat_password" = "كرر كلمة المرور";
 /* Change password button */
 "change_password_done" = "انتهى";
 /* Change password error */
@@ -265,28 +186,6 @@
 
 /* Profile menu item */
 "export_profile" = "تصدير الملف الشخصي";
-/* Profile menu item */
-"delete_profile" = "حذف الحساب الشخصي";
-/* Delete profile confirmation */
-"delete_profile_confirmation_title_1" = "هل تريد حذف هذا الحساب؟";
-/* Delete profile confirmation */
-"delete_profile_confirmation_title_2" = "هل أنت متأكد؟";
-/* Delete profile confirmation */
-"delete_profile_confirmation_message" = "هذه العملية لا يمكن التراجع عنها";
-
-/* Call screen text */
-"call_incoming" = "مكالمة واردة";
-/* Call screen text */
-"call_ended" = "انتهت المكالمة";
-/* Call screen text */
-"call_reaching" = "على قيد الوصول...";
-
-/* File message text */
-"chat_file_cancelled" = "تم الإلغاء";
-/* File message text */
-"chat_waiting" = "إنتظار...";
-/* File message text */
-"chat_paused" = "إيقاف مؤقت";
 
 /* Deleting chat confirmation */
 "delete_chat_title" = "حذف هذه المحادثة والرسائل المحفوظة بها؟";
@@ -304,11 +203,6 @@
 "alert_delete" = "إزالة";
 /* Delete button */
 "alert_cancel" = "إلغاء الامر";
-
-/* Error while creating new profile */
-"login_enter_username_and_profile" = "الرجاء إدخال كل من اسم المستخدم واسم الحساب.";
-/* Error while creating new profile */
-"login_profile_already_exists" = "إسم الحساب موجود مسبقاً";
 
 /* General error title */
 "error_title" = "خطأ";
@@ -363,15 +257,11 @@
 "error_status_message_too_long" = "الرسالة في الحالة طويلة جداً";
 
 /* Error */
-"error_contact_request_too_long" = "الرسالة طويلة جداً";
-/* Error */
 "error_contact_request_no_message" = "لا يوجد رسائل محددة";
 /* Error */
 "error_contact_request_own_key" = "لا يمكن إضافة نفس حسابي في قائمة الاتصال الخاصة بي";
 /* Error */
 "error_contact_request_already_sent" = "طلب الإضافة قد تم ارسالها مسبقاً";
-/* Error */
-"error_contact_request_bad_checksum" = "في المعرّف خطأ أو لم يُنسخ كاملًا. انسخه مرة أخرى.";
 /* Error */
 "error_contact_request_new_nospam" = "لدى جهة الاتصال هذه مضاد إزعاج جديد: تحقق من المعرّف مرة أخرى";
 
@@ -385,8 +275,6 @@
 /* Error while using color theme */
 "theme_error_cannot_open" = "لا يمكن فتح السمة، التنسيق خاطئ";
 
-/* Tab chats badge ending */
-"accessibility_chats_ending" = "المحادثات الغير مقروء";
 /* Avatar button label in settings */
 "accessibility_avatar_button_label" = "الصورة الرمزية";
 /* Avatar button hint in settings */
@@ -407,12 +295,7 @@
 "accessibility_show_copy_hint" = "يظهر نسخة القائمة.";
 /* Tap to edit value hint */
 "accessibility_edit_value_hint" = "تعديلات القيمة.";
-/* Incoming message label */
-"accessibility_incoming_message_label" = "رسالة";
-/* Outgoing message label */
-"accessibility_outgoing_message_label" = "رسالتك";
 /* Text shown in chat when there are undelivered faux offline messages */
-"chat_pending_faux_offline_messages" = "سيتم إرسال الرسائل التي لم يتم تسليمها عندما تكون أنت وصديقك متصلين بالإنترنت.";
 /* Message shown on chat list when contact is typing */
 "chat_is_typing_text" = "يكتب...";
 "group_live_audio_toggle" = "صوت مباشر";
@@ -428,72 +311,39 @@
 "group_video_join_title" = "الانضمام إلى فيديو المجموعة؟";
 "group_video_join_message" = "إرسال الفيديو والصوت إلى الجميع في هذه المجموعة؟";
 "group_video_join_confirm" = "نعم، بدء الفيديو";
-"group_video_join_decline" = "لا";
-"group_send_voice_confirm_title" = "إرسال رسالة صوتية؟";
-"group_send_voice_confirm_message" = "إرسال هذه الرسالة الصوتية إلى المجموعة؟";
-"group_incoming_message_error" = "تعذّر معالجة رسالة المجموعة الواردة.";
-"group_image_shrink_failed" = "تعذّر تحضير الصورة للإرسال.";
-"group_incoming_file_error" = "تعذّر معالجة ملف المجموعة الوارد.";
-"chat_file_too_large" = "الملف كبير جداً.";
-"chat_incoming_file_too_large" = "الملف الوارد كبير جداً.";
-"chat_opening_file_failed" = "تعذّر فتح الملف.";
-"group_file_prepare_failed" = "تعذّر تحضير الملف للإرسال.";
-"group_peer_unknown" = "غير معروف";
 "group_live_video_stream_unknown_peer" = "غير معروف";
 
 "microphone_access_denied_message" = "الوصول إلى الميكروفون معطل. اسمح بالميكروفون في الإعدادات لاستخدام هذه الميزة.";
 
 /* KHANDAQ (#248): completed localization */
-"import_step_1" = "أرسل ملف .tox إلى جهازك (عبر البريد الإلكتروني أو Dropbox أو أي طريقة أخرى)";
-"import_step_2" = "اضغط على \"فتح\"";
-"import_step_3" = "اختر Khandaq من قائمة التطبيقات المتاحة";
-"import_step_4" = "تحقق من اسم الملف الشخصي الجديد ثم اضغط على موافق";
-"onboarding_no_number_title" = "بلا رقم هاتف";
-"onboarding_no_number_subtitle" = "أنشئ حسابك في التطبيق دون الحاجة إلى ربط رقم هاتف";
-"onboarding_encryption_title" = "تشفير قوي";
-"onboarding_encryption_subtitle" = "جميع الرسائل مشفرة ببروتوكول Tox ولا يمكن لأحد الاطلاع عليها سواك أنت والمستلم";
-"onboarding_decentralized_title" = "أنت والمستلم فقط";
-"onboarding_decentralized_subtitle" = "لا تخزن رسائلك على أي خوادم. استمتع بلامركزية كاملة";
 "onboarding_next" = "التالي";
 "onboarding_create_account" = "إنشاء حساب";
 "contacts_copy_myid" = "نسخ المعرّف";
 "chat_encryption_badge" = "بروتوكول Tox";
 "chat_encryption_info" = "جميع بيانات المحادثة محمية بتشفير Tox من طرف إلى طرف ولا يمكن لأحد الاطلاع عليها سواك أنت والمستلم";
-"create_account_screen_title" = "إنشاء ملف شخصي";
 "pin_delete" = "حذف";
-"pin_face_id_enabled" = "تفعيل Face ID";
 "pin_biometrics_unavailable" = "فتح القفل بالبصمة غير متاح على هذا الجهاز.";
 "pin_biometrics_failed" = "فشل التحقق بالبصمة. حاول مرة أخرى أو استخدم رمز PIN.";
-"conn_state_offline" = "لا يوجد اتصال";
-"conn_state_connected" = "متصل";
-"conn_state_weak" = "اتصال ضعيف";
-"conn_state_stable" = "الاتصال مستقر";
 "conn_quality_strong" = "قوي";
 "conn_quality_medium" = "متوسط";
 "conn_quality_weak" = "ضعيف";
 "conn_quality_offline" = "غير متصل";
-"chat_filter_groups" = "المجموعات";
 "chat_filter_favorites" = "المفضلة";
 "chat_filter_add_favorite" = "إضافة إلى المفضلة";
 "chat_filter_remove_favorite" = "إزالة من المفضلة";
-"theme_toggle_accessibility" = "تبديل الوضع الداكن";
 "voice_recording_cancel" = "إلغاء";
 "voice_recording_send" = "إرسال رسالة صوتية";
 "voice_recording_pause" = "إيقاف التسجيل مؤقتًا";
 "voice_recording_resume" = "متابعة التسجيل";
-"voice_recording_slide_to_cancel" = "‹ اسحب للإلغاء";
+"voice_recording_lock" = "قفل";
 "voice_recording_slide_hint" = "‹ إلغاء   ⌃ قفل";
 "voice_recording_release_to_cancel" = "ارفع إصبعك للإلغاء";
-"global_search_placeholder" = "ابحث في كل المحادثات والرسائل";
-"global_search_section_chats" = "جهات الاتصال والمجموعات:";
-"global_search_section_messages" = "الرسائل:";
 "global_search_no_results" = "لا توجد نتائج";
 "add_contact_own_id_error" = "لا يمكنك إضافة معرّفك. استخدم ملفا شخصيا مختلفا على الجهاز الثاني، أو قم بتصدير الملف نفسه واستيراده (يمكن لجهاز واحد فقط أن يكون متصلا في الوقت نفسه).";
 "add_contact_myid_label" = "معرّف الطرف الآخر";
 "add_contact_use_qr_gallery" = "رمز QR من المعرض";
 "add_contact_paste" = "لصق من الحافظة";
 "add_contact_paste_short" = "لصق";
-"add_contact_help_text" = "الصق معرف صديقك في الحقل أعلاه، أو اضغط على زر رمز QR لمسح رمزه بالكاميرا.";
 "add_contact_invalid_id_format" = "صيغة المعرف غير صحيحة";
 "add_contact_already_friend" = "جهة الاتصال هذه موجودة في قائمتك بالفعل.";
 "add_contact_request_already_pending" = "هناك طلب صداقة معلق بالفعل إلى جهة الاتصال هذه.";
@@ -508,13 +358,24 @@
 "status_last_seen_long_ago" = "آخر اتصال منذ زمن بعيد";
 "settings_website" = "الموقع الإلكتروني";
 "settings_longer_bg_mode" = "وضع الخلفية الممتد";
-"settings_longer_bg_mode_description" = "تحصل الرسائل على وقت أطول للإرسال بعد مغادرة التطبيق، لكن خادم الإشعارات يعرف الشبكة التي يتصل بها هذا الهاتف.";
-"settings_profile_backup_description" = "قم بتصدير ملف Tox الشخصي (.tox) أو استيراده. يشمل ذلك المعرّف وجهات الاتصال فقط؛ لا يتم نقل سجل المحادثات.";
+"settings_longer_bg_mode_description" = "تحصل الرسائل على وقت أطول للإرسال بعد مغادرة التطبيق، لكن خادم الإشعارات يعرف الشبكة التي يتصل بها هذا الجهاز.";
 "settings_import_profile_invalid_file" = "الملف المحدد ليس ملف Tox شخصيا صالحا (.tox).";
-"settings_dark_theme" = "المظهر الداكن";
 "settings_group_system_messages" = "رسائل النظام في المجموعات";
-"settings_group_system_messages_description" = "إظهار رسائل الانضمام والمغادرة وغيرها من رسائل النظام في محادثات المجموعات.";
-"settings_call_audio_vpio" = "إلغاء الصدى وضبط مستوى الصوت";
+"settings_call_on_top" = "إبقاء المكالمة فوق النوافذ";
+"settings_call_on_top_detail" = "تبقى مكالمة الفيديو على الشاشة في وضع صورة داخل صورة أثناء استخدامك تطبيقات أخرى.";
+"settings_call_audio_vpio" = "إلغاء الصدى والضوضاء";
+"settings_call_audio_vpio_detail" = "تزيل معالجة الصوت من Apple صوت السماعة والضجيج الثابت من الميكروفون. يسري من المكالمة التالية.";
+"settings_call_agc" = "المستوى التلقائي للميكروفون";
+"settings_call_agc_detail" = "يرفع الصوت الخافت ويخفض الصوت العالي. يعمل عند تشغيل إلغاء الصدى. يسري من المكالمة التالية.";
+"settings_call_quality" = "جودة الصوت";
+"settings_call_quality_high" = "عالية";
+"settings_call_quality_medium" = "متوسطة";
+"settings_call_quality_low" = "منخفضة";
+"settings_call_quality_note" = "كلما ارتفعت الجودة كان الصوت أوضح واستهلك بيانات أكثر. يسري من المكالمة التالية.";
+"settings_call_camera" = "دقة الكاميرا";
+"settings_call_camera_standard" = "قياسية";
+"settings_call_camera_hd" = "HD";
+"settings_call_camera_note" = "مدى وضوح صورتك في مكالمات الفيديو. تحتاج HD إلى اتصال أسرع.";
 "settings_udp_restart_title" = "يلزم إعادة التشغيل";
 "settings_udp_restart_enable_message" = "UDP تجريبي على iOS وقد يسبب أعطالا. سيعيد التطبيق تشغيل نفسه لتطبيق هذا الإعداد. ابق في Khandaq حتى تكتمل إعادة التشغيل.";
 "settings_udp_restart_disable_message" = "سيعيد التطبيق تشغيل نفسه لتطبيق إعدادات الشبكة. ابق في Khandaq حتى تكتمل إعادة التشغيل.";
@@ -523,15 +384,10 @@
 "password_too_short_error" = "يجب ألا تقل كلمة المرور عن 8 أحرف.";
 "password_too_weak_error" = "يجب أن تحتوي كلمة المرور على أحرف وأرقام.";
 "attach_gallery" = "المعرض";
-"attach_audio" = "صوت";
 "attach_file" = "ملف";
 "attach_location" = "الموقع";
 "file_send_to_group" = "إرسال إلى مجموعة";
 "group_select_no_groups" = "لا توجد مجموعات بعد";
-"share_extension_preparing" = "جاري التحضير للمشاركة...";
-"share_extension_open_app" = "جاري فتح Khandaq...";
-"share_extension_failed" = "تعذرت المشاركة إلى Khandaq";
-"chat_file_download_failed" = "فشل التنزيل";
 "delete_selected_chats_title" = "حذف المحادثات المحددة (%d)؟";
 "unread_messages_separator" = "رسائل غير مقروءة";
 "group_create_select_contacts" = "إنشاء مجموعة";
@@ -540,24 +396,48 @@
 "chat_edit_action" = "تعديل";
 "message_edit_save" = "حفظ";
 "chat_edit_too_long" = "النص أطول من أن يُعدَّل: اختصره أو أرسله رسالة جديدة.";
+"chat_edit_expired" = "فات وقت التعديل: يمكن تعديل الرسالة خلال 48 ساعة من إرسالها. بقي نصك في الحقل لترسله رسالة جديدة.";
+"chat_edit_gone" = "حُذفت هذه الرسالة. بقي نصك في الحقل لترسله رسالة جديدة.";
+"chat_edit_bar_title" = "تعديل الرسالة";
 "message_edited_marker" = "معدلة";
+"air_edit_history_title" = "سجل التعديلات";
+"air_edit_history_original" = "النص الأصلي، %@";
+"air_edit_history_gap" = "لم تُحفظ بعض النسخ بينهما.";
+"air_edit_history_not_kept" = "لم تُحفظ النسخ السابقة من هذه الرسالة على هذا الجهاز.";
+"air_edit_history_copied" = "تم النسخ إلى الحافظة";
 "group_msg_sender_unverified" = "مُعاد من السجل، لم يتم التحقق من المرسل";
 "alert_ok" = "موافق";
 "video_send_preparing" = "جاري تحضير الفيديو...";
 "media_pick_loading" = "جاري جلب الملفات من المكتبة...";
 "video_send_preparation_failed" = "تعذر تحضير الفيديو للإرسال.";
-"video_send_too_large" = "حجم الفيديو كبير جدا (الحد الأقصى 500 ميغابايت).";
 "video_send_busy" = "لا يزال هناك فيديو آخر قيد التحضير. يرجى الانتظار.";
 "video_send_too_long" = "مدة الفيديو طويلة جدا (الحد الأقصى 10 دقائق).";
 "video_send_cancel" = "إلغاء";
 "file_transfer_stalled" = "توقف نقل الملف. يمكنك الإلغاء والمحاولة مرة أخرى.";
-"media_send_button" = "إرسال";
 "media_send_caption_hint" = "أضف تعليقا...";
 "media_send_counter_format" = "%1$d / %2$d";
+"media_send_chosen_format" = "المحدد: %1$d من %2$d";
 /* KHANDAQ (tester 8264/8265): the send preview: more items, and the pencil's menu for a photo */
 "media_send_add_more" = "إضافة صور أو فيديوهات";
 "media_edit_crop" = "قص وتدوير";
 "media_edit_markup" = "رسم ونص";
+"media_crop_original" = "الأصلي";
+"media_crop_set_back" = "إرجاع";
+/* KHANDAQ (media albums, DESIGN-media-albums.md): the send preview, the grid, its menu and the viewer */
+"media_album_group_switch" = "تجميع";
+"media_album_limit" = "حتى 20 صورة ومقطع فيديو في المرة الواحدة";
+"media_album_caption_too_long" = "التعليق طويل جدًا: اختصره";
+"media_album_counter_format" = "%1$d من %2$d";
+"media_album_sending_format" = "جارٍ الإرسال: %1$d من %2$d، %3$d%%";
+"media_album_received_format" = "تم الاستلام: %1$d من %2$d";
+"media_album_not_sent_format" = "لم يُرسل: %1$d";
+"media_album_copy_caption" = "نسخ التعليق";
+"media_album_save_all" = "حفظ الكل";
+"media_album_download_all" = "تنزيل الكل";
+"media_album_show_all" = "عرض الكل";
+"media_send_remove" = "إزالة";
+"media_send_reorder_hint" = "اسحب لتغيير الترتيب";
+"media_send_summary_format" = "%1$@، %2$@";
 "call_error_codec" = "تعذر تهيئة برامج ترميز الصوت أو الفيديو";
 "call_error_connection" = "تعذرت المزامنة مع المتصل. حاول مرة أخرى.";
 "call_error_bitrate" = "إعدادات معدل بت المكالمة غير صحيحة";
@@ -566,27 +446,18 @@
 "permission_denied_title" = "مطلوب إذن";
 "camera_access_denied_message" = "الوصول إلى الكاميرا معطل. اسمح بالوصول إلى الكاميرا من الإعدادات لاستخدام هذه الميزة.";
 "open_settings" = "الإعدادات";
-"group_add_button" = "إضافة مجموعة";
 "group_create_public" = "إنشاء مجموعة عامة";
 "group_create_private" = "إنشاء مجموعة خاصة";
 "group_create_private_hint" = "عين كلمة مرور ليتمكن المدعوون فقط من الانضمام.";
 "group_create_private_failed" = "تعذر إنشاء المجموعة الخاصة.";
-"group_join_by_id" = "الانضمام عبر معرف المحادثة";
 "group_name_placeholder" = "اسم المجموعة";
-"group_chat_id_placeholder" = "معرف محادثة من 64 حرفا";
-"group_join_hint" = "الصق معرف محادثة المجموعة من جهاز آخر.";
-"group_join_clipboard_prompt" = "تم العثور على معرف محادثة مجموعة في الحافظة. هل تريد الانضمام؟";
-"group_join_action" = "انضمام";
-"group_join_invalid_id" = "يجب أن يتكون معرف المحادثة من 64 حرفا ست عشريا.";
 "group_create_failed" = "تعذر إنشاء المجموعة.";
 "group_create_in_progress" = "جاري إنشاء المجموعة...";
 "launch_loading" = "جاري التحميل...";
 "group_join_failed" = "تعذر الانضمام إلى المجموعة.";
 "group_join_fail_peer_limit" = "المجموعة ممتلئة. تم بلوغ الحد الأقصى للأعضاء.";
 "group_join_fail_invalid_password" = "كلمة مرور المجموعة غير صحيحة.";
-"group_join_password_hint" = "أدخل كلمة مرور المجموعة إن كانت مطلوبة.";
 "group_join_invalid_qr" = "رمز QR هذا لا يحتوي على معرف محادثة مجموعة صالح.";
-"group_scan_qr" = "مسح رمز QR للمجموعة";
 "group_chat_default_title" = "مجموعة";
 "group_chat_list_subtitle" = "محادثة جماعية";
 "group_chat_list_private" = "خاصة";
@@ -597,53 +468,57 @@
 "group_member_count_format" = "%d عضو";
 "group_member_online_count_format" = "%d عضو، %d متصل";
 "group_send_observer_role" = "أنت مراقب في هذه المجموعة ولا يمكنك إرسال الرسائل. اطلب من أحد المشرفين تغيير دورك إلى عضو.";
-"group_my_peer_name_header" = "اسمك في المجموعة";
-"group_my_peer_name_placeholder" = "أدخل الاسم المعروض";
 "group_my_peer_name_set_failed" = "تعذر تحديث اسمك في المجموعة.";
 "group_system_peer_renamed" = "%@ غير اسمه";
 "group_system_privacy_changed" = "تم تغيير الخصوصية إلى: %@";
 "group_system_privacy_public" = "عامة";
 "group_system_privacy_private" = "خاصة";
 "group_info_button" = "معلومات";
-"group_info_title" = "معلومات المجموعة";
-"group_chat_id_header" = "معرف المحادثة";
-"group_chat_id_footer" = "شارك هذا المعرف ليتمكن الآخرون من الانضمام إلى المجموعة.";
-"group_chat_id_loading" = "جاري التحميل...";
-"group_members_header" = "الأعضاء";
-"group_members_header_format" = "الأعضاء (%d)";
-"group_members_header_online_format" = "الأعضاء: %1$d، المتصلون: %2$d";
-"group_members_empty" = "لا يوجد أعضاء بعد";
-"group_member_list_title" = "الأعضاء";
 "group_member_status_offline" = "غير متصل";
-"group_member_action_private_msg" = "رسالة خاصة داخل المجموعة";
-"group_member_action_open_chat" = "فتح محادثة مباشرة";
 "group_member_action_add_friend_sent" = "تم إرسال طلب الصداقة.";
 "group_member_action_copy_id" = "نسخ المعرف";
 "group_member_action_copy_done" = "تم نسخ المعرف";
 "group_messages_search_placeholder" = "بحث في الرسائل";
-"group_messages_quote_action" = "اقتباس";
+"chat_search_counter_format" = "%1$d من %2$d";
+"chat_search_older" = "النتيجة السابقة";
+"chat_search_newer" = "النتيجة التالية";
+"chat_search_show_list" = "عرض كقائمة";
+"chat_search_show_chat" = "عرض في المحادثة";
 "chat_reply_action" = "رد";
 "chat_forward_action" = "إعادة توجيه";
 "chat_pin_action" = "تثبيت";
 "chat_report_action" = "إبلاغ";
-"chat_pinned_banner_title" = "رسالة مثبّتة";
-"chat_copy_action" = "نسخ";
+"chat_pinned_banner_title" = "رسالة مثبتة";
+"chat_pinned_banner_title_format" = "رسالة مثبتة %1$d من %2$d";
 "chat_select_action" = "تحديد";
+"chat_copy_text_action" = "نسخ النص";
+"chat_copy_photo_action" = "نسخ الصورة";
+"chat_copy_link_action" = "نسخ الرابط";
+"chat_translate_action" = "ترجمة";
+"chat_menu_read" = "تمت القراءة";
+"chat_menu_delivered" = "تم التسليم";
+"chat_menu_delivered_at" = "تم التسليم الساعة %@";
+"chat_menu_delivered_on" = "تم التسليم %@";
+"chat_menu_sent" = "تم الإرسال";
+"chat_menu_sending" = "جارٍ الإرسال";
+"chat_menu_today_at" = "اليوم الساعة %@";
+"chat_menu_yesterday_at" = "أمس الساعة %@";
+"chat_menu_day_at" = "%1$@ الساعة %2$@";
 "chat_forwarded_from_format" = "معاد توجيهها من %@";
 "chat_forwarded_noname" = "معاد توجيهها";
 "saved_messages_title" = "الرسائل المحفوظة";
-"chat_reply_cancel" = "إلغاء الرد";
 "chat_reply_header" = "ردا على %@";
 "chat_reply_self_name" = "أنت";
 "chat_reply_header_self" = "ردا على نفسك";
+"chat_reply_header_message" = "رد على رسالة";
 "chat_reply_unknown_sender" = "غير معروف";
 "chat_reply_deleted" = "رسالة محذوفة";
+"chat_reply_target_missing" = "هذه الرسالة غير موجودة على هذا الجهاز";
 "chat_location_title" = "الموقع";
 "chat_location_failed" = "تعذّر تحديد موقعك. حاول مرة أخرى.";
 "group_messages_select_action" = "تحديد الرسائل";
 "group_messages_copy_action" = "نسخ";
-"network_connections_title" = "اتصالات الشبكة";
-"network_connections_summary" = "DHT، المرحلات، سجل إعادة الاتصال";
+"network_connections_title" = "سجل للدعم الفني";
 "network_connections_loading" = "جاري تحميل حالة الشبكة...";
 "network_connections_beta_notice" = "سجل أحداث الاتصال ومقاييس الجودة أثناء التشغيل. تفريغ UDP/TCP الكامل غير متاح على iOS بعد.";
 "group_peer_fallback_format" = "عضو %d";
@@ -657,17 +532,9 @@
 "group_invite_accept_failed" = "تعذر الانضمام إلى المجموعة.";
 "group_invite_accept_bad_invite" = "الدعوة غير صالحة أو منتهية الصلاحية.";
 "group_invite_unknown_friend" = "أحد جهات الاتصال";
-"group_invite_friend_action" = "دعوة صديق";
-"group_invite_friend_success" = "تم إرسال الدعوة.";
 "group_invite_friend_failed" = "تعذر إرسال الدعوة.";
 "group_invite_friend_not_found" = "لم يتم العثور على الصديق.";
-"group_invite_friends_empty" = "لا يوجد أصدقاء متصلون لدعوتهم.";
-"group_invite_picker_title" = "دعوة أصدقاء";
-"group_invite_confirm_format" = "دعوة (%d)";
-"group_invite_multi_success_format" = "تم إرسال الدعوات: %d";
 "group_error_password" = "كلمة مرور المجموعة غير صحيحة.";
-"group_file_attach" = "ملف";
-"group_share_location" = "مشاركة الموقع";
 "group_live_media_not_connected" = "المجموعة غير متصلة. انتظر حتى تصبح المجموعة متصلة ثم أعد المحاولة.";
 "group_live_media_start_failed" = "تعذر بدء البث المباشر في هذه المجموعة.";
 "group_live_video_simulator_unavailable" = "الفيديو المباشر للمجموعة غير متاح في المحاكي. استخدم جهازا حقيقيا.";
@@ -676,34 +543,22 @@
 "group_live_audio_codec_unavailable" = "الصوت المباشر غير متاح على هذا الجهاز.";
 "group_live_audio_simulator_unavailable" = "الصوت المباشر للمجموعة غير متاح في المحاكي. استخدم جهازا حقيقيا.";
 "voice_message_label" = "رسالة صوتية";
+"media_label_photo" = "صورة";
+"media_label_video" = "فيديو";
+"media_label_audio" = "صوت";
+"media_label_file" = "ملف";
 "group_file_too_large" = "الملف كبير جدا (الحد الأقصى 200 MB).";
 "group_file_send_failed" = "تعذر إرسال الملف.";
-"group_notifications_header" = "الإشعارات";
-"group_notifications_mute" = "كتم إشعارات المجموعة";
 "group_peer_notifications_mute" = "كتم إشعارات العضو";
 "group_peer_notifications_unmute" = "إلغاء كتم إشعارات العضو";
 "group_peer_notifications_muted" = "مكتوم";
 "group_peer_kick" = "إزالة من المجموعة";
-"group_peer_kick_confirm_format" = "إزالة %@ من هذه المجموعة؟";
 "group_peer_kick_failed" = "تعذر إزالة العضو.";
 "group_peer_kick_not_found" = "العضو غير موجود في المجموعة.";
-"group_leave_action" = "مغادرة المجموعة";
-"group_leave_confirm_message" = "ستغادر هذه المجموعة وسيتم حذف المحادثة من قائمتك.";
-"group_leave_part_message_placeholder" = "رسالة وداع (اختياري)";
-"group_leave_footer" = "يمكنك الانضمام مجددا لاحقا باستخدام معرف المحادثة.";
 "group_leave_failed" = "تعذرت مغادرة المجموعة.";
-"group_clear_history_action" = "مسح سجل المحادثة";
-"group_clear_history_confirm_message" = "سيتم حذف كل الرسائل في هذه المجموعة على هذا الجهاز. وستبقى في المجموعة.";
-"group_delete_chat_title" = "حذف محادثة المجموعة";
-"group_delete_chat_message" = "مسح الرسائل محليا أم مغادرة المجموعة نهائيا؟";
-"group_danger_header" = "إجراءات المحادثة";
-"group_danger_footer" = "مسح السجل يحذف الرسائل محليا. المغادرة تزيل المحادثة من قائمتك، ويمكنك الانضمام مجددا عبر معرف المحادثة.";
 "group_danger_footer_with_system_format" = "مسح السجل يحذف الرسائل محليا. يمكن حذف %ld رسالة نظام بشكل منفصل.";
-"group_delete_system_msgs_action" = "حذف رسائل النظام";
 "group_delete_system_msgs_count_format" = "%ld رسالة";
 "group_delete_system_msgs_title" = "حذف رسائل النظام";
-"group_delete_system_msgs_message" = "حذف كل رسائل النظام (الانضمام/المغادرة) في هذه المجموعة نهائيا؟";
-"group_delete_system_msgs_confirm" = "حذف";
 "group_info_member_online" = "متصل";
 "group_member_last_seen_just_now" = "آخر ظهور الآن";
 "group_member_last_seen_minutes_format" = "آخر ظهور قبل %d دقيقة";
@@ -712,8 +567,11 @@
 "group_system_peer_joined" = "%@ انضم إلى المجموعة";
 "group_system_peer_left" = "%@ غادر المجموعة";
 "group_system_peer_kicked" = "تمت إزالة %@ من المجموعة";
+"group_system_peer_changed_photo" = "غيّر %@ صورة المجموعة";
+"group_system_peer_removed_photo" = "حذف %@ صورة المجموعة";
 "group_system_group_created" = "تم إنشاء المجموعة";
 "group_system_you_joined" = "انضممت إلى المجموعة";
+"air_system_line_open_member_format" = "فتح القائمة: %@";
 "group_role_founder" = "المؤسس";
 "group_role_moderator" = "مشرف";
 "group_role_user" = "عضو";
@@ -724,12 +582,6 @@
 "group_role_set_failed" = "تعذر تغيير دور العضو.";
 "group_role_set_invalid" = "دور غير صالح لهذا العضو.";
 "group_role_set_self" = "لا يمكنك تغيير دورك.";
-"group_topic_header" = "موضوع المجموعة";
-"group_topic_placeholder" = "أدخل موضوع المجموعة";
-"group_topic_footer" = "ظاهر لكل الأعضاء. يتم الحفظ عند التأكيد.";
-"group_topic_footer_locked" = "قفل الموضوع مفعل. لا يمكن للأعضاء العاديين تغيير الموضوع.";
-"group_topic_footer_locked_moderator" = "قفل الموضوع مفعل. يمكنك تغيير الموضوع بصفتك مشرفا.";
-"group_topic_footer_no_permission" = "يمكن للمؤسس والمشرفين فقط تغيير الموضوع.";
 "group_peer_private_unread_format" = "%d رسالة خاصة غير مقروءة";
 "group_private_message_unread_action_format" = "رسالة خاصة (%d غير مقروءة)";
 "group_topic_set_failed" = "تعذر تحديث موضوع المجموعة.";
@@ -737,31 +589,15 @@
 "group_name_too_long" = "الاسم طويل جدًا.";
 "group_password_header" = "كلمة مرور المجموعة";
 "group_password_placeholder" = "تعيين أو تغيير كلمة المرور";
-"group_password_footer" = "للمؤسس فقط. اتركها فارغة لإزالة كلمة المرور.";
 "group_password_set_failed" = "تعذر تحديث كلمة مرور المجموعة.";
 "group_password_too_long" = "كلمة المرور طويلة جدا.";
-"group_topic_lock_header" = "قفل الموضوع";
-"group_topic_lock_label" = "يمكن للمؤسس والمشرفين فقط تعيين الموضوع";
-"group_topic_lock_footer" = "عند التفعيل، لا يمكن للأعضاء العاديين تغيير موضوع المجموعة.";
 "group_topic_lock_set_failed" = "تعذر تحديث قفل الموضوع.";
-"group_peer_limit_header" = "حد الأعضاء";
-"group_peer_limit_label" = "الحد الأقصى للأعضاء";
-"group_peer_limit_value_format" = "الحد: %d";
-"group_peer_limit_placeholder" = "100";
-"group_peer_limit_footer" = "للمؤسس فقط. أقصى عدد للأعضاء المسموح به في المجموعة.";
-"group_peer_limit_at_capacity_footer" = "المجموعة بلغت حد الأعضاء. قد لا يتمكن أعضاء جدد من الانضمام.";
 "group_peer_limit_set_failed" = "تعذر تحديث حد الأعضاء.";
-"group_privacy_header" = "الخصوصية";
-"group_privacy_private_label" = "مجموعة خاصة";
-"group_privacy_footer" = "المجموعات الخاصة تتطلب كلمة مرور للانضمام.";
 "group_privacy_set_failed" = "تعذر تحديث حالة الخصوصية.";
-"group_voice_header" = "أذونات الرسائل الصوتية";
-"group_voice_footer" = "يحدد من يمكنه إرسال الرسائل الصوتية في المجموعة.";
 "group_voice_all" = "كل الأعضاء";
 "group_voice_moderator" = "المشرفون والمؤسس";
 "group_voice_founder" = "المؤسس فقط";
-"group_voice_set_failed" = "تعذر تحديث حالة الصوت.";
-"group_show_invite_qr" = "عرض رمز QR للدعوة";
+"group_voice_set_failed" = "تعذر تغيير من يمكنه الكتابة.";
 "group_peer_limit_invalid" = "أدخل رقما أكبر من صفر.";
 "group_private_message_action" = "رسالة خاصة";
 "group_private_message_failed" = "تعذر إرسال الرسالة الخاصة.";
@@ -769,8 +605,11 @@
 "alert_create" = "إنشاء";
 "media_file_unavailable" = "الملف غير متاح";
 "chat_react_action" = "تفاعل";
+"air_reaction_who_reacted" = "من تفاعل";
 "settings_language" = "اللغة";
 "settings_language_title" = "لغة التطبيق";
+/* KHANDAQ (task 19C, SET-07): the first choice of the language, as on Android and the desktop. */
+"settings_language_system" = "حسب النظام";
 "nav_edit_start" = "تحرير";
 "nav_edit_done" = "تم";
 
@@ -780,6 +619,10 @@
 "attachments_audio" = "الصوتيات";
 "attachments_voice" = "الرسائل الصوتية";
 "attachments_empty" = "لا شيء هنا بعد";
+"chat_gallery_tab_media" = "صور وفيديو";
+"chat_gallery_tab_voice" = "الرسائل الصوتية";
+"chat_gallery_read_failed" = "تعذّرت قراءة المرفقات.";
+"chat_gallery_show_in_chat" = "عرض في المحادثة";
 "attachments_not_downloaded" = "لم يتم تنزيل هذا الملف بعد.";
 
 /* KHANDAQ (18.08): About screen, owner/developer credit, links to https://1sa.me/ */
@@ -787,13 +630,122 @@
 
 /* KHANDAQ (re-review 2026-08-22, KQ-03): shown INSTEAD of the sender name when relayed
    history names an author whose signing key is stale. The row is kept; the identity is not. */
-"group_msg_relayed_unattributed" = "سجل مُعاد إرساله، لم يتم التحقق من الكاتب";
 
 /* KHANDAQ redesign (B): the theme is a choice of three; a sheet names the current choice. */
 "settings_theme" = "السمة";
+/* KHANDAQ (task 16, stage 4): the text settings in Settings > Appearance. */
+"settings_message_size" = "حجم الرسائل";
+"settings_message_size_exact" = "الحجم بالضبط";
+"settings_interface_size" = "حجم الواجهة";
+"settings_interface_size_exact" = "حجم الواجهة بالضبط";
+"settings_size_xs" = "صغير جدًا";
+"settings_size_s" = "صغير";
+"settings_size_m" = "متوسط";
+"settings_size_l" = "كبير";
+"settings_size_xl" = "كبير جدًا";
+"settings_heavier" = "خط أثقل";
+"settings_heavier_detail" = "يُفعّله أيضًا «النص الغامق» في النظام.";
+"settings_line_spacing" = "تباعد الأسطر";
+"settings_line_compact" = "متقارب";
+"settings_line_normal" = "عادي";
+"settings_line_relaxed" = "واسع";
+"settings_text_default" = "الافتراضي";
+"settings_font_per_script" = "الخط لكل كتابة";
+"settings_font_latin" = "اللاتينية والسيريلية";
+"settings_font_arabic" = "العربية";
+"settings_font_plex" = "Plex";
+"settings_font_naskh" = "النسخ";
+"settings_font_system" = "النظام";
+"settings_font_plex_spoken" = "IBM Plex";
+"settings_font_naskh_spoken" = "خط النسخ";
+"settings_font_system_spoken" = "خط النظام";
+"settings_chat_list" = "قائمة المحادثات";
+"settings_chat_list_regular" = "عادية";
+"settings_chat_list_compact" = "مضغوطة";
+"settings_text_preview" = "معاينة";
+"settings_text_preview_reply" = "حسنًا، شكرًا!";
+"settings_text_preview_ask" = "وذكّرني كم ماءً نأخذ";
 "settings_theme_system" = "حسب النظام";
 "settings_theme_light" = "فاتح";
 "settings_theme_dark" = "داكن";
+/* KHANDAQ (task 16, stage 2b): Settings > Appearance: the mode, the theme cards, black, the preview and Restore. */
+"settings_mode" = "الوضع";
+"settings_theme_card" = "السمة: %@";
+"settings_black" = "خلفية سوداء في السمة الداكنة";
+"settings_theme_apply" = "تطبيق";
+"settings_preview_cancel" = "إلغاء";
+"settings_restore_appearance" = "استعادة المظهر الافتراضي";
+"settings_restore_appearance_question" = "استعادة المظهر الافتراضي؟";
+"settings_restore_appearance_message" = "ستعود السمة وألوانك وخلفيات المحادثات وإعدادات النص إلى مظهر Khandaq الأول.";
+"settings_restore_appearance_verb" = "استعادة";
+"settings_your_colours" = "ألوانك";
+"settings_your_colours_on" = "مُفعّلة";
+"settings_colours_side_light" = "فاتح";
+"settings_colours_side_dark" = "داكن";
+"settings_colours_accent" = "لون التمييز";
+"settings_colours_own" = "رسائلك";
+"settings_colours_their" = "رسائلهم";
+"settings_colours_ground" = "خلفية المحادثة";
+"settings_colours_theme" = "من السمة";
+"settings_colours_other" = "لون آخر";
+"settings_colours_reset" = "إعادة تعيين الألوان";
+"settings_colours_warning" = "%1$@: %2$@";
+"settings_colours_warning_side" = "%1$@، %2$@: %3$@";
+"settings_colours_fix" = "إصلاح";
+"settings_colours_keep" = "إبقاء";
+"settings_colours_fix_first" = "أصلح التحذير أولًا";
+"settings_colours_unreadable" = "لا يمكن قراءة النص على هذا اللون";
+"settings_colours_hard_to_read" = "يصعب قراءة النص على هذا اللون";
+"settings_colours_blends" = "تختلط الرسائل بالخلفية";
+"settings_colours_sides" = "رسائلك تشبه رسائلهم";
+"settings_colours_meaning_private" = "يشبه رسالة خاصة";
+"settings_colours_meaning_transit" = "يشبه رسالة في الطريق";
+"settings_colours_meaning_danger" = "يشبه رسالة لم تُرسل";
+"settings_colours_accent_live" = "يشبه لون «متصل»";
+"settings_colours_accent_transit" = "يشبه لون رسالة في الطريق";
+"settings_colours_accent_danger" = "يشبه لون الخطأ";
+"settings_colours_accent_private" = "يشبه لون رسالة خاصة";
+"settings_colours_accent_focus" = "يشبه لون تركيز لوحة المفاتيح";
+"settings_colours_marks" = "يصعب رؤية العلامات على هذا اللون";
+/* KHANDAQ (task 16, stage 3): Settings > Appearance > Chat wallpaper. */
+"settings_chat_wallpaper" = "خلفية الدردشة";
+"settings_wallpaper_none" = "بلا";
+"settings_wallpaper_gradient" = "تدرّج";
+"settings_wallpaper_radial" = "شعاعي";
+"settings_wallpaper_solid" = "لون واحد";
+"settings_wallpaper_intensity" = "الكثافة";
+"settings_wallpaper_scale" = "الحجم";
+"settings_wallpaper_brightness" = "السطوع";
+"settings_wallpaper_moved" = "تغيّر %1$@ إلى %2$@ لتبقى الرسائل واضحة";
+"settings_wallpaper_moved_light" = "تغيّر %1$@ إلى %2$@ لتبقى الرسائل واضحة في السمة الفاتحة";
+"settings_wallpaper_moved_dark" = "تغيّر %1$@ إلى %2$@ لتبقى الرسائل واضحة في السمة الداكنة";
+"settings_wallpaper_blends_light" = "تختلط الرسائل بالخلفية في السمة الفاتحة";
+"settings_wallpaper_blends_dark" = "تختلط الرسائل بالخلفية في السمة الداكنة";
+"settings_wallpaper_set_back" = "إرجاع";
+"settings_wallpaper_same_as_all" = "مثل كل الدردشات";
+"chat_wallpaper_item" = "الخلفية";
+"chat_wallpaper_reset" = "إعادة تعيين لهذه الدردشة";
+"settings_wallpaper_photo" = "صورتك";
+"settings_wallpaper_photo_another" = "اختر صورة أخرى";
+"settings_wallpaper_photo_failed" = "تعذّر فتح هذه الصورة";
+"settings_wallpaper_dim" = "التعتيم";
+"settings_wallpaper_blur" = "التمويه";
+"settings_wallpaper_photo_blur_note" = "لتغيير التمويه، اختر الصورة مجددًا";
+/* KHANDAQ (task 16, stage 5): Settings > Appearance, Export appearance and Import appearance. */
+"settings_appearance_export" = "تصدير المظهر";
+"settings_appearance_import" = "استيراد المظهر";
+"settings_appearance_include_photo" = "تضمين صورتي (%@)";
+"settings_appearance_save_file" = "حفظ كملف";
+"settings_appearance_show_code" = "عرض الرمز";
+"settings_appearance_too_large_for_code" = "هذا المظهر أكبر من أن يتسع في رمز. صدّره كملف.";
+"settings_appearance_scan_code" = "مسح رمز";
+"settings_appearance_apply_replaces" = "يستبدل «تطبيق» السمة والألوان والخلفية وإعدادات النص. تبقى خلفيات الدردشات المنفردة.";
+"settings_appearance_photo_not_included" = "الصورة غير مضمّنة: تبقى خلفيتك كما هي.";
+"settings_appearance_refused_too_large" = "هذا الملف أكبر من أن يكون مظهرًا لـ Khandaq.";
+"settings_appearance_refused_not_appearance" = "هذا ليس ملف مظهر Khandaq.";
+"settings_appearance_refused_damaged" = "هذا المظهر تالف ولا يمكن استيراده.";
+"settings_appearance_refused_newer" = "صُنع هذا المظهر في إصدار أحدث من Khandaq. حدّث التطبيق لاستيراده.";
+"settings_appearance_refused_photo" = "تعذّر فتح الصورة في هذا الملف.";
 "settings_choice_current" = "الحالي: %@";
 
 /* KHANDAQ redesign (B): the Air screen, one list for people, groups and requests. */
@@ -806,16 +758,18 @@
 "air_net_relay" = "متصل، عبر خادم وسيط";
 "air_net_connecting" = "جارٍ الاتصال";
 "air_net_offline" = "لا شبكة: الرسائل بالانتظار";
+"air_net_restricted" = "لا اتصال عبر هذا الإنترنت";
 /* KHANDAQ (0.2.57): the band of no network under the header of the chat list and of a conversation. */
 "air_net_band_offline" = "لا شبكة";
 "air_net_band_offline_line" = "ستنتظر الرسائل والملفات وتُرسَل تلقائيًا عند عودة الاتصال.";
+"air_net_band_offline_line_saved" = "تبقى الملاحظات على هذا الجهاز فقط ولا تحتاج إلى شبكة.";
 "air_net_band_connecting" = "جارٍ الاتصال";
 "air_net_band_back" = "عاد الاتصال";
 "air_filter_all" = "الكل";
+"air_filter_online" = "متصل";
 "air_filter_requests" = "الطلبات";
 "air_filter_transit" = "في الطريق";
 "air_section_live" = "متصلون الآن";
-"air_section_away" = "غير متصلين";
 "air_section_saved" = "لنفسك";
 "air_section_messages" = "الرسائل";
 "air_request_tag" = "طلب وارد";
@@ -838,6 +792,12 @@
 "air_delivery_seen" = "قُرئت";
 "air_transit_format" = "في الطريق: %d";
 "air_unread_a11y" = "غير مقروءة: %d";
+/* KHANDAQ (task 19 B, docs/DESIGN-chatlist-badges.md §7): the marks of the chat list. */
+"air_badge_reactions_a11y" = "تفاعلات جديدة: %d";
+"air_badge_mentions_a11y" = "إشارات إليك: %d";
+"air_badge_next_mention" = "الإشارة التالية، %d";
+"air_badge_next_reaction" = "التفاعل التالي، %d";
+"air_badge_mark_all_read" = "تعليم الكل كمقروء";
 "air_hint_request_sent" = "أُرسل الطلب";
 "air_hint_saved" = "على هذا الجهاز فقط";
 "air_hint_no_messages" = "لا رسائل بعد";
@@ -854,49 +814,48 @@
 "air_empty_no_transit_body" = "تتجمع هنا الرسائل التي تنتظر أن يتصل صاحبها.";
 "air_empty_no_favorites_title" = "المفضلة فارغة";
 "air_empty_no_favorites_body" = "ضع علامة على محادثة من قائمتها وستظهر هنا.";
+"air_empty_no_online_title" = "لا أحد متصل";
+"air_empty_no_online_body" = "تظهر هنا جهات الاتصال ما دامت متصلة.";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): the filter Online while "Who sees that I'm online" is Nobody. */
+"air_empty_presence_hidden_title" = "لا ترى من هو متصل";
+"air_empty_presence_hidden_body" = "اخترت «لا أحد» في «من يرى أنني متصل». وهذا متبادل: أنت أيضًا لا ترى من هو متصل.";
+"air_empty_presence_hidden_open" = "فتح الإعداد";
 "air_empty_show_all" = "عرض كل المحادثات";
 
 /* KHANDAQ redesign (B), stage 2: the conversation, the tray, the composer and the dossier. */
+"air_chat_back_to_reply" = "العودة إلى الرد";
+"air_back" = "رجوع";
 "air_chat_call" = "اتصال";
 "air_chat_dossier_hint" = "يفتح الملف: الاتصال وآخر 24 ساعة والمفتاح";
 "air_chat_jump_latest" = "إلى أحدث الرسائل";
+"air_chat_jump_latest_new" = "إلى أحدث الرسائل، الجديدة: %@";
 "air_chat_search" = "البحث في المحادثة";
 "air_chat_video" = "مكالمة فيديو";
 "air_compose_attach" = "إرفاق ملف";
 "air_compose_bytes_left" = "المتبقي: %d بايت";
 "air_compose_bytes_over" = "أكثر من الحد بـ %d بايت";
-"air_compose_hint_live_format" = "ستُرسل فورًا: %@ متصل";
+"air_compose_emoji" = "الرموز التعبيرية";
 "air_compose_hint_saved" = "ستبقى الملاحظة على هذا الجهاز فقط";
-"air_compose_hint_wait_format" = "ستنتظر في الطريق: %@ غير متصل. ستُرسل تلقائيًا";
 "air_compose_parts_format" = "ستُرسل في %d رسائل";
 "air_compose_placeholder" = "رسالة";
 "air_compose_send" = "إرسال";
 "air_compose_send_blocked" = "لا يمكن إرسالها الآن: السطر تحت الحقل يوضح السبب";
 "air_compose_voice" = "رسالة صوتية";
-"air_day_a11y_format" = "متصل %@";
-"air_day_a11y_none" = "لا توجد علامات";
-"air_day_best_format" = "متصل عادةً من %d:00 إلى %d:00";
-"air_day_empty" = "لا علامات بعد";
-"air_day_hint_ranges_format" = "متصل خلال آخر 24 ساعة: %@";
-"air_day_note" = "يسجّل هذا الهاتف الساعات التي يرى فيها الشخص متصلًا. تبقى العلامات هنا فقط لمدة سبعة أيام.";
-"air_day_now_online" = "متصل الآن";
-"air_day_range_format" = "من %d:00 إلى %d:00";
-"air_day_title" = "آخر 24 ساعة";
+"air_compose_voice_hint" = "اضغط مطولًا للتسجيل، أو اضغط مرة واحدة للتسجيل دون إمساك الزر";
+"voice_recording_too_short" = "قصير جدًا. اضغط مع الاستمرار لمدة أطول، أو اسحب لأعلى للتسجيل دون إمساك الزر.";
 "air_delivery_failed" = "لم تُرسل";
 "air_delivery_sending" = "جارٍ الإرسال";
-"air_dossier_best_format" = "أفضل وقت للكتابة من %d:00 إلى %d:00، حين يكون الشخص متصلًا في الغالب.";
 "air_dossier_block" = "حظر";
 "air_dossier_close_hint" = "يغلق الملف";
 "air_dossier_copy_key" = "نسخ المفتاح";
-"air_dossier_day_title" = "آخر 24 ساعة";
 "air_dossier_files_title" = "الملفات";
 "air_dossier_key_copied" = "تم نسخ المفتاح";
+"air_dossier_full_id_note" = "سيصل المعرّف الكامل عندما يكون متصلًا بإصدار حديث من Khandaq.";
 "air_dossier_key_title" = "المفتاح";
 "air_dossier_link_direct" = "مباشرةً، بلا خادم وسيط.";
 "air_dossier_link_none" = "لا اتصال الآن. ستنتظر الرسائل في الطريق وتُرسل تلقائيًا.";
 "air_dossier_link_relay" = "عبر خادم وسيط. ينقل الرسائل مشفّرة ولا يرى محتواها.";
 "air_dossier_link_title" = "الاتصال";
-"air_dossier_mute" = "كتم الصوت";
 "air_dossier_not_verified" = "لم يتم التحقق من المفتاح.";
 "air_dossier_notifications_title" = "الإشعارات";
 "air_dossier_push_off" = "لن تصل إشعارات: لم يفعّلها تطبيق الطرف الآخر. ستصل الرسائل حين يفتح Khandaq.";
@@ -913,23 +872,25 @@
 "air_failed_item_hint" = "يفتح إجراءات الرسالة";
 "air_failed_retry" = "لم تُرسل. أعد المحاولة";
 "air_failed_retry_hint" = "يرسل الرسالة مرة أخرى";
-"air_link_direct" = "اتصال مباشر";
-"air_link_none" = "لا اتصال";
-"air_link_relay" = "اتصال عبر خادم وسيط";
 "air_path_relay" = "خادم وسيط";
 "air_pin_jump_hint" = "يعرض الرسالة المثبّتة في المحادثة";
 "air_pin_remove" = "إلغاء التثبيت";
+"air_pin_limit" = "يمكن تثبيت %d محادثات كحد أقصى";
+"air_pinned_a11y" = "مثبّتة";
+"air_row_muted" = "مكتوم";
 "air_presence_away_days" = "غير متصل منذ %d يوم";
 "air_presence_away_hours" = "غير متصل منذ %d ساعة";
 "air_presence_away_just_now" = "غير متصل منذ أقل من دقيقة";
 "air_presence_away_long" = "غير متصل منذ أكثر من أسبوع";
 "air_presence_away_minutes" = "غير متصل منذ %d دقيقة";
-"air_presence_direct" = "متصل، اتصال مباشر";
-"air_presence_direct_since_format" = "متصل منذ %@، اتصال مباشر";
+"air_presence_in_group_format" = "متصل في المجموعة «%@»";
 "air_presence_pending" = "بانتظار الرد على الطلب";
-"air_presence_relay" = "متصل، عبر خادم وسيط";
-"air_presence_relay_since_format" = "متصل منذ %@، عبر خادم وسيط";
 "air_presence_typing" = "يكتب";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.7): in place of "online" and of any time, of somebody whose presence is approximate: up to 3 days, 7 days and 30 days ago, then longer or never. */
+"air_seen_recently" = "آخر ظهور مؤخرًا";
+"air_seen_week" = "آخر ظهور خلال أسبوع";
+"air_seen_month" = "آخر ظهور خلال شهر";
+"air_seen_long_ago" = "آخر ظهور منذ مدة طويلة";
 "air_qr_key_heading_format" = "المفتاح: %@";
 "air_qr_key_subtitle" = "قارنه بالمعرّف في الملف الشخصي للطرف الآخر: يجب أن تتطابق أول 64 خانة.";
 "air_retry" = "إعادة المحاولة";
@@ -956,6 +917,12 @@
 "air_privacy_read_receipts" = "إرسال إشعارات القراءة";
 "air_privacy_read_receipts_detail" = "عند الإيقاف لن يرى الآخرون أنك قرأت رسائلهم.";
 "air_privacy_typing" = "إظهار أنني أكتب";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md sections 6 and 8): a request the other Khandaq apps honour; the note stands under the setting whatever is chosen. */
+"air_privacy_online_seen" = "من يرى أنني متصل";
+"air_privacy_online_seen_everyone" = "الجميع";
+"air_privacy_online_seen_contacts" = "جهات اتصالي";
+"air_privacy_online_seen_nobody" = "لا أحد";
+"air_privacy_online_seen_note" = "لن تُظهر تطبيقات Khandaq لدى جهات اتصالك وأعضاء مجموعاتك أنك متصل. ومع ذلك ترى جهات اتصالك متى تصلك رسائلها، وقد تُظهر ذلك الإصدارات القديمة من Khandaq وتطبيقات Tox الأخرى. وهذا متبادل: لن ترى أنت أيضًا متى يكون من أخفيت ذلك عنهم متصلين.";
 "air_blocked_title" = "المحظورون";
 "air_blocked_none" = "لا أحد";
 "air_blocked_count_format" = "%d";
@@ -964,6 +931,10 @@
 "air_blocked_note" = "لا تظهر الطلبات من هذه المفاتيح. إلغاء الحظر لا يعيد جهة الاتصال: يلزم لذلك طلب جديد.";
 "air_blocked_unblock" = "إلغاء الحظر";
 "air_blocked_unblocked" = "أُلغي حظر المفتاح";
+"air_hidden_title" = "المخفيون في المجموعات";
+"air_hidden_section_note" = "لا تظهر رسائلهم في أي مجموعة. تُحفظ القائمة على هذا الجهاز فقط.";
+"air_hidden_empty" = "سيظهر هنا الأعضاء الذين تخفي رسائلهم من ملف المجموعة.";
+"air_hidden_shown" = "الرسائل ظاهرة مجددًا";
 
 /* KHANDAQ redesign (B), stage 3: new contact and the command line. */
 "air_nc_id_label" = "معرّف الطرف الآخر";
@@ -975,7 +946,11 @@
 "air_nc_verdict_empty" = "يمكن ترك المسافات وفواصل الأسطر والبادئة tox: فالحقل ينظّفها بنفسه.";
 "air_nc_verdict_left" = "بقي %d رمز.";
 "air_nc_verdict_bad" = "لم يتطابق التحقق: في المعرّف خطأ أو لم يُنسخ كاملًا. انسخه مرة أخرى.";
+"air_nc_id_not_valid" = "المعرّف غير صالح: فيه خطأ مطبعي أو لم يُنسخ كاملًا.";
 "air_nc_verdict_own" = "هذا معرّفك أنت: تُرسله إلى الآخرين ولا تضيفه.";
+"air_nc_key_own" = "هذا مفتاحك أنت.";
+"air_nc_key_contact_format" = "«%@» ضمن جهات اتصالك.";
+"air_nc_key_unknown" = "هذا مفتاح وليس معرّفًا: معرّف Khandaq من 76 حرفًا. اطلب منه معرّفه، أو استخدم «إضافة إلى جهات الاتصال» عليه في مجموعة.";
 "air_nc_verdict_contact_format" = "%@ موجود في جهات الاتصال.";
 "air_nc_verdict_they_asked" = "أرسل إليك هذا الشخص طلبًا بالفعل، وهو ينتظر في «الطلبات».";
 "air_nc_verdict_blocked" = "هذا المفتاح محظور على هذا الجهاز. إرسال الطلب يرفع الحظر.";
@@ -1012,6 +987,7 @@
 "air_cmd_id_left" = "ينقص %d رمز";
 "air_cmd_id_own" = "هذا معرّفك";
 "air_cmd_id_bad" = "لم يتطابق التحقق";
+"air_cmd_id_not_valid" = "المعرّف غير صالح";
 "air_cmd_id_contact" = "موجود في جهات الاتصال";
 "air_nc_clear" = "مسح";
 
@@ -1029,22 +1005,28 @@
 "air_group_role_moderator" = "مشرف";
 "air_group_role_user" = "عضو";
 "air_group_role_observer" = "مراقب";
-"air_group_you_founder" = "أنت مؤسس المجموعة: تعيّن المشرفين، وتجعل أي شخص عضوًا أو مراقبًا، وتزيل الأعضاء، وتغيّر إعدادات المجموعة.";
+"air_group_you_founder" = "أنت مؤسس المجموعة: تدير أعضاءها ومشرفيها وإعداداتها.";
 "air_group_you_moderator" = "أنت مشرف: تجعل الأعضاء مراقبين والمراقبين أعضاء، ويمكنك إزالتهم من المجموعة.";
 "air_group_you_user" = "أنت عضو: تكتب في المجموعة، ويديرها المؤسس والمشرفون.";
 "air_group_you_observer" = "أنت مراقب: تقرأ المجموعة لكن لا يمكنك الكتابة. يمكن لمشرف أن يمنحك حق الكتابة.";
+"air_group_photo" = "صورة المجموعة";
+"air_group_photo_too_small" = "هذه الصورة صغيرة جدًا.";
+"air_group_photo_unusable" = "تعذّر استخدام هذه الصورة.";
+"air_group_photo_offline" = "المجموعة غير متصلة. يمكنك تغيير صورتها عندما تتصل.";
 "air_group_members_count" = "%d عضو";
-"air_group_header_format" = "%1$@، %2$d متصلون الآن";
-"air_group_header_none_format" = "%@، لا أحد غيرك متصل الآن";
+"air_group_header_format" = "%1$@، المتصلون: %2$d";
+"air_group_header_none_format" = "%@، لا أحد غيرك متصل";
 "air_group_header_offline_format" = "%@، لا اتصال بالمجموعة";
 "air_group_hint_offline" = "لا اتصال بالمجموعة: تنتظر الرسائل على هذا الجهاز وتُرسل عند الاتصال";
+// KHANDAQ (inbox #105, docs/MEMBERS.md): a public group says who is online and no total; the members not seen for
+// a long time stand apart.
+"air_group_header_open_none" = "لا أحد غيرك متصل";
+"air_group_header_open_offline" = "لا اتصال بالمجموعة";
+"air_group_members_seen_format" = "الأعضاء الذين رآهم هذا الجهاز: %d";
+"air_group_members_old" = "لم يتصلوا منذ مدة طويلة";
+"air_group_who_gets_now_open_note_format" = "متصلون الآن: %d دون احتسابك. يستلم الباقون الرسائل عند اتصالهم.";
 "air_group_hint_alone" = "أنت وحدك في المجموعة حتى الآن: ادعُ آخرين من ملف المجموعة";
 "air_group_hint_none" = "لا أحد متصل الآن: يستلمها الأعضاء عند اتصالهم";
-"air_group_hint_all_format" = "يستلمها الآن الجميع (%d): كلهم متصلون";
-"air_group_hint_format" = "يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم";
-"air_group_get_now" = "يستلمونها الآن";
-"air_group_get_now_spoken_format" = "يستلمونها الآن: %@";
-"air_group_dossier_hint" = "يفتح ملف المجموعة";
 "air_group_read_only_observer" = "قراءة فقط. أنت مراقب: يمكن لمشرف أن يمنحك حق الكتابة.";
 "air_group_read_only_moderators" = "قراءة فقط. يكتب هنا المشرفون والمؤسس فقط.";
 "air_group_read_only_founder" = "قراءة فقط. يكتب هنا المؤسس فقط.";
@@ -1060,7 +1042,7 @@
 "air_group_dossier_original_name_format" = "في الأصل «%@»";
 "air_group_your_role" = "دورك";
 "air_group_who_gets_now" = "من يستلم الرسالة الآن";
-"air_group_who_gets_now_note_format" = "متصلون الآن: %1$d من %2$d. يستلم الباقون الرسائل عند اتصالهم.";
+"air_group_who_gets_now_note_format" = "متصلون الآن: %1$d من %2$d دون احتسابك. يستلم الباقون الرسائل عند اتصالهم.";
 "air_group_members" = "الأعضاء";
 "air_group_search_members" = "ابحث عن عضو";
 "air_group_nobody_found" = "لا أحد بهذا الاسم";
@@ -1080,27 +1062,53 @@
 "air_group_clear_history" = "مسح السجل";
 "air_group_clear_history_title" = "مسح سجل هذه المجموعة؟";
 "air_group_clear_history_message" = "تُحذف الرسائل من هذا الجهاز فقط، وتبقى لدى الأعضاء.";
+"air_dossier_clear_history" = "مسح السجل";
+"air_dossier_clear_history_title" = "مسح سجل هذه المحادثة؟";
+"air_dossier_clear_history_message" = "تُحذف الرسائل وملفاتها من هذا الجهاز فقط، وتبقى لدى الطرف الآخر.";
+"air_dossier_page_title" = "الملف الشخصي";
 "air_group_settings" = "إعدادات المجموعة";
 "air_group_settings_detail" = "اسمك في المجموعة، الموضوع، من ينضم ومن يكتب";
 "air_group_settings_detail_group_name" = "اسمك في المجموعة، اسم المجموعة، من ينضم ومن يكتب";
 "air_group_leave" = "مغادرة المجموعة";
-"air_group_leave_note" = "تتوقف رسائلها عن الوصول، ويُحذف السجل من هذا الجهاز.";
 "air_group_leave_title_format" = "مغادرة %@؟";
 "air_group_leave_message" = "سيرى الأعضاء أنك غادرت. للعودة تحتاج إلى دعوة أو إلى مفتاح المجموعة.";
 "air_group_write_privately" = "راسله على انفراد";
 "air_group_add_contact" = "إضافة إلى جهات الاتصال";
 "air_group_member_key_copied" = "نُسخ المفتاح";
-"air_group_contact_offline_format" = "%@ غير متصل في هذه المجموعة: اطلب مرة أخرى عند عودته";
+"air_group_contact_waiting_format" = "سيُرسل الطلب عندما يعود «%1$@» إلى المجموعة «%2$@».";
 "air_group_contact_request_sent_format" = "أُرسل الطلب: سيصبح %@ في جهات اتصالك عندما يقبله";
 "air_group_contact_now_format" = "أصبح %@ في جهات اتصالك";
 "air_group_contact_failed" = "لم يُرسل الطلب: حاول مرة أخرى";
 "air_group_member_key_title" = "المفتاح في هذه المجموعة";
 "air_group_member_key_note" = "هذا المفتاح له في هذه المجموعة فقط: لا يضيفه إلى جهات الاتصال. استخدم «إضافة إلى جهات الاتصال».";
+"air_group_member_kept_link" = "كان هذا العضو مرتبطًا بإحدى جهات اتصالك. سيعود الارتباط عندما تؤكده جهة الاتصال تلك في إصدار حديث من Khandaq.";
 "air_group_contact_accept_message_format" = "قبلتُ طلبك من المجموعة «%@»";
 "air_group_member_mute" = "كتم في هذه المجموعة";
 "air_group_member_unmute" = "إلغاء الكتم في هذه المجموعة";
 "air_group_member_muted_format" = "كُتم %@ في هذه المجموعة";
 "air_group_member_unmuted_format" = "أُلغي كتم %@";
+"air_group_member_hide" = "إخفاء رسائله";
+"air_group_member_show" = "إظهار رسائله";
+/* KHANDAQ (X-3, docs/GROUP-SETTINGS.md sections 7 and 8): the member menu (Key and link and its page, What is this bot?), and leaving a group with its history kept or deleted. */
+"air_group_member_details" = "المفتاح والاتصال";
+"air_group_member_bot_info" = "ما هذا البوت؟";
+"air_group_bot_title" = "عميل آلي";
+"air_group_bot_body_format" = "ليس مختبرا بشريا: عميل TRIfA/CI بلا واجهة في المجموعة العامة. أسماء مثل Cameron Willis تأتي من RandomNameGenerator في TRIfA. مفتاحه في هذه المجموعة: %@";
+"air_group_member_copy_key" = "نسخ المفتاح";
+"air_group_member_title" = "عضو المجموعة";
+"air_group_member_muted" = "مكتوم";
+"air_group_leave_message_invite_only" = "سيرى الأعضاء أنك غادرت. للعودة تحتاج إلى دعوة جديدة.";
+"air_group_leave_keep" = "المغادرة مع الاحتفاظ بالسجل";
+"air_group_leave_delete" = "المغادرة مع حذف السجل";
+"air_group_leave_choice_note" = "تتوقف رسائلها عن الوصول. أنت تختار هل يبقى سجلها على هذا الجهاز.";
+"air_group_left_bar" = "لقد غادرت هذه المجموعة.";
+"air_community_hint_title" = "ما هذه المجموعة؟";
+"air_community_hint_card" = "في %@ يلتقي مستخدمو Khandaq: أخبار التطبيق والأسئلة والمساعدة. ينضم إليها كل حساب جديد تلقائيًا. يمكنك كتم إشعاراتها أو مغادرتها من معلومات المجموعة: اضغط على اسمها في الأعلى. تعيدك إليها دعوة أو رابطها.";
+"air_community_hint_info" = "في %@ يلتقي مستخدمو Khandaq: أخبار التطبيق والأسئلة والمساعدة. ينضم إليها كل حساب جديد تلقائيًا. يمكنك كتم إشعاراتها أو مغادرتها من هنا. تعيدك إليها دعوة أو رابطها.";
+"air_community_hint_got_it" = "فهمت";
+"air_group_delete" = "حذف";
+"air_group_member_hidden_format" = "%@: الرسائل مخفية على هذا الجهاز";
+"air_group_member_shown_format" = "%@: الرسائل ظاهرة مجددًا";
 "air_group_make_moderator" = "تعيين مشرفًا";
 "air_group_make_user" = "جعله عضوًا";
 "air_group_make_observer" = "جعله مراقبًا";
@@ -1124,10 +1132,12 @@
 "air_invite_sent" = "أُرسلت الدعوات: %d";
 "air_invite_later" = "ستُرسل الدعوات عند اتصال المدعوين: %d";
 "air_invite_already_member" = "في المجموعة بالفعل";
+"air_invite_already_member_format" = "«%@» في المجموعة بالفعل";
 "air_invite_when_online" = "سيتلقى الدعوة عند اتصاله";
 "air_invite_no_contacts" = "لا توجد جهات اتصال بعد: أضف شخصًا أولًا.";
 "air_invite_nobody_found" = "لا توجد جهة اتصال بهذا الاسم";
 "air_invite_search" = "ابحث عن جهة اتصال";
+"air_contacts_search" = "بحث";
 "air_new_group_title" = "مجموعة جديدة";
 "air_new_group_name" = "الاسم";
 "air_new_group_name_placeholder" = "مثلًا: نادي الكتاب";
@@ -1146,13 +1156,14 @@
 "air_group_author_unconfirmed" = "المرسل غير مؤكد";
 "air_group_mentions_you" = "يذكرك";
 "air_group_live_on" = "قيد التشغيل";
-"air_group_hint_one_other" = "العضو الآخر متصل ويستلمها الآن";
 "air_group_open_chat" = "فتح المحادثة";
 "air_group_author_unknown" = "عضو في المجموعة";
 "air_group_author_not_here_format" = "%@ ليس في المجموعة الآن";
 
 /* Redesign stage 3: files, photos and voice notes in the transcript (E8) */
 "air_file_accept" = "قبول";
+"air_file_show" = "عرض";
+"air_file_waits_tap" = "الملف ينتظر لمستك";
 "air_file_decline" = "رفض";
 "air_file_pause" = "إيقاف مؤقت";
 "air_file_resume" = "متابعة";
@@ -1160,22 +1171,60 @@
 "air_file_retry_incoming" = "التنزيل مجددًا";
 "air_file_retry_outgoing" = "الإرسال مجددًا";
 "air_file_left_format" = "المتبقي %@";
+"air_large_file_notice_format" = "%1$@ (%2$@): حدّث Khandaq لتحصل على هذا الملف.";
+"air_long_send_title" = "إرسال إلى المجموعة؟";
+"air_long_send_about_format" = "سيستغرق الوصول إلى الجميع نحو %@.";
+"air_long_send_more_than_day" = "سيستغرق الوصول إلى الجميع أكثر من يوم.";
+"air_long_send_personal" = "أرسِل في محادثة خاصة";
+"air_long_send_personal_cap_format" = "تقبل المحادثة الخاصة ملفات حتى %@.";
+"air_long_send_blocked_format" = "%@ محظور على هذا الجهاز: لم تُرسَل الملفات.";
+"air_file_moving_format" = "%1$@ من %2$@، %3$@/ث، المتبقي %4$@";
+"air_eta_less_than_minute" = "أقل من دقيقة";
+"air_eta_minutes_format" = "%d دقيقة";
+"air_eta_hours_format" = "%d ساعة";
+"air_eta_hours_minutes_format" = "%1$@ و%2$@";
+"air_eta_more_than_day" = "أكثر من يوم";
 "air_file_paused" = "متوقف مؤقتًا";
 "air_file_failed_incoming" = "توقف التنزيل";
+/* KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): no offer answered Download again in 30 s; %@ is the person. */
+"air_file_not_sent_again_format" = "لم يُرسل %@ الملف مجددًا. ربما لم يعد على جهازه.";
+/* KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): why a file of theirs stopped coming. */
+"air_file_stopped_by_you" = "أوقفتَ التنزيل.";
+"air_file_stopped_app_closed" = "توقّف التنزيل عند إغلاق Khandaq.";
+"air_file_stopped_sender_offline_format" = "%@ غير متصل. نزّله مجددًا عند عودته.";
+"air_file_stopped_silence_format" = "لم يصل شيء من %@ منذ دقيقة.";
 "air_file_failed_outgoing" = "لم يُرسل";
 "air_file_waits_accept_format" = "بانتظار أن يقبله %@";
 "air_file_waits_online_format" = "سيُرسل عندما يتصل %@";
 "air_file_waits_connection" = "بانتظار الاتصال";
+/* KHANDAQ (35b, docs/LARGE-FILES.md section 11.1): what a screen reader hears, after what it is saying, when a video the person asked for is all here and its bubble is on the screen. */
+"air_file_video_downloaded" = "تم تنزيل الفيديو";
 "air_size_bytes_format" = "%@ بايت";
 "air_size_kb_format" = "%@ ك.ب";
 "air_size_mb_format" = "%@ م.ب";
 "air_size_gb_format" = "%@ غ.ب";
 "air_group_file_limit_format" = "يمكن إرسال ملفات حتى %@ إلى المجموعة";
+"air_file_too_large_format" = "%1$@ (%2$@) كبير جدًا: يمكن إرسال ملف حتى %3$@.";
+"air_file_too_large_unnamed_format" = "الملف كبير جدًا: يمكن إرسال ملف حتى %@.";
+"air_file_their_limit_format" = "يقبل Khandaq لديهم ملفات حتى %@.";
+"air_file_no_space_format" = "لا توجد مساحة كافية: يحتاج %1$@ إلى %2$@، والمتاح %3$@.";
+"air_file_keep_open" = "أبقِ Khandaq مفتوحًا حتى يُرسَل الملف";
+"air_video_not_small_enough_format" = "تعذّر تصغير الفيديو إلى أقل من %@. أرسل فيديو أقصر.";
+"air_media_not_taken_format" = "تعذّر أخذ %@ من المكتبة. إن كان الملف في iCloud، فتحقق من الاتصال وحاول مرة أخرى.";
+"air_media_no_room_format" = "لا توجد مساحة كافية على هذا الجهاز لـ %@.";
+/* KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 6): the question after a photo or a video that could not be cleaned, as Android asks it (AirFileSendQuestion): its title, and a file's name and size */
+"air_file_send_title" = "إرسال الملف؟";
+"air_file_send_what_format" = "%1$@، %2$@";
+/* KHANDAQ (task 14, part 2): a copy into Saved Messages still running after 1 s, and the copies that failed */
+"air_saved_saving" = "جارٍ الحفظ في «الرسائل المحفوظة»";
+"air_saved_failed_format" = "تعذّر حفظ %1$d من %2$d من الملفات في «الرسائل المحفوظة»";
 "air_voice_listen" = "استماع";
 "air_voice_pause" = "إيقاف مؤقت";
 "air_voice_spoken" = "رسالة صوتية";
 "air_voice_speed" = "سرعة التشغيل";
 "air_voice_speed_format" = "%@x";
+"air_voice_position" = "موضع التشغيل";
+"air_voice_position_format" = "%1$@ من %2$@";
 "air_tray_file_format" = "%1$@، %2$@";
 
 /* Redesign stage 3: calls, their screens and their entries in the transcript (E9) */
@@ -1198,6 +1247,9 @@
 "air_call_audio_only" = "اتصال بلا فيديو";
 "air_call_calling" = "جارٍ الاتصال";
 "air_call_incoming" = "مكالمة واردة";
+"air_call_outgoing" = "مكالمة صادرة";
+"air_calls_empty" = "لا توجد مكالمات بعد";
+"air_call_new" = "مكالمة جديدة";
 "air_call_ended" = "انتهت المكالمة";
 "air_call_line_direct" = "اتصال مباشر";
 "air_call_line_relay" = "عبر مُرحِّل";
@@ -1206,6 +1258,9 @@
 "air_call_answer" = "رد";
 "air_call_answer_video" = "بالفيديو";
 "air_call_end" = "إنهاء";
+"air_call_minimize" = "تصغير";
+"air_group_video_stop_name" = "إيقاف فيديو المجموعة";
+"air_group_video_next" = "الفيديو التالي";
 "air_call_mic" = "الميكروفون";
 "air_call_mic_on" = "مفعّل";
 "air_call_mic_off" = "متوقف";
@@ -1218,34 +1273,75 @@
 "air_call_switch_camera" = "تبديل الكاميرا";
 
 /* Redesign stage 3, E17: You */
-"air_you_share" = "مشاركة المعرّف";
+"air_you_share" = "مشاركة الملف الشخصي";
 "air_you_copy" = "نسخ المعرّف";
 "air_you_copied" = "تم نسخ المعرّف";
-"air_you_qr" = "رمز QR لمعرّفك";
-"air_you_qr_hint" = "يُمسح من «جهة اتصال جديدة» على هاتف آخر";
+"air_you_copy_link" = "نسخ الرابط";
+"air_you_link_copied" = "تم نسخ الرابط";
+"air_you_qr" = "رمز QR لرابطك";
+"air_you_qr_hint" = "يُمسح بكاميرا الهاتف أو من «جهة اتصال جديدة»";
 "air_you_photo" = "صورة الملف الشخصي";
 "air_you_photo_hint" = "يغيّر الصورة";
 "air_you_name" = "الاسم";
 "air_you_name_placeholder" = "اسمك";
 "air_you_status" = "الحالة";
+"air_you_own_status" = "الحالة";
+"air_you_own_status_online" = "متصل";
+"air_you_own_status_away" = "بعيد";
+"air_you_own_status_busy" = "مشغول";
 "air_you_status_placeholder" = "سطر تراه جهات اتصالك";
 "air_you_saved" = "تم الحفظ";
 "air_you_details" = "التفاصيل";
+"air_you_presence_online" = "متصل";
+"air_you_presence_offline" = "غير متصل";
+"air_you_connection" = "الاتصال";
 "air_you_part_key" = "المفتاح";
 "air_you_part_antispam" = "مضاد الإزعاج";
 "air_you_part_check" = "التحقق";
-"air_you_antispam" = "تغيير مضاد الإزعاج";
-"air_you_antispam_title" = "تغيير مضاد الإزعاج؟";
-"air_you_antispam_message" = "سيتوقف معرّفك القديم عن استقبال طلبات جديدة. تبقى جهات اتصالك، ويتغيّر المعرّف ورمز QR.";
-"air_you_antispam_action" = "تغيير";
-"air_you_antispam_done" = "تم تغيير مضاد الإزعاج: شارك المعرّف الجديد";
+"air_you_reset_link" = "إعادة تعيين الرابط";
+"air_you_reset_link_title" = "إعادة تعيين الرابط؟";
+"air_you_reset_link_message" = "ستتوقف الروابط ورموز QR ومعرّفك القديم عن استقبال الطلبات الجديدة. تبقى جهات اتصالك.";
+"air_you_reset_link_action" = "إعادة تعيين";
+"air_you_reset_link_done" = "تمت إعادة تعيين الرابط: شارك الرابط الجديد";
+/* KHANDAQ (task 20, docs/DESIGN-my-profile.md section 6): My profile. */
+"air_you_page_title" = "ملفي الشخصي";
+"air_you_qr_scan" = "امسح الرمز لإضافتي";
+"air_you_qr_opens" = "يفتح الرمز بملء الشاشة";
+
+/* My profile: the QR card's link to the code full screen, after the maximize glyph, as on Android */
+"air_you_qr_bigger" = "تكبير";
+"air_you_more" = "المزيد";
+"air_you_edit_name" = "تعديل الاسم";
+"air_you_edit_status" = "تعديل الحالة";
+"air_you_change_photo" = "تغيير الصورة";
+"air_you_show_qr" = "عرض رمز QR";
+"air_you_loading_id" = "جاري تحميل معرفك";
+"link_share_text_format" = "أضفني على Khandaq: %@";
+"link_error_damaged" = "الرابط تالف أو مقطوع. اطلب إرساله مرة أخرى.";
+"link_error_update" = "هذا الرابط يتطلب إصدارًا أحدث من Khandaq. حدّث التطبيق.";
+"link_error_not_khandaq" = "هذا ليس رابط Khandaq.";
+"link_error_enter_id" = "أدخل المعرّف بنفسك";
+"link_error_update_action" = "تحديث";
+"link_card_title" = "دعوة";
+"link_card_name_from_link" = "الاسم مذكور في الرابط";
+"link_card_status_self" = "هذا رابطك أنت.";
+"link_card_status_blocked" = "لقد حظرت هذا الشخص.";
+"link_card_status_request_sent" = "تم إرسال الطلب، بانتظار الرد.";
+"link_card_status_request_received" = "أرسل إليك هذا الشخص طلبًا بالفعل.";
+"link_card_unblock" = "إلغاء الحظر";
+"link_card_send_message" = "إرسال رسالة";
+"link_card_open_chat" = "فتح المحادثة";
+"link_card_accept" = "قبول الطلب";
+"link_card_add" = "إضافة إلى جهات الاتصال";
+"link_card_show_id" = "إظهار المعرّف كاملًا";
+"link_card_hide_id" = "إخفاء المعرّف";
 "air_you_security" = "كلمة المرور ورمز PIN";
 "air_you_logout" = "تسجيل الخروج";
 "air_you_logout_title" = "تسجيل الخروج من الملف الشخصي؟";
 "air_you_logout_message" = "يبقى الملف الشخصي على هذا الجهاز، ويمكنك الدخول مجددًا بكلمة مروره.";
 "air_you_delete" = "حذف الملف الشخصي من هذا الجهاز";
 "air_you_delete_title" = "حذف الملف الشخصي من هذا الجهاز؟";
-"air_you_delete_message_format" = "%@: سيُمحى الملف الشخصي وجهات اتصاله وسجلّه من هذا الهاتف. لا يمكن استعادتها دون نسخة مُصدَّرة.";
+"air_you_delete_message_format" = "%@: سيُمحى الملف الشخصي وجهات اتصاله وسجلّه من هذا الجهاز. لا يمكن استعادتها دون نسخة مُصدَّرة.";
 "air_you_delete_action" = "حذف";
 
 /* Settings by task (redesign stage 3, E18) */
@@ -1255,23 +1351,153 @@
 "air_settings_network" = "الشبكة";
 "air_settings_debug" = "تصحيح الأخطاء";
 "air_settings_group_events_detail" = "من انضم أو غادر أو غيّر اسمه";
-"air_settings_preview" = "إظهار نص الرسائل";
-"air_settings_preview_note" = "يظهر نص الرسائل وأسماء الملفات على شاشة القفل. عند الإيقاف يقول الإشعار «رسالة جديدة» فقط.";
+"air_settings_hide_living_emoji" = "إخفاء الرموز التعبيرية لذوات الأرواح";
+"air_settings_hide_living_emoji_detail" = "تخفي الوجوه والأشخاص والحيوانات والمجسّمات في لوحة الرموز التعبيرية والتفاعلات والرسائل. تبقى الأيدي والقلوب والنباتات. أمّا الخمور والأصنام والسحر والشياطين ورموز المثلية ورموز الأديان الأخرى فهي مخفية دائمًا. لا يستطيع التطبيق تصفية لوحة الرموز التعبيرية للنظام.";
+"air_text_formatting" = "تنسيق النص";
+"air_text_formatting_off" = "متوقفة";
+"air_text_formatting_keep" = "مع الرموز";
+"air_text_formatting_hide" = "بدون الرموز";
+"air_colored_names_in_groups" = "أسماء ملونة في المجموعات";
+"air_emoji_hidden" = "رمز تعبيري مخفي";
+/* KHANDAQ (C04, 22.12.2026): the tabs of the emoji panel, and its recents while there are none. */
+"air_emoji_recent" = "الأخيرة";
+"air_emoji_smileys" = "الوجوه المبتسمة والأشخاص";
+"air_emoji_animals" = "الحيوانات والطبيعة";
+"air_emoji_food" = "الطعام والشراب";
+"air_emoji_activities" = "الأنشطة";
+"air_emoji_travel" = "السفر والأماكن";
+"air_emoji_objects" = "الأشياء";
+"air_emoji_symbols" = "الرموز";
+"air_emoji_flags" = "الأعلام";
+"air_emoji_recent_empty" = "لم تستخدم رموزًا تعبيرية بعد.";
+"air_emoji_all" = "جميع الرموز التعبيرية";
+/* KHANDAQ (task 19C, NOT-05): Settings, Notifications: the rows that show the system state. */
+"air_settings_notify" = "التنبيه بالرسائل الجديدة";
+"air_settings_notification_sound" = "الصوت";
+"air_settings_busy_sound" = "الصوت في حالة «مشغول»";
+"air_settings_busy_sound_note" = "عندما تكون حالتك «مشغول» (ملفي الشخصي، الحالة) تصل الرسائل بلا صوت، ما لم يكن هذا مفعّلًا.";
+"air_settings_groups_title" = "المجموعات";
+"air_settings_mentions_only" = "فقط عند الإشارة إليك";
+"air_settings_mentions_only_detail" = "تُحتسب رسائل المجموعات الأخرى دون صوت أو إشعار.";
+"air_settings_system_on" = "مُفعّل";
+"air_settings_system_off" = "متوقف";
+"air_settings_notify_system_note" = "يشغّل iOS إشعارات Khandaq ويوقفها: النقر يفتح صفحتها في إعداداته.";
+"air_settings_notify_level" = "محتوى الإشعارات";
+"air_notify_level_off" = "متوقفة";
+"air_notify_level_no_text" = "بلا نص";
+"air_notify_level_no_sender" = "بلا اسم المرسل";
+"air_notify_level_normal" = "عادية";
+"air_settings_notify_level_note" = "«بلا نص» يذكر من كتب دون الكلمات. «بلا اسم المرسل» يُظهر الكلمات دون الاسم أو المجموعة أو الصورة، مع أن الكلمات نفسها قد تدل على كاتبها. «متوقفة» لا تُظهر شيئًا لهذا الملف الشخصي.";
+"air_settings_chat_sounds" = "أصوات المحادثة";
+"air_settings_chat_sounds_note" = "صوت عند إرسال رسالة أو استلامها في محادثة مفتوحة";
+/* KHANDAQ (sound sets, 30.11.2026): docs/SOUNDS.md, rule 9 and "Sound sets" */
+"air_settings_sounds" = "الأصوات";
+"air_settings_sound_set" = "مجموعة الأصوات";
+"air_settings_sound_set_note" = "اضغط على مجموعة لسماع صوت إشعارها";
+"sound_set_drops" = "قطرات";
+"sound_set_clicks" = "نقرات";
+"sound_set_wood" = "خشب";
+"sound_set_paper" = "ورق";
+"sound_set_bubbles" = "فقاعات";
+/* KHANDAQ (mute for a time, 30.11.2026): docs/SOUNDS.md, rules 11 and 16 */
+"chat_notify_mute" = "كتم الإشعارات";
+"chat_notify_unmute" = "إلغاء كتم الإشعارات";
+"chat_notify_for_hour" = "لمدة ساعة واحدة";
+"chat_notify_for_8_hours" = "لمدة 8 ساعات";
+"chat_notify_for_12_hours" = "لمدة 12 ساعة";
+"chat_notify_for_day" = "لمدة يوم واحد";
+"chat_notify_for_3_days" = "لمدة 3 أيام";
+"chat_notify_until_date" = "حتى تاريخ ووقت محددين";
+"chat_notify_forever" = "إلى الأبد";
+"chat_notify_picker_title" = "كتم حتى";
+"chat_notify_picker_mute" = "كتم";
+"chat_notify_picker_error" = "اختر وقتًا بعد الآن";
+"chat_notify_row" = "الإشعارات";
+"chat_notify_value_on" = "مفعّلة";
+"chat_notify_value_muted_until_format" = "مكتومة حتى %@";
+"chat_notify_value_muted" = "مكتومة";
+/* KHANDAQ (a chat's own sound, 30.11.2026): docs/SOUNDS.md, rules 10 and 16 */
+"chat_notify_choose_sound" = "اختيار الصوت";
+"chat_notify_sound_off" = "إيقاف الصوت";
+"chat_notify_sound_on" = "تشغيل الصوت";
+"chat_sound_default_format" = "الافتراضي (%@)";
+"chat_sound_none" = "بلا صوت";
+"chat_notify_value_sound_off" = "بلا صوت";
 "air_settings_transfer_note" = "يحمل ملف الملف الشخصي معرّفك وجهات اتصالك. يبقى سجل المحادثات على هذا الجهاز.";
 "air_settings_import_message" = "سيخرج التطبيق من هذا الملف الشخصي ويفتح الملف الشخصي المحفوظ في الملف المختار. يبقى هذا الملف الشخصي على الجهاز، ويمكنك الدخول إليه مجددًا بكلمة مروره.";
 "air_settings_import_action" = "اختيار ملف";
 "air_settings_attachments_note" = "الملفات التي لا تُنزَّل تلقائيًا تنتظر «قبول» في المحادثة.";
 "air_settings_calls" = "المكالمات";
+/* KHANDAQ (task 19C, SET-06): sections of Settings, as on Android and the desktop; the reset of Network named for what it restores. */
+"air_settings_chats" = "المحادثات";
+"air_settings_data_storage" = "البيانات والتخزين";
+"air_settings_help" = "المساعدة";
+"air_settings_report_problem" = "الإبلاغ عن مشكلة";
+"air_report_no_mail_app" = "لا يوجد تطبيق بريد مُعدّ. نُسخ عنوان الدعم والتفاصيل.";
+"air_settings_restore_network" = "استعادة إعدادات الشبكة الافتراضية";
+/* KHANDAQ (task 19C, NET-02): Settings, Network: the own SOCKS5 proxy. */
+"air_settings_own_proxy" = "الاتصال عبر وكيلك الخاص";
+"air_settings_proxy_host" = "عنوان الوكيل";
+"air_settings_proxy_port" = "منفذ الوكيل";
+"air_settings_proxy_note" = "يتصل Khandaq عبر وكيل على هذا العنوان، وعندها عبر الخوادم الوسيطة فقط: لا يمر UDP عبره. يجب ألا يطلب الوكيل كلمة مرور. تُعاد تشغيل الشبكة لتطبيقه.";
+/* KHANDAQ (X-2, docs/PARITY-settings.md "Network"): Connection, Proxy type and the line of Log for support. */
+"air_settings_connection" = "الاتصال";
+"air_settings_proxy_type" = "نوع الوكيل";
+"air_settings_log_note" = "تفاصيل تقنية عن الاتصال، إذا طلبها الدعم الفني.";
+"air_settings_proxy_bad_host" = "هذا ليس عنوان IP. أدخل عنوانًا مثل 127.0.0.1 أو ::1، فالاسم لا يُقبل لأن البحث عنه يتجاوز الوكيل.";
+"air_settings_proxy_bad_port" = "أدخل منفذًا من 1 إلى 65535.";
+/* KHANDAQ (NET-03, NET-04, docs/PARITY-settings.md "Network"): Use IPv6 and Find contacts on the local network under Use UDP, the line of Use UDP while a proxy is set, and the question of Restore default network settings, which names what goes back. */
+"air_settings_ipv6" = "استخدام IPv6";
+"air_settings_local_network" = "البحث عن جهات الاتصال في الشبكة المحلية";
+"air_settings_udp_proxy" = "متوقف ما دام الوكيل مضبوطًا: الوكيل ينقل TCP فقط.";
+"air_settings_restore_network_question" = "استعادة إعدادات الشبكة الافتراضية؟";
+"air_settings_restore_network_note" = "تعود إعدادات UDP وIPv6 والشبكة المحلية والوكيل إلى قيم الملف الشخصي الجديد. سيعيد التطبيق تشغيل نفسه لتطبيق إعدادات الشبكة. ابق في Khandaq حتى تكتمل إعادة التشغيل.";
+"air_settings_restore_network_verb" = "استعادة";
+/* KHANDAQ (task 45, NET-08, docs/NETWORK.md rules 53 to 61): the person's own bootstrap nodes, Settings > Network, row 6: its value, the screen it opens (the note, Only my nodes, the nodes with their states, Add a node), the sheet of a node with the refusals of its fields, and the questions of Delete. */
+"air_own_nodes_title" = "عقد الدخول";
+"air_own_nodes_value_built_in" = "المدمجة";
+"air_own_nodes_value_yours_first" = "عقدك، ثم المدمجة";
+"air_own_nodes_value_yours_only" = "عقدك فقط";
+"air_own_nodes_note" = "يدخل Khandaq شبكة Tox عبر عقدك (عقد bootstrap في Tox) قبل العقد المدمجة. وبعد الدخول يتواصل مع عقد أخرى ومع الخوادم الوسيطة لجهات اتصالك، كما يفعل Tox.";
+"air_own_nodes_only_mine" = "عقدي فقط";
+"air_own_nodes_only_mine_line" = "يدخل Khandaq الشبكة عبر عقدك فقط، ولا يدخلها أبدًا عبر العقد المدمجة. إذا لم تستجب أي عقدة من عقدك، يبقى Khandaq غير متصل. يسري عند تشغيل Khandaq في المرة القادمة.";
+"air_own_nodes_add" = "إضافة عقدة";
+"air_own_nodes_address" = "العنوان";
+"air_own_nodes_address_hint" = "IPv4 أو IPv6 أو اسم";
+"air_own_nodes_port" = "المنفذ";
+"air_own_nodes_key" = "المفتاح العام";
+"air_own_nodes_key_hint" = "64 حرفًا، من 0 إلى 9 ومن A إلى F";
+"air_own_nodes_tcp_port" = "منفذ TCP";
+"air_own_nodes_tcp_port_hint" = "فارغ: مثل «المنفذ»";
+"air_own_nodes_bad_address" = "أدخل عنوان IP أو اسمًا، مثل 203.0.113.5 أو node.example.org.";
+"air_own_nodes_address_name" = "مع وكيلك الخاص أدخل عنوان IP: فالبحث عن الاسم يتجاوز الوكيل.";
+"air_own_nodes_bad_port" = "أدخل منفذًا من 1 إلى 65535.";
+"air_own_nodes_bad_key" = "أدخل المفتاح: 64 حرفًا، من 0 إلى 9 ومن A إلى F.";
+"air_own_nodes_same" = "هذه العقدة موجودة في القائمة بالفعل.";
+"air_own_nodes_full" = "8 عقد على الأكثر. احذف واحدة لتضيف أخرى.";
+"air_own_nodes_state_connected" = "متصلة";
+"air_own_nodes_state_trying" = "جارٍ الاتصال";
+"air_own_nodes_state_no_answer" = "لا تستجيب";
+"air_own_nodes_state_name_not_found" = "لم يُعثر على الاسم";
+"air_own_nodes_state_udp" = "تُستخدم لـ UDP";
+"air_own_nodes_state_ipv6_off" = "غير مستخدمة: IPv6 مُعطَّل.";
+"air_own_nodes_state_name_proxy" = "غير مستخدمة: الاسم لا يمر عبر وكيلك الخاص.";
+"air_own_nodes_delete_question" = "حذف هذه العقدة؟";
+"air_own_nodes_delete_last_question" = "حذف آخر عقدة لك؟ سيعود Khandaq إلى العقد المدمجة.";
+"air_own_nodes_none_answers" = "لا تستجيب أي عقدة من عقدك، ولا يستخدم Khandaq سواها. تحقق من العقد أو أوقف «عقدي فقط».";
 
 /* Network state and in-app band (redesign stage 3, E4 and E22) */
 "air_network_title_direct" = "متصل، مباشرةً";
 "air_network_title_relay" = "متصل، عبر خادم وسيط";
 "air_network_title_connecting" = "جارٍ الاتصال";
 "air_network_title_offline" = "لا شبكة";
+"air_network_title_restricted" = "لا اتصال عبر هذا الإنترنت";
 "air_network_meaning_direct" = "تُرسل الرسائل فورًا، مباشرةً إلى هاتف الطرف الآخر.";
 "air_network_meaning_relay" = "تُرسل الرسائل فورًا عبر خادم وسيط: هذه الشبكة تغلق الطريق المباشر، ولا يؤثر ذلك على التسليم.";
 "air_network_meaning_connecting" = "الإنترنت متوفر والتطبيق يبحث عن الشبكة. تنتظر الرسائل الجديدة في الطريق وستُرسل تلقائيًا.";
-"air_network_meaning_offline" = "لا يوجد إنترنت على الهاتف. تنتظر الرسائل الجديدة في الطريق وستُرسل عند عودته.";
+"air_network_meaning_offline" = "لا يوجد إنترنت على الجهاز. تنتظر الرسائل الجديدة في الطريق وستُرسل عند عودته.";
+/* KHANDAQ (RU wave 1, C5): the one hint of a restricted-network episode (RestrictedNetworkMode). */
+"air_network_meaning_restricted" = "لا يوجد اتصال بشبكة Khandaq عبر هذا الإنترنت. على إنترنت الهاتف المحمول في روسيا يعني هذا عادةً وجود قيود؛ سيعيد Khandaq الاتصال تلقائيًا عبر Wi-Fi أو الإنترنت المنزلي.";
 "air_network_internet" = "الإنترنت";
 "air_network_internet_yes" = "متوفر";
 "air_network_internet_no" = "غير متوفر";
@@ -1283,9 +1509,11 @@
 "air_network_reconnect_toast" = "جارٍ إعادة الاتصال";
 "air_network_log" = "سجل للدعم الفني";
 "air_network_log_note" = "تفاصيل تقنية عن الاتصال، إذا طلبها الدعم الفني.";
+"air_network_copy_diagnostics" = "نسخ بيانات التشخيص";
+"air_network_diagnostics_copied" = "نُسخت بيانات التشخيص. لم يُرسل أي شيء إلى أي مكان.";
 "air_net_hint" = "يفتح حالة الشبكة";
 "air_compose_hint_self_connecting" = "ستنتظر في الطريق: التطبيق يتصل بالشبكة. ستُرسل تلقائيًا";
-"air_compose_hint_self_offline" = "ستنتظر في الطريق: لا شبكة على هذا الهاتف. ستُرسل تلقائيًا";
+"air_compose_hint_self_offline" = "ستنتظر في الطريق: لا شبكة على هذا الجهاز. ستُرسل تلقائيًا";
 "air_banner_hint" = "يفتح المحادثة";
 "air_banner_hint_request" = "يفتح الطلب";
 "notification_group_invite" = "يدعوك إلى مجموعة";
@@ -1357,7 +1585,7 @@
 "air_first_password_set" = "تعيين كلمة مرور";
 "air_first_password_set_detail" = "لا يُفتح الملف الشخصي إلا بكلمة المرور، وبها يمكن نقله إلى جهاز آخر.";
 "air_first_password_skip" = "المتابعة دون كلمة مرور";
-"air_first_password_skip_detail" = "يبقى الملف الشخصي مشفّرًا: مفتاحه محفوظ في سلسلة المفاتيح على جهاز iPhone هذا. يُفتح دون كلمة مرور، لكن هنا فقط. لنقله، عيّن كلمة مرور أولًا.";
+"air_first_password_skip_detail" = "يبقى الملف الشخصي مشفّرًا: مفتاحه محفوظ في سلسلة المفاتيح على هذا الجهاز. يُفتح دون كلمة مرور، لكن هنا فقط. لنقله، عيّن كلمة مرور أولًا.";
 "air_first_password_placeholder" = "كلمة المرور";
 "air_first_repeat_placeholder" = "كلمة المرور مرة أخرى";
 "air_first_password_rule" = "8 أحرف على الأقل، مع حرف ورقم.";
@@ -1369,18 +1597,23 @@
 "air_first_create" = "إنشاء الملف الشخصي";
 "air_first_creating" = "جارٍ إنشاء الملف الشخصي";
 "air_first_create_failed" = "لم يُنشأ الملف الشخصي. حاول مرة أخرى.";
-"air_first_keychain_failed" = "لم تقبل سلسلة المفاتيح على جهاز iPhone هذا المفتاح. عيّن كلمة مرور، وبها يُنشأ الملف الشخصي.";
+"air_first_keychain_failed" = "لم تقبل سلسلة المفاتيح على هذا الجهاز المفتاحَ. عيّن كلمة مرور، وبها يُنشأ الملف الشخصي.";
 "air_first_id_title" = "معرّفك جاهز";
 "air_first_id_body" = "أرسل معرّفك إلى من تريد مراسلتهم، أو أرِهم رمز QR.";
+"air_id_card_title" = "المعرّف";
 "air_first_share" = "مشاركة";
 "air_first_add_person" = "إضافة أول شخص";
+"air_first_invite_title" = "هل لديك رابط دعوة؟";
+"air_first_invite_paste" = "لصق الرابط";
+"air_first_invite_note" = "الصق الرابط الذي أُرسل إليك: سيُفتح فور دخولك.";
 "air_field_show_password" = "إظهار كلمة المرور";
 "air_field_hide_password" = "إخفاء كلمة المرور";
 "air_signin_go" = "تسجيل الدخول";
 "air_signin_opening" = "جارٍ فتح الملف الشخصي";
 "air_signin_enter_password" = "أدخل كلمة المرور أولًا.";
-"air_signin_no_password" = "يُفتح هذا الملف الشخصي دون كلمة مرور، على جهاز iPhone هذا فقط.";
+"air_signin_no_password" = "يُفتح هذا الملف الشخصي دون كلمة مرور، على هذا الجهاز فقط.";
 "air_signin_no_password_short" = "دون كلمة مرور";
+"air_signin_screen_title" = "%@. %@";
 "air_signin_profiles" = "الملفات الشخصية على هذا الجهاز";
 "air_signin_profiles_note" = "المس الملف الشخصي مطوّلًا لحذفه.";
 "air_signin_forgot" = "نسيت كلمة المرور؟";
@@ -1391,7 +1624,7 @@
 "air_signin_delete_short" = "حذف";
 "air_signin_wrong_password" = "كلمة المرور غير صحيحة. تحقّق من لغة لوحة المفاتيح والأحرف الكبيرة.";
 "air_signin_damaged" = "ملف الملف الشخصي تالف. إن كانت لديك نسخة مُصدَّرة، فانقل الملف الشخصي منها.";
-"air_signin_no_access" = "لا يمكن الوصول إلى ملف الملف الشخصي. افتح قفل جهاز iPhone وحاول مرة أخرى.";
+"air_signin_no_access" = "لا يمكن الوصول إلى ملف الملف الشخصي. افتح قفل الجهاز وحاول مرة أخرى.";
 "air_signin_failed_title" = "لم يُفتح الملف الشخصي";
 "air_import_title" = "نقل ملف شخصي";
 "air_import_password_body_format" = "الملف «%@» محمي بكلمة مرور. أدخل كلمة المرور التي حُفظ بها الملف الشخصي.";
@@ -1417,21 +1650,21 @@
 "air_share_ext_failed" = "تعذّر تمرير هذا إلى Khandaq.";
 "air_settings_import_message_device" = "سيخرج التطبيق من هذا الملف الشخصي ويفتح الملف الشخصي المحفوظ في الملف المختار. يبقى هذا الملف الشخصي على الجهاز ويُفتح مجددًا دون كلمة مرور.";
 "air_password_set_title" = "تعيين كلمة مرور";
-"air_password_set_body" = "يُفتح الملف الشخصي الآن بمفتاح من سلسلة المفاتيح على جهاز iPhone هذا. مع كلمة مرور يمكن نقله إلى جهاز آخر. لا يمكن استعادة كلمة المرور: لا توجد خوادم.";
+"air_password_set_body" = "يُفتح الملف الشخصي الآن بمفتاح من سلسلة المفاتيح على هذا الجهاز. مع كلمة مرور يمكن نقله إلى جهاز آخر. لا يمكن استعادة كلمة المرور: لا توجد خوادم.";
 "air_password_set_action" = "تعيين كلمة المرور";
 "air_password_change_action" = "تغيير كلمة المرور";
 "air_password_old_first" = "أدخل كلمة المرور القديمة أولًا.";
 "air_password_saving" = "جارٍ حفظ كلمة المرور";
 "air_password_wrong_old" = "كلمة المرور القديمة غير صحيحة.";
-"air_password_set_failed" = "لم تُعيَّن كلمة المرور: لم يفتح مفتاح جهاز iPhone هذا الملف الشخصي. حاول مرة أخرى.";
+"air_password_set_failed" = "لم تُعيَّن كلمة المرور: لم يفتح مفتاح هذا الجهاز الملف الشخصي. حاول مرة أخرى.";
 "air_password_changed" = "تم تغيير كلمة المرور";
 "air_password_set_done" = "تم تعيين كلمة المرور";
 "air_password_old_placeholder" = "كلمة المرور القديمة";
 "air_password_new_placeholder" = "كلمة المرور الجديدة";
 "air_export_needs_password_title" = "عيّن كلمة مرور أولًا";
-"air_export_needs_password_message" = "الملف الشخصي دون كلمة مرور لا يُفتح إلا بمفتاح جهاز iPhone هذا، فلن يُفتح ملفه على جهاز آخر. عيّن كلمة مرور، وبها يُفتح الملف.";
-"air_you_logout_message_device" = "يبقى الملف الشخصي على هذا الجهاز ويُفتح مجددًا دون كلمة مرور، على جهاز iPhone هذا فقط.";
-"air_pin_set_note" = "لا يمكن استعادة رمز PIN. بعد عشر محاولات خاطئة يُغلق الإدخال لبعض الوقت، وتطول المدة في كل مرة.";
+"air_export_needs_password_message" = "الملف الشخصي دون كلمة مرور لا يُفتح إلا بمفتاح هذا الجهاز، فلن يُفتح ملفه على جهاز آخر. عيّن كلمة مرور، وبها يُفتح الملف.";
+"air_you_logout_message_device" = "يبقى الملف الشخصي على هذا الجهاز ويُفتح مجددًا دون كلمة مرور، هنا فقط.";
+"air_pin_set_note" = "اختر رمز PIN من %1$ld أرقام. يمكنك لاحقًا جعله %2$ld أرقام أو كلمة مرور.";
 "air_pin_entered_format" = "أُدخل %1$ld من %2$ld";
 
 /* Redesign stage 5: group settings, joining by key, private messages in a group */
@@ -1464,6 +1697,14 @@
 "air_group_voice_all_note" = "الجميع ما عدا المراقبين.";
 "air_group_settings_founder_only" = "يغيّر هذا مؤسس المجموعة.";
 "air_group_settings_saved" = "تم الحفظ";
+/* KHANDAQ (inbox #137, docs/DESIGN-history-new-members.md section 6): the founder's choice History for new members, and a picture a new member got as a preview. %1$d is the most messages (500), %2$d the days (7). */
+"air_group_settings_history" = "السجل للأعضاء الجدد";
+"air_group_settings_history_visible" = "مرئي";
+"air_group_settings_history_hidden" = "مخفي";
+"air_group_settings_history_visible_note" = "يحصل الأعضاء الجدد على ما يصل إلى %1$d رسالة من آخر %2$d أيام من عضو متصل.";
+"air_group_settings_history_hidden_note_public" = "يحصل الأعضاء الجدد على رسائل آخر ساعتين تقريبًا فقط.";
+"air_group_settings_history_hidden_note_private" = "لا يحصل الأعضاء الجدد على الرسائل السابقة.";
+"air_history_preview_only" = "معاينة فقط: أُرسلت الصورة قبل انضمامك.";
 "air_group_password_remove" = "إزالة كلمة المرور";
 "air_group_password_removed" = "أُزيلت كلمة المرور";
 "air_group_name_empty" = "لا يمكن أن يكون الاسم فارغًا.";
@@ -1486,25 +1727,381 @@
 "air_cmd_member_note" = "إرسال طلب اتصال";
 
 /* Stage 5: Password and PIN */
-"air_security_pin_section" = "رمز PIN";
-"air_security_pin" = "طلب رمز PIN";
-"air_security_pin_note" = "يطلب Khandaq رمز PIN عند عودتك إليه. لا يمكن استعادة الرمز.";
+"air_security_pin" = "قفل التطبيق";
+"air_security_pin_note" = "يطلب Khandaq رمز PIN أو كلمة مرور عند فتحه وعند قفله وبعد المدة المحددة أدناه.";
 "air_security_lock" = "القفل";
-"air_security_lock_now" = "فورًا";
-"air_security_lock_30s" = "بعد 30 ثانية";
+"air_security_lock_now" = "فورا";
 "air_security_lock_1m" = "بعد دقيقة";
-"air_security_lock_2m" = "بعد دقيقتين";
 "air_security_lock_5m" = "بعد 5 دقائق";
+"air_security_lock_15m" = "بعد 15 دقيقة";
+"air_security_lock_30m" = "بعد 30 دقيقة";
+"air_security_lock_1h" = "بعد ساعة";
+"air_security_lock_timeout" = "مهلة القفل";
+"air_lock_now" = "قفل الآن";
+"air_lock_switcher_note" = "عندما يكون القفل مفعّلًا، يظهر Khandaq مغطّى في مبدّل التطبيقات، وأثناء المكالمات أيضًا.";
+"air_lock_level2_row" = "فتح الملف الشخصي برمز PIN فقط";
+"air_lock_level2_note" = "بعد إعادة التشغيل يبقى Khandaq غير متصل حتى تُدخل رمز PIN. لا تستطيع نسخة من بيانات هذا الهاتف فتح الملف الشخصي دون رمز PIN.";
+"air_lock_level2_question" = "فتح الملف الشخصي برمز PIN فقط؟";
+"air_lock_level2_warning" = "إذا نسيت رمز PIN فلن يُفتح الملف الشخصي إلا بمفتاح الاسترداد، أو بكلمة مروره إن كانت له. ومن دونهما يضيع.";
+"air_lock_level2_verb" = "تفعيل";
+"air_lock_open_failed" = "لم يُفتح الملف الشخصي. حاول مرة أخرى.";
+"air_level2_no_password_change" = "ما دام الملف الشخصي يُفتح برمز PIN فقط، لا يمكن تغيير كلمة مروره. أوقف ذلك أولًا من الإعدادات، الخصوصية، القفل.";
+"air_lock_level2_first_question" = "فتح الملف الشخصي دون رمز PIN أولًا؟";
+"air_lock_level2_first_note" = "يُفتح الملف الشخصي برمز PIN فقط، لذا يبقى القفل حتى يُوقَف ذلك. بعدها يمكنك إيقاف القفل.";
+"air_lock_level2_off_verb" = "إيقاف";
+"air_lock_forgot" = "نسيت رمز PIN؟";
+"air_lock_forgot_message" = "افتح باستخدام مفتاح الاسترداد، أو بكلمة مرور الملف الشخصي إن كانت له كلمة مرور. ثم اختر رمز PIN جديدًا.";
+"air_lock_use_recovery" = "استخدام مفتاح الاسترداد";
+"air_lock_use_password" = "استخدام كلمة مرور الملف الشخصي";
+"air_lock_recovery_field" = "الأحرف الثمانية والعشرون لمفتاح الاسترداد";
+"air_lock_not_recovery" = "هذا ليس مفتاح استرداد. تحقق من أحرفه الثمانية والعشرين.";
+"air_lock_set_new_title" = "عيّن رمز PIN جديدًا";
+"air_lock_set_new_message" = "فتحت Khandaq دون رمز PIN. اختر رمزًا جديدًا، وستحصل أيضًا على مفتاح استرداد جديد.";
+"air_lock_recovery_title" = "مفتاح الاسترداد الخاص بك";
+"air_lock_recovery_message" = "اكتبه واحفظه بعيدًا عن هذا الجهاز. إذا نسيت رمز PIN فسيفتح Khandaq. لن يظهر إلا الآن.";
+"air_lock_recovery_kept" = "كتبته";
+"air_lock_recovery_declined_title" = "بلا مفتاح استرداد";
+"air_lock_recovery_declined" = "من دون المفتاح لا يمكن تجاوز رمز PIN المنسي إلا بكلمة مرور الملف الشخصي إن وُجدت، أو بمسح كل شيء.";
+"air_lock_new_recovery" = "مفتاح استرداد جديد";
+"air_lock_new_recovery_detail" = "لن يفتح أي مفتاح سابق أي شيء بعد ذلك.";
+"air_lock_erase" = "مسح كل شيء";
+"air_lock_erase_detail" = "تُمسح كل الملفات الشخصية على هذا الجهاز بمحادثاتها وجهات اتصالها وملفاتها وإعداداتها، مع القفل.";
+"air_lock_erase_title" = "مسح كل شيء على هذا الجهاز؟";
+"air_lock_erase_message" = "تُمسح كل الملفات الشخصية على هذا الجهاز بمحادثاتها وجهات اتصالها وملفاتها وإعداداتها، مع القفل. لا يمكن التراجع عن ذلك.";
+"air_lock_erase_hold" = "للمسح، اضغط مطولًا على «مسح كل شيء» لمدة %@ ثوانٍ.";
+"air_lock_erase_failed_title" = "لم يُمسح شيء";
+"air_lock_erase_failed" = "تعذّر على Khandaq بدء المسح. حاول مرة أخرى.";
 "air_security_lock_note" = "يبدأ العدّ من لحظة مغادرتك Khandaq.";
 "air_security_face_id" = "الفتح عبر Face ID";
 "air_security_touch_id" = "الفتح عبر Touch ID";
 "air_security_biometrics_note" = "بدلًا من رمز PIN. يفتح الرمز Khandaq أيضًا.";
+"air_lock_biometric_note" = "بصمة إصبعك أو وجهك، كما يعرفهما الهاتف، تفتح Khandaq. لا يرى Khandaq هذه البيانات ولا يحتفظ بها.";
+"air_lock_biometric_title" = "فتح Khandaq";
+"air_lock_biometric_turn_on" = "تفعيل فتح القفل بالقياسات الحيوية";
+"air_lock_biometric_use_pin" = "استخدام رمز PIN";
+"air_lock_biometric_invalidated" = "أُضيفت بصمة أو وجه جديد إلى هذا الهاتف، لذا أوقِف فتح القفل بالقياسات الحيوية. أدخل رمز PIN ثم فعّله من جديد.";
 "air_security_password_section" = "كلمة مرور الملف الشخصي";
-"air_security_password_note" = "بها يُشفَّر الملف الشخصي على هذا الـ iPhone. لا يمكن استعادة كلمة المرور: لا توجد خوادم.";
-"air_security_device_key_note" = "يُفتح الملف الشخصي بمفتاح من سلسلة مفاتيح هذا الـ iPhone. مع كلمة مرور يمكن نقله إلى جهاز آخر.";
+"air_security_password_note" = "بها يُشفَّر الملف الشخصي على هذا الجهاز. لا يمكن استعادة كلمة المرور: لا توجد خوادم.";
+"air_security_device_key_note" = "يُفتح الملف الشخصي بمفتاح من سلسلة مفاتيح هذا الجهاز. مع كلمة مرور يمكن نقله إلى جهاز آخر.";
 
-/* Stage 5: a profile whose key is not on this iPhone */
-"air_signin_key_missing" = "كان هذا الملف الشخصي يُفتح دون كلمة مرور، بمفتاح جهاز iPhone الذي أُنشئ عليه. هذا المفتاح غير موجود على هذا الـ iPhone، لذلك لن يُفتح الملف الشخصي هنا.";
-"air_signin_key_missing_note" = "إن كان ذلك الـ iPhone في متناولك، فعيّن عليه كلمة مرور في «كلمة المرور ورمز PIN»، ثم صدّر الملف الشخصي وانقل الملف إلى هنا.";
-"air_signin_key_missing_short" = "لا مفتاح له على هذا الـ iPhone";
+/* Stage 5: a profile whose key is not on this device */
+"air_signin_key_missing" = "كان هذا الملف الشخصي يُفتح دون كلمة مرور، بمفتاح الجهاز الذي أُنشئ عليه. هذا المفتاح غير موجود على هذا الجهاز، لذلك لن يُفتح الملف الشخصي هنا.";
+"air_signin_key_missing_note" = "إن كان ذلك الجهاز في متناولك، فعيّن عليه كلمة مرور في «كلمة المرور ورمز PIN»، ثم صدّر الملف الشخصي وانقل الملف إلى هنا.";
+"air_signin_key_missing_short" = "لا مفتاح له على هذا الجهاز";
 "air_signin_key_missing_move" = "نقل ملف شخصي";
+
+/* KHANDAQ (names, docs/NAMES.md §3.5): an own name that breaks a rule of names. */
+"own_name_not_allowed" = "يحتوي اسمك على أحرف غير مسموح بها";
+"own_name_fix" = "إصلاح";
+"own_name_banner_close" = "إغلاق";
+"own_name_not_saved" = "لم يُحفظ الاسم. حاول مرة أخرى.";
+"own_name_title" = "اسمك";
+"own_name_group_title" = "اسمك في المجموعة";
+
+/* KHANDAQ (task 15, docs/UPDATES.md section 8): the update window, the required screen and About. %@ is a version, "1.4.35 (143040)", or the name of a store. */
+"update_title" = "يتوفر تحديث جديد";
+"update_title_important" = "يتوفر تحديث مهم";
+"update_title_required" = "حدِّث Khandaq للمتابعة";
+"update_current" = "إصدارك: %@";
+"update_new" = "الإصدار الجديد: %@";
+"update_whats_new" = "ما الجديد";
+"update_more" = "المزيد على khandaq.org";
+"update_update" = "تحديث";
+"update_later" = "لاحقًا";
+"update_reason_security" = "في هذا الإصدار مشكلة أمنية خطيرة. حدِّث التطبيق لتبقى محادثاتك آمنة.";
+"update_reason_compatibility" = "لم يعد هذا الإصدار يعمل مع إصدارات Khandaq الحالية. حدِّث التطبيق لتبقى على تواصل.";
+"update_busy" = "يمكنك التحديث بعد انتهاء المكالمة أو التسجيل الصوتي أو نقل الملفات.";
+"update_store_failed" = "تعذّر فتح %@. افتحه بنفسك وحدِّث Khandaq من هناك.";
+"update_continue" = "المتابعة الآن";
+"update_check" = "التحقق من وجود تحديثات";
+"update_auto" = "التحقق من التحديثات تلقائيًا";
+"update_checking" = "جارٍ التحقق";
+"update_latest" = "لديك أحدث إصدار";
+"update_failed" = "تعذّر التحقق. حاول مرة أخرى لاحقًا.";
+"update_offline" = "لا توجد شبكة. تحقّق مرة أخرى عند الاتصال.";
+"update_available" = "الإصدار %@ متاح";
+
+/* KHANDAQ (inbox #122): the picker of a forward to several chats (docs/DESIGN-forward-multi.md section 9). */
+"air_forward_title" = "إعادة توجيه إلى";
+"air_forward_search" = "البحث في الدردشات";
+"air_forward_none" = "لا توجد دردشة بهذا الاسم";
+"air_forward_comment_hint" = "أضف تعليقًا";
+"air_forward_send_format" = "إرسال (%d)";
+"air_forward_send_spoken" = "إرسال إلى الدردشات: %d";
+"air_forward_full" = "يمكنك اختيار 20 دردشة كحد أقصى";
+"air_forward_done_many" = "تمت إعادة التوجيه إلى الدردشات: %d";
+"air_forward_not_sent" = "لم يُرسل إلى %1$@: %2$@";
+"air_forward_deleted" = "لم تتم إعادة توجيه رسالة محذوفة";
+"air_forward_read_only" = "للقراءة فقط";
+"air_forward_files_away" = "لا يمكن إعادة توجيه ملفات ليست على هذا الجهاز بعد";
+"air_msg_save_to_saved" = "حفظ في «الرسائل المحفوظة»";
+"air_msg_saved_to_saved" = "تم الحفظ في «الرسائل المحفوظة»";
+"air_file_save" = "حفظ على الهاتف";
+"air_file_export_title" = "حفظ نسخة على الهاتف؟";
+"air_file_export_message" = "تُحفظ النسخة خارج Khandaq وهي غير مشفرة.";
+"air_file_export_action" = "حفظ";
+
+/* KHANDAQ (task 18, I3): the lock over the vault, its waits and a PIN change (docs/DESIGN-spaces.md 7). */
+"air_lock_enter_password" = "أدخل كلمة المرور";
+"air_lock_wrong_password" = "كلمة المرور غير صحيحة.";
+"air_lock_wait" = "محاولات كثيرة. حاول مرة أخرى بعد %@.";
+"air_lock_no_answer" = "لم يستجب مخزن المفاتيح في الجهاز. حاول مرة أخرى.";
+"air_lock_cannot_use_pin" = "لا يمكن استخدام رمز PIN هذا. اختر رمزًا آخر.";
+"air_lock_cannot_use_password" = "لا يمكن استخدام كلمة المرور هذه. اختر كلمة أخرى.";
+"air_lock_not_written" = "لم يُكتب شيء. حاول مرة أخرى.";
+"air_space_create" = "إنشاء مساحة ثانية";
+"air_space_create_detail" = "محادثاتها وجهات اتصالها ومعرّف Khandaq الخاص بها، ويفتحها رمز PIN خاص بها على شاشة القفل نفسها.";
+"air_space_replace_warning" = "سيؤدي هذا إلى مسح أي مساحة أخرى على هذا الجهاز، مع محادثاتها وجهات اتصالها وملفاتها وإعداداتها. لن تتأثر مساحتك الحالية.";
+"air_space_create_verb" = "متابعة";
+"air_space_new_pin" = "رمز PIN للمساحة الثانية";
+"air_space_new_pin_note" = "عند كتابته على شاشة القفل يفتح المساحة الثانية. يجب أن يختلف عن رمز PIN لهذه المساحة.";
+"air_space_created" = "المساحة الثانية جاهزة. اقفل Khandaq وأدخل رمز PIN الخاص بها لفتحها.";
+"air_space_delete" = "حذف هذه المساحة";
+"air_space_delete_detail" = "تُمسح محادثاتها وجهات اتصالها وملفاتها وإعداداتها، ويعود Khandaq إلى مساحتك الأخرى مقفلًا.";
+"air_space_delete_warning" = "سيؤدي هذا إلى مسح هذه المساحة، مع محادثاتها وجهات اتصالها وملفاتها وإعداداتها. لن تتأثر مساحتك الأخرى.";
+"air_space_delete_verb" = "حذف";
+"air_space_lock_off_question" = "إيقاف القفل؟";
+"air_space_lock_off_verb" = "إيقاف";
+"air_space_biometric" = "فتح هذه المساحة بالقياسات الحيوية";
+"air_space_biometric_warning" = "أي شخص يستطيع فتح قفل هذا الهاتف بوجهك أو ببصمة إصبعك سيفتح هذه المساحة، وسيرى أنها موجودة.";
+"air_space_biometric_verb" = "تشغيل";
+"air_lock_change_pin" = "تغيير رمز PIN";
+"air_lock_current_pin" = "أدخل رمز PIN الحالي";
+"air_lock_new_pin" = "رمز PIN الجديد";
+"air_lock_changed" = "تم تغيير القفل.";
+/* KHANDAQ (SEC-01, docs/DESIGN-spaces.md 6, 7.2, 13.3): PIN or password, erasing after ten wrong tries and the tries left, Forgot password?, a lock that takes a password. */
+"air_lock_format_row" = "رمز PIN أو كلمة المرور";
+"air_lock_format_six" = "%ld أرقام";
+"air_lock_format_four" = "%ld أرقام";
+"air_lock_format_password" = "كلمة المرور";
+"air_lock_format_title" = "التغيير إلى: %@";
+"air_lock_format_message" = "ستحصل على مفتاح استرداد جديد، ولن يفتح أي مفتاح سابق أي شيء.";
+"air_lock_change" = "تغيير";
+"air_lock_change_password" = "تغيير كلمة مرور القفل";
+"air_lock_new_password" = "كلمة المرور الجديدة";
+"air_lock_repeat_password" = "أعد إدخال كلمة المرور";
+"air_lock_password_mismatch" = "كلمتا المرور غير متطابقتين. عيّنها من جديد.";
+"air_lock_forgot_password" = "نسيت كلمة المرور؟";
+"air_lock_set_password" = "تعيين كلمة مرور";
+"air_lock_current_password" = "أدخل كلمة المرور الحالية";
+"air_lock_erase_after_ten" = "المسح بعد %ld محاولات خاطئة";
+"air_lock_erase_after_ten_detail" = "بعد عشر محاولات خاطئة متتالية يُمسح كل ما يحفظه Khandaq على هذا الجهاز.";
+"air_lock_remaining" = "المحاولات المتبقية قبل مسح كل شيء على هذا الجهاز: %ld.";
+
+/* KHANDAQ (task 25): the words of a notification (PushPreviewText, the push extension and the app alike); the marks before them stay in the code. {e} is the emoji of a reaction, {b} the words reacted to. */
+"push_preview_new_message" = "رسالة جديدة";
+"push_preview_new_reaction" = "تفاعل جديد";
+"push_preview_new_file" = "ملف جديد";
+"push_preview_voice" = "رسالة صوتية";
+"push_preview_video" = "فيديو";
+"push_preview_photo" = "صورة";
+"push_preview_file" = "ملف";
+"push_preview_reacted_text" = "تفاعل {e} مع «{b}»";
+"push_preview_reacted_voice" = "تفاعل {e} مع رسالتك الصوتية";
+"push_preview_reacted_video" = "تفاعل {e} مع الفيديو الخاص بك";
+"push_preview_reacted_photo" = "تفاعل {e} مع صورتك";
+"push_preview_reacted_file" = "تفاعل {e} مع ملفك";
+"push_preview_reacted_message" = "تفاعل {e} مع رسالتك";
+"push_preview_location" = "الموقع";
+"push_preview_reacted_location" = "تفاعل {e} مع موقعك";
+"push_preview_emoji_hidden" = "رمز تعبيري مخفي";
+/* What an album holds, and its title: in a notification, over the album, and in the quote of a reply to it, which travels (written in English by a device in a language other than en, ru, ar and zh). */
+"push_album_photos" = "%d صورة";
+"push_album_videos" = "%d فيديو";
+"push_album_holds_format" = "%1$@، %2$@";
+"push_album_title_format" = "ألبوم: %@";
+
+/* KHANDAQ (names, docs/NAMES.md 3.2 and 5.2; task 25): what a name that breaks a rule is told (name_error_<code>, the codes of tools/names/name_vectors.json; {remove}, {max}, {char} and {word} are put in, a text bidi-isolated), and the label of a key whose owner has no name (name_fallback_*, followed by " #" and the key's last 6 hex digits). */
+"name_error_empty" = "أدخل اسمًا.";
+"name_error_too_long" = "الاسم طويل جدًا. اختصره بمقدار {remove} حرف.";
+"name_error_markup" = "لا يُسمح بـ HTML أو الشيفرة في الاسم. استخدم الحروف والأرقام فقط.";
+"name_error_digit" = "لا يُسمح بهذا الرمز العددي في الاسم: «{char}». استخدم الحروف والأرقام العادية.";
+"name_error_punctuation" = "يمكن وضع الشرطة أو الفاصلة العليا بين حرفين فقط، ولا يُسمح بعلامات ترقيم أخرى: «{char}».";
+"name_error_symbol" = "لا يُسمح بالرموز في الاسم: «{char}». استخدم الحروف والأرقام فقط.";
+"name_error_emoji" = "لا يُسمح بالرموز التعبيرية في الاسم. احذفها.";
+"name_error_space" = "افصل بين الكلمات بمسافة عادية فقط، دون علامات جدولة أو أسطر جديدة.";
+"name_error_double_space" = "استخدم مسافة واحدة فقط بين الكلمات.";
+"name_error_invisible" = "يحتوي الاسم على أحرف غير مرئية. احذفها أو اكتب الاسم من جديد.";
+"name_error_unsupported" = "يحتوي الاسم على حرف غير مدعوم. اكتب الاسم من جديد.";
+"name_error_mark_without_letter" = "يجب أن تأتي علامة النبر أو التشكيل بعد حرف.";
+"name_error_too_many_marks" = "علامات كثيرة جدًا على حرف واحد: أبقِ {max} علامات مختلفة على الأكثر.";
+"name_error_compat_char" = "استخدم الحروف والأرقام العادية بدلًا من المزخرفة: «{char}».";
+"name_error_mixed_script" = "الكلمة «{word}» تمزج بين أبجديات مختلفة. اكتب كل كلمة بأبجدية واحدة.";
+"name_error_no_letter" = "يجب أن يحتوي الاسم على حرف واحد على الأقل.";
+"name_error_mixed_digits" = "في الاسم أرقام من أنظمة كتابة مختلفة: «{char}». اكتب كل الأرقام بالشكل نفسه.";
+"name_error_username_space" = "لا يمكن أن يحتوي اسم المستخدم على مسافات.";
+"name_fallback_member" = "عضو";
+"name_fallback_contact" = "جهة اتصال";
+
+/* KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 8): video messages, the circles */
+"video_message_label" = "رسالة فيديو";
+"video_message_list_format" = "رسالة فيديو، %@";
+"video_message_record" = "تسجيل رسالة فيديو";
+"voice_message_record" = "تسجيل رسالة صوتية";
+"video_message_switch_to_video" = "التبديل إلى رسائل الفيديو";
+"video_message_switch_to_voice" = "التبديل إلى الرسائل الصوتية";
+"video_message_slide_to_cancel" = "اسحب للإلغاء";
+"video_message_switch_camera" = "تبديل الكاميرا";
+"video_message_stop" = "إيقاف";
+"video_message_access" = "يحتاج Khandaq إلى الكاميرا والميكروفون لتسجيل رسالة فيديو.";
+"video_message_failed" = "تعذّر تسجيل رسالة الفيديو.";
+"video_message_spoken_from_format" = "رسالة فيديو، %1$@، من %2$@";
+"video_message_not_played" = "لم يُشاهَد بعد";
+"video_message_mirror_setting" = "رسائل الفيديو كما في المرآة";
+"video_message_mirror_setting_note" = "تُرسل رسائل الفيديو من الكاميرا الأمامية معكوسة كما ترى نفسك أثناء التسجيل. وتظهر الكتابة خلفك عندئذٍ مقلوبة.";
+
+/* KHANDAQ (task 29, docs/PLAY-NEXT.md section 10): said to a screen reader when the next voice note or circle starts by itself. */
+"play_next_voice_spoken" = "الرسالة الصوتية التالية";
+"play_next_circle_spoken" = "رسالة الفيديو التالية";
+
+/* GRP-10 (docs/GROUP-SETTINGS.md section 4, rules 6 and 9): an invitation to a group with a password, Enter password after a refusal for it, and the line while the join by the group's ID waits. */
+"air_invite_join_password" = "الانضمام بكلمة مرور";
+
+"air_group_password_if_set" = "إن عيّنها المؤسس";
+
+"air_group_enter_password" = "أدخل كلمة المرور";
+
+"air_group_rejoin_new_member" = "ستنضم إلى المجموعة من جديد كعضو جديد: يبقى السجل على هذا الجهاز، أما دورك في المجموعة فلا يبقى.";
+
+"air_group_ask_inviter_format" = "إن لم تُفتح المجموعة، فاطلب من %@ أن يدعوك من جديد.";
+
+"air_group_ask_member" = "إن لم تُفتح المجموعة، فاطلب من أحد الأعضاء أن يدعوك من جديد.";
+
+/* X-1 (docs/MESSAGE-MENU.md section 5): the menu of a chat's row, Invite to group (To new group, then each group; %@ is the group's name, then that item for a group the contact is in already) and Copy Group ID; Delete of a group (docs/GROUP-SETTINGS.md section 8, rule 5), %@ the group's name. */
+"air_menu_invite_to_group" = "دعوة لمجموعة";
+
+"air_menu_invite_new_group" = "إلى مجموعة جديدة";
+
+"air_menu_invite_to_group_format" = "إضافة إلى مجموعة '%@'";
+
+"air_menu_invite_already_member_format" = "%@ (في المجموعة بالفعل)";
+
+"air_menu_copy_group_id" = "نسخ معرّف المجموعة";
+
+"air_group_delete_title_format" = "حذف %@؟";
+
+"air_group_delete_message" = "تُحذف المجموعة ورسائلها وملفاتها من هذا الجهاز. وإن كنت ما زلت فيها فستغادرها.";
+
+/* KHANDAQ (PRF-02, docs/PROFILE-BACKUP.md section 8): Export profile's encrypted backup and its restore. */
+"air_backup_export_line" = "تنقل النسخة الاحتياطية المشفرة الملف الشخصي كله مع محادثاته وملفاته، وتحميها كلمة مرور تختارها. أما ملف ‎.tox فينقل معرّفك وجهات اتصالك فقط، للانتقال إلى تطبيق Tox آخر.";
+"air_backup_make" = "إنشاء نسخة احتياطية مشفرة";
+"air_backup_export_tox" = "تصدير ملف ‎.tox";
+"air_backup_title" = "نسخة احتياطية مشفرة";
+"air_backup_warning" = "تحمي كلمة المرور هذه ملفك الشخصي بالكامل: الرسائل والوسائط والهوية. إذا فقدتها فلن يمكن فتح النسخة الاحتياطية، ولا توجد طريقة لاستعادتها.";
+"air_backup_password" = "كلمة مرور النسخة الاحتياطية";
+"air_backup_repeat" = "تأكيد كلمة المرور";
+"air_backup_include_files_format" = "تضمين الملفات (%@)";
+"air_backup_include_files_note" = "صور ومقاطع فيديو ورسائل صوتية وملفات كل محادثة موجودة على هذا الجهاز.";
+"air_backup_include_photos_format" = "تضمين صوري (%@)";
+"air_backup_choose_place" = "اختيار مكان الحفظ";
+"air_backup_creating" = "جاري إنشاء نسخة احتياطية مشفرة";
+"air_backup_created" = "تم إنشاء النسخة الاحتياطية.";
+"air_backup_no_space" = "لم تُنشأ النسخة الاحتياطية: لا توجد مساحة كافية في المكان الذي كانت ستُحفظ فيه.";
+"air_backup_not_written" = "لم تُنشأ النسخة الاحتياطية: تعذّرت كتابة الملف هناك.";
+"air_restore_title" = "استعادة النسخة الاحتياطية";
+"air_restore_open" = "فتح";
+"air_restore_question" = "استعادة هذه النسخة الاحتياطية؟";
+"air_restore_summary_format" = "أُنشئت في %1$@ على %2$@: %3$@، %4$@ (%5$@).";
+"air_restore_chats" = "%d محادثة";
+"air_restore_files" = "%d ملف";
+"air_restore_newer_messages" = "تُركت %d رسالة من نوع أحدث.";
+"air_restore_beside" = "تُضاف كملف شخصي مستقل؛ وتبقى الملفات الشخصية الموجودة هنا.";
+"air_restore_on_computer" = "حاسوب";
+"air_restore_verb" = "استعادة";
+"air_restore_same_id" = "هذا الملف الشخصي موجود بالفعل على هذا الجهاز. هل تستبدله بالنسخة الاحتياطية؟";
+"air_restore_replace" = "استبدال";
+"air_restore_running" = "جاري استعادة النسخة الاحتياطية";
+"air_restore_done" = "تمت استعادة الملف الشخصي.";
+"air_restore_look_newer" = "لم يُستعد مظهرك: أُنشئ بإصدار أحدث من Khandaq.";
+"air_restore_no_files" = "بعض الملفات لم تكن في النسخة الاحتياطية؛ تظهر على أنها غير موجودة على هذا الجهاز.";
+"air_restore_android_v1" = "أُنشئت هذه النسخة الاحتياطية بإصدار أقدم من Khandaq على Android. استعِدها على Android، ثم أنشئ هناك نسخة احتياطية جديدة.";
+"air_restore_newer" = "أُنشئت هذه النسخة الاحتياطية بإصدار أحدث من Khandaq. حدّث التطبيق أولًا.";
+"air_restore_damaged" = "النسخة الاحتياطية تالفة ولا يمكن استعادتها.";
+"air_restore_no_room_format" = "لا توجد مساحة كافية: تحتاج النسخة الاحتياطية إلى %1$@، والمتاح %2$@.";
+
+/* auto-delete (docs/AUTO-DELETE.md 9): the row of a chat with a person, its choices, and the default under Settings > Privacy */
+"air_autodelete_title" = "الحذف التلقائي للرسائل";
+
+/* auto-delete: the row of our own timer in a group's settings */
+"air_autodelete_title_own" = "الحذف التلقائي لرسائلي";
+
+/* auto-delete: the value of no timer */
+"air_autodelete_off" = "متوقف";
+
+/* auto-delete: the choice that opens the longer list of periods */
+"air_autodelete_other" = "مدة أخرى";
+
+/* auto-delete: a period of 365 days */
+"air_autodelete_year" = "سنة واحدة";
+
+/* auto-delete: the line under the menu of a message: %@ the time left, a period's name ("6 days") */
+"air_autodelete_remaining" = "المتبقي حتى الحذف: %@";
+
+/* auto-delete: what a screen reader says of the small timer at the picture of a chat's header: %@ a period's name */
+"air_autodelete_spoken" = "الحذف التلقائي: %@";
+
+/* auto-delete: the note under the choices of a chat with a person */
+"air_autodelete_note_person" = "ينطبق على الرسائل الجديدة في هذه المحادثة لديكما كليكما. تبقى الرسائل المرسلة سابقًا.";
+
+/* auto-delete: the note under the choices of our own timer in a group */
+"air_autodelete_note_own" = "ينطبق على الرسائل التي ترسلها في هذه المجموعة من الآن فصاعدًا، لدى كل الأعضاء. تبقى الرسائل المرسلة سابقًا.";
+
+/* auto-delete: the note under every list of choices */
+"air_autodelete_note_old" = "الإصدارات القديمة من Khandaq وتطبيقات Tox الأخرى تحتفظ بالرسائل.";
+
+/* auto-delete: our change has not reached the person yet: %@ the person's name */
+"air_autodelete_waiting" = "سيصل هذا التغيير إلى %@ عندما يكون متصلًا.";
+
+/* auto-delete: the person's app took no timer: %@ the person's name */
+"air_autodelete_unsupported" = "تطبيق %@ لا يدعم الحذف التلقائي: تبقى الرسائل على جهازه.";
+
+/* auto-delete: the note of the default timer under Settings > Privacy */
+"air_autodelete_default_note" = "ينطبق على المحادثات الجديدة مع شخص وعلى رسائلك في المجموعات التي تنشئها أو تنضم إليها. تبقى محادثاتك الحالية كما هي.";
+
+/* auto-delete: under the default timer, makes it the timer of the chats chosen */
+"air_autodelete_apply" = "تطبيق على المحادثات";
+
+/* auto-delete: a service line: %@ a period's name */
+"air_autodelete_line_our_set" = "فعّلتَ الحذف التلقائي للرسائل: %@.";
+
+/* auto-delete: a service line */
+"air_autodelete_line_our_off" = "أوقفتَ الحذف التلقائي.";
+
+/* auto-delete: a service line: %@ a period's name */
+"air_autodelete_line_our_default" = "يُطبَّق هنا مؤقتك الافتراضي: %@. تُحذف الرسائل الجديدة بعد هذه المدة من إرسالها.";
+
+/* auto-delete: a service line: %1$@ the person's name, %2$@ a period's name */
+"air_autodelete_line_their_set" = "فعّل %1$@ الحذف التلقائي للرسائل: %2$@.";
+
+/* auto-delete: a service line: %@ the person's name */
+"air_autodelete_line_their_off" = "أوقف %@ الحذف التلقائي.";
+
+/* auto-delete: a service line: %1$@ the person's name, %2$@ a period's name */
+"air_autodelete_line_their_default" = "فعّل %1$@ الحذف التلقائي للمحادثات الجديدة: %2$@. تُحذف الرسائل الجديدة هنا بعد هذه المدة من إرسالها.";
+
+/* auto-delete: a service line of our own timer in a group: %@ a period's name */
+"air_autodelete_line_own_set" = "الحذف التلقائي لرسائلك في هذه المجموعة: %@ بعد الإرسال.";
+
+/* auto-delete: a service line of our own timer in a group */
+"air_autodelete_line_own_off" = "أوقفتَ الحذف التلقائي لرسائلك في هذه المجموعة.";
+
+/* auto-delete: a service line of our own timer in a group: %@ a period's name */
+"air_autodelete_line_own_default" = "يُطبَّق هنا مؤقتك الافتراضي: %@. تُحذف رسائلك في هذه المجموعة بعد هذه المدة من إرسالها.";
+
+/* auto-delete: a period of %d minutes (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_minutes" = "%d دقيقة";
+
+/* auto-delete: a period of %d hours (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_hours" = "%d ساعة";
+
+/* auto-delete: a period of %d days (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_days" = "%d يوم";
+
+/* auto-delete: a period of %d weeks (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_weeks" = "%d أسبوع";
+
+/* auto-delete: a period of %d months (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_months" = "%d شهر";
+
+/* auto-delete: after a restore, how many messages had ended (the forms are in Localizable.stringsdict; this is its other form) */
+"air_autodelete_restored" = "كانت قد حُذفت %d رسالة تلقائيًا.";

@@ -12,6 +12,7 @@
         "--socket=x11",
         "--share=ipc",
         "--talk-name=org.kde.StatusNotifierWatcher",
+        "--system-talk-name=org.freedesktop.login1",
         "--filesystem=xdg-desktop",
         "--filesystem=xdg-documents",
         "--filesystem=xdg-download",
@@ -80,6 +81,19 @@
                 {
                     "type": "dir",
                     "path": "/src/libsodium"
+                }
+            ]
+        },
+        {
+            "name": "speexdsp",
+            "config-opts": [
+                "--disable-static",
+                "--disable-examples"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "/src/speexdsp"
                 }
             ]
         },

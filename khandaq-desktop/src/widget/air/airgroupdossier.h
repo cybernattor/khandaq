@@ -21,14 +21,19 @@
 
 #include "src/model/air/airgroup.h"
 #include "src/model/air/airlocalstore.h"
+#include "src/widget/air/airgroupsetup.h"
 #include "src/widget/air/airpanels.h"
 
 #include <QHash>
+#include <QPixmap>
 #include <QSet>
+#include <QTimer>
 #include <QVector>
 
+class AirAttachmentsPanel;
 class AirButton;
 class AirInviteList;
+class AirNameCheck;
 class AirMemberRow;
 class AirSwitch;
 class AirTextField;
@@ -57,17 +62,45 @@ struct AirGroupInfo
     Air::GroupVoice voice = Air::GroupVoice::All;
     Air::GroupPrivacy privacy = Air::GroupPrivacy::InviteOnly;
     /**
+     * KHANDAQ (GRP-10, docs/GROUP-SETTINGS.md section 6, rule 6): whether this device has the
+     * group's shared state. Before it synced toxcore holds a default, not the group's privacy:
+     * the key is not shown or shared then, and Who can join says that it waits for the group.
+     */
+    bool privacyKnown = true;
+    /**
      * KHANDAQ (inbox #13, 27.11): the topic lock, on as toxcore makes a group: with selfRole, it
      * says whether you may rename the group (Air::canRenameGroup).
      */
     bool topicLocked = true;
+    /** KHANDAQ (parity GRP-05): what the founder changes; the role and voice come from here. */
+    AirGroupSetupInfo setup;
+    /**
+     * KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rule 2): a group we left and kept the history
+     * of: the dossier shows its name, its key (privacy says whether it shared it) and the members this
+     * device saw last, whose rows open nothing, with Delete in place of Leave the group.
+     */
+    bool left = false;
+    /** KHANDAQ (parity GRP-06): how many system messages the conversation has here. */
+    int systemMessages = 0;
+    /**
+     * KHANDAQ (UX-1, 03.12.2026): the state of our own node. While it is not online
+     * (Air::nodeOnline) nothing of the members' presence is known: the head says the state of our
+     * node, as the header of the conversation does, the members their roles alone, and nobody
+     * gets a message now (head-and-field, "Our own node is off or connecting").
+     */
+    Air::NetworkState network = Air::NetworkState::Direct;
     /** Everyone in the group, you included, in the order of the roster. */
     QVector<Air::GroupMember> members;
     /** The keys of the members whose messages come without a notification. */
     QSet<QString> mutedMembers;
     /** The keys of the members whose messages and voice this device does not show. */
     QSet<QString> hiddenMembers;
-    bool muted = false;
+    /**
+     * KHANDAQ (10.12.2026, docs/SOUNDS.md rule 11): the group's muted_until and its own sound, which
+     * the line under Mute notifications says (AirMuteMenu::stateText).
+     */
+    qint64 mutedUntil = 0;
+    QString chatSound;
     /** The contacts the Invite list offers. */
     QVector<Air::InviteCandidate> candidates;
     /**
@@ -75,6 +108,16 @@ struct AirGroupInfo
      * contact behind each (Air::LocalStore::MemberContact), whose whole ID may be known.
      */
     QHash<QString, Air::LocalStore::MemberContact> memberContacts;
+    /**
+     * KHANDAQ (inbox #81): the photos of those contacts, by the member's key, which their rows
+     * show; a member without one keeps the initials.
+     */
+    QHash<QString, QPixmap> memberPhotos;
+    /**
+     * KHANDAQ (task 16, stage 3, part 2): the value of the row Wallpaper, the group's own wallpaper
+     * by the names of the row of Appearance, or Same as all chats (AirWallpaperPage::chatValueOf).
+     */
+    QString wallpaper;
 };
 
 /**
@@ -84,8 +127,12 @@ struct AirGroupInfo
  * a message now (or the members, while you may not write), by role and online first, with a search
  * from 20 members; the group key with Copy, Invite and QR and who can join; notifications; Leave
  * the group with its consequence. A member's row opens what may be done to them, each asked once.
+ * KHANDAQ (inbox #105): of an open group the members are all this device has seen; in every group
+ * the ones not seen for long stand at the end, under a heading of their own.
  * A group by invitation only shows no key, only that members join by invitation, and Invite; the
  * founder alone has the switch that opens it to anyone with the key (asked once) or closes it.
+ * KHANDAQ (parity GRP-05): under it, who can write, who renames the group, its password and its
+ * member limit (AirGroupSetup).
  */
 class AirGroupDossier : public AirFoldPanel
 {
@@ -94,19 +141,57 @@ public:
     explicit AirGroupDossier(QWidget* parent);
     ~AirGroupDossier() override;
 
+    /**
+     * KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rule 1): the question of Leave the group, over
+     * the window of anchor, from the dossier and from the menu of the group's row: "Leave %1?" with
+     * name, what leaving means for a group open to anyone with its key or by invitation only, then
+     * Leave and keep the history and Leave and delete the history in the danger colours, and Cancel,
+     * which Enter and Esc choose. onLeave runs with whether the history stays.
+     */
+    static AirDialog* askLeave(QWidget* anchor, const QString& name, bool open,
+                               std::function<void(bool keepHistory)> onLeave);
+    /** KHANDAQ (GRP-19, section 8, rule 5): "Delete %1?", what goes, Delete and Cancel. */
+    static AirDialog* askDelete(QWidget* anchor, const QString& name, std::function<void()> onDelete);
+
     void setInfo(const AirGroupInfo& info);
     const AirGroupInfo& groupInfo() const;
     /**
+     * KHANDAQ (parity MSG-14, 02.12.2026): the panel "Files" of the history section opens over the
+     * dossier, as on iOS; the chat tells it where its files come from.
+     */
+    AirAttachmentsPanel* attachments() const;
+    /**
      * The menu of one member at globalPos: under their row here, and under their name in the
-     * transcript (KHANDAQ 0.2.58). Write privately; Add to contacts, or Open the conversation and
-     * Copy ID for a member who is a contact (KHANDAQ 26.11.2026: their key in the group adds
-     * nobody, so it is shown and copied in their private messages); Mute or Unmute, Hide or Show,
-     * then what your role may do to theirs, each asked once. groupInfo says your role, whom you
-     * muted or hid and who are contacts. A member who is not in the group now (present false) gets
-     * what a key still allows: Mute and Hide, and the conversation of a contact.
+     * transcript (KHANDAQ 0.2.58). KHANDAQ (GRP-02, docs/GROUP-SETTINGS.md section 7, rule 2): the
+     * items of Air::memberItems in their order, the role items and Remove after a separator and
+     * each asked once; a menu with no item does not open. groupInfo says your role, whom you muted
+     * or hid and who are contacts. A member who is not in the group now (present false), or whom
+     * toxcore does not list now (Air::GroupMember::listed false, KHANDAQ inbox #50), gets what a
+     * key still allows: never a private message, a role or Remove.
      */
     void showMemberMenu(const Air::GroupMember& member, const QPoint& globalPos,
                         const AirGroupInfo& groupInfo, bool present = true);
+    /**
+     * KHANDAQ (GRP-02): what the menu of a member reads of them (Air::MemberFacts): toxcore lists
+     * them while present and listed, their key, whether they are a contact (groupInfo.memberContacts)
+     * with an ID known, whether this device mutes or hides them, the name they gave themselves, their
+     * role and ours.
+     */
+    static Air::MemberFacts memberFacts(const Air::GroupMember& member, const AirGroupInfo& groupInfo,
+                                        bool present);
+    /**
+     * KHANDAQ (GRP-02): what an item of the member's menu does, from their menu or their own page:
+     * a role item or Remove asks once, Copy ID copies, What is this bot? opens its window, Key and
+     * link asks for the member's page (memberPageRequested), the others go by the signals below.
+     */
+    void runMemberItem(const Air::GroupMember& member, Air::MemberItem item,
+                       const AirGroupInfo& groupInfo);
+    /**
+     * KHANDAQ (names, 30.11.2026, NAMES.md §3.5): Fix of the name band for our name here, kept from
+     * before the name rules: the field takes that name as the rules clean it, and the error of the
+     * name under it (of the empty field when nothing is left). Nothing is asked until Enter.
+     */
+    void offerSelfNameFix();
 #ifdef KHANDAQ_SCREENSHOT_HOOK
     /** Test builds only: the question before an action on a member, as their menu asks it. */
     void askForShots(const Air::GroupMember& member, Air::MemberAction action);
@@ -114,9 +199,18 @@ public:
 
 signals:
     void renameRequested();
-    void muteChanged(bool muted);
-    /** Leaving was confirmed. */
-    void leaveRequested();
+    /**
+     * KHANDAQ (10.12.2026, docs/SOUNDS.md rule 11): Mute notifications was clicked; the group opens
+     * its menu, the one of the list and of the bell (AirMuteMenu), at globalPos.
+     */
+    void notificationsMenuRequested(const QPoint& globalPos);
+    /**
+     * Leaving was confirmed. KHANDAQ (GRP-19): keepHistory, Leave and keep the history; else the group
+     * goes from this device with its history (section 8, rule 3).
+     */
+    void leaveRequested(bool keepHistory);
+    /** KHANDAQ (GRP-19, section 8, rule 5): Delete of a group we left was confirmed. */
+    void deleteRequested();
     /** A change of role or a removal was confirmed. */
     void memberActionRequested(const Air::GroupMember& member, Air::MemberAction action);
     void writePrivatelyRequested(const Air::GroupMember& member);
@@ -125,13 +219,34 @@ signals:
     /** KHANDAQ (26.11.2026): "Open the conversation" with the contact a member is. */
     void openContactRequested(const QString& contactKey);
     void memberMuteRequested(const Air::GroupMember& member, bool muted);
+    /** KHANDAQ (GRP-02, rule 5): Key and link: the chat opens the member's own page. */
+    void memberPageRequested(const Air::GroupMember& member);
     void memberHideRequested(const Air::GroupMember& member, bool hidden);
     void inviteRequested(const QVector<Air::InviteCandidate>& chosen);
     /** The founder chose who can join; the switch shows the change once setInfo brings it. */
     void privacyChangeRequested(Air::GroupPrivacy privacy);
+    /** KHANDAQ (parity GRP-05): the changes of AirGroupSetup, shown once setInfo brings them. */
+    void voiceChangeRequested(Air::GroupVoice voice);
+    void topicLockChangeRequested(bool locked);
+    void passwordChangeRequested(const QString& password);
+    void peerLimitChangeRequested(int limit);
+    /** KHANDAQ (inbox #137, 04.12.2026): AirGroupSetup::newMemberHistoryChosen. */
+    void newMemberHistoryChosen(const QByteArray& groupChatId, bool visible);
+    /** KHANDAQ (task 31): AirGroupSetup::autoDeleteMenuRequested. */
+    void autoDeleteMenuRequested(const QPoint& globalPos);
+    /** KHANDAQ (parity GRP-05): "Enter password" on a group that refused ours. */
+    void passwordAsked();
+    /** KHANDAQ (parity GRP-06): each asked once; clearing folds the dossier. */
+    void clearHistoryRequested();
+    /** KHANDAQ (task 16, stage 3, part 2): Wallpaper was clicked; the dossier is closing. */
+    void wallpaperRequested();
+    void removeSystemMessagesRequested();
+    /** KHANDAQ (parity MSG-14): a file of Attachments was opened, as from the transcript. */
+    void fileOpenRequested(const QString& path);
     /**
      * KHANDAQ (beta feedback 2026-11-22): a new name of ours in this group was typed, trimmed and
-     * never empty; the field shows the one setInfo brings next.
+     * never empty; the field shows the one setInfo brings next. KHANDAQ (names, 30.11.2026): a name
+     * the name rules take, as they give it (Names::validateOwnName).
      */
     void selfNameRequested(const QString& name);
 
@@ -144,17 +259,48 @@ private:
     QVBoxLayout* section(QBoxLayout* column, QLabel** title);
     void retranslate();
     void restyle();
+    /** KHANDAQ (10.12.2026): the line under Mute notifications, as things stand now. */
+    void showMuteState();
     void refreshMembers();
+    /** KHANDAQ (inbox #81): each row shows the photo of the contact behind its member, if any. */
+    void showMemberPhotos();
+    /**
+     * KHANDAQ (inbox #52, parity with iOS 29.11): where the list of the members stands on the
+     * screen once it starts above it: the first row on the screen whose member keeps their place
+     * in the order (in next too, with the same role and presence, and old as before or not), and
+     * the top of that row on the screen. Without one the list stays scrolled as far as it was.
+     */
+    struct ListPlace
+    {
+        bool held = false;
+        Air::GroupMember member;
+        int top = 0;
+    };
+    ListPlace listPlace(const QVector<Air::GroupMember>& next) const;
+    /** Lays the rows made again out now, and scrolls the row of place back to where it stood. */
+    void keepListPlace(const ListPlace& place);
     void refreshInvite();
     void confirm(const Air::GroupMember& member, Air::MemberAction action);
+    /**
+     * KHANDAQ (GRP-02, rule 6): What is this bot?: Automated client, what such a client is with its
+     * key in this group, and Copy key.
+     */
+    void showBotInfo(const Air::GroupMember& member);
     /** Keeps what is typed within the bytes toxcore takes for a name (Air::fitEdit). */
     void keepSelfNameWithin();
     void commitSelfName();
     /** The field shows the name the group has (info.selfName). */
     void revertSelfName();
+    /** KHANDAQ (names, 30.11.2026): the note under the field says error, or its hint for none. */
+    void showSelfNameError(const QString& error);
 
     AirGroupInfo info;
     QString query;
+    /**
+     * KHANDAQ (inbox #55, parity with iOS 29.11): the search was offered while the dossier is open,
+     * and stays until it folds.
+     */
+    bool searchKept = false;
     QBoxLayout* columns = nullptr;
 
     AirTile* tile = nullptr;
@@ -167,26 +313,43 @@ private:
     QLabel* selfNameNote = nullptr;
     /** What the field held after the last edit, for Air::fitEdit. */
     QString typedSelfName;
+    /** KHANDAQ (names, 30.11.2026): the error under the field, empty while the name passes. */
+    AirNameCheck* selfNameCheck = nullptr;
+    QString selfNameError;
+    /** offerSelfNameFix put a name nobody typed yet in the field: leaving it asks nothing. */
+    bool selfNameFixOffered = false;
 
     QLabel* roleTitle = nullptr;
     QLabel* roleText = nullptr;
+    /** KHANDAQ (task 32, docs/COMMUNITY-HINT.md section 2): what Khandaq Community is, while we are in it. */
+    QLabel* communityTitle = nullptr;
+    QLabel* communityWords = nullptr;
 
     QLabel* membersTitle = nullptr;
     QLabel* membersNote = nullptr;
     AirTextField* search = nullptr;
     QWidget* membersHolder = nullptr;
     QVBoxLayout* membersList = nullptr;
+    /** KHANDAQ (inbox #105): over the old ones among the rows and made with them; null without. */
+    QLabel* oldTitle = nullptr;
     /** The roster the rows show now, so a refresh that changes nothing keeps them. */
     QVector<Air::GroupMember> shownMembers;
+    /** KHANDAQ (UX-1, 03.12.2026): whether the rows shown say presence (AirGroupInfo::network). */
+    bool shownPresence = true;
+    /** KHANDAQ (GRP-19): the rows shown are of a group we left, and open nothing. */
+    bool shownLeft = false;
 
     QLabel* keyTitle = nullptr;
     QLabel* keyText = nullptr;
     QLabel* keyHidden = nullptr;
     QLabel* privacyTitle = nullptr;
     QLabel* privacyText = nullptr;
+    /** The founder's switch with its words: shown or hidden whole. */
+    QWidget* privacyRow = nullptr;
     QLabel* privacySwitchLabel = nullptr;
     AirSwitch* privacySwitch = nullptr;
     QLabel* privacyNote = nullptr;
+    AirGroupSetup* setup = nullptr;
     AirButton* copyButton = nullptr;
     AirButton* inviteButton = nullptr;
     AirButton* qrButton = nullptr;
@@ -198,10 +361,19 @@ private:
     AirButton* cancelInvites = nullptr;
     QLabel* inviteWhy = nullptr;
 
+    QLabel* historyTitle = nullptr;
+    AirButton* filesButton = nullptr;
+    AirAttachmentsPanel* attachmentsPanel = nullptr;
+    AirButton* systemButton = nullptr;
+    AirButton* clearButton = nullptr;
+    QLabel* historyNote = nullptr;
     QLabel* notifyTitle = nullptr;
-    QLabel* muteLabel = nullptr;
-    AirSwitch* muteSwitch = nullptr;
+    AirButton* muteButton = nullptr;
     QLabel* mutedNote = nullptr;
+    /** The line says it again when a mute for a time ends, for which nothing else runs. */
+    QTimer muteEnds;
+    QLabel* wallpaperTitle = nullptr;
+    AirButton* wallpaperButton = nullptr;
 
     AirButton* leaveButton = nullptr;
     QLabel* leaveNote = nullptr;
@@ -224,7 +396,9 @@ public:
     void showMember(const QString& name, const QString& peerKey);
     /**
      * KHANDAQ (26.11.2026): whether the member is our contact too: the panel then offers "Open the
-     * conversation" in place of "Add to contacts".
+     * conversation" in place of "Add to contacts". KHANDAQ (GRP-02): and their key in the group,
+     * its sentence and Copy key are left out (DESIGN-contact-ids.md section 2): a contact is a
+     * confirmed link (docs/DESIGN-group-member-proof.md section 6).
      */
     void setContact(bool contact);
     QString peerKey() const;
@@ -283,4 +457,6 @@ private:
     AirButton* copyKeyButton = nullptr;
     AirButton* contactButton = nullptr;
     bool contact = false;
+    /** KHANDAQ (GRP-02): the key, its sentence and Copy key while the member is not a contact. */
+    void showKeyBox();
 };

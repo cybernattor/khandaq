@@ -35,6 +35,70 @@
 <context>
     <name>Air</name>
     <message numerus="yes">
+        <source>%n chat(s)</source>
+        <comment>restoring a backup: how many chats it holds, in the line of what it holds</comment>
+        <translation>
+            <numerusform>%n chat</numerusform>
+            <numerusform>%n chats</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <comment>restoring a backup: how many files it holds, in the line of what it holds</comment>
+        <translation>
+            <numerusform>%n file</numerusform>
+            <numerusform>%n files</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) of a newer kind were left out.</source>
+        <comment>once a backup is restored: what did not come</comment>
+        <translation>
+            <numerusform>%n message of a newer kind was left out.</numerusform>
+            <numerusform>%n messages of a newer kind were left out.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) had been auto-deleted.</source>
+        <comment>once a backup is restored: messages whose auto-delete time had passed, not restored</comment>
+        <translation>
+            <numerusform>%n message had been auto-deleted.</numerusform>
+            <numerusform>%n messages had been auto-deleted.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n min ago</source>
+        <comment>contact last seen</comment>
+        <translation>
+            <numerusform>%n min ago</numerusform>
+            <numerusform>%n min ago</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n h ago</source>
+        <comment>contact last seen</comment>
+        <translation>
+            <numerusform>%n h ago</numerusform>
+            <numerusform>%n h ago</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n d ago</source>
+        <comment>contact last seen</comment>
+        <translation>
+            <numerusform>%n d ago</numerusform>
+            <numerusform>%n d ago</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) not sent yet will not be sent.</source>
+        <comment>after what clearing the history of a conversation does, when messages of ours still wait for the person: they go too, unsent</comment>
+        <translation>
+            <numerusform>%n message not sent yet will not be sent.</numerusform>
+            <numerusform>%n messages not sent yet will not be sent.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>offline for %n minute(s)</source>
         <comment>line under the name</comment>
         <translation>
@@ -104,22 +168,6 @@
         <translation>
             <numerusform>%n member</numerusform>
             <numerusform>%n members</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>All %n get it now: everyone is online</source>
-        <comment>line under the field of a group</comment>
-        <translation>
-            <numerusform>All %n get it now: everyone is online</numerusform>
-            <numerusform>All %n get it now: everyone is online</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n of %1 get it now, the rest when they come online</source>
-        <comment>line under the field of a group: %n online of %1 others</comment>
-        <translation>
-            <numerusform>%n of %1 gets it now, the rest when they come online</numerusform>
-            <numerusform>%n of %1 get it now, the rest when they come online</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -194,6 +242,94 @@
             <numerusform>%n more files</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>Delete %n message(s)?</source>
+        <comment>title of the confirmation before chosen messages are deleted</comment>
+        <translation>
+            <numerusform>Delete %n message?</numerusform>
+            <numerusform>Delete %n messages?</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n selected</source>
+        <comment>the bar of chosen messages, in place of the message field: how many are chosen</comment>
+        <translation>
+            <numerusform>%n selected</numerusform>
+            <numerusform>%n selected</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n photo(s)</source>
+        <comment>what an album holds: how many photos</comment>
+        <translation>
+            <numerusform>%n photo</numerusform>
+            <numerusform>%n photos</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n video(s)</source>
+        <comment>what an album holds: how many videos</comment>
+        <translation>
+            <numerusform>%n video</numerusform>
+            <numerusform>%n videos</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n min</source>
+        <comment>time left of a file that moves, in minutes; short, as 5 min</comment>
+        <translation>
+            <numerusform>%n min</numerusform>
+            <numerusform>%n min</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n h</source>
+        <comment>time left of a file that moves, in hours; short, as 1 h; minutes follow it</comment>
+        <translation>
+            <numerusform>%n h</numerusform>
+            <numerusform>%n h</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n minute(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n minute</numerusform>
+            <numerusform>%n minutes</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n hour(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n hour</numerusform>
+            <numerusform>%n hours</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n day(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n day</numerusform>
+            <numerusform>%n days</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n week(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n week</numerusform>
+            <numerusform>%n weeks</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n month(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n month</numerusform>
+            <numerusform>%n months</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>GroupWidget</name>
@@ -203,26 +339,6 @@
         <translation>
             <numerusform>%n member in the group</numerusform>
             <numerusform>%n members in the group</numerusform>
-        </translation>
-    </message>
-</context>
-<context>
-    <name>NotificationEdgeWidget</name>
-    <message numerus="yes">
-        <source>Unread message(s)</source>
-        <translation>
-            <numerusform>Unread message</numerusform>
-            <numerusform>Unread messages</numerusform>
-        </translation>
-    </message>
-</context>
-<context>
-    <name>Widget</name>
-    <message numerus="yes">
-        <source>%n new group invite(s)</source>
-        <translation>
-            <numerusform>%n new group invitation</numerusform>
-            <numerusform>%n new group invitations</numerusform>
         </translation>
     </message>
 </context>

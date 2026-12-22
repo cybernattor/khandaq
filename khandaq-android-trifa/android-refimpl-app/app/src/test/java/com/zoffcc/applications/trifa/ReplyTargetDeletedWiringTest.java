@@ -90,7 +90,7 @@ public class ReplyTargetDeletedWiringTest
         assertBefore("HelperMessageDelete.java", "static void handleIncomingGroupDelete(",
                      "HelperReply.rememberDeletedReplyTarget(gm);", "orma.deleteFromGroupMessage().idEq(gm.id)");
         assertBefore("AirChatPanel.java", "HelperMessageDelete.sendOwnFriendDelete(m);",
-                     "HelperReply.rememberDeletedReplyTarget(m);", "orma.deleteFromMessage().idEq(id)");
+                     "HelperReply.rememberDeletedReplyTarget(m);", "orma.deleteFromMessage().idEq(m.id)");
         assertBefore("HelperFiletransfer.java", "static void drop_outgoing_file_rows(final Message m)",
                      "HelperReply.rememberDeletedReplyTarget(m);", "orma.deleteFromMessage().idEq(m.id)");
     }
@@ -108,8 +108,11 @@ public class ReplyTargetDeletedWiringTest
         collect(root, new File(root, JAVA), found);
         final Map<String, Integer> expected = new TreeMap<>();
         expected.put("AirChatPanel.java", 1);
+        // KHANDAQ (task 14): the row of a group file whose copy for sending did not end.
+        expected.put("GroupOutgoingCopy.java", 1);
         expected.put("HelperFiletransfer.java", 1);
-        expected.put("HelperMessageDelete.java", 2);
+        // KHANDAQ (task 31): and the row of a group message whose auto-delete end came (deleteGroupMessageHere).
+        expected.put("HelperMessageDelete.java", 3);
         expected.put("MainActivity.java", 2);
         expected.put("TrifaToxService.java", 1);
         assertEquals(expected, found);
@@ -126,8 +129,12 @@ public class ReplyTargetDeletedWiringTest
             assertTrue(adapter, removed >= 0);
             assertTrue(adapter, remove.indexOf("notify_reply_rows();") > removed);
             final String redraw = bare(body(code, "private void notify_reply_rows()"));
-            assertTrue(adapter, redraw.contains("row.text.startsWith(MessageReplyHelper.HEADER_PREFIX)"));
+            assertTrue(adapter, redraw.contains("finalStringhead=(row==null)?null:replyHead(row);"));
+            assertTrue(adapter, redraw.contains("head.startsWith(MessageReplyHelper.HEADER_PREFIX)"));
             assertTrue(adapter, redraw.contains("this.notifyItemChanged(i);"));
+            // A file answers a message too.
+            assertTrue(adapter, bare(body(code, "private static String replyHead(")).contains(
+                    "return(row.TRIFA_MESSAGE_TYPE==TRIFA_MSG_FILE.value)?row.reply_header:row.text;"));
         }
     }
 

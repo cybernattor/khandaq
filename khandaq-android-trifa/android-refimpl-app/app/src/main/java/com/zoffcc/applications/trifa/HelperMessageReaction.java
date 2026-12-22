@@ -62,6 +62,8 @@ public class HelperMessageReaction
     private static final int NGC_AUTHOR_OFFSET = 6 + 1 + 1 + 1 + 32; // 41
     /** KHANDAQ (0.2.64): where the 32-byte anchor sits in the NGC packet, the event key of a group reaction. */
     private static final int NGC_ANCHOR_OFFSET = 6 + 1 + 1 + 1; // 9
+    /** KHANDAQ (01.12.2026): where the time the reaction was sent sits, 4 bytes big-endian, in seconds. */
+    private static final int NGC_TIME_OFFSET = NGC_AUTHOR_OFFSET + 32; // 73
 
     static final byte ANCHOR_MSGV3_HASH = 1;
     static final byte ANCHOR_MSG_ID_HASH = 2;
@@ -76,11 +78,44 @@ public class HelperMessageReaction
     private static final int MAX_DISTINCT_EMOJI = 12;
     private static final int MAX_ACTORS_PER_EMOJI = 128;
 
-    /** Telegram-style quick reaction bar. */
-    static final String[] QUICK_REACTIONS = {"❤️", "👍", "👎", "😂", "😮", "😢", "🔥"};
+    /**
+     * KHANDAQ (01.12.2026): the time of each member's newest group reaction (0x43 carries it), in seconds, by the key
+     * of the member, kept with the reactions in an entry of no emoji and no actors, last: {"e":"","p":[],"t":{..}}.
+     * The reactions row skips an entry without actors, and actorEmoji finds nobody in it. One that took their
+     * reaction back keeps the time, so that a copy of an older one, which toxcore may hand over again, adds nothing.
+     */
+    private static final String TIMES_KEY = "t";
+    static final int MAX_REACTION_TIMES = MAX_DISTINCT_EMOJI * MAX_ACTORS_PER_EMOJI;
+
+    /**
+     * KHANDAQ (01.12.2026): the time our newest reaction on each message of a group went with, in seconds, by group and
+     * anchor, the message reacted on last at the end. Only a time not older than now still counts, so a few are enough.
+     */
+    private static final java.util.LinkedHashMap<String, Long> GROUP_REACTIONS_SENT_AT =
+            new java.util.LinkedHashMap<>();
+    private static final int GROUP_REACTIONS_SENT_LIMIT = 64;
+
+    /** Telegram-style quick reaction bar: the rules' quick reactions (tools/emoji), all of them. */
+    static final String[] QUICK_REACTIONS = KhandaqEmojiRules.quickReactions(false).toArray(new String[0]);
+
+    /**
+     * KHANDAQ (task 19C, SET-03; task 27, docs/DESIGN-emoji.md): the quick reactions the rules offer: with Hide emoji
+     * of living beings on, the faces go; the heart, the hands and the fire stay (the lead, 04.12.2026).
+     */
+    static String[] quickReactions(final boolean hideLivingBeings)
+    {
+        return KhandaqEmojiRules.quickReactions(hideLivingBeings).toArray(new String[0]);
+    }
+
+    /** The quick reactions of this device: Settings, Hide emoji of living beings decides (KhandaqEmojiFilter). */
+    static String[] quickReactions()
+    {
+        return quickReactions(KhandaqEmojiFilter.hideLivingBeings());
+    }
 
     // toggles come from UI taps — keep DB + wire off the main thread, in tap order
-    private static final ExecutorService reaction_executor = Executors.newSingleThreadExecutor();
+    /** Package-private for GroupLeftChatTest, which waits for what it ran. */
+    static final ExecutorService reaction_executor = Executors.newSingleThreadExecutor();
 
     // =============================================================================================
     // reactions JSON model
@@ -118,6 +153,7 @@ public class HelperMessageReaction
     /**
      * Apply one reaction event: remove the actor everywhere, then (add) append to the emoji entry.
      * Returns the new JSON string, or null when the result has no reactions left.
+     * KHANDAQ (01.12.2026): the times of the group reactions (TIMES_KEY) stay as they are, last.
      */
     static String applyActor(final String reactionsJson, final String actor, final String emoji,
                              final boolean add)
@@ -136,9 +172,15 @@ public class HelperMessageReaction
             }
             final JSONArray out = new JSONArray();
             JSONObject target = null;
+            JSONObject times = null;
             for (int i = 0; i < arr.length(); i++)
             {
                 final JSONObject entry = arr.getJSONObject(i);
+                if (entry.optJSONObject(TIMES_KEY) != null)
+                {
+                    times = entry;
+                    continue;
+                }
                 final JSONArray actors = entry.getJSONArray("p");
                 final JSONArray kept = new JSONArray();
                 for (int j = 0; j < actors.length(); j++)
@@ -161,14 +203,10 @@ public class HelperMessageReaction
                     }
                 }
             }
-            if (add)
+            if (add && (target != null || out.length() < MAX_DISTINCT_EMOJI))
             {
                 if (target == null)
                 {
-                    if (out.length() >= MAX_DISTINCT_EMOJI)
-                    {
-                        return out.length() == 0 ? null : out.toString();
-                    }
                     target = new JSONObject();
                     target.put("e", emoji);
                     target.put("p", new JSONArray());
@@ -180,11 +218,143 @@ public class HelperMessageReaction
                     actors.put(actor);
                 }
             }
+            if (times != null)
+            {
+                out.put(times);
+            }
             return out.length() == 0 ? null : out.toString();
         }
         catch (Exception e)
         {
             Log.i(TAG, "applyActor:EE:" + e.getMessage());
+            return reactionsJson;
+        }
+    }
+
+    /**
+     * KHANDAQ (01.12.2026): the time our next reaction on a message of a group goes with, in seconds: now, or a second
+     * after the one our reaction before it on that message went with (sentBefore) when that is not older than now. The
+     * members keep the newest reaction of each member by it (handleIncomingGroupReaction), and two of ours in one
+     * second would be one to them. A time past the last second a packet carries is none: now goes then.
+     */
+    static long nextReactionTime(final long sentBefore, final long now)
+    {
+        return (sentBefore >= now && sentBefore < 0xFFFFFFFFL) ? sentBefore + 1 : now;
+    }
+
+    /** KHANDAQ (01.12.2026): {@link #nextReactionTime} for the message {@code messageKey} ("group:anchor"), kept. */
+    static long nextGroupReactionTime(final String messageKey, final long now)
+    {
+        synchronized (GROUP_REACTIONS_SENT_AT)
+        {
+            final Long before = GROUP_REACTIONS_SENT_AT.remove(messageKey);
+            final long time = nextReactionTime(before == null ? 0L : before, now);
+            GROUP_REACTIONS_SENT_AT.put(messageKey, time);
+            if (GROUP_REACTIONS_SENT_AT.size() > GROUP_REACTIONS_SENT_LIMIT)
+            {
+                final java.util.Iterator<String> oldest = GROUP_REACTIONS_SENT_AT.keySet().iterator();
+                oldest.next();
+                oldest.remove();
+            }
+            return time;
+        }
+    }
+
+    /** KHANDAQ (01.12.2026): the time of the actor's newest group reaction kept with the reactions; 0 for none. */
+    static long groupReactionTime(final String reactionsJson, final String actor)
+    {
+        try
+        {
+            if (reactionsJson == null || reactionsJson.isEmpty())
+            {
+                return 0;
+            }
+            final JSONArray arr = new JSONArray(reactionsJson);
+            for (int i = 0; i < arr.length(); i++)
+            {
+                final JSONObject times = arr.getJSONObject(i).optJSONObject(TIMES_KEY);
+                if (times != null)
+                {
+                    return times.optLong(actor, 0);
+                }
+            }
+        }
+        catch (Exception ignored)
+        {
+        }
+        return 0;
+    }
+
+    /**
+     * KHANDAQ (01.12.2026): the reactions with the time of the actor's newest group reaction, in seconds. Past
+     * MAX_REACTION_TIMES the oldest time of another actor without a reaction now goes, else the oldest of another.
+     */
+    static String withGroupReactionTime(final String reactionsJson, final String actor, final long time)
+    {
+        try
+        {
+            final JSONArray arr = (reactionsJson == null || reactionsJson.isEmpty())
+                                  ? new JSONArray() : new JSONArray(reactionsJson);
+            final JSONArray out = new JSONArray();
+            final java.util.Set<String> shown = new java.util.HashSet<>();
+            JSONObject times = null;
+            for (int i = 0; i < arr.length(); i++)
+            {
+                final JSONObject entry = arr.getJSONObject(i);
+                final JSONObject kept = entry.optJSONObject(TIMES_KEY);
+                if (kept != null)
+                {
+                    times = kept;
+                    continue;
+                }
+                final JSONArray actors = entry.getJSONArray("p");
+                for (int j = 0; j < actors.length(); j++)
+                {
+                    shown.add(actors.getString(j));
+                }
+                out.put(entry);
+            }
+            if (times == null)
+            {
+                times = new JSONObject();
+            }
+            times.put(actor, time);
+            if (times.length() > MAX_REACTION_TIMES)
+            {
+                String oldest = null;
+                String oldestShown = null;
+                final java.util.Iterator<String> keys = times.keys();
+                while (keys.hasNext())
+                {
+                    final String key = keys.next();
+                    if (key.equals(actor))
+                    {
+                        continue;
+                    }
+                    if (shown.contains(key))
+                    {
+                        if (oldestShown == null || times.optLong(key) < times.optLong(oldestShown))
+                        {
+                            oldestShown = key;
+                        }
+                    }
+                    else if (oldest == null || times.optLong(key) < times.optLong(oldest))
+                    {
+                        oldest = key;
+                    }
+                }
+                times.remove(oldest != null ? oldest : oldestShown);
+            }
+            final JSONObject entry = new JSONObject();
+            entry.put("e", "");
+            entry.put("p", new JSONArray());
+            entry.put(TIMES_KEY, times);
+            out.put(entry);
+            return out.toString();
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "withGroupReactionTime:EE:" + e.getMessage());
             return reactionsJson;
         }
     }
@@ -261,7 +431,8 @@ public class HelperMessageReaction
      */
     static void toggleOwnFriendReaction(final Message m, final String emoji)
     {
-        if (m == null || !validEmoji(emoji))
+        // KHANDAQ (task 27, docs/DESIGN-emoji.md): our own reaction is always one the rules offer.
+        if (m == null || !validEmoji(emoji) || !KhandaqEmojiShown.offered(emoji))
         {
             return;
         }
@@ -449,9 +620,13 @@ public class HelperMessageReaction
                 orma.updateMessage().idEq(m.id).reactions(newJson).execute();
                 m.reactions = newJson;
                 HelperMessage.update_single_message(m, true);
+                // KHANDAQ (task 19 B): the mark of the chat list, for a new reaction to a message of ours.
+                // KHANDAQ (task 27, docs/DESIGN-emoji.md): a reaction the rules hide is kept, but neither marks the
+                // chat nor notifies.
+                ChatBadgeBook.friendReactionChanged(m, actor, add && KhandaqEmojiShown.offered(emoji) ? emoji : null);
             }
 
-            if (add && changed)
+            if (add && changed && KhandaqEmojiShown.offered(emoji))
             {
                 notifyFriendReaction(m, senderPubkey, emoji, hashHex);
             }
@@ -479,11 +654,11 @@ public class HelperMessageReaction
             {
                 final FriendList f = (FriendList) orma.selectFromFriendList().
                         tox_public_key_stringEq(senderPubkey).toList().get(0);
-                if (f.notification_silent)
+                if (ChatMute.isMutedNow(f.muted_until))
                 {
                     return;
                 }
-                friendname = (f.alias_name != null && f.alias_name.length() > 0) ? f.alias_name : f.name;
+                friendname = HelperFriend.friend_shown_name(f); // KHANDAQ (docs/NAMES.md §5): cleaned
             }
             catch (Exception ignored)
             {
@@ -616,7 +791,15 @@ public class HelperMessageReaction
     /** Toggle the OWN reaction on a group message and broadcast it (best effort, like edits). */
     static void toggleOwnGroupReaction(final GroupMessage gm, final String emoji)
     {
-        if (gm == null || !validEmoji(emoji))
+        // KHANDAQ (task 27): our own reaction is always one the rules offer.
+        if (gm == null || !validEmoji(emoji) || !KhandaqEmojiShown.offered(emoji))
+        {
+            return;
+        }
+        // KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rule 2): a chip under a message of a group we left changes
+        // nothing: the reaction was kept here as one waiting to go (reactions_pending), and went nowhere; nor of an
+        // observer, whose reaction toxcore refuses (HelperGroup.group_may_react).
+        if (!HelperGroup.group_may_react(gm.group_identifier))
         {
             return;
         }
@@ -648,9 +831,13 @@ public class HelperMessageReaction
                 final String anchorHex = (anchorType == ANCHOR_MSG_ID_HASH)
                                          ? gm.msg_id_hash : gm.message_id_tox;
                 final String own = actorEmoji(gm.reactions, OWN_MARKER);
+                // KHANDAQ (01.12.2026): each of ours on a message goes after the one before it, two quick taps in one
+                // second too: the members keep the newest of each member by its time.
+                final long time = nextGroupReactionTime(gm.group_identifier + ":" + anchorHex,
+                                                        System.currentTimeMillis() / 1000);
                 final byte[] pkt = buildGroupReactionPacket(anchorType, anchorHex,
                                                             gm.tox_group_peer_pubkey,
-                                                            System.currentTimeMillis() / 1000,
+                                                            time,
                                                             own != null ? own : REMOVE_PLACEHOLDER,
                                                             own != null);
                 if (pkt == null)
@@ -770,13 +957,33 @@ public class HelperMessageReaction
 
             final String actor = senderPubkey.toUpperCase(Locale.ENGLISH);
             final String oldJson = gm.reactions;
-            final String newJson = applyActor(oldJson, actor, emoji, add);
+            // KHANDAQ (01.12.2026): the packet carries the state and the time it was sent, and toxcore may hand it
+            // over again later, after newer ones of the member and after a restart. The newest of each member wins:
+            // one sent before the newest kept changes nothing, nor does a copy of the newest, its second and its
+            // state. Another state in that second goes as it came: a build before 01.12.2026 sends two quick taps in
+            // one second, which a build since never does (nextGroupReactionTime). A time of 0 is none.
+            final long time = readU32BE(data, NGC_TIME_OFFSET);
+            final long keptTime = (time != 0) ? groupReactionTime(oldJson, actor) : 0;
+            if (time != 0 && time < keptTime)
+            {
+                return;
+            }
+            final boolean sameSecond = (time != 0) && (time == keptTime);
+            if (sameSecond && java.util.Objects.equals(add ? emoji : null, actorEmoji(oldJson, actor)))
+            {
+                return;
+            }
+            final String applied = applyActor(oldJson, actor, emoji, add);
+            final String newJson = (time != 0 && !sameSecond) ? withGroupReactionTime(applied, actor, time) : applied;
             // KHANDAQ (audit #17): NGC reaction packets are best-effort broadcast AND re-broadcast/history-
             // relayed, so the same packet arrives more than once. applyActor is idempotent, so a duplicate
             // yields the SAME json — mirror the 1:1 path (#F6) and skip the redundant DB/UI write and,
             // crucially, the repeated group notification.
-            final boolean changed = (newJson == null) ? (oldJson != null) : !newJson.equals(oldJson);
-            if (changed)
+            // KHANDAQ (01.12.2026): changed is what shows; stored also takes a newer time of the same reaction,
+            // which notifies nobody.
+            final boolean changed = (applied == null) ? (oldJson != null) : !applied.equals(oldJson);
+            final boolean stored = (newJson == null) ? (oldJson != null) : !newJson.equals(oldJson);
+            if (stored)
             {
                 orma.updateGroupMessage().idEq(gm.id).reactions(newJson).execute();
                 gm.reactions = newJson;
@@ -787,10 +994,20 @@ public class HelperMessageReaction
             // sent, or one under our own key in this group (a row that came back from the group's history).
             final boolean ours = (gm.direction == 1)
                                  || (self != null && self.equalsIgnoreCase(gm.tox_group_peer_pubkey));
+            if (changed)
+            {
+                // KHANDAQ (task 19 B): the mark of the chat list, for a new reaction to a message of ours.
+                // KHANDAQ (task 27): a reaction the rules hide neither marks the chat nor notifies.
+                ChatBadgeBook.groupReactionChanged(gm, ours, actor, add && KhandaqEmojiShown.offered(emoji) ? emoji : null);
+            }
             if (add && changed && ours)
             {
-                notifyGroupReaction(groupIdentifier, senderPubkey, emoji, gm,
-                                    bytesToHexUpper(data, NGC_ANCHOR_OFFSET, 32));
+                // KHANDAQ (task 27): a reaction the rules hide does not notify.
+                if (KhandaqEmojiShown.offered(emoji))
+                {
+                    notifyGroupReaction(groupIdentifier, senderPubkey, emoji, gm,
+                                        bytesToHexUpper(data, NGC_ANCHOR_OFFSET, 32));
+                }
             }
         }
         catch (Exception e)
@@ -824,7 +1041,7 @@ public class HelperMessageReaction
             {
                 final GroupDB group_temp = (GroupDB) orma.selectFromGroupDB().
                         group_identifierEq(groupIdentifier.toLowerCase(Locale.ENGLISH)).toList().get(0);
-                if (group_temp.notification_silent)
+                if (ChatMute.isMutedNow(group_temp.muted_until))
                 {
                     return;
                 }
@@ -834,6 +1051,12 @@ public class HelperMessageReaction
             {
             }
             if (HelperGroup.group_notification_silent_peer_get(groupIdentifier, senderPubkey))
+            {
+                return;
+            }
+            // KHANDAQ (parity GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 4): a reaction of a member hidden
+            // here is kept and not told; Only when someone mentions you lets a reaction to ours through (GRP-08).
+            if (GroupHiddenMembers.isHidden(groupIdentifier, senderPubkey))
             {
                 return;
             }
@@ -851,7 +1074,7 @@ public class HelperMessageReaction
             String body = reactionNotificationBody(emoji, PushPreviewSender.messageKind(gm), gm.text);
             if (peername != null && peername.length() > 0)
             {
-                body = peername + ": " + body;
+                body = NameRules.isolate(peername) + ": " + body; // docs/NAMES.md §6.2
             }
             HelperMsgNotification.change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value,
                                                           groupIdentifier, groupname, body, 0L, null,
@@ -861,6 +1084,55 @@ public class HelperMessageReaction
         {
             Log.i(TAG, "notifyGroupReaction:EE:" + e.getMessage());
         }
+    }
+
+    /**
+     * KHANDAQ (MSG-07): our reactions in the group that never went (reactions_pending) taken off: an observer's,
+     * which toxcore refuses, stood under the messages as ours though nobody got them, and nothing sends them again.
+     * Called when we are an observer in the group (made one, or found one as the group connects); the members'
+     * reactions stay. Returns how many messages changed.
+     */
+    static int dropOwnUnsentGroupReactions(final String groupIdentifier)
+    {
+        int changed = 0;
+        try
+        {
+            final List<GroupMessage> rows = orma.selectFromGroupMessage()
+                    .group_identifierEq(groupIdentifier.toLowerCase(Locale.ROOT))
+                    .reactions_pendingEq(true)
+                    .toList();
+            for (final GroupMessage gm : rows)
+            {
+                final String own = actorEmoji(gm.reactions, OWN_MARKER);
+                final String json = (own == null) ? gm.reactions : applyActor(gm.reactions, OWN_MARKER, own, false);
+                orma.updateGroupMessage().idEq(gm.id).reactions(json).reactions_pending(false).execute();
+                gm.reactions = json;
+                gm.reactions_pending = false;
+                updateGroupMessageInUi(gm);
+                changed++;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "dropOwnUnsentGroupReactions:EE:" + e.getMessage());
+        }
+        return changed;
+    }
+
+    /** {@link #dropOwnUnsentGroupReactions} on the thread of the reactions, after what waits there. */
+    static void dropOwnUnsentGroupReactionsLater(final String groupIdentifier)
+    {
+        if (groupIdentifier == null)
+        {
+            return;
+        }
+        reaction_executor.execute(() -> {
+            final int changed = dropOwnUnsentGroupReactions(groupIdentifier);
+            if (changed > 0)
+            {
+                Log.i(TAG, "an observer's reactions that never went: " + changed + " taken off");
+            }
+        });
     }
 
     private static void updateGroupMessageInUi(final GroupMessage gm)
@@ -927,7 +1199,10 @@ public class HelperMessageReaction
                 {
                     return false;
                 }
-                return groupRowAddressable(rows.get(0));
+                // KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rule 2): none in a group we left; and none of an
+                // observer, whose reaction toxcore never sends (HelperGroup.group_may_react).
+                return groupRowAddressable(rows.get(0))
+                       && HelperGroup.group_may_react(rows.get(0).group_identifier);
             }
         }
         catch (Exception ignored)
@@ -1072,10 +1347,10 @@ public class HelperMessageReaction
             // the sizing below is what should normally make it unnecessary.
             scroll.setHorizontalScrollBarEnabled(true);
 
-            final android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(context).
+            final androidx.appcompat.app.AlertDialog dialog = new ScreenshotGuard.DialogBuilder(context).
                     setView(scroll).create();
 
-            for (final String emoji : QUICK_REACTIONS)
+            for (final String emoji : quickReactions())
             {
                 final android.widget.TextView tv = new android.widget.TextView(context);
                 tv.setText(emoji);
@@ -1107,7 +1382,7 @@ public class HelperMessageReaction
                 });
                 row.addView(tv);
             }
-            dialog.show();
+            AirUi.showDialog(context, dialog, false);
         }
         catch (Exception e)
         {
@@ -1125,6 +1400,14 @@ public class HelperMessageReaction
         out.write((int) ((v >> 16) & 0xff));
         out.write((int) ((v >> 8) & 0xff));
         out.write((int) (v & 0xff));
+    }
+
+    private static long readU32BE(final byte[] data, final int off)
+    {
+        return ((long) (data[off] & 0xff) << 24)
+               | ((long) (data[off + 1] & 0xff) << 16)
+               | ((long) (data[off + 2] & 0xff) << 8)
+               | ((long) (data[off + 3] & 0xff));
     }
 
     private static final char[] HEX_UPPER = "0123456789ABCDEF".toCharArray();

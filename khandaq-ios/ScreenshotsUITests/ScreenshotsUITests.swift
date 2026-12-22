@@ -119,12 +119,18 @@ class ScreenshotsUITests: XCTestCase {
     }
 }
 
-/// The phone has no tab bar: the Air screen is the root, and settings and the profile open from its
-/// header. These helpers are shared by every UI test in this target.
+/// The Air screen is the root of the tab Chats; the profile opens from your photo in its top bar, Settings is a tab
+/// of its own (redesign v2). These helpers are shared by every UI test in this target.
 extension XCUIApplication {
     /// The command line at the top of the Air screen. Only that screen has it.
     var airCommand: XCUIElement {
         return textFields["air.command"]
+    }
+
+    /// KHANDAQ (redesign v2, C02): Settings, a tab of its own since it left the top bar of Chats (air.settings). A button
+    /// of the app's own bar since 18.12.2026 (AirTabBar: iOS 27 draws the system's as glass), not of a system tab bar.
+    var settingsTab: XCUIElement {
+        return buttons["air.tab.settings"]
     }
 
     /// A filter pill on the Air screen: "requests", "transit" or "favorites". With none selected the
@@ -139,7 +145,8 @@ extension XCUIApplication {
     }
 
     /// True when the Air screen is on top and takes touches: nothing pushed over it (its own
-    /// navigation bar is hidden), nothing presented, no alert.
+    /// navigation bar is hidden), nothing presented, no alert. With the tabs it is the root of Chats; the bar of
+    /// another tab's stack is out of the window while that tab is behind.
     var isOnAir: Bool {
         guard airCommand.exists, airCommand.isHittable else {
             return false
@@ -254,6 +261,14 @@ extension XCUIApplication {
                 continue
             }
 
+            // KHANDAQ (redesign v2, the tabs): the Air screen is the root of the tab Chats; another tab in front (the
+            // gear of the Air screen brings Settings) goes back to it by the tab, its root having no way back.
+            let chatsTab = buttons["air.tab.chats"]
+            if chatsTab.exists, chatsTab.isHittable, !chatsTab.isSelected {
+                chatsTab.tap()
+                _ = airCommand.waitForExistence(timeout: 1)
+                continue
+            }
             let back = navigationBars.buttons["BackButton"]
             let closer = navigationBars.buttons.matching(NSPredicate(format: "label IN \(closeTitles)"))
                     .element(boundBy: 0)

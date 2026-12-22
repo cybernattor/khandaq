@@ -12,78 +12,30 @@
 */
 
 /* Login screen text */
-"login_or_label" = "或";
-/* Login screen text */
-"create_account" = "创建账户";
-/* Login screen text */
 "import_profile" = "导入档案";
 /* Password field */
 "password" = "密码";
 /* Login button */
-"log_in" = "登录";
-/* Login screen text */
-"create_profile" = "建立用户档案";
-/* Login screen text */
-"import_to_khandaq" = "导入到 Khandaq";
-/* Login screen text */
-"create_account_username_title" = "你的联系人将怎样看到你？";
-/* Login screen text */
-"create_account_username_placeholder" = "用户名";
-/* Login screen text */
-"create_account_profile_title" = "如何为用户档案命名？";
-/* Login screen text */
-"create_account_profile_placeholder" = "档案名";
-/* Login screen text */
-"create_account_profile_hint" = "例如：家庭，iPhone";
-/* Login screen text */
-"set_password_title" = "设置密码";
-/* Login screen text */
-"set_password_hint" = "密码用于保护你的数据。至少 8 个字符，包含字母和数字。请妥善保管：一旦丢失将无法恢复。";
-/* Login button */
 "create_account_next_button" = "下一步";
 /* Login button */
 "create_account_go_button" = "前进";
-/* Default status message */
-"default_user_status_message" = "Khandaq is Tox";
 
 /* PIN screen text */
-"pin_enter_to_unlock" = "输入 PIN 码解锁";
+"pin_enter_to_unlock" = "输入 PIN 码";
 /* PIN screen text */
 "pin_set" = "设置 PIN 码";
 /* PIN screen text */
-"pin_confirm" = "确认 PIN 码";
+"pin_confirm" = "再次输入 PIN 码";
 /* PIN screen error */
-"pin_do_not_match" = "两次输入的 PIN 码不一致，请重试";
+"pin_do_not_match" = "两次输入的 PIN 码不一致，请重新设置。";
 /* PIN screen error */
-"pin_incorrect" = "PIN 码错误";
-/* PIN screen error details */
-"pin_failed_attempts" = "失败次数：%@";
+"pin_incorrect" = "PIN 码错误。";
 /* PIN screen message shown on log out */
 "pin_logout_message" = "失败次数过多，你已退出登录。";
-/* PIN screen text shown while entering is blocked after too many failed attempts */
-"pin_locked_out" = "PIN 码输入已被锁定";
-/* PIN screen details, %@ is the remaining time */
-"pin_locked_out_remaining" = "请在 %@ 后重试";
 /* PIN screen screen */
 "pin_enabled" = "启用 PIN 码";
 /* PIN screen screen */
-"pin_touch_id_enabled" = "启用触控 ID";
-/* PIN screen screen */
-"pin_description" = "用 PIN 码防止他人未经允许打开 Khandaq。";
-/* PIN screen screen */
 "pin_touch_id_description" = "可以用指纹代替输入 PIN 码。";
-/* PIN screen screen */
-"pin_lock_timeout" = "自动锁定";
-/* PIN screen screen */
-"pin_lock_immediately" = "立即";
-/* PIN screen screen */
-"pin_lock_30_seconds" = "30 秒";
-/* PIN screen screen */
-"pin_lock_1_minute" = "1 分钟";
-/* PIN screen screen */
-"pin_lock_2_minutes" = "2 分钟";
-/* PIN screen screen */
-"pin_lock_5_minutes" = "5 分钟";
 
 /* Label shown when connecting to Tox network */
 "connecting_label" = "连接中 ...";
@@ -152,34 +104,21 @@
 "my_tox_id" = "你的 ID";
 /* User public key text */
 "public_key" = "公钥";
-/* Share Tox ID text */
-"show_qr" = "显示二维码";
 /* Profile menu item / screen name */
 "profile_details" = "档案详情";
-/* Profile button */
-"logout_button" = "安全退出";
 
 /* QR code screen button */
 "qr_close_button" = "关闭";
 
-/* Chat screen placeholder */
-"chat_no_chats" = "没有聊天";
+/* Scan QR: the line under the camera, as on Android (qr_scan_hint) */
+"qr_scan_hint" = "将摄像头对准 QR 码";
+
 /* Chats screen message text */
 "chat_outgoing_file" = "发送的文件：";
 /* Chats screen message text */
 "chat_incoming_file" = "接收的文件：";
-/* Chats screen message text */
-"chat_call_finished" = "完成的语音通话";
-/* Chats screen message text */
-"chat_unanwered_call" = "未接的语音通话";
 /* Chat button */
 "chat_send_button" = "发送";
-/* Chat notification toast */
-"chat_new_messages" = "新的消息";
-/* Chat call information */
-"chat_call_message" = "呼叫， ";
-/* Chat call information */
-"chat_missed_call_message" = "错过的语音通话";
 /* Item present in the menu on long press on message */
 "chat_more_menu_item" = "更多";
 
@@ -205,46 +144,28 @@
 "settings_about" = "关于";
 /* Settings menu / screen name */
 "settings_faq" = "常见问题";
-/* Settings menu / screen name */
-"settings_advanced_settings" = "高级设置";
 /* About screen menu */
-"settings_khandaq_version" = "Khandaq 版本";
+"settings_khandaq_version" = "版本";
 /* About screen menu */
-"settings_khandaq_build" = "Khandaq 构建";
+"settings_khandaq_build" = "构建";
 /* About screen menu */
 "settings_toxcore_version" = "Toxcore 版本";
 /* About screen menu */
-"settings_acknowledgements" = "许可协议";
+"settings_acknowledgements" = "许可证";
 /* Settings screen menu */
 "settings_autodownload_images" = "下载附件";
 /* Settings screen menu */
-"settings_autodownload_images_description" = "自动下载收到的文件。";
-/* Settings screen menu */
-"settings_notifications_message_preview" = "通知预览";
-/* Settings screen menu */
-"settings_notifications_description" = "当应用程序进入后台之后，您仍会接收到 10 分钟以内的通知。";
-/* Settings screen menu */
 "settings_udp_enabled" = "使用 UDP";
-/* Settings screen menu */
-"settings_restore_default" = "恢复默认设置";
+/* KHANDAQ (task 19C, NET-06): Settings, Network: Restore default network settings, done. */
+"air_settings_network_restored" = "网络设置已恢复";
 /* Settings screen autodownload images option */
 "settings_never" = "从不";
 /* Settings screen autodownload images option */
-"settings_wifi" = "无线网络";
-/* Settings screen autodownload images option */
-"settings_using_wifi" = "仅限 Wi-Fi";
+"settings_using_wifi" = "仅 Wi-Fi";
 /* Settings screen autodownload images option */
 "settings_always" = "始终";
 /* Profile settings menu */
 "change_password" = "修改密码";
-/* Profile settings menu */
-"delete_password" = "删除密码";
-/* Profile settings menu */
-"old_password" = "原密码";
-/* Change password text */
-"new_password" = "新密码";
-/* Change password text */
-"repeat_password" = "重复新密码";
 /* Change password button */
 "change_password_done" = "完成";
 /* Change password error */
@@ -265,28 +186,6 @@
 
 /* Profile menu item */
 "export_profile" = "导出档案";
-/* Profile menu item */
-"delete_profile" = "删除用户档案";
-/* Delete profile confirmation */
-"delete_profile_confirmation_title_1" = "删除这个档案？";
-/* Delete profile confirmation */
-"delete_profile_confirmation_title_2" = "你确定？";
-/* Delete profile confirmation */
-"delete_profile_confirmation_message" = "这个操作无法被撤销";
-
-/* Call screen text */
-"call_incoming" = "呼入的语音通话";
-/* Call screen text */
-"call_ended" = "通话结束";
-/* Call screen text */
-"call_reaching" = "连接中 ...";
-
-/* File message text */
-"chat_file_cancelled" = "已取消";
-/* File message text */
-"chat_waiting" = "正在等待 ...";
-/* File message text */
-"chat_paused" = "已暂停";
 
 /* Deleting chat confirmation */
 "delete_chat_title" = "删除这个聊天及所有消息记录？";
@@ -304,11 +203,6 @@
 "alert_delete" = "删除";
 /* Delete button */
 "alert_cancel" = "取消";
-
-/* Error while creating new profile */
-"login_enter_username_and_profile" = "请输入用户名与用户档案名。";
-/* Error while creating new profile */
-"login_profile_already_exists" = "档案名已存在";
 
 /* General error title */
 "error_title" = "错误";
@@ -363,15 +257,11 @@
 "error_status_message_too_long" = "状态信息过长";
 
 /* Error */
-"error_contact_request_too_long" = "消息过长";
-/* Error */
 "error_contact_request_no_message" = "未选中消息";
 /* Error */
 "error_contact_request_own_key" = "你不能添加自己为联系人";
 /* Error */
 "error_contact_request_already_sent" = "联系人请求已发送";
-/* Error */
-"error_contact_request_bad_checksum" = "ID 有错字或没有完整复制。请重新复制。";
 /* Error */
 "error_contact_request_new_nospam" = "该联系人已更换防骚扰码，请核对 ID";
 
@@ -385,8 +275,6 @@
 /* Error while using color theme */
 "theme_error_cannot_open" = "无法开启主题，格式错误";
 
-/* Tab chats badge ending */
-"accessibility_chats_ending" = "个未读聊天";
 /* Avatar button label in settings */
 "accessibility_avatar_button_label" = "头像";
 /* Avatar button hint in settings */
@@ -407,12 +295,7 @@
 "accessibility_show_copy_hint" = "显示复制菜单。";
 /* Tap to edit value hint */
 "accessibility_edit_value_hint" = "编辑此项。";
-/* Incoming message label */
-"accessibility_incoming_message_label" = "消息";
-/* Outgoing message label */
-"accessibility_outgoing_message_label" = "你的消息";
 /* Text shown in chat when there are undelivered faux offline messages */
-"chat_pending_faux_offline_messages" = "当您和朋友都在线时，将发送未送达的消息。";
 /* Message shown on chat list when contact is typing */
 "chat_is_typing_text" = "正在打字...";
 "group_live_audio_toggle" = "实时音频";
@@ -428,72 +311,39 @@
 "group_video_join_title" = "加入群组视频？";
 "group_video_join_message" = "向群组中的所有人发送您的视频和音频？";
 "group_video_join_confirm" = "是，开始视频";
-"group_video_join_decline" = "否";
-"group_send_voice_confirm_title" = "发送语音消息？";
-"group_send_voice_confirm_message" = "将此语音消息发送到群组？";
-"group_incoming_message_error" = "无法处理收到的群组消息。";
-"group_image_shrink_failed" = "无法准备要发送的图片。";
-"group_incoming_file_error" = "无法处理收到的群组文件。";
-"chat_file_too_large" = "文件太大。";
-"chat_incoming_file_too_large" = "收到的文件太大。";
-"chat_opening_file_failed" = "无法打开文件。";
-"group_file_prepare_failed" = "无法准备要发送的文件。";
-"group_peer_unknown" = "未知";
 "group_live_video_stream_unknown_peer" = "未知";
 
 "microphone_access_denied_message" = "麦克风访问已关闭。请在设置中允许麦克风以使用此功能。";
 
 /* KHANDAQ (#248): completed localization */
-"import_step_1" = "通过邮件、Dropbox 或其他方式，把 .tox 文件传到你的设备上";
-"import_step_2" = "点按 \"打开\"";
-"import_step_3" = "在可用应用列表中选择 Khandaq";
-"import_step_4" = "确认新资料的名称，然后点按“确定”";
-"onboarding_no_number_title" = "无需手机号";
-"onboarding_no_number_subtitle" = "注册即可使用，无需绑定手机号";
-"onboarding_encryption_title" = "强加密保护";
-"onboarding_encryption_subtitle" = "所有消息都用 Tox 协议加密，除了你和对方，谁都看不到";
-"onboarding_decentralized_title" = "只有你和对方";
-"onboarding_decentralized_subtitle" = "消息不会存在服务器上，完全去中心化";
 "onboarding_next" = "下一步";
 "onboarding_create_account" = "创建账号";
 "contacts_copy_myid" = "复制 ID";
 "chat_encryption_badge" = "Tox 协议";
 "chat_encryption_info" = "所有聊天数据都受 Tox 端到端加密保护，除了你和对方，谁都看不到";
-"create_account_screen_title" = "创建资料";
 "pin_delete" = "删除";
-"pin_face_id_enabled" = "启用 Face ID";
 "pin_biometrics_unavailable" = "此设备不支持生物识别解锁。";
 "pin_biometrics_failed" = "生物识别验证失败，请重试或使用 PIN。";
-"conn_state_offline" = "无连接";
-"conn_state_connected" = "在线";
-"conn_state_weak" = "连接较弱";
-"conn_state_stable" = "连接稳定";
 "conn_quality_strong" = "强";
 "conn_quality_medium" = "中";
 "conn_quality_weak" = "弱";
 "conn_quality_offline" = "离线";
-"chat_filter_groups" = "群组";
 "chat_filter_favorites" = "收藏";
 "chat_filter_add_favorite" = "加入收藏";
 "chat_filter_remove_favorite" = "取消收藏";
-"theme_toggle_accessibility" = "切换深色模式";
 "voice_recording_cancel" = "取消";
 "voice_recording_send" = "发送语音消息";
 "voice_recording_pause" = "暂停录音";
 "voice_recording_resume" = "继续录音";
-"voice_recording_slide_to_cancel" = "‹ 滑动取消";
+"voice_recording_lock" = "锁定";
 "voice_recording_slide_hint" = "‹ 取消   ⌃ 锁定";
 "voice_recording_release_to_cancel" = "松开取消";
-"global_search_placeholder" = "搜索所有聊天和消息";
-"global_search_section_chats" = "联系人和群组：";
-"global_search_section_messages" = "消息：";
 "global_search_no_results" = "未找到结果";
 "add_contact_own_id_error" = "不能添加自己的 ID。请在第二台设备上使用另一个资料，或者导出／导入同一个资料（同一时间只能有一台设备在线）。";
 "add_contact_myid_label" = "对方的 ID";
 "add_contact_use_qr_gallery" = "从相册选取 QR 码";
 "add_contact_paste" = "从剪贴板粘贴";
 "add_contact_paste_short" = "粘贴";
-"add_contact_help_text" = "在上方输入框粘贴好友的 ID，或点按 QR 码按钮，用相机扫描对方的 QR 码。";
 "add_contact_invalid_id_format" = "ID 格式无效";
 "add_contact_already_friend" = "该联系人已在你的列表中。";
 "add_contact_request_already_pending" = "已向该联系人发送过好友请求，正在等待对方确认。";
@@ -508,13 +358,24 @@
 "status_last_seen_long_ago" = "很久没上线了";
 "settings_website" = "官网";
 "settings_longer_bg_mode" = "延长后台运行";
-"settings_longer_bg_mode_description" = "离开应用后，消息有更多时间发出，但通知服务器会知道这部手机连接的网络。";
-"settings_profile_backup_description" = "导出或导入你的 Tox 资料（.tox）。其中只包含你的 ID 和联系人，聊天记录不会一起转移。";
+"settings_longer_bg_mode_description" = "离开应用后，消息有更多时间发出，但通知服务器会知道这台设备连接的网络。";
 "settings_import_profile_invalid_file" = "所选文件不是有效的 Tox 资料（.tox）。";
-"settings_dark_theme" = "深色主题";
 "settings_group_system_messages" = "群组系统消息";
-"settings_group_system_messages_description" = "在群聊中显示加入、退出等系统提示。";
-"settings_call_audio_vpio" = "回声消除和音量均衡";
+"settings_call_on_top" = "通话窗口置顶";
+"settings_call_on_top_detail" = "使用其他应用时，视频通话会以画中画留在屏幕上。";
+"settings_call_audio_vpio" = "回声消除与降噪";
+"settings_call_audio_vpio_detail" = "Apple 的语音处理会去掉麦克风中的扬声器声音和稳定噪声。从下一次通话起生效。";
+"settings_call_agc" = "麦克风自动音量";
+"settings_call_agc_detail" = "把轻声调高、把大声调低。在回声消除开启时生效。从下一次通话起生效。";
+"settings_call_quality" = "音质";
+"settings_call_quality_high" = "高";
+"settings_call_quality_medium" = "中";
+"settings_call_quality_low" = "低";
+"settings_call_quality_note" = "音质越高声音越清楚，用的流量也越多。从下一次通话起生效。";
+"settings_call_camera" = "摄像头分辨率";
+"settings_call_camera_standard" = "标准";
+"settings_call_camera_hd" = "HD";
+"settings_call_camera_note" = "视频通话中你的画面有多清晰。HD 需要更快的网络。";
 "settings_udp_restart_title" = "需要重启";
 "settings_udp_restart_enable_message" = "UDP 在 iOS 上还是实验功能，可能导致崩溃。应用将重启以应用此设置。重启完成前请留在 Khandaq 中。";
 "settings_udp_restart_disable_message" = "应用将重启以应用网络设置。重启完成前请留在 Khandaq 中。";
@@ -523,15 +384,10 @@
 "password_too_short_error" = "密码至少需要 8 个字符。";
 "password_too_weak_error" = "密码必须包含字母和数字。";
 "attach_gallery" = "相册";
-"attach_audio" = "音频";
 "attach_file" = "文件";
 "attach_location" = "位置";
 "file_send_to_group" = "发送到群组";
 "group_select_no_groups" = "暂无群组";
-"share_extension_preparing" = "正在准备分享...";
-"share_extension_open_app" = "正在打开 Khandaq...";
-"share_extension_failed" = "无法分享到 Khandaq";
-"chat_file_download_failed" = "下载失败";
 "delete_selected_chats_title" = "删除所选的 %d 个聊天？";
 "unread_messages_separator" = "未读消息";
 "group_create_select_contacts" = "创建群组";
@@ -540,24 +396,48 @@
 "chat_edit_action" = "编辑";
 "message_edit_save" = "保存";
 "chat_edit_too_long" = "太长，无法修改：请缩短文字，或作为新消息发送。";
+"chat_edit_expired" = "已无法修改：消息发送后 48 小时内才能修改。你的文字仍在输入框中，可以作为新消息发送。";
+"chat_edit_gone" = "这条消息已被删除。你的文字仍在输入框中，可以作为新消息发送。";
+"chat_edit_bar_title" = "编辑消息";
 "message_edited_marker" = "已编辑";
+"air_edit_history_title" = "编辑历史";
+"air_edit_history_original" = "原文，%@";
+"air_edit_history_gap" = "中间的部分版本未保存。";
+"air_edit_history_not_kept" = "此消息的早期版本未保存在本设备上。";
+"air_edit_history_copied" = "已复制到剪贴板";
 "group_msg_sender_unverified" = "来自历史转发，发送者未验证";
 "alert_ok" = "确定";
 "video_send_preparing" = "正在准备视频...";
 "media_pick_loading" = "正在从图库获取文件...";
 "video_send_preparation_failed" = "无法准备要发送的视频。";
-"video_send_too_large" = "视频太大（最大 500 MB）。";
 "video_send_busy" = "还有一个视频正在准备中，请稍候。";
 "video_send_too_long" = "视频太长（最长 10 分钟）。";
 "video_send_cancel" = "取消";
 "file_transfer_stalled" = "文件传输卡住了，可以取消后重试。";
-"media_send_button" = "发送";
 "media_send_caption_hint" = "添加说明...";
 "media_send_counter_format" = "%1$d / %2$d";
+"media_send_chosen_format" = "已选：%1$d / %2$d";
 /* KHANDAQ (tester 8264/8265): the send preview: more items, and the pencil's menu for a photo */
 "media_send_add_more" = "添加照片或视频";
 "media_edit_crop" = "裁剪和旋转";
 "media_edit_markup" = "涂鸦和文字";
+"media_crop_original" = "原始比例";
+"media_crop_set_back" = "恢复原值";
+/* KHANDAQ (media albums, DESIGN-media-albums.md): the send preview, the grid, its menu and the viewer */
+"media_album_group_switch" = "组合发送";
+"media_album_limit" = "一次最多 20 张照片和视频";
+"media_album_caption_too_long" = "说明文字太长：请缩短";
+"media_album_counter_format" = "%1$d / %2$d";
+"media_album_sending_format" = "正在发送：%1$d / %2$d，%3$d%%";
+"media_album_received_format" = "已接收：%1$d / %2$d";
+"media_album_not_sent_format" = "未发送：%1$d";
+"media_album_copy_caption" = "复制说明";
+"media_album_save_all" = "全部保存";
+"media_album_download_all" = "全部下载";
+"media_album_show_all" = "全部显示";
+"media_send_remove" = "移除";
+"media_send_reorder_hint" = "拖动以调整顺序";
+"media_send_summary_format" = "%1$@，%2$@";
 "call_error_codec" = "无法初始化音频或视频编解码器";
 "call_error_connection" = "无法与对方同步，请重试。";
 "call_error_bitrate" = "通话码率设置无效";
@@ -566,27 +446,18 @@
 "permission_denied_title" = "需要权限";
 "camera_access_denied_message" = "相机权限已关闭。请在设置中允许访问相机以使用此功能。";
 "open_settings" = "设置";
-"group_add_button" = "添加群组";
 "group_create_public" = "创建公开群组";
 "group_create_private" = "创建私密群组";
 "group_create_private_hint" = "设置密码，只有受邀成员才能加入。";
 "group_create_private_failed" = "无法创建私密群组。";
-"group_join_by_id" = "通过聊天ID加入";
 "group_name_placeholder" = "群组名称";
-"group_chat_id_placeholder" = "64位聊天ID";
-"group_join_hint" = "粘贴从其他设备复制的群组聊天ID。";
-"group_join_clipboard_prompt" = "在剪贴板中发现群组聊天ID，是否加入该群组？";
-"group_join_action" = "加入";
-"group_join_invalid_id" = "聊天ID必须是64位十六进制字符。";
 "group_create_failed" = "无法创建群组。";
 "group_create_in_progress" = "正在创建群组...";
 "launch_loading" = "加载中...";
 "group_join_failed" = "无法加入群组。";
 "group_join_fail_peer_limit" = "该群组已满，人数已达上限。";
 "group_join_fail_invalid_password" = "群组密码不正确。";
-"group_join_password_hint" = "如有需要，请输入群组密码。";
 "group_join_invalid_qr" = "该QR码不包含有效的群组聊天ID。";
-"group_scan_qr" = "扫描群组QR码";
 "group_chat_default_title" = "群组";
 "group_chat_list_subtitle" = "群聊";
 "group_chat_list_private" = "私密";
@@ -597,53 +468,57 @@
 "group_member_count_format" = "%d名成员";
 "group_member_online_count_format" = "%d名成员，%d人在线";
 "group_send_observer_role" = "你在该群组中是观察者，无法发送消息。请让管理员将你的角色改为成员。";
-"group_my_peer_name_header" = "你在群组中的名称";
-"group_my_peer_name_placeholder" = "输入显示名称";
 "group_my_peer_name_set_failed" = "无法更新你在群组中的名称。";
 "group_system_peer_renamed" = "%@修改了名称";
 "group_system_privacy_changed" = "隐私设置已改为：%@";
 "group_system_privacy_public" = "公开";
 "group_system_privacy_private" = "私密";
 "group_info_button" = "信息";
-"group_info_title" = "群组信息";
-"group_chat_id_header" = "聊天ID";
-"group_chat_id_footer" = "分享此ID，其他人即可加入群组。";
-"group_chat_id_loading" = "加载中...";
-"group_members_header" = "成员";
-"group_members_header_format" = "成员（%d）";
-"group_members_header_online_format" = "成员：%1$d，在线：%2$d";
-"group_members_empty" = "暂无成员";
-"group_member_list_title" = "成员";
 "group_member_status_offline" = "离线";
-"group_member_action_private_msg" = "群内私信";
-"group_member_action_open_chat" = "打开单聊";
 "group_member_action_add_friend_sent" = "好友请求已发送。";
 "group_member_action_copy_id" = "复制ID";
 "group_member_action_copy_done" = "ID已复制";
 "group_messages_search_placeholder" = "搜索消息";
-"group_messages_quote_action" = "引用";
+"chat_search_counter_format" = "第 %1$d 条，共 %2$d 条";
+"chat_search_older" = "上一个结果";
+"chat_search_newer" = "下一个结果";
+"chat_search_show_list" = "以列表显示";
+"chat_search_show_chat" = "在聊天中显示";
 "chat_reply_action" = "回复";
 "chat_forward_action" = "转发";
 "chat_pin_action" = "置顶";
 "chat_report_action" = "举报";
 "chat_pinned_banner_title" = "置顶消息";
-"chat_copy_action" = "复制";
+"chat_pinned_banner_title_format" = "置顶消息 %1$d/%2$d";
 "chat_select_action" = "选择";
+"chat_copy_text_action" = "复制文本";
+"chat_copy_photo_action" = "复制照片";
+"chat_copy_link_action" = "复制链接";
+"chat_translate_action" = "翻译";
+"chat_menu_read" = "已读";
+"chat_menu_delivered" = "已送达";
+"chat_menu_delivered_at" = "%@ 送达";
+"chat_menu_delivered_on" = "%@ 送达";
+"chat_menu_sent" = "已发送";
+"chat_menu_sending" = "发送中";
+"chat_menu_today_at" = "今天 %@";
+"chat_menu_yesterday_at" = "昨天 %@";
+"chat_menu_day_at" = "%1$@ %2$@";
 "chat_forwarded_from_format" = "转发自%@";
 "chat_forwarded_noname" = "已转发";
 "saved_messages_title" = "收藏夹";
-"chat_reply_cancel" = "取消回复";
 "chat_reply_header" = "回复%@";
 "chat_reply_self_name" = "你";
 "chat_reply_header_self" = "回复自己";
+"chat_reply_header_message" = "回复消息";
 "chat_reply_unknown_sender" = "未知";
 "chat_reply_deleted" = "已删除的消息";
+"chat_reply_target_missing" = "此设备上没有这条消息";
 "chat_location_title" = "位置";
 "chat_location_failed" = "无法确定你的位置，请重试。";
 "group_messages_select_action" = "选择消息";
 "group_messages_copy_action" = "复制";
-"network_connections_title" = "网络连接";
-"network_connections_summary" = "DHT、中继、重连日志";
+"network_connections_title" = "供客服查看的日志";
 "network_connections_loading" = "正在加载网络状态...";
 "network_connections_beta_notice" = "连接事件日志与运行质量指标。iOS上暂不支持完整的UDP/TCP转储。";
 "group_peer_fallback_format" = "成员%d";
@@ -657,17 +532,9 @@
 "group_invite_accept_failed" = "无法加入该群组。";
 "group_invite_accept_bad_invite" = "邀请无效或已过期。";
 "group_invite_unknown_friend" = "某位联系人";
-"group_invite_friend_action" = "邀请好友";
-"group_invite_friend_success" = "邀请已发送。";
 "group_invite_friend_failed" = "邀请好友失败。";
 "group_invite_friend_not_found" = "未找到该好友。";
-"group_invite_friends_empty" = "没有可邀请的在线好友。";
-"group_invite_picker_title" = "邀请好友";
-"group_invite_confirm_format" = "邀请（%d）";
-"group_invite_multi_success_format" = "已发送邀请：%d";
 "group_error_password" = "群组密码不正确。";
-"group_file_attach" = "文件";
-"group_share_location" = "发送位置";
 "group_live_media_not_connected" = "群组未连接。请等待群组上线后再试。";
 "group_live_media_start_failed" = "无法在该群组中开启实时媒体。";
 "group_live_video_simulator_unavailable" = "模拟器不支持群组实时视频，请使用真机。";
@@ -676,34 +543,22 @@
 "group_live_audio_codec_unavailable" = "此设备不支持实时音频。";
 "group_live_audio_simulator_unavailable" = "模拟器不支持群组实时语音，请使用真机。";
 "voice_message_label" = "语音消息";
+"media_label_photo" = "照片";
+"media_label_video" = "视频";
+"media_label_audio" = "音频";
+"media_label_file" = "文件";
 "group_file_too_large" = "文件过大（最大200MB）。";
 "group_file_send_failed" = "文件发送失败。";
-"group_notifications_header" = "通知";
-"group_notifications_mute" = "关闭群通知";
 "group_peer_notifications_mute" = "关闭该成员的通知";
 "group_peer_notifications_unmute" = "开启该成员的通知";
 "group_peer_notifications_muted" = "已静音";
 "group_peer_kick" = "移出群组";
-"group_peer_kick_confirm_format" = "将 %@ 移出该群组？";
 "group_peer_kick_failed" = "无法移出该成员。";
 "group_peer_kick_not_found" = "群里没有找到该成员。";
-"group_leave_action" = "退出群组";
-"group_leave_confirm_message" = "你将退出该群组，聊天也会从列表中移除。";
-"group_leave_part_message_placeholder" = "告别留言（可选）";
-"group_leave_footer" = "之后可以用聊天 ID 重新加入。";
 "group_leave_failed" = "退出群组失败。";
-"group_clear_history_action" = "清空聊天记录";
-"group_clear_history_confirm_message" = "该群的所有消息将在本设备上删除，你仍会留在群里。";
-"group_delete_chat_title" = "删除群聊";
-"group_delete_chat_message" = "只清除本机消息，还是直接退出群组？";
-"group_danger_header" = "聊天操作";
-"group_danger_footer" = "清空记录只删除本机消息。退出后聊天会从列表中移除，你可以用聊天 ID 重新加入。";
 "group_danger_footer_with_system_format" = "清空记录只删除本机消息。%ld 条系统消息可以单独删除。";
-"group_delete_system_msgs_action" = "删除系统消息";
 "group_delete_system_msgs_count_format" = "%ld 条消息";
 "group_delete_system_msgs_title" = "删除系统消息";
-"group_delete_system_msgs_message" = "永久删除该群的所有系统消息（加入/退出）？";
-"group_delete_system_msgs_confirm" = "删除";
 "group_info_member_online" = "在线";
 "group_member_last_seen_just_now" = "刚刚在线";
 "group_member_last_seen_minutes_format" = "%d 分钟前在线";
@@ -712,8 +567,11 @@
 "group_system_peer_joined" = "%@ 加入了群组";
 "group_system_peer_left" = "%@ 退出了群组";
 "group_system_peer_kicked" = "%@ 已被移出群组";
+"group_system_peer_changed_photo" = "%@更换了群组照片";
+"group_system_peer_removed_photo" = "%@移除了群组照片";
 "group_system_group_created" = "群组已创建";
 "group_system_you_joined" = "你加入了群组";
+"air_system_line_open_member_format" = "打开菜单：%@";
 "group_role_founder" = "创建者";
 "group_role_moderator" = "管理员";
 "group_role_user" = "成员";
@@ -724,12 +582,6 @@
 "group_role_set_failed" = "无法修改成员身份。";
 "group_role_set_invalid" = "该成员不能设置为此身份。";
 "group_role_set_self" = "不能修改自己的身份。";
-"group_topic_header" = "群主题";
-"group_topic_placeholder" = "输入群主题";
-"group_topic_footer" = "所有成员可见，确认后保存。";
-"group_topic_footer_locked" = "主题已锁定，普通成员不能修改主题。";
-"group_topic_footer_locked_moderator" = "主题已锁定，你作为管理员可以修改主题。";
-"group_topic_footer_no_permission" = "只有创建者和管理员可以修改主题。";
 "group_peer_private_unread_format" = "%d 条未读私聊";
 "group_private_message_unread_action_format" = "私聊（%d 条未读）";
 "group_topic_set_failed" = "无法更新群主题。";
@@ -737,31 +589,15 @@
 "group_name_too_long" = "名称太长了。";
 "group_password_header" = "群密码";
 "group_password_placeholder" = "设置或修改密码";
-"group_password_footer" = "仅限创建者。留空即可取消密码。";
 "group_password_set_failed" = "无法更新群密码。";
 "group_password_too_long" = "密码太长了。";
-"group_topic_lock_header" = "主题锁定";
-"group_topic_lock_label" = "仅创建者和管理员可设置主题";
-"group_topic_lock_footer" = "开启后，普通成员不能修改群主题。";
 "group_topic_lock_set_failed" = "无法更新主题锁定。";
-"group_peer_limit_header" = "人数上限";
-"group_peer_limit_label" = "最多成员数";
-"group_peer_limit_value_format" = "上限：%d";
-"group_peer_limit_placeholder" = "100";
-"group_peer_limit_footer" = "仅限创建者。群内允许的最大成员数量。";
-"group_peer_limit_at_capacity_footer" = "群成员已达上限，新成员可能无法加入。";
 "group_peer_limit_set_failed" = "无法更新人数上限。";
-"group_privacy_header" = "隐私";
-"group_privacy_private_label" = "私密群组";
-"group_privacy_footer" = "加入私密群组需要密码。";
 "group_privacy_set_failed" = "无法更新隐私设置。";
-"group_voice_header" = "语音权限";
-"group_voice_footer" = "设置群内谁可以发送语音消息。";
 "group_voice_all" = "所有成员";
 "group_voice_moderator" = "管理员和创建者";
 "group_voice_founder" = "仅创建者";
-"group_voice_set_failed" = "无法更新语音权限。";
-"group_show_invite_qr" = "显示邀请二维码";
+"group_voice_set_failed" = "无法更改谁可以发言。";
 "group_peer_limit_invalid" = "请输入大于零的数字。";
 "group_private_message_action" = "私聊";
 "group_private_message_failed" = "私聊消息发送失败。";
@@ -769,8 +605,11 @@
 "alert_create" = "创建";
 "media_file_unavailable" = "文件不可用";
 "chat_react_action" = "回应";
+"air_reaction_who_reacted" = "谁回应了";
 "settings_language" = "语言";
 "settings_language_title" = "应用语言";
+/* KHANDAQ (task 19C, SET-07): the first choice of the language, as on Android and the desktop. */
+"settings_language_system" = "跟随系统";
 "nav_edit_start" = "编辑";
 "nav_edit_done" = "完成";
 
@@ -780,6 +619,10 @@
 "attachments_audio" = "音频";
 "attachments_voice" = "语音";
 "attachments_empty" = "这里还没有内容";
+"chat_gallery_tab_media" = "照片和视频";
+"chat_gallery_tab_voice" = "语音消息";
+"chat_gallery_read_failed" = "无法读取附件。";
+"chat_gallery_show_in_chat" = "在聊天中显示";
 "attachments_not_downloaded" = "此文件尚未下载。";
 
 /* KHANDAQ (18.08): About screen, owner/developer credit, links to https://1sa.me/ */
@@ -787,13 +630,122 @@
 
 /* KHANDAQ (re-review 2026-08-22, KQ-03): shown INSTEAD of the sender name when relayed
    history names an author whose signing key is stale. The row is kept; the identity is not. */
-"group_msg_relayed_unattributed" = "转发的历史记录，作者未验证";
 
 /* KHANDAQ redesign (B): the theme is a choice of three; a sheet names the current choice. */
 "settings_theme" = "主题";
+/* KHANDAQ (task 16, stage 4): the text settings in Settings > Appearance. */
+"settings_message_size" = "消息字号";
+"settings_message_size_exact" = "精确大小";
+"settings_interface_size" = "界面大小";
+"settings_interface_size_exact" = "精确界面大小";
+"settings_size_xs" = "特小";
+"settings_size_s" = "小";
+"settings_size_m" = "中";
+"settings_size_l" = "大";
+"settings_size_xl" = "特大";
+"settings_heavier" = "加粗文字";
+"settings_heavier_detail" = "系统的“粗体文本”也会开启它。";
+"settings_line_spacing" = "行距";
+"settings_line_compact" = "紧凑";
+"settings_line_normal" = "标准";
+"settings_line_relaxed" = "宽松";
+"settings_text_default" = "默认";
+"settings_font_per_script" = "按文字设置字体";
+"settings_font_latin" = "拉丁文和西里尔文";
+"settings_font_arabic" = "阿拉伯文";
+"settings_font_plex" = "Plex";
+"settings_font_naskh" = "Naskh";
+"settings_font_system" = "系统";
+"settings_font_plex_spoken" = "IBM Plex";
+"settings_font_naskh_spoken" = "Noto Naskh";
+"settings_font_system_spoken" = "系统字体";
+"settings_chat_list" = "聊天列表";
+"settings_chat_list_regular" = "标准";
+"settings_chat_list_compact" = "紧凑";
+"settings_text_preview" = "预览";
+"settings_text_preview_reply" = "好的，谢谢！";
+"settings_text_preview_ask" = "再提醒我一下要带多少水";
 "settings_theme_system" = "跟随系统";
 "settings_theme_light" = "浅色";
 "settings_theme_dark" = "深色";
+/* KHANDAQ (task 16, stage 2b): Settings > Appearance: the mode, the theme cards, black, the preview and Restore. */
+"settings_mode" = "模式";
+"settings_theme_card" = "主题：%@";
+"settings_black" = "深色主题使用纯黑背景";
+"settings_theme_apply" = "应用";
+"settings_preview_cancel" = "取消";
+"settings_restore_appearance" = "恢复默认外观";
+"settings_restore_appearance_question" = "恢复默认外观？";
+"settings_restore_appearance_message" = "主题、你的颜色、聊天背景和文字设置将恢复为 Khandaq 最初的样子。";
+"settings_restore_appearance_verb" = "恢复";
+"settings_your_colours" = "你的颜色";
+"settings_your_colours_on" = "开";
+"settings_colours_side_light" = "浅色";
+"settings_colours_side_dark" = "深色";
+"settings_colours_accent" = "强调色";
+"settings_colours_own" = "你的消息";
+"settings_colours_their" = "对方的消息";
+"settings_colours_ground" = "聊天背景";
+"settings_colours_theme" = "主题默认";
+"settings_colours_other" = "其他颜色";
+"settings_colours_reset" = "重置颜色";
+"settings_colours_warning" = "%1$@：%2$@";
+"settings_colours_warning_side" = "%1$@，%2$@：%3$@";
+"settings_colours_fix" = "修正";
+"settings_colours_keep" = "保留";
+"settings_colours_fix_first" = "请先修正警告";
+"settings_colours_unreadable" = "此颜色上的文字无法阅读";
+"settings_colours_hard_to_read" = "此颜色上的文字难以阅读";
+"settings_colours_blends" = "消息与背景融为一体";
+"settings_colours_sides" = "你的消息看起来像对方的";
+"settings_colours_meaning_private" = "看起来像私密消息";
+"settings_colours_meaning_transit" = "看起来像正在发送的消息";
+"settings_colours_meaning_danger" = "看起来像未发送的消息";
+"settings_colours_accent_live" = "看起来像“在线”的颜色";
+"settings_colours_accent_transit" = "看起来像发送中消息的颜色";
+"settings_colours_accent_danger" = "看起来像错误的颜色";
+"settings_colours_accent_private" = "看起来像私密消息的颜色";
+"settings_colours_accent_focus" = "看起来像键盘焦点的颜色";
+"settings_colours_marks" = "此颜色上的标记难以看清";
+/* KHANDAQ (task 16, stage 3): Settings > Appearance > Chat wallpaper. */
+"settings_chat_wallpaper" = "聊天壁纸";
+"settings_wallpaper_none" = "无";
+"settings_wallpaper_gradient" = "渐变";
+"settings_wallpaper_radial" = "径向";
+"settings_wallpaper_solid" = "纯色";
+"settings_wallpaper_intensity" = "强度";
+"settings_wallpaper_scale" = "缩放";
+"settings_wallpaper_brightness" = "亮度";
+"settings_wallpaper_moved" = "%1$@ 已调整为 %2$@，使消息更清晰";
+"settings_wallpaper_moved_light" = "%1$@ 已调整为 %2$@，使浅色主题中的消息更清晰";
+"settings_wallpaper_moved_dark" = "%1$@ 已调整为 %2$@，使深色主题中的消息更清晰";
+"settings_wallpaper_blends_light" = "浅色主题中的消息与背景融为一体";
+"settings_wallpaper_blends_dark" = "深色主题中的消息与背景融为一体";
+"settings_wallpaper_set_back" = "恢复原值";
+"settings_wallpaper_same_as_all" = "与所有聊天相同";
+"chat_wallpaper_item" = "壁纸";
+"chat_wallpaper_reset" = "重置此聊天";
+"settings_wallpaper_photo" = "你的照片";
+"settings_wallpaper_photo_another" = "选择其他照片";
+"settings_wallpaper_photo_failed" = "无法打开此图片";
+"settings_wallpaper_dim" = "调暗";
+"settings_wallpaper_blur" = "模糊";
+"settings_wallpaper_photo_blur_note" = "如需更改模糊，请重新选择照片";
+/* KHANDAQ (task 16, stage 5): Settings > Appearance, Export appearance and Import appearance. */
+"settings_appearance_export" = "导出外观";
+"settings_appearance_import" = "导入外观";
+"settings_appearance_include_photo" = "包含我的照片（%@）";
+"settings_appearance_save_file" = "保存为文件";
+"settings_appearance_show_code" = "显示二维码";
+"settings_appearance_too_large_for_code" = "此外观太大，无法生成二维码。请导出为文件。";
+"settings_appearance_scan_code" = "扫描二维码";
+"settings_appearance_apply_replaces" = "“应用”将替换你的主题、颜色、壁纸和文字设置。单个聊天的壁纸保持不变。";
+"settings_appearance_photo_not_included" = "未包含照片：你的壁纸保持不变。";
+"settings_appearance_refused_too_large" = "此文件太大，不是 Khandaq 外观文件。";
+"settings_appearance_refused_not_appearance" = "这不是 Khandaq 外观文件。";
+"settings_appearance_refused_damaged" = "此外观已损坏，无法导入。";
+"settings_appearance_refused_newer" = "此外观由较新版本的 Khandaq 创建。请更新应用后再导入。";
+"settings_appearance_refused_photo" = "无法打开此文件中的照片。";
 "settings_choice_current" = "当前：%@";
 
 /* KHANDAQ redesign (B): the Air screen, one list for people, groups and requests. */
@@ -806,16 +758,18 @@
 "air_net_relay" = "在线，经中继服务器";
 "air_net_connecting" = "连接中";
 "air_net_offline" = "无网络：消息将等待发送";
+"air_net_restricted" = "无法通过此网络连接";
 /* KHANDAQ (0.2.57): the band of no network under the header of the chat list and of a conversation. */
 "air_net_band_offline" = "无网络";
 "air_net_band_offline_line" = "消息和文件会等待，恢复联网后自动发出。";
+"air_net_band_offline_line_saved" = "笔记只保存在此设备上，无需网络。";
 "air_net_band_connecting" = "连接中";
 "air_net_band_back" = "已恢复联网";
 "air_filter_all" = "全部";
+"air_filter_online" = "在线";
 "air_filter_requests" = "请求";
 "air_filter_transit" = "传送中";
 "air_section_live" = "当前在线";
-"air_section_away" = "离线";
 "air_section_saved" = "仅自己";
 "air_section_messages" = "消息";
 "air_request_tag" = "收到的请求";
@@ -838,6 +792,12 @@
 "air_delivery_seen" = "已读";
 "air_transit_format" = "%d 条传送中";
 "air_unread_a11y" = "未读：%d";
+/* KHANDAQ (task 19 B, docs/DESIGN-chatlist-badges.md §7): the marks of the chat list. */
+"air_badge_reactions_a11y" = "新的表情回应：%d";
+"air_badge_mentions_a11y" = "提到你：%d";
+"air_badge_next_mention" = "下一个提及，%d";
+"air_badge_next_reaction" = "下一个表情回应，%d";
+"air_badge_mark_all_read" = "全部标为已读";
 "air_hint_request_sent" = "请求已发送";
 "air_hint_saved" = "仅保存在此设备上";
 "air_hint_no_messages" = "暂无消息";
@@ -854,49 +814,48 @@
 "air_empty_no_transit_body" = "等待对方上线的消息会集中在这里。";
 "air_empty_no_favorites_title" = "收藏为空";
 "air_empty_no_favorites_body" = "在聊天的菜单中标记它，它就会出现在这里。";
+"air_empty_no_online_title" = "无人在线";
+"air_empty_no_online_body" = "联系人在线时会显示在这里。";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): the filter Online while "Who sees that I'm online" is Nobody. */
+"air_empty_presence_hidden_title" = "你看不到谁在线";
+"air_empty_presence_hidden_body" = "你在“谁可以看到我在线”中选择了“没有人”。这是相互的：你也看不到谁在线。";
+"air_empty_presence_hidden_open" = "打开设置";
 "air_empty_show_all" = "显示全部聊天";
 
 /* KHANDAQ redesign (B), stage 2: the conversation, the tray, the composer and the dossier. */
+"air_chat_back_to_reply" = "返回回复";
+"air_back" = "返回";
 "air_chat_call" = "语音通话";
 "air_chat_dossier_hint" = "打开档案：连接、过去 24 小时、密钥";
 "air_chat_jump_latest" = "跳到最新消息";
+"air_chat_jump_latest_new" = "跳到最新消息，新消息：%@";
 "air_chat_search" = "搜索聊天记录";
 "air_chat_video" = "视频通话";
 "air_compose_attach" = "附加文件";
 "air_compose_bytes_left" = "还剩 %d 字节";
 "air_compose_bytes_over" = "超出上限 %d 字节";
-"air_compose_hint_live_format" = "会立即发出：%@ 在线";
+"air_compose_emoji" = "表情";
 "air_compose_hint_saved" = "笔记只保存在此设备上";
-"air_compose_hint_wait_format" = "将在传送中等待：%@ 不在线，之后会自动发出";
 "air_compose_parts_format" = "将分 %d 条消息发出";
 "air_compose_placeholder" = "消息";
 "air_compose_send" = "发送";
 "air_compose_send_blocked" = "现在无法发送：输入框下方的说明给出了原因";
 "air_compose_voice" = "语音消息";
-"air_day_a11y_format" = "在线时段：%@";
-"air_day_a11y_none" = "没有记录";
-"air_day_best_format" = "通常在线 %d:00 至 %d:00";
-"air_day_empty" = "暂无记录";
-"air_day_hint_ranges_format" = "过去 24 小时在线：%@";
-"air_day_note" = "此手机会记下看到对方在线的小时。记录只保存在这里，保留七天。";
-"air_day_now_online" = "现在在线";
-"air_day_range_format" = "%d:00 至 %d:00";
-"air_day_title" = "过去 24 小时";
+"air_compose_voice_hint" = "按住录音，或点按开始录音，无需一直按住";
+"voice_recording_too_short" = "录音太短。请按住更久，或向上滑动开始录音，无需一直按住。";
 "air_delivery_failed" = "未发送";
 "air_delivery_sending" = "发送中";
-"air_dossier_best_format" = "最佳联系时间：%d:00 至 %d:00，对方通常在这段时间在线。";
 "air_dossier_block" = "屏蔽";
 "air_dossier_close_hint" = "关闭档案";
 "air_dossier_copy_key" = "复制密钥";
-"air_dossier_day_title" = "过去 24 小时";
 "air_dossier_files_title" = "文件";
 "air_dossier_key_copied" = "密钥已复制";
+"air_dossier_full_id_note" = "对方使用最新版 Khandaq 上线后，会发来完整 ID。";
 "air_dossier_key_title" = "密钥";
 "air_dossier_link_direct" = "直连，不经中继服务器。";
 "air_dossier_link_none" = "当前未连接。消息会在传送中等待，之后自动发出。";
 "air_dossier_link_relay" = "经中继服务器。它只转发加密消息，看不到内容。";
 "air_dossier_link_title" = "连接";
-"air_dossier_mute" = "静音";
 "air_dossier_not_verified" = "尚未核对密钥。";
 "air_dossier_notifications_title" = "通知";
 "air_dossier_push_off" = "不会有通知：对方的应用没有开启通知。对方打开 Khandaq 时消息才会送达。";
@@ -913,23 +872,25 @@
 "air_failed_item_hint" = "打开此消息的操作";
 "air_failed_retry" = "未发送。重试";
 "air_failed_retry_hint" = "再次发送此消息";
-"air_link_direct" = "直连";
-"air_link_none" = "未连接";
-"air_link_relay" = "经中继连接";
 "air_path_relay" = "中继";
 "air_pin_jump_hint" = "在聊天中显示置顶消息";
 "air_pin_remove" = "取消置顶";
+"air_pin_limit" = "最多可置顶 %d 个聊天";
+"air_pinned_a11y" = "已置顶";
+"air_row_muted" = "已静音";
 "air_presence_away_days" = "已离线 %d 天";
 "air_presence_away_hours" = "已离线 %d 小时";
 "air_presence_away_just_now" = "刚刚离线";
 "air_presence_away_long" = "已离线超过一周";
 "air_presence_away_minutes" = "已离线 %d 分钟";
-"air_presence_direct" = "在线，直连";
-"air_presence_direct_since_format" = "%@ 起在线，直连";
+"air_presence_in_group_format" = "在群组「%@」中在线";
 "air_presence_pending" = "等待对方回应请求";
-"air_presence_relay" = "在线，经中继";
-"air_presence_relay_since_format" = "%@ 起在线，经中继";
 "air_presence_typing" = "正在输入";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.7): in place of "online" and of any time, of somebody whose presence is approximate: up to 3 days, 7 days and 30 days ago, then longer or never. */
+"air_seen_recently" = "最近上线";
+"air_seen_week" = "一周内上线";
+"air_seen_month" = "一个月内上线";
+"air_seen_long_ago" = "很久以前上线";
 "air_qr_key_heading_format" = "密钥：%@";
 "air_qr_key_subtitle" = "请与对方个人资料中的 ID 核对：前 64 个字符应一致。";
 "air_retry" = "重试";
@@ -956,6 +917,12 @@
 "air_privacy_read_receipts" = "发送已读回执";
 "air_privacy_read_receipts_detail" = "关闭后，对方看不到你已读过他们的消息。";
 "air_privacy_typing" = "显示我正在输入";
+/* KHANDAQ (PRS-02, docs/DESIGN-online-badge.md sections 6 and 8): a request the other Khandaq apps honour; the note stands under the setting whatever is chosen. */
+"air_privacy_online_seen" = "谁可以看到我在线";
+"air_privacy_online_seen_everyone" = "所有人";
+"air_privacy_online_seen_contacts" = "我的联系人";
+"air_privacy_online_seen_nobody" = "没有人";
+"air_privacy_online_seen_note" = "你的联系人和群成员的 Khandaq 应用不会显示你在线。但你的联系人仍能看到他们的消息何时送达给你，旧版 Khandaq 和其他 Tox 应用也可能仍会显示。这是相互的：你向谁隐藏，就也看不到对方何时在线。";
 "air_blocked_title" = "已屏蔽";
 "air_blocked_none" = "无";
 "air_blocked_count_format" = "%d";
@@ -964,6 +931,10 @@
 "air_blocked_note" = "不会显示来自这些密钥的请求。取消屏蔽不会恢复联系人，需要重新发送请求。";
 "air_blocked_unblock" = "取消屏蔽";
 "air_blocked_unblocked" = "已取消屏蔽此密钥";
+"air_hidden_title" = "群组中已隐藏的成员";
+"air_hidden_section_note" = "他们的消息不会在任何群组中显示。此列表只保存在这台设备上。";
+"air_hidden_empty" = "你在群组档案中隐藏消息的成员会显示在这里。";
+"air_hidden_shown" = "消息已重新显示";
 
 /* KHANDAQ redesign (B), stage 3: new contact and the command line. */
 "air_nc_id_label" = "对方的 ID";
@@ -975,7 +946,11 @@
 "air_nc_verdict_empty" = "空格、换行和 tox: 前缀都可以保留，输入框会自动清理。";
 "air_nc_verdict_left" = "还差 %d 个字符。";
 "air_nc_verdict_bad" = "校验不符：ID 有错字或没有完整复制。请重新复制。";
+"air_nc_id_not_valid" = "ID 无效：有输入错误，或没有完整复制。";
 "air_nc_verdict_own" = "这是您自己的 ID：应把它发给对方，而不是添加。";
+"air_nc_key_own" = "这是你自己的密钥。";
+"air_nc_key_contact_format" = "「%@」已在你的联系人中。";
+"air_nc_key_unknown" = "这是密钥，不是 ID：Khandaq ID 有 76 个字符。请向对方要 ID，或在群组中对其使用“添加到联系人”。";
 "air_nc_verdict_contact_format" = "%@ 已在联系人中。";
 "air_nc_verdict_they_asked" = "此人已向您发送了请求，它在「请求」中等待。";
 "air_nc_verdict_blocked" = "此公钥已在本设备上被屏蔽。发送请求将解除屏蔽。";
@@ -1012,6 +987,7 @@
 "air_cmd_id_left" = "还差 %d 个字符";
 "air_cmd_id_own" = "这是您的 ID";
 "air_cmd_id_bad" = "校验不符";
+"air_cmd_id_not_valid" = "ID 无效";
 "air_cmd_id_contact" = "已在联系人中";
 "air_nc_clear" = "清除";
 
@@ -1029,22 +1005,28 @@
 "air_group_role_moderator" = "管理员";
 "air_group_role_user" = "成员";
 "air_group_role_observer" = "旁观者";
-"air_group_you_founder" = "你创建了这个群组：可以任命管理员，把任何人设为成员或旁观者，移除成员，并更改群组设置。";
+"air_group_you_founder" = "你创建了这个群组：管理成员、管理员和群组设置。";
 "air_group_you_moderator" = "你是管理员：可以把成员设为旁观者、把旁观者设为成员，也可以将他们移出群组。";
 "air_group_you_user" = "你是成员：可以在群组中发言，群组由创建者和管理员管理。";
 "air_group_you_observer" = "你是旁观者：可以阅读群组，但不能发言。管理员可以授予你发言权。";
+"air_group_photo" = "群组照片";
+"air_group_photo_too_small" = "这张图片太小。";
+"air_group_photo_unusable" = "无法使用这张图片。";
+"air_group_photo_offline" = "群组未连接。连接后即可更换群组照片。";
 "air_group_members_count" = "%d 位成员";
 "air_group_header_format" = "%1$@，%2$d 人在线";
-"air_group_header_none_format" = "%@，当前仅你在线";
+"air_group_header_none_format" = "%@，仅你在线";
 "air_group_header_offline_format" = "%@，未连接到群组";
 "air_group_hint_offline" = "未连接到群组：消息会留在本设备，连接后发出";
+// KHANDAQ (inbox #105, docs/MEMBERS.md): a public group says who is online and no total; the members not seen for
+// a long time stand apart.
+"air_group_header_open_none" = "仅你在线";
+"air_group_header_open_offline" = "未连接到群组";
+"air_group_members_seen_format" = "此设备见过的成员：%d";
+"air_group_members_old" = "很久未上线";
+"air_group_who_gets_now_open_note_format" = "当前在线 %d 人（不含你），其他人上线后会收到消息。";
 "air_group_hint_alone" = "群组里目前只有你：可在群组资料中邀请他人";
 "air_group_hint_none" = "当前无人在线：成员上线后会收到";
-"air_group_hint_all_format" = "%d 人全部在线，会立即收到";
-"air_group_hint_format" = "现在有 %1$d 人（共 %2$d 人）会收到，其他人上线后收到";
-"air_group_get_now" = "立即收到";
-"air_group_get_now_spoken_format" = "立即收到：%@";
-"air_group_dossier_hint" = "打开群组资料";
 "air_group_read_only_observer" = "只读。你是旁观者：管理员可以授予你发言权。";
 "air_group_read_only_moderators" = "只读。这里只有管理员和创建者可以发言。";
 "air_group_read_only_founder" = "只读。这里只有创建者可以发言。";
@@ -1060,7 +1042,7 @@
 "air_group_dossier_original_name_format" = "原名“%@”";
 "air_group_your_role" = "你的角色";
 "air_group_who_gets_now" = "谁会立即收到消息";
-"air_group_who_gets_now_note_format" = "当前在线 %1$d 人（共 %2$d 人），其他人上线后会收到消息。";
+"air_group_who_gets_now_note_format" = "当前在线 %1$d 人（除你之外共 %2$d 人），其他人上线后会收到消息。";
 "air_group_members" = "成员";
 "air_group_search_members" = "查找成员";
 "air_group_nobody_found" = "没有这个名字的成员";
@@ -1080,27 +1062,53 @@
 "air_group_clear_history" = "清空历史";
 "air_group_clear_history_title" = "清空此群组的历史？";
 "air_group_clear_history_message" = "消息只会从本设备删除，成员那里仍会保留。";
+"air_dossier_clear_history" = "清空历史";
+"air_dossier_clear_history_title" = "清空此聊天的历史？";
+"air_dossier_clear_history_message" = "消息及其文件只会从本设备删除，对方那里仍会保留。";
+"air_dossier_page_title" = "联系人资料";
 "air_group_settings" = "群组设置";
 "air_group_settings_detail" = "你在群组中的名字、主题、谁能加入、谁能发言";
 "air_group_settings_detail_group_name" = "你在群组中的名字、群组名称、谁能加入、谁能发言";
 "air_group_leave" = "退出群组";
-"air_group_leave_note" = "将不再收到群组消息，历史记录会从本设备删除。";
 "air_group_leave_title_format" = "退出 %@？";
 "air_group_leave_message" = "成员会看到你已退出。要回来，需要邀请或群组密钥。";
 "air_group_write_privately" = "私信";
 "air_group_add_contact" = "添加为联系人";
 "air_group_member_key_copied" = "密钥已复制";
-"air_group_contact_offline_format" = "%@ 在此群组中不在线：请在对方回来后再发送请求";
+"air_group_contact_waiting_format" = "「%1$@」回到群组「%2$@」时，请求会自动发出。";
 "air_group_contact_request_sent_format" = "请求已发送：%@ 接受后将出现在你的联系人中";
 "air_group_contact_now_format" = "%@ 已成为你的联系人";
 "air_group_contact_failed" = "请求未发出：请重试";
 "air_group_member_key_title" = "此群组中的密钥";
 "air_group_member_key_note" = "此密钥仅在此群组中属于对方：无法用它添加联系人。请使用“添加为联系人”。";
+"air_group_member_kept_link" = "此成员曾与你的一位联系人关联。该联系人在最新版 Khandaq 中确认后，关联会恢复。";
 "air_group_contact_accept_message_format" = "我已接受你在群组“%@”中发来的请求";
 "air_group_member_mute" = "在此群组中静音";
 "air_group_member_unmute" = "在此群组中取消静音";
 "air_group_member_muted_format" = "已在此群组中将 %@ 静音";
 "air_group_member_unmuted_format" = "已取消 %@ 的静音";
+"air_group_member_hide" = "隐藏其消息";
+"air_group_member_show" = "显示其消息";
+/* KHANDAQ (X-3, docs/GROUP-SETTINGS.md sections 7 and 8): the member menu (Key and link and its page, What is this bot?), and leaving a group with its history kept or deleted. */
+"air_group_member_details" = "密钥和连接";
+"air_group_member_bot_info" = "这个机器人是什么？";
+"air_group_bot_title" = "自动化客户端";
+"air_group_bot_body_format" = "不是真人测试者，而是公开群里的 TRIfA/CI 无界面客户端。像 Cameron Willis 这样的名字来自 TRIfA 的 RandomNameGenerator。它在此群组中的密钥：%@";
+"air_group_member_copy_key" = "复制密钥";
+"air_group_member_title" = "群成员";
+"air_group_member_muted" = "已静音";
+"air_group_leave_message_invite_only" = "成员会看到你已退出。要回来，需要新的邀请。";
+"air_group_leave_keep" = "退出并保留历史记录";
+"air_group_leave_delete" = "退出并删除历史记录";
+"air_group_leave_choice_note" = "将不再收到群组消息。历史记录是否留在本设备上，由您决定。";
+"air_group_left_bar" = "你已退出该群组。";
+"air_community_hint_title" = "这是什么群组？";
+"air_community_hint_card" = "%@ 是 Khandaq 用户相聚的地方：应用动态、提问与帮助。每个新档案都会自动加入。你可以在群组信息中关闭它的通知或退出：轻点顶部的群组名称。凭邀请或它的链接可以重新加入。";
+"air_community_hint_info" = "%@ 是 Khandaq 用户相聚的地方：应用动态、提问与帮助。每个新档案都会自动加入。你可以在这里关闭它的通知或退出。凭邀请或它的链接可以重新加入。";
+"air_community_hint_got_it" = "知道了";
+"air_group_delete" = "删除";
+"air_group_member_hidden_format" = "%@：消息已在此设备上隐藏";
+"air_group_member_shown_format" = "%@：消息已重新显示";
 "air_group_make_moderator" = "设为管理员";
 "air_group_make_user" = "设为成员";
 "air_group_make_observer" = "设为旁观者";
@@ -1124,10 +1132,12 @@
 "air_invite_sent" = "已发送 %d 份邀请";
 "air_invite_later" = "%d 份邀请将在对方上线后发出";
 "air_invite_already_member" = "已在群组中";
+"air_invite_already_member_format" = "「%@」已在群组中";
 "air_invite_when_online" = "上线后会收到邀请";
 "air_invite_no_contacts" = "还没有联系人：请先添加联系人。";
 "air_invite_nobody_found" = "没有这个名字的联系人";
 "air_invite_search" = "查找联系人";
+"air_contacts_search" = "搜索";
 "air_new_group_title" = "新建群组";
 "air_new_group_name" = "名称";
 "air_new_group_name_placeholder" = "例如：读书会";
@@ -1146,13 +1156,14 @@
 "air_group_author_unconfirmed" = "作者未确认";
 "air_group_mentions_you" = "提到了你";
 "air_group_live_on" = "已开启";
-"air_group_hint_one_other" = "另一位成员在线，会立即收到";
 "air_group_open_chat" = "打开聊天";
 "air_group_author_unknown" = "群成员";
 "air_group_author_not_here_format" = "%@ 目前不在群组中";
 
 /* Redesign stage 3: files, photos and voice notes in the transcript (E8) */
 "air_file_accept" = "接收";
+"air_file_show" = "显示";
+"air_file_waits_tap" = "文件等待你轻点";
 "air_file_decline" = "拒绝";
 "air_file_pause" = "暂停";
 "air_file_resume" = "继续";
@@ -1160,22 +1171,60 @@
 "air_file_retry_incoming" = "重新下载";
 "air_file_retry_outgoing" = "重新发送";
 "air_file_left_format" = "剩余 %@";
+"air_large_file_notice_format" = "%1$@（%2$@）：请更新 Khandaq 以接收此文件。";
+"air_long_send_title" = "发送到群组？";
+"air_long_send_about_format" = "送达所有人大约需要 %@。";
+"air_long_send_more_than_day" = "送达所有人需要超过一天。";
+"air_long_send_personal" = "在私聊中发送";
+"air_long_send_personal_cap_format" = "私聊可发送的文件最大为 %@。";
+"air_long_send_blocked_format" = "%@ 已在此设备上被屏蔽：文件未发送。";
+"air_file_moving_format" = "%1$@ / %2$@，%3$@/秒，剩余 %4$@";
+"air_eta_less_than_minute" = "不到一分钟";
+"air_eta_minutes_format" = "%d 分钟";
+"air_eta_hours_format" = "%d 小时";
+"air_eta_hours_minutes_format" = "%1$@ %2$@";
+"air_eta_more_than_day" = "超过一天";
 "air_file_paused" = "已暂停";
 "air_file_failed_incoming" = "下载已中断";
+/* KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): no offer answered Download again in 30 s; %@ is the person. */
+"air_file_not_sent_again_format" = "%@ 没有再次发送此文件。它可能已不在对方的设备上。";
+/* KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): why a file of theirs stopped coming. */
+"air_file_stopped_by_you" = "你停止了下载。";
+"air_file_stopped_app_closed" = "Khandaq 关闭时下载已停止。";
+"air_file_stopped_sender_offline_format" = "%@ 已离线。等对方回来后再下载。";
+"air_file_stopped_silence_format" = "一分钟内没有收到 %@ 的任何数据。";
 "air_file_failed_outgoing" = "未发送";
 "air_file_waits_accept_format" = "等待 %@ 接收";
 "air_file_waits_online_format" = "%@ 上线后发送";
 "air_file_waits_connection" = "等待连接";
+/* KHANDAQ (35b, docs/LARGE-FILES.md section 11.1): what a screen reader hears, after what it is saying, when a video the person asked for is all here and its bubble is on the screen. */
+"air_file_video_downloaded" = "视频已下载";
 "air_size_bytes_format" = "%@ 字节";
 "air_size_kb_format" = "%@ KB";
 "air_size_mb_format" = "%@ MB";
 "air_size_gb_format" = "%@ GB";
 "air_group_file_limit_format" = "群组可接收不超过 %@ 的文件";
+"air_file_too_large_format" = "%1$@（%2$@）太大：可发送的文件最大为 %3$@。";
+"air_file_too_large_unnamed_format" = "文件太大：可发送的文件最大为 %@。";
+"air_file_their_limit_format" = "对方的 Khandaq 只接收最大 %@ 的文件。";
+"air_file_no_space_format" = "空间不足：%1$@ 需要 %2$@，可用 %3$@。";
+"air_file_keep_open" = "请保持 Khandaq 打开，直到文件发送完成";
+"air_video_not_small_enough_format" = "视频无法压缩到 %@ 以下。请发送更短的视频。";
+"air_media_not_taken_format" = "无法从图库获取 %@。如果文件在 iCloud 中，请检查网络连接后重试。";
+"air_media_no_room_format" = "此设备空间不足，无法容纳 %@。";
+/* KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 6): the question after a photo or a video that could not be cleaned, as Android asks it (AirFileSendQuestion): its title, and a file's name and size */
+"air_file_send_title" = "发送这个文件？";
+"air_file_send_what_format" = "%1$@，%2$@";
+/* KHANDAQ (task 14, part 2): a copy into Saved Messages still running after 1 s, and the copies that failed */
+"air_saved_saving" = "正在保存到收藏夹";
+"air_saved_failed_format" = "有 %1$d 个文件（共 %2$d 个）未能保存到收藏夹";
 "air_voice_listen" = "收听";
 "air_voice_pause" = "暂停";
 "air_voice_spoken" = "语音消息";
 "air_voice_speed" = "播放速度";
 "air_voice_speed_format" = "%@x";
+"air_voice_position" = "播放位置";
+"air_voice_position_format" = "%1$@（共%2$@）";
 "air_tray_file_format" = "%1$@，%2$@";
 
 /* Redesign stage 3: calls, their screens and their entries in the transcript (E9) */
@@ -1198,6 +1247,9 @@
 "air_call_audio_only" = "不开视频呼叫";
 "air_call_calling" = "正在呼叫";
 "air_call_incoming" = "来电";
+"air_call_outgoing" = "呼出通话";
+"air_calls_empty" = "暂无通话";
+"air_call_new" = "新通话";
 "air_call_ended" = "通话已结束";
 "air_call_line_direct" = "直连";
 "air_call_line_relay" = "经中继连接";
@@ -1206,6 +1258,9 @@
 "air_call_answer" = "接听";
 "air_call_answer_video" = "视频接听";
 "air_call_end" = "挂断";
+"air_call_minimize" = "最小化";
+"air_group_video_stop_name" = "停止群组视频";
+"air_group_video_next" = "下一个视频";
 "air_call_mic" = "麦克风";
 "air_call_mic_on" = "已开启";
 "air_call_mic_off" = "已关闭";
@@ -1218,34 +1273,75 @@
 "air_call_switch_camera" = "切换摄像头";
 
 /* Redesign stage 3, E17: You */
-"air_you_share" = "分享 ID";
+"air_you_share" = "分享个人资料";
 "air_you_copy" = "复制 ID";
 "air_you_copied" = "ID 已复制";
-"air_you_qr" = "你的 ID 二维码";
-"air_you_qr_hint" = "在另一部手机的“新联系人”中扫描";
+"air_you_copy_link" = "复制链接";
+"air_you_link_copied" = "链接已复制";
+"air_you_qr" = "你的链接二维码";
+"air_you_qr_hint" = "用手机相机或在“新联系人”中扫描";
 "air_you_photo" = "头像";
 "air_you_photo_hint" = "更换头像";
 "air_you_name" = "名字";
 "air_you_name_placeholder" = "你的名字";
 "air_you_status" = "状态";
+"air_you_own_status" = "状态";
+"air_you_own_status_online" = "在线";
+"air_you_own_status_away" = "离开";
+"air_you_own_status_busy" = "忙碌";
 "air_you_status_placeholder" = "联系人能看到的一句话";
 "air_you_saved" = "已保存";
 "air_you_details" = "详细信息";
+"air_you_presence_online" = "在线";
+"air_you_presence_offline" = "离线";
+"air_you_connection" = "连接方式";
 "air_you_part_key" = "公钥";
 "air_you_part_antispam" = "防骚扰码";
 "air_you_part_check" = "校验";
-"air_you_antispam" = "更换防骚扰码";
-"air_you_antispam_title" = "更换防骚扰码？";
-"air_you_antispam_message" = "旧 ID 将不再接收新的请求。联系人会保留，ID 和二维码会更换。";
-"air_you_antispam_action" = "更换";
-"air_you_antispam_done" = "防骚扰码已更换：请分享新的 ID";
+"air_you_reset_link" = "重置链接";
+"air_you_reset_link_title" = "重置链接？";
+"air_you_reset_link_message" = "旧的链接、二维码和旧 ID 将不再接收新的请求。联系人会保留。";
+"air_you_reset_link_action" = "重置";
+"air_you_reset_link_done" = "链接已重置：请分享新的链接";
+/* KHANDAQ (task 20, docs/DESIGN-my-profile.md section 6): My profile. */
+"air_you_page_title" = "我的资料";
+"air_you_qr_scan" = "扫码添加我";
+"air_you_qr_opens" = "全屏显示二维码";
+
+/* My profile: the QR card's link to the code full screen, after the maximize glyph, as on Android */
+"air_you_qr_bigger" = "放大";
+"air_you_more" = "更多";
+"air_you_edit_name" = "编辑名字";
+"air_you_edit_status" = "编辑状态";
+"air_you_change_photo" = "更换头像";
+"air_you_show_qr" = "显示二维码";
+"air_you_loading_id" = "正在加载你的 ID";
+"link_share_text_format" = "在 Khandaq 上加我：%@";
+"link_error_damaged" = "链接已损坏或不完整。请让对方重新发送。";
+"link_error_update" = "此链接需要更新版本的 Khandaq。请更新应用。";
+"link_error_not_khandaq" = "这不是 Khandaq 链接。";
+"link_error_enter_id" = "自己输入 ID";
+"link_error_update_action" = "更新";
+"link_card_title" = "邀请";
+"link_card_name_from_link" = "名字来自链接";
+"link_card_status_self" = "这是你自己的链接。";
+"link_card_status_blocked" = "你已屏蔽此人。";
+"link_card_status_request_sent" = "请求已发送，等待回复。";
+"link_card_status_request_received" = "此人已经向你发送了请求。";
+"link_card_unblock" = "取消屏蔽";
+"link_card_send_message" = "发送消息";
+"link_card_open_chat" = "打开聊天";
+"link_card_accept" = "接受请求";
+"link_card_add" = "添加到联系人";
+"link_card_show_id" = "显示完整 ID";
+"link_card_hide_id" = "隐藏 ID";
 "air_you_security" = "密码和 PIN 码";
 "air_you_logout" = "退出登录";
 "air_you_logout_title" = "退出此档案？";
 "air_you_logout_message" = "档案会留在这台设备上，之后可以用密码重新登录。";
 "air_you_delete" = "从这台设备删除档案";
 "air_you_delete_title" = "从这台设备删除档案？";
-"air_you_delete_message_format" = "%@：档案及其联系人和聊天记录会从这部手机上抹除。没有导出的副本就无法恢复。";
+"air_you_delete_message_format" = "%@：档案及其联系人和聊天记录会从这台设备上抹除。没有导出的副本就无法恢复。";
 "air_you_delete_action" = "删除";
 
 /* Settings by task (redesign stage 3, E18) */
@@ -1255,23 +1351,153 @@
 "air_settings_network" = "网络";
 "air_settings_debug" = "调试";
 "air_settings_group_events_detail" = "谁加入、离开或改了名字";
-"air_settings_preview" = "显示消息内容";
-"air_settings_preview_note" = "消息内容和文件名会显示在锁屏上。关闭后，通知只显示“新消息”。";
+"air_settings_hide_living_emoji" = "隐藏含生物的表情符号";
+"air_settings_hide_living_emoji_detail" = "在表情面板、回应和消息中隐藏人脸、人物、动物和人形物品。手势、爱心和植物保留。酒类、偶像、巫术、恶魔、LGBT 符号和其他宗教的符号始终隐藏。系统表情键盘无法由应用过滤。";
+"air_text_formatting" = "文本格式";
+"air_text_formatting_off" = "关闭";
+"air_text_formatting_keep" = "保留符号";
+"air_text_formatting_hide" = "隐藏符号";
+"air_colored_names_in_groups" = "群组中用颜色区分名字";
+"air_emoji_hidden" = "表情已隐藏";
+/* KHANDAQ (C04, 22.12.2026): the tabs of the emoji panel, and its recents while there are none. */
+"air_emoji_recent" = "最近使用";
+"air_emoji_smileys" = "笑脸与人物";
+"air_emoji_animals" = "动物与自然";
+"air_emoji_food" = "食物与饮料";
+"air_emoji_activities" = "活动";
+"air_emoji_travel" = "旅行与地点";
+"air_emoji_objects" = "物体";
+"air_emoji_symbols" = "符号";
+"air_emoji_flags" = "旗帜";
+"air_emoji_recent_empty" = "你还没有用过表情。";
+"air_emoji_all" = "全部表情";
+/* KHANDAQ (task 19C, NOT-05): Settings, Notifications: the rows that show the system state. */
+"air_settings_notify" = "新消息提醒";
+"air_settings_notification_sound" = "声音";
+"air_settings_busy_sound" = "“忙碌”时也播放声音";
+"air_settings_busy_sound_note" = "当你的状态为“忙碌”（我的资料，状态）时，消息到达时不发出声音，除非开启此项。";
+"air_settings_groups_title" = "群组";
+"air_settings_mentions_only" = "仅在有人提到你时";
+"air_settings_mentions_only_detail" = "其他群消息只计数，不发声音也不通知。";
+"air_settings_system_on" = "开启";
+"air_settings_system_off" = "关闭";
+"air_settings_notify_system_note" = "Khandaq 的通知由 iOS 开启和关闭：轻点即可打开其设置中的通知页面。";
+"air_settings_notify_level" = "通知内容";
+"air_notify_level_off" = "关闭";
+"air_notify_level_no_text" = "不显示内容";
+"air_notify_level_no_sender" = "不显示发送者";
+"air_notify_level_normal" = "正常";
+"air_settings_notify_level_note" = "“不显示内容”只显示是谁发来的，不显示内容。“不显示发送者”显示内容，但不显示名字、群组和头像，不过内容本身仍可能透露是谁写的。“关闭”时此个人资料不显示任何通知。";
+"air_settings_chat_sounds" = "聊天提示音";
+"air_settings_chat_sounds_note" = "在已打开的聊天中发送或收到消息时的提示音";
+/* KHANDAQ (sound sets, 30.11.2026): docs/SOUNDS.md, rule 9 and "Sound sets" */
+"air_settings_sounds" = "声音";
+"air_settings_sound_set" = "提示音方案";
+"air_settings_sound_set_note" = "点按方案即可试听通知音";
+"sound_set_drops" = "水滴";
+"sound_set_clicks" = "咔嗒";
+"sound_set_wood" = "木头";
+"sound_set_paper" = "纸张";
+"sound_set_bubbles" = "气泡";
+/* KHANDAQ (mute for a time, 30.11.2026): docs/SOUNDS.md, rules 11 and 16 */
+"chat_notify_mute" = "关闭通知";
+"chat_notify_unmute" = "开启通知";
+"chat_notify_for_hour" = "1 小时";
+"chat_notify_for_8_hours" = "8 小时";
+"chat_notify_for_12_hours" = "12 小时";
+"chat_notify_for_day" = "1 天";
+"chat_notify_for_3_days" = "3 天";
+"chat_notify_until_date" = "至指定日期和时间";
+"chat_notify_forever" = "永久";
+"chat_notify_picker_title" = "静音至";
+"chat_notify_picker_mute" = "静音";
+"chat_notify_picker_error" = "请选择晚于现在的时间";
+"chat_notify_row" = "通知";
+"chat_notify_value_on" = "已开启";
+"chat_notify_value_muted_until_format" = "已静音至 %@";
+"chat_notify_value_muted" = "已静音";
+/* KHANDAQ (a chat's own sound, 30.11.2026): docs/SOUNDS.md, rules 10 and 16 */
+"chat_notify_choose_sound" = "选择提示音";
+"chat_notify_sound_off" = "关闭声音";
+"chat_notify_sound_on" = "开启声音";
+"chat_sound_default_format" = "默认（%@）";
+"chat_sound_none" = "无声音";
+"chat_notify_value_sound_off" = "无声音";
 "air_settings_transfer_note" = "档案文件包含你的 ID 和联系人。聊天记录留在这台设备上。";
 "air_settings_import_message" = "应用会退出此档案并打开文件中的档案。此档案会留在设备上，之后可以用密码重新登录。";
 "air_settings_import_action" = "选择文件";
 "air_settings_attachments_note" = "没有自动下载的文件会在聊天中等待“接收”。";
 "air_settings_calls" = "通话";
+/* KHANDAQ (task 19C, SET-06): sections of Settings, as on Android and the desktop; the reset of Network named for what it restores. */
+"air_settings_chats" = "聊天";
+"air_settings_data_storage" = "数据和存储";
+"air_settings_help" = "帮助";
+"air_settings_report_problem" = "报告问题";
+"air_report_no_mail_app" = "未设置邮件应用。已复制支持邮箱地址和详细信息。";
+"air_settings_restore_network" = "恢复默认网络设置";
+/* KHANDAQ (task 19C, NET-02): Settings, Network: the own SOCKS5 proxy. */
+"air_settings_own_proxy" = "通过你自己的代理连接";
+"air_settings_proxy_host" = "代理地址";
+"air_settings_proxy_port" = "代理端口";
+"air_settings_proxy_note" = "Khandaq 通过此地址的代理连接，此时只经中继服务器连接：UDP 不经过代理。代理不能要求输入密码。网络将重启以应用此设置。";
+/* KHANDAQ (X-2, docs/PARITY-settings.md "Network"): Connection, Proxy type and the line of Log for support. */
+"air_settings_connection" = "连接方式";
+"air_settings_proxy_type" = "代理类型";
+"air_settings_log_note" = "连接的技术细节，客服需要时可查看。";
+"air_settings_proxy_bad_host" = "这不是 IP 地址。请填写 127.0.0.1 或 ::1 这样的地址：不接受域名，因为解析域名会绕过代理。";
+"air_settings_proxy_bad_port" = "请填写 1 到 65535 之间的端口。";
+/* KHANDAQ (NET-03, NET-04, docs/PARITY-settings.md "Network"): Use IPv6 and Find contacts on the local network under Use UDP, the line of Use UDP while a proxy is set, and the question of Restore default network settings, which names what goes back. */
+"air_settings_ipv6" = "使用 IPv6";
+"air_settings_local_network" = "在局域网中发现联系人";
+"air_settings_udp_proxy" = "设置代理时关闭：代理只传输 TCP。";
+"air_settings_restore_network_question" = "恢复默认网络设置？";
+"air_settings_restore_network_note" = "UDP、IPv6、局域网和代理将恢复为新档案的设置。应用将重启以应用网络设置。重启完成前请留在 Khandaq 中。";
+"air_settings_restore_network_verb" = "恢复";
+/* KHANDAQ (task 45, NET-08, docs/NETWORK.md rules 53 to 61): the person's own bootstrap nodes, Settings > Network, row 6: its value, the screen it opens (the note, Only my nodes, the nodes with their states, Add a node), the sheet of a node with the refusals of its fields, and the questions of Delete. */
+"air_own_nodes_title" = "入网节点";
+"air_own_nodes_value_built_in" = "内置";
+"air_own_nodes_value_yours_first" = "先用你的，再用内置";
+"air_own_nodes_value_yours_only" = "只用你的";
+"air_own_nodes_note" = "Khandaq 先通过你的节点（Tox 的 bootstrap 节点）进入 Tox 网络，然后才用内置节点。进入网络后，它会像 Tox 一样与其他节点和你联系人的中继服务器通信。";
+"air_own_nodes_only_mine" = "只用我的节点";
+"air_own_nodes_only_mine_line" = "Khandaq 只通过你的节点进入网络，从不使用内置节点。如果你的节点都没有响应，Khandaq 将保持离线。下次启动 Khandaq 时生效。";
+"air_own_nodes_add" = "添加节点";
+"air_own_nodes_address" = "地址";
+"air_own_nodes_address_hint" = "IPv4、IPv6 或域名";
+"air_own_nodes_port" = "端口";
+"air_own_nodes_key" = "公钥";
+"air_own_nodes_key_hint" = "64 个字符，0 到 9 和 A 到 F";
+"air_own_nodes_tcp_port" = "TCP 端口";
+"air_own_nodes_tcp_port_hint" = "留空：与“端口”相同";
+"air_own_nodes_bad_address" = "请填写 IP 地址或域名，例如 203.0.113.5 或 node.example.org。";
+"air_own_nodes_address_name" = "使用你自己的代理时，请填写 IP 地址：解析域名会绕过代理。";
+"air_own_nodes_bad_port" = "请填写 1 到 65535 之间的端口。";
+"air_own_nodes_bad_key" = "请填写公钥：64 个字符，0 到 9 和 A 到 F。";
+"air_own_nodes_same" = "此节点已在列表中。";
+"air_own_nodes_full" = "最多 8 个节点。删除一个才能添加新的。";
+"air_own_nodes_state_connected" = "已连接";
+"air_own_nodes_state_trying" = "连接中";
+"air_own_nodes_state_no_answer" = "无响应";
+"air_own_nodes_state_name_not_found" = "找不到域名";
+"air_own_nodes_state_udp" = "用于 UDP";
+"air_own_nodes_state_ipv6_off" = "未使用：IPv6 已关闭。";
+"air_own_nodes_state_name_proxy" = "未使用：域名不能通过你自己的代理。";
+"air_own_nodes_delete_question" = "删除此节点？";
+"air_own_nodes_delete_last_question" = "删除你的最后一个节点？Khandaq 将改回使用内置节点。";
+"air_own_nodes_none_answers" = "你的节点都没有响应，而 Khandaq 只使用它们。请检查节点，或关闭“只用我的节点”。";
 
 /* Network state and in-app band (redesign stage 3, E4 and E22) */
 "air_network_title_direct" = "在线，直连";
 "air_network_title_relay" = "在线，经中继服务器";
 "air_network_title_connecting" = "连接中";
 "air_network_title_offline" = "无网络";
+"air_network_title_restricted" = "无法通过此网络连接";
 "air_network_meaning_direct" = "消息立即发出，直接到达对方的手机。";
 "air_network_meaning_relay" = "消息立即发出，经中继服务器转发：当前网络不允许直连，但不影响送达。";
-"air_network_meaning_connecting" = "手机已联网，应用正在寻找网络。新消息在传送中等待，之后会自动发出。";
-"air_network_meaning_offline" = "手机没有网络。新消息在传送中等待，网络恢复后会发出。";
+"air_network_meaning_connecting" = "设备已联网，应用正在寻找网络。新消息在传送中等待，之后会自动发出。";
+"air_network_meaning_offline" = "设备没有网络。新消息在传送中等待，网络恢复后会发出。";
+/* KHANDAQ (RU wave 1, C5): the one hint of a restricted-network episode (RestrictedNetworkMode). */
+"air_network_meaning_restricted" = "无法通过此网络连接到 Khandaq 网络。在俄罗斯的移动网络上，这通常意味着网络受到限制；连接 Wi-Fi 或家庭宽带后，Khandaq 会自动重新连接。";
 "air_network_internet" = "互联网";
 "air_network_internet_yes" = "已连接";
 "air_network_internet_no" = "未连接";
@@ -1283,9 +1509,11 @@
 "air_network_reconnect_toast" = "正在重新连接";
 "air_network_log" = "供客服查看的日志";
 "air_network_log_note" = "连接的技术细节，客服需要时可查看。";
+"air_network_copy_diagnostics" = "复制诊断信息";
+"air_network_diagnostics_copied" = "诊断信息已复制，没有发送到任何地方。";
 "air_net_hint" = "打开网络状态";
 "air_compose_hint_self_connecting" = "将在传送中等待：应用正在连接，之后会自动发出";
-"air_compose_hint_self_offline" = "将在传送中等待：这台手机没有网络，之后会自动发出";
+"air_compose_hint_self_offline" = "将在传送中等待：这台设备没有网络，之后会自动发出";
 "air_banner_hint" = "打开聊天";
 "air_banner_hint_request" = "打开请求";
 "notification_group_invite" = "邀请你加入群组";
@@ -1357,7 +1585,7 @@
 "air_first_password_set" = "设置密码";
 "air_first_password_set_detail" = "档案只能用密码打开。有了密码，档案也可以转移到其他设备。";
 "air_first_password_skip" = "不设密码继续";
-"air_first_password_skip_detail" = "档案仍然是加密的：密钥保存在这部 iPhone 的钥匙串中。不需要密码就能打开，但只能在这里打开。要转移档案，请先设置密码。";
+"air_first_password_skip_detail" = "档案仍然是加密的：密钥保存在这台设备的钥匙串中。不需要密码就能打开，但只能在这里打开。要转移档案，请先设置密码。";
 "air_first_password_placeholder" = "密码";
 "air_first_repeat_placeholder" = "再次输入密码";
 "air_first_password_rule" = "至少 8 个字符，包含字母和数字。";
@@ -1369,18 +1597,23 @@
 "air_first_create" = "创建档案";
 "air_first_creating" = "正在创建档案";
 "air_first_create_failed" = "档案没有创建成功。请再试一次。";
-"air_first_keychain_failed" = "这部 iPhone 的钥匙串没有接受密钥。请设置密码，用密码即可创建档案。";
+"air_first_keychain_failed" = "这台设备的钥匙串没有接受密钥。请设置密码，用密码即可创建档案。";
 "air_first_id_title" = "你的 ID 已准备好";
 "air_first_id_body" = "把 ID 发给想联系的人，或者让他们扫描二维码。";
+"air_id_card_title" = "ID";
 "air_first_share" = "分享";
 "air_first_add_person" = "添加第一个人";
+"air_first_invite_title" = "有邀请链接吗？";
+"air_first_invite_paste" = "粘贴链接";
+"air_first_invite_note" = "粘贴别人发给你的链接：进入后立即打开。";
 "air_field_show_password" = "显示密码";
 "air_field_hide_password" = "隐藏密码";
 "air_signin_go" = "登录";
 "air_signin_opening" = "正在打开档案";
 "air_signin_enter_password" = "请先输入密码。";
-"air_signin_no_password" = "这个档案无需密码即可打开，但只能在这部 iPhone 上。";
+"air_signin_no_password" = "这个档案无需密码即可打开，但只能在这台设备上。";
 "air_signin_no_password_short" = "无密码";
+"air_signin_screen_title" = "%@。%@";
 "air_signin_profiles" = "这台设备上的档案";
 "air_signin_profiles_note" = "按住档案即可删除。";
 "air_signin_forgot" = "忘记密码？";
@@ -1391,7 +1624,7 @@
 "air_signin_delete_short" = "删除";
 "air_signin_wrong_password" = "密码不正确。请检查键盘语言和大小写。";
 "air_signin_damaged" = "档案文件已损坏。如果有导出的副本，请从副本转移档案。";
-"air_signin_no_access" = "无法访问档案文件。请解锁 iPhone 后再试一次。";
+"air_signin_no_access" = "无法访问档案文件。请解锁设备后再试一次。";
 "air_signin_failed_title" = "档案没有打开";
 "air_import_title" = "转移档案";
 "air_import_password_body_format" = "文件“%@”受密码保护。请输入保存档案时使用的密码。";
@@ -1417,21 +1650,21 @@
 "air_share_ext_failed" = "无法把它交给 Khandaq。";
 "air_settings_import_message_device" = "应用会退出此档案并打开文件中的档案。此档案会留在设备上，之后无需密码即可再次打开。";
 "air_password_set_title" = "设置密码";
-"air_password_set_body" = "这个档案目前用这部 iPhone 钥匙串中的密钥打开。设置密码后，可以把它转移到其他设备。密码无法找回：没有服务器。";
+"air_password_set_body" = "这个档案目前用这台设备钥匙串中的密钥打开。设置密码后，可以把它转移到其他设备。密码无法找回：没有服务器。";
 "air_password_set_action" = "设置密码";
 "air_password_change_action" = "修改密码";
 "air_password_old_first" = "请先输入旧密码。";
 "air_password_saving" = "正在保存密码";
 "air_password_wrong_old" = "旧密码不正确。";
-"air_password_set_failed" = "密码没有设置成功：这部 iPhone 的密钥没能打开档案。请再试一次。";
+"air_password_set_failed" = "密码没有设置成功：这台设备的密钥没能打开档案。请再试一次。";
 "air_password_changed" = "密码已修改";
 "air_password_set_done" = "密码已设置";
 "air_password_old_placeholder" = "旧密码";
 "air_password_new_placeholder" = "新密码";
 "air_export_needs_password_title" = "请先设置密码";
-"air_export_needs_password_message" = "没有密码的档案只能用这部 iPhone 的密钥打开，它的文件在其他设备上打不开。设置密码后，文件就能用密码打开。";
-"air_you_logout_message_device" = "档案会留在这台设备上，之后无需密码即可再次打开，但只能在这部 iPhone 上。";
-"air_pin_set_note" = "PIN 码无法找回。连续输错十次后，会暂时无法输入，且每次锁定时间更长。";
+"air_export_needs_password_message" = "没有密码的档案只能用这台设备的密钥打开，它的文件在其他设备上打不开。设置密码后，文件就能用密码打开。";
+"air_you_logout_message_device" = "档案会留在这台设备上，之后无需密码即可再次打开，但只能在这里。";
+"air_pin_set_note" = "请设置 %1$ld 位数字的 PIN 码。之后可以改为 %2$ld 位数字或密码。";
 "air_pin_entered_format" = "已输入 %1$ld 位，共 %2$ld 位";
 
 /* Redesign stage 5: group settings, joining by key, private messages in a group */
@@ -1464,6 +1697,14 @@
 "air_group_voice_all_note" = "除旁观者外的所有人。";
 "air_group_settings_founder_only" = "此项由群组创建者更改。";
 "air_group_settings_saved" = "已保存";
+/* KHANDAQ (inbox #137, docs/DESIGN-history-new-members.md section 6): the founder's choice History for new members, and a picture a new member got as a preview. %1$d is the most messages (500), %2$d the days (7). */
+"air_group_settings_history" = "新成员的历史消息";
+"air_group_settings_history_visible" = "可见";
+"air_group_settings_history_hidden" = "隐藏";
+"air_group_settings_history_visible_note" = "新成员可从在线成员处获取最近 %2$d 天内最多 %1$d 条消息。";
+"air_group_settings_history_hidden_note_public" = "新成员只能获取大约最近 2 小时的消息。";
+"air_group_settings_history_hidden_note_private" = "新成员无法获取之前的消息。";
+"air_history_preview_only" = "仅预览：此图片在您加入前发送。";
 "air_group_password_remove" = "移除密码";
 "air_group_password_removed" = "密码已移除";
 "air_group_name_empty" = "名字不能为空。";
@@ -1486,25 +1727,381 @@
 "air_cmd_member_note" = "发送联系人请求";
 
 /* Stage 5: Password and PIN */
-"air_security_pin_section" = "PIN 码";
-"air_security_pin" = "需要 PIN 码";
-"air_security_pin_note" = "回到 Khandaq 时会要求输入 PIN 码。PIN 码无法找回。";
+"air_security_pin" = "应用锁";
+"air_security_pin_note" = "Khandaq 会在打开时、你锁定时以及下方设定的时间过后要求输入 PIN 码或密码。";
 "air_security_lock" = "锁定";
 "air_security_lock_now" = "立即";
-"air_security_lock_30s" = "30 秒后";
 "air_security_lock_1m" = "1 分钟后";
-"air_security_lock_2m" = "2 分钟后";
 "air_security_lock_5m" = "5 分钟后";
+"air_security_lock_15m" = "15 分钟后";
+"air_security_lock_30m" = "30 分钟后";
+"air_security_lock_1h" = "1 小时后";
+"air_security_lock_timeout" = "自动锁定时间";
+"air_lock_now" = "立即锁定";
+"air_lock_switcher_note" = "开启锁定后，应用切换器中的 Khandaq 会被遮住，通话时也一样。";
+"air_lock_level2_row" = "仅凭 PIN 码打开档案";
+"air_lock_level2_note" = "重启后，在您输入 PIN 码之前 Khandaq 保持离线。没有 PIN 码，此手机数据的副本无法打开档案。";
+"air_lock_level2_question" = "仅凭 PIN 码打开档案？";
+"air_lock_level2_warning" = "如果忘记 PIN 码，档案只能用恢复密钥打开，或用其密码打开（如果设置了密码）。两者都没有，档案将无法找回。";
+"air_lock_level2_verb" = "开启";
+"air_lock_open_failed" = "档案未能打开，请重试。";
+"air_level2_no_password_change" = "档案仅凭 PIN 码打开时，无法更改其密码。请先在“设置”“隐私”“锁定”中关闭此项。";
+"air_lock_level2_first_question" = "先改为无需 PIN 码打开档案？";
+"air_lock_level2_first_note" = "档案仅凭 PIN 码打开，因此在关闭此项之前锁定会保持开启。之后即可关闭锁定。";
+"air_lock_level2_off_verb" = "关闭";
+"air_lock_forgot" = "忘记 PIN 码？";
+"air_lock_forgot_message" = "使用恢复密钥打开，若档案设有密码也可用档案密码打开。然后设置新的 PIN 码。";
+"air_lock_use_recovery" = "使用恢复密钥";
+"air_lock_use_password" = "使用档案密码";
+"air_lock_recovery_field" = "恢复密钥的 28 个字符";
+"air_lock_not_recovery" = "这不是恢复密钥。请检查这 28 个字符。";
+"air_lock_set_new_title" = "设置新的 PIN 码";
+"air_lock_set_new_message" = "你没有使用 PIN 码打开了 Khandaq。请设置新的 PIN 码，你还会获得新的恢复密钥。";
+"air_lock_recovery_title" = "你的恢复密钥";
+"air_lock_recovery_message" = "请把它写下来，并与这台设备分开保存。如果忘记 PIN 码，可以用它打开 Khandaq。它只显示这一次。";
+"air_lock_recovery_kept" = "我已记下";
+"air_lock_recovery_declined_title" = "没有恢复密钥";
+"air_lock_recovery_declined" = "没有密钥时，忘记 PIN 码只能用个人资料密码（如果有）或清除全部数据来解决。";
+"air_lock_new_recovery" = "新的恢复密钥";
+"air_lock_new_recovery_detail" = "之前的任何密钥都将无法再打开任何内容。";
+"air_lock_erase" = "清除全部";
+"air_lock_erase_detail" = "这台设备上的所有个人资料都将被清除，包括聊天、联系人、文件和设置，以及应用锁。";
+"air_lock_erase_title" = "清除这台设备上的全部数据？";
+"air_lock_erase_message" = "这台设备上的所有个人资料都将被清除，包括聊天、联系人、文件和设置，以及应用锁。此操作无法撤销。";
+"air_lock_erase_hold" = "要清除，请按住“清除全部” %@ 秒。";
+"air_lock_erase_failed_title" = "未清除任何内容";
+"air_lock_erase_failed" = "Khandaq 无法开始清除，请重试。";
 "air_security_lock_note" = "从离开 Khandaq 时开始计时。";
 "air_security_face_id" = "使用面容 ID 解锁";
 "air_security_touch_id" = "使用触控 ID 解锁";
 "air_security_biometrics_note" = "代替 PIN 码。PIN 码也能打开 Khandaq。";
+"air_lock_biometric_note" = "手机识别的指纹或面孔即可打开 Khandaq。Khandaq 不会看到或保存这些信息。";
+"air_lock_biometric_title" = "解锁 Khandaq";
+"air_lock_biometric_turn_on" = "开启生物识别解锁";
+"air_lock_biometric_use_pin" = "使用 PIN 码";
+"air_lock_biometric_invalidated" = "此手机添加了新的指纹或面孔，因此生物识别解锁已关闭。请输入 PIN 码，然后重新开启。";
 "air_security_password_section" = "档案密码";
-"air_security_password_note" = "这台 iPhone 上的档案用它加密。密码无法找回：没有服务器。";
-"air_security_device_key_note" = "档案用这台 iPhone 钥匙串中的密钥打开。设置密码后，可以把它迁移到其他设备。";
+"air_security_password_note" = "这台设备上的档案用它加密。密码无法找回：没有服务器。";
+"air_security_device_key_note" = "档案用这台设备钥匙串中的密钥打开。设置密码后，可以把它迁移到其他设备。";
 
-/* Stage 5: a profile whose key is not on this iPhone */
-"air_signin_key_missing" = "这个档案原本无需密码，用创建它的那部 iPhone 上的密钥打开。这部 iPhone 上没有那把密钥，所以档案在这里打不开。";
-"air_signin_key_missing_note" = "如果那部 iPhone 还在手边，请在它的“密码和 PIN 码”中设置密码，导出档案，再把文件转移到这里。";
-"air_signin_key_missing_short" = "这部 iPhone 上没有密钥";
+/* Stage 5: a profile whose key is not on this device */
+"air_signin_key_missing" = "这个档案原本无需密码，用创建它的那台设备上的密钥打开。这台设备上没有那把密钥，所以档案在这里打不开。";
+"air_signin_key_missing_note" = "如果那台设备还在手边，请在它的“密码和 PIN 码”中设置密码，导出档案，再把文件转移到这里。";
+"air_signin_key_missing_short" = "这台设备上没有密钥";
 "air_signin_key_missing_move" = "转移档案";
+
+/* KHANDAQ (names, docs/NAMES.md §3.5): an own name that breaks a rule of names. */
+"own_name_not_allowed" = "你的名字包含不允许的字符";
+"own_name_fix" = "修改";
+"own_name_banner_close" = "关闭";
+"own_name_not_saved" = "名字未保存，请重试。";
+"own_name_title" = "你的名字";
+"own_name_group_title" = "你在群组中的名字";
+
+/* KHANDAQ (task 15, docs/UPDATES.md section 8): the update window, the required screen and About. %@ is a version, "1.4.35 (143040)", or the name of a store. */
+"update_title" = "有新的更新可用";
+"update_title_important" = "有重要更新可用";
+"update_title_required" = "请更新 Khandaq 以继续使用";
+"update_current" = "当前版本：%@";
+"update_new" = "新版本：%@";
+"update_whats_new" = "更新内容";
+"update_more" = "在 khandaq.org 上了解更多";
+"update_update" = "更新";
+"update_later" = "稍后";
+"update_reason_security" = "此版本存在严重的安全问题。请更新，以确保您的对话安全。";
+"update_reason_compatibility" = "此版本已无法与当前版本的 Khandaq 配合使用。请更新以保持联系。";
+"update_busy" = "通话、语音录制或文件传输结束后即可更新。";
+"update_store_failed" = "无法打开 %@。请自行打开并在其中更新 Khandaq。";
+"update_continue" = "暂时继续";
+"update_check" = "检查更新";
+"update_auto" = "自动检查更新";
+"update_checking" = "正在检查";
+"update_latest" = "已是最新版本";
+"update_failed" = "无法检查，请稍后重试。";
+"update_offline" = "无网络。联网后请再次检查。";
+"update_available" = "版本 %@ 可用";
+
+/* KHANDAQ (inbox #122): the picker of a forward to several chats (docs/DESIGN-forward-multi.md section 9). */
+"air_forward_title" = "转发到";
+"air_forward_search" = "搜索聊天";
+"air_forward_none" = "没有这个名称的聊天";
+"air_forward_comment_hint" = "添加评论";
+"air_forward_send_format" = "发送（%d）";
+"air_forward_send_spoken" = "发送到聊天：%d";
+"air_forward_full" = "最多可选择 20 个聊天";
+"air_forward_done_many" = "已转发到聊天：%d";
+"air_forward_not_sent" = "未发送到 %1$@：%2$@";
+"air_forward_deleted" = "已删除的消息未转发";
+"air_forward_read_only" = "只读";
+"air_forward_files_away" = "尚未下载到此设备的文件无法转发";
+"air_msg_save_to_saved" = "保存到收藏夹";
+"air_msg_saved_to_saved" = "已保存到收藏夹";
+"air_file_save" = "保存到手机";
+"air_file_export_title" = "将副本保存到手机？";
+"air_file_export_message" = "副本存放在 Khandaq 之外，未加密。";
+"air_file_export_action" = "保存";
+
+/* KHANDAQ (task 18, I3): the lock over the vault, its waits and a PIN change (docs/DESIGN-spaces.md 7). */
+"air_lock_enter_password" = "输入密码";
+"air_lock_wrong_password" = "密码错误。";
+"air_lock_wait" = "尝试次数过多。请在 %@ 后重试。";
+"air_lock_no_answer" = "设备的密钥库没有响应，请重试。";
+"air_lock_cannot_use_pin" = "无法使用此 PIN 码，请换一个。";
+"air_lock_cannot_use_password" = "无法使用此密码，请换一个。";
+"air_lock_not_written" = "未写入任何内容，请重试。";
+"air_space_create" = "创建第二个空间";
+"air_space_create_detail" = "有自己的聊天、联系人和 Khandaq ID，在同一个锁屏上用它自己的 PIN 码打开。";
+"air_space_replace_warning" = "这会清除此设备上的任何其他空间，连同其聊天、联系人、文件和设置。你当前的空间不受影响。";
+"air_space_create_verb" = "继续";
+"air_space_new_pin" = "第二个空间的 PIN 码";
+"air_space_new_pin_note" = "在锁屏上输入它，会打开第二个空间。它必须与此空间的 PIN 码不同。";
+"air_space_created" = "第二个空间已就绪。锁定 Khandaq，然后输入它的 PIN 码即可打开。";
+"air_space_delete" = "删除此空间";
+"air_space_delete_detail" = "它的聊天、联系人、文件和设置都会被清除，Khandaq 会回到你的另一个空间并处于锁定状态。";
+"air_space_delete_warning" = "这会清除此空间，连同其聊天、联系人、文件和设置。你的另一个空间不受影响。";
+"air_space_delete_verb" = "删除";
+"air_space_lock_off_question" = "关闭应用锁？";
+"air_space_lock_off_verb" = "关闭";
+"air_space_biometric" = "用生物识别解锁此空间";
+"air_space_biometric_warning" = "任何能用你的面孔或指纹解锁这部手机的人，都会打开此空间，并看到它的存在。";
+"air_space_biometric_verb" = "开启";
+"air_lock_change_pin" = "更改 PIN 码";
+"air_lock_current_pin" = "输入当前 PIN 码";
+"air_lock_new_pin" = "新 PIN 码";
+"air_lock_changed" = "应用锁已更改。";
+/* KHANDAQ (SEC-01, docs/DESIGN-spaces.md 6, 7.2, 13.3): PIN or password, erasing after ten wrong tries and the tries left, Forgot password?, a lock that takes a password. */
+"air_lock_format_row" = "PIN 码或密码";
+"air_lock_format_six" = "%ld 位数字";
+"air_lock_format_four" = "%ld 位数字";
+"air_lock_format_password" = "密码";
+"air_lock_format_title" = "改为：%@";
+"air_lock_format_message" = "你会获得新的恢复密钥，之前的任何密钥都将失效。";
+"air_lock_change" = "更改";
+"air_lock_change_password" = "更改锁定密码";
+"air_lock_new_password" = "新密码";
+"air_lock_repeat_password" = "再次输入密码";
+"air_lock_password_mismatch" = "两次输入的密码不一致，请重新设置。";
+"air_lock_forgot_password" = "忘记密码？";
+"air_lock_set_password" = "设置密码";
+"air_lock_current_password" = "输入当前密码";
+"air_lock_erase_after_ten" = "错误 %ld 次后清除";
+"air_lock_erase_after_ten_detail" = "连续输错十次后，Khandaq 在此设备上保存的全部内容都会被清除。";
+"air_lock_remaining" = "在清除此设备上的全部内容之前还剩 %ld 次尝试。";
+
+/* KHANDAQ (task 25): the words of a notification (PushPreviewText, the push extension and the app alike); the marks before them stay in the code. {e} is the emoji of a reaction, {b} the words reacted to. */
+"push_preview_new_message" = "新消息";
+"push_preview_new_reaction" = "新的表情回应";
+"push_preview_new_file" = "新文件";
+"push_preview_voice" = "语音消息";
+"push_preview_video" = "视频";
+"push_preview_photo" = "照片";
+"push_preview_file" = "文件";
+"push_preview_reacted_text" = "对“{b}”回应了 {e}";
+"push_preview_reacted_voice" = "对你的语音消息回应了 {e}";
+"push_preview_reacted_video" = "对你的视频回应了 {e}";
+"push_preview_reacted_photo" = "对你的照片回应了 {e}";
+"push_preview_reacted_file" = "对你的文件回应了 {e}";
+"push_preview_reacted_message" = "对你的消息回应了 {e}";
+"push_preview_location" = "位置";
+"push_preview_reacted_location" = "对你的位置回应了 {e}";
+"push_preview_emoji_hidden" = "表情已隐藏";
+/* What an album holds, and its title: in a notification, over the album, and in the quote of a reply to it, which travels (written in English by a device in a language other than en, ru, ar and zh). */
+"push_album_photos" = "%d 张照片";
+"push_album_videos" = "%d 个视频";
+"push_album_holds_format" = "%1$@，%2$@";
+"push_album_title_format" = "相册：%@";
+
+/* KHANDAQ (names, docs/NAMES.md 3.2 and 5.2; task 25): what a name that breaks a rule is told (name_error_<code>, the codes of tools/names/name_vectors.json; {remove}, {max}, {char} and {word} are put in, a text bidi-isolated), and the label of a key whose owner has no name (name_fallback_*, followed by " #" and the key's last 6 hex digits). */
+"name_error_empty" = "请输入名字。";
+"name_error_too_long" = "名字太长。请删去 {remove} 个字符。";
+"name_error_markup" = "名字中不允许使用 HTML 和代码。请只使用文字和数字。";
+"name_error_digit" = "名字中不允许使用这种数字符号：“{char}”。请使用普通的文字和数字。";
+"name_error_punctuation" = "连字符和撇号只能放在两个文字之间，不能使用其他标点符号：“{char}”。";
+"name_error_symbol" = "名字中不允许使用符号：“{char}”。请只使用文字和数字。";
+"name_error_emoji" = "名字中不允许使用表情符号。请删除它们。";
+"name_error_space" = "词与词之间只能使用普通空格，不能使用制表符或换行。";
+"name_error_double_space" = "词与词之间只能有一个空格。";
+"name_error_invisible" = "名字中含有不可见字符。请删除它们或重新输入名字。";
+"name_error_unsupported" = "名字中含有不支持的字符。请重新输入名字。";
+"name_error_mark_without_letter" = "重音或元音符号必须紧跟在字母之后。";
+"name_error_too_many_marks" = "一个字母上的符号太多：最多保留 {max} 个不同的符号。";
+"name_error_compat_char" = "请使用普通的字母和数字代替花式字符：“{char}”。";
+"name_error_mixed_script" = "“{word}”一词混用了不同的文字。请每个词只用一种文字输入。";
+"name_error_no_letter" = "名字中至少要有一个字母或文字。";
+"name_error_mixed_digits" = "名字中混用了不同文字的数字：“{char}”。所有数字请使用同一种写法。";
+"name_error_username_space" = "用户名不能包含空格。";
+"name_fallback_member" = "成员";
+"name_fallback_contact" = "联系人";
+
+/* KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 8): video messages, the circles */
+"video_message_label" = "视频消息";
+"video_message_list_format" = "视频消息，%@";
+"video_message_record" = "录制视频消息";
+"voice_message_record" = "录制语音消息";
+"video_message_switch_to_video" = "切换到视频消息";
+"video_message_switch_to_voice" = "切换到语音消息";
+"video_message_slide_to_cancel" = "滑动取消";
+"video_message_switch_camera" = "切换摄像头";
+"video_message_stop" = "停止";
+"video_message_access" = "Khandaq 需要使用摄像头和麦克风来录制视频消息。";
+"video_message_failed" = "无法录制视频消息。";
+"video_message_spoken_from_format" = "视频消息，%1$@，来自 %2$@";
+"video_message_not_played" = "尚未播放";
+"video_message_mirror_setting" = "镜像视频消息";
+"video_message_mirror_setting_note" = "前置摄像头录制的视频消息将以镜像发送，与你录制时看到的自己一致。你身后的文字会左右颠倒。";
+
+/* KHANDAQ (task 29, docs/PLAY-NEXT.md section 10): said to a screen reader when the next voice note or circle starts by itself. */
+"play_next_voice_spoken" = "下一条语音消息";
+"play_next_circle_spoken" = "下一条视频消息";
+
+/* GRP-10 (docs/GROUP-SETTINGS.md section 4, rules 6 and 9): an invitation to a group with a password, Enter password after a refusal for it, and the line while the join by the group's ID waits. */
+"air_invite_join_password" = "使用密码加入";
+
+"air_group_password_if_set" = "如果创建者设置了密码";
+
+"air_group_enter_password" = "输入密码";
+
+"air_group_rejoin_new_member" = "您将以新成员身份重新加入群组：历史记录会留在此设备上，但您在群组中的角色不会保留。";
+
+"air_group_ask_inviter_format" = "如果群组打不开，请让 %@ 再次邀请您。";
+
+"air_group_ask_member" = "如果群组打不开，请让一位成员再次邀请您。";
+
+/* X-1 (docs/MESSAGE-MENU.md section 5): the menu of a chat's row, Invite to group (To new group, then each group; %@ is the group's name, then that item for a group the contact is in already) and Copy Group ID; Delete of a group (docs/GROUP-SETTINGS.md section 8, rule 5), %@ the group's name. */
+"air_menu_invite_to_group" = "邀请加入群组";
+
+"air_menu_invite_new_group" = "到新建群组";
+
+"air_menu_invite_to_group_format" = "邀请进入群聊 '%@'";
+
+"air_menu_invite_already_member_format" = "%@（已在群组中）";
+
+"air_menu_copy_group_id" = "复制群组 ID";
+
+"air_group_delete_title_format" = "删除 %@？";
+
+"air_group_delete_message" = "群组及其消息和文件会从本设备删除。如果你仍在群组中，就会退出该群组。";
+
+/* KHANDAQ (PRF-02, docs/PROFILE-BACKUP.md section 8): Export profile's encrypted backup and its restore. */
+"air_backup_export_line" = "加密备份会转移整个档案，包括聊天和文件，并由你设定的密码保护。.tox 文件只转移你的 ID 和联系人，用于迁到别的 Tox 应用。";
+"air_backup_make" = "创建加密备份";
+"air_backup_export_tox" = "导出 .tox 文件";
+"air_backup_title" = "加密备份";
+"air_backup_warning" = "此密码保护整个档案：消息、媒体和身份。一旦丢失，备份将无法打开，也无法找回。";
+"air_backup_password" = "备份密码";
+"air_backup_repeat" = "再次输入密码";
+"air_backup_include_files_format" = "包含文件（%@）";
+"air_backup_include_files_note" = "这台设备上每个聊天的照片、视频、语音消息和文件。";
+"air_backup_include_photos_format" = "包含我的照片（%@）";
+"air_backup_choose_place" = "选择保存位置";
+"air_backup_creating" = "正在创建加密备份";
+"air_backup_created" = "备份已创建。";
+"air_backup_no_space" = "备份未创建：要保存的位置没有足够的可用空间。";
+"air_backup_not_written" = "备份未创建：无法在那里写入文件。";
+"air_restore_title" = "恢复备份";
+"air_restore_open" = "打开";
+"air_restore_question" = "恢复这个备份？";
+"air_restore_summary_format" = "%1$@ 在%2$@上创建：%3$@，%4$@（%5$@）。";
+"air_restore_beside" = "它会作为一个单独的档案加入；这里现有的档案保持不变。";
+"air_restore_on_computer" = "电脑";
+"air_restore_verb" = "恢复";
+"air_restore_same_id" = "这个档案已在这台设备上。要用备份替换它吗？";
+"air_restore_replace" = "替换";
+"air_restore_running" = "正在恢复备份";
+"air_restore_done" = "档案已恢复。";
+"air_restore_look_newer" = "你的外观没有恢复：它由更新版本的 Khandaq 创建。";
+"air_restore_no_files" = "部分文件不在备份中；它们会显示为不在这台设备上。";
+"air_restore_android_v1" = "这个备份由旧版的 Android 版 Khandaq 创建。请先在 Android 上恢复它，再在那里创建新的备份。";
+"air_restore_newer" = "这个备份由更新版本的 Khandaq 创建。请先更新应用。";
+"air_restore_damaged" = "备份已损坏，无法恢复。";
+"air_restore_no_room_format" = "空间不足：备份需要 %1$@，可用 %2$@。";
+"air_restore_chats" = "%d 个聊天";
+"air_restore_files" = "%d 个文件";
+"air_restore_newer_messages" = "略过了 %d 条新类型的消息。";
+
+/* auto-delete (docs/AUTO-DELETE.md 9): the row of a chat with a person, its choices, and the default under Settings > Privacy */
+"air_autodelete_title" = "自动删除消息";
+
+/* auto-delete: the row of our own timer in a group's settings */
+"air_autodelete_title_own" = "自动删除我的消息";
+
+/* auto-delete: the value of no timer */
+"air_autodelete_off" = "关闭";
+
+/* auto-delete: the choice that opens the longer list of periods */
+"air_autodelete_other" = "其他时长";
+
+/* auto-delete: a period of 365 days */
+"air_autodelete_year" = "1 年";
+
+/* auto-delete: the line under the menu of a message: %@ the time left, a period's name ("6 days") */
+"air_autodelete_remaining" = "%@后删除";
+
+/* auto-delete: what a screen reader says of the small timer at the picture of a chat's header: %@ a period's name */
+"air_autodelete_spoken" = "自动删除：%@";
+
+/* auto-delete: the note under the choices of a chat with a person */
+"air_autodelete_note_person" = "适用于此聊天中的新消息，对你们双方都生效。之前发送的消息会保留。";
+
+/* auto-delete: the note under the choices of our own timer in a group */
+"air_autodelete_note_own" = "适用于你从现在起在此群组中发送的消息，对所有成员都生效。之前发送的消息会保留。";
+
+/* auto-delete: the note under every list of choices */
+"air_autodelete_note_old" = "旧版 Khandaq 和其他 Tox 应用会保留这些消息。";
+
+/* auto-delete: our change has not reached the person yet: %@ the person's name */
+"air_autodelete_waiting" = "%@ 上线后会收到此更改。";
+
+/* auto-delete: the person's app took no timer: %@ the person's name */
+"air_autodelete_unsupported" = "%@ 的应用不支持自动删除：消息会保留在对方的设备上。";
+
+/* auto-delete: the note of the default timer under Settings > Privacy */
+"air_autodelete_default_note" = "适用于与他人的新聊天，以及你在自己创建或加入的群组中发送的消息。现有聊天保持不变。";
+
+/* auto-delete: under the default timer, makes it the timer of the chats chosen */
+"air_autodelete_apply" = "应用到聊天";
+
+/* auto-delete: a service line: %@ a period's name */
+"air_autodelete_line_our_set" = "你将消息设置为 %@后自动删除。";
+
+/* auto-delete: a service line */
+"air_autodelete_line_our_off" = "你关闭了自动删除。";
+
+/* auto-delete: a service line: %@ a period's name */
+"air_autodelete_line_our_default" = "此处使用你的默认计时器：新消息会在发送 %@后删除。";
+
+/* auto-delete: a service line: %1$@ the person's name, %2$@ a period's name */
+"air_autodelete_line_their_set" = "%1$@ 将消息设置为 %2$@后自动删除。";
+
+/* auto-delete: a service line: %@ the person's name */
+"air_autodelete_line_their_off" = "%@ 关闭了自动删除。";
+
+/* auto-delete: a service line: %1$@ the person's name, %2$@ a period's name */
+"air_autodelete_line_their_default" = "%1$@ 为新聊天开启了自动删除：此处的新消息会在发送 %2$@后删除。";
+
+/* auto-delete: a service line of our own timer in a group: %@ a period's name */
+"air_autodelete_line_own_set" = "你在此群组中的消息会在发送 %@后删除。";
+
+/* auto-delete: a service line of our own timer in a group */
+"air_autodelete_line_own_off" = "你关闭了自己在此群组中消息的自动删除。";
+
+/* auto-delete: a service line of our own timer in a group: %@ a period's name */
+"air_autodelete_line_own_default" = "此处使用你的默认计时器：你在此群组中的消息会在发送 %@后删除。";
+
+/* auto-delete: a period of %d minutes (Localizable.stringsdict in languages with plural forms) */
+"air_autodelete_minutes" = "%d 分钟";
+
+/* auto-delete: a period of %d hours (Localizable.stringsdict in languages with plural forms) */
+"air_autodelete_hours" = "%d 小时";
+
+/* auto-delete: a period of %d days (Localizable.stringsdict in languages with plural forms) */
+"air_autodelete_days" = "%d 天";
+
+/* auto-delete: a period of %d weeks (Localizable.stringsdict in languages with plural forms) */
+"air_autodelete_weeks" = "%d 周";
+
+/* auto-delete: a period of %d months (Localizable.stringsdict in languages with plural forms) */
+"air_autodelete_months" = "%d 个月";
+
+/* auto-delete: after a restore, how many messages of the backup were not restored because their end had passed (Localizable.stringsdict in languages with plural forms) */
+"air_autodelete_restored" = "%d 条消息已被自动删除。";

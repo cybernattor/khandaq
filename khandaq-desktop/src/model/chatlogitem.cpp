@@ -20,8 +20,27 @@
 #include "chatlogitem.h"
 #include "src/model/friend.h"
 #include "src/model/group.h"
+#include "src/model/names/namerules.h"
 
 #include <cassert>
+
+QDateTime shownTime(const ChatLogFile& file)
+{
+    if (file.file.direction != ToxFile::RECEIVING || !file.file.sentTime.isValid()
+        || !file.timestamp.isValid()) {
+        return file.timestamp;
+    }
+    const qint64 sentMs = file.file.sentTime.toMSecsSinceEpoch();
+    return QDateTime::fromMSecsSinceEpoch(
+        Air::shownTimeMs(false, sentMs, file.timestamp.toMSecsSinceEpoch()));
+}
+
+QDateTime datedTime(const ChatLogItem& item)
+{
+    return item.getContentType() == ChatLogItem::ContentType::fileTransfer
+               ? shownTime(item.getContentAsFile())
+               : item.getTimestamp();
+}
 
 namespace {
 
@@ -57,10 +76,18 @@ ChatLogItem::ChatLogItem(SystemMessage systemMessage)
 
 ChatLogItem::ChatLogItem(ToxPk sender_, const QString& displayName_, ContentType contentType_, ContentPtr content_)
     : sender(std::move(sender_))
-    , displayName(displayName_)
+    , displayName(shownAuthorName(displayName_))
     , contentType(contentType_)
     , content(std::move(content_))
 {}
+
+QString ChatLogItem::shownAuthorName(const QString& name) const
+{
+    // KHANDAQ (names, 30.11.2026): whoever gives the name (the history, as any older version
+    // kept it, or the list of a group), every view of the item shows it cleaned (NAMES.md §5.3).
+    return Names::keptName(name, sender.isEmpty() ? QString() : sender.toString(),
+                           Names::Role::Member);
+}
 
 const ToxPk& ChatLogItem::getSender() const
 {
@@ -132,7 +159,17 @@ QDateTime ChatLogItem::getTimestamp() const
 
 void ChatLogItem::setDisplayName(QString name)
 {
-    displayName = name;
+    displayName = shownAuthorName(name);
+}
+
+bool ChatLogItem::isAuthorUnconfirmed() const
+{
+    return authorUnconfirmed;
+}
+
+void ChatLogItem::setAuthorUnconfirmed(bool unconfirmed)
+{
+    authorUnconfirmed = unconfirmed;
 }
 
 const QString& ChatLogItem::getDisplayName() const

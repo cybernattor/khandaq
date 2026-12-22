@@ -1,36 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    KHANDAQ (redesign, stage 2): the transcript of the conversation with one person. The surface of the
-    screen with no wallpaper under it; the day floats over the top edge while the list scrolls. Every id
-    and onClick handler of the old layout except the wallpaper is kept.
+    KHANDAQ (redesign, stage 2; #102, 01.12.2026): the log of the conversation with one person: its bubbles on the
+    ground of a conversation (chat-ground), with no wallpaper under them; the day floats over the top edge while the
+    list scrolls. Every id and onClick handler of the old layout except the wallpaper is kept.
     KHANDAQ (Khandaq Testers 8251): the list dragged down takes the keyboard down with it
     (ChatKeyboardPullLayout, a RelativeLayout as before).
+    KHANDAQ (task 16, stage 3): the wallpaper of every chat stands in for that ground, laid in code under the
+    list (KqWallpaper.under), so it never moves with it.
 -->
 <com.zoffcc.applications.trifa.ChatKeyboardPullLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/kq_surface">
+    android:background="?attr/kqChatGround">
+
+    <!-- KHANDAQ (wave 1, 30.11.2026): the pinned message, over the log (AirPinnedMessageBar). -->
+    <include
+        android:id="@+id/air_pinned_bar"
+        layout="@layout/air_pinned_message_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentTop="true" />
 
     <com.l4digital.fastscroll.FastScrollRecyclerView
         android:id="@+id/msg_rv_list"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_below="@id/air_pinned_bar"
+        android:layout_alignWithParentIfMissing="true"
         android:clipToPadding="false"
         android:paddingTop="@dimen/kq_space_4"
         android:paddingBottom="@dimen/kq_space_8"
-        app:bubbleColor="@color/kq_ink"
+        app:bubbleColor="?attr/kqInk"
         app:bubbleSize="small"
-        app:bubbleTextColor="@color/kq_on_ink"
+        app:bubbleTextColor="?attr/kqOnInk"
         app:bubbleTextSize="14sp"
-        app:handleColor="@color/kq_line_strong"
+        app:handleColor="?attr/kqLineStrong"
         app:hideScrollbar="true"
         app:showTrack="false"
-        app:trackColor="@color/kq_line" />
+        app:trackColor="?attr/kqLine" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_below="@id/air_pinned_bar"
+        android:layout_alignWithParentIfMissing="true"
         android:gravity="center_horizontal"
         android:orientation="horizontal">
 
@@ -40,15 +54,15 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal|top"
             android:layout_marginTop="@dimen/kq_space_6"
-            android:background="@drawable/air_bg_day_float"
+            android:background="@drawable/air_bg_service_plate"
             android:gravity="center"
-            android:paddingStart="@dimen/kq_space_8"
-            android:paddingTop="@dimen/kq_space_2"
-            android:paddingEnd="@dimen/kq_space_8"
-            android:paddingBottom="@dimen/kq_space_2"
+            android:paddingStart="@dimen/kq_space_10"
+            android:paddingTop="@dimen/kq_space_4"
+            android:paddingEnd="@dimen/kq_space_10"
+            android:paddingBottom="@dimen/kq_space_4"
             android:text=""
-            android:textAppearance="@style/TextAppearance.KQ.Air.CaptionMedium"
-            android:textColor="@color/kq_ink_2"
+            android:textAppearance="@style/TextAppearance.KQ.Air.TimeMedium"
+            android:textColor="?attr/kqInk2"
             android:visibility="invisible" />
     </LinearLayout>
 
@@ -63,12 +77,45 @@
         android:contentDescription="@string/air_chat_jump_latest"
         android:onClick="scroll_to_bottom"
         android:visibility="invisible"
-        app:backgroundTint="@color/kq_raised"
+        app:backgroundTint="?attr/kqRaised"
         app:borderWidth="0dp"
         app:elevation="2dp"
         app:fabSize="mini"
         app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.KQ.Air.Control"
         app:srcCompat="@drawable/kq_ic_chevron_down"
-        app:tint="@color/kq_ink_2" />
+        app:tint="?attr/kqInk2" />
+
+    <!-- KHANDAQ (inbox #123): the new messages of others below, over the top end corner of the down button
+         (ChatResumeView; DESIGN-resume-position.md section 6). The button says the count. -->
+    <TextView
+        android:id="@+id/unread_messages_notice_count"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignTop="@id/unread_messages_notice_button"
+        android:layout_alignEnd="@id/unread_messages_notice_button"
+        android:background="@drawable/air_bg_badge"
+        android:elevation="8dp"
+        android:fontFeatureSettings="tnum"
+        android:gravity="center"
+                android:minHeight="@dimen/kq_size_badge"
+        android:importantForAccessibility="no"
+        android:maxLines="1"
+        android:minWidth="@dimen/kq_size_badge"
+        android:paddingStart="@dimen/kq_space_6"
+        android:paddingEnd="@dimen/kq_space_6"
+        android:textAppearance="@style/TextAppearance.KQ.Air.CaptionStrong"
+        android:textColor="?attr/kqOnInk"
+        android:visibility="gone" />
+
+    <!-- KHANDAQ (task 19 B): the jump buttons to the new reactions and the unread mentions, over the down button
+         (ChatBadgeJumps). -->
+    <include
+        layout="@layout/air_badge_jumps"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_above="@id/unread_messages_notice_button"
+        android:layout_alignParentEnd="true"
+        android:layout_marginEnd="@dimen/kq_space_6" />
+
 
 </com.zoffcc.applications.trifa.ChatKeyboardPullLayout>

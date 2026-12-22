@@ -29,32 +29,51 @@ public class AttachSheetInReachTest
 {
     private static final String JAVA = "src/main/java/com/zoffcc/applications/trifa/";
     private static final String LAYOUT = "src/main/res/layout/bottomsheet_attach.xml";
-    private static final String[] CHIPS = {"@+id/attach_chip_camera", "@+id/attach_chip_video",
-            "@+id/attach_chip_gallery", "@+id/attach_chip_file", "@+id/attach_chip_location"};
+    /** KHANDAQ (X-1): in their order, Gallery first (AttachMenuVectorsTest). */
+    private static final String[] CHIPS = {"@+id/attach_chip_gallery", "@+id/attach_chip_camera",
+            "@+id/attach_chip_video", "@+id/attach_chip_file", "@+id/attach_chip_location"};
 
     @Test
-    public void the_send_of_a_selection_floats_over_the_grid()
+    public void the_send_of_a_selection_stands_in_the_title_row()
     {
+        // KHANDAQ (redesign v2, C04; W2): the photos are the kit's one row; Send and how many are chosen stand in the
+        // title row, in the title's place, before the close: on screen whenever the photos are, and showing them adds
+        // no height (tester 23.11), nor covers a photo.
         final Document layout = xml(LAYOUT);
         final Element grid = byId(layout, "@+id/attach_media_grid");
         final Element send = byId(layout, "@+id/attach_send_selected");
-        // One frame holds both: the button is on screen whenever the photos are, and showing it adds no height.
-        final Element frame = (Element) send.getParentNode();
-        assertSame(frame, grid.getParentNode());
-        assertEquals("FrameLayout", frame.getTagName());
-        assertEquals("wrap_content", frame.getAttribute("android:layout_height"));
-        assertEquals("bottom|end", send.getAttribute("android:layout_gravity"));
+        final Element count = byId(layout, "@+id/attach_selected_count");
+        final Element title = byId(layout, "@+id/attach_sheet_title");
+        final Element close = byId(layout, "@+id/attach_sheet_close");
+        final Element row = (Element) send.getParentNode();
+        assertSame(row, title.getParentNode());
+        assertSame(row, count.getParentNode());
+        assertSame(row, close.getParentNode());
+        assertEquals("@dimen/kq_size_target_android", row.getAttribute("android:minHeight"));
         assertEquals("a small button, not a bar", "wrap_content", send.getAttribute("android:layout_width"));
         assertEquals("gone", send.getAttribute("android:visibility"));
+        assertEquals("gone", count.getAttribute("android:visibility"));
         assertEquals("gone", grid.getAttribute("android:visibility"));
-        // The button stands over the grid, not over the gap under it.
-        final double overGrid = dp(send.getAttribute("android:layout_marginBottom"))
-                - dp(grid.getAttribute("android:layout_marginBottom"));
-        assertTrue(overGrid >= 0);
-        // The last row of photos can scroll clear of the button.
-        assertEquals("false", grid.getAttribute("android:clipToPadding"));
-        assertTrue(dp(grid.getAttribute("android:paddingBottom"))
-                >= overGrid + dp(send.getAttribute("android:layout_height")));
+        final String choice = method(read(JAVA + "AttachSheet.java"), "static void showChoice(");
+        assertTrue(choice.contains("title.setVisibility(some ? View.GONE : View.VISIBLE);"));
+        assertTrue(choice.contains("send.setTag(new ArrayList<>(chosen));"));
+        // The row of recent media: three square cells across, one row in sight.
+        final String rowCode = method(read(JAVA + "AttachSheet.java"), "static GridLayoutManager recentRow(");
+        assertTrue(rowCode.contains("return new GridLayoutManager(context, RECENT_ACROSS)"));
+        assertTrue(rowCode.contains("params.height = side;"));
+        assertTrue(rowCode.contains("oneRowTall(row);"));
+        assertEquals(3, AttachSheet.RECENT_ACROSS);
+        assertEquals(100, AttachSheet.cellSide(306, 3));
+        assertEquals(0, AttachSheet.cellSide(2, 3));
+        // KHANDAQ (19.12.2026): both chats fill it in one place, AttachSheet.fillRecent (RecentMediaAccessTest).
+        final String fill = method(read(JAVA + "AttachSheet.java"), "static void fillRecent(");
+        assertTrue(fill.contains("grid.setLayoutManager(recentRow(activity, grid));"));
+        assertTrue(fill.contains("chosen -> showChoice(content, chosen)"));
+        for (final String activity : new String[]{"MessageListActivity.java", "GroupMessageListActivity.java"})
+        {
+            final String attach = method(read(JAVA + activity), "public void send_attatchment(View view)");
+            assertTrue(activity, attach.contains("AttachSheet.offerRecent(this, sheet, content, this::sendPicked"));
+        }
     }
 
     @Test

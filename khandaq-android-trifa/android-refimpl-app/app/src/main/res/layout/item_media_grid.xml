@@ -2,14 +2,13 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="112dp"
-    android:layout_margin="1dp"
     android:foreground="?attr/selectableItemBackground">
 
     <ImageView
         android:id="@+id/media_grid_thumb"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/tg_chat_bg_deep"
+        android:background="?attr/kqSunken"
         android:contentDescription="@null"
         android:scaleType="centerCrop" />
 

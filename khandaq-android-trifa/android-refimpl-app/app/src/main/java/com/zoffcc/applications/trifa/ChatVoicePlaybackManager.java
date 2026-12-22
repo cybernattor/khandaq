@@ -3,7 +3,6 @@ package com.zoffcc.applications.trifa;
 import android.content.Context;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
-import android.media.PlaybackParams;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -51,6 +50,12 @@ public final class ChatVoicePlaybackManager
 
     private static final ConcurrentHashMap<String, Integer> savedPosMs = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Integer> durationsMs = new ConcurrentHashMap<>();
+    /**
+     * KHANDAQ (task 29, docs/PLAY-NEXT.md): what the last seek by hand left of a file to play, while it counts: an end
+     * reached right after a seek to the end is the hand's, and the next voice note or circle does not start
+     * (PlayNext.goesOn). Forgotten once the file starts again from its beginning and at its end.
+     */
+    private static final ConcurrentHashMap<String, Long> handSeekLeftMs = new ConcurrentHashMap<>();
     private static final CopyOnWriteArrayList<WeakReference<Listener>> listeners = new CopyOnWriteArrayList<>();
 
     private static final Handler ui = new Handler(Looper.getMainLooper());
@@ -79,6 +84,17 @@ public final class ChatVoicePlaybackManager
         {
             return;
         }
+        // KHANDAQ (task 29, docs/PLAY-NEXT.md): a start or a resume opens the chain from this note, and a circle that
+        // plays with sound stops: one sound at a time.
+        PlayNextChain.voiceStarts();
+        if (Looper.myLooper() == Looper.getMainLooper())
+        {
+            CirclePlayback.stopSound();
+        }
+        else
+        {
+            ui.post(CirclePlayback::stopSound);
+        }
         try
         {
             if (path.equals(activePath) && mp != null && prepared)
@@ -88,6 +104,7 @@ public final class ChatVoicePlaybackManager
                     mp.start();
                 }
                 applySpeed();
+                PlaybackFocus.take();
                 startTicker();
                 notifyTick();
                 return;
@@ -121,12 +138,14 @@ public final class ChatVoicePlaybackManager
                 public void onCompletion(MediaPlayer player)
                 {
                     // finished: forget the resume position so the next play starts from 0
+                    final Long seekLeft;
                     synchronized (ChatVoicePlaybackManager.class)
                     {
                         if (activePath != null)
                         {
                             savedPosMs.remove(activePath);
                         }
+                        seekLeft = handSeekLeftMs.remove(path);
                         try
                         {
                             player.seekTo(0);
@@ -136,6 +155,10 @@ public final class ChatVoicePlaybackManager
                         }
                     }
                     notifyTickOnUi();
+                    // KHANDAQ (task 29): it reached the end of its file by playing; the next one may start
+                    // (PlayNextChain), once the bubbles heard that this one is at rest; else the focus goes.
+                    ui.post(() -> PlayNextChain.voiceEnded(path, seekLeft));
+                    PlaybackFocus.settle();
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener()
@@ -145,6 +168,24 @@ public final class ChatVoicePlaybackManager
                 {
                     stopAndForget(path);
                     return true;
+                }
+            });
+            mp.setOnSeekCompleteListener(new MediaPlayer.OnSeekCompleteListener()
+            {
+                @Override
+                public void onSeekComplete(MediaPlayer player)
+                {
+                    // KHANDAQ (#82): the knob hears at once that the player is where it was put, and the ticks go on
+                    // for a note that plays: a player that calls itself paused while it seeks (some phones) stopped
+                    // them at a tick that came meanwhile.
+                    synchronized (ChatVoicePlaybackManager.class)
+                    {
+                        if ((player == mp) && isPlaying())
+                        {
+                            startTicker();
+                        }
+                    }
+                    notifyTickOnUi();
                 }
             });
             mp.prepare();
@@ -157,22 +198,36 @@ public final class ChatVoicePlaybackManager
             {
             }
 
+            // KHANDAQ (owner, 30.11): from where it was paused or put by the knob, however close to the end, and from
+            // the start once it is where the bubble shows it reset (MediaSeek.startAt). It used to start from 0 within
+            // the last second: a 2 s file put at 1.5 s before its first play started over, and the knob went back.
             final Integer resume = savedPosMs.get(path);
             if (resume != null && resume > 0)
             {
                 try
                 {
-                    if (resume < mp.getDuration() - 1000)
+                    final int from = MediaSeek.startAt(resume, mp.getDuration());
+                    if (from > 0)
                     {
-                        mp.seekTo(resume);
+                        mp.seekTo(from);
+                    }
+                    else
+                    {
+                        handSeekLeftMs.remove(path);
                     }
                 }
                 catch (Exception ignored)
                 {
                 }
             }
+            else
+            {
+                // KHANDAQ (task 29): from its beginning, no seek by hand counts any more.
+                handSeekLeftMs.remove(path);
+            }
             mp.start();
             applySpeed();
+            PlaybackFocus.take();
             startTicker();
             notifyTick();
         }
@@ -197,21 +252,36 @@ public final class ChatVoicePlaybackManager
         {
         }
         notifyTickOnUi();
+        PlaybackFocus.settle();
     }
 
-    /** Seek within the active file, or stage a start position for a non-active one. */
+    /**
+     * Seek within the active file, or stage a start position for a non-active one (play() starts there). The place is
+     * held within the file's length when it is known (MediaSeek.clamp); a paused file stays paused.
+     */
     public static synchronized void seekTo(final String path, final int ms)
     {
         if (path == null)
         {
             return;
         }
-        savedPosMs.put(path, Math.max(0, ms));
+        final Integer known = durationsMs.get(path);
+        final int at = MediaSeek.clamp(ms, (known != null) ? known : 0);
+        savedPosMs.put(path, at);
+        // KHANDAQ (task 29): what this seek by hand left to play, when the length is known.
+        if (known != null && known > 0)
+        {
+            handSeekLeftMs.put(path, (long) (known - at));
+        }
+        else
+        {
+            handSeekLeftMs.remove(path);
+        }
         if (path.equals(activePath) && mp != null && prepared)
         {
             try
             {
-                mp.seekTo(Math.max(0, ms));
+                mp.seekTo(at);
             }
             catch (Exception ignored)
             {
@@ -225,15 +295,26 @@ public final class ChatVoicePlaybackManager
     {
         if (path != null && path.equals(activePath))
         {
-            try
+            if (mp != null)
             {
-                if (mp != null)
+                // KHANDAQ (MSG-34, 15.12.2026): stop() first, which tells the system the player stopped
+                // (PlayerBase.baseStop); reset() alone silences it but leaves it counted as playing (dumpsys audio
+                // said "started" after the note had gone). A player that cannot stop, idle or in error, refuses with
+                // IllegalStateException, and reset() takes it back all the same.
+                try
+                {
+                    mp.stop();
+                }
+                catch (IllegalStateException ignored)
+                {
+                }
+                try
                 {
                     mp.reset();
                 }
-            }
-            catch (Exception ignored)
-            {
+                catch (Exception ignored)
+                {
+                }
             }
             activePath = null;
             prepared = false;
@@ -241,8 +322,10 @@ public final class ChatVoicePlaybackManager
         if (path != null)
         {
             savedPosMs.remove(path);
+            handSeekLeftMs.remove(path);
         }
         notifyTickOnUi();
+        PlaybackFocus.settle();
     }
 
     // KHANDAQ (#2 fix): fully stop and release the global player. Called when the app is swiped
@@ -267,12 +350,14 @@ public final class ChatVoicePlaybackManager
         activePath = null;
         activeVfs = false;
         prepared = false;
+        PlaybackFocus.settle();
     }
 
     // ---------------------------------------------------------------- speed
 
     // KHANDAQ (testers' ideas, 0.2.67): voice notes play at 1x, 1.5x or 2x (VoicePlaybackSpeed), the pill on
-    // the note that plays goes to the next; the bubbles of both directions call these.
+    // the note that plays goes to the next; the bubbles of both directions call these. KHANDAQ (owner, 30.11): and
+    // 1.25x, for audio files too; a change of speed keeps the place, the player is neither reset nor sought.
 
     /** A tap on the speed pill: the next speed, kept, and at once on the note that plays. */
     public static float cycleSpeed(final Context context)
@@ -298,6 +383,12 @@ public final class ChatVoicePlaybackManager
         return context.getString(R.string.air_voice_speed_a11y, speedNumber(context));
     }
 
+    /** KHANDAQ (29.11): the speed notes play at, for the knob that moves on by itself between ticks. */
+    public static float speed()
+    {
+        return VoicePlaybackSpeed.current;
+    }
+
     private static String speedNumber(final Context context)
     {
         return VoicePlaybackSpeed.number(AirUi.locale(context), VoicePlaybackSpeed.current);
@@ -313,9 +404,7 @@ public final class ChatVoicePlaybackManager
         {
             if (mp != null && prepared && mp.isPlaying())
             {
-                mp.setPlaybackParams(new PlaybackParams().allowDefaults()
-                                                         .setSpeed(VoicePlaybackSpeed.current)
-                                                         .setPitch(1f));
+                mp.setPlaybackParams(VoicePlaybackSpeed.params(VoicePlaybackSpeed.current));
             }
         }
         catch (Exception e)

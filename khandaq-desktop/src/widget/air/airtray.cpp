@@ -19,6 +19,7 @@
 
 #include "airtray.h"
 
+#include "src/model/names/namerules.h"
 #include "src/persistence/smileypack.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/air/airstyle.h"
@@ -27,6 +28,7 @@
 
 #include <QAccessible>
 #include <QContextMenuEvent>
+#include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -38,6 +40,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStyle>
+#include <QTime>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -83,6 +86,23 @@ bool AirQueueItem::operator==(const AirQueueItem& other) const
 
 // ---- AirQueueRow ----
 
+namespace {
+/**
+ * KHANDAQ (parity MSG-31): the time column holds the widest time of the system's clock in the
+ * language, "12:59 PM" as well as "23:59", every row the same, so that the words stand in line.
+ */
+int timeColumnWidth(const QFont& font)
+{
+    const QFontMetrics metrics(font);
+    int widest = Size::timeColumn;
+    for (const QTime& sample : {QTime(23, 59), QTime(12, 59), QTime(0, 59)}) {
+        widest = std::max(widest, metrics.horizontalAdvance(
+                                      AirStrings::messageTimeText(sample, Translator::locale())));
+    }
+    return widest;
+}
+} // namespace
+
 AirQueueRow::AirQueueRow(const AirQueueItem& item, Air::EntryStatus status_, QWidget* parent)
     : QWidget(parent)
     , itemId{item.id}
@@ -100,7 +120,6 @@ AirQueueRow::AirQueueRow(const AirQueueItem& item, Air::EntryStatus status_, QWi
     row->setSpacing(Space::s10);
 
     timeLabel = makeLabel(TextRole::Caption, this);
-    timeLabel->setFixedWidth(Size::timeColumn);
     timeLabel->setContentsMargins(0, Space::s2, 0, 0);
     timeLabel->setText(item.time);
     row->addWidget(timeLabel, 0, Qt::AlignTop);
@@ -163,6 +182,7 @@ void AirQueueRow::retranslate()
     const Qt::Alignment start =
         QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft) | Qt::AlignTop;
     timeLabel->setAlignment(start);
+    timeLabel->setFixedWidth(timeColumnWidth(timeLabel->font()));
     textLabel->setAlignment(start);
     setToolTip(AirStrings::text(status == Air::EntryStatus::Failed ? Text::FailedItemHint
                                                                    : Text::TrayItemHint));
@@ -180,6 +200,7 @@ void AirQueueRow::retranslate()
 void AirQueueRow::restyle()
 {
     timeLabel->setFont(air().font(TextRole::Caption));
+    timeLabel->setFixedWidth(timeColumnWidth(timeLabel->font()));
     textLabel->setFont(air().font(TextRole::Body));
     paintText(timeLabel, Color::Ink3);
     paintText(textLabel, Color::Ink);
@@ -258,6 +279,7 @@ AirTray::AirTray(QWidget* parent)
     headText->setSpacing(Space::s2);
     title = makeLabel(TextRole::Label, this);
     detail = makeLabel(TextRole::Caption, this);
+    detail->setObjectName(QStringLiteral("trayDetail"));
     detail->setWordWrap(true);
     headText->addWidget(title);
     headText->addWidget(detail);
@@ -374,9 +396,13 @@ bool AirTray::eventFilter(QObject* watched, QEvent* event)
     return QWidget::eventFilter(watched, event);
 }
 
-void AirTray::setItems(const QVector<AirQueueItem>& items, const QString& personName, bool personLive)
+void AirTray::setItems(const QVector<AirQueueItem>& items, const QString& personName,
+                       bool personLive, bool nodeOnline, bool phoneWoken)
 {
-    detail->setText(AirStrings::text(Text::TrayWait).arg(personName));
+    // KHANDAQ (NOT-03): and that their phone gets a signal with no text, when it does, as the phones say.
+    detail->setText(nodeOnline ? AirStrings::text(phoneWoken ? Text::TrayWaitWake : Text::TrayWait)
+                                     .arg(Names::isolate(personName))
+                               : AirStrings::text(Text::NoNetworkNote));
     if (!items.isEmpty()) {
         title->setText(AirStrings::trayHeadText(items.size()));
     }
@@ -418,6 +444,10 @@ void AirTray::rebuild(const QVector<AirQueueItem>& items)
         connect(row, &AirQueueRow::actionsRequested, this, &AirTray::showActions);
         // Before the closing stretch.
         listLayout->insertWidget(listLayout->count() - 1, row);
+        // KHANDAQ (09.12.2026): shown now. In a tray that shows, the layout shows a new row only
+        // later, and fitItems() measures the rows that show: the list was left no height, and the
+        // tray showed its heading alone after a change of language rebuilt its rows.
+        row->show();
         rows.append(row);
     }
     fitItems();

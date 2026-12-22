@@ -17,10 +17,16 @@
     along with Khandaq.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "src/model/air/airabsence.h"
 #include "src/model/air/airconversation.h"
 #include "src/model/air/airlocalstore.h"
+#include "src/model/air/airmedia.h"
+#include "src/model/air/airsounds.h"
 #include "src/widget/air/airstrings.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QTimeZone>
 #include <QTranslator>
@@ -53,18 +59,23 @@ private slots:
     void anAuthorWithoutANameIsShownByTheStartOfTheirKey();
     void dayMarksSayTodayAndYesterdayThenTheDate();
     void linkFollowsTheReach();
-    void presenceLineNamesTheLinkAndWhenThePersonCameOnline();
+    void theTitleSaysOnlineWithNoLinkAndNoTime();
+    void aCompactRowSaysTypingInItsMark();
     void awayTextCountsInWordsThatAgreeWithTheNumber();
-    void hintSaysWhatHappensToAMessageSentNow();
+    void hintSaysWhatOurOwnNodeDoesToAMessageSentNow();
+    void theFieldSaysNothingOfThePersonsPresence();
+    void aContactNotLinkedIsSeenInTheFirstGroupThatShowsThem();
+    void theHeaderNamesTheGroupWhileOnlyItShowsThePerson();
     void counterAppearsInTheLastTenthOfTheRoom();
+    void theCounterCountsTheBytesAMessageEncodesTo();
     void trayHeadCountsTheMessages();
     void trayKeepsTheOrderTheMessagesWaited();
     void keyIsReadInGroupsOfFour();
-    void dayStripCoversTheLastTwentyFourHours();
-    void bestHoursNeedTwoDaysAndPickTheLongestRunSeenMostOften();
-    void dayHintTriesTheBestHoursThenTheRuns();
-    void localStoreFilesContactsUnderAHashAndKeepsMarksAcrossLaunches();
-    void localStoreDropsHoursOlderThanAWeek();
+    void localStoreFilesContactsUnderAHashAndKeepsThemAcrossLaunches();
+    void localStoreKeepsNoHoursAndDropsThoseOfBefore();
+    void localStoreTurnsTheOldMuteIntoForeverOnce();
+    void localStoreKeepsAMuteForATime();
+    void localStoreKeepsAChatsOwnSound();
     void blockListTakesKeysOnlyAndKeepsThemAcrossLaunches();
     void requestsFromABlockedKeyAreDroppedAndOthersStay();
     void removingAContactKeepsItsKeyBlocked();
@@ -74,10 +85,14 @@ private slots:
     void entryMarksKeepTheNewestAndGoWithTheirConversation();
     void groupIdsKeepTheNewestAndGoWithTheirConversation();
     void readReceiptsStayUntilTheContactGoes();
+    void unreadCountsStayAcrossLaunchesUntilRead();
+    void anUnreadMessageThatWentLeavesTheKeptCount();
     void everyPluralTextAgreesWithItsNumberInEveryLanguage();
     void sizesCountInThousandsAsThePhonesDo();
     void aSizeThatRoundsUpTakesTheNextUnit();
     void sizesSpeakTheInterfaceLanguage();
+    void aFileOverTheLimitSaysItsNameItsSizeAndTheLimit();
+    void aFileWithoutRoomOrOverALimitSaysWhy();
 
 private:
     void use(const QString& language);
@@ -142,12 +157,20 @@ void TestAirConversation::statusFollowsTheMessageAndThePerson()
     QCOMPARE(Air::directTextStatus(false, false, false, true, false), EntryStatus::Transit);
     QCOMPARE(Air::directTextStatus(true, false, true, true, true), EntryStatus::None);
 
-    // 0.2.56: our text in a group is in transit while it waits on this device, and carries no mark
-    // once it went: nobody confirms it.
-    QCOMPARE(Air::groupTextStatus(true, false), EntryStatus::Transit);
-    QCOMPARE(Air::groupTextStatus(false, false), EntryStatus::None);
-    QCOMPARE(Air::groupTextStatus(false, true), EntryStatus::Failed);
-    QCOMPARE(Air::groupTextStatus(true, true), EntryStatus::Failed);
+    // 0.2.56: our text in a group is in transit while it waits on this device. KHANDAQ
+    // (30.11.2026): one check once it went, two once a member confirmed it, as on the phones; our
+    // private message to a member keeps one check, whoever confirms what.
+    QCOMPARE(Air::groupTextStatus(true, false, false, 0), EntryStatus::Transit);
+    QCOMPARE(Air::groupTextStatus(false, false, false, 0), EntryStatus::Sent);
+    QCOMPARE(Air::groupTextStatus(false, false, false, 1), EntryStatus::Delivered);
+    QCOMPARE(Air::groupTextStatus(false, false, false, 3), EntryStatus::Delivered);
+    QCOMPARE(Air::groupTextStatus(false, false, true, 0), EntryStatus::Sent);
+    QCOMPARE(Air::groupTextStatus(false, false, true, 2), EntryStatus::Sent);
+    QCOMPARE(Air::groupTextStatus(false, true, false, 0), EntryStatus::Failed);
+    QCOMPARE(Air::groupTextStatus(true, true, false, 0), EntryStatus::Failed);
+    // A receipt counts for nothing while the text waits or after it failed.
+    QCOMPARE(Air::groupTextStatus(true, false, false, 1), EntryStatus::Transit);
+    QCOMPARE(Air::groupTextStatus(false, true, false, 1), EntryStatus::Failed);
 
     // The list row says the same as the conversation.
     QCOMPARE(Air::rowDelivery(EntryStatus::Transit), Air::Delivery::Transit);
@@ -182,13 +205,12 @@ void TestAirConversation::seenComesOnlyToWhatLeftThisDevice()
     QCOMPARE(Air::seenStatus(EntryStatus::Delivered, true), EntryStatus::Seen);
     QCOMPARE(Air::seenStatus(EntryStatus::Sent, false), EntryStatus::Sent);
     QCOMPARE(Air::seenStatus(EntryStatus::Delivered, false), EntryStatus::Delivered);
-    // What waits here, or broke, is never seen; neither is what has no mark (theirs, notes, ours
-    // in a group).
+    // What waits here, or broke, is never seen; neither is what has no mark (theirs, notes). A
+    // group sends no read receipts: the transcript of a group asks for none (ChatWidget::statusOf).
     QCOMPARE(Air::seenStatus(EntryStatus::Transit, true), EntryStatus::Transit);
     QCOMPARE(Air::seenStatus(EntryStatus::Sending, true), EntryStatus::Sending);
     QCOMPARE(Air::seenStatus(EntryStatus::Failed, true), EntryStatus::Failed);
     QCOMPARE(Air::seenStatus(EntryStatus::None, true), EntryStatus::None);
-    QCOMPARE(Air::seenStatus(Air::groupTextStatus(false, false), true), EntryStatus::None);
 
     QCOMPARE(Air::statusIconName(EntryStatus::Seen), QStringLiteral("check-double"));
     QCOMPARE(Air::rowDelivery(EntryStatus::Seen), Delivery::Seen);
@@ -213,15 +235,22 @@ void TestAirConversation::aRunGoesOnForTheSameAuthorWithinFiveMinutesOfTheSameDa
     const QDateTime start = date(2026, 11, 11, 12, 0);
     const Air::RunKey first{QStringLiteral("peer"), start, true};
     const Air::RunKey soon{QStringLiteral("peer"), start.addSecs(4 * 60), true};
+    // KHANDAQ (01.12.2026, #102): less than five minutes after the one before.
+    const Air::RunKey justInTime{QStringLiteral("peer"), start.addSecs(299), true};
+    const Air::RunKey fiveMinutes{QStringLiteral("peer"), start.addSecs(300), true};
     const Air::RunKey late{QStringLiteral("peer"), start.addSecs(6 * 60), true};
     const Air::RunKey other{QString(), start.addSecs(60), true};
     const Air::RunKey file{QStringLiteral("peer"), start.addSecs(60), false};
 
     QVERIFY(Air::startsRun(first, nullptr));
     QVERIFY(!Air::startsRun(soon, &first));
+    QVERIFY(!Air::startsRun(justInTime, &first));
+    QVERIFY(Air::startsRun(fiveMinutes, &first));
     QVERIFY(Air::startsRun(late, &first));
     QVERIFY(Air::startsRun(other, &first));
-    QVERIFY(Air::startsRun(soon, &file));
+    // A file, a photo and a call take part: until now they ended a run.
+    QVERIFY(!Air::startsRun(soon, &file));
+    QVERIFY(!Air::startsRun(file, &first));
 
     const Air::RunKey beforeMidnight{QStringLiteral("peer"), date(2026, 11, 10, 23, 58), true};
     const Air::RunKey afterMidnight{QStringLiteral("peer"), date(2026, 11, 11, 0, 1), true};
@@ -249,7 +278,10 @@ void TestAirConversation::aGroupNamesTheAuthorInFull()
 
 /**
  * @brief 0.2.63: a member relays a text of an author the group does not know yet: no name, or the
- * key as the name of a member who set none, is none, and the start of the key stands for them.
+ * key as the name of a member who set none, is none, and the fallback label stands for them.
+ * KHANDAQ (names, 30.11.2026): so are a name that shows nothing, a placeholder, the labels older
+ * versions kept for none and the fallback label itself; "Member #A1B2C3", the end of the key,
+ * replaces the start of it (NAMES.md §5.2).
  */
 void TestAirConversation::anAuthorWithoutANameIsShownByTheStartOfTheirKey()
 {
@@ -260,9 +292,17 @@ void TestAirConversation::anAuthorWithoutANameIsShownByTheStartOfTheirKey()
     QVERIFY(Air::authorUnnamed(key, key));
     QVERIFY(Air::authorUnnamed(key.toLower(), key));
     QVERIFY(!Air::authorUnnamed(QStringLiteral("QA Droid B"), key));
-    QVERIFY(!Air::authorUnnamed(key.left(8), key));
-    QCOMPARE(Air::unnamedAuthorName(key), QStringLiteral("7F3A91C0"));
-    QCOMPARE(Air::unnamedAuthorName(key.toLower()), QStringLiteral("7F3A91C0"));
+    QVERIFY(Air::authorUnnamed(key.left(8), key));
+    QVERIFY(Air::authorUnnamed(key.right(6), key));
+    QVERIFY(Air::authorUnnamed(QStringLiteral("\u200B\u200B\u202E"), key));
+    QVERIFY(Air::authorUnnamed(QStringLiteral("Khandaq"), key));
+    QVERIFY(Air::authorUnnamed(QStringLiteral("Member #9E2A71"), key));
+    QVERIFY(Air::authorUnnamed(QStringLiteral("Contact #9E2A71"), key));
+    // The suffix of another key is no label of this one.
+    QVERIFY(!Air::authorUnnamed(QStringLiteral("Member #000000"), key));
+    QVERIFY(!Air::authorUnnamed(QStringLiteral("Isa #9E2A71"), key));
+    QCOMPARE(Air::unnamedAuthorName(key), QStringLiteral("Member #9E2A71"));
+    QCOMPARE(Air::unnamedAuthorName(key.toLower()), QStringLiteral("Member #9E2A71"));
 }
 
 void TestAirConversation::dayMarksSayTodayAndYesterdayThenTheDate()
@@ -283,11 +323,12 @@ void TestAirConversation::dayMarksSayTodayAndYesterdayThenTheDate()
     QCOMPARE(AirStrings::dayMarkText(QDate(2026, 11, 2), today, QLocale(QStringLiteral("ru"))),
              QStringLiteral("2 ноября"));
 
-    // Arabic dates keep the Latin digits of the rest of the interface.
+    // Arabic dates in the Arabic-Indic digits of the language (DESIGN.md, Digits).
     use(QStringLiteral("ar"));
     const QString arabic =
         AirStrings::dayMarkText(QDate(2026, 11, 2), today, QLocale(QStringLiteral("ar")));
-    QVERIFY2(arabic.contains(QLatin1Char('2')), qPrintable(arabic));
+    QVERIFY2(arabic.contains(QStringLiteral("٢")) && !arabic.contains(QLatin1Char('2')),
+             qPrintable(arabic));
 }
 
 void TestAirConversation::linkFollowsTheReach()
@@ -296,26 +337,65 @@ void TestAirConversation::linkFollowsTheReach()
     QCOMPARE(Air::linkState(Air::Reach::relay()), Air::LinkState::Relay);
     QCOMPARE(Air::linkState(Air::Reach::away(60)), Air::LinkState::None);
     QCOMPARE(Air::linkState(Air::Reach::pending()), Air::LinkState::None);
-    QCOMPARE(AirStrings::linkText(Air::LinkState::Relay), QStringLiteral("link via a relay"));
 }
 
-void TestAirConversation::presenceLineNamesTheLinkAndWhenThePersonCameOnline()
+/**
+ * KHANDAQ (task 19A, 03.12.2026): a person's presence is the line under their name, and online is
+ * one word there: neither the link, which the dossier says, nor the time this computer saw them
+ * come online. Typing, how long they have been offline, the group they are online in and a request
+ * not answered yet say what they said.
+ */
+void TestAirConversation::theTitleSaysOnlineWithNoLinkAndNoTime()
 {
-    const QString since = QStringLiteral("9:40");
-    QCOMPARE(AirStrings::presenceText(Air::Reach::direct(), since, false),
-             QStringLiteral("online since 9:40, direct link"));
-    QCOMPARE(AirStrings::presenceText(Air::Reach::relay(), QString(), false),
-             QStringLiteral("online, via a relay"));
-    QCOMPARE(AirStrings::presenceText(Air::Reach::direct(), since, true), QStringLiteral("typing"));
-    QCOMPARE(AirStrings::presenceText(Air::Reach::pending(), QString(), false),
-             QStringLiteral("waiting for a reply to the request"));
-    // Typing shows only while the person is online.
-    QCOMPARE(AirStrings::presenceText(Air::Reach::away(25 * 60), QString(), true),
+    QCOMPARE(AirStrings::presenceText(Air::Reach::direct(), false), QStringLiteral("online"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::relay(), false), QStringLiteral("online"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::relay(), true), QStringLiteral("typing"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::away(25 * 60), false),
              QStringLiteral("offline for 25 minutes"));
+    // Typing shows only while the person is online.
+    QCOMPARE(AirStrings::presenceText(Air::Reach::away(25 * 60), true),
+             QStringLiteral("offline for 25 minutes"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::pending(), false),
+             QStringLiteral("waiting for a reply to the request"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::away(600), false, QStringLiteral("Family")),
+             QStringLiteral("online in \u00ab\u2068Family\u2069\u00bb"));
 
     use(QStringLiteral("ru"));
-    QCOMPARE(AirStrings::presenceText(Air::Reach::direct(), since, false),
-             QStringLiteral("в сети с 9:40, связь напрямую"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::direct(), false),
+             QStringLiteral("\u0432 \u0441\u0435\u0442\u0438"));
+    use(QStringLiteral("ar"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::relay(), false),
+             QStringLiteral("\u0645\u062a\u0635\u0644"));
+    use(QStringLiteral("zh_CN"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::direct(), false),
+             QStringLiteral("\u5728\u7ebf"));
+}
+
+/**
+ * KHANDAQ (task 28): a compact row (the list of a new profile) has no second line for the preview,
+ * so while the person types its mark says it in place of "online"; a regular row says it in its
+ * second line and keeps its mark. Anything else keeps the mark of the reach.
+ */
+void TestAirConversation::aCompactRowSaysTypingInItsMark()
+{
+    Air::Entry typing;
+    typing.kind = Air::EntryKind::Direct;
+    typing.reach = Air::Reach::relay();
+    typing.preview = AirStrings::text(AirStrings::Text::Typing);
+    typing.previewStyle = Air::PreviewStyle::Typing;
+    QCOMPARE(AirStrings::rowMarkText(typing, true), QStringLiteral("typing"));
+    QCOMPARE(AirStrings::rowMarkText(typing, false), QStringLiteral("via a relay"));
+
+    Air::Entry saying = typing;
+    saying.preview = QStringLiteral("See you at six");
+    saying.previewStyle = Air::PreviewStyle::Message;
+    QCOMPARE(AirStrings::rowMarkText(saying, true), QStringLiteral("via a relay"));
+    saying.reach = Air::Reach::away(25 * 60);
+    QCOMPARE(AirStrings::rowMarkText(saying, true), AirStrings::reachText(saying.reach));
+
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::rowMarkText(typing, true),
+             QStringLiteral("\u043f\u0435\u0447\u0430\u0442\u0430\u0435\u0442"));
 }
 
 void TestAirConversation::awayTextCountsInWordsThatAgreeWithTheNumber()
@@ -337,67 +417,135 @@ void TestAirConversation::awayTextCountsInWordsThatAgreeWithTheNumber()
     QCOMPARE(AirStrings::awayText(2 * 60), QStringLiteral("غير متصل منذ 2 دقيقتين"));
 }
 
-void TestAirConversation::hintSaysWhatHappensToAMessageSentNow()
+/**
+ * The line under the field of a person's chat says what our own node does to a message sent now:
+ * nothing is refused, it waits in transit (DESIGN.md, "Network state on the phone"). Saved
+ * Messages say where the notes stay, and a removed contact has no line.
+ */
+void TestAirConversation::hintSaysWhatOurOwnNodeDoesToAMessageSentNow()
 {
     using Hint = Air::ComposeHint;
-    const Hint live = Hint::make(false, true, Air::Reach::direct());
-    QCOMPARE(AirStrings::composeHintText(live, QStringLiteral("Amina")),
-             QStringLiteral("Goes right away: Amina is online"));
-    QCOMPARE(live.dot, Hint::Dot::Live);
-
-    const Hint waiting = Hint::make(false, true, Air::Reach::away(1500));
-    QCOMPARE(AirStrings::composeHintText(waiting, QStringLiteral("Yusuf")),
-             QStringLiteral("Waits in transit: Yusuf is offline. It will go on its own"));
-    QCOMPARE(waiting.dot, Hint::Dot::Transit);
-
-    const Hint saved = Hint::make(true, false, Air::Reach::local());
-    QCOMPARE(AirStrings::composeHintText(saved, QString()),
+    const Hint saved = Hint::make(true, false);
+    QCOMPARE(saved.kind, Hint::Kind::Saved);
+    QCOMPARE(AirStrings::composeHintText(saved),
              QStringLiteral("The note stays only on this device"));
     QCOMPARE(saved.dot, Hint::Dot::None);
+    QVERIFY(AirStrings::composeHintText(Hint::make(false, false)).isEmpty());
 
-    QVERIFY(
-        AirStrings::composeHintText(Hint::make(false, false, Air::Reach::local()), QString()).isEmpty());
-
-    // While our own node is not linked, the line speaks for it whoever the other side is; nothing
-    // is refused, the message waits in transit (DESIGN.md, "Network state on the phone").
-    const Hint connecting =
-        Hint::make(false, true, Air::Reach::direct(), Air::NetworkState::Connecting);
+    const Hint connecting = Hint::make(false, true, Air::NetworkState::Connecting);
     QCOMPARE(connecting.kind, Hint::Kind::SelfConnecting);
     QCOMPARE(connecting.dot, Hint::Dot::Transit);
-    QCOMPARE(AirStrings::composeHintText(connecting, QStringLiteral("Amina")),
+    QCOMPARE(AirStrings::composeHintText(connecting),
              QStringLiteral("Waits in transit: the app is connecting. It will go on its own"));
-    const Hint noNetwork = Hint::make(false, true, Air::Reach::away(1500), Air::NetworkState::Offline);
+    // KHANDAQ (28.11.2026, C5): on a restricted network the app keeps connecting, more slowly.
+    const Hint restricted = Hint::make(false, true, Air::NetworkState::Restricted);
+    QCOMPARE(restricted.kind, Hint::Kind::SelfConnecting);
+    QCOMPARE(restricted.dot, Hint::Dot::Transit);
+    const Hint noNetwork = Hint::make(false, true, Air::NetworkState::Offline);
     QCOMPARE(noNetwork.kind, Hint::Kind::SelfOffline);
     QCOMPARE(noNetwork.dot, Hint::Dot::Transit);
-    QCOMPARE(AirStrings::composeHintText(noNetwork, QStringLiteral("Yusuf")),
+    QCOMPARE(AirStrings::composeHintText(noNetwork),
              QStringLiteral(
                  "Waits in transit: this computer has no network. It will go on its own"));
-    // Online, over a relay as well, the person's state speaks again.
-    QCOMPARE(Hint::make(false, true, Air::Reach::direct(), Air::NetworkState::Relay).kind,
-             Hint::Kind::Live);
-    QCOMPARE(Hint::make(false, true, Air::Reach::away(1500), Air::NetworkState::Direct).kind,
-             Hint::Kind::Wait);
     // Notes stay on this device and a removed contact has no line, whatever the node does.
-    QCOMPARE(Hint::make(true, false, Air::Reach::local(), Air::NetworkState::Offline).kind,
-             Hint::Kind::Saved);
-    QVERIFY(AirStrings::composeHintText(Hint::make(false, false, Air::Reach::local(),
-                                                   Air::NetworkState::Connecting),
-                                        QString())
+    QCOMPARE(Hint::make(true, false, Air::NetworkState::Offline).kind, Hint::Kind::Saved);
+    QVERIFY(AirStrings::composeHintText(Hint::make(false, false, Air::NetworkState::Connecting))
                 .isEmpty());
 
     use(QStringLiteral("ru"));
-    QCOMPARE(AirStrings::composeHintText(Hint::make(false, true, Air::Reach::relay()),
-                                         QStringLiteral("Амина")),
-             QStringLiteral("Уйдёт сразу: Амина в сети"));
-    QCOMPARE(AirStrings::composeHintText(Hint::make(false, true, Air::Reach::pending()),
-                                         QStringLiteral("Юсуф")),
-             QStringLiteral("Подождёт в пути: Юсуф не в сети. Уйдёт само"));
-    QCOMPARE(AirStrings::composeHintText(saved, QString()),
+    QCOMPARE(AirStrings::composeHintText(saved),
              QStringLiteral("Заметка останется только на этом устройстве"));
-    QCOMPARE(AirStrings::composeHintText(connecting, QStringLiteral("Амина")),
+    QCOMPARE(AirStrings::composeHintText(connecting),
              QStringLiteral("Подождёт в пути: приложение подключается. Уйдёт само"));
-    QCOMPARE(AirStrings::composeHintText(noNetwork, QStringLiteral("Юсуф")),
+    QCOMPARE(AirStrings::composeHintText(noNetwork),
              QStringLiteral("Подождёт в пути: у компьютера нет сети. Уйдёт само"));
+}
+
+/**
+ * KHANDAQ (task 19A, 03.12.2026): nothing under the field of a person's chat says whether they are
+ * online, offline or online in a group only: the line under their name does. What stays is what our
+ * own node does (connecting, no network) and the note of Saved Messages.
+ */
+void TestAirConversation::theFieldSaysNothingOfThePersonsPresence()
+{
+    using Hint = Air::ComposeHint;
+    for (const Air::NetworkState self : {Air::NetworkState::Direct, Air::NetworkState::Relay}) {
+        const Hint hint = Hint::make(false, true, self);
+        QCOMPARE(hint.kind, Hint::Kind::Empty);
+        QCOMPARE(hint.dot, Hint::Dot::None);
+        QVERIFY2(AirStrings::composeHintText(hint).isEmpty(),
+                 qPrintable(AirStrings::composeHintText(hint)));
+    }
+    // No word of a person is left among the words of the line.
+    for (const QString& language :
+         {QStringLiteral("en"), QStringLiteral("ru"), QStringLiteral("ar"), QStringLiteral("zh_CN")}) {
+        use(language);
+        for (const Air::NetworkState self :
+             {Air::NetworkState::Connecting, Air::NetworkState::Offline}) {
+            const QString words = AirStrings::composeHintText(Hint::make(false, true, self));
+            QVERIFY2(!words.isEmpty() && !words.contains(QStringLiteral("%1")), qPrintable(words));
+        }
+    }
+}
+
+/**
+ * Inbox #81: a contact met in a group as a member, with no link of their own yet, is seen in the
+ * first group of the chat list we are connected to in which that member is online.
+ */
+void TestAirConversation::aContactNotLinkedIsSeenInTheFirstGroupThatShowsThem()
+{
+    using Sighting = Air::GroupSighting;
+    const auto group = [](const char* name, bool connected, bool memberOnline) {
+        Sighting sighting;
+        sighting.name = QString::fromLatin1(name);
+        sighting.connected = connected;
+        sighting.memberOnline = memberOnline;
+        return sighting;
+    };
+    const QVector<Sighting> groups{group("Not connected", false, true),
+                                   group("Member offline", true, false),
+                                   group("Family", true, true), group("Work", true, true)};
+
+    // Not linked: away, never answered, or still connecting.
+    QCOMPARE(Air::groupSeenIn(Air::Reach::away(600), groups), 2);
+    QCOMPARE(Air::groupSeenIn(Air::Reach::pending(), groups), 2);
+    QCOMPARE(Air::groupSeenIn(Air::Reach::connecting(), groups), 2);
+    QCOMPARE(Air::groupSeenIn(Air::Reach::awayLongAgo(), groups.mid(3)), 0);
+    // A link of their own, direct or through a relay: no group.
+    QCOMPARE(Air::groupSeenIn(Air::Reach::direct(), groups), -1);
+    QCOMPARE(Air::groupSeenIn(Air::Reach::relay(), groups), -1);
+    // A group we are not connected to, or in which the member is offline, does not show them.
+    QCOMPARE(Air::groupSeenIn(Air::Reach::away(600), groups.mid(0, 2)), -1);
+    QCOMPARE(Air::groupSeenIn(Air::Reach::away(600), {group("Off", false, false)}), -1);
+    // Met in no group.
+    QCOMPARE(Air::groupSeenIn(Air::Reach::away(600), {}), -1);
+}
+
+/** Inbox #81: the words of the header, in every language. */
+void TestAirConversation::theHeaderNamesTheGroupWhileOnlyItShowsThePerson()
+{
+    const QString family = QStringLiteral("Family");
+    QCOMPARE(AirStrings::presenceText(Air::Reach::away(600), false, family),
+             QStringLiteral("online in «\u2068Family\u2069»"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::pending(), false, family),
+             QStringLiteral("online in «\u2068Family\u2069»"));
+    // Linked: online, typing, as before; no group, as before.
+    QCOMPARE(AirStrings::presenceText(Air::Reach::direct(), false, family),
+             QStringLiteral("online"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::relay(), true, family),
+             QStringLiteral("typing"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::away(25 * 60), false, QString()),
+             QStringLiteral("offline for 25 minutes"));
+
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::away(600), false, family),
+             QStringLiteral("в сети в группе «\u2068Family\u2069»"));
+    use(QStringLiteral("ar"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::away(600), false, family),
+             QStringLiteral("متصل في المجموعة «\u2068Family\u2069»"));
+    use(QStringLiteral("zh_CN"));
+    QCOMPARE(AirStrings::presenceText(Air::Reach::away(600), false, family),
+             QStringLiteral("在群组「\u2068Family\u2069」中在线"));
 }
 
 void TestAirConversation::counterAppearsInTheLastTenthOfTheRoom()
@@ -426,6 +574,36 @@ void TestAirConversation::counterAppearsInTheLastTenthOfTheRoom()
     QCOMPARE(AirStrings::composeCounterText(120), QStringLiteral("осталось 120 байт"));
     QCOMPARE(AirStrings::composeCounterText(-6),
              QStringLiteral("на 6 байт больше одного сообщения: уйдёт частями"));
+}
+
+/**
+ * @brief KHANDAQ (parity 28.11.2026): the counter under the field counts the bytes of the text in
+ * UTF-8 without encoding it at each key, to the byte that the message takes, half pairs of code
+ * units included.
+ */
+void TestAirConversation::theCounterCountsTheBytesAMessageEncodesTo()
+{
+    const QChar high(0xD83D);
+    const QChar low(0xDE00);
+    const QString texts[] = {QString(),
+                             QStringLiteral("Salam, see you at five"),
+                             QStringLiteral("Ассаляму алейкум, до встречи"),
+                             QStringLiteral("词 한 كلمة \u00A0\u2028"),
+                             QString::fromUtf8("\xF0\x9F\x98\x80 \xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9"),
+                             QString(high),
+                             QString(low),
+                             QStringLiteral("a") + high + QStringLiteral("b"),
+                             QString(low) + high + low + high,
+                             QString(QChar(0x7F)) + QChar(0x80) + QChar(0x7FF) + QChar(0x800)
+                                 + QChar(0xFFFF)};
+    for (const QString& text : texts) {
+        QCOMPARE(Air::utf8Length(text), text.toUtf8().size());
+    }
+    QString long30k;
+    for (int i = 0; i < 1000; ++i) {
+        long30k += QStringLiteral("Line %1 по-русски \U0001F600 ").arg(i);
+    }
+    QCOMPARE(Air::utf8Length(long30k), long30k.toUtf8().size());
 }
 
 void TestAirConversation::trayHeadCountsTheMessages()
@@ -465,90 +643,7 @@ void TestAirConversation::keyIsReadInGroupsOfFour()
     QVERIFY(Air::keyGroups(QString()).isEmpty());
 }
 
-void TestAirConversation::dayStripCoversTheLastTwentyFourHours()
-{
-    const QDateTime now = date(2026, 11, 11, 10, 30);
-    // Yesterday 22:00 is still within the last day; yesterday 8:00 is not (today's 8:00 took its
-    // cell).
-    const QSet<qint64> hours{hourStart(2026, 11, 11, 9), hourStart(2026, 11, 11, 10),
-                             hourStart(2026, 11, 10, 22), hourStart(2026, 11, 10, 8)};
-    const Air::DayStrip strip = Air::DayStrip::make(hours, now);
-    QCOMPARE(strip.nowHour, 10);
-    QCOMPARE(strip.online.size(), 24);
-    QVERIFY(strip.online.at(9));
-    QVERIFY(strip.online.at(10));
-    QVERIFY(strip.online.at(22));
-    QVERIFY(!strip.online.at(8));
-    QVERIFY(strip.hasMarks());
-    QCOMPARE(strip.ranges(), (QVector<QPair<int, int>>{{9, 11}, {22, 23}}));
-
-    const Air::DayStrip empty = Air::DayStrip::make({}, now);
-    QVERIFY(!empty.hasMarks());
-    const QLocale english(QStringLiteral("en_US"));
-    QCOMPARE(AirStrings::dayStripSpokenText(empty, english, false), QStringLiteral("no marks"));
-    QCOMPARE(AirStrings::dayStripSpokenText(strip, english, true),
-             QStringLiteral("online 9:00 to 11:00 and 22:00 to 23:00. Online now"));
-
-    QCOMPARE(Air::hourStart(date(2026, 11, 11, 10, 30)), hourStart(2026, 11, 11, 10));
-}
-
-void TestAirConversation::bestHoursNeedTwoDaysAndPickTheLongestRunSeenMostOften()
-{
-    const QDateTime now = date(2026, 11, 11, 12, 0);
-    int from = -1;
-    int to = -1;
-    QVERIFY(!Air::bestHours({hourStart(2026, 11, 11, 9)}, now, &from, &to));
-
-    QSet<qint64> hours;
-    for (int day = 6; day <= 10; ++day) {
-        for (int hour = 19; hour <= 21; ++hour) {
-            hours.insert(hourStart(2026, 11, day, hour));
-        }
-    }
-    hours.insert(hourStart(2026, 11, 10, 7));
-    QVERIFY(Air::bestHours(hours, now, &from, &to));
-    QCOMPARE(from, 19);
-    QCOMPARE(to, 22);
-
-    // Marks older than a week do not count.
-    QVERIFY(!Air::bestHours({hourStart(2026, 10, 1, 19), hourStart(2026, 10, 2, 19)}, now, &from, &to));
-
-    // Online around the clock: no "best time".
-    QSet<qint64> allDay;
-    for (int day = 9; day <= 10; ++day) {
-        for (int hour = 0; hour < 24; ++hour) {
-            allDay.insert(hourStart(2026, 11, day, hour));
-        }
-    }
-    QVERIFY(!Air::bestHours(allDay, now, &from, &to));
-}
-
-void TestAirConversation::dayHintTriesTheBestHoursThenTheRuns()
-{
-    const QDateTime now = date(2026, 11, 11, 10, 30);
-    const Air::DayStrip strip =
-        Air::DayStrip::make({hourStart(2026, 11, 11, 7), hourStart(2026, 11, 11, 8),
-                             hourStart(2026, 11, 10, 21)},
-                            now);
-    QCOMPARE(Air::dayHint(true, strip), Air::DayHint::Best);
-    QCOMPARE(Air::dayHint(false, strip), Air::DayHint::Ranges);
-    QCOMPARE(Air::dayHint(false, Air::DayStrip::make({}, now)), Air::DayHint::Empty);
-
-    QCOMPARE(AirStrings::dayHintText(strip, true, 19, 22),
-             QStringLiteral("usually online 19:00 to 22:00"));
-    QCOMPARE(AirStrings::dayHintText(strip, false, 0, 0),
-             QStringLiteral("online in the past day: 7:00 to 9:00, 21:00 to 22:00"));
-    QCOMPARE(AirStrings::dayHintText(Air::DayStrip::make({}, now), false, 0, 0),
-             QStringLiteral("no marks yet"));
-    use(QStringLiteral("ru"));
-    QCOMPARE(AirStrings::dayHintText(strip, true, 19, 22), QStringLiteral("обычно в сети с 19 до 22"));
-    // The Russian hint read only "past day: from 14 to 15" and left a tester asking what the hours
-    // were (0.2.65).
-    QCOMPARE(AirStrings::dayHintText(strip, false, 0, 0),
-             QStringLiteral("в сети за сутки: с 7 до 9, с 21 до 22"));
-}
-
-void TestAirConversation::localStoreFilesContactsUnderAHashAndKeepsMarksAcrossLaunches()
+void TestAirConversation::localStoreFilesContactsUnderAHashAndKeepsThemAcrossLaunches()
 {
     const QString key =
         QStringLiteral("7F3A91C05D2E8B4416A9C3E07D5F2B8164E0A3C9D7B25F1E8A4C6D0B3F9E2A71");
@@ -560,15 +655,9 @@ void TestAirConversation::localStoreFilesContactsUnderAHashAndKeepsMarksAcrossLa
     const QDateTime now = QDateTime::currentDateTime();
     Air::LocalStore store;
     store.load(QByteArray(), now);
-    QVERIFY(store.markOnline(key, now));
-    QVERIFY(!store.markOnline(key, now.addSecs(1)) || now.time().minute() == 59);
     QVERIFY(store.setMuted(true, key));
     QVERIFY(!store.setMuted(true, key));
     QVERIFY(store.setVerified(now, key));
-    QVERIFY(store.noteConnected(key, now));
-    QVERIFY(!store.noteConnected(key, now.addSecs(60)));
-    QCOMPARE(store.onlineSince(key), now);
-    QVERIFY(!store.hours(key).isEmpty());
 
     const QByteArray saved = store.save();
     QVERIFY2(!saved.contains(key.toUtf8()), "the stored form never names a contact");
@@ -576,54 +665,143 @@ void TestAirConversation::localStoreFilesContactsUnderAHashAndKeepsMarksAcrossLa
 
     Air::LocalStore again;
     again.load(saved, now);
-    QCOMPARE(again.hours(key), store.hours(key));
     QVERIFY(again.isMuted(key));
     QCOMPARE(again.verifiedAt(key).toMSecsSinceEpoch(), now.toMSecsSinceEpoch());
-    // When someone came online is memory only.
-    QVERIFY(!again.onlineSince(key).isValid());
 
     QVERIFY(again.forget(key));
-    QVERIFY(again.hours(key).isEmpty());
     QVERIFY(!again.isMuted(key));
     QVERIFY(!again.verifiedAt(key).isValid());
 
-    QVERIFY(store.noteDisconnected(key));
-    QVERIFY(!store.onlineSince(key).isValid());
     QVERIFY(store.setVerified(QDateTime(), key));
     QVERIFY(!store.verifiedAt(key).isValid());
 
     // A stored form this version does not know is ignored, not misread.
     Air::LocalStore unknown;
-    unknown.load(QByteArrayLiteral("{\"version\":7,\"contacts\":{}}"), now);
-    QVERIFY(unknown.hours(key).isEmpty());
+    unknown.load(QStringLiteral("{\"version\":7,\"contacts\":{\"%1\":{\"muted\":true}}}")
+                     .arg(hashed)
+                     .toUtf8(),
+                 now);
+    QVERIFY(!unknown.isMuted(key));
     unknown.load(QByteArrayLiteral("not json"), now);
     QVERIFY(!unknown.isMuted(key));
 }
 
-void TestAirConversation::localStoreDropsHoursOlderThanAWeek()
+void TestAirConversation::localStoreTurnsTheOldMuteIntoForeverOnce()
 {
-    const QString key = QStringLiteral("AB12");
-    const QDateTime now = date(2026, 11, 11, 12, 0);
+    // KHANDAQ (sounds v2, 30.11.2026): the switch Mute of version 1 (docs/SOUNDS.md, rule 11).
+    const QString key =
+        QStringLiteral("7F3A91C05D2E8B4416A9C3E07D5F2B8164E0A3C9D7B25F1E8A4C6D0B3F9E2A71");
+    const QString other =
+        QStringLiteral("2B8164E0A3C9D7B25F1E8A4C6D0B3F9E2A717F3A91C05D2E8B4416A9C3E07D5F");
+    const QDateTime now = QDateTime::currentDateTime();
+    const QByteArray version1 =
+        QStringLiteral("{\"version\":1,\"contacts\":{\"%1\":{\"muted\":true},"
+                       "\"%2\":{\"muted\":false,\"hours\":[]}}}")
+            .arg(Air::LocalStore::hashedKey(key), Air::LocalStore::hashedKey(other))
+            .toUtf8();
     Air::LocalStore store;
-    QVERIFY(store.markOnline(key, now.addDays(-8)));
-    QVERIFY(store.markOnline(key, now.addDays(-2)));
-    // A new mark drops the hours that fell out of the week.
-    QVERIFY(store.markOnline(key, now));
-    QCOMPARE(store.hours(key).size(), 2);
+    store.load(version1, now);
+    QCOMPARE(store.mutedUntil(key), Air::Sounds::mutedForever);
+    QVERIFY(store.isMuted(key));
+    QCOMPARE(store.mutedUntil(other), qint64{0});
 
-    Air::LocalStore old;
-    QVERIFY(old.markOnline(key, now.addDays(-9)));
-    QVERIFY(old.markOnline(key, now.addDays(-3)));
-    QVERIFY(old.pruneHours(now));
-    QCOMPARE(old.hours(key).size(), 1);
-    QVERIFY(!old.pruneHours(now));
+    // The old field is still written, for a downgrade: true for a mute for good.
+    const QJsonObject saved = QJsonDocument::fromJson(store.save())
+                                  .object()
+                                  .value(QStringLiteral("contacts"))
+                                  .toObject()
+                                  .value(Air::LocalStore::hashedKey(key))
+                                  .toObject();
+    QCOMPARE(saved.value(QStringLiteral("muted")).toBool(), true);
+    QCOMPARE(static_cast<qint64>(saved.value(QStringLiteral("mutedUntil")).toDouble()),
+             Air::Sounds::mutedForever);
 
-    // A contact left with nothing to remember is dropped from the stored form.
-    Air::LocalStore lonely;
-    QVERIFY(lonely.markOnline(key, now.addDays(-9)));
-    lonely.load(lonely.save(), now);
-    QVERIFY(lonely.hours(key).isEmpty());
-    QVERIFY(!lonely.save().contains(Air::LocalStore::hashedKey(key).toLatin1()));
+    // Once: unmuted afterwards, the next start does not turn it on again.
+    QVERIFY(store.setMutedUntil(0, key));
+    QVERIFY(!store.setMutedUntil(0, key));
+    Air::LocalStore next;
+    next.load(store.save(), now);
+    QCOMPARE(next.mutedUntil(key), qint64{0});
+    QVERIFY(!next.isMuted(key));
+    // The dossier's switch is a mute for good, or none.
+    QVERIFY(next.setMuted(true, key));
+    QCOMPARE(next.mutedUntil(key), Air::Sounds::mutedForever);
+    QVERIFY(next.setMuted(false, key));
+    QCOMPARE(next.mutedUntil(key), qint64{0});
+}
+
+void TestAirConversation::localStoreKeepsAMuteForATime()
+{
+    const QString key =
+        QStringLiteral("7F3A91C05D2E8B4416A9C3E07D5F2B8164E0A3C9D7B25F1E8A4C6D0B3F9E2A71");
+    const QDateTime now = QDateTime::currentDateTime();
+    const qint64 until = now.toSecsSinceEpoch() + 3600;
+    Air::LocalStore store;
+    store.load(QByteArray(), now);
+    QVERIFY(store.setMutedUntil(until, key));
+    QVERIFY(!store.setMutedUntil(until, key));
+    // Not for good: the paths that only know the switch do not see it.
+    QVERIFY(!store.isMuted(key));
+    const QByteArray saved = store.save();
+    QVERIFY2(!saved.contains(key.toUtf8()), "the stored form never names a contact");
+    const QJsonObject fields = QJsonDocument::fromJson(saved)
+                                   .object()
+                                   .value(QStringLiteral("contacts"))
+                                   .toObject()
+                                   .value(Air::LocalStore::hashedKey(key))
+                                   .toObject();
+    QCOMPARE(fields.value(QStringLiteral("muted")).toBool(true), false);
+    Air::LocalStore again;
+    again.load(saved, now);
+    QCOMPARE(again.mutedUntil(key), until);
+    // A time that ran out stays as it is: the clock of the moment reads it (Sounds::mutedAt).
+    Air::LocalStore later;
+    later.load(saved, now.addSecs(7200));
+    QCOMPARE(later.mutedUntil(key), until);
+    // A contact with nothing but its mute is kept; unmuted, it goes.
+    QVERIFY(again.setMutedUntil(-5, key));
+    QCOMPARE(again.mutedUntil(key), qint64{0});
+    QVERIFY(!again.save().contains(Air::LocalStore::hashedKey(key).toUtf8()));
+    // A time before 1970 is no mute, also for a contact kept for other marks.
+    Air::LocalStore marked;
+    marked.load(QByteArray(), now);
+    QVERIFY(marked.setVerified(now, key));
+    QVERIFY(!marked.setMutedUntil(-5, key));
+    QCOMPARE(marked.mutedUntil(key), qint64{0});
+    // Removing the contact takes its mute along.
+    QVERIFY(store.forget(key));
+    QCOMPARE(store.mutedUntil(key), qint64{0});
+}
+
+void TestAirConversation::localStoreKeepsAChatsOwnSound()
+{
+    // KHANDAQ (sounds v2, 30.11.2026): rule 10, kept with the chat on this device only.
+    const QString key =
+        QStringLiteral("7F3A91C05D2E8B4416A9C3E07D5F2B8164E0A3C9D7B25F1E8A4C6D0B3F9E2A71");
+    const QDateTime now = QDateTime::currentDateTime();
+    Air::LocalStore store;
+    store.load(QByteArray(), now);
+    QVERIFY(store.chatSound(key).isEmpty());
+    QVERIFY(store.setChatSound(QStringLiteral("paper"), key));
+    QVERIFY(!store.setChatSound(QStringLiteral("paper"), key));
+    Air::LocalStore again;
+    again.load(store.save(), now);
+    QCOMPARE(again.chatSound(key), QStringLiteral("paper"));
+    // No sound, and Default, which is not written.
+    QVERIFY(again.setChatSound(QString::fromLatin1(Air::Sounds::noSound), key));
+    Air::LocalStore next;
+    next.load(again.save(), now);
+    QCOMPARE(next.chatSound(key), QStringLiteral("none"));
+    QVERIFY(next.setChatSound(QString(), key));
+    QVERIFY(!next.save().contains(Air::LocalStore::hashedKey(key).toUtf8()));
+    // It does not touch the mute, nor the mute it.
+    QVERIFY(store.setMutedUntil(Air::Sounds::mutedForever, key));
+    QCOMPARE(store.chatSound(key), QStringLiteral("paper"));
+    QVERIFY(store.setMutedUntil(0, key));
+    QCOMPARE(store.chatSound(key), QStringLiteral("paper"));
+    // Deleting the chat deletes it.
+    QVERIFY(store.forget(key));
+    QVERIFY(store.chatSound(key).isEmpty());
 }
 
 namespace {
@@ -632,6 +810,46 @@ const QString aminaKey =
 const QString yusufKey =
     QStringLiteral("0B1C2D3E4F5061728394A5B6C7D8E9F00112233445566778899AABBCCDDEEFF0");
 } // namespace
+
+/**
+ * KHANDAQ (task 19A, 03.12.2026): this computer keeps no hours a contact was online. A stored form
+ * of an earlier version keeps everything else of its contacts; their hours go at the next write,
+ * and a contact that had nothing but hours goes with them.
+ */
+void TestAirConversation::localStoreKeepsNoHoursAndDropsThoseOfBefore()
+{
+    const QDateTime now = date(2026, 12, 3, 12, 0);
+    const QString heardHash = Air::LocalStore::hashedKey(aminaKey);
+    const QString hoursOnlyHash = Air::LocalStore::hashedKey(yusufKey);
+    const QJsonArray hours{static_cast<double>(hourStart(2026, 12, 3, 9)),
+                           static_cast<double>(hourStart(2026, 12, 2, 21))};
+    const qint64 mutedUntil = now.toSecsSinceEpoch() + 3600;
+    QJsonObject heard;
+    heard.insert(QStringLiteral("hours"), hours);
+    heard.insert(QStringLiteral("muted"), false);
+    heard.insert(QStringLiteral("mutedUntil"), static_cast<double>(mutedUntil));
+    QJsonObject hoursOnly;
+    hoursOnly.insert(QStringLiteral("hours"), hours);
+    QJsonObject contacts;
+    contacts.insert(heardHash, heard);
+    contacts.insert(hoursOnlyHash, hoursOnly);
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("contacts"), contacts);
+
+    Air::LocalStore store;
+    store.load(QJsonDocument(root).toJson(QJsonDocument::Compact), now);
+    QCOMPARE(store.mutedUntil(aminaKey), mutedUntil);
+    const QByteArray saved = store.save();
+    QVERIFY2(!saved.contains("\"hours\""), saved.constData());
+    QVERIFY(saved.contains(heardHash.toLatin1()));
+    QVERIFY2(!saved.contains(hoursOnlyHash.toLatin1()), saved.constData());
+
+    Air::LocalStore again;
+    again.load(saved, now);
+    QCOMPARE(again.mutedUntil(aminaKey), mutedUntil);
+    QCOMPARE(again.save(), saved);
+}
 
 void TestAirConversation::blockListTakesKeysOnlyAndKeepsThemAcrossLaunches()
 {
@@ -679,6 +897,102 @@ void TestAirConversation::requestsFromABlockedKeyAreDroppedAndOthersStay()
 
 /** What Block does to the store: the key goes on the list, then the contact is removed the way
  * Remove removes it, which forgets the marks but not the block. */
+/**
+ * KHANDAQ (parity 28.11.2026): what came unread in a conversation stays across launches, with when
+ * the first of it came, until it is read; it goes with the contact removed or the group left, and
+ * the stored form never names either.
+ */
+void TestAirConversation::unreadCountsStayAcrossLaunchesUntilRead()
+{
+    const QDateTime now = QDateTime::currentDateTime();
+    const QDateTime since = now.addSecs(-90);
+    // A group is kept under its key, as its mute is (AirSource).
+    const QString groupKey =
+        QStringLiteral("5A6B7C8D9E0F1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F70819203");
+    Air::LocalStore store;
+    store.load(QByteArray(), now);
+    QCOMPARE(store.unreadCount(aminaKey), 0);
+    QVERIFY(!store.unreadSince(aminaKey).isValid());
+    QVERIFY(store.setUnread(aminaKey, 3, since));
+    QVERIFY(!store.setUnread(aminaKey.toLower(), 3, since));
+    QVERIFY(store.setUnread(groupKey, 1, now));
+    QVERIFY(store.setMuted(true, yusufKey));
+
+    const QByteArray saved = store.save();
+    QVERIFY2(!saved.contains(aminaKey.toUtf8()), "the stored form never names a contact");
+    QVERIFY(!saved.contains(groupKey.toUtf8()));
+    Air::LocalStore again;
+    again.load(saved, now);
+    QCOMPARE(again.unreadCount(aminaKey), 3);
+    QCOMPARE(again.unreadSince(aminaKey).toMSecsSinceEpoch(), since.toMSecsSinceEpoch());
+    QCOMPARE(again.unreadCount(groupKey), 1);
+    QCOMPARE(again.unreadCount(yusufKey), 0);
+
+    // Read: the count and its time go, and the contact with nothing else kept goes from the form.
+    QVERIFY(again.setUnread(aminaKey, 0, QDateTime()));
+    QCOMPARE(again.unreadCount(aminaKey), 0);
+    QVERIFY(!again.unreadSince(aminaKey).isValid());
+    QVERIFY(!again.save().contains(Air::LocalStore::hashedKey(aminaKey).toLatin1()));
+    QVERIFY(!again.setUnread(aminaKey, -2, now));
+    // A count whose start is not known keeps none.
+    QVERIFY(again.setUnread(aminaKey, 2, QDateTime()));
+    QVERIFY(!again.unreadSince(aminaKey).isValid());
+
+    // The contact removed and the group left take theirs along; the mute of another stays.
+    QVERIFY(again.forget(aminaKey));
+    QCOMPARE(again.unreadCount(aminaKey), 0);
+    QVERIFY(again.forgetGroup(groupKey.toLower()));
+    QCOMPARE(again.unreadCount(groupKey), 0);
+    QVERIFY(again.isMuted(yusufKey));
+
+    // A stored count that is no count reads as none, and the rest of the contact as it was.
+    Air::LocalStore odd;
+    odd.load(QByteArrayLiteral("{\"version\":1,\"contacts\":{\"")
+                 + Air::LocalStore::hashedKey(aminaKey).toLatin1()
+                 + QByteArrayLiteral("\":{\"muted\":true,\"unread\":-4,\"unreadSince\":5}}}"),
+             now);
+    QCOMPARE(odd.unreadCount(aminaKey), 0);
+    QVERIFY(!odd.unreadSince(aminaKey).isValid());
+    QVERIFY(odd.isMuted(aminaKey));
+}
+
+/**
+ * @brief KHANDAQ (task 31, the audit of MSG-34, 2i): a message of theirs whose end passed while
+ * the app was closed goes at the start, before the rows come: the count the profile keeps loses it
+ * when it came after the first unread one (within the slack), once, and the time of the first goes
+ * with the last.
+ */
+void TestAirConversation::anUnreadMessageThatWentLeavesTheKeptCount()
+{
+    const QDateTime now = QDateTime::currentDateTime();
+    const QDateTime since = now.addSecs(-90);
+    const qint64 first = since.toMSecsSinceEpoch();
+    Air::LocalStore store;
+    store.load(QByteArray(), now);
+    QVERIFY(!store.dropUnreadAt(aminaKey, now.toMSecsSinceEpoch(), Air::absenceSlackMs));
+    QVERIFY(store.setUnread(aminaKey, 2, since));
+    // One that came before the first unread one was read: it counts no more.
+    QVERIFY(!store.dropUnreadAt(aminaKey, first - Air::absenceSlackMs - 1, Air::absenceSlackMs));
+    QCOMPARE(store.unreadCount(aminaKey), 2);
+    // Within the slack before it, and after it: each once.
+    QVERIFY(store.dropUnreadAt(aminaKey, first - Air::absenceSlackMs, Air::absenceSlackMs));
+    QCOMPARE(store.unreadCount(aminaKey), 1);
+    QCOMPARE(store.unreadSince(aminaKey).toMSecsSinceEpoch(), first);
+    QVERIFY(store.dropUnreadAt(aminaKey, now.toMSecsSinceEpoch(), Air::absenceSlackMs));
+    QCOMPARE(store.unreadCount(aminaKey), 0);
+    QVERIFY(!store.unreadSince(aminaKey).isValid());
+    QVERIFY(!store.dropUnreadAt(aminaKey, now.toMSecsSinceEpoch(), Air::absenceSlackMs));
+    // A count whose start is not known loses any of them.
+    QVERIFY(store.setUnread(yusufKey, 1, QDateTime()));
+    QVERIFY(store.dropUnreadAt(yusufKey, 0, Air::absenceSlackMs));
+    QCOMPARE(store.unreadCount(yusufKey), 0);
+    // Kept so over a restart.
+    Air::LocalStore again;
+    again.load(store.save(), now);
+    QCOMPARE(again.unreadCount(aminaKey), 0);
+    QCOMPARE(again.unreadCount(yusufKey), 0);
+}
+
 void TestAirConversation::removingAContactKeepsItsKeyBlocked()
 {
     const QDateTime now = QDateTime::currentDateTime();
@@ -759,8 +1073,6 @@ void TestAirConversation::anAcceptedRequestKeepsItsTimeWithTheContactAcrossLaunc
     again.load(saved, now.addDays(30));
     QCOMPARE(again.askedAt(aminaKey).toMSecsSinceEpoch(), now.toMSecsSinceEpoch());
     QCOMPARE(again.requests(), store.requests());
-    QVERIFY(!again.pruneHours(now.addDays(30)));
-    QCOMPARE(again.askedAt(aminaKey).toMSecsSinceEpoch(), now.toMSecsSinceEpoch());
 
     QVERIFY(again.forget(aminaKey));
     QVERIFY(!again.askedAt(aminaKey).isValid());
@@ -979,7 +1291,16 @@ void TestAirConversation::everyPluralTextAgreesWithItsNumberInEveryLanguage()
             plurals.append(text);
         }
     }
-    QCOMPARE(plurals.size(), 20);
+    // KHANDAQ (PRF-02): and the chats, the files and the messages a restored backup counts.
+    // KHANDAQ (task 31, docs/AUTO-DELETE.md sections 1 and 8): and the periods of auto-delete, in
+    // minutes, hours, days, weeks and months, and how many messages a restore found ended, which take
+    // every pair of every language below.
+    QCOMPARE(plurals.size(), 37);
+    for (AirStrings::Text text : {AirStrings::Text::AutoDeleteMinutes, AirStrings::Text::AutoDeleteHours,
+                                  AirStrings::Text::AutoDeleteDays, AirStrings::Text::AutoDeleteWeeks,
+                                  AirStrings::Text::AutoDeleteMonths, AirStrings::Text::RestoreAutoDeleted}) {
+        QVERIFY(plurals.contains(text));
+    }
 
     using Pairs = QVector<QPair<int, int>>;
     struct Language
@@ -999,25 +1320,35 @@ void TestAirConversation::everyPluralTextAgreesWithItsNumberInEveryLanguage()
     // After "не хватает" the number takes the genitive, where two and five share one form ("не
     // хватает 2 знаков", "не хватает 5 знаков"), as on the phones; one still differs ("1 знака").
     // Where the number governs no word ("Invite 5", "Пригласить 5", "دعوة 5"), every form reads
-    // the same; a Russian verb agrees only between one and more ("получит 1", "получат 2 из 5"),
-    // and "All 2" stands in the Arabic dual ("الاثنان").
+    // the same.
     const auto differentFor = [](const Language& language, AirStrings::Text text) {
         using AirStrings::Text;
-        const bool noWordAgrees = text == Text::InviteSendCount || text == Text::NewGroupCreateInvite;
-        if (noWordAgrees || (text == Text::GroupHintAll && language.code != QStringLiteral("ar"))) {
+        // KHANDAQ (wave 1, 30.11.2026): nor does the count of chosen messages ("5 selected").
+        const bool noWordAgrees = text == Text::InviteSendCount || text == Text::NewGroupCreateInvite
+                                  || text == Text::SelectionCount;
+        if (noWordAgrees) {
             return Pairs{};
         }
-        if (language.code == QStringLiteral("ru")
-            && (text == Text::CmdIdLeft || text == Text::GroupHintSome)) {
+        if (language.code == QStringLiteral("ru") && text == Text::CmdIdLeft) {
             return Pairs{{1, 2}};
         }
-        if (language.code == QStringLiteral("ar")) {
-            if (text == Text::GroupHintSome) {
-                return Pairs{};
-            }
-            if (text == Text::GroupHintAll) {
-                return Pairs{{2, 3}};
-            }
+        // KHANDAQ (30.11.2026): the Russian words for photo and video do not change with their
+        // number, as on the phones.
+        if (language.code == QStringLiteral("ru")
+            && (text == Text::AlbumPhotos || text == Text::AlbumVideos)) {
+            return Pairs{};
+        }
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 7): nor do the short units of a time left
+        // in English and Russian ("1 min", "5 min", and the same in Russian), as on the phones;
+        // Arabic names the minutes and hours in full.
+        if (language.code != QStringLiteral("ar")
+            && (text == Text::FileEtaMinutes || text == Text::FileEtaHours)) {
+            return Pairs{};
+        }
+        // KHANDAQ (task 25): nor do the short units of how long ago a contact was here ("1 min ago", "5 min ago") in
+        // these four languages, as on the phones; Swahili, Hausa, Somali and Pashto change (TestAirDigits).
+        if (text == Text::ReachMinutes || text == Text::ReachHours || text == Text::ReachDays) {
+            return Pairs{};
         }
         return language.different;
     };
@@ -1089,9 +1420,9 @@ void TestAirConversation::sizesSpeakTheInterfaceLanguage()
              QStringLiteral("1,2 МБ/с"));
 
     use(QStringLiteral("ar"));
-    // Latin digits with their own decimal point, as everywhere else in the app.
+    // The digits and the decimal mark of the language, as Android writes a size.
     const QString arabic = AirStrings::byteSizeText(12600000, QLocale(QStringLiteral("ar")));
-    QVERIFY2(arabic.contains(QStringLiteral("12.6")), qPrintable(arabic));
+    QVERIFY2(arabic.contains(QStringLiteral("١٢٫٦")), qPrintable(arabic));
     QVERIFY2(!arabic.contains(QStringLiteral("MB")), qPrintable(arabic));
 
     use(QStringLiteral("zh_CN"));
@@ -1099,6 +1430,79 @@ void TestAirConversation::sizesSpeakTheInterfaceLanguage()
              QStringLiteral("12.6 MB"));
     QCOMPARE(AirStrings::byteSizeText(512, QLocale(QStringLiteral("zh_CN"))),
              QStringLiteral("512 字节"));
+}
+
+/**
+ * KHANDAQ (task 14): a file over the limit is refused with its name, its size and the limit, as the
+ * phones say it, in each language. A name with "%2" in it stays a name.
+ */
+void TestAirConversation::aFileOverTheLimitSaysItsNameItsSizeAndTheLimit()
+{
+    const QLocale english(QLocale::English, QLocale::UnitedStates);
+    // A group takes 200 MB while v2 sending is off; a person 2 GB.
+    const qint64 group = Air::groupFileLimitShownBytes;
+    QCOMPARE(AirStrings::fileTooLargeText(QStringLiteral("video.mp4"), 412300000, group, english),
+             QStringLiteral("\u2068video.mp4\u2069 (412.3 MB) is too large: a file can be up to 200 MB."));
+    QCOMPARE(AirStrings::fileTooLargeText(QStringLiteral("100%2 done.mov"), 1000000000, group,
+                                          english),
+             QStringLiteral(
+                 "\u2068100%2 done.mov\u2069 (1 GB) is too large: a file can be up to 200 MB."));
+    QCOMPARE(AirStrings::fileTooLargeText(QStringLiteral("disk.iso"), 2500000000,
+                                          Air::fileLimitShownBytes, english),
+             QStringLiteral("\u2068disk.iso\u2069 (2.5 GB) is too large: a file can be up to 2 GB."));
+
+    use(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::fileTooLargeText(QStringLiteral("video.mp4"), 412300000, group,
+                                          QLocale(QStringLiteral("ru"))),
+             QStringLiteral("\u2068video.mp4\u2069 (412,3 МБ) слишком большой: можно отправить файл "
+                            "до 200 МБ."));
+
+    use(QStringLiteral("ar"));
+    const QLocale arabicLocale(QStringLiteral("ar"));
+    QCOMPARE(AirStrings::fileTooLargeText(QStringLiteral("video.mp4"), 412300000, group,
+                                          arabicLocale),
+             QStringLiteral("\u2068video.mp4\u2069 (") + AirStrings::byteSizeText(412300000, arabicLocale)
+                 + QStringLiteral(") كبير جدًا: يمكن إرسال ملف حتى ")
+                 + AirStrings::byteSizeText(200000000, arabicLocale) + QStringLiteral("."));
+
+    use(QStringLiteral("zh_CN"));
+    QCOMPARE(AirStrings::fileTooLargeText(QStringLiteral("video.mp4"), 412300000, group,
+                                          QLocale(QStringLiteral("zh_CN"))),
+             QStringLiteral("\u2068video.mp4\u2069（412.3 MB）太大：可发送的文件最大为 200 MB。"));
+}
+
+/**
+ * KHANDAQ (task 14, docs/LARGE-FILES.md section 7): no room, an earlier Khandaq of the person and a
+ * file of theirs over the cap, in each language, the name isolated.
+ */
+void TestAirConversation::aFileWithoutRoomOrOverALimitSaysWhy()
+{
+    const QLocale english(QLocale::English, QLocale::UnitedStates);
+    QCOMPARE(AirStrings::fileNoSpaceText(QStringLiteral("100%2.mp4"), 2254857830, 1100000000, english),
+             QStringLiteral("Not enough space: \u2068100%2.mp4\u2069 needs 2.25 GB, 1.1 GB free."));
+    QCOMPARE(AirStrings::fileTheirLimitText(english),
+             QStringLiteral("Their Khandaq takes files up to 200 MB."));
+    QCOMPARE(AirStrings::fileIncomingOverLimitText(2500000000, english),
+             QStringLiteral("A file of 2.5 GB did not come in: the limit is 2 GB"));
+
+    use(QStringLiteral("ru"));
+    const QLocale russian(QStringLiteral("ru"));
+    QCOMPARE(AirStrings::fileNoSpaceText(QStringLiteral("video.mp4"), 2254857830, 1100000000, russian),
+             QStringLiteral("Не хватает места: \u2068video.mp4\u2069 нужно 2,25 ГБ, свободно 1,1 ГБ."));
+    QCOMPARE(AirStrings::fileTheirLimitText(russian),
+             QStringLiteral("Их Khandaq принимает файлы до 200 МБ."));
+    QCOMPARE(AirStrings::fileIncomingOverLimitText(2500000000, russian),
+             QStringLiteral("Файл размером 2,5 ГБ не принят: предел 2 ГБ"));
+
+    use(QStringLiteral("zh_CN"));
+    QCOMPARE(AirStrings::fileTheirLimitText(QLocale(QStringLiteral("zh_CN"))),
+             QStringLiteral("对方的 Khandaq 只接收最大 200 MB 的文件。"));
+
+    use(QStringLiteral("ar"));
+    const QLocale arabic(QStringLiteral("ar"));
+    QCOMPARE(AirStrings::fileTheirLimitText(arabic),
+             QStringLiteral("يقبل Khandaq لديهم ملفات حتى ")
+                 + AirStrings::byteSizeText(200000000, arabic) + QStringLiteral("."));
 }
 
 QTEST_GUILESS_MAIN(TestAirConversation)

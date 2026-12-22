@@ -24,7 +24,9 @@
 #include "src/core/icoresettings.h"
 #include "src/core/toxencrypt.h"
 #include "src/core/toxfile.h"
+#include "src/persistence/appearancedocument.h"
 #include "src/persistence/paths.h"
+#include "src/persistence/wallpaperphotos.h"
 #include "src/persistence/ifriendsettings.h"
 #include "src/persistence/igroupsettings.h"
 #include "src/persistence/inotificationsettings.h"
@@ -98,15 +100,11 @@ class Settings : public QObject,
     // ChatView
     Q_PROPERTY(bool groupchatPosition READ getGroupchatPosition WRITE setGroupchatPosition NOTIFY
                    groupchatPositionChanged FINAL)
-    Q_PROPERTY(QFont chatMessageFont READ getChatMessageFont WRITE setChatMessageFont NOTIFY
-                   chatMessageFontChanged FINAL)
     Q_PROPERTY(StyleType stylePreference READ getStylePreference WRITE setStylePreference NOTIFY
                    stylePreferenceChanged FINAL)
     Q_PROPERTY(QString timestampFormat READ getTimestampFormat WRITE setTimestampFormat NOTIFY
                    timestampFormatChanged FINAL)
     Q_PROPERTY(QString dateFormat READ getDateFormat WRITE setDateFormat NOTIFY dateFormatChanged FINAL)
-    Q_PROPERTY(bool statusChangeNotificationEnabled READ getStatusChangeNotificationEnabled WRITE
-                   setStatusChangeNotificationEnabled NOTIFY statusChangeNotificationEnabledChanged FINAL)
     Q_PROPERTY(bool spellCheckingEnabled READ getSpellCheckingEnabled WRITE setSpellCheckingEnabled
                    NOTIFY spellCheckingEnabledChanged FINAL)
 
@@ -115,7 +113,8 @@ class Settings : public QObject,
                    typingNotificationChanged FINAL)
     Q_PROPERTY(bool sendReadReceipts READ getSendReadReceipts WRITE setSendReadReceipts NOTIFY
                    sendReadReceiptsChanged FINAL)
-    Q_PROPERTY(QStringList blackList READ getBlackList WRITE setBlackList NOTIFY blackListChanged FINAL)
+    Q_PROPERTY(QStringList hiddenMembers READ getHiddenMembers WRITE setHiddenMembers NOTIFY
+                   hiddenMembersChanged FINAL)
 
     // Audio
     Q_PROPERTY(QString inDev READ getInDev WRITE setInDev NOTIFY inDevChanged FINAL)
@@ -173,6 +172,11 @@ public:
     void savePersonal();
 
     void loadGlobal();
+    /**
+     * KHANDAQ (task 18, D10): the global settings read again, as at a first start when their file is gone (an erase
+     * finished): the profile in force too.
+     */
+    void reloadGlobal();
     void loadPersonal(const Profile& profile, bool newProfile);
     void unloadPersonal(const Profile& profile);
 
@@ -198,6 +202,8 @@ signals:
     void autostartInTrayChanged(bool enabled);
     void closeToTrayChanged(bool enabled);
     void lightTrayIconChanged(bool enabled);
+    /** KHANDAQ (CALL-04, 13.12.2026): Keep the call on top. */
+    void callOnTopChanged(bool enabled);
     void minimizeToTrayChanged(bool enabled);
     void notifyChanged(bool enabled);
     void desktopNotifyChanged(bool enabled);
@@ -205,7 +211,9 @@ signals:
     void makeToxPortableChanged(bool enabled);
     void busySoundChanged(bool enabled);
     void notifySoundChanged(bool enabled);
-    void notifyHideChanged(bool enabled);
+    void inChatSoundsChanged(bool enabled);
+    void soundSetChanged(const QString& set);
+    void notifyLevelChanged(int level);
     void groupAlwaysNotifyChanged(bool enabled);
     void translationChanged(const QString& translation);
     void currentProfileIdChanged(quint32 id);
@@ -231,27 +239,49 @@ signals:
     void styleChanged(const QString& style);
     void themeColorChanged(int color);
     void themeModeChanged(int mode);
-    void interfaceScaleChanged(int percent);
+    void interfaceScaleChanged(double percent);
     void favoriteChatsChanged(const QStringList& chatIds);
+    /** KHANDAQ (wave 1, 30.11.2026): the chats the person pinned, or the pin of Saved Messages. */
+    void pinnedChatsChanged();
     void compactLayoutChanged(bool enabled);
     void sortingModeChanged(FriendListSortingMode mode);
     void showIdenticonsChanged(bool enabled);
 
     // ChatView
     void useEmoticonsChanged(bool enabled);
+    /** KHANDAQ (task 19C, SET-03): Hide emoji of living beings was switched. */
+    void hideLivingEmojiChanged(bool enabled);
     void emojiFontPointSizeChanged(int size);
     void dontGroupWindowsChanged(bool enabled);
     void groupchatPositionChanged(bool enabled);
-    void chatMessageFontChanged(const QFont& font);
+    /** KHANDAQ (task 16, stage 4): the message size, Heavier or the line spacing changed. */
+    void messageTextChanged();
+    /**
+     * KHANDAQ (task 16, stage 2b, part 2): the theme or black of the profile changed; from part 3
+     * the person's colours too, while they are drawn.
+     */
+    void appearancePaletteChanged();
+    /**
+     * KHANDAQ (task 16, stage 3): the wallpaper of every chat or of a single chat changed: Apply, Reset for this
+     * chat, a chat that went, Restore, another profile.
+     */
+    void chatWallpaperChanged();
     void stylePreferenceChanged(StyleType type);
     void timestampFormatChanged(const QString& format);
     void dateFormatChanged(const QString& format);
-    void statusChangeNotificationEnabledChanged(bool enabled);
     void spellCheckingEnabledChanged(bool enabled);
 
     // Privacy
     void typingNotificationChanged(bool enabled);
     void sendReadReceiptsChanged(bool enabled);
+    /** KHANDAQ (task 31): the default timer of auto-delete changed, in seconds (0 for off). */
+    void autoDeleteDefaultChanged(qint64 seconds);
+    /** KHANDAQ (task 18, D11): Block screenshots was turned on or off. */
+    void blockScreenshotsChanged(bool enabled);
+    /** KHANDAQ (task 18, D3): the auto-lock interval of the profile changed. */
+    void lockIntervalChanged(int seconds);
+    /** KHANDAQ (task 18, D3): erasing after ten wrong tries was turned on or off. */
+    void lockEraseChanged(bool enabled);
     void dbSyncTypeChanged(Db::syncType type);
 
 public:
@@ -284,12 +314,25 @@ public:
 
     bool getUseEmoticons() const;
     void setUseEmoticons(bool newValue);
+    /**
+     * KHANDAQ (task 19C, SET-03): Settings, Chats, Hide emoji of living beings, as on the phones:
+     * the picker offers none of the two groups the Android picker drops, and the quick reactions
+     * no faces. Off at first.
+     */
+    bool getHideLivingEmoji() const override;
+    void setHideLivingEmoji(bool newValue);
 
     QString getCurrentProfile() const;
     uint32_t getCurrentProfileId() const;
     void setCurrentProfile(const QString& profile);
 
+    /**
+     * The language the interface speaks (KHANDAQ, task 19C, SET-07): the one chosen, or, for Match
+     * system and a language no longer offered, the system's (Air::languageInEffect).
+     */
     QString getTranslation() const;
+    /** The choice as stored: a language, or empty for Match system, the default. */
+    QString getTranslationChoice() const;
     void setTranslation(const QString& newValue);
 
     void setAutoSaveEnabled(bool newValue);
@@ -340,6 +383,8 @@ public:
     void setUpdateHighestSeen(const QString& platform, const QString& version) override;
     qint64 getUpdateManifestSerial() const override;
     void setUpdateManifestSerial(qint64 serial) override;
+    QString getUpdateState(const QString& key) const override;
+    void setUpdateState(const QString& key, const QString& value) override;
 
     bool getNotify() const override;
     void setNotify(bool newValue) override;
@@ -353,11 +398,26 @@ public:
     bool getNotifySound() const override;
     void setNotifySound(bool newValue) override;
 
-    bool getNotifyHide() const override;
-    void setNotifyHide(bool newValue) override;
+    Air::Notify::Level getNotifyLevel() const override;
+    void setNotifyLevel(Air::Notify::Level level) override;
+    bool getNotifyNameless() const override;
 
     bool getBusySound() const override;
     void setBusySound(bool newValue) override;
+
+    /**
+     * KHANDAQ (sounds, 29.11.2026): Sounds in chat, on by default: message_in and message_out of
+     * docs/SOUNDS.md, under Sound in Settings, Notifications.
+     */
+    bool getInChatSounds() const;
+    void setInChatSounds(bool newValue);
+    /**
+     * KHANDAQ (sounds v2, 30.11.2026): Sound set in Settings, Sounds, per device under soundSet
+     * (group General): a set id as stored, drops by default. An id this version does not know is
+     * kept and plays as drops (Air::Sounds::knownSet).
+     */
+    QString getSoundSet() const override;
+    void setSoundSet(const QString& newValue);
 
     bool getGroupAlwaysNotify() const override;
     void setGroupAlwaysNotify(bool newValue) override;
@@ -393,9 +453,17 @@ public:
 
     int getAudioBitrate() const override;
     void setAudioBitrate(int bitrate) override;
+    static int audioQualityOf(int bitrate);
 
     bool getEnableTestSound() const override;
     void setEnableTestSound(bool newValue) override;
+
+    bool getEchoCancellation() const override;
+    void setEchoCancellation(bool enabled) override;
+    bool getNoiseReduction() const override;
+    void setNoiseReduction(bool enabled) override;
+    bool getAutoMicLevel() const override;
+    void setAutoMicLevel(bool enabled) override;
 
     SIGNAL_IMPL(Settings, inDevChanged, const QString& device)
     SIGNAL_IMPL(Settings, audioInDevEnabledChanged, bool enabled)
@@ -408,6 +476,9 @@ public:
     SIGNAL_IMPL(Settings, outVolumeChanged, int volume)
     SIGNAL_IMPL(Settings, audioBitrateChanged, int bitrate)
     SIGNAL_IMPL(Settings, enableTestSoundChanged, bool newValue)
+    SIGNAL_IMPL(Settings, echoCancellationChanged, bool enabled)
+    SIGNAL_IMPL(Settings, noiseReductionChanged, bool enabled)
+    SIGNAL_IMPL(Settings, autoMicLevelChanged, bool enabled)
 
     QString getVideoDev() const override;
     void setVideoDev(const QString& deviceSpecifier) override;
@@ -423,6 +494,17 @@ public:
 
     float getCamVideoFPS() const override;
     void setCamVideoFPS(float newValue) override;
+
+    /**
+     * KHANDAQ (CALL-04, 13.12.2026; docs/CALL-ON-TOP.md sections 1.2 and 3), in khandaq.ini: Keep
+     * the call on top, and where the small window of a call was let go on each screen
+     * (Air::CallOnTop::screenKey; from the top left of the screen) and on which screen last.
+     */
+    bool getCallOnTop() const;
+    void setCallOnTop(bool enabled);
+    QHash<QString, QPoint> getCallWindowPlaces() const;
+    QString getCallWindowScreen() const;
+    void setCallWindowPlace(const QString& screen, const QPoint& at);
 
     SIGNAL_IMPL(Settings, videoDevChanged, const QString& device)
     SIGNAL_IMPL(Settings, screenRegionChanged, const QRect& region)
@@ -444,16 +526,46 @@ public:
     void setThemeMode(ThemeMode mode);
 
     /**
-     * KHANDAQ (0.2.60): the size of the interface in percent (InterfaceScale::percents), global
-     * because it is read before any profile, and in force from the next start of Khandaq.
+     * KHANDAQ (0.2.60): the size of the interface in percent, global because it is read before any
+     * profile, and in force from the next start of Khandaq. KHANDAQ (K5, X-2): a preset, XS to XL
+     * (87.5 to 125), or an exact size in steps of 5 from 85 to 200 (InterfaceScale::normalized);
+     * the whole numbers kept before 0.2.109 read as they were.
      */
-    int getInterfaceScale() const;
-    void setInterfaceScale(int percent);
+    double getInterfaceScale() const;
+    void setInterfaceScale(double percent);
+
+    /**
+     * KHANDAQ (media speed, 30.11.2026): the speed voice notes and audio files play at, in percent
+     * (Air::PlaybackSpeed), global as on iOS: one choice of the app for every note after it.
+     */
+    int getVoiceSpeed() const;
+    void setVoiceSpeed(int percent);
+
+    /**
+     * KHANDAQ (task 26): what the button at the end of the message field records, a video message
+     * (true) or a voice note; a click switches it, and the choice stays on this computer.
+     */
+    bool getRecordsCircles() const;
+    void setRecordsCircles(bool circles);
+    /** KHANDAQ (task 26): the note of what a click and a hold do was shown, once, at a switch. */
+    bool getRecordSwitchSaid() const;
+    void setRecordSwitchSaid(bool said);
 
     /** Chats starred for the Favorites filter, by Air entry id ("f:" + key, "c:" + group id). */
     QStringList getFavoriteChats() const;
     bool isFavoriteChat(const QString& chatId) const;
     void setFavoriteChat(const QString& chatId, bool favorite);
+
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): the chats the person pinned at the top of the list, by the
+     * same Air entry ids as the favorites, the one pinned last first (Air::pinChat). Saved
+     * Messages is never among them: it is pinned unless getSavedUnpinned says otherwise.
+     */
+    QStringList getPinnedChats() const;
+    void setPinnedChats(const QStringList& chatIds);
+    /** KHANDAQ (wave 1, 30.11.2026): the person unpinned Saved Messages; it stands last then. */
+    bool getSavedUnpinned() const;
+    void setSavedUnpinned(bool unpinned);
 
     /**
      * What the conversation screens remember about contacts on this device (Air::LocalStore): the
@@ -475,6 +587,18 @@ public:
      */
     QString getUnsyncedGroupJoins() const;
     void setUnsyncedGroupJoins(const QString& stored);
+    /**
+     * KHANDAQ (parity GRP-05): the passwords of those joins (Air::GroupPasswords), in a key of
+     * their own: a build from before the passwords still reads the joins.
+     */
+    QString getUnsyncedGroupPasswords() const;
+    void setUnsyncedGroupPasswords(const QString& stored);
+    /**
+     * KHANDAQ (GRP-10, 12.12.2026): those of the joins that wait for an invitation after Enter
+     * password, with the contact their line names (Air::WaitingGroupJoins), in a key of their own.
+     */
+    QString getWaitingGroupJoins() const;
+    void setWaitingGroupJoins(const QString& stored);
     /**
      * KHANDAQ (beta feedback 2026-11-22): the groups with a name of our own (Core), which a rename
      * of the profile leaves as they are and a join gives back to them (Air::GroupSelfNames).
@@ -510,8 +634,100 @@ public:
     void setAutoGroupInvite(const ToxPk& id, bool accept) override;
 
     // ChatView
-    const QFont& getChatMessageFont() const;
-    void setChatMessageFont(const QFont& font);
+    /**
+     * KHANDAQ (task 16, stage 4): the text settings of the open profile, `type` of its appearance
+     * document (design/DESIGN.md, "Font settings"); before a profile opens, the defaults.
+     */
+    AppearanceDocument::Text getMessageText() const;
+    void setMessageText(const AppearanceDocument::Text& text);
+    /**
+     * KHANDAQ (task 16, stage 2b, part 2): the theme of the open profile, `theme` of its
+     * appearance document (design/DESIGN.md, "Themes on the clients"): an authored theme or
+     * "custom"; before a profile opens, Air.
+     */
+    QString getAppearanceTheme() const;
+    void setAppearanceTheme(const QString& theme);
+    /** The authored theme drawn: the theme, or the base of the person's colours. */
+    QString getAppearanceBase() const;
+    /** Black background in the dark theme, `black` of the document. */
+    bool getBlackBackground() const;
+    void setBlackBackground(bool black);
+    /**
+     * KHANDAQ (task 16, stage 2b, part 3): the person's colours as stored, `custom` of the
+     * document, whatever the theme; drawn while the theme is "custom".
+     */
+    AppearanceDocument::Colours getAppearanceColours() const;
+    /** Apply in Your colours: the theme becomes "custom" with these colours. */
+    void applyAppearanceColours(const AppearanceDocument::Colours& colours);
+    /**
+     * KHANDAQ (task 16, stage 3): the wallpaper of every chat, `background` of the document, as
+     * read; before a profile opens, none.
+     */
+    Air::Wallpaper::Entry getChatWallpaper() const;
+    /** Apply in Chat wallpaper: `background` with the fields of its kind, the keys not known here kept. */
+    void setChatWallpaper(const Air::Wallpaper::Entry& wallpaper);
+    /**
+     * KHANDAQ (task 16, stage 3, part 2): the wallpaper under a chat (derive.resolve_background): its own entry in
+     * `chats`, else the wallpaper of every chat. chatKey is the person's public key or the group's chat id; none for
+     * a chat that has no Wallpaper (Saved Messages).
+     */
+    Air::Wallpaper::Resolved getChatWallpaperOf(const QString& chatKey) const;
+    /** Apply on a chat's screen: its entry under the key in upper case (derive.write_chat_background). */
+    void setChatWallpaperOf(const QString& chatKey, const Air::Wallpaper::Entry& wallpaper);
+    /**
+     * Reset for this chat, and a chat that goes (a contact removed, a group left or deleted): every spelling of its
+     * key leaves `chats` (derive.reset_chat_background).
+     */
+    void resetChatWallpaperOf(const QString& chatKey);
+    /** The document as stored, for the tests of what Apply writes. */
+    QByteArray getAppearanceDocument() const;
+    /**
+     * Restore default appearance: the document becomes a new profile's, with the keys a newer
+     * version wrote kept; the mode follows the system, the chat list is compact. The interface
+     * size stays: it is the computer's.
+     */
+    void restoreDefaultAppearance();
+    /**
+     * KHANDAQ (task 16, stage 3, part 3): Your photo (design/DESIGN.md, "Your photo"). The profile opens with the
+     * folder of its photos (WallpaperPhotos::folderOf) and the name of its .tox file, which the folder's owner file
+     * names; the sweep runs then, as it runs after every write of a wallpaper.
+     */
+    void openWallpaperPhotos(const QString& folder, const QString& toxFile);
+    /** The profile open was renamed: the owner file of its folder names its new .tox file. */
+    void renameWallpaperPhotos(const QString& toxFile);
+    /** The folder of the profile's photos; empty before a profile opens. */
+    QString getWallpaperPhotoFolder() const;
+    /** The file of a photo's id in that folder; empty when there is no folder or the id is not one. */
+    QString getWallpaperPhotoPath(const QString& id) const;
+    /** Whether the file of a photo's id is in the folder. */
+    bool hasWallpaperPhoto(const QString& id) const;
+    /**
+     * What the wallpaper of every chat draws (derive.drawn_background): getChatWallpaper, with a photo whose file is
+     * not in the folder drawn as none; the entry stays as written.
+     */
+    Air::Wallpaper::Entry getDrawnChatWallpaper() const;
+    /** What a conversation draws (derive.drawn_background): getChatWallpaperOf, a photo without its file as none. */
+    Air::Wallpaper::Resolved getDrawnChatWallpaperOf(const QString& chatKey) const;
+    /**
+     * Apply of a new photo: its file written (<id>.jpg.part, then renamed), then the wallpaper written for every
+     * chat (chatKey empty) or for one, while the folder is held, then the save and the sweep. False, with nothing
+     * written, when the file could not be.
+     */
+    bool setChatWallpaperPhoto(const QString& chatKey, const Air::Wallpaper::Entry& wallpaper,
+                               const QByteArray& jpeg);
+    /**
+     * KHANDAQ (task 16, stage 5): the document of the open profile as it is saved, the mode and the density in force
+     * written into it: what Export appearance takes its look from (Air::Exchange::lookOf).
+     */
+    QJsonObject getAppearanceForExport() const;
+    /**
+     * Apply of an imported look (AppearanceDocument::applyLook), the mode and the density in force following it. A
+     * photo that travelled is written the stage 3 way: its file jpeg under photoId (<id>.jpg.part, then renamed),
+     * then the document while the folder is held, then the save and the sweep, which removes the photo it replaced.
+     * False, with nothing written, when the photo has no id or no file, or its file could not be written.
+     */
+    bool applyAppearanceLook(const QJsonObject& look, const QString& photoId, const QJsonArray& samples,
+                             const QByteArray& jpeg);
 
     const QString& getTimestampFormat() const;
     void setTimestampFormat(const QString& format);
@@ -521,9 +737,6 @@ public:
 
     bool getMinimizeOnClose() const;
     void setMinimizeOnClose(bool newValue);
-
-    bool getStatusChangeNotificationEnabled() const;
-    void setStatusChangeNotificationEnabled(bool newValue);
 
     bool getSpellCheckingEnabled() const;
     void setSpellCheckingEnabled(bool newValue);
@@ -537,10 +750,39 @@ public:
      */
     bool getSendReadReceipts() const;
     void setSendReadReceipts(bool enabled);
+    /**
+     * KHANDAQ (task 31, docs/AUTO-DELETE.md section 10): the default timer of auto-delete for the
+     * chats that begin, in seconds; 0, off, by default. Kept with the profile; a period the
+     * contract does not take reads as off.
+     */
+    qint64 getAutoDeleteDefault() const;
+    void setAutoDeleteDefault(qint64 seconds);
 
-    QStringList getBlackList() const override;
-    void setBlackList(const QStringList& blist) override;
-    SIGNAL_IMPL(Settings, blackListChanged, QStringList const& blist)
+    /**
+     * KHANDAQ (task 18, D11; docs/DESIGN-spaces.md 9.7, F17): whether this profile's windows are kept
+     * out of screenshots and screen recordings, where the system lets an app ask for it. Off unless the
+     * person turns it on.
+     */
+    bool getBlockScreenshots() const;
+    void setBlockScreenshots(bool enabled);
+
+    /**
+     * KHANDAQ (task 18, D3; docs/DESIGN-spaces.md 13.1): the auto-lock interval of this profile in seconds, one of
+     * LockTries::autolockIntervals(); 1 minute until the person picks another. Another value is not taken.
+     */
+    int getLockInterval() const;
+    void setLockInterval(int seconds);
+    /**
+     * KHANDAQ (task 18, D3; docs/DESIGN-spaces.md 6, 13.1): erase everything after ten wrong tries in a row. One
+     * setting for the computer, kept in khandaq.ini; off unless the person turns it on.
+     */
+    bool getLockErase() const;
+    void setLockErase(bool enabled);
+
+    QStringList getHiddenMembers() const override;
+    /** KHANDAQ (GRP-09): kept as Air::hiddenKeys cleans them. */
+    void setHiddenMembers(const QStringList& keys) override;
+    SIGNAL_IMPL(Settings, hiddenMembersChanged, QStringList const& keys)
 
     bool getShowGroupJoinLeaveMessages() const override;
     void setShowGroupJoinLeaveMessages(bool newValue) override;
@@ -576,6 +818,44 @@ public:
     QDateTime getFriendActivity(const ToxPk& id) const override;
     void setFriendActivity(const ToxPk& id, const QDateTime& activity) override;
 
+    /**
+     * KHANDAQ (NOT-03, docs/WAKE.md section 2): the address of the contact's phone as their packet 181
+     * gave it, when it came (ms since 1970) and whether the relay no longer knows it. Kept in the
+     * profile's file, so encrypted exactly when the profile is; gone with the contact; never in a
+     * backup (PROFILE-BACKUP.md B5).
+     */
+    struct WakeAddress
+    {
+        QString url;
+        qint64 receivedMs = 0;
+        bool dead = false;
+    };
+    WakeAddress getFriendWakeAddress(const ToxPk& id) const;
+    /**
+     * The contact sent url now. True when the profile's file has to be written for it: the address
+     * changed, it was dead, or the time kept is a day old; a contact who sends the same address
+     * again and again writes nothing.
+     */
+    bool setFriendWakeAddress(const ToxPk& id, const QString& url, qint64 nowMs);
+    /** The relay does not know the address: true when that is new. */
+    bool setFriendWakeAddressDead(const ToxPk& id);
+    /** The address goes (too old to name a route the relay keeps): true when there was one. */
+    bool dropFriendWakeAddress(const ToxPk& id);
+
+    /**
+     * KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md): what the contact's phone gave the previews of its wakes: K of their
+     * packet 190/01 (32 bytes, empty for none), and the hashes of their 190/02 (their place in groups) and 190/03 (the
+     * groups that may wake them), 16 bytes each. Kept in the profile's file beside their address, so encrypted exactly
+     * when the profile is; gone with the contact; never in a backup; never logged. The setters say whether the file has
+     * to be written for it (something changed).
+     */
+    QByteArray getFriendPushPreviewKey(const ToxPk& id) const;
+    bool setFriendPushPreviewKey(const ToxPk& id, const QByteArray& key);
+    QVector<QByteArray> getFriendGroupPresence(const ToxPk& id) const;
+    bool setFriendGroupPresence(const ToxPk& id, const QVector<QByteArray>& hashes);
+    QVector<QByteArray> getFriendGroupWake(const ToxPk& id) const;
+    bool setFriendGroupWake(const ToxPk& id, const QVector<QByteArray>& hashes);
+
     void saveFriendSettings(const ToxPk& id) override;
     void removeFriendSettings(const ToxPk& id) override;
 
@@ -610,7 +890,6 @@ public:
     bool getEnableGroupChatsColor() const;
 
     int getCircleCount() const;
-    int addCircle(const QString& name = QString());
     int removeCircle(int id);
     QString getCircleName(int id) const;
     void setCircleName(int id, const QString& name);
@@ -644,6 +923,11 @@ public:
     }
 
     static uint32_t makeProfileId(const QString& profile);
+    /**
+     * KHANDAQ (PRF-02): the version of the personal settings this build writes, which a restore of a backup writes
+     * its profile's file at (src/persistence/profilebackuprestore.cpp), so nothing upgrades it when it opens.
+     */
+    static int writtenPersonalVersion();
 
 private:
     struct friendProp;
@@ -653,8 +937,38 @@ private:
     template <typename T>
     bool setVal(T& savedVal, T newVal);
 
+    /** KHANDAQ (task 16): the appearance in force, to tell what follows it what changed. */
+    struct AppearanceInForce
+    {
+        ThemeMode mode;
+        AppearanceDocument::Text text;
+        bool compact;
+        /** The authored theme drawn and black (task 16, stage 2b, part 2). */
+        QString base;
+        bool black;
+        /** The person's colours, and whether they are drawn (part 3). */
+        bool custom;
+        AppearanceDocument::Colours colours;
+        /** The wallpaper of every chat (stage 3), and those of single chats as stored (part 2). */
+        Air::Wallpaper::Entry wallpaper;
+        QJsonValue chatWallpapers;
+    };
+    AppearanceInForce appearanceInForce() const;
+    void announceAppearance(const AppearanceInForce& before);
+    static double messageSizeOfChosenFont(const QVariant& chosen);
+
 private slots:
     void savePersonal(QString profileName, const ToxEncrypt* passkey);
+    void loadPersonal(QString profileName, const ToxEncrypt* passkey, bool newProfile);
+    void leaveProfileAppearance();
+    /**
+     * KHANDAQ (task 16, stage 3, part 3): after every write of a wallpaper (Apply, Reset for this chat, a chat that
+     * goes, Restore default appearance): the profile is saved, then the sweep runs on the thread of the settings after
+     * that save, so a file goes only once the document that no longer names it is written.
+     */
+    void wallpapersWritten();
+    /** The sweep of the folder of the profile's photos, against the document as it is now. */
+    void sweepWallpaperPhotos();
 
 private:
     bool loaded;
@@ -678,6 +992,7 @@ private:
     bool minimizeToTray;
     bool lightTrayIcon;
     bool useEmoticons;
+    bool hideLivingEmoji = false;
     bool checkUpdates;
     qint64 updateLastCheck = 0;
     /** By the platform key of the manifest. */
@@ -686,13 +1001,32 @@ private:
      * platform: it goes to the first platform a check concludes for. */
     QString updateHighestSeenLegacy;
     qint64 updateManifestSerial = 0;
+    /** KHANDAQ (task 15): the group Update, by key (IUpdateSettings::getUpdateState). */
+    QMap<QString, QString> updateState;
     bool notify;
     bool desktopNotify;
     bool showWindow;
     bool notifySound;
+    /**
+     * Hide message text, of the builds before the notification levels: still read, so that a profile without a level
+     * gets the one it maps to (DESIGN-spaces.md 9.2), and still written, for an older build started after this one.
+     */
     bool notifyHide;
+    /** KHANDAQ (task 18, D6): per profile, as the rest of a space's settings (DESIGN-spaces.md 13). */
+    Air::Notify::Level notifyLevel = Air::Notify::Level::Normal;
+    bool notifyNameless = false;
     bool busySound;
+    bool inChatSounds;
+    QString soundSet;
+    /**
+     * KHANDAQ (GRP-08, 10.12.2026): of the open profile (Notifications/groupMentionsOnly, kept
+     * the other way round); until one is open, and for a profile that has none yet, what
+     * khandaq.ini held for every profile before (legacyGroupAlwaysNotify, written back as it was
+     * read).
+     */
     bool groupAlwaysNotify;
+    QVariant legacyGroupAlwaysNotify;
+    /** KHANDAQ (X-6): Colored names in groups, GUI/coloredNamesInGroups (getEnableGroupChatsColor). */
     bool nameColors;
 
     bool forceTCP;
@@ -731,21 +1065,28 @@ private:
     bool showSystemTray;
 
     // ChatView
-    QFont chatMessageFont;
     StyleType stylePreference;
     int firstColumnHandlePos;
     int secondColumnHandlePosFromRight;
     QString timestampFormat;
     QString dateFormat;
-    bool statusChangeNotificationEnabled;
     bool showGroupJoinLeaveMessages;
     bool spellCheckingEnabled;
 
     // Privacy
     bool typingNotification;
     bool sendReadReceipts = true;
+    qint64 autoDeleteDefault = 0;
+    bool blockScreenshots = false;
+    int lockInterval = 60;
+    bool lockErase = false;
     Db::syncType dbSyncType;
-    QStringList blackList;
+    /**
+     * KHANDAQ (GRP-09, 10.12.2026): Privacy/hiddenMembers of the profile. Before, the same keys
+     * were Privacy/blackList, which dropped what they sent; a profile without the new list takes
+     * them from there once.
+     */
+    QStringList hiddenMembers;
 
     // Audio
     QString inDev;
@@ -757,6 +1098,11 @@ private:
     int outVolume;
     int audioBitrate;
     bool enableTestSound;
+    // KHANDAQ (parity 28.11.2026, calls #240): the echo canceller of calls.
+    bool echoCancellation = true;
+    // KHANDAQ (calls, CALL-05): the noise reduction and the automatic microphone level of calls.
+    bool noiseReduction = true;
+    bool autoMicLevel = true;
 
     // Video
     QString videoDev;
@@ -764,6 +1110,10 @@ private:
     QRect screenRegion;
     bool screenGrabbed;
     float camVideoFPS;
+    // KHANDAQ (CALL-04, 13.12.2026)
+    bool callOnTop = true;
+    QHash<QString, QPoint> callWindowPlaces;
+    QString callWindowScreen;
 
     struct friendProp
     {
@@ -777,6 +1127,14 @@ private:
         QString note = "";
         int circleID = -1;
         QDateTime activity = QDateTime();
+        // KHANDAQ (NOT-03): the address of their phone (getFriendWakeAddress).
+        QString wakeAddress;
+        qint64 wakeAddressMs = 0;
+        bool wakeAddressDead = false;
+        // KHANDAQ (NOT-03): what their phone gave the previews of its wakes (getFriendPushPreviewKey).
+        QByteArray pushPreviewKey;
+        QVector<QByteArray> groupPresence;
+        QVector<QByteArray> groupWake;
         AutoAcceptCallFlags autoAcceptCall;
         bool autoGroupInvite = false;
     };
@@ -793,11 +1151,27 @@ private:
 
     int themeColor;
     ThemeMode themeMode = ThemeMode::System;
-    int interfaceScale = 100;
+    // KHANDAQ (task 16): the appearance of the open profile as its document; and the mode and
+    // the message font khandaq.ini held for every profile before, written back as they were read
+    // for the profiles that take them when they first open.
+    AppearanceDocument appearance;
+    // KHANDAQ (task 16, stage 3, part 3): the folder of the open profile's photos. It is held before bigLock, never
+    // after: the sweep and a photo's write take it, then the document.
+    WallpaperPhotos wallpaperPhotos;
+    QVariant legacyThemeMode;
+    QVariant legacyChatMessageFont;
+    double interfaceScale = 100;
+    int voiceSpeed = 100;
+    bool recordsCircles = false;
+    bool recordSwitchSaid = false;
     QStringList favoriteChats;
+    QStringList pinnedChats;
+    bool savedUnpinned = false;
     QByteArray airLocalStore;
     QString pendingGroupLeaves;
     QString unsyncedGroupJoins;
+    QString unsyncedGroupPasswords;
+    QString waitingGroupJoins;
     QString groupSelfNames;
 
     static CompatibleRecursiveMutex bigLock;

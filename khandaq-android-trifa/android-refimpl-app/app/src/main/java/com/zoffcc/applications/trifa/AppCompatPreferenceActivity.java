@@ -19,6 +19,7 @@
 
 package com.zoffcc.applications.trifa;
 
+import android.content.Context;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.preference.PreferenceActivity;
@@ -37,12 +38,21 @@ import android.view.ViewGroup;
  */
 public abstract class AppCompatPreferenceActivity extends PreferenceActivity
 {
+    /** KHANDAQ (task 16, stage 4): made in the interface size of the open profile (KqInterfaceSize). */
+    @Override
+    protected void attachBaseContext(final Context newBase)
+    {
+        super.attachBaseContext(Spaces.wrap(KqInterfaceSize.attach(newBase)));
+    }
+
 
     private AppCompatDelegate mDelegate;
 
     @Override
     protected void onCreate(Bundle savedInstanceState)
     {
+        // KHANDAQ (task 16, stage 2b): the palette in force, before the first view (KqPalette).
+        KqPalette.apply(this);
         getDelegate().installViewFactory();
         getDelegate().onCreate(savedInstanceState);
         super.onCreate(savedInstanceState);

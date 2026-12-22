@@ -7,12 +7,14 @@ import MapKit
 
 class ChatBaseTextCell: ChatMovableDateCell {
     private static let mapSnapshotCache = NSCache<NSString, UIImage>()
-    struct Constants {
-        static let BubbleVerticalOffset = 1.0
-        static let BubbleHorizontalOffset = 10.0
-    }
 
-    var bubbleNormalBackground: UIColor?
+    /// KHANDAQ (TestFlight 143031): the unit tests ask MapKit for no map. Its map comes from the network or from
+    /// MapKit's cache on the machine, when it comes at all, and lands whenever it lands: a snapshot of a place showed
+    /// the map in one run and the glyph of the map still being made in the next, and a map made for one test stood in
+    /// for the glyph in the next test that showed the place. A test that wants a map puts it in place itself
+    /// (applyLocationMapSnapshot). The UI tests run the app as it is.
+    static let makesMapSnapshots = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+
     var bubbleView: BubbleView!
     /// KHANDAQ (location row): the place this cell shows the map of, nil on any other row.
     private var shownLocationKey: NSString?
@@ -33,90 +35,31 @@ class ChatBaseTextCell: ChatMovableDateCell {
         bubbleView.onReplyQuoteTap = nil
         bubbleView.setLocationMapImage(nil)
         shownLocationKey = nil
-        bubbleView.bindReplyQuote(textModel.replyMeta, theme: theme)
+        bubbleView.bindReplyQuote(textModel.replyMeta, theme: theme, inGroup: textModel.inGroup)
         bubbleView.onReplyQuoteTap = textModel.onReplyQuoteTap
-        // KHANDAQ (#192): reaction chips + tap-to-toggle (opens the quick bar via the delegate)
+        // KHANDAQ (#192): reaction chips. KHANDAQ (21.12.2026): a tap on a chip toggles ours with its emoji (the
+        // delegate), as on Android; it opened the bar of quick reactions.
         bubbleView.bindReactions(textModel.reactionChips)
-        bubbleView.onReactionsTap = { [weak self] in
+        bubbleView.onReactionTap = { [weak self] emoji in
             guard let cell = self else { return }
-            cell.delegate?.chatMovableDateCellReactPressed(cell)
+            cell.delegate?.chatMovableDateCellReactionTapped(cell, emoji: emoji)
         }
 
         if textModel.hasLocation,
            let latitude = textModel.locationLatitude,
            let longitude = textModel.locationLongitude {
-            bubbleView.showLocationCoordinates(LocationMessage.coordinatesText(latitude: latitude, longitude: longitude))
             bubbleView.onLocationTap = { [weak self] in
                 self?.openLocationInMaps(latitude: latitude, longitude: longitude)
             }
             loadLocationMapSnapshot(latitude: latitude, longitude: longitude)
         }
-        else {
-            if let highlight = textModel.searchHighlight, !highlight.isEmpty {
-                bubbleView.attributedText = MessageSearchHighlighter.highlightedText(
-                        textModel.message,
-                        query: highlight,
-                        textColor: theme.colorForType(.NormalText))
-            }
-            else if !textModel.mentionHandles.isEmpty {
-                bubbleView.attributedText = GroupMentionHelper.attributedMessage(
-                    textModel.message,
-                    mentionHandles: textModel.mentionHandles,
-                    textColor: theme.colorForType(.NormalText),
-                    mentionColor: theme.colorForType(.LinkText),
-                    font: bubbleView.font ?? UIFont.preferredFont(forTextStyle: .body))
-            }
-            else {
-                bubbleView.text = textModel.message
-            }
-        }
-
-        bubbleView.textColor = theme.colorForType(.NormalText)
-
-        // KHANDAQ (#iOS edited-marker): «изменено» is now rendered as its OWN metadata sub-row inside
-        // the bubble (BubbleView.bindEdited) — no longer appended inline into the message body, so it
-        // reads as a system note instead of text the sender typed onto the end of the message.
-        bubbleView.bindEdited(textModel.edited && !textModel.hasLocation)
-
-        // KHANDAQ (audit#2 finding 1): relayed history whose author nobody signed for. Shown on the
-        // location bubble too — a forwarded "here is where I am" is exactly the claim worth doubting.
-        bubbleView.bindUnverifiedSender(textModel.senderUnverified)
+        showMessage(textModel, theme: theme)
     }
 
-    /// KHANDAQ (Figma): tint the group sender header line ("Name · Role") with the per-peer color.
-    /// Must run AFTER any whole-view font/textColor assignment (those wipe per-range attributes),
-    /// so subclasses call it at the END of their setupWithTheme.
-    func applySenderHeaderStyling(_ theme: Theme, model: BaseCellModel) {
-        guard let textModel = model as? ChatBaseTextCellModel,
-              textModel.senderHeaderLength > 0,
-              let senderColor = textModel.senderColor,
-              !textModel.hasLocation else {
-            return
-        }
-
-        let baseFont = bubbleView.font ?? UIFont.preferredFont(forTextStyle: .body)
-        let current: NSMutableAttributedString
-        if let attributed = bubbleView.attributedText, attributed.length > 0 {
-            current = NSMutableAttributedString(attributedString: attributed)
-        }
-        else {
-            current = NSMutableAttributedString(string: textModel.message, attributes: [
-                .foregroundColor: theme.colorForType(.NormalText),
-                .font: baseFont,
-            ])
-        }
-
-        let headerLength = min(textModel.senderHeaderLength, current.length)
-        guard headerLength > 0 else {
-            return
-        }
-
-        let headerFont = UIFont.systemFont(ofSize: max(baseFont.pointSize - 2.0, 12.0), weight: .semibold)
-        current.addAttributes([
-            .foregroundColor: senderColor,
-            .font: headerFont,
-        ], range: NSRange(location: 0, length: headerLength))
-        bubbleView.attributedText = current
+    /// Shows the words of the message, and what else the subclass puts in the bubble, once the quote, the reactions and
+    /// the map are in place.
+    func showMessage(_ model: ChatBaseTextCellModel, theme: Theme) {
+        bubbleView.text = model.message
     }
 
     /// The key a place's map snapshot is cached and matched under.
@@ -155,6 +98,11 @@ class ChatBaseTextCell: ChatMovableDateCell {
     /// The size of a place's map snapshot, in points.
     static let mapSnapshotSize = CGSize(width: 260, height: 120)
 
+    /// KHANDAQ (task 18, I9): another space opens: the maps of the places its messages showed go.
+    static func forgetMapSnapshots() {
+        mapSnapshotCache.removeAllObjects()
+    }
+
     /// KHANDAQ (inbox #28, 28.11): the map of a place made before, by a row of a conversation or by the preview of a
     /// chat, which show one place by one snapshot.
     static func cachedMapSnapshot(latitude: Double, longitude: Double) -> UIImage? {
@@ -162,8 +110,11 @@ class ChatBaseTextCell: ChatMovableDateCell {
     }
 
     /// Makes the map of a place and keeps it for the next row that shows the place. `completion` gets the map on the
-    /// main queue, and never runs when no map could be made (no network).
+    /// main queue, and never runs when no map could be made (no network), nor in the unit tests (makesMapSnapshots).
     static func makeMapSnapshot(latitude: Double, longitude: Double, completion: @escaping (UIImage) -> Void) {
+        guard makesMapSnapshots else {
+            return
+        }
         let cacheKey = mapSnapshotKey(latitude: latitude, longitude: longitude)
         let options = MKMapSnapshotter.Options()
         options.region = MKCoordinateRegionMakeWithDistance(
@@ -242,32 +193,16 @@ class ChatBaseTextCell: ChatMovableDateCell {
         contentView.addSubview(bubbleView)
     }
 
+    override var bubble: BubbleView? {
+        return bubbleView
+    }
+
     override func setEditing(_ editing: Bool, animated: Bool) {
         super.setEditing(editing, animated: animated)
 
         bubbleView.isUserInteractionEnabled = !editing
     }
 
-    override func setHighlighted(_ highlighted: Bool, animated: Bool) {
-        super.setHighlighted(highlighted, animated: animated)
-        bubbleView.backgroundColor = bubbleNormalBackground
-    }
-
-    override func setSelected(_ selected: Bool, animated: Bool) {
-        super.setSelected(selected, animated: animated)
-        
-        if isEditing {
-            bubbleView.backgroundColor = bubbleNormalBackground
-            return
-        }
-
-        if selected {
-            bubbleView.backgroundColor = bubbleNormalBackground?.darkerColor()
-        }
-        else {
-            bubbleView.backgroundColor = bubbleNormalBackground
-        }
-    }
 }
 
 // Accessibility
@@ -282,6 +217,21 @@ extension ChatBaseTextCell {
             return value
         }
         set {}
+    }
+}
+
+/// KHANDAQ (MSG-17, docs/LINKS.md section 16): a row whose words can hold the link a long press is on, for Copy Link:
+/// a text (ChatBaseTextCell), and the caption of a photo, a video, a file or an album (ChatGenericFileCell). The menu
+/// asked a text alone, and of a caption with several links Copy Link took the first, whichever was pressed.
+protocol ChatPressedLinkFinding: AnyObject {
+    /// The address of the link under `point`, in the row's coordinates; nil off a link.
+    func link(at point: CGPoint) -> String?
+}
+
+extension ChatBaseTextCell: ChatPressedLinkFinding {
+    /// KHANDAQ (01.12.2026): the address of the link under `point`, in the cell's coordinates (BubbleView.link(at:)).
+    func link(at point: CGPoint) -> String? {
+        return bubbleView.link(at: convert(point, to: bubbleView))
     }
 }
 

@@ -21,9 +21,18 @@
 
 #include <ctime>
 
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 #include <QString>
 #include <QStandardPaths>
+
+#ifndef KHANDAQ_SOURCE
+#error "KHANDAQ_SOURCE names the folder of khandaq-desktop (cmake/Testing.cmake)"
+#endif
 
 
 class TestPaths : public QObject
@@ -33,6 +42,8 @@ private slots:
     void constructAuto();
     void constructPortable();
     void constructNonPortable();
+    void aTestWithAHomeOfItsOwnKeepsTheSettingsThere();
+    void noCodeOfTheAppTurnsTheTestModeOn();
 #if PATHS_VERSION_TCS_COMPLIANT
     void checkPathsNonPortable();
     void checkPathsPortable();
@@ -165,6 +176,55 @@ void TestPaths::checkPathsPortable()
     QVERIFY(paths->getThemeDirs() == themeFolders);
 }
 #endif
+
+/**
+ * KHANDAQ (13.12.2026): in a test, with QStandardPaths in its test mode and a HOME of its own, the settings stand in
+ * that home on every system: on Windows too, whose home location never follows HOME (Paths' homeFolder), so the
+ * tests with a home of their own run there instead of skipping.
+ */
+void TestPaths::aTestWithAHomeOfItsOwnKeepsTheSettingsThere()
+{
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    const QByteArray homeBefore = qgetenv("HOME");
+    const bool testModeBefore = QStandardPaths::isTestModeEnabled();
+    qputenv("HOME", QFile::encodeName(home.path()));
+    QStandardPaths::setTestModeEnabled(true);
+    const QString settings = QDir::cleanPath(Paths(Paths::Portable::NonPortable).getSettingsDirPath());
+    QStandardPaths::setTestModeEnabled(testModeBefore);
+    qputenv("HOME", homeBefore);
+    const QString root = QDir::cleanPath(home.path());
+    QVERIFY2(settings.startsWith(root + QLatin1Char('/')), qPrintable(settings + QStringLiteral(" is not in ") + root));
+}
+
+/**
+ * KHANDAQ (13.12.2026): the test mode of QStandardPaths is the tests' alone. Paths takes a test's HOME on Windows only
+ * in it, so a call of the app that turned it on would move the profiles of a person whose HOME is set (Git Bash).
+ */
+void TestPaths::noCodeOfTheAppTurnsTheTestModeOn()
+{
+    // KHANDAQ (13.12.2026): the sources are read where the build took them. The tests run elsewhere (a package of
+    // them copied to a Windows computer) have none to read: skipped, with the reason. A folder there that is not
+    // the tree of the app (empty, or the sources moved) would hide the check: it fails.
+    const QDir tree(QStringLiteral(KHANDAQ_SOURCE));
+    if (!tree.exists()) {
+        QSKIP(qPrintable(QStringLiteral("No sources at %1, where the build took them").arg(tree.path())));
+    }
+    const QString marker = tree.filePath(QStringLiteral("src/persistence/paths.cpp"));
+    QVERIFY2(QFileInfo::exists(marker),
+             qPrintable(QStringLiteral("%1 is there but is not the tree of the app: no %2").arg(tree.path(), marker)));
+    const QString source = tree.filePath(QStringLiteral("src"));
+    int read = 0;
+    QDirIterator files(source, {QStringLiteral("*.cpp"), QStringLiteral("*.h"), QStringLiteral("*.mm")}, QDir::Files,
+                       QDirIterator::Subdirectories);
+    while (files.hasNext()) {
+        QFile file(files.next());
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.fileName()));
+        QVERIFY2(!file.readAll().contains("setTestModeEnabled"), qPrintable(file.fileName()));
+        ++read;
+    }
+    QVERIFY2(read > 100, qPrintable(QString::number(read)));
+}
 
 QTEST_GUILESS_MAIN(TestPaths)
 #include "paths_test.moc"

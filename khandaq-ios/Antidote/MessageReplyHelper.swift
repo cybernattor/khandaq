@@ -3,6 +3,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import Foundation
+import UniformTypeIdentifiers
 
 /// Telegram-style reply metadata embedded in plain message text (cross-platform with Android).
 enum MessageReplyHelper {
@@ -21,12 +22,29 @@ enum MessageReplyHelper {
         var legacyQuote = false
         /// KHANDAQ (0.2.56): how the bar above the field names the author when the header names them
         /// otherwise: "You" over a reply to your own message, whose header names you as the others know
-        /// you. It never goes on the wire; nil for a reply that arrived.
+        /// you. It never goes on the wire. KHANDAQ (wave 1, 30.11.2026, inbox #89): a reply shown in the feed has it
+        /// too when it quotes a message of yours, one that arrived as well (namingYou).
         var localSenderName: String?
         /// KHANDAQ (inbox #10, 27.11): the message this reply quotes was deleted on this device, so the quote says
         /// so instead of its words. It goes neither on the wire nor into a kept draft (CodingKeys); set where the
         /// reply is shown (ChatDeletedReplyTargets).
         var targetDeleted = false
+        /// KHANDAQ (owner, 01.12.2026, bubbles): the key of the quoted author as this device knows them, for the tone of
+        /// their name over the quote; nil when the tail of the header names nobody here. Not on the wire either
+        /// (namedLocally).
+        var knownAuthorKey: String?
+        /// KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 5): the file of the circle the reply quotes, here on this
+        /// device, for its first picture in the quote; nil for any other quote. Not on the wire (VideoMessageQuote).
+        var circlePath: String?
+        /// KHANDAQ (B1, docs/MESSAGE-TIME-AND-EDITS.md section 6): what the quote says in place of `previewText`: the
+        /// words now of the message it quotes, edited since, or the label of a picture whose caption was saved empty;
+        /// nil for the words it carries. Not on the wire either; set where the reply is shown (namedHere).
+        var wordsNow: String?
+
+        /// The words the quote shows: those of the message now, or those it carries.
+        var shownWords: String {
+            return wordsNow ?? previewText
+        }
 
         private enum CodingKeys: String, CodingKey {
             case localMessageId, senderPubkeyTail, sortTimestampMs, senderName, previewText, legacyQuote, localSenderName
@@ -46,6 +64,14 @@ enum MessageReplyHelper {
     struct ParsedMessage {
         var reply: ReplyMeta?
         var bodyText: String = ""
+    }
+
+    /// KHANDAQ (28.11.2026): a message of yours as its editor takes it (groups-2811 SPEC, item 1): the Khandaq markup
+    /// in front of its words, which an edit keeps byte for byte, and the words, as `parse` reads them. The text an edit
+    /// saves is `markup` followed by the new words.
+    struct EditableParts: Equatable {
+        var markup: String
+        var body: String
     }
 
     static func parse(_ rawText: String?) -> ParsedMessage {
@@ -109,6 +135,70 @@ enum MessageReplyHelper {
         return parsed
     }
 
+    /// KHANDAQ (28.11.2026): `rawText` split for its editor, by the forms `parse` reads: a reply's header with its quote,
+    /// the footer and the white space after it (or, without the footer, the header and the line of its quote), the
+    /// frame of a legacy quote, or markup this build cannot read (readableBody) are markup; a text without any is all
+    /// body. A mention block after them is the group's to take (GroupMentionHelper.editableParts).
+    static func editableParts(_ rawText: String) -> EditableParts {
+        let parts = rawEditableParts(rawText)
+        return parts.markup.isEmpty ? parts : EditableParts(markup: parts.markup, body: editableWords(parts.body))
+    }
+
+    /// KHANDAQ (review of PR #283): `rawText` split as editableParts splits it, the words left as they stand in it: a
+    /// group takes the block of the members a message mentions off these, byte for byte (GroupMentionHelper).
+    static func rawEditableParts(_ rawText: String) -> EditableParts {
+        if rawText.hasPrefix(headerPrefix),
+           let headerEnd = rawText.range(of: headerSuffix),
+           parseHeader(String(rawText[rawText.index(rawText.startIndex, offsetBy: headerPrefix.count)..<headerEnd.lowerBound])) != nil {
+            if let footerRange = rawText.range(of: footer), headerEnd.upperBound <= footerRange.lowerBound {
+                return editableParts(rawText, bodyFrom: footerRange.upperBound)
+            }
+            // #146: without the footer the first line after the header is the quote.
+            let after = rawText[headerEnd.upperBound...]
+            let previewStart = after.firstIndex { $0 != "\n" && $0 != "\r" } ?? rawText.endIndex
+            if let lineEnd = rawText[previewStart...].firstIndex(where: { $0 == "\n" || $0 == "\r" }) {
+                return editableParts(rawText, bodyFrom: rawText.index(after: lineEnd))
+            }
+            // Nothing after the quote: new words go on a line of their own under it.
+            return EditableParts(markup: rawText + "\n", body: "")
+        }
+
+        if rawText.hasPrefix(legacyPrefix), let endRange = rawText.range(of: legacySuffix) {
+            return editableParts(rawText, bodyFrom: endRange.upperBound)
+        }
+
+        if rawText.hasPrefix(headerPrefix),
+           !rawText.hasPrefix(GroupMentionHelper.mentionBlockPrefix),
+           !rawText.hasPrefix("[KQ|m]") {
+            if let footerRange = rawText.range(of: footer) {
+                return editableParts(rawText, bodyFrom: footerRange.upperBound)
+            }
+            if let headerEnd = rawText.range(of: headerSuffix) {
+                return editableParts(rawText, bodyFrom: headerEnd.upperBound)
+            }
+            return EditableParts(markup: rawText, body: "")
+        }
+
+        return EditableParts(markup: "", body: rawText)
+    }
+
+    /// The markup runs to `index` and on over the white space and control characters that `parse` leaves out of the
+    /// body there (trimLeading); the body is the rest of the text, as it stands.
+    private static func editableParts(_ rawText: String, bodyFrom index: String.Index) -> EditableParts {
+        let rest = rawText[index...]
+        let wordsStart = rest.firstIndex { character in
+            !character.unicodeScalars.allSatisfy { isControl($0) || CharacterSet.whitespacesAndNewlines.contains($0) }
+        } ?? rawText.endIndex
+        return EditableParts(markup: String(rawText[..<wordsStart]), body: String(rawText[wordsStart...]))
+    }
+
+    /// KHANDAQ (review of PR #283): the words after a message's markup as its editor shows them, as `parse` reads a body:
+    /// the control characters out and the white space around them trimmed (trimLeading). The words come from the text
+    /// as it stands, so the ones the edit does not touch go back as they were sent.
+    static func editableWords(_ rawWords: String) -> String {
+        return trimLeading(rawWords)
+    }
+
     /// Khandaq markup this build cannot read (a newer reply form, a block another client added) is not
     /// shown as a service string (redesign stage 3, item 10). A message shaped like a reply keeps its
     /// body; one that is nothing but such markup says so in words. Mention blocks pass untouched: the
@@ -138,7 +228,8 @@ enum MessageReplyHelper {
             return bodyText ?? ""
         }
 
-        let preview = truncatePreview(meta.previewText)
+        // KHANDAQ (task 27): the quoted words travel without the removed emoji.
+        let preview = truncatePreview(EmojiRules.typed(meta.previewText))
         let safeName = sanitizeField(meta.senderName)
         let tail = meta.senderPubkeyTail.uppercased()
         let header = "\(headerPrefix)\(meta.localMessageId)|\(tail)|\(meta.sortTimestampMs)|\(safeName)\(headerSuffix)\n\(preview)\n\(footer)\n"
@@ -148,11 +239,21 @@ enum MessageReplyHelper {
     /// KHANDAQ (#161): drop control characters (most importantly U+0000). Messages received by
     /// older builds carry a trailing NUL; if it leaks into reply markup, the peer's receive path
     /// truncates the whole message at that NUL and the reply body arrives empty. `keepNewlines`
-    /// preserves line breaks for message bodies.
+    /// preserves line breaks (and tabs) for message bodies.
+    /// KHANDAQ (review of PR #283): the control characters of Unicode category Cc only, as Android's
+    /// Character.isISOControl. CharacterSet.controlCharacters also holds Cf, the joiners of an emoji (ZWJ), the ZWNJ
+    /// of a Persian word, the marks of direction and the tags of a flag: a reply showed a family emoji as its people
+    /// one by one and Persian words run together, and an edit of one letter sent them so to every client. #161 needed
+    /// only the NUL out.
     static func stripControlChars(_ text: String, keepNewlines: Bool = false) -> String {
         String(text.unicodeScalars.filter {
-            !CharacterSet.controlCharacters.contains($0) || (keepNewlines && ($0 == "\n" || $0 == "\r"))
+            !isControl($0) || (keepNewlines && ($0 == "\n" || $0 == "\r" || $0 == "\t"))
         }.map(Character.init))
+    }
+
+    /// A control character of Unicode category Cc: U+0000 to U+001F and U+007F to U+009F.
+    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        return scalar.properties.generalCategory == .control
     }
 
     /// One line: a line break becomes a space, as on Android. The control characters went first and took the
@@ -173,8 +274,13 @@ enum MessageReplyHelper {
     /// field, VoiceOver): a quoted place is named with its coordinates (LocationMessage.caption), not its wire text
     /// "khandaq-location:…". Only the screen: the header that travels keeps the wire text (encode), so each reader
     /// names the place in its own language.
+    /// KHANDAQ (wave 1, 30.11.2026, spec C): the name of a voice message is shown as one (isQuotedVoiceFileName).
+    /// KHANDAQ (task 27): the words as drawn, without the emoji the rules hide.
     static func quoteForDisplay(_ text: String?, maxLen: Int) -> String {
-        let shown = previewForDisplay(text, maxLen: maxLen)
+        if let text = text, isQuotedVoiceFileName(text) {
+            return String(localized: "voice_message_label")
+        }
+        let shown = previewForDisplay(text.map(EmojiShown.line), maxLen: maxLen)
         guard let place = LocationMessage.parse(shown) else {
             return shown
         }
@@ -188,14 +294,88 @@ enum MessageReplyHelper {
         guard let meta = meta else {
             return nil
         }
-        let preview = quoteForDisplay(meta.previewText, maxLen: 160)
+        // KHANDAQ (B1): the words of the message now, as the quote shows them.
+        let preview = quoteForDisplay(meta.shownWords, maxLen: 160)
         guard !preview.isEmpty else {
             return nil
         }
-        let name = meta.senderName.isEmpty ? String(localized: "chat_reply_unknown_sender") : meta.senderName
+        // KHANDAQ (UX-1, CNT-09): a name isolated in our words, as the bar above the field has it; our own word for an
+        // author not known is ours and stands as it is.
+        let name = meta.senderName.isEmpty
+            ? String(localized: "chat_reply_unknown_sender")
+            : NameDisplay.isolate(meta.senderName)
         // KHANDAQ (inbox #10, 27.11): as the quote shows it, of a message deleted here.
         let quoted = meta.targetDeleted ? String(localized: "chat_reply_deleted") : preview
+        // KHANDAQ (wave 1, 30.11.2026, inbox #89): a quote of a message of yours is said as the bar above the field
+        // says it, "In reply to yourself" ("In reply to" + "You" puts "You" in the wrong case in Russian, 0.2.59).
+        if meta.localSenderName != nil {
+            return String(localized: "chat_reply_header_self") + ", " + quoted
+        }
         return String(localized: "chat_reply_header", name) + ", " + quoted
+    }
+
+    /// KHANDAQ (wave 1, 30.11.2026, inbox #89): a reply that quotes a message of ours names us "You" where it is shown,
+    /// as Telegram does; the quote named us by the name its header carries, the name the others know us by
+    /// (ChatReplyController.replyMeta), and a reply to our own voice message showed our profile name. Ours is a quote
+    /// whose header has the tail of our key in the chat (`ownTail`: our key with a person, our key in a group), whether
+    /// we answered or someone answered us. The header itself is not changed.
+    /// KHANDAQ (01.12.2026, review of #467): and of a message that is ours for certain (`quotesOurs`; the screens ask
+    /// ReplyHeads.quotedAuthor, namedHere). The tail alone is not: a reply to a relayed row nobody
+    /// confirmed carries the tail of the author the row claims, who read "You" over words they never wrote.
+    static func namingYou(_ meta: ReplyMeta?, ownTail: String, quotesOurs: (ReplyMeta) -> Bool) -> ReplyMeta? {
+        guard var meta = meta, isOwnTail(meta.senderPubkeyTail, ownTail), quotesOurs(meta) else {
+            return meta
+        }
+        meta.localSenderName = String(localized: "chat_reply_self_name")
+        return meta
+    }
+
+    /// KHANDAQ (01.12.2026, review of #467): the author over a quote as this device shows them. KHANDAQ (02.12.2026,
+    /// inbox #115): by the rule of every client (ReplyHeads.quotedAuthor): "You" over a message of ours for certain; the
+    /// person whose key the head carries as this device names them, by the label of the key when they have no name or
+    /// one that looks like the word for us; "Author not confirmed" for a head that names nobody and quotes no confirmed
+    /// author here; else the name that came, and "Unknown" without one or with a word an older version wrote for nobody.
+    /// `ourReply`: the reply is ours. The head that goes on the wire is not changed. KHANDAQ (B1): the words it shows
+    /// now as well (wordsNow).
+    static func namedHere(_ meta: ReplyMeta?, in chat: ReplyHeads.Chat, ourReply: Bool) -> ReplyMeta? {
+        guard var meta = meta else {
+            return nil
+        }
+        meta.localSenderName = nil
+        meta.knownAuthorKey = nil
+        switch ReplyHeads.quotedAuthor(meta, in: chat, ourReply: ourReply) {
+            case .you:
+                meta.localSenderName = String(localized: "chat_reply_self_name")
+            case let .person(key, name):
+                meta.senderName = name ?? chat.label(key)
+                // KHANDAQ (owner, 01.12.2026, bubbles): their name over the quote is in their tone
+                // (ChatReplyQuoteView.tone).
+                meta.knownAuthorKey = key
+            case .header(let name):
+                meta.senderName = name
+            case .unconfirmed:
+                meta.senderName = String(localized: "air_group_author_unconfirmed")
+            case .unknown:
+                // The quote and VoiceOver say "Unknown" (ChatReplyQuoteView, spokenQuote).
+                meta.senderName = ""
+        }
+        // KHANDAQ (B1, docs/MESSAGE-TIME-AND-EDITS.md section 6): and what it says now: the words of the message it
+        // quotes, edited since, or the label of a picture whose caption was saved empty. One of a message deleted here
+        // says so (marked before this).
+        meta.wordsNow = nil
+        if !meta.targetDeleted {
+            switch ReplyHeads.words(of: meta, in: chat) {
+                case .carried:
+                    break
+                case let .now(words), let .pictureName(words):
+                    meta.wordsNow = words
+            }
+        }
+        return meta
+    }
+
+    private static func isOwnTail(_ tail: String, _ ownTail: String) -> Bool {
+        return !ownTail.isEmpty && tail.caseInsensitiveCompare(ownTail) == .orderedSame
     }
 
     /// KHANDAQ (inbox #10, 27.11): a message's date in milliseconds as a reply carries it (Int64(dateInterval * 1000)),
@@ -278,6 +458,19 @@ enum MessageReplyHelper {
         return String(pubkey.suffix(8)).uppercased()
     }
 
+    /// KHANDAQ (PWR-01 step 4, inbox #87): whether a text is a reply to a message written with `pubkey` (our key in a
+    /// group): its head names the author by the last 8 characters of the key. A legacy quote names nobody, nor a head
+    /// whose name is a word an older version wrote for nobody (Android MessageReplyHelper.repliesTo).
+    static func repliesTo(_ rawText: String?, pubkey: String?) -> Bool {
+        guard let pubkey = pubkey, let reply = parse(rawText).reply, !reply.legacyQuote,
+              !ReplyHeads.isUnknownWord(reply.senderName) else {
+            return false
+        }
+        let tail = reply.senderPubkeyTail.trimmingCharacters(in: .whitespaces)
+        let ours = pubkeyTail(pubkey.trimmingCharacters(in: .whitespaces))
+        return !tail.isEmpty && tail.caseInsensitiveCompare(ours) == .orderedSame
+    }
+
     static func stableLocalId(_ uniqueIdentifier: String) -> Int64 {
         var hash: UInt64 = 5381
         for byte in uniqueIdentifier.utf8 {
@@ -291,10 +484,62 @@ enum MessageReplyHelper {
             let body = GroupMentionHelper.parse(text).bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
             return body.isEmpty ? text.trimmingCharacters(in: .whitespacesAndNewlines) : body
         }
-        if let fileName = message.messageFile?.fileName, !fileName.isEmpty {
-            return fileName
+        // KHANDAQ (wave 1, 30.11.2026): a file is quoted by its kind, as Android quotes it (owner: a reply to a voice
+        // message said "voice_E4954286.file.m4a", Telegram says "Voice message").
+        if let file = message.messageFile {
+            // KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 5): a circle is quoted as one, in the words that travel
+            // (docs/APP-LANGUAGES.md decision 5, as replyPreviewLabel).
+            if VideoMessage.circleMs(of: message) != nil {
+                return AppStrings.string("video_message_label", language: AppStrings.wireLanguage(AppLanguage.current))
+            }
+            return replyPreviewLabel(fileName: file.fileName, filePath: file.filePath(),
+                                     uti: ChatFileMediaLoader.inferredUTI(for: file))
         }
         return nil
+    }
+
+    /// KHANDAQ (wave 1, 30.11.2026, spec C): what the quote of a reply to a file says, put in the reply's header by the
+    /// one who answers, the words of Android (ChatMediaHelper.messageMediaDisplayLabel): a voice message, a photo, a
+    /// video or an audio file by its kind, another file by its name. The header travels, so the quote reads the same on
+    /// every client, in the language of the one who answered. KHANDAQ (task 25, docs/APP-LANGUAGES.md decision 5): in
+    /// English from a device in a language other than those every client reads (AppStrings.wireLanguages); each reader
+    /// shows the kind in its own words. KHANDAQ (10.12.2026, PARITY MSG-02): a file without a name is "File", as Android
+    /// (HelperFiletransfer.outgoingFileDisplayLabel) and `labelsOnTheWire` of tools/replies quote it; it had no quote,
+    /// so no reply was offered to it.
+    static func replyPreviewLabel(fileName: String?, filePath: String?, uti: String?,
+                                  language: String = AppLanguage.current) -> String {
+        let words = AppStrings.wireLanguage(language)
+        if VoiceMessageHelper.isVoiceMessage(fileName: fileName, filePath: filePath) {
+            return AppStrings.string("voice_message_label", language: words)
+        }
+        let type = uti.flatMap { UTType($0) }
+            ?? fileName.flatMap { name -> UTType? in
+                let ext = (name as NSString).pathExtension
+                return ext.isEmpty ? nil : UTType(filenameExtension: ext)
+            }
+        if let type = type {
+            if type.conforms(to: .image) {
+                return AppStrings.string("media_label_photo", language: words)
+            }
+            if type.conforms(to: .movie) || type.conforms(to: .video) {
+                return AppStrings.string("media_label_video", language: words)
+            }
+            if type.conforms(to: .audio) {
+                return AppStrings.string("media_label_audio", language: words)
+            }
+        }
+        guard let fileName = fileName?.trimmingCharacters(in: .whitespacesAndNewlines), !fileName.isEmpty else {
+            return AppStrings.string("media_label_file", language: words)
+        }
+        return fileName
+    }
+
+    /// KHANDAQ (wave 1, 30.11.2026, spec C): a quote that is the name of a voice message alone, as the clients before
+    /// this one put it in the header ("voice_E4954286.file.m4a": one word that is a voice note's name by the one rule
+    /// of every client, OCTPushPreview.isVoiceNoteName), is shown as a voice message.
+    static func isQuotedVoiceFileName(_ text: String) -> Bool {
+        let word = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return word.rangeOfCharacter(from: .whitespacesAndNewlines) == nil && OCTPushPreview.isVoiceNoteName(word)
     }
 
     /// KHANDAQ (#38): the user-visible body of a message for copy/forward — reply-quote markup
@@ -312,62 +557,38 @@ enum MessageReplyHelper {
         return nil
     }
 
-    // KHANDAQ (#iOS forward): a peer/legacy name that arrived as "(null)"/"null"/empty is not a real name.
-    static func cleanForwardName(_ raw: String) -> String? {
-        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty || t == "(null)" || t.lowercased() == "null" { return nil }
-        return t
-    }
-
     /// The mark that opens a forward header inside the message text. It travels on the wire and the
     /// other clients look for it, so it stays exactly this; only the words after it come from the
     /// strings, which carry no arrow (redesign stage 3).
     static let forwardMark = "\u{21AA} "
 
-    // KHANDAQ (#iOS forward): the "↪ Переслано от …" attribution is plain text baked into the body at
-    // send time. Drop ALL contiguous leading "↪ " header lines, returning the real body — used before
-    // RE-forwarding so headers never stack ("↪ … \n ↪ … \n body").
-    static func stripForwardedHeader(_ text: String) -> String {
-        var lines = text.components(separatedBy: "\n")
-        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).hasPrefix("↪ ") {
-            lines.removeFirst()
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    // KHANDAQ (#iOS forward): collapse stacked/legacy "↪ Переслано от …" headers into exactly ONE clean
-    // header at DISPLAY time, so incoming cross-platform / pre-fix "(null)" and re-forward stacking are
-    // cleaned even without re-sending. Peels every contiguous leading "↪ " line, takes the outermost
-    // forwarder name, sanitizes "(null)"/empty away, and re-emits a single header (bare "↪ Переслано" /
-    // "↪ Forwarded" when there is no real name). Bodies without a "↪ " prefix pass through unchanged.
+    /// KHANDAQ (#iOS forward): one forwarded line over the words of a forwarded text, at display time. KHANDAQ
+    /// (02.12.2026, inbox #113): read by the rule of every client (ForwardHeaders): at most three header lines, in any of
+    /// the languages and as Android writes them, the outer one names whom it said; a header no words follow is words.
+    /// For a chat that does not know the author of the text; a conversation names them (ForwardHeaders.shown). A line
+    /// that names somebody in words says what it says, whoever's text it is (tools/forwards): it no longer names nobody
+    /// over a text of an author nobody confirmed (inbox #65).
     static func normalizeForwardedHeader(_ text: String) -> String {
-        var lines = text.components(separatedBy: "\n")
-        guard let firstLine = lines.first,
-              firstLine.trimmingCharacters(in: .whitespaces).hasPrefix("↪ ") else {
+        guard ForwardHeaders.parse(text) != nil else {
             return text
         }
-        let outerHeader = firstLine.trimmingCharacters(in: .whitespaces)
-        while let f = lines.first, f.trimmingCharacters(in: .whitespaces).hasPrefix("↪ ") {
-            lines.removeFirst()
+        return ForwardHeaders.shown(text, inSavedMessages: false, outgoing: false, authorName: nil, authorLabel: "")
+    }
+
+    /// KHANDAQ (owner, 01.12.2026, bubbles): the line of a forwarded message and its words apart, of a text as
+    /// normalizeForwardedHeader gives it: the line stands in a row of its own in the bubble, without the mark that opens
+    /// it on the wire. `line` is nil for a message that was not forwarded.
+    static func forwardedParts(_ text: String) -> (line: String?, body: String) {
+        guard text.hasPrefix(forwardMark) else {
+            return (nil, text)
         }
-        let body = lines.joined(separator: "\n")
-        var name: String? = nil
-        for prefix in ["↪ Переслано от ", "↪ Forwarded from "] {
-            if outerHeader.hasPrefix(prefix) {
-                name = cleanForwardName(String(outerHeader.dropFirst(prefix.count)))
-                break
-            }
+        let end = text.firstIndex(of: "\n") ?? text.endIndex
+        let line = text[..<end].dropFirst(forwardMark.count).trimmingCharacters(in: .whitespaces)
+        let body = end == text.endIndex ? "" : String(text[text.index(after: end)...])
+        guard !line.isEmpty, !body.isEmpty else {
+            return (nil, text)
         }
-        let header: String
-        if let name = name {
-            // String(localized:) formats by itself; formatting its result again had already lost the
-            // name, so every forward read "(null)".
-            header = forwardMark + String(localized: "chat_forwarded_from_format", name as NSString)
-        }
-        else {
-            header = forwardMark + String(localized: "chat_forwarded_noname")
-        }
-        return body.isEmpty ? header : header + "\n" + body
+        return (line, body)
     }
 
     private static func parseHeader(_ headerBody: String) -> ReplyMeta? {
@@ -381,7 +602,20 @@ enum MessageReplyHelper {
         meta.localMessageId = localId
         meta.senderPubkeyTail = String(parts[1]).trimmingCharacters(in: .whitespaces)
         meta.sortTimestampMs = sortTs
-        meta.senderName = String(parts[3]).trimmingCharacters(in: .whitespaces)
+        // KHANDAQ (names, docs/NAMES.md §9): the replier wrote this name; it is shown only for an author this device
+        // has no name of (namedLocally), and cleaned (§5).
+        meta.senderName = NameDisplay.clean(String(parts[3]).trimmingCharacters(in: .whitespaces))
+        return meta
+    }
+
+    /// KHANDAQ (names, docs/NAMES.md §9): the author over a quote as this device names them: the local name of the key
+    /// tail the header carries (`names`), else the header's own name, cleaned when it was parsed.
+    static func namedLocally(_ meta: ReplyMeta?, by names: ReplyAuthorNames) -> ReplyMeta? {
+        guard var meta = meta, let name = names.name(ofTail: meta.senderPubkeyTail) else {
+            return meta
+        }
+        meta.senderName = name
+        meta.knownAuthorKey = names.key(ofTail: meta.senderPubkeyTail)
         return meta
     }
 

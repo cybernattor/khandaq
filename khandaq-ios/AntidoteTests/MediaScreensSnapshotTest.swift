@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import AVFoundation
+import AVKit
 import QuickLook
 import XCTest
 @testable import Antidote
@@ -16,6 +18,7 @@ class MediaScreensSnapshotTest: SnapshotBaseTest {
     private var window: UIWindow?
 
     override func tearDown() {
+        window?.endEditing(true)
         window?.isHidden = true
         window = nil
         super.tearDown()
@@ -48,6 +51,101 @@ class MediaScreensSnapshotTest: SnapshotBaseTest {
         sends.first?.sendActions(for: .touchUpInside)
         sends.first?.sendActions(for: .touchUpInside)
         XCTAssertEqual(delegate.confirmed, 1, "a second tap sent the photo again")
+    }
+
+    /// KHANDAQ (inbox #49): no bar over the keyboard while the caption is written. Its Done did what the
+    /// keyboard's own check does, and iOS 26 drew it as a white capsule floating over the keyboard. None in any
+    /// way the screen opens: one photo, an album, a video. A file leaves from a sheet with no caption.
+    func testTheCaptionPutsNoBarOverTheKeyboard() {
+        let photo = MediaScreensSnapshotTest.photo()
+        let clip = FileManager.default.temporaryDirectory.appendingPathComponent("media-screens-test-\(UUID().uuidString).mov")
+        let screens = [
+            MediaSendPreviewController(items: [.image(photo, fileName: "north-exit.jpg")]),
+            MediaSendPreviewController(items: [.image(photo, fileName: "first.jpg"), .image(photo, fileName: "second.jpg")],
+                                       maxItemCount: ChatInputViewManager.mediaPerSendLimit),
+            MediaSendPreviewController(items: [.video(clip, fileName: "clip.mov")]),
+        ]
+        for screen in screens {
+            host(screen)
+            let captions = screen.view.textViews
+            XCTAssertEqual(captions.count, 1, "\(screen.items)")
+            for caption in captions {
+                XCTAssertNil(caption.inputAccessoryView, "a bar over the keyboard: \(screen.items)")
+                XCTAssertEqual(caption.returnKeyType, .done, "the keyboard has no check to put it away")
+            }
+        }
+
+        let file = AirPickedFile.confirmation(for: clip, source: UIView()) {}
+        XCTAssertEqual(file.textFields?.count ?? 0, 0, "a picked file asks for a caption")
+    }
+
+    /// KHANDAQ (inbox #49): the keyboard's check, its Done key, puts the keyboard away. It types no new line
+    /// into the caption, and Send hands over the caption as it was written.
+    func testTheKeyboardsCheckPutsItAwayAndKeepsTheCaption() throws {
+        let controller = MediaSendPreviewController(items: [.image(MediaScreensSnapshotTest.photo(), fileName: "north-exit.jpg")])
+        let delegate = CountingPreviewDelegate()
+        controller.delegate = delegate
+        host(controller)
+        window?.makeKey()
+        let caption = try XCTUnwrap(controller.view.textViews.first)
+        XCTAssertTrue(caption.becomeFirstResponder(), "the caption takes no typing")
+
+        type("And now with a caption", into: caption)
+        type("\n", into: caption)
+
+        XCTAssertFalse(caption.isFirstResponder, "the check left the keyboard up")
+        XCTAssertEqual(caption.text, "And now with a caption", "the check changed the caption")
+        let send = try XCTUnwrap(controller.view.buttons.first { $0.accessibilityIdentifier == "media.preview.send" })
+        send.sendActions(for: .touchUpInside)
+        XCTAssertEqual(delegate.caption, "And now with a caption", "Send handed over another caption")
+    }
+
+    /// KHANDAQ (inbox #49): the caption stands 12 pt over the keyboard, as the field of a chat does, and 12 pt over
+    /// the home indicator once the keyboard is down, with the bar down to the bottom of the screen. The bar stood on
+    /// the keyboard with the room of the home indicator still under the caption: a dark band of 46 pt.
+    func testTheCaptionStandsOnTheKeyboardWithNoBandUnderIt() throws {
+        // TestFlight 143031: in the run of every class the keyboard did not go down here (no UIKeyboardDidHide in 20 s,
+        // the caption still 314 pt up). Alone the class passed three times in three, and twice each after the classes
+        // before it that use a keyboard (MediaGallerySwipeDismissTests, MediaInlineVideoTests). Whatever keyboard an
+        // earlier test left up goes first.
+        putAwayEveryKeyboard()
+        let controller = MediaSendPreviewController(items: [.image(MediaScreensSnapshotTest.photo(), fileName: "north-exit.jpg")])
+        let screen = try hostOnScreen(controller)
+        let caption = try XCTUnwrap(controller.view.textViews.first)
+        let bar = try XCTUnwrap(caption.superview)
+        var keyboard = CGRect.null
+        let shown = XCTNSNotificationExpectation(name: NSNotification.Name.UIKeyboardDidShow)
+        shown.handler = { notification in
+            keyboard = (notification.userInfo?[UIKeyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .null
+            return true
+        }
+        XCTAssertTrue(caption.becomeFirstResponder(), "the caption takes no typing")
+        guard XCTWaiter.wait(for: [shown], timeout: 20) == .completed else {
+            throw XCTSkip("the keyboard did not come up in 20 s; it does not while a hardware keyboard is connected")
+        }
+        controller.view.layoutIfNeeded()
+        XCTAssertEqual(keyboard.minY - caption.convert(caption.bounds, to: nil).maxY, 12, accuracy: 0.5,
+                       "the caption does not stand on the keyboard")
+
+        let hidden = XCTNSNotificationExpectation(name: NSNotification.Name.UIKeyboardDidHide)
+        controller.view.endEditing(true)
+        if XCTWaiter.wait(for: [hidden], timeout: 20) != .completed {
+            // The app holds the keyboard up: that is a fault of ours, named. Nothing in it does: the keyboard of the
+            // simulator did not answer, as when it does not come up.
+            let holder = Self.firstResponder()
+            XCTAssertNil(holder, "the keyboard stays up for \(holder.map { String(describing: $0) } ?? "")")
+            if holder == nil {
+                let before = TestRunTrail.shared.classBefore(self) ?? "not known"
+                throw XCTSkip("the keyboard of the simulator did not go down in 20 s, with nothing in the app holding it; "
+                              + "the class before this one: \(before)")
+            }
+        }
+        controller.view.layoutIfNeeded()
+        let overTheHomeIndicator = screen.bounds.maxY - screen.safeAreaInsets.bottom
+        XCTAssertEqual(overTheHomeIndicator - caption.convert(caption.bounds, to: nil).maxY, 12, accuracy: 0.5,
+                       "the caption does not stand over the home indicator")
+        XCTAssertEqual(bar.convert(bar.bounds, to: nil).maxY, screen.bounds.maxY, accuracy: 0.5,
+                       "the bar does not reach the bottom of the screen")
     }
 
     /// No snapshot: the gallery's date follows the app language and the time zone of the machine.
@@ -102,7 +200,7 @@ class MediaScreensSnapshotTest: SnapshotBaseTest {
     }
 
     /// KHANDAQ (tester 8264): the pencil by the caption, where the smiley only opened the keyboard, offers
-    /// crop and markup at once; a video has nothing to edit.
+    /// crop and markup at once; a video has nothing to edit, and shows no pencil (inbox #83).
     func testThePencilByTheCaptionOffersCropAndMarkupForAPhotoOnly() throws {
         let controller = MediaSendPreviewController(items: [.image(MediaScreensSnapshotTest.photo(), fileName: "north-exit.jpg")])
         host(controller)
@@ -121,7 +219,50 @@ class MediaScreensSnapshotTest: SnapshotBaseTest {
         let video = MediaSendPreviewController(items: [.video(clip, fileName: "clip.mov")])
         host(video)
         let videoEdit = try XCTUnwrap(video.view.buttons.first { $0.accessibilityIdentifier == "media.preview.edit" })
-        XCTAssertFalse(videoEdit.isEnabled, "a video offers the editing of a photo")
+        XCTAssertTrue(videoEdit.isHidden, "a video shows the pencil of a photo")
+    }
+
+    /// KHANDAQ (inbox #58, #83): the play mark over a video before it is sent is a button that plays the video in
+    /// place, as the gallery plays one, with no second screen; the mark was a picture that took no tap. A photo
+    /// shows no mark, and a video whose copy is gone plays nothing.
+    func testTheVideoBeforeSendingPlaysFromItsMark() throws {
+        let photo = MediaSendPreviewController(items: [.image(MediaScreensSnapshotTest.photo(), fileName: "north-exit.jpg")])
+        host(photo)
+        XCTAssertNotEqual(photo.view.buttons.first { $0.accessibilityIdentifier == "media.preview.play" }?.isHidden, false,
+                          "a photo shows the play mark")
+
+        let clip = FileManager.default.temporaryDirectory.appendingPathComponent("media-screens-play-\(UUID().uuidString).mov")
+        try Data(repeating: 1, count: 16).write(to: clip)
+        defer {
+            try? FileManager.default.removeItem(at: clip)
+        }
+        let controller = MediaSendPreviewController(items: [.video(clip, fileName: "clip.mov")])
+        // On the screen of the app, as the preview is shown.
+        _ = try hostOnScreen(controller)
+        assertEveryControlIsAnIconWithAName(in: controller.view)
+        let play = try XCTUnwrap(controller.view.buttons.first { $0.accessibilityIdentifier == "media.preview.play" },
+                                 "the play mark of the video is not a button")
+        XCTAssertFalse(play.isHidden, "the video shows no play mark")
+        XCTAssertEqual(play.accessibilityLabel, String(localized: "air_media_play_video"))
+
+        play.sendActions(for: .touchUpInside)
+        runMainLoop(for: 0.5) { controller.presentedViewController != nil }
+        XCTAssertNil(controller.presentedViewController, "the video opened a second screen")
+        let player = try XCTUnwrap(controller.childViewControllers.compactMap { $0 as? AVPlayerViewController }.first,
+                                   "the video does not play")
+        XCTAssertTrue(player.view.isDescendant(of: controller.view), "the video plays somewhere else")
+        XCTAssertEqual((player.player?.currentItem?.asset as? AVURLAsset)?.url, clip, "another video plays")
+        // The video is still there to send.
+        XCTAssertEqual(controller.items.count, 1)
+
+        try FileManager.default.removeItem(at: clip)
+        let gone = MediaSendPreviewController(items: [.video(clip, fileName: "clip.mov")])
+        _ = try hostOnScreen(gone)
+        try XCTUnwrap(gone.view.buttons.first { $0.accessibilityIdentifier == "media.preview.play" })
+            .sendActions(for: .touchUpInside)
+        runMainLoop(for: 0.3) { gone.presentedViewController != nil || !gone.childViewControllers.isEmpty }
+        XCTAssertNil(gone.presentedViewController, "a video that is gone opened the player")
+        XCTAssertTrue(gone.childViewControllers.isEmpty, "a video that is gone has a player")
     }
 
     /// KHANDAQ (tester 8264/8265): the words of the pencil's menu and of "Add" in every language the app ships.
@@ -257,11 +398,29 @@ class MediaScreensSnapshotTest: SnapshotBaseTest {
         for button in buttons {
             let title = button.title(for: .normal) ?? ""
             XCTAssertTrue(title.isEmpty, "a control still types its mark: \(title)", file: file, line: line)
-            XCTAssertNotNil(button.image(for: .normal), "a control without its icon", file: file, line: line)
+            // KHANDAQ (task 14): a control of words and an icon (Send again) carries its icon in its configuration.
+            XCTAssertNotNil(button.image(for: .normal) ?? button.configuration?.image, "a control without its icon",
+                            file: file, line: line)
             if button.isAccessibilityElement {
                 XCTAssertFalse((button.accessibilityLabel ?? "").isEmpty, "a control VoiceOver reaches has no name",
                                file: file, line: line)
             }
+        }
+    }
+
+    /// Types `text` into `field` as the keyboard does: the field's delegate is asked first, and what it turns
+    /// down does not go in (insertText alone does not ask it).
+    private func type(_ text: String, into field: UITextView) {
+        if field.delegate?.textView?(field, shouldChangeTextIn: field.selectedRange, replacementText: text) ?? true {
+            field.insertText(text)
+        }
+    }
+
+    /// Lets the main loop run until `done` holds, for `seconds` at most.
+    private func runMainLoop(for seconds: TimeInterval = 10, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done() && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
     }
 
@@ -274,6 +433,49 @@ class MediaScreensSnapshotTest: SnapshotBaseTest {
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
         self.window = window
+    }
+
+    /// Puts away the keyboard of every window of the app, a window an earlier test left behind included.
+    private func putAwayEveryKeyboard() {
+        for window in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }) {
+            window.endEditing(true)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+
+    /// The view of the app that holds the keyboard, if any.
+    private static func firstResponder() -> UIView? {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+        func find(in view: UIView) -> UIView? {
+            if view.isFirstResponder {
+                return view
+            }
+            for subview in view.subviews {
+                if let found = find(in: subview) {
+                    return found
+                }
+            }
+            return nil
+        }
+        for window in windows {
+            if let found = find(in: window) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    /// On the screen of the app, over what it shows: the keyboard comes up only for a window there.
+    private func hostOnScreen(_ controller: UIViewController) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+                                  "the app has no scene")
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = UIWindowLevelNormal + 1
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.layoutIfNeeded()
+        self.window = window
+        return window
     }
 
     /// A plain picture with a horizon, the same on every run.
@@ -327,6 +529,7 @@ private final class CountingPreviewDelegate: MediaSendPreviewControllerDelegate 
     private(set) var confirmed = 0
     /// What the last Send handed over.
     private(set) var items: [MediaSendPreviewItem] = []
+    private(set) var caption: String?
 
     func mediaSendPreviewControllerDidCancel(_ controller: MediaSendPreviewController) {}
 
@@ -335,6 +538,7 @@ private final class CountingPreviewDelegate: MediaSendPreviewControllerDelegate 
                                     caption: String) {
         confirmed += 1
         self.items = items
+        self.caption = caption
     }
 }
 

@@ -20,12 +20,21 @@
 #include "src/core/toxcall.h"
 #include "audio/audio.h"
 #include "src/core/coreav.h"
+#include "src/core/toxcallaudio.h"
+#include "src/model/group.h"
 #include "src/persistence/settings.h"
 #include "src/video/camerasource.h"
 #include "src/video/corevideosource.h"
-#include "src/model/group.h"
+#include <QThread>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrent>
+
+#include <atomic>
+
+namespace {
+// KHANDAQ (review of #240, 29.11.2026): the serial of the last call made (ToxCall::getSerial).
+std::atomic<quint64> lastCallSerial{0};
+} // namespace
 
 /**
  * @var uint32_t ToxCall::callId
@@ -52,7 +61,7 @@ ToxCall::ToxCall(bool VideoEnabled_, CoreAV& av_, IAudioControl& audio_)
     : av{&av_}
     , audio(audio_)
     , videoEnabled{VideoEnabled_}
-    , audioSource(audio_.makeSource())
+    , serial{++lastCallSerial}
 {}
 
 ToxCall::~ToxCall()
@@ -112,24 +121,75 @@ void ToxCall::setNullVideoBitrate(bool value)
     nullVideoBitrate = value;
 }
 
+bool ToxCall::getVideoBitrateCapped() const
+{
+    return videoBitrateCapped;
+}
+
+void ToxCall::setVideoBitrateCapped(bool value)
+{
+    videoBitrateCapped = value;
+}
+
+bool ToxCall::getCameraOff() const
+{
+    return cameraOff;
+}
+
+quint64 ToxCall::getVideoStops() const
+{
+    return videoStops;
+}
+
+void ToxCall::countVideoStop()
+{
+    ++videoStops;
+}
+
+quint64 ToxCall::getSerial() const
+{
+    return serial;
+}
+
 CoreVideoSource* ToxCall::getVideoSource() const
 {
     return videoSource;
 }
 
+void ToxCallDeleter::operator()(ToxCall* call) const
+{
+    if (call == nullptr) {
+        return;
+    }
+    call->gone = true;
+    QThread* const home = call->thread();
+    if (home == nullptr || !home->isRunning()) {
+        delete call;
+        return;
+    }
+    // A thread that ends deletes what was left to its loop (QThread's finish): CoreAV's destructor
+    // waits for its thread after it ended its calls.
+    call->deleteLater();
+}
+
 ToxFriendCall::ToxFriendCall(uint32_t friendNum, bool VideoEnabled, CoreAV& av_,
     IAudioControl& audio_, CameraSource& cameraSource_)
     : ToxCall(VideoEnabled, av_, audio_)
-    , sink(audio_.makeSink())
+    , sink(audio_.makeCallSink())
     , friendId{friendNum}
     , cameraSource{cameraSource_}
 {
-    connect(audioSource.get(), &IAudioSource::frameAvailable, this,
-                         [this](const int16_t* pcm, size_t samples, uint8_t chans, uint32_t rate) {
-                             av->sendCallAudio(friendId, pcm, samples, chans, rate);
-                         });
-
-    connect(audioSource.get(), &IAudioSource::invalidated, this, &ToxFriendCall::onAudioSourceInvalidated);
+    // KHANDAQ (calls audio, 30.11.2026): a copy of each frame, not the backend's buffer, and a new
+    // source when another microphone is chosen. A child of the call, it goes to CoreAV's thread
+    // with it, where the frames are sent.
+    const ToxCallAudio::Send send = [this](const int16_t* pcm, size_t samples, uint8_t chans,
+                                           uint32_t rate) {
+        if (gone) {
+            return;
+        }
+        av->sendCallAudio(friendId, pcm, samples, chans, rate);
+    };
+    microphone.reset(new ToxCallAudio::Microphone(audio, send, this));
 
     if (sink) {
         audioSinkInvalid = sink->connectTo_invalidated(this, [this]() { onAudioSinkInvalidated(); });
@@ -143,39 +203,50 @@ ToxFriendCall::ToxFriendCall(uint32_t friendNum, bool VideoEnabled, CoreAV& av_,
             cameraSource.setupDefault();
         }
         cameraSource.subscribe();
-        videoInConn = QObject::connect(&cameraSource, &VideoSource::frameAvailable,
-                                       [&av_, friendNum](std::shared_ptr<VideoFrame> frame) {
-                                           av_.sendCallVideo(friendNum, frame);
-                                       });
-        if (!videoInConn) {
-            qDebug() << "Video connection not working";
-        }
+        connectCamera();
     }
 }
 
 ToxFriendCall::~ToxFriendCall()
 {
-    if (videoEnabled) {
+    // KHANDAQ (CALL-04, 13.12.2026): a camera turned off was let go already.
+    if (videoEnabled && !cameraOff) {
         cameraSource.unsubscribe();
     }
     QObject::disconnect(audioSinkInvalid);
 }
 
-void ToxFriendCall::onAudioSourceInvalidated()
+void ToxFriendCall::connectCamera()
 {
-    auto newSrc = audio.makeSource();
-    connect(newSrc.get(), &IAudioSource::frameAvailable, this,
-                         [this](const int16_t* pcm, size_t samples, uint8_t chans, uint32_t rate) {
-                             av->sendCallAudio(friendId, pcm, samples, chans, rate);
-                         });
-    audioSource = std::move(newSrc);
+    CoreAV* const coreAv = av;
+    const uint32_t friendNum = friendId;
+    videoInConn = QObject::connect(&cameraSource, &VideoSource::frameAvailable,
+                                   [coreAv, friendNum](std::shared_ptr<VideoFrame> frame) {
+                                       coreAv->sendCallVideo(friendNum, frame);
+                                   });
+    if (!videoInConn) {
+        qDebug() << "Video connection not working";
+    }
+}
 
-    connect(audioSource.get(), &IAudioSource::invalidated, this, &ToxFriendCall::onAudioSourceInvalidated);
+void ToxFriendCall::setCameraOff(bool off)
+{
+    if (!videoEnabled || cameraOff == off) {
+        return;
+    }
+    cameraOff = off;
+    if (off) {
+        QObject::disconnect(videoInConn);
+        cameraSource.unsubscribe();
+        return;
+    }
+    cameraSource.subscribe();
+    connectCamera();
 }
 
 void ToxFriendCall::onAudioSinkInvalidated()
 {
-    auto newSink = audio.makeSink();
+    auto newSink = audio.makeCallSink();
 
     if (newSink) {
         audioSinkInvalid = newSink->connectTo_invalidated(this, [this]() { onAudioSinkInvalidated(); });
@@ -207,39 +278,25 @@ ToxGroupCall::ToxGroupCall(const Group& group_, CoreAV& av_, IAudioControl& audi
     , group{group_}
 {
     // register audio
-    connect(audioSource.get(), &IAudioSource::frameAvailable, this,
-            [this](const int16_t* pcm, size_t samples, uint8_t chans, uint32_t rate) {
-                if (group.getPeersCount() <= 1) {
-                   return;
-                }
+    // KHANDAQ (calls audio, 30.11.2026): a copy of each frame, not the backend's buffer, and a new
+    // source when another microphone is chosen: before, a group call went on with the one that
+    // went, silent. A child of the call, it goes to CoreAV's thread with it.
+    const ToxCallAudio::Send send = [this](const int16_t* pcm, size_t samples, uint8_t chans,
+                                           uint32_t rate) {
+        // Gone: the group may be gone as well (ToxCallDeleter).
+        if (gone || group.getPeersCount() <= 1) {
+            return;
+        }
 
-                av->sendGroupCallAudio(group.getId(), pcm, samples, chans, rate);
-            });
-
-    connect(audioSource.get(), &IAudioSource::invalidated, this, &ToxGroupCall::onAudioSourceInvalidated);
+        av->sendGroupCallAudio(group.getId(), pcm, samples, chans, rate);
+    };
+    microphone.reset(new ToxCallAudio::Microphone(audio, send, this));
 }
 
 ToxGroupCall::~ToxGroupCall()
 {
     // disconnect all Qt connections
     clearPeers();
-}
-
-void ToxGroupCall::onAudioSourceInvalidated()
-{
-    auto newSrc = audio.makeSource();
-    connect(audioSource.get(), &IAudioSource::frameAvailable,
-            [this](const int16_t* pcm, size_t samples, uint8_t chans, uint32_t rate) {
-                if (group.getPeersCount() <= 1) {
-                   return;
-                }
-
-                av->sendGroupCallAudio(group.getId(), pcm, samples, chans, rate);
-            });
-
-    audioSource = std::move(newSrc);
-
-    connect(audioSource.get(), &IAudioSource::invalidated, this, &ToxGroupCall::onAudioSourceInvalidated);
 }
 
 
@@ -264,7 +321,7 @@ void ToxGroupCall::removePeer(ToxPk peerId)
 
 void ToxGroupCall::addPeer(ToxPk peerId)
 {
-    std::unique_ptr<IAudioSink> newSink = audio.makeSink();
+    std::unique_ptr<IAudioSink> newSink = audio.makeCallSink();
 
     QMetaObject::Connection con;
 

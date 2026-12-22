@@ -11,6 +11,8 @@ protocol ChatsTabCoordinatorDelegate: class {
     // The Air screen (phone): what used to be the other tabs.
     func chatsTabCoordinatorShowProfile(_ coordinator: ChatsTabCoordinator)
     func chatsTabCoordinatorShowSettings(_ coordinator: ChatsTabCoordinator)
+    /// KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.8): Settings > Privacy, from the empty filter Online under Nobody.
+    func chatsTabCoordinatorShowPrivacySettings(_ coordinator: ChatsTabCoordinator)
     func chatsTabCoordinator(_ coordinator: ChatsTabCoordinator, showAddContactWithAddress address: String?)
 }
 
@@ -104,6 +106,7 @@ class ChatsTabCoordinator: ActiveSessionNavigationCoordinator {
                 submanagerObjects: submanagerObjects,
                 submanagerFiles: submanagerFiles,
                 submanagerUser: submanagerUser,
+                submanagerGroups: submanagerGroups,
                 delegate: self)
 
         navigationController.popToRootViewController(animated: false)
@@ -122,6 +125,18 @@ extension ChatsTabCoordinator: ChatListControllerDelegate {
 
     func chatListController(_ controller: ChatListController, didRequestGroupInfo chat: OCTChat) {
         showGroupInfo(chat, animated: true)
+    }
+
+    func chatListController(_ controller: ChatListController, didRequestPersonInfo chat: OCTChat) {
+        showChat(chat, animated: true)
+        activeChatController()?.opensDossierOnAppear()
+    }
+
+    func chatListController(_ controller: ChatListController, didRequestNewGroupWith friend: OCTFriend) {
+        guard !friend.isInvalidated else {
+            return
+        }
+        presentCreateGroupAlert(from: controller, isPrivate: false, chosen: [friend.publicKey])
     }
 
     func chatListControllerDidRequestCreateGroup(_ controller: ChatListController) {
@@ -144,12 +159,62 @@ extension ChatsTabCoordinator: ChatListControllerDelegate {
         presentJoinGroupSheet(key: nil, from: controller)
     }
 
+    /// KHANDAQ (redesign v2, C02; on Android AirFragment.scanned): the camera of the command line. A Khandaq link goes
+    /// through the router, as every scan does (a person's or a group's card, a look's preview); an ID or a group key
+    /// comes back to the line; anything else is not Khandaq's, and the camera goes on.
+    func chatListControllerDidRequestScan(_ controller: ChatListController) {
+        let scanner = QRScannerController(theme: theme)
+        scanner.didScanStringsBlock = { [weak controller, weak scanner] codes in
+            guard let scanner = scanner else {
+                return
+            }
+            let link = codes.first { URL(string: $0).map(KhandaqLinkRouter.claims) == true }
+            let command = codes.first { code in
+                switch AirCommand.parse(code) {
+                    case .contactAddress, .groupKey:
+                        return true
+                    case .empty, .query, .partialAddress:
+                        return false
+                }
+            }
+            guard let found = link ?? command else {
+                scanner.pauseScanning = true
+                let alert = UIAlertController(title: nil, message: KhandaqLink.Message.notKhandaq.text,
+                                              preferredStyle: .alert)
+                let goOn = UIAlertAction(title: String(localized: "error_ok_button"),
+                                         style: .default) { [weak scanner] _ in
+                    scanner?.pauseScanning = false
+                }
+                alert.addAction(goOn)
+                scanner.present(alert, animated: true, completion: nil)
+                return
+            }
+            scanner.pauseScanning = true
+            controller?.dismiss(animated: true) {
+                if found == link {
+                    KhandaqLinkRouter.shared.receive(found)
+                }
+                else {
+                    controller?.takeScanned(found)
+                }
+            }
+        }
+        scanner.cancelBlock = { [weak controller] in
+            controller?.dismiss(animated: true, completion: nil)
+        }
+        controller.present(KhandaqNavigationController(rootViewController: scanner), animated: true, completion: nil)
+    }
+
     func chatListControllerDidRequestProfile(_ controller: ChatListController) {
         delegate?.chatsTabCoordinatorShowProfile(self)
     }
 
     func chatListControllerDidRequestSettings(_ controller: ChatListController) {
         delegate?.chatsTabCoordinatorShowSettings(self)
+    }
+
+    func chatListControllerDidRequestPrivacySettings(_ controller: ChatListController) {
+        delegate?.chatsTabCoordinatorShowPrivacySettings(self)
     }
 
     func chatListController(_ controller: ChatListController, didRequestAddContactWithAddress address: String?) {
@@ -179,7 +244,8 @@ extension ChatsTabCoordinator: ChatPrivateControllerDelegate {
         // (PDF, doc...) has no gallery index, so fall through to QuickLook, which previews everything.
         if let fp = dataSource as? FilePreviewControllerDataSource,
            let start = fp.galleryStartIndex(forMessageIndex: selectedIndex) {
-            let items = fp.galleryItems(myName: submanagerUser.userName() ?? "")
+            // KHANDAQ (names, docs/NAMES.md §7): your name as others see it.
+            let items = fp.galleryItems(myName: NameDisplay.clean(submanagerUser.userName()))
             if !items.isEmpty {
                 let gallery = MediaGalleryViewController(items: items, startIndex: start)
                 navigationController.present(gallery, animated: true, completion: nil)
@@ -199,6 +265,11 @@ extension ChatsTabCoordinator: ChatPrivateControllerDelegate {
     func chatPrivateControllerShowAttachments(_ controller: ChatPrivateController, forChat chat: OCTChat) {
         let attachments = ChatAttachmentsController(theme: theme, chat: chat,
                                                     submanagerObjects: submanagerObjects)
+        // KHANDAQ (redesign v2, MED-29): the gallery leaves out the rows of the tray, and names us in its viewer.
+        attachments.trayIds = { [weak controller] in controller?.trayHeldIds ?? [] }
+        attachments.ownName = NameDisplay.clean(submanagerUser.userName())
+        // A file of the person's that is not here starts coming from its item (docs/CHAT-GALLERY.md section 6, item 5).
+        attachments.submanagerFiles = submanagerFiles
         navigationController.pushViewController(attachments, animated: true)
     }
 
@@ -228,9 +299,9 @@ extension ChatsTabCoordinator: ChatPrivateControllerDelegate {
 extension ChatsTabCoordinator: FriendCardControllerDelegate {
     func friendCardControllerChangeNickname(_ controller: FriendCardController, forFriend friend: OCTFriend) {
         let title = String(localized: "nickname")
-        let defaultValue = friend.nickname
+        let defaultValue = friend.cleanName
 
-        let textController = TextEditController(theme: theme, title: title, defaultValue: defaultValue, changeTextHandler: {
+        let textController = TextEditController(theme: theme, title: title, defaultValue: defaultValue, validatesName: true, changeTextHandler: {
             [unowned self] newValue -> Void in
             self.submanagerObjects.change(friend, nickname: newValue)
 
@@ -284,12 +355,9 @@ extension ChatsTabCoordinator: ChatGroupControllerDelegate {
 }
 
 extension ChatsTabCoordinator {
-    func joinGroupFromExternal(chatIdHex: String, password: String? = nil) {
-        if let existing = existingGroupChat(for: chatIdHex), existing.groupNumber >= 0 {
-            showChat(existing, animated: true)
-            return
-        }
-
+    /// KHANDAQ (links, task 11): a group link is the join sheet in every case (docs/LINKS.md §7): a group this profile is
+    /// in shows "Open the group" there, so nothing opens without a tap. `presenter`: what is on screen.
+    func joinGroupFromExternal(chatIdHex: String, password: String? = nil, from presenter: UIViewController? = nil) {
         if password != nil {
             switch joinGroup(withChatIdHex: chatIdHex, password: password) {
                 case .joined(let chat):
@@ -302,49 +370,21 @@ extension ChatsTabCoordinator {
 
         // A group link or QR code from elsewhere: the join sheet with the key in it, so the password
         // and how joining works are said before anything is sent.
-        presentJoinGroupSheet(key: chatIdHex, from: alertPresentingController())
-    }
-}
-
-private extension ChatsTabCoordinator {
-    /// KHANDAQ (redesign stage 3, E14): the group dossier; the old settings screen opens from its
-    /// "Group settings" row.
-    func showGroupInfo(_ chat: OCTChat, animated: Bool) {
-        let dossier = AirGroupDossierController(
-                theme: theme,
-                chat: chat,
-                submanagerGroups: submanagerGroups,
-                submanagerObjects: submanagerObjects,
-                submanagerChats: submanagerChats,
-                submanagerFiles: submanagerFiles,
-                submanagerFriends: submanagerFriends)
-        dossier.onOpenFriend = { [weak self] friend in
-            guard let self = self, let chat = self.submanagerChats.getOrCreateChat(with: friend) else {
-                return
-            }
-            self.showChat(chat, animated: true)
-        }
-        navigationController.pushViewController(dossier, animated: animated)
-    }
-
-    func defaultPeerName() -> String {
-        // KHANDAQ (#15): the Tox self-name can be empty (e.g. an account created without an explicit
-        // username), in which case we used to publish the literal app name "Khandaq" as our NGC peer
-        // name, so every group member saw "Khandaq" and messages were attributed to "Khandaq"
-        // instead of the real profile. Fall back to the active profile name before the app name.
-        return GroupJoinHelper.peerName(userName: submanagerUser.userName(),
-                                        profileName: UserDefaultsManager().lastActiveProfile)
+        presentJoinGroupSheet(key: chatIdHex, from: presenter ?? alertPresentingController())
     }
 
     /// KHANDAQ (redesign stage 3, E15): "New group" as a sheet the height of the screen: the name, who can
     /// join, the contacts to invite, then "Create group". Who can join is chosen on the sheet, so both
     /// entries of the old menu open the same sheet with their choice preselected. A password is set later
     /// in the group settings: everyone invited would need it too.
-    func presentCreateGroupAlert(from controller: UIViewController, isPrivate: Bool) {
+    /// KHANDAQ (X-1, docs/MESSAGE-MENU.md section 5.1): `chosen`, the keys of the contacts chosen when it opens (To new
+    /// group of a contact's row).
+    func presentCreateGroupAlert(from controller: UIViewController, isPrivate: Bool, chosen: [String] = []) {
         submanagerGroups.setGroupBackgroundWorkPaused(true)
 
         let candidates = AirInviteCandidates.load(from: submanagerObjects, memberKeys: [])
-        let newGroup = AirNewGroupController(candidates: candidates, inviteOnly: isPrivate)
+        let newGroup = AirNewGroupController(candidates: candidates, inviteOnly: isPrivate, chosen: chosen,
+                                             submanagerObjects: submanagerObjects)
         let navigation = PortraitNavigationController(rootViewController: newGroup)
         newGroup.onCancel = { [weak self, weak navigation] in
             self?.submanagerGroups.setGroupBackgroundWorkPaused(false)
@@ -371,6 +411,41 @@ private extension ChatsTabCoordinator {
         // Swiping the sheet away is a cancel too.
         navigation.presentationController?.delegate = newGroup
         controller.present(navigation, animated: true, completion: nil)
+    }
+}
+
+private extension ChatsTabCoordinator {
+    /// KHANDAQ (redesign stage 3, E14): the group dossier; the old settings screen opens from its
+    /// "Group settings" row.
+    func showGroupInfo(_ chat: OCTChat, animated: Bool) {
+        let dossier = AirGroupDossierController(
+                theme: theme,
+                chat: chat,
+                submanagerGroups: submanagerGroups,
+                submanagerObjects: submanagerObjects,
+                submanagerChats: submanagerChats,
+                submanagerFiles: submanagerFiles,
+                submanagerFriends: submanagerFriends)
+        dossier.onOpenFriend = { [weak self] friend in
+            guard let self = self, let chat = self.submanagerChats.getOrCreateChat(with: friend) else {
+                return
+            }
+            self.showChat(chat, animated: true)
+        }
+        // KHANDAQ (redesign v2, MED-29): Show in chat of the gallery opened from the dossier.
+        dossier.onOpenChat = { [weak self] chat in
+            self?.showChat(chat, animated: true)
+        }
+        navigationController.pushViewController(dossier, animated: animated)
+    }
+
+    func defaultPeerName() -> String {
+        // KHANDAQ (#15): the Tox self-name can be empty (e.g. an account created without an explicit
+        // username), in which case we used to publish the literal app name "Khandaq" as our NGC peer
+        // name, so every group member saw "Khandaq" and messages were attributed to "Khandaq"
+        // instead of the real profile. Fall back to the active profile name before the app name.
+        return GroupJoinHelper.peerName(userName: submanagerUser.userName(), // names: raw (the name toxcore announces, §3.5)
+                                        profileName: UserDefaultsManager().lastActiveProfile)
     }
 
     func createGroupAndOpen(isPrivate: Bool, groupName: String, password: String?, inviteFriends: [OCTFriend] = []) {
@@ -513,7 +588,7 @@ private extension ChatsTabCoordinator {
             controller?.dismiss(animated: true, completion: nil)
         }
 
-        let scannerNavCon = UINavigationController(rootViewController: scanner)
+        let scannerNavCon = KhandaqNavigationController(rootViewController: scanner)
         controller.present(scannerNavCon, animated: true, completion: nil)
     }
 

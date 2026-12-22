@@ -66,6 +66,16 @@ enum AirToxId {
         return check[0] == bytes[bytes.count - 2] && check[1] == bytes[bytes.count - 1]
     }
 
+    /// Whether toxcore takes the key of an ID (CNT-13): the last of its 32 bytes is under 0x80 (crypto_core.c,
+    /// public_key_valid). A key with that bit set never comes from a key pair, and toxcore refuses a request to it with
+    /// the error of a failed check (Messenger.c, m_addfriend), so the check alone cannot tell.
+    static func keyUsable(_ hex: String) -> Bool {
+        guard hex.count >= keyLength, let byte = bytes(String(hex.prefix(keyLength)))?.last else {
+            return false
+        }
+        return byte < 0x80
+    }
+
     /// What the command line holds when it reads as an ID: a run of 12 or more hex characters and
     /// nothing else (spaces, line breaks and a "tox:" prefix aside). Nil for names and sentences.
     static func commandCandidate(_ raw: String) -> String? {
@@ -114,66 +124,14 @@ enum AirToxId {
     }
 }
 
-/// KHANDAQ (ideas 1): a link that adds someone, opened in Khandaq from another app: tox:<ID> (what the QR
-/// code of the desktop holds), tox://<ID>, or khandaq://add?id=<ID>. New contact opens with the ID and
-/// checks it there, as it does for an ID from the command line.
-enum AirContactLink {
-    /// Whether `url` is such a link, whatever it holds: one with no ID in it is still not a file to share.
-    static func matches(_ url: URL) -> Bool {
-        switch url.scheme?.lowercased() {
-            case "tox"?:
-                return true
-            case "khandaq"?:
-                return url.host?.lowercased() == "add"
-            default:
-                return false
-        }
-    }
-
-    /// The ID the link holds, read as the command line reads one (AirToxId.commandCandidate): 12 to 76 hex
-    /// characters, upper case, so a link cut short opens New contact saying what is missing. Nil for a link
-    /// that holds anything else, and for any other link.
-    static func address(from url: URL) -> String? {
-        guard matches(url) else {
-            return nil
-        }
-        let payload: String?
-        if url.scheme?.lowercased() == "tox" {
-            payload = toxPayload(url)
-        }
-        else {
-            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            payload = items.first { $0.name.lowercased() == "id" }?.value
-        }
-        return payload.flatMap { AirToxId.commandCandidate($0) }
-    }
-
-    /// What follows "tox:" or "tox://", up to a query or a fragment, without a closing slash.
-    private static func toxPayload(_ url: URL) -> String? {
-        let text = url.absoluteString
-        guard let colon = text.firstIndex(of: ":") else {
-            return nil
-        }
-        var payload = String(text[text.index(after: colon)...])
-        if payload.hasPrefix("//") {
-            payload.removeFirst(2)
-        }
-        if let end = payload.firstIndex(where: { $0 == "?" || $0 == "#" }) {
-            payload = String(payload[..<end])
-        }
-        while payload.hasSuffix("/") {
-            payload.removeLast()
-        }
-        return payload.removingPercentEncoding ?? payload
-    }
-}
-
 /// The verdict under the ID field, in the order it is decided.
 enum AirIdVerdict: Equatable {
     case empty
     /// Characters still missing.
     case partial(left: Int)
     case badCheck
+    /// The check holds but toxcore refuses the key (its last byte is 0x80 or more): the ID is not valid.
+    case badKey
     case own
     /// Already in contacts (also one whose request is still on its way): "Open chat" instead of sending.
     case contact(publicKey: String)
@@ -219,6 +177,9 @@ enum AirIdVerdict: Equatable {
         guard AirToxId.checkMatches(hex) else {
             return .badCheck
         }
+        guard AirToxId.keyUsable(hex) else {
+            return .badKey
+        }
         let key = String(hex.prefix(AirToxId.keyLength))
         if key == AirToxId.clean(ownAddress).prefix(AirToxId.keyLength) {
             return .own
@@ -233,6 +194,94 @@ enum AirIdVerdict: Equatable {
             return .blocked(address: hex)
         }
         return .ok(address: hex)
+    }
+}
+
+/// KHANDAQ (29.11.2026, DESIGN-contact-ids.md §3): what New contact says of exactly 64 hex characters, a key and not an
+/// ID, in place of "12 characters left": the first of these that holds. The ruler stays as it is, and 64 characters
+/// never go as a request.
+enum AirKeyLine: Equatable {
+    /// The key of your ID, or your own key in one of your groups.
+    case own
+    /// A contact: their key, or the key in a group of a member who is a contact. `name` as the list shows them.
+    case contact(publicKey: String, name: String)
+    /// A member of one of your groups who is not a contact; `waiting` while an offer to them waits for them to be back.
+    case member(AirGroupMemberMatch, waiting: Bool)
+    /// Nobody you know.
+    case unknown
+
+    /// The line for `key`, nil unless it is exactly 64 hex characters.
+    static func of(key: String,
+                   isOwn: (String) -> Bool,
+                   contact: (String) -> (publicKey: String, name: String)?,
+                   member: (String) -> AirGroupMemberMatch?,
+                   isWaiting: (AirGroupMemberMatch) -> Bool) -> AirKeyLine? {
+        guard key.count == AirToxId.keyLength, key.allSatisfy({ $0.isHexDigit }) else {
+            return nil
+        }
+        let key = key.uppercased()
+        if isOwn(key) {
+            return .own
+        }
+        if let found = contact(key) {
+            return .contact(publicKey: found.publicKey, name: found.name)
+        }
+        if let match = member(key) {
+            return .member(match, waiting: isWaiting(match))
+        }
+        return .unknown
+    }
+
+    var text: String {
+        switch self {
+            case .own:
+                return String(localized: "air_nc_key_own")
+            case .contact(_, let name):
+                return String(localized: "air_nc_key_contact_format", NameDisplay.isolate(name))
+            case .member(let match, let waiting):
+                return waiting ? AirGroupContactOffer.waitingText(name: match.name, groupName: match.groupName) : match.title
+            case .unknown:
+                return String(localized: "air_nc_key_unknown")
+        }
+    }
+
+    /// What the link under the line does, when there is one.
+    var link: String? {
+        switch self {
+            case .contact:
+                return String(localized: "air_group_open_chat")
+            case .member(_, false):
+                return String(localized: "air_cmd_member_note")
+            case .own, .member, .unknown:
+                return nil
+        }
+    }
+}
+
+/// KHANDAQ (29.11.2026, DESIGN-contact-ids.md §2): what Copy on a contact puts. Their whole ID once it is known (their
+/// packet 161, the ID they were added by, the exchange of a group); until then their key, with the line that says the ID
+/// is to come. The QR code and the key check stay on the key.
+struct AirContactCopy: Equatable {
+    /// The 76 characters of the ID, or the 64 of the key.
+    let text: String
+    let button: String
+    let done: String
+    /// Beside "Copy key" only.
+    let note: String?
+
+    static func of(address: String?, publicKey: String) -> AirContactCopy {
+        let id = AirToxId.clean(address ?? "")
+        if id.count == AirToxId.length, AirToxId.checkMatches(id),
+           id.prefix(AirToxId.keyLength) == AirToxId.clean(publicKey).prefix(AirToxId.keyLength) {
+            return AirContactCopy(text: id,
+                                  button: String(localized: "group_member_action_copy_id"),
+                                  done: String(localized: "group_member_action_copy_done"),
+                                  note: nil)
+        }
+        return AirContactCopy(text: publicKey.uppercased(),
+                              button: String(localized: "air_dossier_copy_key"),
+                              done: String(localized: "air_dossier_key_copied"),
+                              note: String(localized: "air_dossier_full_id_note"))
     }
 }
 

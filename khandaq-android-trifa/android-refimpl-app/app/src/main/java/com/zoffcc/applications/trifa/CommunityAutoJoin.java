@@ -1,9 +1,14 @@
 package com.zoffcc.applications.trifa;
 
+import android.content.Context;
 import android.util.Log;
 
+import org.khandaq.messenger.BuildConfig;
+
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * KHANDAQ (0.2.57, SPEC-community part B): what the app does for Khandaq Community, by the rules of
@@ -29,6 +34,10 @@ final class CommunityAutoJoin
      * profile import, a logout and login) stops at its next step and does not hold up the join of this one.
      */
     private static final AtomicInteger JOINING_SESSION = new AtomicInteger(NO_SESSION);
+    /** KHANDAQ (task 32): the key of the mark of Got it last read or set true (hintSeen); another profile's misses. */
+    private static final AtomicReference<String> CARD_SEEN = new AtomicReference<>(null);
+    /** KHANDAQ (QA, 05.12.2026): whether the log said once that a QA profile stays out (qaKeepsOut). */
+    private static final AtomicBoolean QA_KEPT_OUT_LOGGED = new AtomicBoolean(false);
 
     /**
      * Khandaq Community refused us as full (waitForRoom): the tox session of the last refusal, how many came in a row
@@ -88,6 +97,17 @@ final class CommunityAutoJoin
     {
         // Not the person's profile (#244): a stand-in identity joins nothing and marks nothing.
         if ((TrifaToxService.orma == null) || !sessionGoesOn(session) || MainActivity.identity_load_blocked)
+        {
+            return;
+        }
+        // KHANDAQ (QA, 05.12.2026): a test profile of a debug build stays out, before any mark is read or written.
+        if (qaKeepsOut())
+        {
+            return;
+        }
+        // KHANDAQ (task 18, A9; docs/DESIGN-spaces.md 8): the second space never joins a public group by itself, where
+        // its ID would stand beside the main space's from one address.
+        if (Spaces.secondLive())
         {
             return;
         }
@@ -271,26 +291,29 @@ final class CommunityAutoJoin
      * row after the profile was imported or restored again. False for any other group, and while the profile's Tox
      * ID is not known.
      */
-    static boolean mutesNewRow(final String groupId)
+    static long mutesNewRow(final String groupId)
     {
         if (!KhandaqCommunity.isCommunity(groupId))
         {
-            return false;
+            return 0L;
         }
         try
         {
             final KhandaqCommunity.Store store = profileStore();
-            return (store != null) && KhandaqCommunity.mutesNewRow(groupId, store);
+            return (store == null) ? 0L : KhandaqCommunity.mutesNewRow(groupId, store, ChatMute.nowSec());
         }
         catch (Throwable e)
         {
             Log.w(TAG, "new_row:EE:" + e.getMessage());
-            return false;
+            return 0L;
         }
     }
 
-    /** The person turned the notifications of a group off or on: Khandaq Community's switch stays with the profile. */
-    static void noteSoundChoice(final String groupId, final boolean muted)
+    /**
+     * The person muted a group, for a time or for good, or unmuted it: Khandaq Community's choice stays with the
+     * profile (KHANDAQ sounds v2, 30.11: as its muted_until).
+     */
+    static void noteSoundChoice(final String groupId, final long mutedUntil)
     {
         if (!KhandaqCommunity.isCommunity(groupId))
         {
@@ -299,9 +322,11 @@ final class CommunityAutoJoin
         try
         {
             final KhandaqCommunity.Store store = profileStore();
-            if ((store != null) && KhandaqCommunity.noteSoundChoice(store, groupId, muted))
+            if ((store != null) && KhandaqCommunity.noteSoundChoice(store, groupId, mutedUntil))
             {
-                NetworkDiagnosticsLog.log("community", muted ? "sound: off by the person" : "sound: on by the person");
+                NetworkDiagnosticsLog.log("community", (mutedUntil <= 0L) ? "sound: on by the person"
+                                                       : ChatMute.isForever(mutedUntil) ? "sound: off by the person"
+                                                       : "sound: off for a time by the person");
             }
         }
         catch (Throwable e)
@@ -332,11 +357,31 @@ final class CommunityAutoJoin
         }
     }
 
+    /**
+     * KHANDAQ (QA, 05.12.2026): KhandaqCommunity.qaKeepsOut for this build and this app's files. BuildConfig.DEBUG is
+     * false in a release build, which then never looks at the file. Said once in the log.
+     */
+    private static boolean qaKeepsOut()
+    {
+        final Context context = (MainActivity.context_s != null) ? MainActivity.context_s : MainActivity.tox_service_fg;
+        final boolean out = KhandaqCommunity.qaKeepsOut(BuildConfig.DEBUG,
+                                                        (context == null) ? null : context.getFilesDir());
+        if (out && !QA_KEPT_OUT_LOGGED.getAndSet(true))
+        {
+            Log.i(TAG, "qa_no_community: a debug build without " + KhandaqCommunity.QA_JOIN_COMMUNITY_FILE
+                       + " (or with " + KhandaqCommunity.QA_NO_COMMUNITY_FILE
+                       + "), Khandaq Community is not joined by itself");
+            NetworkDiagnosticsLog.log("community", "QA: kept out (debug build)");
+        }
+        return out;
+    }
+
     /** QA only (QaGroupBroadcastReceiver, debug builds): the running profile's marks are removed. */
     static void qaForgetMarks()
     {
         for (final String mark : new String[]{KhandaqCommunity.MARK_AUTO_JOIN_DONE, KhandaqCommunity.MARK_LEFT,
-                                              KhandaqCommunity.MARK_MUTED, KhandaqCommunity.MARK_SOUND_RESTORED})
+                                              KhandaqCommunity.MARK_MUTED, KhandaqCommunity.MARK_SOUND_RESTORED,
+                                              KhandaqCommunity.MARK_HINT_SEEN})
         {
             final String key = KhandaqCommunity.markKey(mark, TRIFAGlobals.global_my_toxid);
             if (key != null)
@@ -344,6 +389,8 @@ final class CommunityAutoJoin
                 HelperGeneric.del_g_opts(key);
             }
         }
+        // KHANDAQ (task 32): the card of the Community shows again at its next open.
+        CARD_SEEN.set(null);
     }
 
     /** The profile is in the group: toxcore has it, from a join by hand or an earlier one. */
@@ -417,6 +464,104 @@ final class CommunityAutoJoin
         }
     }
 
+    /**
+     * KHANDAQ (sounds v2, 30.11): the kept muted_until of a mark: MARK_SET (every version's mute for good) is FOREVER,
+     * a number is the time, anything else none.
+     */
+    static long keptMutedUntilOf(final String mark)
+    {
+        if (mark == null)
+        {
+            return 0L;
+        }
+        if (MARK_SET.equals(mark))
+        {
+            return ChatMute.FOREVER;
+        }
+        try
+        {
+            return Math.max(0L, Long.parseLong(mark.trim()));
+        }
+        catch (NumberFormatException e)
+        {
+            return 0L;
+        }
+    }
+
+    /** The mark of a muted_until: null for 0, MARK_SET for good (so an earlier version reads it), else the number. */
+    static String markOfMutedUntil(final long mutedUntil)
+    {
+        if (mutedUntil <= 0L)
+        {
+            return null;
+        }
+        return ChatMute.isForever(mutedUntil) ? MARK_SET : Long.toString(mutedUntil);
+    }
+
+    /**
+     * KHANDAQ (task 32, docs/COMMUNITY-HINT.md section 6; PROFILE-BACKUP.md section 6, rule 11): a profile a restore
+     * writes is not a new one. Khandaq Community is among its groups when it was there (the save holds them), and it is
+     * never joined by itself, so a person who left it or deleted it is not put back in; and the lift of the mute of the
+     * auto-join of 0.2.57 (KhandaqCommunity.restoreSoundOnce) never runs on it. Sets autoJoinDone and soundRestored
+     * under the restored profile's own public key ({@code ownPublicKey}), in the database the restore writes (orma
+     * while it builds), and hintSeen when the backup carries Got it on the card of the Community ({@code hintSeen},
+     * docs/COMMUNITY-HINT.md rule 9). False, writing nothing, when the key is not one.
+     */
+    static boolean markRestored(final String ownPublicKey, final boolean hintSeen)
+    {
+        final String doneKey = KhandaqCommunity.markKey(KhandaqCommunity.MARK_AUTO_JOIN_DONE, ownPublicKey);
+        final String soundKey = KhandaqCommunity.markKey(KhandaqCommunity.MARK_SOUND_RESTORED, ownPublicKey);
+        final String hintKey = KhandaqCommunity.markKey(KhandaqCommunity.MARK_HINT_SEEN, ownPublicKey);
+        if ((doneKey == null) || (soundKey == null) || (hintKey == null))
+        {
+            return false;
+        }
+        HelperGeneric.set_g_opts(doneKey, MARK_SET);
+        HelperGeneric.set_g_opts(soundKey, MARK_SET);
+        if (hintSeen)
+        {
+            HelperGeneric.set_g_opts(hintKey, MARK_SET);
+        }
+        return true;
+    }
+
+    /**
+     * KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 7): the mark of Got it on the card at the top of the Community's
+     * chat, of the profile now running; false while its Tox ID is not known. Once it was read true it stays so for the
+     * profile (CARD_SEEN), so the chat's every refresh reads the database once at most.
+     */
+    static boolean hintSeen()
+    {
+        final String key = KhandaqCommunity.markKey(KhandaqCommunity.MARK_HINT_SEEN, TRIFAGlobals.global_my_toxid);
+        if (key == null)
+        {
+            return false;
+        }
+        if (key.equals(CARD_SEEN.get()))
+        {
+            return true;
+        }
+        if (MARK_SET.equals(HelperGeneric.get_g_opts(key)))
+        {
+            CARD_SEEN.set(key);
+            return true;
+        }
+        return false;
+    }
+
+    /** Got it: the card never shows again in the profile now running. False when its Tox ID is not known yet. */
+    static boolean dismissHint()
+    {
+        final String key = KhandaqCommunity.markKey(KhandaqCommunity.MARK_HINT_SEEN, TRIFAGlobals.global_my_toxid);
+        if (key == null)
+        {
+            return false;
+        }
+        HelperGeneric.set_g_opts(key, MARK_SET);
+        CARD_SEEN.set(key);
+        return true;
+    }
+
     /** The marks of the profile now running, or null while its Tox ID is not known. */
     private static KhandaqCommunity.Store profileStore()
     {
@@ -462,21 +607,22 @@ final class CommunityAutoJoin
             }
 
             @Override
-            public boolean keptMuted()
+            public long keptMutedUntil()
             {
-                return MARK_SET.equals(HelperGeneric.get_g_opts(mutedKey));
+                return keptMutedUntilOf(HelperGeneric.get_g_opts(mutedKey));
             }
 
             @Override
-            public void keepMuted(final boolean muted)
+            public void keepMutedUntil(final long mutedUntil)
             {
-                if (muted)
+                final String value = markOfMutedUntil(mutedUntil);
+                if (value == null)
                 {
-                    HelperGeneric.set_g_opts(mutedKey, MARK_SET);
+                    HelperGeneric.del_g_opts(mutedKey);
                 }
                 else
                 {
-                    HelperGeneric.del_g_opts(mutedKey);
+                    HelperGeneric.set_g_opts(mutedKey, value);
                 }
             }
 
@@ -495,14 +641,14 @@ final class CommunityAutoJoin
             @Override
             public void unmute(final String chatId)
             {
-                // The group's own notification switch, the one its dossier turns (AirGroupDossierActivity.setMuted).
-                TrifaToxService.orma.updateGroupDB().group_identifierEq(chatId.toLowerCase(Locale.ROOT)).
-                        notification_silent(false).execute();
-                // KHANDAQ (0.2.64): and the copy of it the push preview handler reads.
-                PushPreviewPeers.refreshMutedChats();
-                // KHANDAQ (0.2.69, group message wakes): and our 190/03 sets, which leave a muted group out.
-                PushPreviewPeers.wakeSetsChanged();
-                AirRepository.requestRefresh();
+                // KHANDAQ (sounds v2, 30.11): the group's mute, the one its dossier sets, lifted only when it is for
+                // good: muted_until at FOREVER, or the old switch alone, as a row from before the conversion has it.
+                final String id = chatId.toLowerCase(Locale.ROOT);
+                TrifaToxService.orma.updateGroupDB().group_identifierEq(id).muted_untilGe(ChatMute.FOREVER).
+                        muted_until(0L).notification_silent(false).execute();
+                TrifaToxService.orma.updateGroupDB().group_identifierEq(id).muted_untilEq(0L).
+                        notification_silentEq(true).notification_silent(false).execute();
+                ChatMuteStore.changed(ChatMuteStore.Kind.GROUP);
             }
         };
     }

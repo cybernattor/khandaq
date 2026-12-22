@@ -64,6 +64,15 @@ android {
     }
 
     sourceSets {
+        // KHANDAQ (task 25, batch 0): our words whose first strong letter is Latin, with a right-to-left mark in front,
+        // for the right-to-left languages (tools/app-languages/android_our_words_direction.py writes them); a build
+        // type's resources win over main's, so every APK takes them and the translation files hold no mark.
+        debug {
+            res.srcDirs += ['src/ourwords/res']
+        }
+        release {
+            res.srcDirs += ['src/ourwords/res']
+        }
         main {
             jniLibs.srcDirs = ['nativelibs']
             java {
@@ -84,6 +93,12 @@ android {
                 exclude 'com/zoffcc/applications/trifa/StartExportImportTest.java'
                 exclude 'com/zoffcc/applications/trifa/StartMainActivityWrapperTest.java'
             }
+            // KHANDAQ (task 18, A1): the shared vectors of the lock (spaces_vectors.json), read by
+            // LockCryptoNativeTest from the test APK's assets, from where every client reads them.
+            assets.srcDirs += ['../../../tools/spaces']
+            // KHANDAQ (PRF-02): the backups the clients' own writers made (made_by_clients.json), built into the
+            // device's own database by BackupRestoreDeviceTest.
+            assets.srcDirs += ['../../../tools/profile-backup']
         }
     }
 
@@ -92,6 +107,10 @@ android {
         //
         doNotStrip "*/armeabi-v7a/*.so"
         doNotStrip "*/arm64-v8a/*.so"
+        // KHANDAQ (05.12.2026): the emulator slices of the pinned library go in as SHA256SUMS.txt pins them
+        // too (native_pins.gradle compares the packaged bytes).
+        doNotStrip "*/x86/libjni-c-toxcore.so"
+        doNotStrip "*/x86_64/libjni-c-toxcore.so"
         //
         pickFirst 'lib/arm64-v8a/libjni-c-toxcore.so'
         //
@@ -239,9 +258,10 @@ android {
     //
     // abortOnError MUST be true. The tempting recipe — leave it false and just mark the security
     // checks fatal — does not work: AndroidLintTextOutputTask returns early whenever abortOnError is
-    // false, so the release stays non-blocking however the severities are set. Security-only-ness
-    // comes from app/lint.xml instead, which demotes every category to warning and promotes Security
-    // to fatal. With nothing else able to reach Error, abortOnError = true is provably security-only.
+    // false, so the release stays non-blocking however the severities are set. What it blocks on comes
+    // from app/lint.xml instead, which demotes every category to warning and promotes Security to
+    // fatal, and the two API checks (21.12.2026). With nothing else able to reach Error,
+    // abortOnError = true is provably no more than that.
     lint {
         checkReleaseBuilds = true
         abortOnError = true
@@ -276,8 +296,23 @@ android {
         includeInBundle = false
     }
 
+    // KHANDAQ (21.12.2026): the language is chosen in the app, and out of a bundle split by language Google Play gives
+    // a phone only the languages of its own settings: on Android 8 to 12 an English phone kept its English words when
+    // Russian was chosen. Every phone gets every language (docs/APP-LANGUAGES.md, 5, the gate).
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     testOptions {
         unitTests {
+            // KHANDAQ (14.12.2026): one test JVM runs every unit test, and by YourPhotoTest about 448 MB stay live
+            // (Robolectric on six SDK levels). Gradle's default heap of 512 MB left no room for the photo ladder's
+            // peak (57 MB on a noisy 2560x1920 picture), so the whole suite failed there; with 1 GB it passes.
+            all {
+                maxHeapSize = "1g"
+            }
         }
     }
 
@@ -301,15 +336,12 @@ android {
         minSdkVersion 26
         //noinspection OldTargetApi
         targetSdkVersion 36
-        versionCode 10660
-        versionName "0.2.78"
+        versionCode 11020
+        versionName "0.2.119"
 
-        // KHANDAQ (#248): ship exactly the four languages we actually maintain. The upstream tree
-        // carries ~28 more locale folders inherited from TRIfA, most of them a few dozen strings
-        // deep — a German or French phone would have landed on a mostly-English screen sprinkled
-        // with stray translations. Dropping them makes "unsupported system language" fall back to
-        // English cleanly (and shrinks the APK).
-        resConfigs "en", "ru", "ar", "zh-rCN"
+        // KHANDAQ (#248, task 25): the APK keeps exactly the translations of the languages Android offers:
+        // resConfigs comes from languages.gradle (applied below), which tools/app-languages/gen_language_lists.py
+        // writes from offered.json. A phone in another language reads English, not a few stray translations.
 
         renderscriptTargetApi 21
         renderscriptSupportModeEnabled true
@@ -500,6 +532,13 @@ dependencies {
     implementation platform('com.google.firebase:firebase-bom:33.7.0')
     implementation 'com.google.firebase:firebase-messaging'
     implementation 'com.google.android.gms:play-services-base:18.5.0'
+    // KHANDAQ (links, task 11): the Play install referrer carries an invitation link through the install
+    // (docs/LINKS.md §9.1); read once on the first start. No dependencies of its own; pinned in witness.gradle.
+    implementation 'com.android.installreferrer:installreferrer:2.2'
+    // KHANDAQ (task 15, owner 3 December 2026): Play's own answer for this device and its in-app update flows
+    // (docs/UPDATES.md section 13). Pinned exactly; it brings com.google.android.play:core-common 2.0.3, and
+    // play-services-basement and play-services-tasks, which the app has already through Firebase.
+    implementation 'com.google.android.play:app-update:2.1.0'
     //noinspection GradleDependency
     implementation 'id.zelory:compressor:2.1.1'
     kapt 'com.github.zoff99:pkgs_hotchemiPermissionsdispatcher-processor:3.2.0'
@@ -540,3 +579,9 @@ dependencies {
 project.extensions.extraProperties['noWitness'] = 'android:sdk:platforms,caches:transforms-4'
 
 apply from: 'gradle_witness_ng.gradle'
+// KHANDAQ (05.12.2026): every APK carries the libjni-c-toxcore.so of nativelibs/SHA256SUMS.txt, or the build fails.
+apply from: 'native_pins.gradle'
+// KHANDAQ (task 25): resConfigs of the offered languages (docs/APP-LANGUAGES.md, 5, the gate).
+apply from: 'languages.gradle'
+// KHANDAQ (21.12.2026): testOldAndroid, the app's screens on the older versions of Android, a gate of every release.
+apply from: 'old_android.gradle'

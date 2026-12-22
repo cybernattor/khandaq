@@ -20,13 +20,18 @@
 #include "message.h"
 #include "friend.h"
 #include "src/core/core.h"
+#include "src/model/air/airforward.h"
 #include "src/model/air/airmodel.h"
 
+#include <algorithm>
 #include <cassert>
+#include <utility>
 
 namespace {
     /** The least room the first part keeps for the words of a reply: one UTF-8 character. */
     constexpr uint64_t replyWordsRoom = 4;
+    /** How far ahead of the clock a last stamp may be and still be followed (Air::EntryStamps). */
+    constexpr qint64 entryStampLeadMs = 1000;
 
     QStringList splitMessage(const QString& message, uint64_t maxLength)
     {
@@ -118,7 +123,9 @@ std::vector<Message> MessageProcessor::processOutgoingMessage(bool isAction, QSt
 
     ret.reserve(splitMsgs.size());
 
-    QDateTime timestamp = QDateTime::currentDateTime();
+    // The parts of one text share its date, as they did; two texts written within one millisecond
+    // do not (Air::EntryStamps).
+    QDateTime timestamp = stamps.nextNow();
     std::transform(splitMsgs.begin(), splitMsgs.end(), std::back_inserter(ret),
                    [&](const QString& part) {
                        Message message;
@@ -135,12 +142,49 @@ std::vector<Message> MessageProcessor::processOutgoingMessage(bool isAction, QSt
     return ret;
 }
 
+qint64 Air::EntryStamps::next(qint64 nowMs)
+{
+    const bool followLast = last >= nowMs && last - nowMs < entryStampLeadMs;
+    last = followLast ? last + 1 : nowMs;
+    return last;
+}
+
+QDateTime Air::EntryStamps::nextNow()
+{
+    const qint64 nowMs = clock ? clock() : QDateTime::currentMSecsSinceEpoch();
+    return QDateTime::fromMSecsSinceEpoch(next(nowMs));
+}
+
+void Air::EntryStamps::setClock(std::function<qint64()> now)
+{
+    clock = std::move(now);
+}
+
+qint64 Air::shownTimeMs(bool ours, qint64 sentMs, qint64 arrivedMs)
+{
+    const qint64 sent = std::max<qint64>(0, sentMs);
+    const qint64 came = std::max<qint64>(0, arrivedMs);
+    if (ours || came == 0) {
+        return sent > 0 ? sent : came;
+    }
+    return sent > 0 ? std::min(sent, came) : came;
+}
+
+QDateTime shownTime(const Message& message)
+{
+    if (!message.sentAt.isValid() || !message.timestamp.isValid()
+        || message.sentAt >= message.timestamp) {
+        return message.timestamp;
+    }
+    return message.sentAt;
+}
+
 /**
  * @brief Converts an incoming message into a sanitized Message
  */
 Message MessageProcessor::processIncomingCoreMessage(bool isAction, QString const& message)
 {
-    QDateTime timestamp = QDateTime::currentDateTime();
+    QDateTime timestamp = stamps.nextNow();
     auto ret = Message{};
     ret.isAction = isAction;
     ret.content = message;
@@ -151,7 +195,14 @@ Message MessageProcessor::processIncomingCoreMessage(bool isAction, QString cons
         auto sanitizedNameMention = sharedParams.getSanitizedNameMention();
         auto pubKeyMention = sharedParams.getPublicKeyMention();
         // Only the words the author wrote count: a reply's header and quote name whom it answers.
-        const int ownStart = Air::ownWordsStart(ret.content);
+        // KHANDAQ (15.12.2026, inbox #171): and the header lines of a forward name whom it came
+        // from: the line of a forwarded file that named us took the fill of a mention, and so stood
+        // apart from its picture in a group.
+        int ownStart = Air::ownWordsStart(ret.content);
+        const Air::ForwardHeaders forward = Air::forwardLineHeaders(ret.content.mid(ownStart));
+        if (!forward.said.isEmpty()) {
+            ownStart += forward.bodyStart;
+        }
         const QString ownWords = ret.content.mid(ownStart);
 
         for (auto const& mention : {nameMention, sanitizedNameMention, pubKeyMention}) {
@@ -186,7 +237,7 @@ Message MessageProcessor::processIncomingExtMessage(const QString& content)
     // intelligent anyways
     assert(detectingMentions == false);
     auto message = Message();
-    message.timestamp = QDateTime::currentDateTime();
+    message.timestamp = stamps.nextNow();
     message.content = content;
     message.extensionSet |= ExtensionType::messages;
 

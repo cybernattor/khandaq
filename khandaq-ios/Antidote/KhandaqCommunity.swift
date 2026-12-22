@@ -18,6 +18,13 @@ protocol KhandaqCommunityMarks: AnyObject {
     func setCommunityLeft() -> Bool
 }
 
+/// KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 7): the mark of Got it on the card of Khandaq Community, kept with
+/// the profile (AirLocalStore, in air-local.json). It only ever becomes true.
+protocol CommunityHintMarks: AnyObject {
+    var communityHintSeen: Bool { get }
+    func setCommunityHintSeen()
+}
+
 /// KHANDAQ (0.2.57): Khandaq Community, the official group of the app (SPEC-community, part B). Every profile
 /// joins it once by itself, and never again once the person has left it. Since 0.2.60 the group is heard like
 /// any other (owner, 2026-11-18: people missed it); 0.2.57-0.2.59 muted it on the join. Wherever a group's name shows
@@ -120,7 +127,8 @@ enum KhandaqCommunity {
 
     /// restoreSound for this session's profile, at every start and connection until it is done.
     @discardableResult
-    static func restoreSoundIfDue(manager: OCTManager, marks: KhandaqCommunityMarks = AirLocalStore.shared) -> Bool {
+    static func restoreSoundIfDue(manager: OCTManager, marks: KhandaqCommunityMarks = AirLocalStore.shared,
+                                  store: AirLocalStore = .shared) -> Bool {
         let unmuted = restoreSound(marks: marks,
                                    chat: { () -> OCTChat? in
                                        let chats = manager.objects.chats(predicate: NSPredicate(format: "isGroup == YES AND groupChatIdHex ==[c] %@", chatIdHex))
@@ -129,12 +137,24 @@ enum KhandaqCommunity {
                                        }
                                        return nil
                                    },
-                                   isSilent: { $0.groupNotificationsSilent },
-                                   unmute: { manager.groups.setGroupNotificationsSilent(false, for: $0) })
+                                   store: store,
+                                   groups: manager.groups)
         if unmuted {
             log("Community: its sound is on again; the join of an earlier version had turned it off")
         }
         return unmuted
+    }
+
+    /// KHANDAQ (mute for a time, 30.11.2026): restoreSound over the group's muted_until (docs/SOUNDS.md, rule 11): it
+    /// lifts only a mute for good (muted_until >= FOREVER, or the old switch where no muted_until was written yet),
+    /// the kind the auto-join of 0.2.57 to 0.2.59 left, and never a mute for a time: only the person sets one.
+    @discardableResult
+    static func restoreSound(marks: KhandaqCommunityMarks, chat: () -> OCTChat?, store: AirLocalStore,
+                             groups: OCTSubmanagerGroups?) -> Bool {
+        return restoreSound(marks: marks,
+                            chat: chat,
+                            isSilent: { ChatMute.isForever(ChatNotifications.mutedUntil(of: $0, store: store)) },
+                            unmute: { ChatNotifications.setMutedUntil(0, for: $0, groups: groups, store: store) })
     }
 
     /// A group was left (item 3): when it is Khandaq Community it is never joined by itself again, however it
@@ -171,7 +191,7 @@ enum KhandaqCommunity {
     @discardableResult
     static func autoJoinIfDue(manager: OCTManager, marks: KhandaqCommunityMarks = AirLocalStore.shared) -> OCTChat? {
         let groups = manager.groups
-        let peerName = GroupJoinHelper.peerName(userName: manager.user.userName(),
+        let peerName = GroupJoinHelper.peerName(userName: manager.user.userName(), // names: raw (announced as is, §3.5)
                                                 profileName: UserDefaultsManager().lastActiveProfile)
         let joined = autoJoin(marks: marks,
                               connected: manager.user.connectionStatus != .none,
@@ -194,6 +214,87 @@ enum KhandaqCommunity {
             log("Community: joined by itself")
         }
         return joined
+    }
+
+    // MARK: Khandaq Community explains itself (task 32, docs/COMMUNITY-HINT.md)
+
+    /// The environment variable that names, in a Debug build, a group of a test (the QA Community) that the card at the
+    /// top of a chat and the section of the dossier take for Khandaq Community, and nothing else does: its name, its
+    /// pin, its files, the auto-join and the marks stay those of any group (rule 10). Its value is the group's chat id.
+    static let qaCommunityVariable = "KHANDAQ_QA_COMMUNITY"
+
+    /// The chat id a value of the hook names, in upper case: only in a Debug build (`debugBuild`), only 64 hexadecimal
+    /// digits of ASCII in either case, with a space, a tab or a line break round them allowed; nil for anything else.
+    static func qaCommunity(debugBuild: Bool, value: String?) -> String? {
+        guard debugBuild, let value = value else {
+            return nil
+        }
+        let space: Set<Unicode.Scalar> = [" ", "\t", "\r", "\n"]
+        var scalars = Array(value.unicodeScalars)
+        while let first = scalars.first, space.contains(first) {
+            scalars.removeFirst()
+        }
+        while let last = scalars.last, space.contains(last) {
+            scalars.removeLast()
+        }
+        let hex = Set("0123456789abcdefABCDEF".unicodeScalars)
+        guard scalars.count == 64, scalars.allSatisfy({ hex.contains($0) }) else {
+            return nil
+        }
+        var id = String.UnicodeScalarView()
+        id.append(contentsOf: scalars)
+        return String(id).uppercased()
+    }
+
+    /// qaCommunity for this build and the environment of this process: a Release build never reads it.
+    static var qaCommunityHere: String? {
+        #if DEBUG
+        return qaCommunity(debugBuild: true, value: ProcessInfo.processInfo.environment[qaCommunityVariable])
+        #else
+        return nil
+        #endif
+    }
+
+    /// Whether a group, by its chat id, explains itself with the card and the section: Khandaq Community, or the QA
+    /// group `qa` (qaCommunity).
+    static func explainsItself(chatIdHex id: String?, qa: String?) -> Bool {
+        guard let id = id?.uppercased() else {
+            return false
+        }
+        return id == chatIdHex || (qa != nil && id == qa)
+    }
+
+    /// explainsItself of a group's chat, for the group the hook of this run names.
+    static func explainsItself(_ chat: OCTChat?) -> Bool {
+        guard let chat = chat, !chat.isInvalidated, chat.isGroup else {
+            return false
+        }
+        return explainsItself(chatIdHex: chat.groupChatIdHex, qa: qaCommunityHere)
+    }
+
+    /// What a group's chat and dossier show of the explanation (docs/COMMUNITY-HINT.md sections 1 and 2).
+    struct Hint: Equatable {
+        /// The card at the top of the chat, until Got it.
+        let card: Bool
+        /// The section of the dossier.
+        let section: Bool
+    }
+
+    /// The section while the profile is a member of a group that explains itself (not left); the card as well until
+    /// Got it set the mark (`seen`).
+    static func hint(explains: Bool, member: Bool, seen: Bool) -> Hint {
+        let section = explains && member
+        return Hint(card: section && !seen, section: section)
+    }
+
+    /// The words of the card, the Community's name in them isolated; the card of the phones says "tap".
+    static var cardWords: String {
+        return String(localized: "air_community_hint_card", NameDisplay.isolate(displayName))
+    }
+
+    /// The words of the section of the dossier.
+    static var infoWords: String {
+        return String(localized: "air_community_hint_info", NameDisplay.isolate(displayName))
     }
 
     /// Whether a failed join of `chat` is the person's to hear of. A join of Khandaq Community the app made

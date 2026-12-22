@@ -6,7 +6,15 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -26,11 +34,54 @@ public class GroupPrivateMessagesTest
         final int rows = helper.indexOf(".toList()", query);
         assertTrue(query > serve && rows > query);
         assertTrue(helper.substring(query, rows).contains(".private_messageEq(0)"));
+        // KHANDAQ (29.11.2026, P0): and each row it brings is checked itself before it goes
+        // (NgcHistoryServePolicyTest).
+        final int check = helper.indexOf("if (!NgcHistoryServePolicy.isServable(gm))", rows);
+        assertTrue(check > rows);
+        assertTrue(check < helper.indexOf("send_ngch_syncfile(group_identifier, peer_pubkey, gm)", rows));
+        assertTrue(check < helper.indexOf("send_ngch_syncmsg(group_identifier, peer_pubkey, gm)", rows));
         // That query is the only one that serves history: one sender of synced texts and one of files.
         assertTrue(helper.indexOf("send_ngch_syncmsg(group_identifier, peer_pubkey, gm)")
                    == helper.lastIndexOf("send_ngch_syncmsg(group_identifier, peer_pubkey, gm)"));
         assertTrue(helper.indexOf("send_ngch_syncfile(group_identifier, peer_pubkey, gm)")
                    == helper.lastIndexOf("send_ngch_syncfile(group_identifier, peer_pubkey, gm)"));
+    }
+
+    /**
+     * KHANDAQ (29.11.2026, P0): a private message served back as history, by a client that lost its private mark, came in
+     * as a message of the group beside the private one: the private row keeps no message id for the dedup by id and
+     * words, and Reply on the copy quoted the private words into the group. It is known by its author and its words now.
+     */
+    @Test
+    public void a_private_message_served_back_as_history_is_not_stored_again() throws Exception
+    {
+        final String member = "B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2";
+        final com.zoffcc.applications.sorm.GroupMessage theirs = new com.zoffcc.applications.sorm.GroupMessage();
+        theirs.private_message = 1;
+        theirs.direction = 0;
+        theirs.tox_group_peer_pubkey = member;
+        theirs.text = "Only for you";
+        theirs.message_id_tox = "";
+        assertTrue(HelperGroup.is_private_twin(theirs, member.toLowerCase(java.util.Locale.ROOT), "Only for you"));
+        // Other words, another author, or a message of the group, are not it.
+        assertFalse(HelperGroup.is_private_twin(theirs, member, "Only for you!"));
+        assertFalse(HelperGroup.is_private_twin(theirs, member.replace('B', 'C'), "Only for you"));
+        assertFalse(HelperGroup.is_private_twin(theirs, "", "Only for you"));
+        assertFalse(HelperGroup.is_private_twin(theirs, member, null));
+        theirs.private_message = 0;
+        assertFalse(HelperGroup.is_private_twin(theirs, member, "Only for you"));
+        assertFalse(HelperGroup.is_private_twin(null, member, "Only for you"));
+
+        // The sync asks before it stores anything.
+        final String helper = read("HelperGroup.java");
+        final int sync = helper.indexOf("static boolean group_message_add_from_sync(");
+        final int ask = helper.indexOf("if (has_private_group_message_by_author_and_text(group_identifier, peer_pubkey, message))", sync);
+        final int insert = helper.indexOf("insert_into_group_message_db(", sync);
+        assertTrue(sync >= 0 && ask > sync && insert > ask);
+        final int query = helper.indexOf("static boolean has_private_group_message_by_author_and_text(");
+        final String lookup = helper.substring(query, helper.indexOf("return false;\n    }", query));
+        assertTrue(lookup.contains("private_messageEq(1)."));
+        assertTrue(lookup.contains("is_private_twin(row, author_pubkey, message_text)"));
     }
 
     @Test
@@ -39,12 +90,57 @@ public class GroupPrivateMessagesTest
         final String reply = read("ChatReplyPreviewController.java");
         final int start = reply.indexOf("static void startReplyToGroupMessage(");
         final int guard = reply.indexOf("if (message.private_message != 0)", start);
-        final int quote = reply.indexOf("show(context, meta);", start);
+        // KHANDAQ (inbox #99): show takes whether the field takes the focus too.
+        final int quote = reply.indexOf("show(context, meta", start);
         assertTrue(start >= 0 && guard > start && quote > guard);
         final String branch = reply.substring(guard, reply.indexOf('}', guard));
         assertTrue(branch.contains("answerPrivately(context, message);"));
         assertTrue(branch.contains("return;"));
         assertTrue(reply.contains("GroupMemberActions.showPrivateMessageDialog("));
+    }
+
+    /**
+     * KHANDAQ (30.11.2026): a private message holds 1371 bytes (AirGroupModel.PRIVATE_LIMIT_BYTES), one less
+     * than a group message: every released toxcore refuses 1372 when it arrives, and the sender then drops the
+     * member. Each way one goes, the member's sheet (also opened by Write to a moderator and by Reply on a
+     * private message) and the member's own screen, sends through sendPrivateGroupMessage, which checks the
+     * length before toxcore; nothing else in the app calls toxcore's private send.
+     */
+    @Test
+    public void every_private_message_is_checked_for_its_length_before_toxcore() throws Exception
+    {
+        final String actions = read("GroupMemberActions.java");
+        final int send = actions.indexOf("static boolean sendPrivateGroupMessage(");
+        final int check = actions.indexOf("AirGroupModel.privateOverflow(text)", send);
+        final int tox = actions.indexOf("tox_group_send_private_message_by_peerpubkey(group_num", send);
+        assertTrue(send >= 0);
+        assertTrue(check > send);
+        assertTrue(tox > check);
+        assertTrue(read("GroupPeerInfoActivity.java").contains("GroupMemberActions.sendPrivateGroupMessage("));
+
+        final Pattern call = Pattern.compile("tox_group_send_private_message\\w*\\s*\\(");
+        int calls = 0;
+        for (final Path source : mainSources())
+        {
+            final String text = new String(Files.readAllBytes(source), StandardCharsets.UTF_8);
+            final Matcher found = call.matcher(text);
+            while (found.find())
+            {
+                final String line = text.substring(text.lastIndexOf('\n', found.start()) + 1, found.start());
+                if (line.contains(" native ") || ("MainActivity.java".equals(source.getFileName().toString())
+                                                  && (line.contains("public static int ")
+                                                      || "return".equals(line.trim()))))
+                {
+                    // MainActivity's declarations of the JNI functions, and their String forms that pass the UTF-8
+                    // bytes on (batch 0.2.111, GroupTextBytesTest).
+                    continue;
+                }
+                calls++;
+                assertEquals(source.toString(), "GroupMemberActions.java", source.getFileName().toString());
+                assertEquals(tox, found.start());
+            }
+        }
+        assertEquals(1, calls);
     }
 
     private static String read(final String name) throws IOException
@@ -59,5 +155,23 @@ public class GroupPrivateMessagesTest
             }
         }
         throw new AssertionError(name + " not found from " + new File("").getAbsolutePath());
+    }
+
+    /** Every Java and Kotlin source of the app. */
+    private static List<Path> mainSources() throws IOException
+    {
+        for (final String root : new String[]{"", "app/"})
+        {
+            final File dir = new File(root + "src/main/java");
+            if (dir.isDirectory())
+            {
+                try (Stream<Path> paths = Files.walk(dir.toPath()))
+                {
+                    return paths.filter(p -> p.toString().endsWith(".java") || p.toString().endsWith(".kt"))
+                                .collect(Collectors.toList());
+                }
+            }
+        }
+        throw new AssertionError("src/main/java not found from " + new File("").getAbsolutePath());
     }
 }

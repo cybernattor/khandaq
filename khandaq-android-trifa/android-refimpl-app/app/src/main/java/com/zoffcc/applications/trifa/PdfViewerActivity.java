@@ -22,7 +22,6 @@ import android.widget.TextView;
 import com.github.chrisbanes.photoview.PhotoView;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.PagerSnapHelper;
 import androidx.recyclerview.widget.RecyclerView;
@@ -43,9 +42,16 @@ import static com.zoffcc.applications.trifa.MainActivity.VFS_ENCRYPT;
  * deleted when it closes. One the system cannot draw (with a password, or broken) opens in another app, with
  * a word on why. Share and Open in another app are in the More button of the top bar (ChatFileShare).
  */
-public class PdfViewerActivity extends AppCompatActivity
+public class PdfViewerActivity extends KqActivity
 {
     private static final String TAG = "trifa.PdfViewerActy";
+
+    /** KHANDAQ (redesign v2, design/DESIGN.md "Media screens"): drawn in the dark side of the theme in force. */
+    @Override
+    protected boolean drawnDark()
+    {
+        return true;
+    }
 
     /** A page is drawn twice as wide as the screen, so that it stays sharp when zoomed. */
     private static final int RENDER_SCALE = 2;
@@ -98,6 +104,8 @@ public class PdfViewerActivity extends AppCompatActivity
     protected void onCreate(final Bundle savedInstanceState)
     {
         super.onCreate(savedInstanceState);
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 7 rule 6): it closes when its message goes at its end.
+        AutoDeleteOpen.viewerShows(this, getIntent());
         setContentView(R.layout.activity_pdf_viewer);
         ViewUtil.fitRootToSystemBars(this); // KHANDAQ (inbox #3, 27.11): Android 16 draws this screen edge to edge.
         ChatMediaHelper.bindMediaOverlay(this);
@@ -148,6 +156,7 @@ public class PdfViewerActivity extends AppCompatActivity
     @Override
     protected void onDestroy()
     {
+        AutoDeleteOpen.viewerCloses(this);
         closed = true;
         drawn.evictAll();
         if (pages != null)

@@ -46,6 +46,8 @@ public final class BackupHelper
     static final int KEY_LEN = 32;        // AES-256
     static final int GCM_TAG_BITS = 128;
     static final int MANIFEST_VERSION = 1;
+    /** What a manifest that does not open says: version 1 cannot tell a wrong password from a changed header. */
+    static final String WRONG_PASSWORD = "wrong password or corrupted backup";
     private static final int SHA256_LEN = 32;
 
     private BackupHelper()
@@ -53,7 +55,7 @@ public final class BackupHelper
     }
 
     /** Thrown for any malformed container, wrong passphrase, or integrity failure. */
-    static final class BackupException extends IOException
+    static class BackupException extends IOException
     {
         BackupException(String message)
         {
@@ -293,6 +295,26 @@ public final class BackupHelper
     // ---------------------------------------------------------------------------------------------
 
     /**
+     * KHANDAQ (task 19C, PRF-02): whether a file starts as an encrypted backup does. Reads at most the length of
+     * {@link #MAGIC}, so Import profile can tell a backup from a profile file without copying it first.
+     */
+    static boolean isBackup(final InputStream in) throws IOException
+    {
+        final byte[] head = new byte[MAGIC.length];
+        int got = 0;
+        while (got < head.length)
+        {
+            final int n = in.read(head, got, head.length - got);
+            if (n < 0)
+            {
+                return false;
+            }
+            got += n;
+        }
+        return Arrays.equals(head, MAGIC);
+    }
+
+    /**
      * Read + authenticate the header, returning the decrypted {@link Manifest} (with {@code dbLen}
      * filled). The stream is left positioned at the start of the raw DB bytes; follow with
      * {@link #extractBlobs}.
@@ -344,7 +366,7 @@ public final class BackupHelper
         catch (Exception e)
         {
             // AEADBadTagException lands here: wrong passphrase or tampered header
-            throw new BackupException("wrong password or corrupted backup");
+            throw new BackupException(WRONG_PASSWORD);
         }
         finally
         {

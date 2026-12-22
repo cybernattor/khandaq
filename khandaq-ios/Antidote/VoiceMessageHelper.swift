@@ -7,16 +7,17 @@ import Foundation
 
 /// Cross-platform voice message detection (Android uses `.file.m4a` in the wire filename).
 enum VoiceMessageHelper {
+    /// KHANDAQ (14.12.2026, design/DESIGN.md "Files, voice and calls on the phone"; tools/video-messages voiceNames):
+    /// a voice note by the one rule of every client (OCTPushPreview.isVoiceNoteName), on the name the file came with,
+    /// or on the last part of the path it is kept at when it has none. Before, any name with `.file.m4a` inside it was
+    /// one, a picture named `x.file.m4a.jpg` too. KHANDAQ (MED-06, 16.12.2026): never by that path when it has a name:
+    /// a file is kept under its name made safe to show (OCTFileTools displaySafeFileName: its edges trimmed), and a
+    /// file named "voice_1A2B3C4D.file.m4a " (a space after it) was a voice note by the name it was kept under.
     static func isVoiceMessage(fileName: String?, filePath: String?) -> Bool {
-        if isVoiceMessagePath(fileName) || isVoiceMessagePath(filePath) {
-            return true
+        if let fileName = fileName, !fileName.isEmpty {
+            return OCTPushPreview.isVoiceNoteName(fileName)
         }
-
-        guard let fileName = fileName?.lowercased() else {
-            return false
-        }
-
-        return fileName.hasSuffix(".file.m4a")
+        return isVoiceMessagePath(filePath)
     }
 
     /// Strict test used ONLY to decide whether a file may be fetched WITHOUT the user asking.
@@ -28,25 +29,24 @@ enum VoiceMessageHelper {
     /// attachment setting said Never. The name is attacker-chosen and cannot carry that weight.
     ///
     /// So the auto-fetch test requires the exact suffix the sending side produces
-    /// (`makeOutgoingFileName`), not a substring, and a size a voice note actually has. Labelling
-    /// keeps the loose test — mislabelling a bubble is a cosmetic problem, fetching is not.
+    /// (`makeOutgoingFileName`), not a substring, and a size a voice note actually has.
+    /// KHANDAQ (14.12.2026): labelling asks the same rule now, the one of every client
+    /// (OCTPushPreview.isVoiceNoteName); the size is what fetching adds.
     static func isAutoFetchableVoiceNote(fileName: String?, fileSize: OCTToxFileSize) -> Bool {
-        guard let name = fileName?.lowercased(), name.hasSuffix(".file.m4a") else {
-            return false
-        }
-        return fileSize > 0 && fileSize <= maxAutoFetchVoiceNoteSize
+        return OCTPushPreview.isVoiceNoteName(fileName) && fileSize > 0 && fileSize <= maxAutoFetchVoiceNoteSize
     }
 
     /// A minute of the AAC the recorder produces is well under 1 MB; 4 MB is generous for a voice
     /// note and small enough that abusing the exemption is not worth anyone's while.
     static let maxAutoFetchVoiceNoteSize: OCTToxFileSize = 4 * 1024 * 1024
 
+    /// A voice note by the last part of `path`, after its last `/` (OCTPushPreview.isVoiceNoteName).
     static func isVoiceMessagePath(_ path: String?) -> Bool {
-        guard let path = path?.lowercased(), !path.isEmpty else {
+        guard let path = path, !path.isEmpty else {
             return false
         }
-
-        return path.contains(".file.m4a")
+        let name = path.range(of: "/", options: .backwards).map { String(path[$0.upperBound...]) } ?? path
+        return OCTPushPreview.isVoiceNoteName(name)
     }
 
     static func displayFileName(for fileName: String?) -> String {
@@ -61,8 +61,9 @@ enum VoiceMessageHelper {
     }
 
     static func audioDuration(at path: String) -> TimeInterval {
+        // KHANDAQ (task 18, I8): read in memory in the open second space.
         guard FileManager.default.fileExists(atPath: path),
-              let player = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else {
+              let player = SpaceMedia.audioPlayer(path) else {
             return 0
         }
 
@@ -88,6 +89,11 @@ enum VoiceMessageHelper {
     }
 
     private static let durationCache = NSCache<NSString, NSNumber>()
+
+    /// KHANDAQ (task 18, I9): another space opens: the lengths of its audio files go.
+    static func forgetDurations() {
+        durationCache.removeAllObjects()
+    }
 
     /// The length of the audio file at `path`, read once: an entry is set up again on every reload, and a
     /// file of music is larger than a voice note. A file that is not read (yet) is not remembered.

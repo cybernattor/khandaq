@@ -18,10 +18,16 @@
 */
 
 #include "src/model/air/aircommunity.h"
+#include "src/model/air/airlargefiles.h"
 #include "src/model/air/airlocalstore.h"
 #include "src/model/air/airmessagemarks.h"
+#include "src/model/air/airsounds.h"
 
 #include <QDateTime>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTextBoundaryFinder>
 #include <QUrlQuery>
@@ -33,6 +39,16 @@ namespace {
 const QDateTime now = QDateTime::fromSecsSinceEpoch(1800000000);
 const QString communityKey = QString::fromLatin1(Community::chatIdHex);
 const QByteArray otherGroup(32, '\x0b');
+
+/** tools/community-hint/community_hint_vectors.json (docs/COMMUNITY-HINT.md). */
+QJsonObject hintVectors()
+{
+    QFile file(qEnvironmentVariable("KHANDAQ_COMMUNITY_HINT_VECTORS", QStringLiteral(KHANDAQ_COMMUNITY_HINT_VECTORS)));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QJsonObject();
+    }
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
 
 /** The store as the next start reads it: what the profile's settings keep. */
 LocalStore restarted(const LocalStore& store)
@@ -52,7 +68,10 @@ private slots:
     void theCommunityIsAlwaysNamedKhandaqCommunity();
     void itJoinsOnlyWhenConnectedNeverJoinedNeverLeftAndNotInIt();
     void anAutoJoinKeepsTheSoundAndIsDone();
+    void aDebugBuildWithTheQaVariableJoinsNothing();
+    void onlyADebugBuildTakesTheQaVariable();
     void theMuteOfAnEarlierJoinIsLiftedOnce();
+    void aMuteForATimeIsNeverLifted();
     void theSoundOfAGroupLeftIsLeftAsItIs();
     void aGroupHereByAnyWayIsNeverJoinedByItself();
     void aJoinToxcoreRefusedLeavesNothingAndIsTriedAgain();
@@ -65,6 +84,7 @@ private slots:
     void leavingForgetsTheMuteButNotTheMarks();
     void aStoreOfBeforeHasNeverJoinedIt();
     void aReportIsAMailToSupportWithTheMessage();
+    void reportAProblemIsAMailToSupportWithTheVersions();
     void aReportNamesNoAuthorNobodyVouchesFor();
     void aRelayedFileIsKnownSoInALaterLaunch();
     void theNewestRelayedFilesOfEachGroupAreKept();
@@ -72,12 +92,10 @@ private slots:
     void aLongMessageIsCutAt500CharactersNeverInHalf();
     void aReportMailStaysWithinWhatWindowsTakes();
     void filesOfOthersInTheCommunityWaitForATap();
-    void heldFilesAreTakenByTheNumberOfTheirEntry();
-    void aFileStaysHeldUntilItIsWritten();
-    void theOldestHeldFilesMakeRoomForNewOnes();
-    void aGroupThatGoesTakesItsHeldFiles();
-    void aFileIdComesOnceInARun();
-    void namesPlayNoPartInWhatAcceptWrites();
+    void theCardAndTheSectionStandAsTheVectorsSay();
+    void theQaHookNamesAsTheVectorsSay();
+    void onlyADebugBuildReadsTheQaCommunity();
+    void gotItLastsAcrossARestartAndOnlyEverBecomesTrue();
 };
 
 void TestAirCommunity::theChatIdIsTheGroupOfOurBot()
@@ -155,6 +173,56 @@ void TestAirCommunity::anAutoJoinKeepsTheSoundAndIsDone()
         return true;
     }));
     QCOMPARE(joins, 1);
+}
+
+/**
+ * KHANDAQ (05.12.2026, QA): a Debug build run with KHANDAQ_QA_NO_COMMUNITY joins Khandaq Community
+ * neither now nor marks the join done, so the same profile without it joins as any other; a
+ * Release build ignores the variable (onlyADebugBuildTakesTheQaVariable). This test is built the
+ * way its build is (NDEBUG), as the app is.
+ */
+void TestAirCommunity::aDebugBuildWithTheQaVariableJoinsNothing()
+{
+#ifdef NDEBUG
+    constexpr bool debugBuild = false;
+#else
+    constexpr bool debugBuild = true;
+#endif
+    const QByteArray kept = qgetenv(Community::qaNoCommunityVariable);
+    qputenv(Community::qaNoCommunityVariable, QByteArrayLiteral("1"));
+    QCOMPARE(Community::qaSkipsAutoJoinHere(), debugBuild);
+    LocalStore store;
+    int joins = 0;
+    const auto join = [&joins] {
+        ++joins;
+        return true;
+    };
+    QCOMPARE(Community::autoJoin(store, true, false, join), !debugBuild);
+    QCOMPARE(joins, debugBuild ? 0 : 1);
+    QCOMPARE(store.communityAutoJoinDone(), !debugBuild);
+
+    // Without it, the profile joins once, as every profile does.
+    qunsetenv(Community::qaNoCommunityVariable);
+    QVERIFY(!Community::qaSkipsAutoJoinHere());
+    QCOMPARE(Community::autoJoin(store, true, false, join), debugBuild);
+    QCOMPARE(joins, 1);
+    QVERIFY(store.communityAutoJoinDone());
+    if (!kept.isNull()) {
+        qputenv(Community::qaNoCommunityVariable, kept);
+    }
+}
+
+/** KHANDAQ (05.12.2026, QA): the variable counts in a Debug build only, and only when set. */
+void TestAirCommunity::onlyADebugBuildTakesTheQaVariable()
+{
+    QVERIFY(Community::qaSkipsAutoJoin(true, QByteArrayLiteral("1")));
+    QVERIFY(Community::qaSkipsAutoJoin(true, QByteArrayLiteral("yes")));
+    QVERIFY(!Community::qaSkipsAutoJoin(true, QByteArray()));
+    QVERIFY(!Community::qaSkipsAutoJoin(true, QByteArrayLiteral("0")));
+    // A Release build, whatever the environment says.
+    QVERIFY(!Community::qaSkipsAutoJoin(false, QByteArrayLiteral("1")));
+    QVERIFY(!Community::qaSkipsAutoJoin(false, QByteArrayLiteral("yes")));
+    QVERIFY(!Community::qaSkipsAutoJoin(false, QByteArray()));
 }
 
 void TestAirCommunity::aGroupHereByAnyWayIsNeverJoinedByItself()
@@ -287,6 +355,25 @@ void TestAirCommunity::theMuteOfAnEarlierJoinIsLiftedOnce()
     QVERIFY(!Community::restoreSound(other));
     QVERIFY(other.isMuted(QString::fromLatin1(otherGroup.toHex())));
     QVERIFY(other.communitySoundRestored());
+}
+
+void TestAirCommunity::aMuteForATimeIsNeverLifted()
+{
+    // KHANDAQ (sounds v2, 30.11.2026): only the person sets one (docs/SOUNDS.md, rule 11).
+    LocalStore store;
+    QVERIFY(Community::autoJoin(store, true, false, [] { return true; }));
+    const qint64 until = now.toSecsSinceEpoch() + 86400;
+    QVERIFY(store.setMutedUntil(until, communityKey));
+    LocalStore updated = restarted(store);
+    QVERIFY(!Community::restoreSound(updated));
+    QCOMPARE(updated.mutedUntil(communityKey), until);
+    QVERIFY(updated.communitySoundRestored());
+    // The mute for good of an earlier join, stored by version 1 as the switch, is lifted.
+    LocalStore forGood;
+    QVERIFY(Community::autoJoin(forGood, true, false, [] { return true; }));
+    QVERIFY(forGood.setMutedUntil(Air::Sounds::mutedForever + 10, communityKey));
+    QVERIFY(Community::restoreSound(forGood));
+    QCOMPARE(forGood.mutedUntil(communityKey), qint64{0});
 }
 
 void TestAirCommunity::theSoundOfAGroupLeftIsLeftAsItIs()
@@ -438,6 +525,27 @@ void TestAirCommunity::aReportIsAMailToSupportWithTheMessage()
                         "&body=Group%3A%20Khandaq%20Community%0D%0AAuthor%3A%200A1B2C3D%0D%0A"
                         "Time%3A%202026-11-16T12%3A04%3A05Z%0D%0AMessage%3A%0D%0A"
                         "Buy%20followers%20now"));
+}
+
+void TestAirCommunity::reportAProblemIsAMailToSupportWithTheVersions()
+{
+    // KHANDAQ (task 19C, G-20): Settings > Help > Report a problem, the mail the phones write too:
+    // the system and the versions, nothing of the person.
+    const SupportMail mail{QStringLiteral("macOS 15.3"), QStringLiteral("v0.2.98"),
+                           QStringLiteral("abc123"), QStringLiteral("0.2.21")};
+    QCOMPARE(mail.subject(), QStringLiteral("Khandaq v0.2.98 (macOS 15.3)"));
+    QCOMPARE(mail.body(), QStringLiteral("OS: macOS 15.3\nKhandaq version: v0.2.98 (abc123)\n"
+                                         "toxcore: 0.2.21\n\n"));
+    const QUrl url = mail.url();
+    QVERIFY(url.isValid());
+    QCOMPARE(url.scheme(), QStringLiteral("mailto"));
+    QCOMPARE(url.path(), QStringLiteral("support@khandaq.org"));
+    QCOMPARE(decodedPart(url, QStringLiteral("subject")), mail.subject());
+    QCOMPARE(decodedPart(url, QStringLiteral("body")),
+             QStringLiteral("OS: macOS 15.3\r\nKhandaq version: v0.2.98 (abc123)\r\n"
+                            "toxcore: 0.2.21\r\n\r\n"));
+    QVERIFY(url.toEncoded().startsWith("mailto:support@khandaq.org?subject=Khandaq%20v0.2.98%20"));
+    QCOMPARE(mail.copied(), QStringLiteral("support@khandaq.org\n\n") + mail.body());
 }
 
 void TestAirCommunity::aReportNamesNoAuthorNobodyVouchesFor()
@@ -658,185 +766,131 @@ void TestAirCommunity::aReportMailStaysWithinWhatWindowsTakes()
                                   "Message:\r\n"));
 }
 
-namespace {
-Community::HeldFiles::File heldFile(uint32_t number, const QByteArray& group, qint64 size,
-                                    const QString& name = QStringLiteral("photo.jpg"),
-                                    char fill = 'f')
-{
-    ToxFile entry(number, 0, name, QString(), static_cast<uint64_t>(size), ToxFile::RECEIVING);
-    // The id in its packets: one per message.
-    entry.resumeFileId = QByteArray(28, '\0') + QByteArray::number(number).rightJustified(4, '0');
-    return {group, ToxPk(QByteArray(32, '\x0c')), entry, QByteArray(static_cast<int>(size), fill)};
-}
-
-QVector<uint32_t> numbersOf(const QVector<Community::HeldFiles::File>& files)
-{
-    QVector<uint32_t> numbers;
-    for (const Community::HeldFiles::File& file : files) {
-        numbers.append(file.entry.fileNum);
-    }
-    return numbers;
-}
-
-constexpr qint64 megabyte = 1024 * 1024;
-} // namespace
-
 void TestAirCommunity::filesOfOthersInTheCommunityWaitForATap()
 {
-    // Whatever the download setting says: it is not asked.
-    QVERIFY(!Community::savesFileAtOnce(Community::chatId(), false, false));
-    QVERIFY(!Community::savesFileAtOnce(Community::chatId(), false, true));
-    // Our own files, and the files of every other group, are written as they come.
-    QVERIFY(Community::savesFileAtOnce(Community::chatId(), true, false));
-    QVERIFY(Community::savesFileAtOnce(otherGroup, false, false));
-    QVERIFY(Community::savesFileAtOnce(otherGroup, true, false));
-    QVERIFY(Community::savesFileAtOnce(otherGroup, false, true));
-    QVERIFY(Community::savesFileAtOnce(QByteArray(), false, false));
-    // A relayed file that names our key is no file of ours: anyone can name it.
-    QVERIFY(!Community::savesFileAtOnce(Community::chatId(), true, true));
-}
-
-void TestAirCommunity::heldFilesAreTakenByTheNumberOfTheirEntry()
-{
-    Community::HeldFiles held;
-    QVERIFY(held.hold(heldFile(700001, Community::chatId(), 3)).isEmpty());
-    QVERIFY(held.hold(heldFile(700002, Community::chatId(), 5)).isEmpty());
-    QCOMPARE(held.count(), 2);
-    QCOMPARE(held.bytes(), qint64{8});
-
-    Community::HeldFiles::File file;
-    QVERIFY(held.take(700002, file));
-    QCOMPARE(file.entry.fileNum, uint32_t{700002});
-    QCOMPARE(file.data, QByteArray(5, 'f'));
-    QCOMPARE(file.groupChatId, Community::chatId());
-    QCOMPARE(file.sender, ToxPk(QByteArray(32, '\x0c')));
-    QCOMPARE(held.bytes(), qint64{3});
-    // Taken once: a second Accept finds nothing, nor does a number never held.
-    QVERIFY(!held.take(700002, file));
-    QVERIFY(!held.take(123, file));
-    QCOMPARE(held.count(), 1);
-}
-
-void TestAirCommunity::aFileStaysHeldUntilItIsWritten()
-{
-    // Accept writes a file found by its number, and takes it out only once it is written: one the
-    // disk did not take waits for Accept again, bytes and all.
-    Community::HeldFiles held;
-    held.hold(heldFile(700001, Community::chatId(), 3, QStringLiteral("a.jpg"), 'a'));
-    held.hold(heldFile(700002, Community::chatId(), 5, QStringLiteral("b.jpg"), 'b'));
-    Community::HeldFiles::File file;
-    QVERIFY(held.find(700002, file));
-    QCOMPARE(file.data, QByteArray(5, 'b'));
-    QCOMPARE(file.entry.fileName, QStringLiteral("b.jpg"));
-    QVERIFY(held.find(700002, file));
-    QCOMPARE(held.count(), 2);
-    QCOMPARE(held.bytes(), qint64{8});
-    QVERIFY(!held.find(123, file));
-    // Written: it goes, and the other stays.
-    QVERIFY(held.take(700002, file));
-    QVERIFY(!held.find(700002, file));
-    QVERIFY(held.find(700001, file));
-    QCOMPARE(file.data, QByteArray(3, 'a'));
-}
-
-void TestAirCommunity::theOldestHeldFilesMakeRoomForNewOnes()
-{
-    Community::HeldFiles held;
-    const qint64 limit = Community::HeldFiles::limitBytes;
-    // The largest file a group carries fits alone.
-    QVERIFY(limit >= 200 * megabyte);
-    QVERIFY(held.hold(heldFile(1, Community::chatId(), 100 * megabyte)).isEmpty());
-    QVERIFY(held.hold(heldFile(2, Community::chatId(), 100 * megabyte)).isEmpty());
-    QVERIFY(held.hold(heldFile(3, Community::chatId(), 50 * megabyte)).isEmpty());
-    QCOMPARE(held.bytes(), 250 * megabyte);
-    // 100 more do not fit: the oldest goes, and only as many as needed.
-    QCOMPARE(numbersOf(held.hold(heldFile(4, Community::chatId(), 100 * megabyte))),
-             (QVector<uint32_t>{1}));
-    QCOMPARE(held.bytes(), 250 * megabyte);
-    QCOMPARE(numbersOf(held.hold(heldFile(5, Community::chatId(), 200 * megabyte))),
-             (QVector<uint32_t>{2, 3, 4}));
-    QCOMPARE(held.count(), 1);
-    QVERIFY(held.bytes() <= limit);
-    // Bigger than all the room there is: not held, and the others stay.
-    QCOMPARE(numbersOf(held.hold(heldFile(6, Community::chatId(), limit + 1))),
-             (QVector<uint32_t>{6}));
-    QCOMPARE(held.count(), 1);
-    Community::HeldFiles::File file;
-    QVERIFY(held.take(5, file));
-    QVERIFY(!held.take(1, file));
-    QCOMPARE(held.bytes(), qint64{0});
-}
-
-void TestAirCommunity::aGroupThatGoesTakesItsHeldFiles()
-{
-    Community::HeldFiles held;
-    held.hold(heldFile(1, Community::chatId(), 4));
-    held.hold(heldFile(2, otherGroup, 6));
-    held.hold(heldFile(3, Community::chatId(), 8));
-    held.forgetGroup(Community::chatId());
-    QCOMPARE(held.count(), 1);
-    QCOMPARE(held.bytes(), qint64{6});
-    Community::HeldFiles::File file;
-    QVERIFY(!held.take(1, file));
-    QVERIFY(held.take(2, file));
-}
-
-void TestAirCommunity::aFileIdComesOnceInARun()
-{
-    Community::HeldFiles held;
-    const Community::HeldFiles::File first = heldFile(1, Community::chatId(), 4);
-    const QByteArray id = first.entry.resumeFileId;
-    QVERIFY(!held.known(Community::chatId(), id));
-    held.hold(first);
-    QVERIFY(held.known(Community::chatId(), id));
-    // Held, written or gone to make room: the id stays known, so a file again under it, by history
-    // sync or from someone else, is dropped before it takes over the first entry.
-    Community::HeldFiles::File file;
-    QVERIFY(held.take(1, file));
-    QVERIFY(held.known(Community::chatId(), id));
-    // Gone to make room, though no other place remembers it any more (the core keeps the last 512
-    // ids): a file again under its id gets no entry, so none takes the place of the one that went.
-    const Community::HeldFiles::File third = heldFile(3, Community::chatId(), 4);
-    held.hold(third);
-    const Community::HeldFiles::File large =
-        heldFile(2, Community::chatId(), Community::HeldFiles::limitBytes);
-    QCOMPARE(numbersOf(held.hold(large)), (QVector<uint32_t>{3}));
-    QVERIFY(held.known(Community::chatId(), id));
-    QVERIFY(held.known(Community::chatId(), third.entry.resumeFileId));
-    QVERIFY(!held.take(3, file));
-    // Only in its group, and never for a file without an id.
-    QVERIFY(!held.known(otherGroup, id));
-    QVERIFY(!held.known(Community::chatId(), QByteArray()));
-    // Left, and joined again: its files come again from the start.
-    held.forgetGroup(Community::chatId());
-    QVERIFY(!held.known(Community::chatId(), id));
-    QCOMPARE(held.count(), 0);
-}
-
-void TestAirCommunity::namesPlayNoPartInWhatAcceptWrites()
-{
-    // Two files under one name, a name with a dot first, and one with nothing but dots: each
-    // entry gets its own bytes, and each counts toward the limit.
-    Community::HeldFiles held;
-    held.hold(heldFile(1, Community::chatId(), 10 * megabyte, QStringLiteral("a.jpg"), '1'));
-    held.hold(heldFile(2, Community::chatId(), 10 * megabyte, QStringLiteral("a.jpg"), '2'));
-    held.hold(heldFile(3, Community::chatId(), 10 * megabyte, QStringLiteral(".hidden"), '3'));
-    held.hold(heldFile(4, Community::chatId(), 10 * megabyte, QStringLiteral(".."), '4'));
-    QCOMPARE(held.count(), 4);
-    QCOMPARE(held.bytes(), 40 * megabyte);
-    for (const uint32_t number : {uint32_t{2}, uint32_t{1}, uint32_t{4}, uint32_t{3}}) {
-        Community::HeldFiles::File file;
-        QVERIFY(held.take(number, file));
-        QCOMPARE(file.entry.fileNum, number);
-        QCOMPARE(file.data, QByteArray(10 * megabyte, static_cast<char>('0' + number)));
+    // KHANDAQ (X-5, MED-17, docs/LARGE-FILES.md section 2): no file of another member comes by
+    // itself, whole or in chunks, of any size, a voice note neither, whatever the choice of a
+    // computer (vectors autoDownload); our own are ours (Core drops their echo).
+    using Air::LargeFiles::AutoDownload;
+    for (const Air::AttachmentMode mode :
+         {Air::AttachmentMode::Always, Air::AttachmentMode::Small, Air::AttachmentMode::Never}) {
+        for (const qint64 size : {qint64{1}, qint64{36701}, Air::LargeFiles::v1GroupCapBytes,
+                                  Air::LargeFiles::capBytes}) {
+            for (const bool voice : {false, true}) {
+                QCOMPARE(Air::LargeFiles::computerAutoDownload(mode, Air::LargeFiles::capBytes,
+                                                               size, voice, true),
+                         AutoDownload::Tap);
+            }
+        }
     }
-    // Dots in front take no way around the limit.
-    for (uint32_t number = 10; number < 40; ++number) {
-        held.hold(heldFile(number, Community::chatId(), 10 * megabyte, QStringLiteral(".x")));
-    }
-    QVERIFY(held.bytes() <= Community::HeldFiles::limitBytes);
-    QCOMPARE(held.count(), static_cast<int>(Community::HeldFiles::limitBytes / (10 * megabyte)));
 }
 
 QTEST_GUILESS_MAIN(TestAirCommunity)
+/**
+ * KHANDAQ (task 32, docs/COMMUNITY-HINT.md sections 1 and 2): the "shows" cases. A group explains itself when it is
+ * Khandaq Community or the QA group named; the card and the section stand only in such a group the profile is in,
+ * the card until Got it; never in a chat with a person or Saved Messages (the desktop's GroupChatForm alone asks).
+ */
+void TestAirCommunity::theCardAndTheSectionStandAsTheVectorsSay()
+{
+    const QJsonObject vectors = hintVectors();
+    QCOMPARE(vectors.value(QStringLiteral("community")).toString(), QString::fromLatin1(Community::chatIdHex));
+    const QJsonArray cases = vectors.value(QStringLiteral("shows")).toArray();
+    QCOMPARE(cases.size(), 15);
+    int cards = 0;
+    for (const QJsonValue& value : cases) {
+        const QJsonObject one = value.toObject();
+        const QString name = one.value(QStringLiteral("case")).toString();
+        const bool group = one.value(QStringLiteral("kind")).toString() == QLatin1String("group");
+        const QByteArray id = QByteArray::fromHex(one.value(QStringLiteral("id")).toString().toLatin1());
+        const QByteArray qa = QByteArray::fromHex(one.value(QStringLiteral("qa")).toString().toLatin1());
+        const bool explains = group && Community::explainsItself(id, qa);
+        const Community::Hint hint = Community::hintOf(explains, one.value(QStringLiteral("member")).toBool(),
+                                                       one.value(QStringLiteral("seen")).toBool());
+        QVERIFY2(hint.card == one.value(QStringLiteral("card")).toBool(), qPrintable(name));
+        QVERIFY2(hint.section == one.value(QStringLiteral("section")).toBool(), qPrintable(name));
+        cards += hint.card;
+    }
+    QCOMPARE(cards, 4);
+    QVERIFY(!Community::explainsItself(QByteArray(), QByteArray()));
+    QVERIFY(!Community::explainsItself(QByteArray(), QByteArray(32, '\x0b')));
+}
+
+/** KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 10): the "qa" cases, what a value of the hook names. */
+void TestAirCommunity::theQaHookNamesAsTheVectorsSay()
+{
+    const QJsonArray cases = hintVectors().value(QStringLiteral("qa")).toArray();
+    QCOMPARE(cases.size(), 12);
+    for (const QJsonValue& value : cases) {
+        const QJsonObject one = value.toObject();
+        const QString name = one.value(QStringLiteral("case")).toString();
+        const QJsonValue given = one.value(QStringLiteral("value"));
+        const QByteArray named = Community::qaCommunity(one.value(QStringLiteral("debug")).toBool(),
+                                                        given.isNull() ? QByteArray() : given.toString().toUtf8());
+        const QJsonValue want = one.value(QStringLiteral("names"));
+        QVERIFY2(named == (want.isNull() ? QByteArray() : QByteArray::fromHex(want.toString().toLatin1())),
+                 qPrintable(name));
+        QVERIFY2(named.isEmpty() || named.size() == 32, qPrintable(name));
+    }
+}
+
+/**
+ * KHANDAQ (task 32): a Debug build run with KHANDAQ_QA_COMMUNITY takes that group for the Community in the card and
+ * the section, and nothing else does: neither isCommunity nor the name nor the join. A Release build ignores it. This
+ * test is built the way its build is (NDEBUG), as the app is.
+ */
+void TestAirCommunity::onlyADebugBuildReadsTheQaCommunity()
+{
+#ifdef NDEBUG
+    constexpr bool debugBuild = false;
+#else
+    constexpr bool debugBuild = true;
+#endif
+    const QByteArray kept = qgetenv(Community::qaCommunityVariable);
+    const QByteArray qaGroup(32, '\x5a');
+    qputenv(Community::qaCommunityVariable, qaGroup.toHex() + '\n');
+    QCOMPARE(Community::qaCommunityHere(), debugBuild ? qaGroup : QByteArray());
+    QCOMPARE(Community::explainsItself(qaGroup), debugBuild);
+    QVERIFY(Community::explainsItself(Community::chatId()));
+    QVERIFY(!Community::explainsItself(otherGroup));
+    // Nothing else takes it for the Community.
+    QVERIFY(!Community::isCommunity(qaGroup));
+    QCOMPARE(Community::groupTitle(qaGroup, QStringLiteral("QA Community")), QStringLiteral("QA Community"));
+    LocalStore store;
+    QVERIFY(!Community::noteGroupHere(store, qaGroup));
+    QVERIFY(!Community::noteGroupLeft(store, qaGroup));
+    QVERIFY(!store.communityAutoJoinDone());
+    QVERIFY(!store.communityLeft());
+    qunsetenv(Community::qaCommunityVariable);
+    QVERIFY(Community::qaCommunityHere().isEmpty());
+    QVERIFY(!Community::explainsItself(qaGroup));
+    if (!kept.isNull()) {
+        qputenv(Community::qaCommunityVariable, kept);
+    }
+}
+
+/** KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 7): Got it is kept with the profile and never undone. */
+void TestAirCommunity::gotItLastsAcrossARestartAndOnlyEverBecomesTrue()
+{
+    LocalStore store;
+    QVERIFY(!store.communityHintSeen());
+    QVERIFY(!restarted(store).communityHintSeen());
+    QVERIFY(store.setCommunityHintSeen());
+    QVERIFY(!store.setCommunityHintSeen());
+    const LocalStore next = restarted(store);
+    QVERIFY(next.communityHintSeen());
+    // The mark alone writes the Community's object, and makes up no other mark.
+    QVERIFY(!next.communityAutoJoinDone());
+    QVERIFY(!next.communityLeft());
+    QVERIFY(!next.communitySoundRestored());
+    // The other marks leave it as it is; leaving the group keeps it.
+    LocalStore joined;
+    joined.setCommunityAutoJoinDone();
+    joined.setCommunityLeft();
+    QVERIFY(!restarted(joined).communityHintSeen());
+    LocalStore both = restarted(store);
+    both.setCommunityLeft();
+    QVERIFY(restarted(both).communityHintSeen());
+}
+
 #include "aircommunity_test.moc"

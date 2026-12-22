@@ -19,7 +19,9 @@
 
 #include "airgroupviews.h"
 
+#include "src/model/air/airconversation.h"
 #include "src/model/air/airmodel.h"
+#include "src/model/names/namerules.h"
 #include "src/widget/air/airchatparts.h"
 #include "src/widget/air/airnewcontact.h"
 #include "src/widget/air/airstrings.h"
@@ -27,25 +29,20 @@
 #include "src/widget/air/airwidgets.h"
 #include "src/widget/translator.h"
 
-#include <QGraphicsOpacityEffect>
-#include <QTimerEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
-#include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyle>
 #include <QTextEdit>
 #include <QVBoxLayout>
-#include <QVariantAnimation>
 
 #include <functional>
 
 using AirStrings::Text;
 using AirTokens::Color;
 using AirTokens::TextRole;
-namespace Motion = AirTokens::Motion;
 namespace Radius = AirTokens::Radius;
 namespace Size = AirTokens::Size;
 namespace Space = AirTokens::Space;
@@ -107,290 +104,102 @@ private:
     std::function<QColor()> ground;
 };
 
-/** A layer over its siblings that the pointer passes through; the owner says what it paints. */
-class OverLayer : public QWidget
+/**
+ * The note under a contact's name in the invitation list: in the group already (KHANDAQ
+ * 29.11.2026, inbox #70), or offline now, their invitation waiting for them (0.2.60); none else.
+ */
+QString inviteNote(const Air::InviteCandidate& candidate)
 {
-public:
-    OverLayer(std::function<void(QPainter&)> paint_, QWidget* parent)
-        : QWidget(parent)
-        , paint{std::move(paint_)}
-    {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_NoSystemBackground);
+    if (candidate.alreadyMember) {
+        return AirStrings::text(Text::InviteAlreadyMember);
     }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        paint(painter);
-    }
-
-private:
-    std::function<void(QPainter&)> paint;
-};
-
-/** Fades a tile in over the state duration; it is fully there at once with less motion. */
-void fadeIn(QWidget* tile)
-{
-    if (air().reducedMotion()) {
-        return;
-    }
-    auto* const effect = new QGraphicsOpacityEffect(tile);
-    effect->setOpacity(0.0);
-    tile->setGraphicsEffect(effect);
-    auto* const animation = new QVariantAnimation(tile);
-    animation->setStartValue(0.0);
-    animation->setEndValue(1.0);
-    animation->setDuration(air().duration(Motion::state));
-    animation->setEasingCurve(air().easeOut());
-    QObject::connect(animation, &QVariantAnimation::valueChanged, effect,
-                     [effect](const QVariant& value) { effect->setOpacity(value.toReal()); });
-    QObject::connect(animation, &QVariantAnimation::finished, tile,
-                     [tile] { tile->setGraphicsEffect(nullptr); });
-    animation->start(QAbstractAnimation::DeleteWhenStopped);
+    return candidate.canInvite() && !candidate.online ? AirStrings::text(Text::InviteWhenOnline)
+                                                      : QString();
 }
 } // namespace
 
-// ---- AirGetNowBand ----
-
-AirGetNowBand::AirGetNowBand(QWidget* parent)
-    : QAbstractButton(parent)
-{
-    setObjectName(QStringLiteral("groupGetNow"));
-    setCursor(Qt::PointingHandCursor);
-    setFocusPolicy(Qt::StrongFocus);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    label = new QLabel(this);
-    label->setTextFormat(Qt::PlainText);
-    more = new QLabel(this);
-    more->setTextFormat(Qt::PlainText);
-    more->hide();
-    rings = new OverLayer([this](QPainter& painter) { paintRings(painter); }, this);
-    connect(&AirStyle::instance(), &AirStyle::changed, this, &AirGetNowBand::restyle);
-    Translator::registerHandler(std::bind(&AirGetNowBand::retranslate, this), this);
-    restyle();
-    retranslate();
-}
-
-AirGetNowBand::~AirGetNowBand()
-{
-    Translator::unregister(this);
-}
-
-void AirGetNowBand::setMembers(const QVector<Air::GroupMember>& reachable)
-{
-    // Someone who has just come online fades in; the first fill shows everyone at once.
-    const bool fade = !shownKeys.isEmpty() && isVisible();
-    const QSet<QString> before = shownKeys;
-    members = reachable;
-    shownKeys.clear();
-    while (tiles.size() > members.size()) {
-        delete tiles.takeLast();
-    }
-    while (tiles.size() < members.size()) {
-        auto* const tile = new AirTile(Size::tileCompact, this);
-        tile->show();
-        tiles.append(tile);
-    }
-    for (int index = 0; index < members.size(); ++index) {
-        const Air::GroupMember& member = members.at(index);
-        AirTile* const tile = tiles.at(index);
-        tile->setPerson(member.name, Air::toneIndex(member.toneKey()));
-        tile->setToolTip(member.name);
-        shownKeys.insert(member.toneKey());
-        if (fade && !before.contains(member.toneKey())) {
-            fadeIn(tile);
-        }
-    }
-    describe();
-    fit();
-    updateGeometry();
-}
-
-void AirGetNowBand::setSpeaking(const QString& key)
-{
-    if (!shownKeys.contains(key)) {
-        return;
-    }
-    // Each packet of their voice keeps the ring for a while; it goes when they stop.
-    speaking.insert(key, QDeadlineTimer(speakingMs));
-    if (!speakingTimer.isActive()) {
-        speakingTimer.start(speakingMs / 2, this);
-    }
-    rings->update();
-}
-
-void AirGetNowBand::paintRings(QPainter& painter)
-{
-    // A member whose voice is coming has their tile outlined in the online colour.
-    const qreal stroke = Stroke::strong;
-    painter.setPen(QPen(air().color(Color::Live), stroke));
-    painter.setBrush(Qt::NoBrush);
-    for (int index = 0; index < members.size() && index < tiles.size(); ++index) {
-        const AirTile* const tile = tiles.at(index);
-        if (tile->isVisible() && speaking.contains(members.at(index).toneKey())) {
-            const qreal in = stroke / 2;
-            painter.drawRoundedRect(QRectF(tile->geometry()).adjusted(in, in, -in, -in),
-                                    Radius::control - in, Radius::control - in);
-        }
-    }
-}
-
-void AirGetNowBand::timerEvent(QTimerEvent* event)
-{
-    if (event->timerId() != speakingTimer.timerId()) {
-        QAbstractButton::timerEvent(event);
-        return;
-    }
-    for (auto it = speaking.begin(); it != speaking.end();) {
-        it = it.value().hasExpired() ? speaking.erase(it) : std::next(it);
-    }
-    if (speaking.isEmpty()) {
-        speakingTimer.stop();
-    }
-    rings->update();
-}
-
-void AirGetNowBand::retranslate()
-{
-    label->setText(AirStrings::text(Text::GroupGetNow));
-    setToolTip(AirStrings::text(Text::GroupDossierHint));
-    describe();
-    fit();
-    updateGeometry();
-}
-
-void AirGetNowBand::restyle()
-{
-    label->setFont(air().font(TextRole::Caption));
-    AirPaint::textColor(label, air().color(Color::Ink3));
-    more->setFont(air().font(TextRole::Caption));
-    AirPaint::textColor(more, air().color(Color::Ink2));
-    fit();
-    update();
-}
-
-void AirGetNowBand::describe()
-{
-    QStringList names;
-    for (const Air::GroupMember& member : members) {
-        names.append(member.name);
-    }
-    setAccessibleName(
-        AirStrings::text(Text::GroupGetNowSpoken).arg(QLocale().createSeparatedList(names)));
-    setAccessibleDescription(AirStrings::text(Text::GroupDossierHint));
-}
-
-void AirGetNowBand::fit()
-{
-    const int labelWidth = label->sizeHint().width();
-    const int height = this->height();
-    const auto place = [this, height](QWidget* widget, int x, int width, int widgetHeight) {
-        widget->setGeometry(visual(this, QRect(x, (height - widgetHeight) / 2, width, widgetHeight)));
-    };
-    place(label, 0, labelWidth, label->sizeHint().height());
-
-    int x = labelWidth + Space::s8;
-    const int room = width() - x;
-    const int count = members.size();
-    const QFontMetrics metrics(more->font());
-    const auto moreWidth = [&metrics](int hidden) {
-        return hidden > 0 ? Space::s4 + metrics.horizontalAdvance(QStringLiteral("+%1").arg(hidden))
-                          : 0;
-    };
-    int shown = count;
-    while (shown > 0
-           && shown * (Size::tileCompact + Space::s4) - Space::s4 + moreWidth(count - shown) > room) {
-        --shown;
-    }
-    for (int index = 0; index < tiles.size(); ++index) {
-        AirTile* const tile = tiles.at(index);
-        tile->setVisible(index < shown);
-        if (index < shown) {
-            place(tile, x, Size::tileCompact, Size::tileCompact);
-            x += Size::tileCompact + Space::s4;
-        }
-    }
-    const int hidden = count - shown;
-    more->setVisible(hidden > 0);
-    if (hidden > 0) {
-        more->setText(QStringLiteral("+%1").arg(hidden));
-        const int start = shown > 0 ? x : labelWidth + Space::s8;
-        place(more, start, metrics.horizontalAdvance(more->text()) + 1, more->sizeHint().height());
-    }
-    rings->setGeometry(rect());
-    rings->raise();
-}
-
-QSize AirGetNowBand::sizeHint() const
-{
-    const int tilesWidth = members.size() * (Size::tileCompact + Space::s4);
-    return QSize(label->sizeHint().width() + Space::s8 + tilesWidth, Size::tileCompact);
-}
-
-QSize AirGetNowBand::minimumSizeHint() const
-{
-    return QSize(label->sizeHint().width(), Size::tileCompact);
-}
-
-void AirGetNowBand::paintEvent(QPaintEvent*)
-{
-    if (!AirPaint::keyboardFocus(this)) {
-        return;
-    }
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    AirPaint::focusRing(painter, QRectF(rect()), Radius::small);
-}
-
-void AirGetNowBand::keyPressEvent(QKeyEvent* event)
-{
-    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-        event->accept();
-        click();
-        return;
-    }
-    QAbstractButton::keyPressEvent(event);
-}
-
-void AirGetNowBand::resizeEvent(QResizeEvent* event)
-{
-    QAbstractButton::resizeEvent(event);
-    fit();
-}
-
 // ---- AirMemberRow ----
 
-AirMemberRow::AirMemberRow(const Air::GroupMember& member, QWidget* parent)
+AirMemberRow::AirMemberRow(const Air::GroupMember& member, bool presenceKnown_, QWidget* parent)
     : QAbstractButton(parent)
     , shown{member}
+    , presenceKnown{presenceKnown_}
 {
-    setObjectName(member.isSelf ? QStringLiteral("groupMemberSelf") : QStringLiteral("groupMember"));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     tile = new AirTile(Size::tileDesk, this);
     tile->setAttribute(Qt::WA_TransparentForMouseEvents);
-    tile->setPerson(member.name, Air::toneIndex(member.toneKey()));
     dot = new LiveDot([this] { return ground(); }, this);
-    dot->setVisible(member.online);
-    if (member.isSelf) {
-        // Your own row only says who you are.
-        setFocusPolicy(Qt::NoFocus);
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-    } else {
-        setFocusPolicy(Qt::StrongFocus);
-        setCursor(Qt::PointingHandCursor);
-        setToolTip(AirStrings::text(Text::GroupMemberHint));
-        setAccessibleDescription(AirStrings::text(Text::GroupMemberHint));
-    }
-    setAccessibleName(AirStrings::text(Text::GroupMemberStatus).arg(nameText(), statusText()));
+    showMember();
     AirPaint::followTheme(this);
 }
 
 const Air::GroupMember& AirMemberRow::member() const
 {
     return shown;
+}
+
+bool AirMemberRow::setMember(const Air::GroupMember& member, bool presenceKnown_)
+{
+    if (member == shown && presenceKnown_ == presenceKnown) {
+        return false;
+    }
+    shown = member;
+    presenceKnown = presenceKnown_;
+    showMember();
+    update();
+    return true;
+}
+
+void AirMemberRow::setInert(bool inert_)
+{
+    if (inert == inert_) {
+        return;
+    }
+    inert = inert_;
+    showMember();
+    update();
+}
+
+void AirMemberRow::retranslate()
+{
+    showMember();
+    update();
+}
+
+void AirMemberRow::showMember()
+{
+    setObjectName(shown.isSelf ? QStringLiteral("groupMemberSelf") : QStringLiteral("groupMember"));
+    tile->setPerson(shown.name, Air::toneIndex(shown.toneKey()));
+    // KHANDAQ (APP-08): your own row wears your tile in ink, as on the phones.
+    tile->setKind(shown.isSelf ? AirTile::Kind::Own : AirTile::Kind::Person);
+    dot->setVisible(presenceKnown && shown.online);
+    if (shown.isSelf || inert) {
+        // Your own row only says who you are; so does every row of a group you left.
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        unsetCursor();
+        setToolTip(QString());
+        setAccessibleDescription(QString());
+    } else {
+        setFocusPolicy(Qt::StrongFocus);
+        setAttribute(Qt::WA_TransparentForMouseEvents, false);
+        setCursor(Qt::PointingHandCursor);
+        setToolTip(AirStrings::text(Text::GroupMemberHint));
+        setAccessibleDescription(AirStrings::text(Text::GroupMemberHint));
+    }
+    // KHANDAQ (UX-1): the name of anyone isolated in the words said of them, as our own is.
+    const QString spokenName = shown.isSelf ? nameText() : Names::isolate(shown.name);
+    setAccessibleName(AirStrings::text(Text::GroupMemberStatus).arg(spokenName, statusText()));
+}
+
+void AirMemberRow::setPhoto(const QPixmap& photo)
+{
+    // Every refresh of the dossier hands each row its photo: the same one paints nothing again.
+    if (photo.cacheKey() == photoKey) {
+        return;
+    }
+    photoKey = photo.cacheKey();
+    tile->setPhoto(photo);
 }
 
 QColor AirMemberRow::ground() const
@@ -401,12 +210,14 @@ QColor AirMemberRow::ground() const
 
 QString AirMemberRow::nameText() const
 {
-    return shown.isSelf ? AirStrings::text(Text::GroupMemberYou).arg(shown.name) : shown.name;
+    return shown.isSelf
+               ? AirStrings::text(Text::GroupMemberYou).arg(Names::isolate(shown.name))
+               : shown.name;
 }
 
 QString AirMemberRow::statusText() const
 {
-    return AirStrings::groupMemberStatusText(shown);
+    return AirStrings::groupMemberStatusText(shown, presenceKnown);
 }
 
 QSize AirMemberRow::sizeHint() const
@@ -417,6 +228,20 @@ QSize AirMemberRow::sizeHint() const
 void AirMemberRow::resizeEvent(QResizeEvent* event)
 {
     QAbstractButton::resizeEvent(event);
+    placeParts();
+}
+
+void AirMemberRow::changeEvent(QEvent* event)
+{
+    QAbstractButton::changeEvent(event);
+    if (event->type() == QEvent::LayoutDirectionChange) {
+        placeParts();
+        update();
+    }
+}
+
+void AirMemberRow::placeParts()
+{
     const QRect tileRect(Space::s12, (height() - Size::tileDesk) / 2, Size::tileDesk, Size::tileDesk);
     tile->setGeometry(visual(this, tileRect));
     // The dot sits on the tile's lower end corner, a stroke outside it.
@@ -616,8 +441,9 @@ AirInviteRow::AirInviteRow(const Air::InviteCandidate& candidate, QWidget* paren
     tile->setAttribute(Qt::WA_TransparentForMouseEvents);
     tile->setPerson(candidate.name, Air::toneIndex(candidate.publicKey));
     setAccessibleName(candidate.name);
-    if (candidate.canInvite() && !candidate.online) {
-        setAccessibleDescription(AirStrings::text(Text::InviteWhenOnline));
+    const QString note = inviteNote(candidate);
+    if (!note.isEmpty()) {
+        setAccessibleDescription(note);
     }
     AirPaint::followTheme(this);
 }
@@ -673,8 +499,10 @@ void AirInviteRow::paintEvent(QPaintEvent*)
     const int flags = startAlignment(this) | Qt::TextSingleLine;
     const int nameHeight = air().lineHeight(TextRole::Body);
     // KHANDAQ (0.2.60): a contact offline now is a choice as any other, in ink; the note under the
-    // name says their invitation waits for them.
-    const bool noted = shown.canInvite() && !shown.online;
+    // name says their invitation waits for them. One in the group already (29.11.2026, inbox #70)
+    // is greyed with the row, and its note says why.
+    const QString noteText = inviteNote(shown);
+    const bool noted = !noteText.isEmpty();
     const int noteHeight = noted ? air().lineHeight(TextRole::Caption) : 0;
     const int top = (height() - nameHeight - (noted ? Space::s2 + noteHeight : 0)) / 2;
     painter.setFont(air().font(TextRole::Body));
@@ -684,8 +512,7 @@ void AirInviteRow::paintEvent(QPaintEvent*)
     if (noted) {
         painter.setFont(air().font(TextRole::Caption));
         painter.setPen(air().color(Color::Ink3));
-        const QString note = painter.fontMetrics().elidedText(AirStrings::text(Text::InviteWhenOnline),
-                                                              Qt::ElideRight, textWidth);
+        const QString note = painter.fontMetrics().elidedText(noteText, Qt::ElideRight, textWidth);
         painter.drawText(visual(this, QRect(textStart, top + nameHeight + Space::s2, textWidth,
                                             noteHeight)),
                          flags, note);
@@ -877,7 +704,8 @@ AirMentionList::AirMentionList(QTextEdit* field_, QWidget* parent)
     AirPaint::followTheme(this);
 }
 
-void AirMentionList::setChoices(const QVector<Air::MentionChoice>& choices)
+void AirMentionList::setChoices(const QVector<Air::MentionChoice>& choices,
+                                const QHash<QString, QPixmap>& photos)
 {
     const QString chosenKey = choice().member.publicKey;
     offered = choices.mid(0, maxRows);
@@ -899,6 +727,7 @@ void AirMentionList::setChoices(const QVector<Air::MentionChoice>& choices)
         if (shown) {
             const Air::GroupMember& member = offered.at(i).member;
             tiles.at(i)->setPerson(member.name, Air::toneIndex(member.toneKey()));
+            tiles.at(i)->setPhoto(photos.value(member.publicKey));
         }
         tiles.at(i)->setVisible(shown);
     }
@@ -1058,3 +887,191 @@ void AirMentionList::paintEvent(QPaintEvent*)
                           QFontMetrics(handleFont).elidedText(handle, Qt::ElideRight, handleWidth));
     }
 }
+
+// ---- AirMemberPage ----
+namespace {
+QLabel* pageLabel(TextRole role, QWidget* parent)
+{
+    auto* const label = new QLabel(parent);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    label->setProperty("textRole", static_cast<int>(role));
+    return label;
+}
+} // namespace
+
+AirMemberPage::AirMemberPage(QWidget* parent)
+    : QWidget(parent)
+{
+    setObjectName(QStringLiteral("groupMemberPage"));
+    auto* const column = new QVBoxLayout(this);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(Space::s12);
+
+    auto* const top = new QHBoxLayout();
+    top->setSpacing(Space::s12);
+    tile = new AirTile(Size::field, this);
+    top->addWidget(tile, 0, Qt::AlignTop);
+    auto* const names = new QVBoxLayout();
+    names->setSpacing(Space::s2);
+    nameLabel = pageLabel(TextRole::Heading, this);
+    nameLabel->setObjectName(QStringLiteral("groupMemberPageName"));
+    statusLabel = pageLabel(TextRole::Caption, this);
+    statusLabel->setObjectName(QStringLiteral("groupMemberPageStatus"));
+    names->addWidget(nameLabel);
+    names->addWidget(statusLabel);
+    top->addLayout(names, 1);
+    column->addLayout(top);
+
+    linkTitle = pageLabel(TextRole::Label, this);
+    linkText = pageLabel(TextRole::Body, this);
+    linkText->setObjectName(QStringLiteral("groupMemberPageLink"));
+    column->addWidget(linkTitle);
+    column->addWidget(linkText);
+
+    keptLabel = pageLabel(TextRole::Caption, this);
+    keptLabel->setObjectName(QStringLiteral("groupMemberPageKeptLink"));
+    column->addWidget(keptLabel);
+
+    keyTitle = pageLabel(TextRole::Label, this);
+    keyText = pageLabel(TextRole::Mono, this);
+    keyText->setObjectName(QStringLiteral("groupMemberPageKey"));
+    keyText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    keyNote = pageLabel(TextRole::Caption, this);
+    copyKey = new AirButton(AirButton::Kind::Plain, this);
+    copyKey->setObjectName(QStringLiteral("groupMemberPageCopyKey"));
+    column->addWidget(keyTitle);
+    column->addWidget(keyText);
+    column->addWidget(keyNote);
+    column->addWidget(copyKey, 0, Qt::AlignLeading);
+    connect(copyKey, &AirButton::clicked, this, [this] { emit keyCopied(shown.publicKey); });
+
+    itemsColumn = new QVBoxLayout();
+    itemsColumn->setSpacing(Space::s6);
+    column->addLayout(itemsColumn);
+
+    connect(&AirStyle::instance(), &AirStyle::changed, this, &AirMemberPage::restyle);
+    Translator::registerHandler(std::bind(&AirMemberPage::retranslate, this), this);
+    restyle();
+    retranslate();
+}
+
+AirMemberPage::~AirMemberPage()
+{
+    Translator::unregister(this);
+}
+
+void AirMemberPage::setMember(const Air::GroupMember& member, bool presenceKnown_, bool muted_,
+                              Air::MemberLink link_, const QVector<Air::MemberItem>& items,
+                              bool showsKey, bool keptLink)
+{
+    shown = member;
+    presenceKnown = presenceKnown_;
+    muted = muted_;
+    link = link_;
+    keyShown = showsKey;
+    keptShown = keptLink;
+    QVector<Air::MemberItem> next;
+    for (const Air::MemberItem item : items) {
+        // The page is what Key and link opens.
+        if (item != Air::MemberItem::Details) {
+            next.append(item);
+        }
+    }
+    showItems(next);
+    retranslate();
+}
+
+const Air::GroupMember& AirMemberPage::member() const
+{
+    return shown;
+}
+
+QVector<Air::MemberItem> AirMemberPage::items() const
+{
+    return offered;
+}
+
+void AirMemberPage::showItems(const QVector<Air::MemberItem>& next)
+{
+    if (next == offered && itemsColumn->count() == next.size()) {
+        return;
+    }
+    offered = next;
+    while (QLayoutItem* const item = itemsColumn->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    for (const Air::MemberItem item : offered) {
+        Air::MemberAction action = Air::MemberAction::Remove;
+        const bool removes = Air::memberItemAction(item, &action) && action == Air::MemberAction::Remove;
+        auto* const button =
+            new AirButton(removes ? AirButton::Kind::Danger : AirButton::Kind::Plain, this);
+        button->setObjectName(QStringLiteral("groupMemberPageItem"));
+        button->setProperty("memberItem", static_cast<int>(item));
+        button->setText(AirStrings::memberItemText(item));
+        connect(button, &AirButton::clicked, this, [this, item] { emit itemChosen(item); });
+        itemsColumn->addWidget(button, 0, Qt::AlignLeading);
+    }
+}
+
+void AirMemberPage::retranslate()
+{
+    tile->setPerson(shown.name, Air::toneIndex(shown.toneKey()));
+    nameLabel->setText(shown.name);
+    statusLabel->setText(AirStrings::groupMemberPageStatusText(shown, presenceKnown, muted));
+    // Link only while this computer reaches them now.
+    const bool reached = presenceKnown && shown.online && link != Air::MemberLink::None;
+    linkTitle->setText(AirStrings::text(Text::DossierLinkTitle));
+    linkText->setText(AirStrings::text(link == Air::MemberLink::Direct ? Text::DossierLinkDirect
+                                                                        : Text::DossierLinkRelay));
+    linkTitle->setVisible(reached);
+    linkText->setVisible(reached);
+    // KHANDAQ (inbox #161, docs/DESIGN-group-member-proof.md section 8): a link kept before the
+    // proof waits for its contact: the page says so, naming nobody.
+    keptLabel->setText(AirStrings::text(Text::GroupMemberKeptLink));
+    keptLabel->setVisible(keptShown);
+    // KHANDAQ (GRP-02, rule 5): a contact's page has Open the conversation and Copy ID in its
+    // place.
+    const bool keyed = keyShown && !shown.publicKey.isEmpty();
+    keyTitle->setText(AirStrings::text(Text::GroupMemberKeyTitle));
+    keyText->setText(keyed ? Air::keyLines(shown.publicKey) : QString());
+    keyText->setAccessibleName(AirStrings::text(Text::GroupMemberKeyTitle));
+    keyText->setAccessibleDescription(
+        keyed ? Air::keyGroups(shown.publicKey).join(QLatin1Char(' ')) : QString());
+    keyNote->setText(AirStrings::text(Text::GroupMemberKeyNote));
+    copyKey->setText(AirStrings::text(Text::DossierCopyKey));
+    for (QWidget* const part : {static_cast<QWidget*>(keyTitle), static_cast<QWidget*>(keyText),
+                                static_cast<QWidget*>(keyNote), static_cast<QWidget*>(copyKey)}) {
+        part->setVisible(keyed);
+    }
+    for (int index = 0; index < itemsColumn->count(); ++index) {
+        if (auto* const button = qobject_cast<AirButton*>(itemsColumn->itemAt(index)->widget())) {
+            button->setText(AirStrings::memberItemText(
+                static_cast<Air::MemberItem>(button->property("memberItem").toInt())));
+        }
+    }
+    const Qt::Alignment start =
+        QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter);
+    for (QLabel* const label : findChildren<QLabel*>()) {
+        label->setAlignment(start);
+    }
+}
+
+void AirMemberPage::restyle()
+{
+    for (QLabel* const label : findChildren<QLabel*>()) {
+        const QVariant role = label->property("textRole");
+        if (!role.isValid()) {
+            continue;
+        }
+        const auto textRole = static_cast<TextRole>(role.toInt());
+        label->setFont(air().font(textRole));
+        const Color color = textRole == TextRole::Heading || textRole == TextRole::Mono
+                                ? Color::Ink
+                                : textRole == TextRole::Label ? Color::Ink3 : Color::Ink2;
+        AirPaint::textColor(label, air().color(color));
+    }
+    update();
+}
+

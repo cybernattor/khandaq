@@ -180,6 +180,61 @@ const ChatLogItem& SessionChatLog::at(ChatLogIdx idx) const
     return item->second;
 }
 
+QRegularExpression SessionChatLog::searchRegexp(const QString& phrase, FilterSearch filter)
+{
+    return getRegexpForPhrase(phrase, filter);
+}
+
+SearchResult SessionChatLog::searchIn(const ChatLogItem& item, const QRegularExpression& regexp,
+                                      size_t numMatches, bool forward)
+{
+    SearchResult res;
+    res.found = false;
+    if (item.getContentType() != ChatLogItem::ContentType::message) {
+        return res;
+    }
+
+    // The words the entry shows: a reply without its quote, a mention without its markup.
+    const QString shown = Air::entryWords(item.getContentAsMessage().message.content);
+    auto match = regexp.globalMatch(shown, 0);
+
+    if (forward) {
+        auto matchesSoFar = 0;
+        QRegularExpressionMatch lastMatch;
+        while (match.isValid() && matchesSoFar <= static_cast<int>(numMatches) && match.hasNext()) {
+            lastMatch = match.next();
+            matchesSoFar++;
+        }
+
+        if (matchesSoFar > static_cast<int>(numMatches)) {
+            res.found = true;
+            res.pos.numMatches = matchesSoFar;
+            res.start = lastMatch.capturedStart();
+            res.len = lastMatch.capturedLength();
+        }
+        return res;
+    }
+
+    auto numMatchesBeforePos = 0;
+    QRegularExpressionMatch lastMatch;
+    while (match.isValid() && match.hasNext()) {
+        auto currentMatch = match.next();
+        if (numMatches == 0 || static_cast<int>(numMatches) > numMatchesBeforePos) {
+            lastMatch = currentMatch;
+            numMatchesBeforePos++;
+        }
+    }
+
+    if ((numMatchesBeforePos < static_cast<int>(numMatches) || numMatches == 0)
+        && numMatchesBeforePos > 0) {
+        res.found = true;
+        res.pos.numMatches = numMatchesBeforePos;
+        res.start = lastMatch.capturedStart();
+        res.len = lastMatch.capturedLength();
+    }
+    return res;
+}
+
 SearchResult SessionChatLog::searchForward(SearchPos startPos, const QString& phrase,
                                            const ParameterSearch& parameter) const
 {
@@ -201,24 +256,10 @@ SearchResult SessionChatLog::searchForward(SearchPos startPos, const QString& ph
             continue;
         }
 
-        // The words the entry shows: a reply without its quote, a mention without its markup.
-        const QString shown = Air::entryWords(item.getContentAsMessage().message.content);
-        auto match = regexp.globalMatch(shown, 0);
-
-        auto numMatches = 0;
-        QRegularExpressionMatch lastMatch;
-        while (match.isValid() && numMatches <= static_cast<int>(currentPos.numMatches) && match.hasNext()) {
-            lastMatch = match.next();
-            numMatches++;
-        }
-
-        if (numMatches > static_cast<int>(currentPos.numMatches)) {
-            SearchResult res;
-            res.found = true;
+        // KHANDAQ (30.11.2026, inbox #72): as a group's transcript looks into each entry.
+        SearchResult res = searchIn(item, regexp, currentPos.numMatches, true);
+        if (res.found) {
             res.pos.logIdx = key;
-            res.pos.numMatches = numMatches;
-            res.start = lastMatch.capturedStart();
-            res.len = lastMatch.capturedLength();
             return res;
         }
 
@@ -263,29 +304,9 @@ SearchResult SessionChatLog::searchBackward(SearchPos startPos, const QString& p
             continue;
         }
 
-        const QString shown = Air::entryWords(item.getContentAsMessage().message.content);
-        auto match = regexp.globalMatch(shown, 0);
-
-        auto totalMatches = 0;
-        auto numMatchesBeforePos = 0;
-        QRegularExpressionMatch lastMatch;
-        while (match.isValid() && match.hasNext()) {
-            auto currentMatch = match.next();
-            totalMatches++;
-            if (currentPos.numMatches == 0 || static_cast<int>(currentPos.numMatches) > numMatchesBeforePos) {
-                lastMatch = currentMatch;
-                numMatchesBeforePos++;
-            }
-        }
-
-        if ((numMatchesBeforePos < static_cast<int>(currentPos.numMatches) || currentPos.numMatches == 0)
-            && numMatchesBeforePos > 0) {
-            SearchResult res;
-            res.found = true;
+        SearchResult res = searchIn(item, regexp, currentPos.numMatches, false);
+        if (res.found) {
             res.pos.logIdx = key;
-            res.pos.numMatches = numMatchesBeforePos;
-            res.start = lastMatch.capturedStart();
-            res.len = lastMatch.capturedLength();
             return res;
         }
 
@@ -355,14 +376,84 @@ void SessionChatLog::hideItem(ChatLogIdx idx)
     emit itemUpdated(idx);
 }
 
+void SessionChatLog::hideAll()
+{
+    std::set<ChatLogIdx> underway;
+    for (const CurrentFileTransfer& transfer : currentFileTransfers) {
+        underway.insert(transfer.idx);
+    }
+    for (const auto& item : items) {
+        if (underway.count(item.first) == 0) {
+            hiddenItems.insert(item.first);
+        }
+    }
+}
+
+int SessionChatLog::systemMessageCount() const
+{
+    return static_cast<int>(
+        std::count_if(items.begin(), items.end(),
+                      [this](const std::map<ChatLogIdx, ChatLogItem>::value_type& item) {
+                          return item.second.getContentType()
+                                     == ChatLogItem::ContentType::systemMessage
+                                 && hiddenItems.count(item.first) == 0;
+                      }));
+}
+
+QVector<Air::Attachment> SessionChatLog::attachments(const Air::AttachmentPlace& place, int count,
+                                                     bool byTime) const
+{
+    QVector<Air::Attachment> found;
+    for (const auto& item : items) {
+        if (item.second.getContentType() != ChatLogItem::ContentType::fileTransfer
+            || hiddenItems.count(item.first) != 0) {
+            continue;
+        }
+        const Air::Attachment one =
+            Air::attachmentOf(static_cast<qint64>(item.first.get()),
+                              timeMsOf(item.second.getTimestamp()),
+                              item.second.getSender().toString(),
+                              item.second.getContentAsFile().file);
+        if (Air::standsBefore(one, place, byTime)) {
+            found.append(one);
+        }
+    }
+    std::sort(found.begin(), found.end(),
+              [byTime](const Air::Attachment& a, const Air::Attachment& b) {
+                  return Air::standsBefore(b, Air::AttachmentPlace(a), byTime);
+              });
+    return found.mid(0, std::max(count, 0));
+}
+
+void SessionChatLog::removeSystemMessages()
+{
+    std::vector<ChatLogIdx> system;
+    for (const auto& item : items) {
+        if (item.second.getContentType() == ChatLogItem::ContentType::systemMessage) {
+            system.push_back(item.first);
+        }
+    }
+    for (const ChatLogIdx idx : system) {
+        hideItem(idx);
+    }
+}
+
 void SessionChatLog::markHidden(ChatLogIdx idx)
 {
     hiddenItems.insert(idx);
 }
 
+void SessionChatLog::markAuthorUnconfirmed(ChatLogIdx idx)
+{
+    const auto it = items.find(idx);
+    if (it != items.end()) {
+        it->second.setAuthorUnconfirmed(true);
+    }
+}
+
 SessionChatLog::EffectResult SessionChatLog::applyEffect(const ToxPk& sender,
                                                          const Air::MessageEffect& effect,
-                                                         const ToxPk& selfKey)
+                                                         const ToxPk& selfKey, bool inGroup)
 {
     using Anchor = Air::MessageEffect::Anchor;
     using Change = EffectResult::Change;
@@ -403,6 +494,7 @@ SessionChatLog::EffectResult SessionChatLog::applyEffect(const ToxPk& sender,
             continue;
         }
 
+        result.matched = true;
         result.idx = it->first;
         result.author = author;
         result.timestamp = item.getTimestamp();
@@ -436,7 +528,13 @@ SessionChatLog::EffectResult SessionChatLog::applyEffect(const ToxPk& sender,
         case Kind::Reaction: {
             const QString actor = Air::LocalStore::hashedKey(sender.toString());
             const QString emojiBefore = marks->emojiOf(actor);
-            if (!marks->react(actor, effect.emoji, effect.add)) {
+            // KHANDAQ (01.12.2026): in a group the newest of each member by the time its packet
+            // carries wins, after a restart too (the times are kept with the marks); a copy, or
+            // an older one, changes nothing.
+            const bool changed = inGroup
+                                     ? marks->reactAt(actor, effect.emoji, effect.add, effect.time)
+                                     : marks->react(actor, effect.emoji, effect.add);
+            if (!changed) {
                 return result;
             }
             result.change = Change::Reacted;
@@ -452,9 +550,63 @@ SessionChatLog::EffectResult SessionChatLog::applyEffect(const ToxPk& sender,
         }
         result.marks = *marks;
         emit itemUpdated(it->first);
+        if (result.change == Change::Deleted) {
+            noteDeleted(author, result.timestamp);
+        }
         return result;
     }
     return result;
+}
+
+SessionChatLog::EffectResult SessionChatLog::removeEntry(ChatLogIdx idx)
+{
+    EffectResult result;
+    const auto it = items.find(idx);
+    if (it == items.end() || hiddenItems.count(idx) != 0) {
+        return result;
+    }
+    ChatLogItem& item = it->second;
+    switch (item.getContentType()) {
+    case ChatLogItem::ContentType::message:
+        result.before = item.getContentAsMessage().message;
+        break;
+    case ChatLogItem::ContentType::fileTransfer:
+        result.file = item.getContentAsFile().file;
+        break;
+    case ChatLogItem::ContentType::systemMessage:
+        return result;
+    }
+    result.change = EffectResult::Change::Deleted;
+    result.idx = idx;
+    result.author = item.getSender();
+    result.timestamp = item.getTimestamp();
+    hiddenItems.insert(idx);
+    emit itemUpdated(idx);
+    noteDeleted(result.author, result.timestamp);
+    return result;
+}
+
+bool SessionChatLog::deleteEntry(ChatLogIdx idx)
+{
+    return removeEntry(idx).change == EffectResult::Change::Deleted;
+}
+
+void SessionChatLog::noteDeleted(const ToxPk& author, const QDateTime& timestamp)
+{
+    // KHANDAQ (28.11.2026, inbox #10): a reply to it says it was deleted.
+    Air::DeletedTarget target;
+    target.authorTail = Air::keyTail(author.toString());
+    target.timeMs = timestamp.toMSecsSinceEpoch();
+    deletedMarks.append(target);
+    if (deletedMarks.size() > Air::replyDeletedLimit) {
+        deletedMarks.removeFirst();
+    }
+    emit targetDeleted();
+}
+
+QVector<Air::DeletedTarget> SessionChatLog::deletedTargets() const
+{
+    return deletedMarks;
 }
 
 bool SessionChatLog::isShown(ChatLogIdx idx) const
@@ -465,6 +617,34 @@ bool SessionChatLog::isShown(ChatLogIdx idx) const
 bool SessionChatLog::isCancelled(ChatLogIdx idx) const
 {
     return hiddenItems.count(idx) != 0;
+}
+
+bool SessionChatLog::dispatchIdOf(ChatLogIdx idx, DispatchedMessageId* id) const
+{
+    for (auto it = outgoingMessages.constBegin(); it != outgoingMessages.constEnd(); ++it) {
+        if (it.value() == idx) {
+            *id = it.key();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SessionChatLog::changeOwnWaiting(ChatLogIdx idx, const QString& content)
+{
+    const auto it = items.find(idx);
+    if (it == items.end() || hiddenItems.count(idx) != 0
+        || it->second.getContentType() != ChatLogItem::ContentType::message
+        || it->second.getSender() != coreIdHandler.getSelfPublicKey()) {
+        return false;
+    }
+    ChatLogMessage& entry = it->second.getContentAsMessage();
+    if (entry.message.content == content) {
+        return false;
+    }
+    entry.message.content = content;
+    emit itemUpdated(idx);
+    return true;
 }
 
 bool SessionChatLog::toggleOwnReaction(ChatLogIdx idx, const QString& emoji, QString* ownAfter)
@@ -560,8 +740,37 @@ void SessionChatLog::insertBrokenMessageAtIdx(ChatLogIdx idx, const ToxPk& sende
 void SessionChatLog::insertFileAtIdx(ChatLogIdx idx, const ToxPk& sender, QString senderName, const ChatLogFile& file)
 {
     auto item = ChatLogItem(sender, senderName, file);
+    // KHANDAQ (05.12.2026, K-01): a file another member relayed names nobody (History keeps it so).
+    item.setAuthorUnconfirmed(file.file.authorUnconfirmed);
 
     items.emplace(idx, std::move(item));
+}
+
+ChatLogIdx SessionChatLog::appendFile(const ToxPk& sender, const ChatLogFile& file)
+{
+    const ChatLogIdx idx = nextIdx++;
+    items.emplace(idx, ChatLogItem(sender, resolveSenderNameFromSender(sender), file));
+    emit itemUpdated(idx);
+    return idx;
+}
+
+void SessionChatLog::retargetFiles(const QString& from, const QString& to)
+{
+    const QString prefix = from + QLatin1Char('/');
+    std::vector<ChatLogIdx> moved;
+    for (auto& item : items) {
+        if (item.second.getContentType() != ChatLogItem::ContentType::fileTransfer) {
+            continue;
+        }
+        ToxFile& file = item.second.getContentAsFile().file;
+        if (file.filePath.startsWith(prefix)) {
+            file.filePath = to + QLatin1Char('/') + file.filePath.mid(prefix.size());
+            moved.push_back(item.first);
+        }
+    }
+    for (const ChatLogIdx idx : moved) {
+        emit itemUpdated(idx);
+    }
 }
 
 void SessionChatLog::insertSystemMessageAtIdx(ChatLogIdx idx, SystemMessage message)
@@ -581,16 +790,102 @@ void SessionChatLog::onMessageReceived(const ToxPk& sender, const Message& messa
 }
 
 void SessionChatLog::onRelayedMessageReceived(const ToxPk& sender, const QString& senderName,
-                                              const Message& message)
+                                              const Message& message, bool authorUnconfirmed)
 {
     auto messageIdx = nextIdx++;
 
     ChatLogMessage chatLogMessage;
     chatLogMessage.state = MessageState::complete;
     chatLogMessage.message = message;
-    items.emplace(messageIdx, ChatLogItem(sender, senderName, chatLogMessage));
+    ChatLogItem item(sender, senderName, chatLogMessage);
+    item.setAuthorUnconfirmed(authorUnconfirmed);
+    items.emplace(messageIdx, std::move(item));
 
     emit itemUpdated(messageIdx);
+}
+
+bool SessionChatLog::confirmOwnText(const ToxPk& member, const QByteArray& wireId, ChatLogIdx* idx)
+{
+    if (member.isEmpty() || wireId.isEmpty()) {
+        return false;
+    }
+    const ToxPk self = coreIdHandler.getSelfPublicKey();
+    // The newest first: a member confirms a text as it comes to them.
+    for (auto it = items.rbegin(); it != items.rend(); ++it) {
+        ChatLogItem& item = it->second;
+        if (hiddenItems.count(it->first) != 0 || item.getSender() != self
+            || item.getContentType() != ChatLogItem::ContentType::message) {
+            continue;
+        }
+        ChatLogMessage& text = item.getContentAsMessage();
+        if (text.message.wireId != wireId) {
+            continue;
+        }
+        const bool first = text.confirmers.isEmpty();
+        if (!Air::countConfirmer(&text.confirmers,
+                                 Air::LocalStore::hashedKey(member.toString()))) {
+            return false;
+        }
+        if (idx) {
+            *idx = it->first;
+        }
+        if (first) {
+            emit itemUpdated(it->first);
+        }
+        return true;
+    }
+    return false;
+}
+
+int SessionChatLog::confirmAuthor(const ToxPk& sender, const QByteArray& wireId,
+                                  const QString& content)
+{
+    if (wireId.isEmpty()) {
+        return 0;
+    }
+    int confirmed = 0;
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        ChatLogItem& item = it->second;
+        if (!item.isAuthorUnconfirmed() || item.getSender() != sender
+            || item.getContentType() != ChatLogItem::ContentType::message) {
+            continue;
+        }
+        const Message& message = item.getContentAsMessage().message;
+        if (message.wireId != wireId || message.content != content) {
+            continue;
+        }
+        item.setAuthorUnconfirmed(false);
+        ++confirmed;
+        emit itemUpdated(it->first);
+    }
+    return confirmed;
+}
+
+bool SessionChatLog::dateText(const ToxPk& sender, const QByteArray& wireId,
+                              const QDateTime& sentAt,
+                              const std::function<bool(const Message&)>& takes)
+{
+    if (wireId.isEmpty() || !sentAt.isValid() || !takes) {
+        return false;
+    }
+    for (auto it = items.rbegin(); it != items.rend(); ++it) {
+        ChatLogItem& item = it->second;
+        if (item.getSender() != sender
+            || item.getContentType() != ChatLogItem::ContentType::message) {
+            continue;
+        }
+        ChatLogMessage& entry = item.getContentAsMessage();
+        if (entry.message.wireId != wireId) {
+            continue;
+        }
+        if (!takes(entry.message)) {
+            return false;
+        }
+        entry.message.sentAt = sentAt;
+        emit itemUpdated(it->first);
+        return true;
+    }
+    return false;
 }
 
 int SessionChatLog::nameAuthor(const ToxPk& sender, const QString& name)
@@ -610,6 +905,31 @@ int SessionChatLog::nameAuthor(const ToxPk& sender, const QString& name)
         emit itemUpdated(it->first);
     }
     return named;
+}
+
+int SessionChatLog::renameAuthors(const std::function<QString(const ToxPk&)>& nameNow)
+{
+    QHash<ToxPk, QString> names;
+    int renamed = 0;
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        ChatLogItem& item = it->second;
+        if (item.getContentType() == ChatLogItem::ContentType::systemMessage) {
+            continue;
+        }
+        const ToxPk& sender = item.getSender();
+        auto known = names.constFind(sender);
+        if (known == names.constEnd()) {
+            known = names.insert(sender, nameNow(sender));
+        }
+        const QString& name = known.value();
+        if (Air::authorUnnamed(name, sender.toString()) || item.getDisplayName() == name) {
+            continue;
+        }
+        item.setDisplayName(name);
+        ++renamed;
+        emit itemUpdated(it->first);
+    }
+    return renamed;
 }
 
 /**
@@ -707,6 +1027,37 @@ bool SessionChatLog::isCurrentFile(const ToxFile& file) const
                        });
 }
 
+SessionChatLog::FileReplied SessionChatLog::replyFile(const ToxPk& sender,
+                                                     const QByteArray& fileId,
+                                                     const QString& head)
+{
+    if (fileId.isEmpty() || head.isEmpty() || sender == coreIdHandler.getSelfPublicKey()) {
+        return FileReplied::Missing;
+    }
+    for (auto it = items.rbegin(); it != items.rend(); ++it) {
+        if (it->second.getContentType() != ChatLogItem::ContentType::fileTransfer
+            || hiddenItems.count(it->first) != 0 || it->second.getSender() != sender) {
+            continue;
+        }
+        ToxFile& shown = it->second.getContentAsFile().file;
+        if (shown.resumeFileId != fileId || shown.direction != ToxFile::RECEIVING) {
+            continue;
+        }
+        if (!shown.replyHeader.isEmpty()) {
+            return FileReplied::Kept;
+        }
+        shown.replyHeader = head;
+        for (CurrentFileTransfer& transfer : currentFileTransfers) {
+            if (transfer.idx == it->first) {
+                transfer.file.replyHeader = head;
+            }
+        }
+        emit itemUpdated(it->first);
+        return FileReplied::Shown;
+    }
+    return FileReplied::Missing;
+}
+
 bool SessionChatLog::findFileEntry(const QByteArray& fileId, ToxFile::FileDirection direction,
                                    ToxFile* found) const
 {
@@ -718,6 +1069,16 @@ bool SessionChatLog::findFileEntry(const QByteArray& fileId, ToxFile::FileDirect
         *found = items.at(idx).getContentAsFile().file;
     }
     return true;
+}
+
+SessionChatLog::EffectResult SessionChatLog::removeFileEntry(const QByteArray& fileId,
+                                                             ToxFile::FileDirection direction)
+{
+    ChatLogIdx idx;
+    if (!fileEntryIdx(fileId, direction, &idx)) {
+        return EffectResult();
+    }
+    return removeEntry(idx);
 }
 
 bool SessionChatLog::fileEntryIdx(const QByteArray& fileId, ToxFile::FileDirection direction,
@@ -751,6 +1112,20 @@ void SessionChatLog::onFileUpdated(const ToxPk& sender, const ToxFile& file)
                                [&](const CurrentFileTransfer& transfer) {
                                    return sameTransfer(transfer.file, file);
                                });
+    // KHANDAQ (28.11.2026): the reply a file was sent as stays on its entry through the updates
+    // of its transfer, which carry none for a file of someone else (replyFile gave it). KHANDAQ
+    // (GRP-24): and so does the time it was sent, which its entry is dated by.
+    const auto takeFile = [&file](ToxFile& shown) {
+        const QString replyHeader = shown.replyHeader;
+        const QDateTime sentTime = shown.sentTime;
+        shown = file;
+        if (shown.replyHeader.isEmpty()) {
+            shown.replyHeader = replyHeader;
+        }
+        if (!shown.sentTime.isValid()) {
+            shown.sentTime = sentTime;
+        }
+    };
 
     ChatLogIdx messageIdx;
     // KHANDAQ (0.2.57): a file that goes on in an entry of before, which ended, makes no new one:
@@ -758,10 +1133,10 @@ void SessionChatLog::onFileUpdated(const ToxPk& sender, const ToxFile& file)
     if (fileIt == currentFileTransfers.end() && file.status == ToxFile::INITIALIZING
         && file.continued && fileEntryIdx(file.resumeFileId, file.direction, &messageIdx)) {
         CurrentFileTransfer currentTransfer;
-        currentTransfer.file = file;
         currentTransfer.idx = messageIdx;
+        takeFile(items.at(messageIdx).getContentAsFile().file);
+        currentTransfer.file = items.at(messageIdx).getContentAsFile().file;
         currentFileTransfers.push_back(currentTransfer);
-        items.at(messageIdx).getContentAsFile().file = file;
     } else if (fileIt == currentFileTransfers.end() && file.status == ToxFile::INITIALIZING) {
         assert(file.status == ToxFile::INITIALIZING);
         CurrentFileTransfer currentTransfer;
@@ -769,14 +1144,18 @@ void SessionChatLog::onFileUpdated(const ToxPk& sender, const ToxFile& file)
         currentTransfer.idx = nextIdx++;
         currentFileTransfers.push_back(currentTransfer);
 
-        const auto chatLogFile = ChatLogFile{QDateTime::currentDateTime(), file, {}};
-        items.emplace(currentTransfer.idx, ChatLogItem(sender, resolveSenderNameFromSender(sender), chatLogFile));
+        // KHANDAQ (inbox #137, 04.12.2026): a relayed file stands at the time on its row, among
+        // the texts of then (DisplayOrder), as ChatHistory keeps its row.
+        const auto chatLogFile = ChatLogFile{file.entryTime(), file, {}};
+        ChatLogItem item(sender, resolveSenderNameFromSender(sender), chatLogFile);
+        // KHANDAQ (05.12.2026, K-01): one another member relayed says "Author not confirmed".
+        item.setAuthorUnconfirmed(file.authorUnconfirmed);
+        items.emplace(currentTransfer.idx, std::move(item));
         messageIdx = currentTransfer.idx;
     } else if (fileIt != currentFileTransfers.end()) {
         messageIdx = fileIt->idx;
-        fileIt->file = file;
-
-        items.at(messageIdx).getContentAsFile().file = file;
+        takeFile(items.at(messageIdx).getContentAsFile().file);
+        fileIt->file = items.at(messageIdx).getContentAsFile().file;
     } else {
         // This may be a file unbroken message that we don't handle ATM
         return;

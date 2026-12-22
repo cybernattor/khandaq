@@ -4,6 +4,7 @@
 
 import Foundation
 import MobileCoreServices
+import UIKit
 
 private enum Gender {
     case male
@@ -36,6 +37,8 @@ class OCTManagerMock: NSObject, OCTManager {
         friends = friendsMock
         let groupsMock = OCTSubmanagerGroupsMock()
         groupsMock.realm = realm
+        // MSG-03: a text to a demo group is kept, sent or waiting for its members, as objcTox keeps it.
+        groupsMock.keepsSentTexts = true
         groups = groupsMock
         objects = OCTSubmanagerObjectsMock(realm: realm)
         user = OCTSubmanagerUserMock()
@@ -50,13 +53,43 @@ class OCTManagerMock: NSObject, OCTManager {
         populateStageTwoDemo()
         populateStageThreeDemo()
         populateStageThreeMedia()
+        if ProcessInfo.processInfo.arguments.contains("DEMO_GALLERY") {
+            populateGalleryDemo()
+        }
         if ProcessInfo.processInfo.arguments.contains("DEMO_STORE") {
             thinForStoreFrames()
         }
+        // KHANDAQ (20.12.2026, the promo films): the chats with nothing over them and Bilal's album (setUpPromoFilms).
+        if ProcessInfo.processInfo.arguments.contains("DEMO_PROMO") {
+            setUpPromoFilms()
+        }
+        // KHANDAQ (inbox #198): a walk of the one moment of a message asks for a text that came late.
+        if ProcessInfo.processInfo.arguments.contains("DEMO_LATE") {
+            addLateText()
+        }
+    }
+
+    /// KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md 2.4): a text of Amina's written 71 minutes ago that comes now,
+    /// as objcTox keeps one that waited for us: dateInterval when it came, tssent the time of its trailer, sorted by the
+    /// earlier. The newest message of her chat, so that her row in the list says its time.
+    private func addLateText() {
+        guard let amina = demoConversation(OCTManagerMock.demoAminaKey) else {
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        realm.beginWriteTransaction()
+        let late = addDemoText(chat: amina.chat, sender: amina.friend, text: "Written while you were away, it came just now",
+                               date: now)
+        late.tssent = (now - 71 * 60).rounded(.down)
+        late.sortTimestamp = late.tssent
+        try! realm.commitWriteTransaction()
     }
     
     func configuration() -> OCTManagerConfiguration {
-        return OCTManagerConfiguration()
+        // KHANDAQ (task 23): with a file storage, as a real manager's has: AppCoordinator reads the profile's folder from
+        // it since #931, and a bare configuration's was nil, so every UI test of the mock crashed at the end of the first
+        // launch.
+        return OCTManagerConfiguration.default()
     }
     
     func exportToxSaveFile() throws -> String {
@@ -69,6 +102,20 @@ class OCTManagerMock: NSObject, OCTManager {
     
     func isManagerEncrypted(withPassword password: String) -> Bool {
         return true
+    }
+
+    /// What the app last set (tests).
+    private(set) var idleIterationAllowed = false
+
+    func setIdleIteration(allowed: Bool) {
+        idleIterationAllowed = allowed
+    }
+
+    /// How often the app held toxcore's pace (tests).
+    private(set) var toxcorePaceHolds = 0
+
+    func holdToxcorePace() {
+        toxcorePaceHolds += 1
     }
 }
 
@@ -223,19 +270,19 @@ private extension OCTManagerMock {
 /// AppStoreLocalizable.strings, in the app language.
 extension OCTManagerMock {
     static let demoAminaKey = "7F3A91C05D2E8B4416A9C3E07D5F2B8164E0A3C9D7B25F1E8A4C6D0B3F9E2A71"
-    static let demoYusufKey = "2C8E5F1A9B3D7046E2A8C5F19D3B7E604A2F8C1D5E9B3A7046C2E8F1A5D9B3E7"
+    static let demoYusufKey = "2C8E5F1A9B3D7046E2A8C5F19D3B7E604A2F8C1D5E9B3A7046C2E8F1A5D9B366"
     static let demoBilalKey = "9D1B7E3F5A2C8046B9E1D7F3A5C2084E6B1D9F7A3C5E2048D6B9F1E7A3C5D208"
-    static let demoLongKey = "4E6A2C8F0B5D7193E4A6C8F2B0D5E7193A4C6E8F2D0B5A7193E6C4A8F2B0D5E7"
+    static let demoLongKey = "4E6A2C8F0B5D7193E4A6C8F2B0D5E7193A4C6E8F2D0B5A7193E6C4A8F2B0D577"
     static let demoLeilaKey = "B5D3F1A7C9E2064B8D5F3A1C7E9B2064D8F5A3C1E7B9D2046F8A5C3E1B7D9F20"
-    static let demoOwnAddress = "E5D3A1F7C9B2064D8F5A3C1E7B9D2046F8A5C3E1B7D9F20B5D3F1A7C9E2064B81C0FFEE542E3"
+    static let demoOwnAddress = "E5D3A1F7C9B2064D8F5A3C1E7B9D2046F8A5C3E1B7D9F20B5D3F1A7C9E2064731C0FFEE54228"
     /// The antispam inside `demoOwnAddress`.
     static let demoOwnAntispam: OCTToxNoSpam = 0x1C0FFEE5
     static let demoFounderGroupNumber: Int32 = 101
     static let demoObserverGroupNumber: Int32 = 102
     static let demoRequestKey = "0142EB6ABBDC1C2A417431B4E940E0F48C7C31073CF8606F628A331619493721"
-    static let demoQuietRequestKey = "FA2A8767135B6308EB2300C9AFDBC89DB7E47E9D8A6F11B37CE6F499DD9BB7C6"
+    static let demoQuietRequestKey = "FA2A8767135B6308EB2300C9AFDBC89DB7E47E9D8A6F11B37CE6F499DD9BB756"
     /// Your key in the demo groups (NGC gives you a key per group; one is enough for the demo).
-    static let demoSelfGroupKey = "5E1F7A33C0D94B28A6E1F09C3D7B52E4A8C61F0D93B27E5A4C08F16D2B93E7A5"
+    static let demoSelfGroupKey = "5E1F7A33C0D94B28A6E1F09C3D7B52E4A8C61F0D93B27E5A4C08F16D2B93E735"
 
     /// A demo text in the app language, or in English when that language has no such text.
     static func storeText(_ key: String) -> String {
@@ -355,30 +402,8 @@ extension OCTManagerMock {
 
         try! realm.commitWriteTransaction()
 
-        // What this phone has seen of them: Amina online today since 2 h 10 min ago and in the evenings
-        // of the last five days, Yusuf this morning, Bilal for the last 40 minutes.
-        var aminaHours: [Date] = []
-        for minutes in stride(from: 0, through: 130, by: 60) {
-            aminaHours.append(now.addingTimeInterval(-Double(minutes) * 60))
-        }
-        aminaHours.append(now.addingTimeInterval(-130 * 60))
-        for day in 1...5 {
-            let base = calendar.date(byAdding: .day, value: -day, to: today) ?? today
-            for hour in 19...21 {
-                aminaHours.append(Date(timeIntervalSince1970: at(base, hour, 10)))
-            }
-        }
-        var yusufHours: [Date] = [now.addingTimeInterval(-25 * 60 - 3600), now.addingTimeInterval(-25 * 60)]
-        if let base = calendar.date(byAdding: .day, value: -1, to: today) {
-            yusufHours.append(Date(timeIntervalSince1970: at(base, 21, 5)))
-        }
-        AirLocalStore.shared.seedDemo(hours: [OCTManagerMock.demoAminaKey: aminaHours,
-                                              OCTManagerMock.demoYusufKey: yusufHours,
-                                              OCTManagerMock.demoBilalKey: [now, now.addingTimeInterval(-40 * 60)]],
-                                      onlineSince: [OCTManagerMock.demoAminaKey: now.addingTimeInterval(-130 * 60),
-                                                    OCTManagerMock.demoBilalKey: now.addingTimeInterval(-40 * 60)],
-                                      muted: [],
-                                      verified: [OCTManagerMock.demoAminaKey: now.addingTimeInterval(-3 * 86400)])
+        // Amina's key is verified on this phone (the dossier). Task 19A: no hours a contact was seen online.
+        AirLocalStore.shared.seedDemo(muted: [], verified: [OCTManagerMock.demoAminaKey: now.addingTimeInterval(-3 * 86400)])
         // One message the network refused, with its "Retry".
         AirFailedSends.shared.add(text: t("demo_s2_bilal_failed"), date: now.addingTimeInterval(-2 * 60), toChat: bilalChat.uniqueIdentifier)
     }
@@ -444,7 +469,15 @@ extension OCTManagerMock {
         addDemoPeer(founder, 8, t("demo_s3_peer_zaynab"), .user, lastSeen: now - 3 * 3600)
         addDemoPeer(founder, 9, t("demo_s3_peer_hamza"), .user, lastSeen: 0)
         addDemoPeer(founder, 10, t("demo_s3_peer_ibrahim"), .observer, lastSeen: now - 2 * 86400)
-        groups.onlinePeers[OCTManagerMock.demoFounderGroupNumber] = [selfId, 3, 4, 5, 6]
+        // With DEMO_GROUP_AWAY the four are away: a text to the group waits for them, and with DEMO_RETURN they come back
+        // a few seconds after a second one waits (MSG-03, OCTSubmanagerGroupsMock.awayPeers).
+        if ProcessInfo.processInfo.arguments.contains("DEMO_GROUP_AWAY") {
+            groups.onlinePeers[OCTManagerMock.demoFounderGroupNumber] = [selfId]
+            groups.awayPeers[OCTManagerMock.demoFounderGroupNumber] = [3, 4, 5, 6]
+        }
+        else {
+            groups.onlinePeers[OCTManagerMock.demoFounderGroupNumber] = [selfId, 3, 4, 5, 6]
+        }
 
         addDemoGroupText(chat: founder, peerId: 4, peerName: t("demo_s2_bilal"), text: t("demo_s3_group_bilal"), date: now - 22 * 60)
         addDemoGroupText(chat: founder, peerId: 6, peerName: t("demo_s3_peer_omar"), text: t("demo_s3_group_omar"), date: now - 20 * 60)
@@ -638,11 +671,11 @@ extension OCTManagerMock {
         realm.beginWriteTransaction()
 
         addDemoCall(chat: amina.chat, sender: amina.friend, answered: true, duration: 725, date: yesterdayAt(20, 0))
-        // A voice note as Android and iOS name them; the sound is a short tone of the app, so the
-        // player has a real length to show.
-        let voicePath = Bundle.main.path(forResource: "isotoxin_Calltone", ofType: "aac")
+        // A voice note as Android and iOS name them; the sound is a short tone of the app (3 s, as the
+        // tone it replaced showed), so the player has a real length to show.
+        let voicePath = Bundle.main.path(forResource: KhandaqSound.callIncoming.rawValue, ofType: KhandaqSound.fileExtension)
         addDemoFile(chat: amina.chat, sender: amina.friend, fileName: "voice_7d41c2a9.file.m4a",
-                    size: demoFileSize(at: voicePath, fallback: 60_757), date: minutesAgo(34),
+                    size: demoFileSize(at: voicePath, fallback: 288_092), date: minutesAgo(34),
                     type: .ready, uti: kUTTypeMPEG4Audio as String, path: voicePath)
 
         // Our photo with its caption: the caption is sent right after the file and flagged as its caption.
@@ -663,6 +696,37 @@ extension OCTManagerMock {
                                   date: minutesAgo(13), type: .waitingConfirmation, uti: kUTTypeZipArchive as String)
         archive.messageFile?.internalFileNumber = Int32(bitPattern: kOCTToxFileNumberFailure)
 
+        try! realm.commitWriteTransaction()
+    }
+
+    /// KHANDAQ (tester 19.12.2026, docs/CHAT-GALLERY.md): with the DEMO_GALLERY launch argument Bilal's chat holds more
+    /// photos than one screen of its gallery shows: three a day on the twelve days before yesterday, and three he
+    /// offered five days ago that are not here yet.
+    fileprivate func populateGalleryDemo() {
+        guard let bilal = demoConversation(OCTManagerMock.demoBilalKey) else {
+            return
+        }
+        let photoPath = Bundle.main.path(forResource: "dummy-photo", ofType: "jpg")
+        let size = demoFileSize(at: photoPath, fallback: 6_266)
+        let today = Calendar.current.startOfDay(for: Date())
+        func dayAt(_ daysAgo: Int, _ hour: Int) -> TimeInterval {
+            let day = Calendar.current.date(byAdding: .day, value: -daysAgo, to: today) ?? today
+            return day.timeIntervalSince1970 + TimeInterval(hour * 3600)
+        }
+        realm.beginWriteTransaction()
+        var number = 1000
+        for daysAgo in (2...13).reversed() {
+            for hour in [9, 13, 18] {
+                number += 1
+                addDemoFile(chat: bilal.chat, sender: bilal.friend, fileName: "IMG_\(number).jpg", size: size,
+                            date: dayAt(daysAgo, hour), type: .ready, uti: kUTTypeJPEG as String, path: photoPath)
+            }
+        }
+        for hour in [10, 11, 12] {
+            number += 1
+            addDemoFile(chat: bilal.chat, sender: bilal.friend, fileName: "IMG_\(number).jpg", size: 1_840_000,
+                        date: dayAt(5, hour), type: .waitingConfirmation, uti: kUTTypeJPEG as String)
+        }
         try! realm.commitWriteTransaction()
     }
 
@@ -788,5 +852,162 @@ extension OCTManagerMock {
             realm.delete(call)
         }
         realm.delete(message)
+    }
+}
+
+// MARK: - The promo films
+
+/// KHANDAQ (20.12.2026, the owner's promo films, testPromoWalks): with the DEMO_PROMO launch argument the list shows
+/// the chats with nothing over them: no request, no invitation to a group, and not the message to Bilal the network
+/// refused. Bilal sent an album ten minutes ago: four landscapes drawn here, nobody's photo (as Android's demo world
+/// draws its photo), with the caption KHANDAQ_DEMO_ALBUM_CAPTION when the run gives one. Our reactions are kept then
+/// too (OCTSubmanagerChatsMock.toggleReaction).
+extension OCTManagerMock {
+    fileprivate func setUpPromoFilms() {
+        realm.beginWriteTransaction()
+        realm.deleteObjects(OCTFriendRequest.objects(in: realm, with: NSPredicate(value: true)))
+        try! realm.commitWriteTransaction()
+        AirGroupInvites.shared.removeAll(from: OCTManagerMock.demoAminaKey)
+        AirGroupInvites.shared.removeAll(from: OCTManagerMock.demoYusufKey)
+        guard let bilal = demoConversation(OCTManagerMock.demoBilalKey) else {
+            return
+        }
+        AirFailedSends.shared.removeAll(fromChat: bilal.chat.uniqueIdentifier)
+        addPromoAlbum(to: bilal)
+    }
+
+    /// The album: its photos written to the app's caches, then a row each, tagged as the items of one album
+    /// (DESIGN-media-albums.md 2.1), and the caption's text tagged as its caption.
+    private func addPromoAlbum(to bilal: (chat: OCTChat, friend: OCTFriend)) {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return
+        }
+        var paths: [String] = []
+        for (index, look) in PromoLandscape.album.enumerated() {
+            let path = caches.appendingPathComponent("promo-album-\(index + 1).jpg").path
+            if let jpeg = look.jpeg(), FileManager.default.createFile(atPath: path, contents: jpeg) {
+                paths.append(path)
+            }
+        }
+        guard paths.count >= MediaAlbum.minCount else {
+            return
+        }
+        let caption = ProcessInfo.processInfo.environment["KHANDAQ_DEMO_ALBUM_CAPTION"] ?? ""
+        // The album's id: 16 lowercase hex, never all zero.
+        let album = "6b71616c62756d31"
+        let sent = Date().timeIntervalSince1970 - 10 * 60
+        realm.beginWriteTransaction()
+        for (index, path) in paths.enumerated() {
+            let message = addDemoFile(chat: bilal.chat, sender: bilal.friend, fileName: "IMG_\(2401 + index).jpg",
+                                      size: demoFileSize(at: path, fallback: 400_000), date: sent + Double(index) * 0.2,
+                                      type: .ready, uti: kUTTypeJPEG as String, path: path)
+            let tag = MediaAlbum.Tag(album: album, index: index, count: paths.count, videos: 0,
+                                     hasCaption: !caption.isEmpty)
+            message.messageFile?.fileIdHex = MediaAlbum.makeTag(tag)
+        }
+        if !caption.isEmpty {
+            let text = addDemoText(chat: bilal.chat, sender: bilal.friend, text: caption,
+                                   date: sent + Double(paths.count) * 0.2 + 1)
+            let tag = MediaAlbum.Tag(album: album, index: nil, count: paths.count, videos: 0, hasCaption: true)
+            text.messageText?.msgv3HashHex = MediaAlbum.makeTag(tag)
+        }
+        try! realm.commitWriteTransaction()
+    }
+}
+
+/// A made-up landscape for the promo album: a sky, a sun or a moon, and three ridges, each in colours of its own.
+private struct PromoLandscape {
+    /// A ridge: its points (x, y as parts of the picture, left to right) and the colours of its top and its foot.
+    struct Ridge {
+        let points: [CGFloat]
+        let top: UInt32
+        let foot: UInt32
+    }
+
+    let sky: [UInt32]
+    let sun: UInt32
+    /// The middle of the sun (x, y) and its radius, as parts of the picture's height.
+    let sunAt: (x: CGFloat, y: CGFloat, radius: CGFloat)
+    let ridges: [Ridge]
+
+    /// Dusk (the light of Android's demo photo), a morning in green hills, an evening in the desert, a moonlit night.
+    static let album: [PromoLandscape] = [
+        PromoLandscape(sky: [0x2B4C7E, 0x7290B6, 0xF2C48D], sun: 0xFFE6B8, sunAt: (0.70, 0.47, 0.06), ridges: [
+            Ridge(points: [0, 0.58, 0.12, 0.46, 0.22, 0.52, 0.36, 0.38, 0.48, 0.50,
+                           0.60, 0.44, 0.74, 0.55, 0.86, 0.42, 1, 0.52], top: 0x8597B4, foot: 0x5C6E8C),
+            Ridge(points: [0, 0.70, 0.18, 0.60, 0.30, 0.66, 0.46, 0.56, 0.62, 0.68, 0.80, 0.60, 1, 0.66],
+                  top: 0x46665A, foot: 0x2A4038),
+            Ridge(points: [0, 0.82, 0.35, 0.78, 0.70, 0.84, 1, 0.80], top: 0x7A9A56, foot: 0x3D5A2E),
+        ]),
+        PromoLandscape(sky: [0x7FB6E0, 0xBFDDF0, 0xF6EFD8], sun: 0xFFF6D5, sunAt: (0.24, 0.36, 0.07), ridges: [
+            Ridge(points: [0, 0.50, 0.15, 0.42, 0.32, 0.47, 0.50, 0.36, 0.66, 0.45, 0.82, 0.40, 1, 0.48],
+                  top: 0x9DB8CC, foot: 0x7E99B0),
+            Ridge(points: [0, 0.64, 0.25, 0.58, 0.45, 0.63, 0.65, 0.55, 0.85, 0.62, 1, 0.58],
+                  top: 0x5E9E6E, foot: 0x3E7A4E),
+            Ridge(points: [0, 0.80, 0.30, 0.75, 0.60, 0.81, 1, 0.76], top: 0x9CC46A, foot: 0x5E8A3A),
+        ]),
+        PromoLandscape(sky: [0xE2834A, 0xF2B36E, 0xFBE2B4], sun: 0xFFF1D6, sunAt: (0.52, 0.55, 0.09), ridges: [
+            Ridge(points: [0, 0.60, 0.20, 0.55, 0.40, 0.60, 0.58, 0.52, 0.78, 0.58, 1, 0.54],
+                  top: 0xC98A5A, foot: 0xA96B40),
+            Ridge(points: [0, 0.72, 0.28, 0.66, 0.52, 0.72, 0.76, 0.65, 1, 0.70], top: 0xB0703C, foot: 0x8A4F28),
+            Ridge(points: [0, 0.86, 0.40, 0.80, 0.75, 0.85, 1, 0.82], top: 0xE0B27A, foot: 0xC08A50),
+        ]),
+        PromoLandscape(sky: [0x0E1A33, 0x1F3359, 0x3F5A8A], sun: 0xF3F0DF, sunAt: (0.78, 0.24, 0.045), ridges: [
+            Ridge(points: [0, 0.55, 0.14, 0.47, 0.30, 0.53, 0.44, 0.42, 0.58, 0.52,
+                           0.72, 0.46, 0.88, 0.54, 1, 0.50], top: 0x34496E, foot: 0x22324F),
+            Ridge(points: [0, 0.68, 0.22, 0.62, 0.42, 0.67, 0.62, 0.60, 0.82, 0.66, 1, 0.62],
+                  top: 0x24375A, foot: 0x162540),
+            Ridge(points: [0, 0.82, 0.38, 0.77, 0.70, 0.83, 1, 0.79], top: 0x1C2C47, foot: 0x101B30),
+        ]),
+    ]
+
+    /// The landscape as a JPEG of 1600 by 1200.
+    func jpeg() -> Data? {
+        let size = CGSize(width: 1600, height: 1200)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let space = CGColorSpaceCreateDeviceRGB()
+        // The colours of a picture, not of the interface: none of them is the app's look (design/DESIGN.md, tokens).
+        func colour(_ rgb: UInt32) -> CGColor? {
+            let parts = [(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF].map { CGFloat($0) / 255 }
+            return CGColor(colorSpace: space, components: parts + [1])
+        }
+        let picture = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let canvas = context.cgContext
+            let skyColours = sky.compactMap(colour)
+            if let fill = CGGradient(colorsSpace: space, colors: skyColours as CFArray, locations: [0, 0.55, 1]) {
+                canvas.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: size.height * 0.62),
+                                          options: [.drawsAfterEndLocation])
+            }
+            let radius = size.height * sunAt.radius
+            if let light = colour(sun) {
+                canvas.setFillColor(light)
+                canvas.fillEllipse(in: CGRect(x: size.width * sunAt.x - radius, y: size.height * sunAt.y - radius,
+                                              width: 2 * radius, height: 2 * radius))
+            }
+            for ridge in ridges {
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: 0, y: size.height))
+                var highest: CGFloat = 1
+                for index in stride(from: 0, to: ridge.points.count - 1, by: 2) {
+                    let (x, y) = (ridge.points[index], ridge.points[index + 1])
+                    path.addLine(to: CGPoint(x: x * size.width, y: y * size.height))
+                    highest = min(highest, y)
+                }
+                path.addLine(to: CGPoint(x: size.width, y: size.height))
+                path.closeSubpath()
+                canvas.saveGState()
+                canvas.addPath(path)
+                canvas.clip()
+                let ends = [ridge.top, ridge.foot].compactMap(colour)
+                if let fill = CGGradient(colorsSpace: space, colors: ends as CFArray, locations: [0, 1]) {
+                    canvas.drawLinearGradient(fill, start: CGPoint(x: 0, y: highest * size.height),
+                                              end: CGPoint(x: 0, y: size.height), options: [])
+                }
+                canvas.restoreGState()
+            }
+        }
+        return UIImageJPEGRepresentation(picture, 0.85)
     }
 }

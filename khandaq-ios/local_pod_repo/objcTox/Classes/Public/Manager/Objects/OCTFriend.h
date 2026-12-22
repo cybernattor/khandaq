@@ -128,6 +128,21 @@
 @property (nullable) NSData *seenPendingPacket;
 
 /**
+ * KHANDAQ (29.11.2026, DESIGN-contact-ids.md §1): the friend's whole ID, 76 uppercase hex characters (key, antispam,
+ * check), for Copy only: toxcore keeps the key alone. It comes from their packet 161, from the ID they were added by
+ * and from the exchange of a group; the one learned last replaces the one before. nil while only the key is known.
+ * It goes with the friend when the contact is removed.
+ */
+@property (nullable) NSString *address;
+
+/**
+ * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.5, rule 1): the friend asks the Khandaq apps not to show that they
+ * are online (bit 0 of their packet 163). Each packet replaces it, it outlives a start, and it goes with the contact;
+ * NO while they never asked or said 00. What shows of them is then approximate (12.6), their connection is not.
+ */
+@property BOOL hidesOnline;
+
+/**
  * KHANDAQ (0.2.57): whether this friend has seen our outgoing `message` of their 1:1 chat: it was sent no
  * later than the seen watermark. The caller shows it seen only once it has left this device (sent or
  * delivered), never while it waits or after it failed.

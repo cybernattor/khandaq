@@ -4,19 +4,21 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.ImageButton;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.annotation.ColorInt;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.Toolbar;
-import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
 
@@ -28,19 +30,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * KHANDAQ (redesign, stage 3, E13): the group conversation's parts of the design, over the activity that
- * still runs the transcript, the composer's buttons and the calls. The header (the group's tile and name),
- * the band with "9 members, 4 online now" and the tiles of who gets a message right now, the line under
- * the field about who gets it with the length counter, and the bar in place of the field when you may only
- * read. The rules are AirGroupModel's; this only reads toxcore off the main thread and draws.
+ * still runs the transcript, the composer's buttons and the calls. The header (the group's tile and name,
+ * with "9 members, 4 online" under the name), the line under the field with what keeps a message from going
+ * and the length counter, and the bar in place of the field when you may only read. The rules are
+ * AirGroupModel's; this only reads toxcore off the main thread and draws. KHANDAQ (task 19A, GRP-14): no
+ * band under the bar; under the field only no connection, alone, or nobody online.
  */
 final class AirGroupPanel
 {
     private static final String TAG = "trifa.AirGroupPanel";
-    /** From this text scale on, the tiles of who gets a message now take the phone size. */
-    private static final float LARGE_TEXT_SCALE = 1.3f;
 
     private final GroupMessageListActivity activity;
     private final View root;
@@ -48,10 +50,8 @@ final class AirGroupPanel
     private final View infoTap;
     private final AirTileView tile;
     private final TextView name;
-    private final View band;
+    /** The line under the group's name: "128 members, 37 online". */
     private final TextView counts;
-    private final View reachRow;
-    private final LinearLayout tiles;
     private final View composer;
     private final EditText field;
     private final ImageButton micSend;
@@ -69,7 +69,20 @@ final class AirGroupPanel
     private final View replyBar;
 
     private Snapshot shown;
-    private int tileKeysHash;
+    /** What the tile was last bound to: the group, its title, the key of its photo (null for the initials). */
+    private String tileGroupId = null;
+    private String tileTitle = null;
+    private String tilePhotoKey = null;
+    /**
+     * KHANDAQ (docs/GROUP-PHOTO.md, redesign v2): a change of a group's photo on this device reads the open group
+     * again, whole, off the main thread (GroupMessageListActivity.set_peer_count_header).
+     */
+    private final GroupPhotos.Listener photoListener = this::onGroupPhotoChanged;
+    /** KHANDAQ (MSG-13): the bar of the steps of a search holds the place of the field (searchHoldsTheField). */
+    private boolean searchHolds = false;
+    /** KHANDAQ (PRS-01): hears each read the header shows: the members "@" offers have their online dots from it. */
+    @androidx.annotation.Nullable
+    Consumer<Snapshot> onShown = null;
 
     /**
      * KHANDAQ (inbox #5, 27.11): what the last groups opened here showed, by group, main thread only. A group
@@ -114,19 +127,46 @@ final class AirGroupPanel
     {
         final String groupId;
         final String title;
+        /** The two parts of the dossier's list. */
+        final GroupMemberCounts counts;
         final AirGroupModel.Reach reach;
-        /** In the order of the dossier. */
+        /** In the order of the dossier, both parts. */
         final List<AirGroupModel.Member> members;
         final AirGroupModel.ComposeRight right;
+        /**
+         * KHANDAQ (UX-1, NET-01): our own node when the group was read. While it is not online the counts and the list
+         * have nobody online in them, and the dossier says its state in place of a count.
+         */
+        final AirModel.NetworkState ownNode;
+        /** toxcore's word on the group's connection, our node aside: whether its privacy state is the group's. */
+        final boolean groupConnected;
+        /**
+         * KHANDAQ (GRP-10, docs/GROUP-SETTINGS.md section 4, rule 9.4): while a join of the group by its ID after Enter
+         * password waits for an invitation, the name of the contact to ask ("" for a member); null while none waits.
+         */
+        @androidx.annotation.Nullable
+        String waitingInviter;
+        /** KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8, rule 2): this device left the group, its history kept. */
+        boolean left;
+        /**
+         * KHANDAQ (docs/GROUP-PHOTO.md rules 11 and 34): the group's photo for its tile, read with the rest off the
+         * main thread; null for the initials, and always for Khandaq Community, which shows its logo.
+         */
+        @androidx.annotation.Nullable
+        ChatBubbleUiHelper.AvatarMeta photo;
 
-        Snapshot(final String groupId, final String title, final AirGroupModel.Reach reach,
-                 final List<AirGroupModel.Member> members, final AirGroupModel.ComposeRight right)
+        Snapshot(final String groupId, final String title, final GroupMemberCounts counts,
+                 final AirGroupModel.ComposeRight right, final AirModel.NetworkState ownNode,
+                 final boolean groupConnected)
         {
             this.groupId = groupId;
             this.title = title;
-            this.reach = reach;
-            this.members = members;
+            this.counts = counts;
+            this.reach = counts.reach;
+            this.members = counts.members();
             this.right = right;
+            this.ownNode = ownNode;
+            this.groupConnected = groupConnected;
         }
     }
 
@@ -140,10 +180,7 @@ final class AirGroupPanel
         name = activity.findViewById(R.id.ml_maintext);
         // One line that ends in an ellipsis (AirChatPanel says why).
         name.setSingleLine(true);
-        band = activity.findViewById(R.id.air_group_band);
         counts = activity.findViewById(R.id.air_group_counts);
-        reachRow = activity.findViewById(R.id.air_group_reach_row);
-        tiles = activity.findViewById(R.id.air_group_tiles);
         composer = activity.findViewById(R.id.emoji_bar);
         field = activity.findViewById(R.id.ml_new_message);
         micSend = activity.findViewById(R.id.ml_button_recaudio);
@@ -160,7 +197,7 @@ final class AirGroupPanel
 
         // Both before the activity binds its helpers: the microphone keeps the design's tint between the
         // send arrow's turns, and the reply and edit bar takes the design's colours.
-        micSend.setTag(R.id.air_mic_tint, ContextCompat.getColorStateList(activity, R.color.air_icon_button_tint));
+        micSend.setTag(R.id.air_mic_tint, AirGlyphButton.words(activity, R.color.kq_on_accent));
         if (replyBar != null)
         {
             replyBar.setTag(R.id.air_reply_style, Boolean.TRUE);
@@ -176,7 +213,7 @@ final class AirGroupPanel
         AirChatPanel.styleReplyBar(activity);
         AirChatPanel.styleVoiceBar(activity, GroupMessageListActivity.voiceRecordingUiHelper);
 
-        // The band and the line under the field each read as one sentence.
+        // The title and the line under the field each read as one sentence.
         counts.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         hint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         counter.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -186,17 +223,27 @@ final class AirGroupPanel
         // as the iOS line does (AirComposeHintView).
         hint.setMaxLines(Integer.MAX_VALUE);
 
-        AirUi.markAsButton(band);
-        band.setOnClickListener(v -> activity.open_group_info_activity());
-        // The tiles lie in a scroll view, which takes a tap for itself: the strip spans its whole width
-        // and opens the dossier too. The band stays the one thing TalkBack offers.
-        tiles.setOnClickListener(v -> activity.open_group_info_activity());
-        tiles.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         AirUi.markAsButton(infoTap);
         AirUi.markAsButton(ask);
         ask.setOnClickListener(v -> askModerator());
         field.addTextChangedListener(fieldWatcher);
         updateCounter();
+        GroupPhotos.addListener(photoListener);
+    }
+
+    /** The activity is going away: nothing of it is told of a group's photo any more. */
+    void stop()
+    {
+        GroupPhotos.removeListener(photoListener);
+    }
+
+    private void onGroupPhotoChanged(final String groupId)
+    {
+        final String open = GroupMessageListActivity.group_id;
+        if (open != null && open.equalsIgnoreCase(groupId) && !activity.isFinishing())
+        {
+            activity.set_peer_count_header();
+        }
     }
 
     /** The header in the design's colours; GroupMessageListActivity.apply_chat_header calls it. */
@@ -225,6 +272,76 @@ final class AirGroupPanel
 
     // ---- reading ----
 
+    /**
+     * KHANDAQ (task 19A, PWR-02): what a tick of an open group sees for a few calls into toxcore: our own node's
+     * state, the group's number, whether it is connected, how many peers toxcore lists, our role, the voice and the
+     * privacy states. Null for a group with a stand-in (AirLiveOverride), which is read whole.
+     */
+    @androidx.annotation.Nullable
+    static String quickLook(@androidx.annotation.Nullable final String groupId)
+    {
+        if (groupId == null || AirLiveOverride.group(groupId) != null)
+        {
+            return null;
+        }
+        final long groupNum = HelperGroup.tox_group_by_groupid__wrapper(groupId);
+        final StringBuilder look = new StringBuilder().append(AirNetworkActivity.stateNow()).append('|').append(groupNum);
+        if (groupNum >= 0)
+        {
+            try
+            {
+                look.append('|').append(MainActivity.tox_group_is_connected(groupNum))
+                    .append('|').append(MainActivity.tox_group_peer_count(groupNum))
+                    .append('|').append(MainActivity.tox_group_self_get_role(groupNum))
+                    .append('|').append(MainActivity.tox_group_get_voice_state(groupNum))
+                    .append('|').append(MainActivity.tox_group_get_privacy_state(groupNum));
+            }
+            catch (Throwable e)
+            {
+                return null;
+            }
+        }
+        return look.toString();
+    }
+
+    /**
+     * KHANDAQ (task 19A, PWR-02): whether a tick of an open group reads it whole. A whole read ({@link #read}) is
+     * O(members) in toxcore and the database, and the conversation's header ticked one every 2 to 5 s, its dossier one
+     * every 3 s, with nothing changed. A tick reads whole only when the {@link #quickLook} changed, or once
+     * {@link #WHOLE_EVERY_MS} passed since the last whole read, so the words that age (a member's "offline for 25
+     * minutes", the members seen in 30 days) still move on. A read asked for (a member came or went, a change of
+     * ours, the screen back in front) is always whole.
+     */
+    static final class Look
+    {
+        static final long WHOLE_EVERY_MS = 30_000L;
+
+        private String seenGroup = null;
+        private String seen = null;
+        private long wholeAtMs = 0L;
+
+        synchronized boolean readWhole(final String groupId, final boolean asked, final long nowMs)
+        {
+            final String look = quickLook(groupId);
+            if (!asked && look != null && look.equals(seen) && TextUtils.equals(groupId, seenGroup)
+                && nowMs >= wholeAtMs && nowMs - wholeAtMs < WHOLE_EVERY_MS)
+            {
+                return false;
+            }
+            seenGroup = groupId;
+            seen = look;
+            wholeAtMs = nowMs;
+            return true;
+        }
+    }
+
+    /** A tick's read: the group read whole, or null when {@code look} says nothing changed. */
+    @androidx.annotation.Nullable
+    static Snapshot readIfChanged(final Look look, final String groupId, final boolean asked, final long nowMs)
+    {
+        return look.readWhole(groupId, asked, nowMs) ? read(groupId) : null;
+    }
+
     /** The group as the panel shows it: toxcore and the database, so never on the main thread. */
     static Snapshot read(final String groupId)
     {
@@ -233,6 +350,7 @@ final class AirGroupPanel
         boolean connected = false;
         int selfRole = -1;
         int voice = AirGroupModel.VOICE_ALL;
+        int toxPrivacy = AirGroupModel.PRIVACY_UNKNOWN;
         final AirLiveOverride.Source standIn = AirLiveOverride.group(groupId);
         if (standIn != null)
         {
@@ -247,6 +365,7 @@ final class AirGroupPanel
                             == TRIFAGlobals.TOX_GROUP_CONNECTION_STATUS.TOX_GROUP_CONNECTION_STATUS_CONNECTED.value;
                 selfRole = MainActivity.tox_group_self_get_role(groupNum);
                 voice = MainActivity.tox_group_get_voice_state(groupNum);
+                toxPrivacy = MainActivity.tox_group_get_privacy_state(groupNum);
             }
             catch (Throwable e)
             {
@@ -254,30 +373,55 @@ final class AirGroupPanel
             }
         }
 
-        final List<AirGroupModel.Member> members = new ArrayList<>();
+        // KHANDAQ (inbox #81): the contacts behind members, read here so that the first look has their photos. KHANDAQ
+        // (PRS-02): and before the members, whose presence shows as the contact behind them has it (AirMemberPresence).
+        AirMemberContacts.readNow(groupId);
+
+        // KHANDAQ (inbox #105): what GroupMemberCounts, the one rule of every client, counts and lists.
+        AirGroupModel.Member self = null;
+        final List<AirGroupModel.Member> live = new ArrayList<>();
+        final List<AirGroupModel.Member> known = new ArrayList<>();
+        HelperGroup.GroupMembersRead read = new HelperGroup.GroupMembersRead();
         try
         {
-            for (final HelperGroup.GroupMemberDisplay display : HelperGroup.dedupe_group_members_for_display(
-                    HelperGroup.collect_group_members_for_display(groupId)))
+            read = HelperGroup.read_members_for_counts(groupId);
+            for (final HelperGroup.GroupMemberDisplay display : read.members)
             {
                 if (display == null || TextUtils.isEmpty(display.pubkey))
                 {
                     continue;
                 }
                 // A role only where the row shows one (AirGroupModel.shownRole): another member's waits for
-                // the group to be connected.
-                final int known = display.self ? selfRole : roleOf(groupId, groupNum, display.pubkey, connected);
-                final int role = AirGroupModel.shownRole(connected, display.self, known);
+                // the group to be connected. One toxcore does not list has the role stored with its row (roleOf).
+                final int heldRole = display.self ? selfRole
+                                                  : display.listed
+                                                    ? roleOf(groupId, groupNum, display.pubkey, connected)
+                                                    : display.stored_role;
+                final int role = AirGroupModel.shownRole(connected, display.self, heldRole);
                 // The old member list labels our own row "Name (you)"; the dossier says who you are itself,
                 // and the tile takes its letters from the name, so ours is read without that suffix.
                 final String name = display.self
                                     ? HelperFriend.format_group_peer_list_display_name(
                                             display.pubkey, HelperGroup.resolve_group_self_raw_name(groupNum))
                                     : display.name;
-                final boolean online = AirGroupModel.shownOnline(connected, display.self, display.online);
-                // Out of the group your own row says "offline", never when this device last saw you.
-                final long lastSeen = display.self && !online ? 0L : display.last_seen_ms;
-                members.add(new AirGroupModel.Member(display.pubkey, name, role, online, lastSeen, display.self));
+                final boolean online = AirGroupModel.shownOnline(
+                        connected, display.self, HelperGroup.is_group_peer_online(display.connection_status));
+                final AirGroupModel.Member member = new AirGroupModel.Member(
+                        display.pubkey, name, role, online, display.last_seen_ms, display.self,
+                        !display.self && AirMemberPresence.approximate(groupId, display.pubkey));
+                if (display.self)
+                {
+                    self = member;
+                }
+                else
+                {
+                    (display.listed ? live : known).add(member);
+                }
+            }
+            for (final String key : read.listed_left_out)
+            {
+                // In toxcore's count and in no list: GroupMemberCounts takes the key only.
+                live.add(new AirGroupModel.Member(key, "", AirGroupModel.ROLE_UNKNOWN, false, 0L, false));
             }
         }
         catch (Throwable e)
@@ -285,14 +429,62 @@ final class AirGroupPanel
             Log.i(TAG, "read:members:EE:" + e.getMessage());
         }
 
-        final long[] counted = HelperGroup.count_authoritative_group_members(groupId);
-        // toxcore's count includes us; online counts the others.
-        final AirGroupModel.Reach reach = new AirGroupModel.Reach(
-                (int) Math.min(Integer.MAX_VALUE, Math.max(0L, counted[0]) + Math.max(0L, counted[1])),
-                members.size(), (int) Math.max(0L, counted[0] - 1L), connected);
+        // KHANDAQ (UX-1, NET-01): toxcore counts a group connected, and its members online, for a while after the network
+        // goes. While our own node is not online none of that is known: the group counts as not connected and nobody
+        // in it, you neither, is online, in its header, its dossier, a member's dossier and the list of whom to ask
+        // alike (as iOS, AirGroupMembers.counts). What toxcore says of the group's privacy and roles stays its word.
+        final AirModel.NetworkState ownNode = AirNetworkActivity.stateNow();
+        final boolean presenceKnown = connected && AirConversationModel.nodeOnline(ownNode);
+        final GroupMemberCounts counts = GroupMemberCounts.of(
+                AirGroupModel.privacyToShow(toxPrivacy, connected, HelperGroup.stored_group_privacy(groupId)),
+                presenceKnown, System.currentTimeMillis(), self, live, known, read.gone, read.own_previous,
+                read.peer_count);
         final AirGroupModel.ComposeRight right = selfRole < 0 ? AirGroupModel.ComposeRight.WRITE
                                                               : AirGroupModel.ComposeRight.make(selfRole, voice);
-        return new Snapshot(groupId, title, reach, AirGroupModel.sorted(members), right);
+        final Snapshot snapshot = new Snapshot(groupId, title, counts, right, ownNode, connected);
+        snapshot.waitingInviter = waitingInviter(groupId);
+        snapshot.left = HelperGroup.is_group_we_left(groupId);
+        snapshot.photo = photoOf(groupId);
+        return snapshot;
+    }
+
+    /** The group's photo (GroupPhotos.photo: the database and the store, off the main thread); null when unreadable. */
+    @androidx.annotation.Nullable
+    private static ChatBubbleUiHelper.AvatarMeta photoOf(final String groupId)
+    {
+        try
+        {
+            return GroupPhotos.photo(groupId);
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "photoOf:EE:" + e.getMessage());
+            return null;
+        }
+    }
+
+    /** KHANDAQ (GRP-10, rule 9.4): the contact the line asks while a join by the group's ID waits ("" for a member). */
+    @androidx.annotation.Nullable
+    static String waitingInviter(final String groupId)
+    {
+        final String key = GroupPasswordJoin.lineFor(groupId);
+        if (key == null)
+        {
+            return null;
+        }
+        if (!key.isEmpty() && HelperFriend.lookup_friendlist_by_pubkey(key) != null)
+        {
+            final String name = HelperFriend.get_friend_name_from_pubkey(key);
+            return name == null ? "" : name.trim();
+        }
+        return "";
+    }
+
+    /** KHANDAQ (GRP-10, rule 9.4): the words of the line for {@link Snapshot#waitingInviter}. */
+    static String waitingText(final Context context, final String inviter)
+    {
+        return inviter.isEmpty() ? context.getString(R.string.air_group_ask_member)
+                                 : context.getString(R.string.air_group_ask_inviter_format, NameRules.isolate(inviter));
     }
 
     /** The group's name as the panel shows it: toxcore's title, else the stored one, else the start of its ID. */
@@ -312,6 +504,33 @@ final class AirGroupPanel
      * -1 when neither says. One quick read, as the member menu makes on a tap: the private message
      * sheet asks it when it opens and again on Send (AirGroupModel.writesPrivately).
      */
+    /**
+     * KHANDAQ (MESSAGE-MENU.md 2.2): what we may write in the group now, by our role and who may write there, as the
+     * group's own field has it (read): WRITE while toxcore does not say our role.
+     */
+    static AirGroupModel.ComposeRight composeRight(final String groupId)
+    {
+        final int role = selfRole(groupId);
+        if (role < 0)
+        {
+            return AirGroupModel.ComposeRight.WRITE;
+        }
+        int voice = AirGroupModel.VOICE_ALL;
+        if (AirLiveOverride.group(groupId) == null)
+        {
+            try
+            {
+                final long groupNum = HelperGroup.tox_group_by_groupid__wrapper(groupId);
+                voice = groupNum < 0 ? AirGroupModel.VOICE_ALL : MainActivity.tox_group_get_voice_state(groupNum);
+            }
+            catch (Throwable e)
+            {
+                Log.i(TAG, "composeRight:EE:" + e.getMessage());
+            }
+        }
+        return AirGroupModel.ComposeRight.make(role, voice);
+    }
+
     static int selfRole(final String groupId)
     {
         final AirLiveOverride.Source standIn = AirLiveOverride.group(groupId);
@@ -429,7 +648,38 @@ final class AirGroupPanel
         // Two quick questions to toxcore, or one row of the database when it does not know the group.
         final String title = title(groupId, HelperGroup.tox_group_by_groupid__wrapper(groupId));
         setText(name, title);
-        bindTile(groupId, title);
+        bindTile(groupId, title, null);
+    }
+
+    /** KHANDAQ (task 16, stage 3, part 2): the group's name as the header shows it now; null before the first read. */
+    String shownTitle()
+    {
+        final Snapshot s = shown;
+        return (s == null) ? null : s.title;
+    }
+
+    /**
+     * KHANDAQ (MSG-13, docs/CHAT-SEARCH.md section 4): the bar of the steps of a search holds the place of the field
+     * (ChatSearchSession): the field, its line and the bar of a group that is read only give way while it is open, and
+     * come back as the group's state says once it closes.
+     */
+    void searchHoldsTheField(final boolean holds)
+    {
+        if (searchHolds == holds)
+        {
+            return;
+        }
+        searchHolds = holds;
+        if (holds)
+        {
+            composer.setVisibility(View.GONE);
+            hintRow.setVisibility(View.GONE);
+            readOnly.setVisibility(View.GONE);
+        }
+        else if (shown != null)
+        {
+            show(shown);
+        }
     }
 
     void show(final Snapshot s)
@@ -440,35 +690,52 @@ final class AirGroupPanel
         }
         shown = s;
         LAST_SHOWN.put(s.groupId.toLowerCase(Locale.ROOT), s);
-        setText(name, s.title);
-        bindTile(s.groupId, s.title);
-
-        final String header = headerText(activity, s.reach);
-        setText(counts, header);
-        final boolean writes = s.right == AirGroupModel.ComposeRight.WRITE;
-        final List<AirGroupModel.Member> reachable = s.reach.connected ? AirGroupModel.reachableNow(s.members)
-                                                                       : new ArrayList<AirGroupModel.Member>();
-        showTiles(reachable);
-        final boolean showsReach = writes && !reachable.isEmpty();
-        reachRow.setVisibility(showsReach ? View.VISIBLE : View.GONE);
-        final StringBuilder spoken = new StringBuilder(s.title);
-        appendSentence(spoken, header);
-        if (showsReach)
+        if (onShown != null)
         {
-            final List<String> names = new ArrayList<>();
-            for (final AirGroupModel.Member member : reachable)
-            {
-                names.add(member.name);
-            }
-            appendSentence(spoken, activity.getString(R.string.air_group_get_now_spoken_format,
-                                                      TextUtils.join(", ", names)));
+            onShown.accept(s);
         }
-        setDescription(band, spoken.toString());
-        final StringBuilder title = new StringBuilder(s.title);
-        appendSentence(title, header);
+        setText(name, s.title);
+        bindTile(s.groupId, s.title, s.photo);
+        // KHANDAQ (task 32, docs/COMMUNITY-HINT.md section 1): the card of Khandaq Community, while we are in it.
+        AirCommunityCard.bind(root, s.groupId, !s.left);
+
+        // KHANDAQ (UX-1, 02.12.2026): while our own node is not online, nothing of the members' presence is known:
+        // the line says the state of our node in the words of the Network screen, with no count (head-and-field,
+        // "Our own node is off or connecting"). toxcore keeps a group connected for a while after the network goes,
+        // so the counts of before stood there, "6 online" with no network.
+        final AirModel.NetworkState own = AirNetworkActivity.stateNow();
+        final boolean nodeOnline = AirConversationModel.nodeOnline(own);
+        // KHANDAQ (GRP-19): a group left says so under its name, as in its dossier (headerLine).
+        final String header = s.left ? activity.getString(R.string.group_send_left_group)
+                                     : nodeOnline ? headerText(activity, s.reach)
+                                                  : activity.getString(AirNetworkActivity.titleOf(own));
+        // KHANDAQ (redesign v2, group head): who is online now in live, as the list's dot; the rest in ink-2.
+        setText(counts, s.left || !nodeOnline ? header
+                                              : liveCounts(s.reach.header(), membersText(activity, s.reach), header,
+                                                           AirUi.color(activity, R.color.kq_live)));
+        final boolean writes = s.right == AirGroupModel.ComposeRight.WRITE;
+        // KHANDAQ (UX-1): the group's name stands isolated before our words (docs/NAMES.md §6.2).
+        final StringBuilder title = new StringBuilder(NameRules.isolate(s.title));
+        appendSentence(title, header, SpokenJoin.of(activity));
         setDescription(infoTap, title.toString());
 
-        if (writes)
+        if (GroupLeaveSteps.field(GroupLeaveSteps.State.listed(s.left)) == GroupLeaveSteps.Field.LEFT_BAR)
+        {
+            // KHANDAQ (X-3, section 8, rule 2): a group left with its history: nothing comes and nothing goes, the
+            // field gives way to "You left this group.". The field held by a search (searchHoldsTheField) was there
+            // too: a reply begun in it goes as well.
+            if ((composer.getVisibility() == View.VISIBLE) || searchHolds)
+            {
+                ChatReplyPreviewController.clear();
+            }
+            composer.setVisibility(View.GONE);
+            hintRow.setVisibility(View.GONE);
+            readOnly.setVisibility(View.VISIBLE);
+            setText(readOnlyText, activity.getString(R.string.group_send_left_group));
+            ask.setVisibility(View.GONE);
+            readOnlyWhy.setVisibility(View.GONE);
+        }
+        else if (writes)
         {
             readOnly.setVisibility(View.GONE);
             composer.setVisibility(View.VISIBLE);
@@ -479,7 +746,7 @@ final class AirGroupPanel
         {
             // In place of the field: why, and whom to ask. A reply or a correction begun before cannot go
             // any more, so its bar goes with the field.
-            if (composer.getVisibility() == View.VISIBLE)
+            if ((composer.getVisibility() == View.VISIBLE) || searchHolds)
             {
                 ChatReplyPreviewController.clear();
             }
@@ -497,7 +764,8 @@ final class AirGroupPanel
                 ask.setEnabled(canAsk);
                 ask.setAlpha(canAsk ? 1f : 0.5f);
                 setDescription(ask, canAsk ? null
-                                           : ask.getText() + ". " + activity.getString(R.string.air_group_ask_nobody));
+                                           : ask.getText() + SpokenJoin.of(activity).sentences
+                                             + activity.getString(R.string.air_group_ask_nobody));
             }
             else
             {
@@ -508,26 +776,122 @@ final class AirGroupPanel
                 readOnlyWhy.setVisibility(View.VISIBLE);
             }
         }
+        if (searchHolds)
+        {
+            composer.setVisibility(View.GONE);
+            hintRow.setVisibility(View.GONE);
+            readOnly.setVisibility(View.GONE);
+        }
     }
 
-    /** "9 members, 4 online now": the line under the group's name, in the conversation and its dossier. */
+    /**
+     * "9 members, 4 online", or "52 online" in a public group: the line under the group's name, in the conversation and
+     * its dossier.
+     */
     static String headerText(final Context context, final AirGroupModel.Reach reach)
     {
-        final String members = context.getResources().getQuantityString(R.plurals.air_group_members_count,
-                                                                         reach.total, reach.total);
+        final String members = membersText(context, reach);
         switch (reach.header())
         {
             case OFFLINE:
+                return context.getString(R.string.air_group_header_open_offline);
+            case ONLY_YOU:
+                return context.getString(R.string.air_group_header_open_none);
+            case ONLINE:
+                return context.getString(R.string.air_reach_group_online, reach.online);
+            case MEMBERS_OFFLINE:
                 return context.getString(R.string.air_group_header_offline_format, members);
-            case NOBODY:
+            case MEMBERS_ONLY_YOU:
                 return context.getString(R.string.air_group_header_none_format, members);
-            case SOME:
+            case MEMBERS_ONLINE:
             default:
                 return context.getString(R.string.air_group_header_format, members, reach.online);
         }
     }
 
-    /** The line under the field: who gets a message now (also the group dossier's note). */
+    /**
+     * KHANDAQ (redesign v2, W4): {@link #headerLine} with who is online in live ({@link #liveCounts}), as the chat's
+     * header says it, for Members and the group settings' card; the plain line while our node is not online or the
+     * group was left.
+     */
+    static CharSequence liveHeaderLine(final Context context, final Snapshot s)
+    {
+        final String header = headerLine(context, s);
+        if (s.left || !AirConversationModel.nodeOnline(s.ownNode))
+        {
+            return header;
+        }
+        return liveCounts(s.reach.header(), membersText(context, s.reach), header, AirUi.color(context, R.color.kq_live));
+    }
+
+    static String membersText(final Context context, final AirGroupModel.Reach reach)
+    {
+        return context.getResources().getQuantityString(R.plurals.air_group_members_count, reach.total, reach.total);
+    }
+
+    /**
+     * KHANDAQ (redesign v2, group head): {@code header}, {@link #headerText}'s words of a reach of {@code kind} with
+     * {@code members}, with the members online in {@code live}: all of "52 online" in a public group, the part after
+     * the members in "9 members, 4 online". Nothing is live while no one else is online or the group is not connected,
+     * nor in a language whose words do not begin with the members.
+     */
+    static CharSequence liveCounts(final AirGroupModel.Reach.Header kind, final String members, final String header,
+                                   @ColorInt final int live)
+    {
+        final int start = liveStart(kind, members, header);
+        if (start < 0)
+        {
+            return header;
+        }
+        final SpannableString spanned = new SpannableString(header);
+        spanned.setSpan(new ForegroundColorSpan(live), start, header.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return spanned;
+    }
+
+    /** The comma of a list in the app's languages: Latin, Arabic, Ethiopic, Chinese and Japanese. */
+    private static final String LIST_SEPARATORS = ",\u060c\u1363\u3001\uff0c";
+
+    /** Where the live part of {@code header} begins; -1 when none of it is. */
+    static int liveStart(final AirGroupModel.Reach.Header kind, final String members, final String header)
+    {
+        if (kind == AirGroupModel.Reach.Header.ONLINE)
+        {
+            return header.isEmpty() ? -1 : 0;
+        }
+        if (kind != AirGroupModel.Reach.Header.MEMBERS_ONLINE || members.isEmpty() || !header.startsWith(members))
+        {
+            return -1;
+        }
+        int start = members.length();
+        // The separator after the members: ", " and its forms in the app's languages.
+        while (start < header.length() && (Character.isWhitespace(header.charAt(start))
+                                           || LIST_SEPARATORS.indexOf(header.charAt(start)) >= 0))
+        {
+            start++;
+        }
+        return start < header.length() ? start : -1;
+    }
+
+    /**
+     * KHANDAQ (UX-1, NET-01): the line under the name of a group in its dossier: the state of our own node in the words
+     * of the Network screen while it is not online, as the chat's header says it (show), else the count.
+     */
+    static String headerLine(final Context context, final Snapshot s)
+    {
+        // KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rule 2): a group left says so, not that it is not connected.
+        if (s.left)
+        {
+            return context.getString(R.string.group_send_left_group);
+        }
+        return AirConversationModel.nodeOnline(s.ownNode) ? headerText(context, s.reach)
+                                                          : context.getString(AirNetworkActivity.titleOf(s.ownNode));
+    }
+
+    /**
+     * The line under the field: what keeps a message from going now (also the group dossier's note); empty while it
+     * goes. KHANDAQ (task 19A, GRP-14): only the waiting kinds have words (docs/MEMBERS.md); who gets a message is
+     * the header's count and the dossier's.
+     */
     static String hintText(final Context context, final AirGroupModel.Reach reach)
     {
         switch (reach.hint())
@@ -539,14 +903,11 @@ final class AirGroupPanel
             case NOBODY:
                 return context.getString(R.string.air_group_hint_none);
             case ONE_OTHER:
-                return context.getString(R.string.air_group_hint_one_other);
             case ALL:
-                return context.getResources().getQuantityString(R.plurals.air_group_hint_all_format, reach.online,
-                                                                reach.online);
+            case OPEN:
             case SOME:
             default:
-                return context.getResources().getQuantityString(R.plurals.air_group_hint_format, reach.online,
-                                                                reach.online, reach.recipients());
+                return "";
         }
     }
 
@@ -596,8 +957,28 @@ final class AirGroupPanel
             // The notice has the line until it ends; it draws the hint again then.
             return;
         }
-        setText(hint, hintText(activity, reach));
-        switch (reach.dot())
+        // KHANDAQ (UX-1, 02.12.2026): our own node first, in the words of a person's chat, as on iOS: offline or
+        // connecting, a message waits on this phone and goes once the node is back, whoever the group has. The
+        // desktop keeps no group message for later, so its Send waits there instead, in words of its own.
+        final AirConversationModel.ComposeHint ownNode =
+                AirConversationModel.ComposeHint.ownNode(AirNetworkActivity.stateNow());
+        if (ownNode != null)
+        {
+            setText(hint, activity.getString(AirChatPanel.ownNodeText(ownNode)));
+            showDot(R.color.kq_transit);
+            updateHintRow();
+            return;
+        }
+        String words = hintText(activity, reach);
+        // KHANDAQ (GRP-10, rule 9.4): while a join by the group's ID after Enter password waits, who to ask stands in
+        // place of the words of offline.
+        final Snapshot current = shown;
+        if (current != null && current.waitingInviter != null && reach.hint() == AirGroupModel.Reach.Hint.OFFLINE)
+        {
+            words = waitingText(activity, current.waitingInviter);
+        }
+        setText(hint, words);
+        switch (words.isEmpty() ? AirConversationModel.ComposeHint.Dot.NONE : reach.dot())
         {
             case LIVE:
                 showDot(R.color.kq_live);
@@ -619,40 +1000,8 @@ final class AirGroupPanel
         hintDot.setVisibility(View.VISIBLE);
     }
 
-    /** The tiles of who gets a message now; rebuilt only when the people change. */
-    private void showTiles(final List<AirGroupModel.Member> reachable)
-    {
-        final StringBuilder keys = new StringBuilder();
-        for (final AirGroupModel.Member member : reachable)
-        {
-            keys.append(member.toneKey()).append('|').append(member.name).append(';');
-        }
-        final int hash = keys.toString().hashCode();
-        if (hash == tileKeysHash && tiles.getChildCount() == reachable.size())
-        {
-            return;
-        }
-        tileKeysHash = hash;
-        tiles.removeAllViews();
-        final int side = activity.getResources().getDimensionPixelSize(
-                activity.getResources().getConfiguration().fontScale >= LARGE_TEXT_SCALE ? R.dimen.kq_size_tile_phone
-                                                                                          : R.dimen.kq_size_tile_desk);
-        final int gap = activity.getResources().getDimensionPixelSize(R.dimen.kq_space_4);
-        for (int i = 0; i < reachable.size(); i++)
-        {
-            final AirGroupModel.Member member = reachable.get(i);
-            final AirTileView view = new AirTileView(activity);
-            view.bind(AirTileView.Kind.PERSON, member.name, AirModel.Tone.index(member.toneKey()));
-            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(side, side);
-            if (i > 0)
-            {
-                params.setMarginStart(gap);
-            }
-            tiles.addView(view, params);
-        }
-    }
-
-    private static int readOnlyText(final AirGroupModel.ComposeRight right)
+    /** The bar in place of the field, and the role line of a member in the dossier (GRP-05). */
+    static int readOnlyText(final AirGroupModel.ComposeRight right)
     {
         switch (right)
         {
@@ -683,8 +1032,10 @@ final class AirGroupPanel
             final boolean edit = ChatReplyPreviewController.isEditActive();
             final String outgoing = edit ? body
                                          : MessageReplyHelper.encode(ChatReplyPreviewController.peekPending(), body);
-            final Integer remaining = edit ? AirConversationModel.composeRemaining(utf8Length(body),
-                                                                                   HelperMessageEdit.MAX_EDIT_TEXT_BYTES)
+            // KHANDAQ (owner, 28.11): a correction counts the reply header and the mention block it keeps.
+            final Integer remaining = edit ? AirConversationModel.composeRemaining(
+                                                     utf8Length(ChatReplyPreviewController.editedText(body)),
+                                                     HelperMessageEdit.MAX_EDIT_TEXT_BYTES)
                                            : AirGroupModel.composeRemaining(utf8Length(outgoing));
             if (remaining != null)
             {
@@ -733,7 +1084,7 @@ final class AirGroupPanel
 
     private void updateHintRow()
     {
-        if (composer.getVisibility() != View.VISIBLE)
+        if (searchHolds || (composer.getVisibility() != View.VISIBLE))
         {
             hintRow.setVisibility(View.GONE);
             return;
@@ -742,13 +1093,14 @@ final class AirGroupPanel
         final boolean hasCounter = counter.getVisibility() == View.VISIBLE;
         hintRow.setVisibility(hasHint || hasCounter ? View.VISIBLE : View.GONE);
         final StringBuilder spoken = new StringBuilder();
+        final SpokenJoin join = SpokenJoin.of(activity);
         if (hasHint)
         {
-            appendSentence(spoken, hint.getText().toString());
+            appendSentence(spoken, hint.getText().toString(), join);
         }
         if (hasCounter)
         {
-            appendSentence(spoken, counter.getText().toString());
+            appendSentence(spoken, counter.getText().toString(), join);
         }
         setDescription(hintRow, spoken.toString());
     }
@@ -781,38 +1133,55 @@ final class AirGroupPanel
         final CharSequence[] items = new CharSequence[moderators.size()];
         for (int i = 0; i < moderators.size(); i++)
         {
-            final AirGroupModel.Member member = moderators.get(i);
-            items[i] = member.name + ", " + statusLine(activity, member, now);
+            items[i] = askLine(activity, moderators.get(i), now);
         }
-        new AlertDialog.Builder(activity).setTitle(activity.getString(
+        final AlertDialog choice = new ScreenshotGuard.DialogBuilder(activity).setTitle(activity.getString(
                 s.right.asksFounder() ? R.string.air_group_ask_founder : R.string.air_group_ask_moderator))
                 .setItems(items, (dialog, which) -> {
                     final AirGroupModel.Member member = moderators.get(which);
                     GroupMemberActions.showPrivateMessageDialog(activity, s.groupId, member.publicKey, member.name);
-                }).setNegativeButton(R.string.cancel, null).show();
+                }).setNegativeButton(R.string.cancel, null).create();
+        AirUi.showDialog(activity, choice, false);
+    }
+
+    /**
+     * KHANDAQ (UX-1): a moderator in the list of whom to ask, the name isolated before the words of its status, so
+     * that an Arabic name does not turn an English line, nor a Latin one an Arabic line (docs/NAMES.md §6.2).
+     */
+    static String askLine(final Context context, final AirGroupModel.Member member, final long nowMs)
+    {
+        return NameRules.isolate(member.name) + SpokenJoin.of(context).parts + statusLine(context, member, nowMs);
     }
 
     /** The second line of a member: the role, then "online" or how long ago this device saw them. */
     static String statusLine(final Context context, final AirGroupModel.Member member, final long nowMs)
     {
-        final String presence;
-        if (member.online)
-        {
-            presence = context.getString(R.string.air_reach_live);
-        }
-        else if (member.lastSeenMs > 0L)
-        {
-            presence = AirUi.awayText(context, Math.max(0L, nowMs - member.lastSeenMs) / 1000L);
-        }
-        else
-        {
-            presence = context.getString(R.string.air_group_member_offline);
-        }
+        final String presence = presenceLine(context, member, nowMs);
         if (!AirGroupModel.isKnownRole(member.role))
         {
             return presence;
         }
         return context.getString(R.string.air_group_member_status_format, roleName(context, member.role), presence);
+    }
+
+    /** A member's presence alone: online, how long ago, or offline (the second line of the group dossier's row). */
+    static String presenceLine(final Context context, final AirGroupModel.Member member, final long nowMs)
+    {
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.7): of somebody approximate neither the link nor a time.
+        final AirPresence.Word word = member.word(nowMs);
+        if (word != null)
+        {
+            return context.getString(word.text);
+        }
+        if (member.online)
+        {
+            return context.getString(R.string.air_reach_live);
+        }
+        if (member.lastSeenMs > 0L)
+        {
+            return AirUi.awayText(context, Math.max(0L, nowMs - member.lastSeenMs) / 1000L);
+        }
+        return context.getString(R.string.air_group_member_offline);
     }
 
     /** The role in words: "founder", "moderator", "member", "observer"; empty when toxcore did not say. */
@@ -845,14 +1214,38 @@ final class AirGroupPanel
         return text == null ? 0 : text.getBytes(StandardCharsets.UTF_8).length;
     }
 
-    /** The group's picture in the header: its letters on its tone, Khandaq Community's logo for it. */
-    private void bindTile(final String groupId, final String title)
+    /**
+     * The group's picture in the header: its letters on its tone, Khandaq Community's logo for it, or the group's photo
+     * (docs/GROUP-PHOTO.md, redesign v2). Bound again only when the group, its title or its picture changed, so a read
+     * that changed none of them does not reload it.
+     */
+    private void bindTile(final String groupId, final String title,
+                          @androidx.annotation.Nullable final ChatBubbleUiHelper.AvatarMeta photo)
     {
-        tile.bind(AirTileView.Kind.GROUP, title, AirModel.Tone.index(groupId));
-        if (KhandaqCommunity.isCommunity(groupId))
+        final boolean community = KhandaqCommunity.isCommunity(groupId);
+        if (!TextUtils.equals(tileGroupId, groupId) || !TextUtils.equals(tileTitle, title)
+            || tile.kind() != AirTileView.Kind.GROUP)
         {
-            tile.showCommunityLogo(); // KHANDAQ (0.2.60)
+            tileGroupId = groupId;
+            tileTitle = title;
+            tilePhotoKey = null;
+            tile.bind(AirTileView.Kind.GROUP, title, AirModel.Tone.index(groupId));
+            if (community)
+            {
+                tile.showCommunityLogo(); // KHANDAQ (0.2.60)
+            }
         }
+        if (community)
+        {
+            return;
+        }
+        final String key = GroupPhotos.photoKey(groupId, photo);
+        if (TextUtils.equals(tilePhotoKey, key))
+        {
+            return;
+        }
+        tilePhotoKey = key;
+        ChatBubbleUiHelper.show_member_photo(tile, key == null ? null : photo);
     }
 
     /** Sets a text only when it differs, so an unchanged read neither lays out nor speaks. */
@@ -875,7 +1268,7 @@ final class AirGroupPanel
     /** Marks that already end a sentence, in the four languages of the app. */
     private static final String SENTENCE_ENDS = ".!?\u3002\uff01\uff1f\u061f";
 
-    private static void appendSentence(final StringBuilder sentence, final String part)
+    static void appendSentence(final StringBuilder sentence, final String part, final SpokenJoin join)
     {
         if (part == null || part.trim().isEmpty())
         {
@@ -883,9 +1276,14 @@ final class AirGroupPanel
         }
         if (sentence.length() > 0)
         {
-            // A group name may end a sentence of its own ("... answers."): no second stop.
-            final char last = sentence.charAt(sentence.length() - 1);
-            sentence.append(SENTENCE_ENDS.indexOf(last) >= 0 ? " " : ". ");
+            // A group name may end a sentence of its own ("... answers."): no second stop. KHANDAQ (UX-1): the
+            // name stands isolated, so the mark that ends it is the one before its PDI.
+            int end = sentence.length() - 1;
+            while (end > 0 && sentence.charAt(end) == NameRules.PDI)
+            {
+                end--;
+            }
+            sentence.append(SENTENCE_ENDS.indexOf(sentence.charAt(end)) >= 0 ? " " : join.sentences);
         }
         sentence.append(part);
     }

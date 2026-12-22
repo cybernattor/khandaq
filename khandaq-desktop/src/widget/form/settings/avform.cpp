@@ -31,11 +31,13 @@
 #include "audio/iaudiosource.h"
 #include "src/core/core.h"
 #include "src/core/coreav.h"
+#include "src/video/callvideomode.h"
 #include "src/video/cameradevice.h"
 #include "src/video/camerasource.h"
 #include "src/video/ivideosettings.h"
 #include "src/video/videosurface.h"
 #include "src/widget/tool/recursivesignalblocker.h"
+#include "src/widget/air/airstrings.h"
 #include "src/widget/tool/screenshotgrabber.h"
 #include "src/widget/translator.h"
 
@@ -60,6 +62,11 @@ AVForm::AVForm(IAudioControl& audio_, CoreAV* coreAV_, CameraSource& camera_,
     const RecursiveSignalBlocker signalBlocker(this);
 
     cbEnableTestSound->setChecked(audioSettings_->getEnableTestSound());
+    // KHANDAQ (parity 28.11.2026, calls #240): the echo canceller of calls, on unless turned off.
+    cbEchoCancellation->setChecked(audioSettings_->getEchoCancellation());
+    // KHANDAQ (calls, CALL-05): each its own row now; they went with the echo canceller.
+    cbNoiseReduction->setChecked(audioSettings_->getNoiseReduction());
+    cbAutoMicLevel->setChecked(audioSettings_->getAutoMicLevel());
     cbEnableTestSound->setToolTip(tr("Play a test sound while changing the output volume."));
     cbEnableMicTest->setToolTip(
         tr("Listen to your microphone while adjusting gain. Use headphones to avoid echo."));
@@ -73,10 +80,12 @@ AVForm::AVForm(IAudioControl& audio_, CoreAV* coreAV_, CameraSource& camera_,
                                                audioSettings_->getOutVolumeMax()));
     playbackSlider->installEventFilter(this);
 
-    microphoneSlider->setToolTip(tr("Use slider to set the gain of your input device ranging"
-                                    " from %1dB to %2dB.")
-                                     .arg(audio_.minInputGain())
-                                     .arg(audio_.maxInputGain()));
+    // KHANDAQ (task 25, batch 0): each level a value of its own, its sign kept to it in a language
+    // written right to left (AirStrings::decibelText).
+    microphoneSlider->setToolTip(
+        tr("Use slider to set the gain of your input device ranging from %1 to %2.")
+            .arg(AirStrings::decibelText(audio_.minInputGain()),
+                 AirStrings::decibelText(audio_.maxInputGain())));
     microphoneSlider->setMaximum(totalSliderSteps);
     microphoneSlider->setTickPosition(QSlider::TicksBothSides);
     static const int numTicks = 4;
@@ -381,10 +390,13 @@ void AVForm::fillAudioQualityComboBox()
 {
     const bool previouslyBlocked = audioQualityComboBox->blockSignals(true);
 
-    audioQualityComboBox->addItem(tr("High (64 kbps)"), 64);
-    audioQualityComboBox->addItem(tr("Medium (32 kbps)"), 32);
-    audioQualityComboBox->addItem(tr("Low (16 kbps)"), 16);
-    audioQualityComboBox->addItem(tr("Very low (8 kbps)"), 8);
+    // KHANDAQ (calls, CALL-05): the list of every client (docs/DESIGN-call-quality.md, AU5); Very
+    // low (8 kbit/s, narrowband) went, and a rate saved at it reads as Low (Settings::audioQualityOf).
+    // KHANDAQ (K5, X-2): the phones' words, High, Medium and Low; the rates are in DESIGN-call-quality.md.
+    audioQualityComboBox->addItem(QString(), 64);
+    audioQualityComboBox->addItem(QString(), 32);
+    audioQualityComboBox->addItem(QString(), 16);
+    nameAudioQualities();
 
     const int currentBitrate = audioSettings->getAudioBitrate();
     const int index = audioQualityComboBox->findData(currentBitrate);
@@ -436,13 +448,19 @@ void AVForm::updateVideoModes(int curIndex)
         return;
     }
 
-    // If the user hasn't set a preferred resolution yet,
-    // we'll pick the resolution in the middle of the list,
-    // and the best FPS for that resolution.
-    // If we picked the lowest resolution, the quality would be awful
-    // but if we picked the largest, FPS would be bad and thus quality bad too.
-    int mid = (videoModes.size() - 1) / 2;
-    videoModescomboBox->setCurrentIndex(mid);
+    // KHANDAQ (calls, VI5 of docs/DESIGN-call-quality.md): no mode is saved yet. The list shows the
+    // mode a call opens (CallVideoMode::preferred, 640x480 at 30 fps where the camera has it), and
+    // nothing is saved until a mode is picked: the middle of the list was selected here with the
+    // signals on, so opening Settings saved it as the person's choice, and every call took it.
+    if (videoModes.isEmpty()) {
+        return;
+    }
+    const int preferred = CallVideoMode::preferredIndex(videoModes);
+    const int shown = preferred >= 0 ? preferred : (videoModes.size() - 1) / 2;
+    const bool previouslyBlocked = videoModescomboBox->blockSignals(true);
+    videoModescomboBox->setCurrentIndex(shown);
+    videoModescomboBox->blockSignals(previouslyBlocked);
+    camera.setupDevice(devName, videoModes[shown]);
 }
 
 void AVForm::on_videoDevCombobox_currentIndexChanged(int index)
@@ -605,7 +623,7 @@ void AVForm::on_playbackSlider_valueChanged(int sliderSteps)
         audio.setOutputVolume(volume);
 
         if (cbEnableTestSound->isChecked() && audioSink) {
-            audioSink->playMono16Sound(IAudioSink::Sound::Test);
+            audioSink->playMono16Sound(IAudioSink::Sound::Test, audioSettings->getSoundSet());
         }
     }
 }
@@ -615,13 +633,29 @@ void AVForm::on_cbEnableTestSound_stateChanged()
     audioSettings->setEnableTestSound(cbEnableTestSound->isChecked());
 
     if (cbEnableTestSound->isChecked() && audio.isOutputReady() && audioSink) {
-        audioSink->playMono16Sound(IAudioSink::Sound::Test);
+        // KHANDAQ (sounds v2, 30.11.2026): the notification of the chosen set (rule 15).
+        audioSink->playMono16Sound(IAudioSink::Sound::Test, audioSettings->getSoundSet());
     }
 }
 
 void AVForm::on_cbEnableMicTest_stateChanged()
 {
     setMicTestEnabled(cbEnableMicTest->isChecked());
+}
+
+void AVForm::on_cbEchoCancellation_stateChanged()
+{
+    audioSettings->setEchoCancellation(cbEchoCancellation->isChecked());
+}
+
+void AVForm::on_cbNoiseReduction_stateChanged()
+{
+    audioSettings->setNoiseReduction(cbNoiseReduction->isChecked());
+}
+
+void AVForm::on_cbAutoMicLevel_stateChanged()
+{
+    audioSettings->setAutoMicLevel(cbAutoMicLevel->isChecked());
 }
 
 void AVForm::setMicTestEnabled(bool enabled)
@@ -686,9 +720,19 @@ void AVForm::killVideoSurface()
     camVideoSurface = nullptr;
 }
 
+void AVForm::nameAudioQualities()
+{
+    // KHANDAQ (K5, X-2): the names follow the language of the interface; they kept the one the form was made in.
+    const QString names[] = {tr("High"), tr("Medium"), tr("Low")};
+    for (int index = 0; index < audioQualityComboBox->count() && index < 3; ++index) {
+        audioQualityComboBox->setItemText(index, names[index]);
+    }
+}
+
 void AVForm::retranslateUi()
 {
     Ui::AVForm::retranslateUi(this);
+    nameAudioQualities();
 }
 
 int AVForm::getStepsFromValue(qreal val, qreal valMin, qreal valMax)

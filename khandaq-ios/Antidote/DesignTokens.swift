@@ -9,93 +9,237 @@ import UIKit
 
 enum KQColor {
     /// app background
-    static let bg = dynamic(light: 0xF3F4F6FF, dark: 0x0C0F13FF)
+    static let bg = dynamic(.bg)
     /// main surface: list, conversation
-    static let surface = dynamic(light: 0xFFFFFFFF, dark: 0x12161BFF)
+    static let surface = dynamic(.surface)
     /// buttons, sheets, popovers
-    static let raised = dynamic(light: 0xFFFFFFFF, dark: 0x171C22FF)
-    /// fields, tiles, command line
-    static let sunken = dynamic(light: 0xECEEF2FF, dark: 0x1C222AFF)
-    /// selected row, own message tint
-    static let selected = dynamic(light: 0xE8EBF0FF, dark: 0x222A34FF)
-    /// primary text, primary button
-    static let ink = dynamic(light: 0x0F1218FF, dark: 0xE7EAEFFF)
+    static let raised = dynamic(.raised)
+    /// tiles, the command line, plates inside a surface; under a switch (its dark side stays a step below field-fill, design/contrast.json)
+    static let sunken = dynamic(.sunken)
+    /// ground of a text field, the search field and the composer (kit subtle)
+    static let fieldFill = dynamic(.fieldFill)
+    /// selected row, ground of a message that mentions you, the active tab's indicator
+    static let selected = dynamic(.selected)
+    /// primary text, a quiet (ink) button
+    static let ink = dynamic(.ink)
     /// secondary text
-    static let ink2 = dynamic(light: 0x4A5160FF, dark: 0xA3AAB6FF)
+    static let ink2 = dynamic(.ink2)
     /// service text: time, captions
-    static let ink3 = dynamic(light: 0x5F6676FF, dark: 0x8A92A0FF)
+    static let ink3 = dynamic(.ink3)
     /// text on an ink button
-    static let onInk = dynamic(light: 0xFFFFFFFF, dark: 0x12161BFF)
-    /// switch track when on, under a white knob
-    static let switchOn = dynamic(light: 0x0F1218FF, dark: 0x6B7686FF)
+    static let onInk = dynamic(.onInk)
+    /// the action: a primary button's fill, links outside a bubble, the selected tab and item, progress, the caret, a row's leading icon, an unread counter; a theme's accent seed replaces it
+    static let accent = dynamic(.accent)
+    /// text and icons on an accent fill: a primary button's label, an unread counter's digits
+    static let onAccent = dynamic(.onAccent)
+    /// switch track when on, under a white knob: the action colour (the kit v2), its dark side darker than accent so the white knob keeps 4.5:1
+    static let switchOn = dynamic(.switchOn)
     /// separators
-    static let line = dynamic(light: 0xE0E3E8FF, dark: 0x232A33FF)
-    /// button and field borders
-    static let lineStrong = dynamic(light: 0xC3C8D1FF, dark: 0x353E4AFF)
+    static let line = dynamic(.line)
+    /// the border of a field and of a quiet button (3:1 as a graphic), never a separator
+    static let lineStrong = dynamic(.lineStrong)
     /// reachable now, leaves at once
-    static let live = dynamic(light: 0x11804BFF, dark: 0x3FCF82FF)
+    static let live = dynamic(.live)
     /// ground under live
-    static let liveSoft = dynamic(light: 0xE9F7EEFF, dark: 0x10301FFF)
+    static let liveSoft = dynamic(.liveSoft)
+    /// the presence dot on a tile or before a status word, a graphic at 3:1 on every ground of a row (design/contrast.json)
+    static let liveDot = dynamic(.liveDot)
     /// on its way
-    static let transit = dynamic(light: 0x9C5A06FF, dark: 0xF0AA40FF)
+    static let transit = dynamic(.transit)
     /// ground under transit
-    static let transitSoft = dynamic(light: 0xFBEDD6FF, dark: 0x36270EFF)
+    static let transitSoft = dynamic(.transitSoft)
     /// broken, blocked, not sent
-    static let danger = dynamic(light: 0xBF3329FF, dark: 0xFF8B7EFF)
+    static let danger = dynamic(.danger)
     /// ground under danger
-    static let dangerSoft = dynamic(light: 0xFBE4E1FF, dark: 0x3A1714FF)
+    static let dangerSoft = dynamic(.dangerSoft)
     /// a private message in a group: its lock and the words who sees it
-    static let `private` = dynamic(light: 0x5A3FB4FF, dark: 0xB9A6FFFF)
+    static let `private` = dynamic(.`private`)
     /// ground under a private message in a group
-    static let privateSoft = dynamic(light: 0xF0ECFBFF, dark: 0x211B38FF)
+    static let privateSoft = dynamic(.privateSoft)
     /// keyboard focus ring only
-    static let focus = dynamic(light: 0x2456D6FF, dark: 0x86A8FFFF)
+    static let focus = dynamic(.focus)
     /// dimmed background under sheets
-    static let scrim = dynamic(light: 0x0A0C1042, dark: 0x00000073)
+    static let scrim = dynamic(.scrim)
     /// author name in groups, initials on a tile
-    static let tone1 = dynamic(light: 0x0B6E4FFF, dark: 0x5CCF9EFF)
+    static let tone1 = dynamic(.tone1)
     /// author name in groups, initials on a tile
-    static let tone2 = dynamic(light: 0x3446A8FF, dark: 0x9AA7F5FF)
+    static let tone2 = dynamic(.tone2)
     /// author name in groups, initials on a tile
-    static let tone3 = dynamic(light: 0x8B3A7FFF, dark: 0xDF98D3FF)
+    static let tone3 = dynamic(.tone3)
     /// author name in groups, initials on a tile
-    static let tone4 = dynamic(light: 0x7F530EFF, dark: 0xE0B36AFF)
+    static let tone4 = dynamic(.tone4)
     /// author name in groups, initials on a tile
-    static let tone5 = dynamic(light: 0x0E6B78FF, dark: 0x6DCCD8FF)
+    static let tone5 = dynamic(.tone5)
     /// author name in groups, initials on a tile
-    static let tone6 = dynamic(light: 0x9B3B2BFF, dark: 0xEF9A86FF)
+    static let tone6 = dynamic(.tone6)
     /// text and icons on media and call screens
-    static let fixedWhite = dynamic(light: 0xFFFFFFFF, dark: 0xFFFFFFFF)
+    static let fixedWhite = dynamic(.fixedWhite)
     /// video background
-    static let fixedBlack = dynamic(light: 0x000000FF, dark: 0x000000FF)
+    static let fixedBlack = dynamic(.fixedBlack)
     /// filled green button with a white icon (answer a call)
-    static let liveFill = dynamic(light: 0x11804BFF, dark: 0x15784AFF)
+    static let liveFill = dynamic(.liveFill)
     /// filled red button with a white icon (decline a call)
-    static let dangerFill = dynamic(light: 0xBF3329FF, dark: 0xB8352BFF)
+    static let dangerFill = dynamic(.dangerFill)
     /// translucent control over media and calls
-    static let mediaControl = dynamic(light: 0xFFFFFF33, dark: 0xFFFFFF33)
+    static let mediaControl = dynamic(.mediaControl)
     /// in-app banner, dark shade over media
-    static let mediaShade = dynamic(light: 0x0F1218EB, dark: 0x05070AEB)
+    static let mediaShade = dynamic(.mediaShade)
     /// flat ground of the call screens and the PIN lock, dark in both themes
-    static let lockTop = dynamic(light: 0x0F1218FF, dark: 0x0C0F13FF)
+    static let lockTop = dynamic(.lockTop)
     /// ground of your own camera tile on a call, a step lighter than lock-top
-    static let lockBottom = dynamic(light: 0x1C222AFF, dark: 0x171C22FF)
+    static let lockBottom = dynamic(.lockBottom)
+    /// ground of an active call, the same in both themes (kit call.surface)
+    static let callGround = dynamic(.callGround)
+    /// a round call control at rest (microphone, camera, speaker) on call-ground
+    static let callControl = dynamic(.callControl)
+    /// a round call control that is on; its icon is call-ground
+    static let callControlOn = dynamic(.callControlOn)
+    /// ground of a participant tile and of your own camera tile on a call (kit calls lock-bottom)
+    static let callTile = dynamic(.callTile)
+    /// the 2 dp ring of the person speaking on a call tile
+    static let callSpeaking = dynamic(.callSpeaking)
+    /// the name and the words of a call screen, on call-ground
+    static let callInk = dynamic(.callInk)
+    /// the state of a call under the name, on call-ground
+    static let callInk2 = dynamic(.callInk2)
+    /// the Khandaq mark in the top strip of a call, on call-ground
+    static let callMark = dynamic(.callMark)
+    /// the words of a call's connection (direct, through a relay), on call-ground
+    static let callLink = dynamic(.callLink)
     /// primary button under the pointer
-    static let inkHover = dynamic(light: 0x35383DFF, dark: 0xC5C8CDFF)
+    static let inkHover = dynamic(.inkHover)
     /// primary button while pressed
-    static let inkPressed = dynamic(light: 0x525459FF, dark: 0xABAFB4FF)
+    static let inkPressed = dynamic(.inkPressed)
     /// counter ground inside a pressed ink pill
-    static let inkBadge = dynamic(light: 0x44464BFF, dark: 0xB8BBC0FF)
+    static let inkBadge = dynamic(.inkBadge)
     /// hour the contact was online, in the day strip
-    static let liveCell = dynamic(light: 0x89BCA7FF, dark: 0x2C7052FF)
+    static let liveCell = dynamic(.liveCell)
     /// ground of the On its way tray
-    static let transitTray = dynamic(light: 0xFDF5E8FF, dark: 0x261F14FF)
+    static let transitTray = dynamic(.transitTray)
+    /// own bubble, tinted from the brand teal
+    static let bubbleOwn = dynamic(.bubbleOwn)
+    /// text in an own bubble
+    static let bubbleOwnInk = dynamic(.bubbleOwnInk)
+    /// time, edited, sending, sent and delivered marks, sizes and other secondary text in an own bubble
+    static let bubbleOwnMeta = dynamic(.bubbleOwnMeta)
+    /// link in an own bubble, underlined
+    static let bubbleOwnLink = dynamic(.bubbleOwnLink)
+    /// plate inside an own bubble: reply quote, file glyph, Play, call glyph
+    static let bubbleOwnPlate = dynamic(.bubbleOwnPlate)
+    /// own bubble while its menu is open, chosen in a selection, or glowing
+    static let bubbleOwnSelected = dynamic(.bubbleOwnSelected)
+    /// bubble of another person
+    static let bubbleOther = dynamic(.bubbleOther)
+    /// text in another person's bubble
+    static let bubbleOtherInk = dynamic(.bubbleOtherInk)
+    /// time, edited, sizes and other secondary text in another person's bubble, and in a private one
+    static let bubbleOtherMeta = dynamic(.bubbleOtherMeta)
+    /// link in another person's bubble, underlined
+    static let bubbleOtherLink = dynamic(.bubbleOtherLink)
+    /// plate inside another person's bubble: reply quote, file glyph, Play, call glyph
+    static let bubbleOtherPlate = dynamic(.bubbleOtherPlate)
+    /// another person's bubble while its menu is open, chosen in a selection, or glowing
+    static let bubbleOtherSelected = dynamic(.bubbleOtherSelected)
+    /// plate under a day, the unread mark, a service line, the time of a large emoji
+    static let servicePlate = dynamic(.servicePlate)
+    /// two checks of a message that was seen
+    static let markSeen = dynamic(.markSeen)
+    /// two checks of a seen message over a picture, on media-shade
+    static let mediaSeen = dynamic(.mediaSeen)
+    /// clock of a waiting message over a picture, on media-shade
+    static let mediaTransit = dynamic(.mediaTransit)
+    /// mark of a message not sent over a picture, on media-shade
+    static let mediaDanger = dynamic(.mediaDanger)
+    /// the second line of a viewer's header (the date and time, the page of a PDF) over a picture or its black, under the name in fixed-white
+    static let mediaInk2 = dynamic(.mediaInk2)
     /// shadow under overlays only (toast, dialog, sheet, a row being moved), never under resting elements
-    static let shadow = dynamic(light: 0x0F121847, dark: 0x00000099)
+    static let shadow = dynamic(.shadow)
+    /// ground of a conversation under any background
+    static let chatGround = dynamic(.chatGround)
 
-    static func dynamic(light: UInt32, dark: UInt32) -> UIColor {
+    /// Every colour above by its name in tokens.json, for the tests.
+    static let all: [(token: String, color: UIColor)] = [
+        ("bg", bg),
+        ("surface", surface),
+        ("raised", raised),
+        ("sunken", sunken),
+        ("field-fill", fieldFill),
+        ("selected", selected),
+        ("ink", ink),
+        ("ink-2", ink2),
+        ("ink-3", ink3),
+        ("on-ink", onInk),
+        ("accent", accent),
+        ("on-accent", onAccent),
+        ("switch-on", switchOn),
+        ("line", line),
+        ("line-strong", lineStrong),
+        ("live", live),
+        ("live-soft", liveSoft),
+        ("live-dot", liveDot),
+        ("transit", transit),
+        ("transit-soft", transitSoft),
+        ("danger", danger),
+        ("danger-soft", dangerSoft),
+        ("private", `private`),
+        ("private-soft", privateSoft),
+        ("focus", focus),
+        ("scrim", scrim),
+        ("tone-1", tone1),
+        ("tone-2", tone2),
+        ("tone-3", tone3),
+        ("tone-4", tone4),
+        ("tone-5", tone5),
+        ("tone-6", tone6),
+        ("fixed-white", fixedWhite),
+        ("fixed-black", fixedBlack),
+        ("live-fill", liveFill),
+        ("danger-fill", dangerFill),
+        ("media-control", mediaControl),
+        ("media-shade", mediaShade),
+        ("lock-top", lockTop),
+        ("lock-bottom", lockBottom),
+        ("call-ground", callGround),
+        ("call-control", callControl),
+        ("call-control-on", callControlOn),
+        ("call-tile", callTile),
+        ("call-speaking", callSpeaking),
+        ("call-ink", callInk),
+        ("call-ink-2", callInk2),
+        ("call-mark", callMark),
+        ("call-link", callLink),
+        ("ink-hover", inkHover),
+        ("ink-pressed", inkPressed),
+        ("ink-badge", inkBadge),
+        ("live-cell", liveCell),
+        ("transit-tray", transitTray),
+        ("bubble-own", bubbleOwn),
+        ("bubble-own-ink", bubbleOwnInk),
+        ("bubble-own-meta", bubbleOwnMeta),
+        ("bubble-own-link", bubbleOwnLink),
+        ("bubble-own-plate", bubbleOwnPlate),
+        ("bubble-own-selected", bubbleOwnSelected),
+        ("bubble-other", bubbleOther),
+        ("bubble-other-ink", bubbleOtherInk),
+        ("bubble-other-meta", bubbleOtherMeta),
+        ("bubble-other-link", bubbleOtherLink),
+        ("bubble-other-plate", bubbleOtherPlate),
+        ("bubble-other-selected", bubbleOtherSelected),
+        ("service-plate", servicePlate),
+        ("mark-seen", markSeen),
+        ("media-seen", mediaSeen),
+        ("media-transit", mediaTransit),
+        ("media-danger", mediaDanger),
+        ("media-ink-2", mediaInk2),
+        ("shadow", shadow),
+        ("chat-ground", chatGround),
+    ]
+
+    /// A role of the palette in force (KQPalette.current) on the side the traits ask for, looked up each time a
+    /// view resolves it.
+    static func dynamic(_ role: KQColorRole) -> UIColor {
         return UIColor { traits in
-            return rgba(traits.userInterfaceStyle == .dark ? dark : light)
+            return rgba(KQPalette.current.value(role, dark: traits.userInterfaceStyle == .dark))
         }
     }
 
@@ -107,6 +251,1924 @@ enum KQColor {
     }
 }
 
+/// Every colour role of a palette, in the order of its tables: the colours of tokens.json, then the roles
+/// derive.py adds (chat-ground).
+enum KQColorRole: Int, CaseIterable {
+    case bg
+    case surface
+    case raised
+    case sunken
+    case fieldFill
+    case selected
+    case ink
+    case ink2
+    case ink3
+    case onInk
+    case accent
+    case onAccent
+    case switchOn
+    case line
+    case lineStrong
+    case live
+    case liveSoft
+    case liveDot
+    case transit
+    case transitSoft
+    case danger
+    case dangerSoft
+    case `private`
+    case privateSoft
+    case focus
+    case scrim
+    case tone1
+    case tone2
+    case tone3
+    case tone4
+    case tone5
+    case tone6
+    case fixedWhite
+    case fixedBlack
+    case liveFill
+    case dangerFill
+    case mediaControl
+    case mediaShade
+    case lockTop
+    case lockBottom
+    case callGround
+    case callControl
+    case callControlOn
+    case callTile
+    case callSpeaking
+    case callInk
+    case callInk2
+    case callMark
+    case callLink
+    case inkHover
+    case inkPressed
+    case inkBadge
+    case liveCell
+    case transitTray
+    case bubbleOwn
+    case bubbleOwnInk
+    case bubbleOwnMeta
+    case bubbleOwnLink
+    case bubbleOwnPlate
+    case bubbleOwnSelected
+    case bubbleOther
+    case bubbleOtherInk
+    case bubbleOtherMeta
+    case bubbleOtherLink
+    case bubbleOtherPlate
+    case bubbleOtherSelected
+    case servicePlate
+    case markSeen
+    case mediaSeen
+    case mediaTransit
+    case mediaDanger
+    case mediaInk2
+    case shadow
+    case chatGround
+
+    /// The role's name in tokens.json.
+    var token: String {
+        return KQColorRole.tokens[rawValue]
+    }
+
+    private static let tokens = ["bg", "surface", "raised", "sunken", "field-fill", "selected", "ink", "ink-2", "ink-3", "on-ink", "accent", "on-accent", "switch-on", "line", "line-strong", "live", "live-soft", "live-dot", "transit", "transit-soft", "danger", "danger-soft", "private", "private-soft", "focus", "scrim", "tone-1", "tone-2", "tone-3", "tone-4", "tone-5", "tone-6", "fixed-white", "fixed-black", "live-fill", "danger-fill", "media-control", "media-shade", "lock-top", "lock-bottom", "call-ground", "call-control", "call-control-on", "call-tile", "call-speaking", "call-ink", "call-ink-2", "call-mark", "call-link", "ink-hover", "ink-pressed", "ink-badge", "live-cell", "transit-tray", "bubble-own", "bubble-own-ink", "bubble-own-meta", "bubble-own-link", "bubble-own-plate", "bubble-own-selected", "bubble-other", "bubble-other-ink", "bubble-other-meta", "bubble-other-link", "bubble-other-plate", "bubble-other-selected", "service-plate", "mark-seen", "media-seen", "media-transit", "media-danger", "media-ink-2", "shadow", "chat-ground"]
+}
+
+/// KHANDAQ (task 16, stage 2b): the colours the screens are drawn in, a theme's light side and its dark side,
+/// which is black when the profile asks for it (design/DESIGN.md, "Themes on the clients"). KQColor looks every
+/// role up in the palette in force each time a view resolves it: the traits give light or dark, the palette gives
+/// the rest. The tables of the authored themes are derived from tokens.json by tools/appearance/derive.py.
+struct KQPalette: Equatable {
+    /// The authored themes, in the order of tokens.json.
+    static let themes = ["air", "sand", "emerald", "ink", "rose", "contrast"]
+    /// The sides of a theme.
+    static let sides = ["light", "dark", "black"]
+
+    /// The palette in force: Air in the mode of the traits until a profile's theme comes in. Set on the main
+    /// thread only, before the screens that draw in it are made.
+    static var current = KQPalette(theme: "air", black: false)
+
+    let theme: String
+    let black: Bool
+    let light: [UInt32]
+    let dark: [UInt32]
+
+    /// An authored theme, its dark side black or not; a theme not known here draws as Air.
+    init(theme: String, black: Bool) {
+        let known = KQPalette.themes.contains(theme) ? theme : "air"
+        self.theme = known
+        self.black = black
+        light = KQPalette.table(theme: known, side: "light") ?? KQPalette.airLight
+        dark = KQPalette.table(theme: known, side: black ? "black" : "dark") ?? KQPalette.airDark
+    }
+
+    /// The tables of both sides as they are: a person's colours derived over a theme (KQDerive).
+    init(theme: String, black: Bool, light: [UInt32], dark: [UInt32]) {
+        self.theme = theme
+        self.black = black
+        self.light = light
+        self.dark = dark
+    }
+
+    /// This palette with one of its sides on both: what a picture of that side draws, whatever the traits it is
+    /// drawn in (a theme card, drawn outside any window).
+    func onlySide(dark isDark: Bool) -> KQPalette {
+        let side = isDark ? dark : light
+        return KQPalette(theme: theme, black: black, light: side, dark: side)
+    }
+
+    /// A role on the dark side or the light one, as #RRGGBBAA.
+    func value(_ role: KQColorRole, dark isDark: Bool) -> UInt32 {
+        return (isDark ? dark : light)[role.rawValue]
+    }
+
+    /// Every role of an authored theme on a side (light, dark or black), in the order of KQColorRole; nil for a
+    /// theme or a side not known here.
+    static func table(theme: String, side: String) -> [UInt32]? {
+        switch (theme, side) {
+            case ("air", "light"): return airLight
+            case ("air", "dark"): return airDark
+            case ("air", "black"): return airBlack
+            case ("sand", "light"): return sandLight
+            case ("sand", "dark"): return sandDark
+            case ("sand", "black"): return sandBlack
+            case ("emerald", "light"): return emeraldLight
+            case ("emerald", "dark"): return emeraldDark
+            case ("emerald", "black"): return emeraldBlack
+            case ("ink", "light"): return inkLight
+            case ("ink", "dark"): return inkDark
+            case ("ink", "black"): return inkBlack
+            case ("rose", "light"): return roseLight
+            case ("rose", "dark"): return roseDark
+            case ("rose", "black"): return roseBlack
+            case ("contrast", "light"): return contrastLight
+            case ("contrast", "dark"): return contrastDark
+            case ("contrast", "black"): return contrastBlack
+            default: return nil
+        }
+    }
+
+    /// The names of the authored themes in the languages of the app (tokens.json themes.<id>.names; the
+    /// translation memory beyond the four, docs/APP-LANGUAGES.md).
+    static let names: [String: [String: String]] = [
+        "air": ["en": "Air", "ru": "Воздух", "ar": "هواء", "tr": "Hava", "id": "Udara", "ms": "Udara", "ur": "ہوا", "fa": "هوا", "hi": "हवा", "bn": "হাওয়া", "uz": "Havo", "kk": "Ауа", "ky": "Аба", "tg": "Ҳаво", "az": "Hava", "tk": "Howa", "uk": "Повітря", "bs": "Zrak", "sq": "Ajri", "fr": "Air", "de": "Luft", "es": "Aire", "pt": "Ar", "it": "Aria", "nl": "Lucht", "sw": "Hewa", "am": "አየር", "so": "Hawo", "ha": "Iska", "ps": "هوا", "zh": "空气", "ja": "エア", "ku": "Hewa", "pa-Arab": "ہوا", "sd": "هوا", "ug": "ھاۋا", "yo": "Afẹ́fẹ́"],
+        "sand": ["en": "Sand", "ru": "Песок", "ar": "رمل", "tr": "Kum", "id": "Pasir", "ms": "Pasir", "ur": "ریت", "fa": "شن", "hi": "रेत", "bn": "বালি", "uz": "Qum", "kk": "Құм", "ky": "Кум", "tg": "Рег", "az": "Qum", "tk": "Gum", "uk": "Пісок", "bs": "Pijesak", "sq": "Rëra", "fr": "Sable", "de": "Sand", "es": "Arena", "pt": "Areia", "it": "Sabbia", "nl": "Zand", "sw": "Mchanga", "am": "አሸዋ", "so": "Ciid", "ha": "Yashi", "ps": "شګه", "zh": "沙", "ja": "サンド", "ku": "Xîz", "pa-Arab": "ریت", "sd": "واري", "ug": "قۇم", "yo": "Iyanrìn"],
+        "emerald": ["en": "Emerald", "ru": "Изумруд", "ar": "زمرد", "tr": "Zümrüt", "id": "Zamrud", "ms": "Zamrud", "ur": "زمرد", "fa": "زمرد", "hi": "पन्ना", "bn": "পান্না", "uz": "Zumrad", "kk": "Зүмірет", "ky": "Зымырыт", "tg": "Зумуррад", "az": "Zümrüd", "tk": "Zümerret", "uk": "Смарагд", "bs": "Smaragd", "sq": "Smeraldi", "fr": "Émeraude", "de": "Smaragd", "es": "Esmeralda", "pt": "Esmeralda", "it": "Smeraldo", "nl": "Smaragd", "sw": "Zumaridi", "am": "መረግድ", "so": "Zumurud", "ha": "Zumurrudu", "ps": "زمرد", "zh": "祖母绿", "ja": "エメラルド", "ku": "Zimrûd", "pa-Arab": "زمرد", "sd": "زمرد", "ug": "زۇمرەت", "yo": "Emerádì"],
+        "ink": ["en": "Ink", "ru": "Чернила", "ar": "حبر", "tr": "Mürekkep", "id": "Tinta", "ms": "Dakwat", "ur": "روشنائی", "fa": "جوهر", "hi": "स्याही", "bn": "কালি", "uz": "Siyoh", "kk": "Сия", "ky": "Сыя", "tg": "Сиёҳӣ", "az": "Mürəkkəb", "tk": "Syýa", "uk": "Чорнило", "bs": "Mastilo", "sq": "Boja", "fr": "Encre", "de": "Tinte", "es": "Tinta", "pt": "Tinta", "it": "Inchiostro", "nl": "Inkt", "sw": "Wino", "am": "የብዕር ቀለም", "so": "Khad", "ha": "Tawada", "ps": "سیاهي", "zh": "墨", "ja": "インク", "ku": "Hibir", "pa-Arab": "سیاہی", "sd": "مس", "ug": "سىياھ", "yo": "Tàdáwà"],
+        "rose": ["en": "Rose", "ru": "Роза", "ar": "وردي", "tr": "Gül", "id": "Mawar", "ms": "Mawar", "ur": "گلاب", "fa": "رز", "hi": "गुलाब", "bn": "গোলাপ", "uz": "Atirgul", "kk": "Раушан", "ky": "Роза", "tg": "Садбарг", "az": "Qızılgül", "tk": "Bägül", "uk": "Троянда", "bs": "Ruža", "sq": "Trëndafili", "fr": "Rose", "de": "Rose", "es": "Rosa", "pt": "Rosa", "it": "Rosa", "nl": "Roos", "sw": "Waridi", "am": "ጽጌረዳ", "so": "Warda", "ha": "Wardi", "ps": "ګلاب", "zh": "玫瑰", "ja": "ローズ", "ku": "Gul", "pa-Arab": "گلاب", "sd": "گلاب", "ug": "ئەتىرگۈل", "yo": "Rósì"],
+        "contrast": ["en": "High contrast", "ru": "Контрастная", "ar": "تباين عالٍ", "tr": "Yüksek kontrast", "id": "Kontras tinggi", "ms": "Kontras tinggi", "ur": "زیادہ کنٹراسٹ", "fa": "کنتراست بالا", "hi": "हाई कॉन्ट्रास्ट", "bn": "উচ্চ কনট্রাস্ট", "uz": "Yuqori kontrast", "kk": "Жоғары контраст", "ky": "Жогорку контраст", "tg": "Тазоди баланд", "az": "Yüksək kontrast", "tk": "Ýokary kontrast", "uk": "Висококонтрастна", "bs": "Visoki kontrast", "sq": "Kontrast i lartë", "fr": "Contraste élevé", "de": "Hoher Kontrast", "es": "Alto contraste", "pt": "Alto contraste", "it": "Contrasto elevato", "nl": "Hoog contrast", "sw": "Utofautishaji wa juu", "am": "ከፍተኛ ንፅፅር", "so": "Kala-duwanaan sare", "ha": "Bambanci mai ƙarfi", "ps": "لوړ تضاد", "zh": "高对比度", "ja": "ハイコントラスト", "ku": "Kontrasta bilind", "pa-Arab": "اُچا کنٹراسٹ", "sd": "تيز ڪنٽراسٽ", "ug": "كونتراستلىق", "yo": "Ìyàtọ̀ gíga"],
+    ]
+
+    /// A theme's name in a language of the app; in English in another language, the id for a theme not known.
+    static func name(_ theme: String, language: String) -> String {
+        guard let names = KQPalette.names[theme] else {
+            return theme
+        }
+        return names[language] ?? names["en"] ?? theme
+    }
+
+    /// The colour role each role of the screens before Air (Theme.ColorType, by its raw value) takes from the
+    /// palette (design/system/ios-theme-roles.json).
+    static let legacyRoles: [(role: String, color: KQColorRole)] = [
+        ("login-background", .surface),
+        ("login-gradient", .surface),
+        ("login-tox-logo", .ink),
+        ("login-button-text", .onAccent),
+        ("login-button-background", .accent),
+        ("login-description-label", .ink2),
+        ("login-form-background", .surface),
+        ("login-form-text", .ink),
+        ("login-link-color", .accent),
+        ("translucent-background", .scrim),
+        ("normal-background", .surface),
+        ("normal-text", .ink),
+        ("link-text", .accent),
+        ("connecting-background", .sunken),
+        ("connecting-text", .ink2),
+        ("separators-and-borders", .line),
+        ("offline-status", .ink3),
+        ("online-status", .live),
+        ("away-status", .live),
+        ("busy-status", .live),
+        ("status-background", .surface),
+        ("friend-cell-status", .ink3),
+        ("destructive-text", .danger),
+        ("chat-list-cell-message", .ink2),
+        ("chat-list-cell-unread-background", .surface),
+        ("chat-input-background", .fieldFill),
+        ("chat-background", .surface),
+        ("chat-incoming-bubble", .bubbleOther),
+        ("chat-outgoing-bubble", .bubbleOwn),
+        ("chat-outgoing-unread-bubble", .bubbleOwn),
+        ("chat-outgoing-sentpush-bubble", .bubbleOwn),
+        ("chat-information-text", .ink3),
+        ("tab-badge-background", .accent),
+        ("tab-badge-text", .onAccent),
+        ("tab-item-active", .accent),
+        ("tab-item-inactive", .ink2),
+        ("tab-selection", .sunken),
+        ("tab-bar-capsule", .raised),
+        ("notification-background", .mediaShade),
+        ("notification-text", .fixedWhite),
+        ("settings-background", .bg),
+        ("call-text-color", .fixedWhite),
+        ("call-decline-button-background", .dangerFill),
+        ("call-answer-button-background", .liveFill),
+        ("call-control-selected-background", .fixedWhite),
+        ("call-control-background", .mediaControl),
+        ("call-button-icon-color", .fixedWhite),
+        ("call-button-selected-icon-color", .fixedBlack),
+        ("call-video-preview-background", .fixedBlack),
+        ("rounded-button-text", .onAccent),
+        ("rounded-positive-button-background", .accent),
+        ("rounded-negative-button-background", .ink2),
+        ("empty-screen-placeholder-text", .ink3),
+        ("file-image-background-active", .mediaShade),
+        ("file-image-cancelled-text", .fixedWhite),
+        ("file-image-accept-button-tint", .fixedWhite),
+        ("file-image-cancel-button-tint", .ink),
+        ("lock-gradient-top", .lockTop),
+        ("lock-gradient-bottom", .lockBottom),
+        ("chat-list-cell-arrow-unread-background", .accent),
+    ]
+
+    /// air, light.
+    private static let airLight: [UInt32] = [
+        0xEDF3F1FF, // bg
+        0xFFFFFFFF, // surface
+        0xFFFFFFFF, // raised
+        0xF1F5F4FF, // sunken
+        0xF1F5F4FF, // field-fill
+        0xDFF1EBFF, // selected
+        0x142321FF, // ink
+        0x49605DFF, // ink-2
+        0x4B605DFF, // ink-3
+        0xFFFFFFFF, // on-ink
+        0x00675AFF, // accent
+        0xFFFFFFFF, // on-accent
+        0x00675AFF, // switch-on
+        0xDCE7E4FF, // line
+        0x738481FF, // line-strong
+        0x18743DFF, // live
+        0xE9F7EEFF, // live-soft
+        0x0C9569FF, // live-dot
+        0x884100FF, // transit
+        0xFFF0D4FF, // transit-soft
+        0xA62426FF, // danger
+        0xFDEBEBFF, // danger-soft
+        0x5A3FB4FF, // private
+        0xF0ECFBFF, // private-soft
+        0x2456D6FF, // focus
+        0x0C181D88, // scrim
+        0x0B6E4FFF, // tone-1
+        0x3446A8FF, // tone-2
+        0x8B3A7FFF, // tone-3
+        0x7F530EFF, // tone-4
+        0x0E6B78FF, // tone-5
+        0x9B3B2BFF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x11804BFF, // live-fill
+        0xBF3329FF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x0F1218EB, // media-shade
+        0x0F1218FF, // lock-top
+        0x1C222AFF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0x35383DFF, // ink-hover
+        0x525459FF, // ink-pressed
+        0x44464BFF, // ink-badge
+        0x89BCA7FF, // live-cell
+        0xFFF0D4FF, // transit-tray
+        0xD4EEE5FF, // bubble-own
+        0x142321FF, // bubble-own-ink
+        0x49605DFF, // bubble-own-meta
+        0x142321FF, // bubble-own-link
+        0xE4F6EFFF, // bubble-own-plate
+        0xBDDED3FF, // bubble-own-selected
+        0xFFFFFFFF, // bubble-other
+        0x142321FF, // bubble-other-ink
+        0x49605DFF, // bubble-other-meta
+        0x142321FF, // bubble-other-link
+        0xEAF0EEFF, // bubble-other-plate
+        0xDDE3E1FF, // bubble-other-selected
+        0xE0E6E4FF, // service-plate
+        0x006C69FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x0F121847, // shadow
+        0xEDF3F1FF, // chat-ground
+    ]
+
+    /// air, dark.
+    private static let airDark: [UInt32] = [
+        0x151D26FF, // bg
+        0x1C252FFF, // surface
+        0x1C252FFF, // raised
+        0x1C222AFF, // sunken
+        0x283541FF, // field-fill
+        0x293F52FF, // selected
+        0xF3F6FAFF, // ink
+        0xBBCBD7FF, // ink-2
+        0xB5C8D6FF, // ink-3
+        0x12161BFF, // on-ink
+        0x94CBF7FF, // accent
+        0x12212BFF, // on-accent
+        0x42769EFF, // switch-on
+        0x344452FF, // line
+        0x8096AAFF, // line-strong
+        0x71E499FF, // live
+        0x10301FFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x46341FFF, // transit-soft
+        0xFFADAAFF, // danger
+        0x492B35FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x211B38FF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x0C0F13FF, // lock-top
+        0x171C22FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xC5C8CDFF, // ink-hover
+        0xABAFB4FF, // ink-pressed
+        0xB8BBC0FF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x46341FFF, // transit-tray
+        0x244963FF, // bubble-own
+        0xF3F6FAFF, // bubble-own-ink
+        0xBBCBD7FF, // bubble-own-meta
+        0xF3F6FAFF, // bubble-own-link
+        0x223A4BFF, // bubble-own-plate
+        0x265779FF, // bubble-own-selected
+        0x26333FFF, // bubble-other
+        0xF3F6FAFF, // bubble-other-ink
+        0xBBCBD7FF, // bubble-other-meta
+        0xF3F6FAFF, // bubble-other-link
+        0x1A2632FF, // bubble-other-plate
+        0x2F4050FF, // bubble-other-selected
+        0x222B34FF, // service-plate
+        0x79ECE0FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x151D26FF, // chat-ground
+    ]
+
+    /// air, black.
+    private static let airBlack: [UInt32] = [
+        0x000000FF, // bg
+        0x000000FF, // surface
+        0x040A12FF, // raised
+        0x0C1219FF, // sunken
+        0x14212CFF, // field-fill
+        0x071C2DFF, // selected
+        0xF3F6FAFF, // ink
+        0xBBCBD7FF, // ink-2
+        0xB5C8D6FF, // ink-3
+        0x12161BFF, // on-ink
+        0x94CBF7FF, // accent
+        0x12212BFF, // on-accent
+        0x42769EFF, // switch-on
+        0x0B1A26FF, // line
+        0x5A6E81FF, // line-strong
+        0x71E499FF, // live
+        0x001A0CFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x221201FF, // transit-soft
+        0xFFADAAFF, // danger
+        0x240913FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x150E2AFF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x000000FF, // lock-top
+        0x090E13FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xC5C8CDFF, // ink-hover
+        0xABAFB4FF, // ink-pressed
+        0xB8BBC0FF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x190C00FF, // transit-tray
+        0x244963FF, // bubble-own
+        0xF7FAFEFF, // bubble-own-ink
+        0xAAD2F0FF, // bubble-own-meta
+        0xF7FAFEFF, // bubble-own-link
+        0x223A4BFF, // bubble-own-plate
+        0x295A7CFF, // bubble-own-selected
+        0x0B1722FF, // bubble-other
+        0xF3F6FAFF, // bubble-other-ink
+        0x7592ADFF, // bubble-other-meta
+        0xF3F6FAFF, // bubble-other-link
+        0x03080FFF, // bubble-other-plate
+        0x182837FF, // bubble-other-selected
+        0x060E16FF, // service-plate
+        0x79ECE0FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x000000FF, // chat-ground
+    ]
+
+    /// sand, light.
+    private static let sandLight: [UInt32] = [
+        0xF7F1E6FF, // bg
+        0xFFFFFFFF, // surface
+        0xFFFFFFFF, // raised
+        0xFAF3E8FF, // sunken
+        0xFAF3E8FF, // field-fill
+        0xF2EBE1FF, // selected
+        0x211F1EFF, // ink
+        0x5D5A56FF, // ink-2
+        0x5D5B57FF, // ink-3
+        0xFFFFFFFF, // on-ink
+        0x4F7356FF, // accent
+        0xFFFFFFFF, // on-accent
+        0x5A7F61FF, // switch-on
+        0xE9E3DBFF, // line
+        0x837F78FF, // line-strong
+        0x18743DFF, // live
+        0xE9F7EEFF, // live-soft
+        0x0C9569FF, // live-dot
+        0x884100FF, // transit
+        0xFFF0D4FF, // transit-soft
+        0xA62426FF, // danger
+        0xFDEBEBFF, // danger-soft
+        0x5A3FB4FF, // private
+        0xF0ECFBFF, // private-soft
+        0x2456D6FF, // focus
+        0x0C181D88, // scrim
+        0x0B6E4FFF, // tone-1
+        0x3446A8FF, // tone-2
+        0x8B3A7FFF, // tone-3
+        0x7F530EFF, // tone-4
+        0x0E6B78FF, // tone-5
+        0x9B3B2BFF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x11804BFF, // live-fill
+        0xBF3329FF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x0F1218EB, // media-shade
+        0x14120EFF, // lock-top
+        0x24211DFF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0x393836FF, // ink-hover
+        0x555452FF, // ink-pressed
+        0x474644FF, // ink-badge
+        0x89BCA7FF, // live-cell
+        0xFFF0D4FF, // transit-tray
+        0xE0E9E1FF, // bubble-own
+        0x211F1EFF, // bubble-own-ink
+        0x4F5F51FF, // bubble-own-meta
+        0x24472DFF, // bubble-own-link
+        0xECF2ECFF, // bubble-own-plate
+        0xCDD8CEFF, // bubble-own-selected
+        0xFFFFFFFF, // bubble-other
+        0x211F1EFF, // bubble-other-ink
+        0x636363FF, // bubble-other-meta
+        0x2D5035FF, // bubble-other-link
+        0xEFEFEFFF, // bubble-other-plate
+        0xE2E2E2FF, // bubble-other-selected
+        0xEAE4D9FF, // service-plate
+        0x40704AFF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x0F121847, // shadow
+        0xF7F1E6FF, // chat-ground
+    ]
+
+    /// sand, dark.
+    private static let sandDark: [UInt32] = [
+        0x221B12FF, // bg
+        0x28231EFF, // surface
+        0x28231EFF, // raised
+        0x282017FF, // sunken
+        0x3A3228FF, // field-fill
+        0x443B31FF, // selected
+        0xF8F5F2FF, // ink
+        0xCCC8C2FF, // ink-2
+        0xC9C4BFFF, // ink-3
+        0x171513FF, // on-ink
+        0x86B48CFF, // accent
+        0x12212BFF, // on-accent
+        0x54805BFF, // switch-on
+        0x484139FF, // line
+        0x99928AFF, // line-strong
+        0x71E499FF, // live
+        0x10301FFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x46341FFF, // transit-soft
+        0xFFADAAFF, // danger
+        0x492B35FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x211B38FF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x120E0AFF, // lock-top
+        0x1F1B17FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xCAC7C4FF, // ink-hover
+        0xB1AEABFF, // ink-pressed
+        0xBDBAB7FF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x46341FFF, // transit-tray
+        0x39463BFF, // bubble-own
+        0xF8F5F2FF, // bubble-own-ink
+        0xAFD2B5FF, // bubble-own-meta
+        0xD7FFDBFF, // bubble-own-link
+        0x2E362FFF, // bubble-own-plate
+        0x465749FF, // bubble-own-selected
+        0x36312BFF, // bubble-other
+        0xF8F5F2FF, // bubble-other-ink
+        0xB5A897FF, // bubble-other-meta
+        0xAEDDB4FF, // bubble-other-link
+        0x272420FF, // bubble-other-plate
+        0x433D35FF, // bubble-other-selected
+        0x31281FFF, // service-plate
+        0x88B98FFF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x221B12FF, // chat-ground
+    ]
+
+    /// sand, black.
+    private static let sandBlack: [UInt32] = [
+        0x000000FF, // bg
+        0x000000FF, // surface
+        0x0C0805FF, // raised
+        0x171008FF, // sunken
+        0x251E14FF, // field-fill
+        0x211910FF, // selected
+        0xF8F5F2FF, // ink
+        0xCCC8C2FF, // ink-2
+        0xC9C4BFFF, // ink-3
+        0x171513FF, // on-ink
+        0x86B48CFF, // accent
+        0x12212BFF, // on-accent
+        0x54805BFF, // switch-on
+        0x1D1710FF, // line
+        0x716B63FF, // line-strong
+        0x71E499FF, // live
+        0x001A0CFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x221201FF, // transit-soft
+        0xFFADAAFF, // danger
+        0x240913FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x150E2AFF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x000000FF, // lock-top
+        0x100D09FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xCAC7C4FF, // ink-hover
+        0xB1AEABFF, // ink-pressed
+        0xBDBAB7FF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x190C00FF, // transit-tray
+        0x1E2A1FFF, // bubble-own
+        0xF8F5F2FF, // bubble-own-ink
+        0x88AA8BFF, // bubble-own-meta
+        0xA2D2A8FF, // bubble-own-link
+        0x141C15FF, // bubble-own-plate
+        0x2A3A2CFF, // bubble-own-selected
+        0x1A1510FF, // bubble-other
+        0xF8F5F2FF, // bubble-other-ink
+        0x9B8C7EFF, // bubble-other-meta
+        0x8DBC93FF, // bubble-other-link
+        0x090704FF, // bubble-other-plate
+        0x2C251EFF, // bubble-other-selected
+        0x130B05FF, // service-plate
+        0x88B98FFF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x000000FF, // chat-ground
+    ]
+
+    /// emerald, light.
+    private static let emeraldLight: [UInt32] = [
+        0xECF4F0FF, // bg
+        0xFFFFFFFF, // surface
+        0xFFFFFFFF, // raised
+        0xEEF6F2FF, // sunken
+        0xEEF6F2FF, // field-fill
+        0xE6EEEAFF, // selected
+        0x1F201FFF, // ink
+        0x585B5AFF, // ink-2
+        0x595C5AFF, // ink-3
+        0xFFFFFFFF, // on-ink
+        0x007961FF, // accent
+        0xFFFFFFFF, // on-accent
+        0x007961FF, // switch-on
+        0xE0E6E3FF, // line
+        0x7C817FFF, // line-strong
+        0x18743DFF, // live
+        0xE9F7EEFF, // live-soft
+        0x0C9569FF, // live-dot
+        0x884100FF, // transit
+        0xFFF0D4FF, // transit-soft
+        0xA62426FF, // danger
+        0xFDEBEBFF, // danger-soft
+        0x5A3FB4FF, // private
+        0xF0ECFBFF, // private-soft
+        0x2456D6FF, // focus
+        0x0C181D88, // scrim
+        0x0B6E4FFF, // tone-1
+        0x3446A8FF, // tone-2
+        0x8B3A7FFF, // tone-3
+        0x7F530EFF, // tone-4
+        0x0E6B78FF, // tone-5
+        0x9B3B2BFF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x11804BFF, // live-fill
+        0xBF3329FF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x0F1218EB, // media-shade
+        0x101311FF, // lock-top
+        0x1F2221FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0x373837FF, // ink-hover
+        0x535454FF, // ink-pressed
+        0x454646FF, // ink-badge
+        0x89BCA7FF, // live-cell
+        0xFFF0D4FF, // transit-tray
+        0xD7ECE4FF, // bubble-own
+        0x1F201FFF, // bubble-own-ink
+        0x376354FF, // bubble-own-meta
+        0x004A3BFF, // bubble-own-link
+        0xE6F4EFFF, // bubble-own-plate
+        0xC1DBD2FF, // bubble-own-selected
+        0xFFFFFFFF, // bubble-other
+        0x1F201FFF, // bubble-other-ink
+        0x636363FF, // bubble-other-meta
+        0x005241FF, // bubble-other-link
+        0xEFEFEFFF, // bubble-other-plate
+        0xE2E2E2FF, // bubble-other-selected
+        0xDFE7E3FF, // service-plate
+        0x00755DFF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x0F121847, // shadow
+        0xECF4F0FF, // chat-ground
+    ]
+
+    /// emerald, dark.
+    private static let emeraldDark: [UInt32] = [
+        0x0F201AFF, // bg
+        0x1D2723FF, // surface
+        0x1D2723FF, // raised
+        0x15261FFF, // sunken
+        0x263831FF, // field-fill
+        0x2F413AFF, // selected
+        0xF2F7F5FF, // ink
+        0xC2CBC7FF, // ink-2
+        0xBEC7C3FF, // ink-3
+        0x131715FF, // on-ink
+        0x33BD9BFF, // accent
+        0x12212BFF, // on-accent
+        0x00866BFF, // switch-on
+        0x384640FF, // line
+        0x899791FF, // line-strong
+        0x71E499FF, // live
+        0x10301FFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x46341FFF, // transit-soft
+        0xFFADAAFF, // danger
+        0x492B35FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x211B38FF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x09110EFF, // lock-top
+        0x161E1AFF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xC4C9C7FF, // ink-hover
+        0xABB0AEFF, // ink-pressed
+        0xB7BCBAFF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x46341FFF, // transit-tray
+        0x284A40FF, // bubble-own
+        0xF2F7F5FF, // bubble-own-ink
+        0xA0D6C4FF, // bubble-own-meta
+        0xD8FFF1FF, // bubble-own-link
+        0x233932FF, // bubble-own-plate
+        0x2F5C4FFF, // bubble-own-selected
+        0x2A3430FF, // bubble-other
+        0xF2F7F5FF, // bubble-other-ink
+        0x96B2A6FF, // bubble-other-meta
+        0x69E9C5FF, // bubble-other-link
+        0x202724FF, // bubble-other-plate
+        0x35423DFF, // bubble-other-selected
+        0x1D2E27FF, // service-plate
+        0x3EC4A2FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x0F201AFF, // chat-ground
+    ]
+
+    /// emerald, black.
+    private static let emeraldBlack: [UInt32] = [
+        0x000000FF, // bg
+        0x000000FF, // surface
+        0x040B08FF, // raised
+        0x05150FFF, // sunken
+        0x12231DFF, // field-fill
+        0x0E1F18FF, // selected
+        0xF2F7F5FF, // ink
+        0xC2CBC7FF, // ink-2
+        0xBEC7C3FF, // ink-3
+        0x131715FF, // on-ink
+        0x00A786FF, // accent
+        0x12212BFF, // on-accent
+        0x00866BFF, // switch-on
+        0x0F1B16FF, // line
+        0x626F6AFF, // line-strong
+        0x71E499FF, // live
+        0x001A0CFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x221201FF, // transit-soft
+        0xFFADAAFF, // danger
+        0x240913FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x150E2AFF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x000000FF, // lock-top
+        0x080F0CFF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xC4C9C7FF, // ink-hover
+        0xABB0AEFF, // ink-pressed
+        0xB7BCBAFF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x190C00FF, // transit-tray
+        0x0A2D24FF, // bubble-own
+        0xF2F7F5FF, // bubble-own-ink
+        0x7FAB9DFF, // bubble-own-meta
+        0x5BDCB9FF, // bubble-own-link
+        0x081E18FF, // bubble-own-plate
+        0x0F3E32FF, // bubble-own-selected
+        0x0F1815FF, // bubble-other
+        0xF2F7F5FF, // bubble-other-ink
+        0x7C968DFF, // bubble-other-meta
+        0x41C7A4FF, // bubble-other-link
+        0x040807FF, // bubble-other-plate
+        0x1D2A25FF, // bubble-other-selected
+        0x03110BFF, // service-plate
+        0x3EC4A2FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x000000FF, // chat-ground
+    ]
+
+    /// ink, light.
+    private static let inkLight: [UInt32] = [
+        0xECF2F8FF, // bg
+        0xFFFFFFFF, // surface
+        0xFFFFFFFF, // raised
+        0xEFF5FBFF, // sunken
+        0xEFF5FBFF, // field-fill
+        0xE7EDF3FF, // selected
+        0x1F2021FF, // ink
+        0x595B5DFF, // ink-2
+        0x595B5DFF, // ink-3
+        0xFFFFFFFF, // on-ink
+        0x17699AFF, // accent
+        0xFFFFFFFF, // on-accent
+        0x17699AFF, // switch-on
+        0xE0E5E9FF, // line
+        0x7C8084FF, // line-strong
+        0x18743DFF, // live
+        0xE9F7EEFF, // live-soft
+        0x0C9569FF, // live-dot
+        0x884100FF, // transit
+        0xFFF0D4FF, // transit-soft
+        0xA62426FF, // danger
+        0xFDEBEBFF, // danger-soft
+        0x5A3FB4FF, // private
+        0xF0ECFBFF, // private-soft
+        0x2456D6FF, // focus
+        0x0C181D88, // scrim
+        0x0B6E4FFF, // tone-1
+        0x3446A8FF, // tone-2
+        0x8B3A7FFF, // tone-3
+        0x7F530EFF, // tone-4
+        0x0E6B78FF, // tone-5
+        0x9B3B2BFF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x11804BFF, // live-fill
+        0xBF3329FF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x0F1218EB, // media-shade
+        0x101214FF, // lock-top
+        0x202224FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0x373839FF, // ink-hover
+        0x535455FF, // ink-pressed
+        0x454647FF, // ink-badge
+        0x89BCA7FF, // live-cell
+        0xFFF0D4FF, // transit-tray
+        0xCFE2F3FF, // bubble-own
+        0x1F2021FF, // bubble-own-ink
+        0x3E5970FF, // bubble-own-meta
+        0x003F61FF, // bubble-own-link
+        0xDEEBF7FF, // bubble-own-plate
+        0xB9D1E6FF, // bubble-own-selected
+        0xFFFFFFFF, // bubble-other
+        0x1F2021FF, // bubble-other-ink
+        0x626262FF, // bubble-other-meta
+        0x004C74FF, // bubble-other-link
+        0xEEEEEEFF, // bubble-other-plate
+        0xE1E1E1FF, // bubble-other-selected
+        0xDFE5EBFF, // service-plate
+        0x18699AFF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x0F121847, // shadow
+        0xECF2F8FF, // chat-ground
+    ]
+
+    /// ink, dark.
+    private static let inkDark: [UInt32] = [
+        0x111D2DFF, // bg
+        0x1E252FFF, // surface
+        0x1E252FFF, // raised
+        0x172233FF, // sunken
+        0x283446FF, // field-fill
+        0x313D50FF, // selected
+        0xF2F6FCFF, // ink
+        0xC2C9D3FF, // ink-2
+        0xBFC6D0FF, // ink-3
+        0x13161AFF, // on-ink
+        0x5DACF7FF, // accent
+        0x12212BFF, // on-accent
+        0x287AC1FF, // switch-on
+        0x394352FF, // line
+        0x8A94A3FF, // line-strong
+        0x71E499FF, // live
+        0x10301FFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x46341FFF, // transit-soft
+        0xFFADAAFF, // danger
+        0x492B35FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x211B38FF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x0A0F17FF, // lock-top
+        0x161C24FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xC4C8CEFF, // ink-hover
+        0xABAFB4FF, // ink-pressed
+        0xB7BBC1FF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x46341FFF, // transit-tray
+        0x2E445BFF, // bubble-own
+        0xF2F6FCFF, // bubble-own-ink
+        0xABCBEEFF, // bubble-own-meta
+        0xECF5FFFF, // bubble-own-link
+        0x273545FF, // bubble-own-plate
+        0x385572FF, // bubble-own-selected
+        0x2B323DFF, // bubble-other
+        0xF2F6FCFF, // bubble-other-ink
+        0x99ACC9FF, // bubble-other-meta
+        0xAED6FFFF, // bubble-other-link
+        0x20252CFF, // bubble-other-plate
+        0x363F4DFF, // bubble-other-selected
+        0x1F2A3CFF, // service-plate
+        0x65B0F9FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x111D2DFF, // chat-ground
+    ]
+
+    /// ink, black.
+    private static let inkBlack: [UInt32] = [
+        0x000000FF, // bg
+        0x000000FF, // surface
+        0x050912FF, // raised
+        0x081221FF, // sunken
+        0x142030FF, // field-fill
+        0x101B2CFF, // selected
+        0xF2F6FCFF, // ink
+        0xC2C9D3FF, // ink-2
+        0xBFC6D0FF, // ink-3
+        0x13161AFF, // on-ink
+        0x4594DDFF, // accent
+        0x12212BFF, // on-accent
+        0x287AC1FF, // switch-on
+        0x101926FF, // line
+        0x636C7BFF, // line-strong
+        0x71E499FF, // live
+        0x001A0CFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x221201FF, // transit-soft
+        0xFFADAAFF, // danger
+        0x240913FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x150E2AFF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x000000FF, // lock-top
+        0x080E15FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xC4C8CEFF, // ink-hover
+        0xABAFB4FF, // ink-pressed
+        0xB7BBC1FF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x190C00FF, // transit-tray
+        0x13283CFF, // bubble-own
+        0xF2F6FCFF, // bubble-own-ink
+        0x82A3C3FF, // bubble-own-meta
+        0x93C9FFFF, // bubble-own-link
+        0x0D1B28FF, // bubble-own-plate
+        0x1C3752FF, // bubble-own-selected
+        0x101620FF, // bubble-other
+        0xF2F6FCFF, // bubble-other-ink
+        0x7E90AEFF, // bubble-other-meta
+        0x6EB8FFFF, // bubble-other-link
+        0x05070EFF, // bubble-other-plate
+        0x1F2734FF, // bubble-other-selected
+        0x050D1DFF, // service-plate
+        0x65B0F9FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x000000FF, // chat-ground
+    ]
+
+    /// rose, light.
+    private static let roseLight: [UInt32] = [
+        0xF6EFF3FF, // bg
+        0xFFFFFFFF, // surface
+        0xFFFFFFFF, // raised
+        0xF8F2F5FF, // sunken
+        0xF8F2F5FF, // field-fill
+        0xF0EAEDFF, // selected
+        0x201F20FF, // ink
+        0x5C5A5BFF, // ink-2
+        0x5D5A5BFF, // ink-3
+        0xFFFFFFFF, // on-ink
+        0xA94A71FF, // accent
+        0xFFFFFFFF, // on-accent
+        0xB4547AFF, // switch-on
+        0xE7E2E5FF, // line
+        0x827E80FF, // line-strong
+        0x18743DFF, // live
+        0xE9F7EEFF, // live-soft
+        0x0C9569FF, // live-dot
+        0x884100FF, // transit
+        0xFFF0D4FF, // transit-soft
+        0xA62426FF, // danger
+        0xFDEBEBFF, // danger-soft
+        0x5A3FB4FF, // private
+        0xF0ECFBFF, // private-soft
+        0x2456D6FF, // focus
+        0x0C181D88, // scrim
+        0x0B6E4FFF, // tone-1
+        0x3446A8FF, // tone-2
+        0x8B3A7FFF, // tone-3
+        0x7F530EFF, // tone-4
+        0x0E6B78FF, // tone-5
+        0x9B3B2BFF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x11804BFF, // live-fill
+        0xBF3329FF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x0F1218EB, // media-shade
+        0x131112FF, // lock-top
+        0x232122FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0x393738FF, // ink-hover
+        0x555454FF, // ink-pressed
+        0x474646FF, // ink-badge
+        0x89BCA7FF, // live-cell
+        0xFFF0D4FF, // transit-tray
+        0xF1D6E5FF, // bubble-own
+        0x201F20FF, // bubble-own-ink
+        0x6F495FFF, // bubble-own-meta
+        0x6F123FFF, // bubble-own-link
+        0xF6E2EDFF, // bubble-own-plate
+        0xE3C2D5FF, // bubble-own-selected
+        0xFFFFFFFF, // bubble-other
+        0x201F20FF, // bubble-other-ink
+        0x626262FF, // bubble-other-meta
+        0x7F244DFF, // bubble-other-link
+        0xEEEEEEFF, // bubble-other-plate
+        0xE1E1E1FF, // bubble-other-selected
+        0xE9E2E6FF, // service-plate
+        0x9A3E64FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x0F121847, // shadow
+        0xF6EFF3FF, // chat-ground
+    ]
+
+    /// rose, dark.
+    private static let roseDark: [UInt32] = [
+        0x23191DFF, // bg
+        0x282225FF, // surface
+        0x282225FF, // raised
+        0x281E23FF, // sunken
+        0x3B3035FF, // field-fill
+        0x44393EFF, // selected
+        0xF8F5F6FF, // ink
+        0xCDC6C9FF, // ink-2
+        0xC9C3C6FF, // ink-3
+        0x171516FF, // on-ink
+        0xE58BADFF, // accent
+        0x12212BFF, // on-accent
+        0xAF5B7DFF, // switch-on
+        0x483F43FF, // line
+        0x9A9094FF, // line-strong
+        0x71E499FF, // live
+        0x10301FFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x46341FFF, // transit-soft
+        0xFFADAAFF, // danger
+        0x492B35FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x211B38FF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x120D0FFF, // lock-top
+        0x1F1A1CFF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xCAC7C8FF, // ink-hover
+        0xB1ADAFFF, // ink-pressed
+        0xBDBABBFF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x46341FFF, // transit-tray
+        0x543943FF, // bubble-own
+        0xF8F5F6FF, // bubble-own-ink
+        0xE7B7C7FF, // bubble-own-meta
+        0xFFEAF1FF, // bubble-own-link
+        0x402E34FF, // bubble-own-plate
+        0x694653FF, // bubble-own-selected
+        0x362F32FF, // bubble-other
+        0xF8F5F6FF, // bubble-other-ink
+        0xB8A5ADFF, // bubble-other-meta
+        0xFFBFD5FF, // bubble-other-link
+        0x282325FF, // bubble-other-plate
+        0x443B3FFF, // bubble-other-selected
+        0x31262BFF, // service-plate
+        0xE58BADFF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x23191DFF, // chat-ground
+    ]
+
+    /// rose, black.
+    private static let roseBlack: [UInt32] = [
+        0x000000FF, // bg
+        0x000000FF, // surface
+        0x0C080AFF, // raised
+        0x180E13FF, // sunken
+        0x261C21FF, // field-fill
+        0x21171CFF, // selected
+        0xF8F5F6FF, // ink
+        0xCDC6C9FF, // ink-2
+        0xC9C3C6FF, // ink-3
+        0x171516FF, // on-ink
+        0xD27A9CFF, // accent
+        0x12212BFF, // on-accent
+        0xAF5B7DFF, // switch-on
+        0x1D1619FF, // line
+        0x72696DFF, // line-strong
+        0x71E499FF, // live
+        0x001A0CFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x221201FF, // transit-soft
+        0xFFADAAFF, // danger
+        0x240913FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x150E2AFF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x000000FF, // lock-top
+        0x100C0EFF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xCAC7C8FF, // ink-hover
+        0xB1ADAFFF, // ink-pressed
+        0xBDBABBFF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x190C00FF, // transit-tray
+        0x361E27FF, // bubble-own
+        0xF8F5F6FF, // bubble-own-ink
+        0xBF91A0FF, // bubble-own-meta
+        0xFFAAC9FF, // bubble-own-link
+        0x24141AFF, // bubble-own-plate
+        0x4A2A36FF, // bubble-own-selected
+        0x1A1417FF, // bubble-other
+        0xF8F5F6FF, // bubble-other-ink
+        0x9D8B94FF, // bubble-other-meta
+        0xF196B9FF, // bubble-other-link
+        0x0A0608FF, // bubble-other-plate
+        0x2C2428FF, // bubble-other-selected
+        0x130A0EFF, // service-plate
+        0xE58BADFF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x000000FF, // chat-ground
+    ]
+
+    /// contrast, light.
+    private static let contrastLight: [UInt32] = [
+        0xF1F1F1FF, // bg
+        0xFFFFFFFF, // surface
+        0xFFFFFFFF, // raised
+        0xF4F4F4FF, // sunken
+        0xF4F4F4FF, // field-fill
+        0xECECECFF, // selected
+        0x202020FF, // ink
+        0x5A5A5AFF, // ink-2
+        0x5B5B5BFF, // ink-3
+        0xFFFFFFFF, // on-ink
+        0x0B5C8AFF, // accent
+        0xFFFFFFFF, // on-accent
+        0x0B5C8AFF, // switch-on
+        0xE4E4E4FF, // line
+        0x808080FF, // line-strong
+        0x18743DFF, // live
+        0xE9F7EEFF, // live-soft
+        0x0C9569FF, // live-dot
+        0x884100FF, // transit
+        0xFFF0D4FF, // transit-soft
+        0xA62426FF, // danger
+        0xFDEBEBFF, // danger-soft
+        0x5A3FB4FF, // private
+        0xF0ECFBFF, // private-soft
+        0x2456D6FF, // focus
+        0x0C181D88, // scrim
+        0x0B6E4FFF, // tone-1
+        0x3446A8FF, // tone-2
+        0x8B3A7FFF, // tone-3
+        0x7F530EFF, // tone-4
+        0x0E6B78FF, // tone-5
+        0x9B3B2BFF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x11804BFF, // live-fill
+        0xBF3329FF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x0F1218EB, // media-shade
+        0x121212FF, // lock-top
+        0x212121FF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0x383838FF, // ink-hover
+        0x545454FF, // ink-pressed
+        0x464646FF, // ink-badge
+        0x89BCA7FF, // live-cell
+        0xFFF0D4FF, // transit-tray
+        0xCDE2F2FF, // bubble-own
+        0x202020FF, // bubble-own-ink
+        0x3A5A71FF, // bubble-own-meta
+        0x003F61FF, // bubble-own-link
+        0xDCEBF6FF, // bubble-own-plate
+        0xB7D1E5FF, // bubble-own-selected
+        0xFFFFFFFF, // bubble-other
+        0x202020FF, // bubble-other-ink
+        0x696969FF, // bubble-other-meta
+        0x00527DFF, // bubble-other-link
+        0xFFFFFFFF, // bubble-other-plate
+        0xEDEDEDFF, // bubble-other-selected
+        0xE4E4E4FF, // service-plate
+        0x1F6998FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x0F121847, // shadow
+        0xE6E8ECFF, // chat-ground
+    ]
+
+    /// contrast, dark.
+    private static let contrastDark: [UInt32] = [
+        0x1C1C1CFF, // bg
+        0x242424FF, // surface
+        0x242424FF, // raised
+        0x212121FF, // sunken
+        0x333333FF, // field-fill
+        0x3C3C3CFF, // selected
+        0xF6F6F6FF, // ink
+        0xC8C8C8FF, // ink-2
+        0xC5C5C5FF, // ink-3
+        0x161616FF, // on-ink
+        0x6FB7E8FF, // accent
+        0x12212BFF, // on-accent
+        0x337DABFF, // switch-on
+        0x424242FF, // line
+        0x939393FF, // line-strong
+        0x71E499FF, // live
+        0x10301FFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x46341FFF, // transit-soft
+        0xFFADAAFF, // danger
+        0x492B35FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x211B38FF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x0F0F0FFF, // lock-top
+        0x1B1B1BFF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xC8C8C8FF, // ink-hover
+        0xAEAEAEFF, // ink-pressed
+        0xBBBBBBFF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x46341FFF, // transit-tray
+        0x123A55FF, // bubble-own
+        0xF6F6F6FF, // bubble-own-ink
+        0x96BCDBFF, // bubble-own-meta
+        0xC0E5FFFF, // bubble-own-link
+        0x122B3DFF, // bubble-own-plate
+        0x144B6EFF, // bubble-own-selected
+        0x20242AFF, // bubble-other
+        0xF6F6F6FF, // bubble-other-ink
+        0x9DA9BAFF, // bubble-other-meta
+        0x9CD6FFFF, // bubble-other-link
+        0x14171BFF, // bubble-other-plate
+        0x2E333BFF, // bubble-other-selected
+        0x2A2A2AFF, // service-plate
+        0x6BB3E4FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x000000FF, // chat-ground
+    ]
+
+    /// contrast, black.
+    private static let contrastBlack: [UInt32] = [
+        0x000000FF, // bg
+        0x000000FF, // surface
+        0x090909FF, // raised
+        0x121212FF, // sunken
+        0x1F1F1FFF, // field-fill
+        0x1B1B1BFF, // selected
+        0xF6F6F6FF, // ink
+        0xC8C8C8FF, // ink-2
+        0xC5C5C5FF, // ink-3
+        0x161616FF, // on-ink
+        0x6FB7E8FF, // accent
+        0x12212BFF, // on-accent
+        0x337DABFF, // switch-on
+        0x181818FF, // line
+        0x6C6C6CFF, // line-strong
+        0x71E499FF, // live
+        0x001A0CFF, // live-soft
+        0x65CFADFF, // live-dot
+        0xFFCA80FF, // transit
+        0x221201FF, // transit-soft
+        0xFFADAAFF, // danger
+        0x240913FF, // danger-soft
+        0xB9A6FFFF, // private
+        0x150E2AFF, // private-soft
+        0x86A8FFFF, // focus
+        0x03080E99, // scrim
+        0x5CCF9EFF, // tone-1
+        0x9AA7F5FF, // tone-2
+        0xDF98D3FF, // tone-3
+        0xE0B36AFF, // tone-4
+        0x6DCCD8FF, // tone-5
+        0xEF9A86FF, // tone-6
+        0xFFFFFFFF, // fixed-white
+        0x000000FF, // fixed-black
+        0x15784AFF, // live-fill
+        0xB8352BFF, // danger-fill
+        0xFFFFFF33, // media-control
+        0x05070AEB, // media-shade
+        0x000000FF, // lock-top
+        0x0D0D0DFF, // lock-bottom
+        0x101820FF, // call-ground
+        0x293846FF, // call-control
+        0xEAF6FCFF, // call-control-on
+        0x23313DFF, // call-tile
+        0x99CDF7FF, // call-speaking
+        0xF6F9FDFF, // call-ink
+        0xD6E2F1FF, // call-ink-2
+        0x9CDBCCFF, // call-mark
+        0xA5ECD2FF, // call-link
+        0xC8C8C8FF, // ink-hover
+        0xAEAEAEFF, // ink-pressed
+        0xBBBBBBFF, // ink-badge
+        0x2C7052FF, // live-cell
+        0x190C00FF, // transit-tray
+        0x123A55FF, // bubble-own
+        0xF6F6F6FF, // bubble-own-ink
+        0x96BCDBFF, // bubble-own-meta
+        0xC0E5FFFF, // bubble-own-link
+        0x122B3DFF, // bubble-own-plate
+        0x144B6EFF, // bubble-own-selected
+        0x20242AFF, // bubble-other
+        0xF6F6F6FF, // bubble-other-ink
+        0x929DAEFF, // bubble-other-meta
+        0x81C9FBFF, // bubble-other-link
+        0x14171BFF, // bubble-other-plate
+        0x2E333BFF, // bubble-other-selected
+        0x0D0D0DFF, // service-plate
+        0x6BB3E4FF, // mark-seen
+        0x10B98FFF, // media-seen
+        0xF0AA40FF, // media-transit
+        0xFF8B7EFF, // media-danger
+        0xC9D6DBFF, // media-ink-2
+        0x00000099, // shadow
+        0x000000FF, // chat-ground
+    ]
+}
+
+/// KHANDAQ (task 16, stage 2b, part 3): what the port of tools/appearance/derive.py on the phone (KQDerive) reads
+/// (design/DESIGN.md, "Themes on tokens" and "Your colours"): the constants of tokens.json "derive", the
+/// contrast and separation rules, the seeds of the authored themes and the swatches of Your colours.
+enum KQDeriveTokens {
+    /// A fitted colour moves in lightness by this step.
+    static let step = 0.004
+    /// The rounds of fitting every colour of `fitted` to its rules.
+    static let rounds = 3
+    static let fitted: [KQColorRole] = [.ink, .ink2, .ink3, .onInk, .switchOn, .live, .transit, .danger, .`private`, .focus, .tone1, .tone2, .tone3, .tone4, .tone5, .tone6, .markSeen, .accent, .onAccent, .liveDot]
+    /// The greys a neutral tint reaches, each with its weight of the tint's chroma.
+    static let neutralWeight: [(role: KQColorRole, weight: Double)] = [(.bg, 1.0), (.surface, 0.6), (.raised, 0.6), (.sunken, 1.0), (.fieldFill, 1.0), (.selected, 1.0), (.line, 0.8), (.lineStrong, 0.7), (.servicePlate, 1.0), (.bubbleOther, 0.6), (.bubbleOtherPlate, 1.0), (.bubbleOtherSelected, 1.0), (.ink, 0.25), (.ink2, 0.45), (.ink3, 0.45), (.onInk, 0.25), (.switchOn, 0.3), (.inkHover, 0.25), (.inkPressed, 0.25), (.inkBadge, 0.25), (.lockTop, 0.5), (.lockBottom, 0.5)]
+    /// The grounds of the black side and their lightness.
+    static let blackLightness: [(role: KQColorRole, lightness: Double)] = [(.bg, 0.0), (.surface, 0.0), (.raised, 0.14), (.sunken, 0.18), (.fieldFill, 0.24), (.selected, 0.22), (.line, 0.21), (.lineStrong, 0.53), (.servicePlate, 0.16), (.bubbleOther, 0.2), (.bubbleOtherPlate, 0.13), (.bubbleOtherSelected, 0.27), (.lockTop, 0.0), (.lockBottom, 0.16), (.transitTray, 0.17), (.liveSoft, 0.19), (.transitSoft, 0.2), (.dangerSoft, 0.19), (.privateSoft, 0.19)]
+    /// The own bubble an accent makes, on the light, dark and black side (KQVariant order).
+    static let ownBubble: [(lightness: Double, chroma: KQDeriveChroma)] = [
+        (0.925, KQDeriveChroma(factor: 0.24, low: 0.015, high: 0.045)),
+        (0.38, KQDeriveChroma(factor: 0.35, low: 0.015, high: 0.065)),
+        (0.27, KQDeriveChroma(factor: 0.35, low: 0.015, high: 0.065)),
+    ]
+    /// The seen mark an accent makes: its lightness on the light and the dark side, its chroma within these.
+    static let seenLightness = (light: 0.5, dark: 0.74)
+    static let seenChroma = (low: 0.08, high: 0.13)
+    /// A plate and a selected fill: the step in lightness on a light and on a dark fill, and the chroma factor.
+    static let plate = (onLight: 0.03, onDark: -0.055, chroma: 0.7)
+    static let selectedFill = (onLight: -0.055, onDark: 0.06, chroma: 1.25)
+    /// The ratios of a bubble's ink and links, and its meta: aimed at `target`, in the fill's hue.
+    static let bubbleInk = 7.0
+    static let bubbleLink = 7.0
+    static let bubbleMeta = (target: 4.6, chroma: KQDeriveChroma(factor: 2.2, low: 0.012, high: 0.06))
+    /// The track of a switch that is on: on these grounds at `min`, under the knob at `knobMin`.
+    static let switchGrounds: [KQColorRole] = [.bg, .surface, .raised, .sunken]
+    static let switchMin = 3.0
+    static let switchKnob = KQColorRole.fixedWhite
+    static let switchKnobMin = 4.5
+    /// How far a fix looks: steps of lightness for a fill, degrees of hue for the accent.
+    static let fixLightnessSteps = 250
+    static let fixHueSteps = 180
+
+    /// Every contrast rule, tokens.json "contrast" then derive.contrast: an ink, its grounds, its least ratio.
+    static let rules: [(fg: KQColorRole, on: [KQColorRole], min: Double)] = [
+        (.ink, [.bg, .surface, .raised, .sunken, .fieldFill, .selected], 7.0),
+        (.ink2, [.bg, .surface, .raised, .sunken, .fieldFill, .selected], 4.5),
+        (.ink3, [.bg, .surface, .raised, .sunken, .fieldFill, .selected], 4.5),
+        (.onInk, [.ink], 7.0),
+        (.onInk, [.inkHover, .inkPressed, .inkBadge], 4.5),
+        (.onAccent, [.accent], 4.5),
+        (.ink, [.transitTray], 7.0),
+        (.ink2, [.transitTray], 4.5),
+        (.ink3, [.transitTray], 4.5),
+        (.transit, [.transitTray], 4.5),
+        (.live, [.bg, .surface, .raised, .liveSoft], 4.5),
+        (.live, [.selected], 3.0),
+        (.liveDot, [.bg, .surface, .raised, .sunken, .selected], 3.0),
+        (.transit, [.bg, .surface, .raised, .transitSoft], 4.5),
+        (.danger, [.bg, .surface, .raised, .dangerSoft], 4.5),
+        (.ink, [.dangerSoft], 7.0),
+        (.ink2, [.dangerSoft], 4.5),
+        (.`private`, [.bg, .surface, .raised, .privateSoft], 4.5),
+        (.ink, [.privateSoft], 7.0),
+        (.ink2, [.privateSoft], 4.5),
+        (.ink3, [.privateSoft], 4.5),
+        (.focus, [.bg, .surface, .raised], 3.0),
+        (.lineStrong, [.bg, .surface, .raised, .sunken, .fieldFill, .selected, .servicePlate], 3.0),
+        (.tone1, [.surface, .raised, .sunken], 4.5),
+        (.tone2, [.surface, .raised, .sunken], 4.5),
+        (.tone3, [.surface, .raised, .sunken], 4.5),
+        (.tone4, [.surface, .raised, .sunken], 4.5),
+        (.tone5, [.surface, .raised, .sunken], 4.5),
+        (.tone6, [.surface, .raised, .sunken], 4.5),
+        (.bubbleOwnInk, [.bubbleOwn, .bubbleOwnPlate, .bubbleOwnSelected], 7.0),
+        (.bubbleOwnMeta, [.bubbleOwn, .bubbleOwnPlate, .bubbleOwnSelected], 4.5),
+        (.bubbleOwnLink, [.bubbleOwn, .bubbleOwnPlate, .bubbleOwnSelected], 4.5),
+        (.bubbleOtherInk, [.bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft], 7.0),
+        (.bubbleOtherMeta, [.bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft], 4.5),
+        (.bubbleOtherLink, [.bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft], 4.5),
+        (.tone1, [.bubbleOwnPlate, .bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft, .servicePlate], 4.5),
+        (.tone2, [.bubbleOwnPlate, .bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft, .servicePlate], 4.5),
+        (.tone3, [.bubbleOwnPlate, .bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft, .servicePlate], 4.5),
+        (.tone4, [.bubbleOwnPlate, .bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft, .servicePlate], 4.5),
+        (.tone5, [.bubbleOwnPlate, .bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft, .servicePlate], 4.5),
+        (.tone6, [.bubbleOwnPlate, .bubbleOther, .bubbleOtherPlate, .bubbleOtherSelected, .selected, .privateSoft, .servicePlate], 4.5),
+        (.danger, [.bubbleOwn, .bubbleOwnPlate, .bubbleOther, .bubbleOtherPlate], 4.5),
+        (.danger, [.bubbleOwnSelected, .bubbleOtherSelected, .servicePlate], 3.0),
+        (.transit, [.bubbleOwn, .bubbleOwnPlate, .bubbleOther, .bubbleOtherPlate], 4.5),
+        (.transit, [.bubbleOwnSelected, .bubbleOtherSelected, .servicePlate], 3.0),
+        (.`private`, [.bubbleOtherSelected], 4.5),
+        (.markSeen, [.bg, .surface, .raised, .selected, .bubbleOwn, .bubbleOwnSelected, .servicePlate], 3.0),
+        (.ink, [.servicePlate], 7.0),
+        (.ink2, [.servicePlate], 4.5),
+        (.mediaSeen, [.mediaShade], 4.5),
+        (.mediaTransit, [.mediaShade], 4.5),
+        (.mediaDanger, [.mediaShade], 4.5),
+        (.mediaInk2, [.mediaShade, .fixedBlack], 4.5),
+        (.switchOn, [.bg, .surface, .raised, .sunken], 3.0),
+        (.fixedWhite, [.liveFill, .dangerFill, .mediaShade, .lockTop, .lockBottom, .switchOn], 4.5),
+        (.fixedWhite, [.callGround, .callControl, .callTile], 4.5),
+        (.callGround, [.callControlOn], 4.5),
+        (.callSpeaking, [.callGround, .callTile], 3.0),
+        (.callInk, [.callGround, .callControl, .callTile], 4.5),
+        (.callInk2, [.callGround, .callTile], 4.5),
+        (.callLink, [.callGround, .callTile], 4.5),
+        (.callMark, [.callGround], 3.0),
+        (.accent, [.bg, .surface, .raised, .sunken, .fieldFill, .selected], 4.5),
+    ]
+
+    /// Every separation rule: a fill, what it stands apart from, the least distance, measured in colour alone
+    /// (lightness left out) or in OKLab, and the warning it gives.
+    static let separation: [(fill: KQColorRole, from: [KQColorRole], min: Double, colourAlone: Bool,
+                             warning: KQWarningCode)] = [
+        (.bubbleOwn, [.chatGround], 0.03, false, .blends),
+        (.bubbleOther, [.chatGround], 0.03, false, .blends),
+        (.bubbleOwn, [.bubbleOther], 0.03, false, .sides),
+        (.bubbleOwn, [.privateSoft, .transitTray, .dangerSoft], 0.03, false, .meaning),
+        (.accent, [.live, .transit, .danger, .`private`, .focus], 0.04, true, .accentMeaning),
+        (.markSeen, [.live, .transit, .danger, .`private`, .focus], 0.04, true, .accentMeaning),
+    ]
+
+    /// The seeds of an authored theme on its light side, or on its dark side (the black side's too); Air's for a
+    /// theme not known here.
+    static func seeds(theme: String, dark: Bool) -> KQSeeds {
+        switch (theme, dark) {
+            case ("air", false): return KQSeeds(tint: nil, accent: nil, bubbleOwn: nil, bubbleOther: nil, ground: nil)
+            case ("air", true): return KQSeeds(tint: nil, accent: nil, bubbleOwn: nil, bubbleOther: nil, ground: nil)
+            case ("sand", false): return KQSeeds(tint: KQTint(hue: 80.0, chroma: 0.016), accent: 0x5F8466FF, bubbleOwn: nil, bubbleOther: nil, ground: nil)
+            case ("sand", true): return KQSeeds(tint: KQTint(hue: 70.0, chroma: 0.02), accent: 0x86B48CFF, bubbleOwn: nil, bubbleOther: nil, ground: nil)
+            case ("emerald", false): return KQSeeds(tint: KQTint(hue: 165.0, chroma: 0.01), accent: 0x007961FF, bubbleOwn: nil, bubbleOther: nil, ground: nil)
+            case ("emerald", true): return KQSeeds(tint: KQTint(hue: 168.0, chroma: 0.026), accent: 0x00A786FF, bubbleOwn: nil, bubbleOther: nil, ground: nil)
+            case ("ink", false): return KQSeeds(tint: KQTint(hue: 245.0, chroma: 0.01), accent: 0x17699AFF, bubbleOwn: 0xCFE2F3FF, bubbleOther: nil, ground: nil)
+            case ("ink", true): return KQSeeds(tint: KQTint(hue: 258.0, chroma: 0.036), accent: 0x4594DDFF, bubbleOwn: nil, bubbleOther: nil, ground: nil)
+            case ("rose", false): return KQSeeds(tint: KQTint(hue: 345.0, chroma: 0.008), accent: 0xB4547AFF, bubbleOwn: 0xF1D6E5FF, bubbleOther: nil, ground: nil)
+            case ("rose", true): return KQSeeds(tint: KQTint(hue: 350.0, chroma: 0.018), accent: 0xD27A9CFF, bubbleOwn: nil, bubbleOther: nil, ground: nil)
+            case ("contrast", false): return KQSeeds(tint: KQTint(hue: 250.0, chroma: 0.0), accent: 0x0B5C8AFF, bubbleOwn: 0xCDE2F2FF, bubbleOther: 0xFFFFFFFF, ground: 0xE6E8ECFF)
+            case ("contrast", true): return KQSeeds(tint: KQTint(hue: 250.0, chroma: 0.0), accent: 0x6FB7E8FF, bubbleOwn: 0x123A55FF, bubbleOther: 0x20242AFF, ground: 0x000000FF)
+            default: return KQSeeds()
+        }
+    }
+
+    /// The swatches of Your colours (derive.swatches): per seed, the OKLCH lightness and chroma of its light and
+    /// dark side and its hues; a swatch is the pair of its sides at one hue.
+    static let swatchSpecs: [(seed: KQSeed, light: (lightness: Double, chroma: Double),
+                              dark: (lightness: Double, chroma: Double), hues: [Double])] = [
+        (.accent, (0.55, 0.13), (0.55, 0.13), [5.0, 100.0, 130.0, 180.0, 205.0, 235.0, 320.0, 345.0]),
+        (.bubbleOwn, (0.925, 0.04), (0.39, 0.05), [70.0, 95.0, 120.0, 145.0, 170.0, 195.0, 220.0, 245.0, 265.0, 290.0, 315.0, 340.0]),
+        (.bubbleOther, (0.87, 0.025), (0.31, 0.03), [0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 210.0, 240.0, 270.0, 300.0, 330.0]),
+        (.ground, (0.965, 0.018), (0.15, 0.02), [0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 210.0, 240.0, 270.0, 300.0, 330.0]),
+    ]
+
+    /// The swatches as derive.py makes them, #RRGGBBAA, in the order of the specs above.
+    static let swatches: [(seed: KQSeed, hue: Double, light: UInt32, dark: UInt32)] = [
+        (.accent, 5.0, 0xAE4C67FF, 0xAE4C67FF),
+        (.accent, 100.0, 0x817200FF, 0x817200FF),
+        (.accent, 130.0, 0x588021FF, 0x588021FF),
+        (.accent, 180.0, 0x008474FF, 0x008474FF),
+        (.accent, 205.0, 0x00818CFF, 0x00818CFF),
+        (.accent, 235.0, 0x007BABFF, 0x007BABFF),
+        (.accent, 320.0, 0x9256A0FF, 0x9256A0FF),
+        (.accent, 345.0, 0xA54F83FF, 0xA54F83FF),
+        (.bubbleOwn, 70.0, 0xF8E2CAFF, 0x564026FF),
+        (.bubbleOwn, 95.0, 0xEEE7C9FF, 0x4D4525FF),
+        (.bubbleOwn, 120.0, 0xE2EBCDFF, 0x41492AFF),
+        (.bubbleOwn, 145.0, 0xD6EED6FF, 0x344C34FF),
+        (.bubbleOwn, 170.0, 0xCDEFE2FF, 0x274E41FF),
+        (.bubbleOwn, 195.0, 0xC9EFEEFF, 0x1F4D4DFF),
+        (.bubbleOwn, 220.0, 0xCAEDF9FF, 0x234B58FF),
+        (.bubbleOwn, 245.0, 0xD2EAFFFF, 0x2D485EFF),
+        (.bubbleOwn, 265.0, 0xDBE6FFFF, 0x384560FF),
+        (.bubbleOwn, 290.0, 0xE5E2FFFF, 0x44405EFF),
+        (.bubbleOwn, 315.0, 0xF1DFF9FF, 0x4F3D58FF),
+        (.bubbleOwn, 340.0, 0xFADCEFFF, 0x573A4DFF),
+        (.bubbleOther, 0.0, 0xE3CED3FF, 0x3D2A30FF),
+        (.bubbleOther, 30.0, 0xE4CFCBFF, 0x3E2B27FF),
+        (.bubbleOther, 60.0, 0xE1D1C4FF, 0x3C2D21FF),
+        (.bubbleOther, 90.0, 0xDAD4C2FF, 0x36301FFF),
+        (.bubbleOther, 120.0, 0xD2D7C5FF, 0x2E3321FF),
+        (.bubbleOther, 150.0, 0xC9D9CCFF, 0x253528FF),
+        (.bubbleOther, 180.0, 0xC4DAD5FF, 0x1F3531FF),
+        (.bubbleOther, 210.0, 0xC2D9DDFF, 0x1D3539FF),
+        (.bubbleOther, 240.0, 0xC6D7E3FF, 0x22323EFF),
+        (.bubbleOther, 270.0, 0xCED4E5FF, 0x2A3040FF),
+        (.bubbleOther, 300.0, 0xD6D1E3FF, 0x322D3DFF),
+        (.bubbleOther, 330.0, 0xDECFDCFF, 0x392B38FF),
+        (.ground, 0.0, 0xFFEFF3FF, 0x12080BFF),
+        (.ground, 30.0, 0xFFEFEDFF, 0x130807FF),
+        (.ground, 60.0, 0xFDF1E8FF, 0x110904FF),
+        (.ground, 90.0, 0xF8F3E6FF, 0x0E0B03FF),
+        (.ground, 120.0, 0xF2F5E8FF, 0x0A0C04FF),
+        (.ground, 150.0, 0xEBF7EDFF, 0x060E07FF),
+        (.ground, 180.0, 0xE7F8F4FF, 0x030E0BFF),
+        (.ground, 210.0, 0xE6F7FAFF, 0x020D10FF),
+        (.ground, 240.0, 0xE9F5FFFF, 0x040C13FF),
+        (.ground, 270.0, 0xEFF3FFFF, 0x080B14FF),
+        (.ground, 300.0, 0xF5F1FEFF, 0x0C0912FF),
+        (.ground, 330.0, 0xFBEFF9FF, 0x10080FFF),
+    ]
+}
+
+/// KHANDAQ (task 16, stage 3): what the chat wallpapers of the phone (KQBackground, ChatWallpaperView) read
+/// (design/DESIGN.md, "Chat backgrounds"): the patterns of the set and their names, the constants of tokens.json
+/// "backgrounds" and the geometry of tools/appearance/patterns.json.
+enum KQBackgroundTokens {
+    /// The patterns of the set, in the order of the picker.
+    static let order = ["khatam", "honeycomb", "zellij", "dots", "lines", "arcs", "aurora", "dunes", "brand"]
+    /// A tile unit is this many points at scale 1; strokes are this wide, in points, at every scale.
+    static let unit = 48.0
+    static let stroke = 1.25
+    /// The ink of a pattern: ink-3 at base + perIntensity times the intensity; the soft patterns' bands at `soft`
+    /// of it.
+    static let inkAlpha = (base: 0.04, perIntensity: 0.16, soft: 0.5)
+    /// What a setting left out reads as.
+    static let defaults = (intensity: 0.5, scale: 1.0, brightness: 0.0, dimLight: 0.0, dimDark: 0.35, blur: 0.0)
+    /// The intensity of the patterns that start at their own (aurora's shapes cover the view, so they start
+    /// fainter); every other pattern starts at defaults.intensity.
+    static let patternIntensity: [String: Double] = ["aurora": 0.4]
+    /// The hue of the ground swatch of Your colours the Solid colour tile shows while a chat has no solid colour.
+    static let solidHue = 60.0
+    /// Your photo (part 3): the longest kept side, the JPEG ladder (quality down by a step to the least, then each
+    /// side times shrink while the longer stays at least leastSide) to at most mostBytes, the most pixels a
+    /// whole-only decoder may read, the darkest and lightest shares of the samples over a picture fitted to
+    /// sampleSide, and the blur in thousandths of the longer side.
+    static let photo = (longestSide: 2560, quality: 85, leastQuality: 60, qualityStep: 5, mostBytes: 1572864, shrink: 0.9, leastSide: 640, mostSourcePixels: 67108864, samplesLow: 0.05, samplesHigh: 0.95, sampleSide: 64, blurPerMille: 1.0)
+    /// The only markers a written photo may carry (SOI, JFIF APP0, the tables, frame, scan and EOI).
+    static let photoMarkers = ["SOI", "APP0", "DQT", "SOF0", "SOF1", "SOF2", "DHT", "DRI", "SOS", "EOI"]
+    /// Where each setting is clamped.
+    static let intensityRange = (low: 0.0, high: 1.0)
+    static let scaleRange = (low: 0.75, high: 1.5)
+    static let brightnessRange = (low: -0.2, high: 0.2)
+    static let dimRange = (low: 0.0, high: 0.6)
+    static let blurRange = (low: 0.0, high: 24.0)
+    /// The steps of the fit that keeps the bubbles apart from a wallpaper, and the chroma of a gradient's stop.
+    static let fit = (intensityStep: 0.05, dimStep: 0.05, brightnessStep: 0.02, gradientChroma: 0.03, gradientChromaStep: 0.005)
+    /// How a wallpaper is drawn: a radial gradient from this point of the view (fractions of its width and height)
+    /// to the stop at this share of its height; a wave of dunes through its value every `waveStep` points; aurora's
+    /// mean over a shape as a share of its middle (a linear fade).
+    static let radialCentre = (x: 0.5, y: 0.0)
+    static let radialRadius = 0.9
+    static let waveStep = 4.0
+    static let blobMean = 0.3333
+    /// The steps of the sliders of the screen.
+    static let steps = (intensity: 0.05, scale: 0.05, brightness: 0.02, dim: 0.05, blur: 1.0)
+
+    /// The names of the patterns in the languages of the app (tokens.json backgrounds.names; the translation
+    /// memory beyond the four, docs/APP-LANGUAGES.md).
+    static let names: [String: [String: String]] = [
+        "khatam": ["en": "Khatam", "ru": "Хатам", "ar": "خاتم", "tr": "Hatem", "id": "Khatam", "ms": "Khatam", "ur": "خاتم", "fa": "خاتم", "hi": "ख़ातम", "bn": "খাতাম", "uz": "Xotam", "kk": "Хатам", "ky": "Хатам", "tg": "Хатам", "az": "Xatəm", "tk": "Hatam", "uk": "Хатам", "bs": "Hatam", "sq": "Hatam", "fr": "Khatam", "de": "Khatam", "es": "Khatam", "pt": "Khatam", "it": "Khatam", "nl": "Khatam", "sw": "Khatam", "am": "Khatam", "so": "Khaatam", "ha": "Hatimi", "ps": "خاتم", "zh": "八角星", "ja": "八芒星", "ku": "Xatem", "pa-Arab": "خاتم", "sd": "خاتم", "ug": "خاتەم", "yo": "Khatam"],
+        "honeycomb": ["en": "Honeycomb", "ru": "Соты", "ar": "خلية النحل", "tr": "Bal peteği", "id": "Sarang lebah", "ms": "Sarang lebah", "ur": "شہد کا چھتا", "fa": "کندو", "hi": "छत्ता", "bn": "মৌচাক", "uz": "Asalari uyasi", "kk": "Ара ұясы", "ky": "Аары уясы", "tg": "Шонаи асал", "az": "Pətək", "tk": "Öýjükler", "uk": "Стільники", "bs": "Saće", "sq": "Hoje", "fr": "Nid d’abeille", "de": "Waben", "es": "Panal", "pt": "Favo de mel", "it": "Nido d’ape", "nl": "Honingraat", "sw": "Sega la nyuki", "am": "የንብ እንጀራ", "so": "Godadka shinnida", "ha": "Saƙar zuma", "ps": "د مچیو ځاله", "zh": "蜂巢", "ja": "ハニカム", "ku": "Şanehingiv", "pa-Arab": "چھتا", "sd": "ماکيءَ جو ڇتو", "ug": "ھەرە كاتىكى", "yo": "Afárá oyin"],
+        "zellij": ["en": "Zellij", "ru": "Зеллидж", "ar": "زليج", "tr": "Zellij", "id": "Zellij", "ms": "Zellij", "ur": "زلیج", "fa": "زلیج", "hi": "ज़ेलिज", "bn": "জেলিজ", "uz": "Zellij", "kk": "Зеллидж", "ky": "Зеллиж", "tg": "Зеллиҷ", "az": "Zellic", "tk": "Zelliž", "uk": "Зелідж", "bs": "Zellij", "sq": "Zelixh", "fr": "Zellige", "de": "Zellige", "es": "Zellige", "pt": "Zellige", "it": "Zellige", "nl": "Zellige", "sw": "Zellij", "am": "Zellij", "so": "Zellij", "ha": "Zalij", "ps": "زلیج", "zh": "瓷砖", "ja": "ゼリージュ", "ku": "Zelîc", "pa-Arab": "زلیج", "sd": "زليج", "ug": "زەللىج", "yo": "Zellij"],
+        "dots": ["en": "Dots", "ru": "Точки", "ar": "نقاط", "tr": "Noktalar", "id": "Titik-titik", "ms": "Titik", "ur": "نقطے", "fa": "نقطه‌ها", "hi": "बिंदु", "bn": "বিন্দু", "uz": "Nuqtalar", "kk": "Нүктелер", "ky": "Чекиттер", "tg": "Нуқтаҳо", "az": "Nöqtələr", "tk": "Nokatlar", "uk": "Крапки", "bs": "Tačke", "sq": "Pikëza", "fr": "Points", "de": "Punkte", "es": "Puntos", "pt": "Pontos", "it": "Punti", "nl": "Stippen", "sw": "Nukta", "am": "ነጥቦች", "so": "Dhibco", "ha": "Ɗigo-ɗigo", "ps": "ټکي", "zh": "圆点", "ja": "ドット", "ku": "Xal", "pa-Arab": "نقطے", "sd": "نقطا", "ug": "چېكىتلەر", "yo": "Àmì kéékèèké"],
+        "lines": ["en": "Lines", "ru": "Линии", "ar": "خطوط", "tr": "Çizgiler", "id": "Garis", "ms": "Garisan", "ur": "لکیریں", "fa": "خط‌ها", "hi": "रेखाएँ", "bn": "রেখা", "uz": "Chiziqlar", "kk": "Сызықтар", "ky": "Сызыктар", "tg": "Хатҳо", "az": "Xətlər", "tk": "Çyzyklar", "uk": "Лінії", "bs": "Linije", "sq": "Vija", "fr": "Lignes", "de": "Linien", "es": "Líneas", "pt": "Linhas", "it": "Linee", "nl": "Lijnen", "sw": "Mistari", "am": "መስመሮች", "so": "Xarriiqo", "ha": "Layuka", "ps": "کرښې", "zh": "斜线", "ja": "ライン", "ku": "Xêz", "pa-Arab": "لکیراں", "sd": "ليڪون", "ug": "سىزىقلار", "yo": "Ìlà"],
+        "arcs": ["en": "Arcs", "ru": "Дуги", "ar": "أقواس", "tr": "Yaylar", "id": "Busur", "ms": "Lengkung", "ur": "قوسیں", "fa": "کمان‌ها", "hi": "चाप", "bn": "বৃত্তচাপ", "uz": "Yoylar", "kk": "Доғалар", "ky": "Жаалар", "tg": "Камонҳо", "az": "Qövslər", "tk": "Ýaýlar", "uk": "Дуги", "bs": "Lukovi", "sq": "Harqe", "fr": "Arcs", "de": "Bögen", "es": "Arcos", "pt": "Arcos", "it": "Archi", "nl": "Bogen", "sw": "Matao", "am": "ቅስቶች", "so": "Qaansooyin", "ha": "Baka-baka", "ps": "قوسونه", "zh": "弧线", "ja": "アーク", "ku": "Kevan", "pa-Arab": "قوساں", "sd": "قوسون", "ug": "يايلار", "yo": "Àwọn ìtẹ̀"],
+        "aurora": ["en": "Aurora", "ru": "Сияние", "ar": "شفق", "tr": "Kutup ışığı", "id": "Aurora", "ms": "Aurora", "ur": "قطبی روشنی", "fa": "شفق", "hi": "ऑरोरा", "bn": "মেরুজ্যোতি", "uz": "Qutb yog‘dusi", "kk": "Шұғыла", "ky": "Түндүк жарыгы", "tg": "Шафақ", "az": "Qütb parıltısı", "tk": "Şugla", "uk": "Сяйво", "bs": "Aurora", "sq": "Agimi", "fr": "Aurore", "de": "Polarlicht", "es": "Aurora", "pt": "Aurora", "it": "Aurora", "nl": "Noorderlicht", "sw": "Mng’ao", "am": "የዋልታ ብርሃን", "so": "Shafaq", "ha": "Hasken sama", "ps": "شفق", "zh": "极光", "ja": "オーロラ", "ku": "Berbang", "pa-Arab": "لشکارا", "sd": "چمڪ", "ug": "قۇتۇپ نۇرى", "yo": "Ìtànṣán"],
+        "dunes": ["en": "Dunes", "ru": "Дюны", "ar": "كثبان", "tr": "Kum tepeleri", "id": "Bukit pasir", "ms": "Bukit pasir", "ur": "ٹیلے", "fa": "تلماسه‌ها", "hi": "टीले", "bn": "বালিয়াড়ি", "uz": "Barxanlar", "kk": "Бархандар", "ky": "Бархандар", "tg": "Регтеппаҳо", "az": "Barxanlar", "tk": "Barhanlar", "uk": "Дюни", "bs": "Dine", "sq": "Dunat", "fr": "Dunes", "de": "Dünen", "es": "Dunas", "pt": "Dunas", "it": "Dune", "nl": "Duinen", "sw": "Matuta", "am": "የአሸዋ ክምሮች", "so": "Buuro ciid", "ha": "Tuddan yashi", "ps": "د شګو غونډۍ", "zh": "沙丘", "ja": "砂丘", "ku": "Girên xîzê", "pa-Arab": "ٹبے", "sd": "ٽيلا", "ug": "بارخانلار", "yo": "Òkìtì iyanrìn"],
+        "brand": ["en": "Khandaq", "ru": "Khandaq", "ar": "Khandaq", "tr": "Khandaq", "id": "Khandaq", "ms": "Khandaq", "ur": "Khandaq", "fa": "Khandaq", "hi": "Khandaq", "bn": "Khandaq", "uz": "Khandaq", "kk": "Khandaq", "ky": "Khandaq", "tg": "Khandaq", "az": "Khandaq", "tk": "Khandaq", "uk": "Khandaq", "bs": "Khandaq", "sq": "Khandaq", "fr": "Khandaq", "de": "Khandaq", "es": "Khandaq", "pt": "Khandaq", "it": "Khandaq", "nl": "Khandaq", "sw": "Khandaq", "am": "Khandaq", "so": "Khandaq", "ha": "Khandaq", "ps": "Khandaq", "zh": "Khandaq", "ja": "Khandaq", "ku": "Khandaq", "pa-Arab": "Khandaq", "sd": "Khandaq", "ug": "Khandaq", "yo": "Khandaq"],
+    ]
+
+    /// The geometry of each pattern (tools/appearance/patterns.json), in tile units for a tile, in fractions of
+    /// the view for blobs and bands.
+    static let geometry: [String: KQPatternGeometry] = [
+        "khatam": .tile(KQPatternTile(width: 1.0, height: 1.0, closed: true, lines: [[1.0, 0.5, 0.8536, 0.6464, 0.8536, 0.8536, 0.6464, 0.8536, 0.5, 1.0, 0.3536, 0.8536, 0.1464, 0.8536, 0.1464, 0.6464, 0.0, 0.5, 0.1464, 0.3536, 0.1464, 0.1464, 0.3536, 0.1464, 0.5, 0.0, 0.6464, 0.1464, 0.8536, 0.1464, 0.8536, 0.3536]], dots: [], coverage: (strokes: 0.0886, dots: 0.0))),
+        "honeycomb": .tile(KQPatternTile(width: 1.5, height: 0.866, closed: true, lines: [[0.5, 0.0, 0.25, 0.433, -0.25, 0.433, -0.5, 0.0, -0.25, -0.433, 0.25, -0.433], [0.275, 0.0, 0.1375, 0.2382, -0.1375, 0.2382, -0.275, 0.0, -0.1375, -0.2382, 0.1375, -0.2382], [2.0, 0.0, 1.75, 0.433, 1.25, 0.433, 1.0, 0.0, 1.25, -0.433, 1.75, -0.433], [1.775, 0.0, 1.6375, 0.2382, 1.3625, 0.2382, 1.225, 0.0, 1.3625, -0.2382, 1.6375, -0.2382], [1.25, 0.433, 1.0, 0.866, 0.5, 0.866, 0.25, 0.433, 0.5, 0.0, 1.0, 0.0], [1.025, 0.433, 0.8875, 0.6712, 0.6125, 0.6712, 0.475, 0.433, 0.6125, 0.1949, 0.8875, 0.1949], [0.5, 0.866, 0.25, 1.299, -0.25, 1.299, -0.5, 0.866, -0.25, 0.433, 0.25, 0.433], [0.275, 0.866, 0.1375, 1.1042, -0.1375, 1.1042, -0.275, 0.866, -0.1375, 0.6279, 0.1375, 0.6279], [2.0, 0.866, 1.75, 1.299, 1.25, 1.299, 1.0, 0.866, 1.25, 0.433, 1.75, 0.433], [1.775, 0.866, 1.6375, 1.1042, 1.3625, 1.1042, 1.225, 0.866, 1.3625, 0.6279, 1.6375, 0.6279]], dots: [], coverage: (strokes: 0.1272, dots: 0.0))),
+        "zellij": .tile(KQPatternTile(width: 1.0, height: 1.0, closed: true, lines: [[0.2929, 0.0, 0.7071, 0.0, 1.0, 0.2929, 1.0, 0.7071, 0.7071, 1.0, 0.2929, 1.0, 0.0, 0.7071, 0.0, 0.2929], [0.3716, 0.19, 0.6284, 0.19, 0.81, 0.3716, 0.81, 0.6284, 0.6284, 0.81, 0.3716, 0.81, 0.19, 0.6284, 0.19, 0.3716]], dots: [], coverage: (strokes: 0.1247, dots: 0.0))),
+        "dots": .tile(KQPatternTile(width: 1.0, height: 1.0, closed: false, lines: [], dots: [KQPatternDot(x: 0.25, y: 0.25, radius: 0.045), KQPatternDot(x: 0.75, y: 0.75, radius: 0.045)], coverage: (strokes: 0.0, dots: 0.0122))),
+        "lines": .tile(KQPatternTile(width: 1.0, height: 1.0, closed: false, lines: [[0.0, 1.0, 1.0, 0.0], [-0.5, 0.5, 0.5, -0.5], [0.5, 1.5, 1.5, 0.5]], dots: [], coverage: (strokes: 0.0417, dots: 0.0))),
+        "arcs": .tile(KQPatternTile(width: 2.0, height: 2.0, closed: false, lines: [[0.5, 0.0, 0.4938, 0.0782, 0.4755, 0.1545, 0.4455, 0.227, 0.4045, 0.2939, 0.3536, 0.3536, 0.2939, 0.4045, 0.227, 0.4455, 0.1545, 0.4755, 0.0782, 0.4938, 0.0, 0.5], [0.5, 1.0, 0.5062, 0.9218, 0.5245, 0.8455, 0.5545, 0.773, 0.5955, 0.7061, 0.6464, 0.6464, 0.7061, 0.5955, 0.773, 0.5545, 0.8455, 0.5245, 0.9218, 0.5062, 1.0, 0.5], [2.0, 0.5, 1.9218, 0.4938, 1.8455, 0.4755, 1.773, 0.4455, 1.7061, 0.4045, 1.6464, 0.3536, 1.5955, 0.2939, 1.5545, 0.227, 1.5245, 0.1545, 1.5062, 0.0782, 1.5, 0.0], [1.0, 0.5, 1.0782, 0.5062, 1.1545, 0.5245, 1.227, 0.5545, 1.2939, 0.5955, 1.3536, 0.6464, 1.4045, 0.7061, 1.4455, 0.773, 1.4755, 0.8455, 1.4938, 0.9218, 1.5, 1.0], [1.0, 1.5, 0.9218, 1.4938, 0.8455, 1.4755, 0.773, 1.4455, 0.7061, 1.4045, 0.6464, 1.3536, 0.5955, 1.2939, 0.5545, 1.227, 0.5245, 1.1545, 0.5062, 1.0782, 0.5, 1.0], [-0.0, 1.5, 0.0782, 1.5062, 0.1545, 1.5245, 0.227, 1.5545, 0.2939, 1.5955, 0.3536, 1.6464, 0.4045, 1.7061, 0.4455, 1.773, 0.4755, 1.8455, 0.4938, 1.9218, 0.5, 2.0], [1.5, 1.0, 1.4938, 1.0782, 1.4755, 1.1545, 1.4455, 1.227, 1.4045, 1.2939, 1.3536, 1.3536, 1.2939, 1.4045, 1.227, 1.4455, 1.1545, 1.4755, 1.0782, 1.4938, 1.0, 1.5], [1.5, 2.0, 1.5062, 1.9218, 1.5245, 1.8455, 1.5545, 1.773, 1.5955, 1.7061, 1.6464, 1.6464, 1.7061, 1.5955, 1.773, 1.5545, 1.8455, 1.5245, 1.9218, 1.5062, 2.0, 1.5]], dots: [], coverage: (strokes: 0.0417, dots: 0.0))),
+        "aurora": .blobs([KQPatternBlob(x: 0.15, y: 0.2, rx: 0.7, ry: 0.45, role: .bubbleOwn), KQPatternBlob(x: 0.9, y: 0.55, rx: 0.6, ry: 0.5, role: .markSeen), KQPatternBlob(x: 0.3, y: 0.95, rx: 0.8, ry: 0.4, role: .bubbleOwn)]),
+        "dunes": .bands([KQPatternBand(y: 0.35, amplitude: 0.035, period: 1.3, phase: 0.0), KQPatternBand(y: 0.55, amplitude: 0.04, period: 1.1, phase: 0.4), KQPatternBand(y: 0.72, amplitude: 0.03, period: 1.6, phase: 0.9), KQPatternBand(y: 0.88, amplitude: 0.045, period: 0.9, phase: 0.2)]),
+        "brand": .tile(KQPatternTile(width: 1.0, height: 1.0, closed: false, lines: [[0.0815, 0.18, 0.1585, 0.18], [0.5185, 0.0779, 0.5815, 0.1221], [0.2638, 0.5332, 0.3362, 0.5068], [0.7608, 0.4267, 0.7993, 0.4933], [0.0628, 0.83, 0.1372, 0.85], [0.5705, 0.8447, 0.6295, 0.7953]], dots: [KQPatternDot(x: 0.05, y: 0.18, radius: 0.022), KQPatternDot(x: 0.19, y: 0.18, radius: 0.022), KQPatternDot(x: 0.4927, y: 0.0598, radius: 0.022), KQPatternDot(x: 0.6073, y: 0.1402, radius: 0.022), KQPatternDot(x: 0.2342, y: 0.5439, radius: 0.022), KQPatternDot(x: 0.3658, y: 0.4961, radius: 0.022), KQPatternDot(x: 0.745, y: 0.3994, radius: 0.022), KQPatternDot(x: 0.815, y: 0.5206, radius: 0.022), KQPatternDot(x: 0.0324, y: 0.8219, radius: 0.022), KQPatternDot(x: 0.1676, y: 0.8581, radius: 0.022), KQPatternDot(x: 0.5464, y: 0.865, radius: 0.022), KQPatternDot(x: 0.6536, y: 0.775, radius: 0.022)], coverage: (strokes: 0.0148, dots: 0.0183))),
+    ]
+}
+
 enum KQSpace {
     static let x2: CGFloat = 2
     static let x4: CGFloat = 4
@@ -114,13 +2176,39 @@ enum KQSpace {
     static let x8: CGFloat = 8
     static let x10: CGFloat = 10
     static let x12: CGFloat = 12
+    static let x14: CGFloat = 14
     static let x16: CGFloat = 16
     static let x20: CGFloat = 20
     static let x24: CGFloat = 24
+    static let x28: CGFloat = 28
     static let x32: CGFloat = 32
     static let x40: CGFloat = 40
     static let x48: CGFloat = 48
     static let x64: CGFloat = 64
+}
+
+/// The named insets of the redesign v2 (tokens.json spacing).
+enum KQSpacing {
+    static let page: CGFloat = 16
+    static let chat: CGFloat = 12
+    static let rowBlock: CGFloat = 10
+    static let rowInline: CGFloat = 14
+    static let rowGap: CGFloat = 12
+    static let bubbleBlock: CGFloat = 9
+    static let bubbleInline: CGFloat = 12
+    static let related: CGFloat = 4
+    static let between: CGFloat = 10
+    static let section: CGFloat = 16
+    static let card: CGFloat = 15
+    static let mediaGap: CGFloat = 3
+}
+
+/// Shares of a side or a column (tokens.json ratio): a tile's corner, a bubble's widest.
+enum KQRatio {
+    static let avatarCorner: CGFloat = 0.34
+    static let bubbleWidth: CGFloat = 0.94
+    static let callPortrait: CGFloat = 0.48
+    static let callPortraitCorner: CGFloat = 0.28
 }
 
 enum KQRadius {
@@ -130,27 +2218,52 @@ enum KQRadius {
     static let field: CGFloat = 8
     static let card: CGFloat = 10
     static let sheet: CGFloat = 14
+    static let bubble: CGFloat = 16
+    static let bubbleInner: CGFloat = 6
     static let round: CGFloat = 999
+    static let tail: CGFloat = 4
+    static let cardPhone: CGFloat = 16
+    static let sheetPhone: CGFloat = 24
+    static let buttonAndroid: CGFloat = 24
+    static let buttonIos: CGFloat = 14
+    static let fieldAndroid: CGFloat = 18
+    static let fieldIos: CGFloat = 16
+    static let composer: CGFloat = 20
+    static let callTile: CGFloat = 18
+    static let queryIos: CGFloat = 13
+    static let queryAndroid: CGFloat = 25
+    static let tray: CGFloat = 16
+    static let heroDisc: CGFloat = 27
+    static let callSelf: CGFloat = 14
+    static let stripThumb: CGFloat = 11
+    static let fileGlyph: CGFloat = 12
 }
 
 enum KQStroke {
     static let hairline: CGFloat = 1
     static let strong: CGFloat = 1.5
     static let focus: CGFloat = 2
-    static let icon: CGFloat = 1.7
+    static let icon: CGFloat = 1.8
     static let mark: CGFloat = 1.4
+    static let rule: CGFloat = 3
 }
 
 enum KQSize {
     static let targetIos: CGFloat = 44
     static let targetAndroid: CGFloat = 48
-    static let rowPhone: CGFloat = 68
+    static let rowPhone: CGFloat = 77
+    static let rowPhoneCompact: CGFloat = 56
     static let rowDesk: CGFloat = 56
     static let rowDeskCompact: CGFloat = 44
     static let listColumn: CGFloat = 352
     static let textMeasure: CGFloat = 760
+    static let bubbleMeasure: CGFloat = 520
+    static let bubbleMin: CGFloat = 120
     static let icon: CGFloat = 20
-    static let tilePhone: CGFloat = 40
+    static let tilePhone: CGFloat = 48
+    static let tileHeader: CGFloat = 40
+    static let tileRow: CGFloat = 44
+    static let tileSender: CGFloat = 32
     static let tileDesk: CGFloat = 32
     static let tileCompact: CGFloat = 28
     static let control: CGFloat = 36
@@ -167,6 +2280,11 @@ enum KQSize {
     static let switchWidth: CGFloat = 40
     static let switchHeight: CGFloat = 24
     static let switchKnob: CGFloat = 18
+    static let switchIosWidth: CGFloat = 41
+    static let switchAndroidWidth: CGFloat = 49
+    static let switchAndroidHeight: CGFloat = 29
+    static let switchAndroidKnob: CGFloat = 20
+    static let switchAndroidInset: CGFloat = 5
     static let pinCell: CGFloat = 52
     static let idField: CGFloat = 92
     static let composeMax: CGFloat = 132
@@ -174,10 +2292,46 @@ enum KQSize {
     static let gripWidth: CGFloat = 36
     static let gripHeight: CGFloat = 5
     static let linkMark: CGFloat = 30
+    static let emojiPhone: CGFloat = 48
+    static let emojiDesk: CGFloat = 40
     static let hours: CGFloat = 168
     static let hourCell: CGFloat = 12
     static let hourCellTall: CGFloat = 28
     static let skeletonLine: CGFloat = 12
+    static let avatarLarge: CGFloat = 96
+    static let qrCompact: CGFloat = 160
+    static let qrModuleMin: CGFloat = 2
+    static let qrMax: CGFloat = 400
+    static let themeCard: CGFloat = 104
+    static let themeCardHeight: CGFloat = 80
+    static let presenceDot: CGFloat = 12
+    static let barAndroid: CGFloat = 64
+    static let barIos: CGFloat = 56
+    static let tabsAndroid: CGFloat = 68
+    static let tabsIos: CGFloat = 52
+    static let callButton: CGFloat = 60
+    static let callButtonIncoming: CGFloat = 64
+    static let callTop: CGFloat = 54
+    static let iconComposer: CGFloat = 22
+    static let voicePlay: CGFloat = 48
+    static let menuRow: CGFloat = 54
+    static let heroDisc: CGFloat = 88
+    static let iconBar: CGFloat = 22
+    static let pageButton: CGFloat = 50
+    static let pageField: CGFloat = 52
+    static let settingsRow: CGFloat = 48
+    static let heroTile: CGFloat = 54
+    static let stateBadge: CGFloat = 72
+    static let stripThumb: CGFloat = 57
+    static let fileGlyphWidth: CGFloat = 40
+    static let fileGlyphHeight: CGFloat = 44
+    static let pinDot: CGFloat = 14
+    static let pinKey: CGFloat = 54
+    static let callPortrait: CGFloat = 190
+    static let callDetail: CGFloat = 310
+    static let qrPage: CGFloat = 268
+    static let youAction: CGFloat = 76
+    static let signinPortrait: CGFloat = 88
 }
 
 /// Shadows for overlays only, drawn in KQColor.shadow; resting elements have none.
@@ -194,8 +2348,18 @@ enum KQMotion {
     static let layout: TimeInterval = 0.28
     static let reveal: TimeInterval = 0.44
     static let stagger: TimeInterval = 0.09
+    static let press: TimeInterval = 0.09
+    static let delivery: TimeInterval = 0.13
+    static let recordCancel: TimeInterval = 0.14
+    static let back: TimeInterval = 0.16
+    static let theme: TimeInterval = 0.16
+    static let tray: TimeInterval = 0.18
+    static let open: TimeInterval = 0.21
+    static let sheet: TimeInterval = 0.22
     static let easeOut = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.2, y: 0.8), controlPoint2: CGPoint(x: 0.2, y: 1))
     static let easeStandard = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.4, y: 0), controlPoint2: CGPoint(x: 0.2, y: 1))
+    static let easeEnter = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.2, y: 0), controlPoint2: CGPoint(x: 0, y: 1))
+    static let easeExit = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.4, y: 0), controlPoint2: CGPoint(x: 1, y: 1))
 
     /// The duration to use right now: capped when the person asked the system to reduce motion.
     static func duration(_ value: TimeInterval) -> TimeInterval {
@@ -211,6 +2375,19 @@ enum KQFontRole: CaseIterable {
     case caption
     case mono
     case monoEntry
+    case title
+    case button
+    case time
+    case navigation
+    case message
+    case callName
+    case callState
+    case trayTitle
+    case quoteTitle
+    case quoteText
+    case authorName
+    case quoteName
+    case sectionLabel
 }
 
 enum KQFont {
@@ -224,22 +2401,37 @@ enum KQFont {
 
     private static func spec(_ role: KQFontRole) -> Spec {
         switch role {
-            case .display: return Spec(family: "text", weight: 600, size: 24, lineHeight: 30, style: .title2)
-            case .heading: return Spec(family: "text", weight: 600, size: 17, lineHeight: 22, style: .headline)
-            case .body: return Spec(family: "text", weight: 400, size: 16, lineHeight: 22, style: .body)
-            case .label: return Spec(family: "text", weight: 500, size: 14, lineHeight: 18, style: .subheadline)
-            case .caption: return Spec(family: "text", weight: 400, size: 12.5, lineHeight: 16, style: .caption1)
-            case .mono: return Spec(family: "mono", weight: 500, size: 12.5, lineHeight: 16, style: .caption1)
+            case .display: return Spec(family: "text", weight: 600, size: 28, lineHeight: 32.2, style: .title2)
+            case .heading: return Spec(family: "text", weight: 600, size: 17, lineHeight: 21.42, style: .headline)
+            case .body: return Spec(family: "text", weight: 400, size: 17, lineHeight: 22.95, style: .body)
+            case .label: return Spec(family: "text", weight: 500, size: 15, lineHeight: 20.4, style: .subheadline)
+            case .caption: return Spec(family: "text", weight: 400, size: 13, lineHeight: 17.94, style: .caption1)
+            case .mono: return Spec(family: "mono", weight: 500, size: 13, lineHeight: 19.5, style: .caption1)
             case .monoEntry: return Spec(family: "mono", weight: 400, size: 16, lineHeight: 22, style: .body)
+            case .title: return Spec(family: "text", weight: 600, size: 20, lineHeight: 24, style: .title3)
+            case .button: return Spec(family: "text", weight: 600, size: 16, lineHeight: 20.8, style: .callout)
+            case .time: return Spec(family: "text", weight: 400, size: 12, lineHeight: 15.6, style: .caption1)
+            case .navigation: return Spec(family: "text", weight: 500, size: 11, lineHeight: 14.3, style: .caption2)
+            case .message: return Spec(family: "text", weight: 400, size: 16, lineHeight: 21.44, style: .body)
+            case .callName: return Spec(family: "text", weight: 600, size: 28, lineHeight: 32.48, style: .title1)
+            case .callState: return Spec(family: "text", weight: 400, size: 18, lineHeight: 24.3, style: .title3)
+            case .trayTitle: return Spec(family: "text", weight: 600, size: 14, lineHeight: 18.9, style: .subheadline)
+            case .quoteTitle: return Spec(family: "text", weight: 600, size: 14, lineHeight: 18.9, style: .subheadline)
+            case .quoteText: return Spec(family: "text", weight: 400, size: 14, lineHeight: 18.9, style: .subheadline)
+            case .authorName: return Spec(family: "text", weight: 600, size: 14, lineHeight: 18.9, style: .subheadline)
+            case .quoteName: return Spec(family: "text", weight: 500, size: 13, lineHeight: 17.55, style: .footnote)
+            case .sectionLabel: return Spec(family: "text", weight: 500, size: 14, lineHeight: 18.9, style: .subheadline)
         }
     }
 
     /// The font for a role, scaled with the person's text size: IBM Plex from the app bundle, or the
-    /// system face of the same weight if a file is ever missing, so layouts never break.
+    /// system face of the same weight if a file is ever missing, so layouts never break. A character
+    /// is drawn by the first face of the chain that has it (task 16, `chain`): the script of the text
+    /// picks the face, not the language of the interface.
     static func font(_ role: KQFontRole) -> UIFont {
         let spec = spec(role)
         let base = bundled(spec) ?? system(spec)
-        return UIFontMetrics(forTextStyle: spec.style).scaledFont(for: base)
+        return sized(base, spec)
     }
 
     /// A role's size, line height and scaling at another weight of its family, as the system page
@@ -248,13 +2440,71 @@ enum KQFont {
         let base = spec(role)
         let variant = Spec(family: base.family, weight: weight, size: base.size, lineHeight: base.lineHeight, style: base.style)
         let font = bundled(variant) ?? system(variant)
-        return UIFontMetrics(forTextStyle: variant.style).scaledFont(for: font)
+        return sized(font, variant)
+    }
+
+    /// A role at its default size whatever the person's text size, with the cascade of the others: the words
+    /// of a bar or a frame of fixed height (a header, the bars of the composer, a menu card, a picker row)
+    /// keep their size as its glyphs do (design/DESIGN.md, Typography). Message text names the person's faces
+    /// for Latin and Arabic (`chain`); our own words (no choice for Arabic) keep Plex for Latin and take the choice
+    /// for Arabic of the interface language (`ownArabic`).
+    static func unscaled(_ role: KQFontRole, weight: Int? = nil, latin: String = "plex", arabic: String? = nil) -> UIFont {
+        let base = spec(role)
+        let variant = Spec(family: base.family, weight: weight ?? base.weight, size: base.size, lineHeight: base.lineHeight, style: base.style)
+        return bundled(variant, latin: latin, arabic: arabic) ?? system(variant)
+    }
+
+    /// A role at a weight for an interface language, a choice for Latin ("plex" or "system") and one for
+    /// Arabic ("plex", "naskh" or "system"), whatever the app's own language is: the tests of the cascade
+    /// read it.
+    static func font(_ role: KQFontRole, weight: Int, language: String, latin: String = "plex", arabic: String) -> UIFont {
+        let base = spec(role)
+        let variant = Spec(family: base.family, weight: weight, size: base.size, lineHeight: base.lineHeight, style: base.style)
+        let font = bundled(variant, language: language, latin: latin, arabic: arabic) ?? system(variant)
+        return sized(font, variant)
+    }
+
+    /// Our own words of a role at a weight in an interface language, whatever the app's own language is: the
+    /// choice for Arabic of that language (`ownArabic`), as `font(_:weight:)` draws them; the tests of the cascade
+    /// read it.
+    static func ownWords(_ role: KQFontRole, weight: Int, language: String) -> UIFont {
+        let base = spec(role)
+        let variant = Spec(family: base.family, weight: weight, size: base.size, lineHeight: base.lineHeight, style: base.style)
+        let font = bundled(variant, language: language) ?? system(variant)
+        return sized(font, variant)
     }
 
     /// Line height for a role at the default text size, scaled the same way as the font.
     static func lineHeight(_ role: KQFontRole) -> CGFloat {
         let spec = spec(role)
-        return UIFontMetrics(forTextStyle: spec.style).scaledValue(for: spec.lineHeight)
+        guard interfaceSize != 1 else {
+            return UIFontMetrics(forTextStyle: spec.style).scaledValue(for: spec.lineHeight)
+        }
+        return spec.lineHeight * points(spec) / spec.size
+    }
+
+    /// The person's interface size (task 16, the profile's `type.interface`), set by ThemeAppearance: every role
+    /// times it times the system's scale, at most twice its default unless the system's scale alone draws it
+    /// larger (KQTypeScale.rolePoints). At M a role is the system's scaled font, which follows the system's text
+    /// size by itself; another size is exact, and the session is made again when the system's size changes.
+    static var interfaceSize: CGFloat = 1
+
+    private static func points(_ spec: Spec) -> CGFloat {
+        let system = UIFontMetrics(forTextStyle: spec.style).scaledValue(for: spec.size) / spec.size
+        let ceiling = max(spec.size * KQTypeScaleTokens.interfaceMaxFactor, spec.size * system)
+        return min(spec.size * interfaceSize * system, ceiling)
+    }
+
+    private static func sized(_ font: UIFont, _ spec: Spec) -> UIFont {
+        guard interfaceSize != 1 else {
+            return UIFontMetrics(forTextStyle: spec.style).scaledFont(for: font)
+        }
+        return font.withSize(points(spec))
+    }
+
+    /// The text style whose scale a role follows with the system's text size.
+    static func textStyle(_ role: KQFontRole) -> UIFontTextStyle {
+        return spec(role).style
     }
 
     /// The same font with tabular figures, for times, counters and sizes that must not jump.
@@ -267,12 +2517,96 @@ enum KQFont {
         return UIFont(descriptor: descriptor, size: 0)
     }
 
-    private static func bundled(_ spec: Spec) -> UIFont? {
-        let family = spec.family == "text" && AppLanguage.current == "ar" ? "arabic" : spec.family
-        guard let name = postScriptName(family: family, weight: spec.weight) else {
-            return nil
+    /// tokens.json cascade.arabic-first: an interface in one of these languages puts the Arabic face first.
+    static let arabicFirst: Set<String> = ["ar", "fa", "ur", "ps", "pa-Arab", "sd", "ug"]
+
+    /// tokens.json cascade.naskh-first: an interface in one of these languages draws our own words with the
+    /// choice naskh, as IBM Plex Sans Arabic does not join every letter of its script (Sindhi).
+    static let naskhFirst: Set<String> = ["sd"]
+
+    /// The choice for Arabic our own words take in an interface language: naskh in one of naskhFirst, else plex;
+    /// people's words take the person's choice.
+    static func ownArabic(language: String) -> String {
+        return naskhFirst.contains(language) ? "naskh" : "plex"
+    }
+
+    /// The faces of people's words in order, the system's last (tokens.json cascade): the person's choice for
+    /// Arabic (plex, naskh, system), ordered by the interface language (chains); with the system's face for
+    /// Latin and Cyrillic, ui, the system's interface face, first in every language (latin-system).
+    static func chain(latin: String = "plex", arabic: String, language: String) -> [String] {
+        if latin == "system" {
+            switch arabic {
+                case "naskh": return ["ui", "naskh", "arabic", "system"]
+                case "system": return ["ui", "system"]
+                default: return ["ui", "arabic", "system"]
+            }
         }
-        return UIFont(name: name, size: spec.size)
+        let first = arabicFirst.contains(language)
+        switch arabic {
+            case "naskh": return first ? ["naskh", "arabic", "text", "system"] : ["text", "naskh", "arabic", "system"]
+            case "system": return first ? ["text", "system"] : ["text", "system"]
+            default: return first ? ["arabic", "text", "system"] : ["text", "arabic", "system"]
+        }
+    }
+
+    private static let cascadeLock = NSLock()
+    private static var cascades: [String: UIFontDescriptor] = [:]
+
+    /// A bundled face; for text, the first face of the chain the app carries with the others after it
+    /// in its cascade list, then the system's; ui is the system's face of the weight, with the faces of the
+    /// chain after it in its cascade list. The descriptor is built once per chain and weight. No choice for
+    /// Arabic is our own words: the choice of the interface language (`ownArabic`, naskh in Sindhi), and a face of
+    /// their chain the app lacks at the weight is taken at its nearest one (`nearestPostScriptName`), so that a
+    /// label at 500 in Sindhi is Noto Naskh Arabic, which has 400 and 600, and not IBM Plex Sans Arabic, which does
+    /// not join it. A choice given is the person's for people's words, each face at the weight or left out.
+    private static func bundled(_ spec: Spec, language: String = AppLanguage.current, latin: String = "plex",
+                                arabic: String? = nil) -> UIFont? {
+        guard spec.family == "text" else {
+            return postScriptName(family: spec.family, weight: spec.weight).flatMap { UIFont(name: $0, size: spec.size) }
+        }
+        let own = arabic == nil
+        let faces = chain(latin: latin, arabic: arabic ?? ownArabic(language: language), language: language)
+        let key = "\(faces.joined(separator: ","))/\(spec.weight)" + (own ? "/own" : "")
+        cascadeLock.lock()
+        defer { cascadeLock.unlock() }
+        if let descriptor = cascades[key] {
+            return UIFont(descriptor: descriptor, size: spec.size)
+        }
+        let names = faces.compactMap { face -> String? in
+            let found = own ? nearestPostScriptName(family: face, weight: spec.weight) : postScriptName(family: face, weight: spec.weight)
+            guard let name = found, UIFont(name: name, size: spec.size) != nil else {
+                return nil
+            }
+            return name
+        }
+        let descriptor: UIFontDescriptor
+        if faces.first == "ui" {
+            let fallbacks = names.map { UIFontDescriptor(fontAttributes: [.name: $0]) }
+            descriptor = UIFont.systemFont(ofSize: spec.size, weight: systemWeight(spec.weight)).fontDescriptor
+                .addingAttributes([.cascadeList: fallbacks])
+        } else {
+            guard let first = names.first else {
+                return nil
+            }
+            let fallbacks = names.dropFirst().map { UIFontDescriptor(fontAttributes: [.name: $0]) }
+            descriptor = UIFontDescriptor(fontAttributes: [.name: first, .cascadeList: Array(fallbacks)])
+        }
+        cascades[key] = descriptor
+        return UIFont(descriptor: descriptor, size: spec.size)
+    }
+
+    /// The PostScript name of a face at a weight, or at the nearest weight the app carries it in, the lighter at an
+    /// equal distance (CSS matches a weight of 500 so): Noto Naskh Arabic at 500 is its Regular.
+    static func nearestPostScriptName(family: String, weight: Int) -> String? {
+        if let name = postScriptName(family: family, weight: weight) {
+            return name
+        }
+        for distance in stride(from: 100, through: 800, by: 100) {
+            if let name = postScriptName(family: family, weight: weight - distance) ?? postScriptName(family: family, weight: weight + distance) {
+                return name
+            }
+        }
+        return nil
     }
 
     /// PostScript names read from the font files by build.py: Plex abbreviates its weights (Medm, SmBld).
@@ -283,6 +2617,8 @@ enum KQFont {
             case ("arabic", 600): return "IBMPlexSansArabic-SmBld"
             case ("mono", 400): return "IBMPlexMono"
             case ("mono", 500): return "IBMPlexMono-Medm"
+            case ("naskh", 400): return "NotoNaskhArabic-Regular"
+            case ("naskh", 600): return "NotoNaskhArabic-SemiBold"
             case ("text", 400): return "IBMPlexSans"
             case ("text", 500): return "IBMPlexSans-Medm"
             case ("text", 600): return "IBMPlexSans-SmBld"
@@ -300,6 +2636,8 @@ enum KQFont {
         "IBMPlexSansArabic-Medium.ttf",
         "IBMPlexSansArabic-Regular.ttf",
         "IBMPlexSansArabic-SemiBold.ttf",
+        "NotoNaskhArabic-Regular.ttf",
+        "NotoNaskhArabic-SemiBold.ttf",
     ]
 
     private static func system(_ spec: Spec) -> UIFont {
@@ -317,6 +2655,152 @@ enum KQFont {
             case 600: return .semibold
             case 700: return .bold
             default: return .regular
+        }
+    }
+}
+
+/// The person's text settings (task 16, stage 4; tokens.json "type-scale"): presets and ranges of the sizes,
+/// the clamp of message text, the line spacing and Heavier. The rules are KQTypeScale.
+enum KQTypeScaleTokens {
+    /// XS, S, M, L, XL.
+    static let presets: [CGFloat] = [0.875, 0.9375, 1, 1.125, 1.25]
+    static let messageMin: CGFloat = 0.8
+    static let messageMax: CGFloat = 2
+    static let messageStep: CGFloat = 0.05
+    static let interfaceMin: CGFloat = 0.85
+    static let interfaceMax: CGFloat = 1.5
+    static let interfaceStep: CGFloat = 0.05
+    static let messageMaxPx: CGFloat = 48
+    static let interfaceMaxFactor: CGFloat = 2
+    static let accessibilityLayoutFrom: CGFloat = 1.3
+    static let lineCompact: CGFloat = 1.25
+    static let lineNormal: CGFloat = 1.375
+    static let lineRelaxed: CGFloat = 1.5
+    static let heavier: [Int: Int] = [400: 500, 500: 600, 600: 600]
+    /// The row phone: row-phone and its lines (body, label).
+    static let rowPhone: (height: CGFloat, lines: [(points: CGFloat, line: CGFloat)]) = (77, [(points: 17, line: 22.95), (points: 15, line: 20.4)])
+    /// The row phone-compact: row-phone-compact and its lines (body, label).
+    static let rowPhoneCompact: (height: CGFloat, lines: [(points: CGFloat, line: CGFloat)]) = (56, [(points: 17, line: 22.95), (points: 15, line: 20.4)])
+}
+
+/// What a client asks for (tokens.json "use-role", design/DESIGN.md "Type uses"): a role of the phone at a
+/// weight, and the size setting that scales it, the message size or the interface size. The rules are
+/// KQTypeScale.font. The large emoji take the emoji size, not a role.
+enum KQTypeUse: CaseIterable {
+    case messageText
+    case composer
+    case authorName
+    case quoteName
+    case quoteText
+    case forwardLine
+    case messageMeta
+    case serviceLine
+    case chatTitle
+    case conversationHeader
+    case listSecondary
+    case presence
+    case screenTitle
+    case sectionHead
+    case button
+    case menuItem
+    case settingsTitle
+    case settingsExplanation
+    case inAppBand
+    case dayMark
+    case personName
+    case personRole
+    case fileName
+    case counter
+    case reactionCount
+
+    var role: KQFontRole {
+        switch self {
+        case .messageText: return .message
+        case .composer: return .message
+        case .authorName: return .authorName
+        case .quoteName: return .quoteName
+        case .quoteText: return .caption
+        case .forwardLine: return .label
+        case .messageMeta: return .time
+        case .serviceLine: return .caption
+        case .chatTitle: return .heading
+        case .conversationHeader: return .heading
+        case .listSecondary: return .label
+        case .presence: return .caption
+        case .screenTitle: return .title
+        case .sectionHead: return .heading
+        case .button: return .button
+        case .menuItem: return .body
+        case .settingsTitle: return .body
+        case .settingsExplanation: return .label
+        case .inAppBand: return .label
+        case .dayMark: return .time
+        case .personName: return .body
+        case .personRole: return .caption
+        case .fileName: return .label
+        case .counter: return .time
+        case .reactionCount: return .caption
+        }
+    }
+
+    var weight: Int {
+        switch self {
+        case .messageText: return 400
+        case .composer: return 400
+        case .authorName: return 600
+        case .quoteName: return 500
+        case .quoteText: return 400
+        case .forwardLine: return 500
+        case .messageMeta: return 400
+        case .serviceLine: return 500
+        case .chatTitle: return 600
+        case .conversationHeader: return 600
+        case .listSecondary: return 400
+        case .presence: return 400
+        case .screenTitle: return 600
+        case .sectionHead: return 600
+        case .button: return 600
+        case .menuItem: return 400
+        case .settingsTitle: return 400
+        case .settingsExplanation: return 400
+        case .inAppBand: return 500
+        case .dayMark: return 500
+        case .personName: return 500
+        case .personRole: return 500
+        case .fileName: return 600
+        case .counter: return 600
+        case .reactionCount: return 600
+        }
+    }
+
+    /// True for the message size, false for the interface size.
+    var scalesWithMessage: Bool {
+        switch self {
+        case .messageText: return true
+        case .composer: return true
+        case .authorName: return true
+        case .quoteName: return true
+        case .quoteText: return true
+        case .forwardLine: return true
+        case .messageMeta: return true
+        case .serviceLine: return false
+        case .chatTitle: return false
+        case .conversationHeader: return false
+        case .listSecondary: return false
+        case .presence: return false
+        case .screenTitle: return false
+        case .sectionHead: return false
+        case .button: return false
+        case .menuItem: return false
+        case .settingsTitle: return false
+        case .settingsExplanation: return false
+        case .inAppBand: return false
+        case .dayMark: return false
+        case .personName: return false
+        case .personRole: return false
+        case .fileName: return true
+        case .counter: return false
+        case .reactionCount: return true
         }
     }
 }

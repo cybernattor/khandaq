@@ -11,6 +11,8 @@ because a matrix with no owner is a list, not an accountability.
 | Permission | API range | Feature | Where it is used |
 |---|---|---|---|
 | `INTERNET` | all | Reaching the Tox DHT and the push relay | everywhere |
+| `USE_BIOMETRIC` | 28+ | Unlocking the lock vault with biometrics (task 18, A5, #1009): the platform's `BiometricPrompt` over a Keystore key that needs strong biometrics; a normal permission, nothing is asked of the person; below API 28 there is no `BiometricPrompt` and the lock takes the PIN only | `LockBiometric`, `PinActivity` |
+| `USE_FINGERPRINT` | ≤ 28 | Same lock, on Android 9 only: whether a fingerprint is enrolled (`FingerprintManager.hasEnrolledFingerprints`), before `BiometricManager` existed; a normal permission | `LockBiometric.available` |
 | `CAMERA` | all | Video calls; scanning a Tox ID QR code | `CallActivity`, QR scanner |
 | `RECORD_AUDIO` | all | Audio/video calls; voice messages | `CallActivity`, voice recorder |
 | `MODIFY_AUDIO_SETTINGS` | all | Speaker/earpiece routing during a call | `HeadsetStateReceiver` |
@@ -21,14 +23,15 @@ because a matrix with no owner is a list, not an accountability.
 | `FOREGROUND_SERVICE` | all | The Tox connection is a foreground service | `ToxService` |
 | `FOREGROUND_SERVICE_SPECIAL_USE` | 34+ | Type declaration required from API 34 | `ToxService` |
 | `FOREGROUND_SERVICE_MICROPHONE` | 34+ | A call keeps its microphone when the app goes to the background: the call's service is a `microphone` service as well (the type from API 30, its permission from API 34) | `CallAudioService` |
-| `RECEIVE_BOOT_COMPLETED` | all | Reconnecting after a reboot | `BootReceiver` |
+| `RECEIVE_BOOT_COMPLETED` | all | After a restart of the phone: opening Khandaq (Android 8 and 9, with Start after a restart on), else a notification that asks to open it (SYS-03) | `BootReceiver` |
 | `SCHEDULE_EXACT_ALARM` | all | DHT keepalive/re-bootstrap | `ToxService` alarm |
-| `POST_NOTIFICATIONS` | 33+ | Message and call notifications | `MainActivity` |
+| `POST_NOTIFICATIONS` | 33+ | Message and call notifications: asked once on the device, never again after a refusal; Settings > Notifications > Allow notifications is the way back (PARITY NOT-10) | `NotificationPermission`, from `MainActivity` and `SettingsTabFragment` |
 | `ACCESS_FINE_LOCATION` | all | "Share my location" as a chat message | `ShareLocationHelper` |
 | `ACCESS_COARSE_LOCATION` | all | Same, when the user grants only approximate | `ShareLocationHelper` |
 | `READ_MEDIA_IMAGES` | 33+ | In-app media picker | `MediaSendPreviewHelper` |
 | `READ_MEDIA_VIDEO` | 33+ | In-app media picker | `MediaSendPreviewHelper` |
-| `WRITE_EXTERNAL_STORAGE` | ≤ 28 | Saving received media to the gallery, pre-scoped-storage | `FileLoader2` |
+| `READ_MEDIA_VISUAL_USER_SELECTED` | 34+ | The attach sheet's row of recent photos when the person lets the app read only the photos and videos they chose (Android 14's partial access, which counts as access); asked with the two above by the tile "Show recent photos", and again by "Select more", the first cell of the row while the access is partial, where the system lets them choose more or allow all | `RecentMediaAccess`, `AttachSheet` |
+| `WRITE_EXTERNAL_STORAGE` | ≤ 28 | Saving received media to the gallery, pre-scoped-storage | `HelperGeneric.export_stream_to_public_storage` |
 | `READ_EXTERNAL_STORAGE` | ≤ 32 | Reading a picked file, before `READ_MEDIA_*` existed | `MediaSendPreviewHelper` |
 
 ## The ones that look surprising

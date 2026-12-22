@@ -1,0 +1,2313 @@
+{
+ "constants": {
+  "capBytes": 2147483648,
+  "v1GroupCapBytes": 209715200,
+  "chunkPayload": 36952,
+  "noticeHoldMs": 10000,
+  "nackRequests": 24,
+  "nackWindowMs": 600000,
+  "nackIndices": 256,
+  "rateAlpha": 0.3,
+  "etaAfterSeconds": 3,
+  "keepOpenOverSeconds": 300,
+  "spaceMarginMinBytes": 100000000,
+  "phoneAutoBytes": 209715200,
+  "voiceAutoBytes": 4194304,
+  "longSendAskSeconds": 900,
+  "paceBytesPerSecond": 524288,
+  "relayPaceBytesPerSecond": 65536,
+  "reofferPacketId": 164,
+  "reofferFileGapMs": 60000,
+  "reofferWindowMs": 600000,
+  "reofferWindowMax": 8,
+  "reofferWaitMs": 30000,
+  "beginV1Length": 315,
+  "tailMagicHex": "4b514d",
+  "tailVersion": 1,
+  "tailHeader": 15,
+  "tailKinds": {
+   "photo": 1,
+   "video": 2
+  },
+  "posterMaxBytes": 12288,
+  "posterMaxSide": 160,
+  "posterMarkers": [
+   "SOI",
+   "APP0",
+   "DQT",
+   "SOF0",
+   "SOF1",
+   "SOF2",
+   "DHT",
+   "DRI",
+   "SOS",
+   "EOI"
+  ]
+ },
+ "shownBytes": [
+  {
+   "cap": 209715200,
+   "expect": 200000000
+  },
+  {
+   "cap": 524288000,
+   "expect": 500000000
+  },
+  {
+   "cap": 1610612736,
+   "expect": 1536000000
+  },
+  {
+   "cap": 2147483648,
+   "expect": 2000000000
+  },
+  {
+   "cap": 12345,
+   "expect": 12345
+  }
+ ],
+ "verdicts": [
+  {
+   "size": 0,
+   "expect": {
+    "person": "empty",
+    "group": "empty"
+   }
+  },
+  {
+   "size": 1,
+   "expect": {
+    "person": "send",
+    "group": "v1"
+   }
+  },
+  {
+   "size": 209715200,
+   "expect": {
+    "person": "send",
+    "group": "v1"
+   }
+  },
+  {
+   "size": 209715201,
+   "expect": {
+    "person": "send",
+    "group": "v2"
+   }
+  },
+  {
+   "size": 300000000,
+   "expect": {
+    "person": "send",
+    "group": "v2"
+   }
+  },
+  {
+   "size": 500000000,
+   "expect": {
+    "person": "send",
+    "group": "v2"
+   }
+  },
+  {
+   "size": 1000000000,
+   "expect": {
+    "person": "send",
+    "group": "v2"
+   }
+  },
+  {
+   "size": 2147483647,
+   "expect": {
+    "person": "send",
+    "group": "v2"
+   }
+  },
+  {
+   "size": 2147483648,
+   "expect": {
+    "person": "send",
+    "group": "v2"
+   }
+  },
+  {
+   "size": 2147483649,
+   "expect": {
+    "person": "tooLarge",
+    "group": "tooLarge"
+   }
+  }
+ ],
+ "chunks": [
+  {
+   "size": 1,
+   "expect": 1
+  },
+  {
+   "size": 36952,
+   "expect": 1
+  },
+  {
+   "size": 36953,
+   "expect": 2
+  },
+  {
+   "size": 209715200,
+   "expect": 5676
+  },
+  {
+   "size": 2147483648,
+   "expect": 58116
+  }
+ ],
+ "etaWords": [
+  {
+   "seconds": 0,
+   "expect": [
+    "lessThanMinute"
+   ]
+  },
+  {
+   "seconds": 44,
+   "expect": [
+    "lessThanMinute"
+   ]
+  },
+  {
+   "seconds": 45,
+   "expect": [
+    "lessThanMinute"
+   ]
+  },
+  {
+   "seconds": 46,
+   "expect": [
+    "minutes",
+    1
+   ]
+  },
+  {
+   "seconds": 89,
+   "expect": [
+    "minutes",
+    1
+   ]
+  },
+  {
+   "seconds": 90,
+   "expect": [
+    "minutes",
+    2
+   ]
+  },
+  {
+   "seconds": 3569,
+   "expect": [
+    "minutes",
+    59
+   ]
+  },
+  {
+   "seconds": 3570,
+   "expect": [
+    "hoursMinutes",
+    1,
+    0
+   ]
+  },
+  {
+   "seconds": 3599,
+   "expect": [
+    "hoursMinutes",
+    1,
+    0
+   ]
+  },
+  {
+   "seconds": 3600,
+   "expect": [
+    "hoursMinutes",
+    1,
+    0
+   ]
+  },
+  {
+   "seconds": 5399,
+   "expect": [
+    "hoursMinutes",
+    1,
+    30
+   ]
+  },
+  {
+   "seconds": 86369,
+   "expect": [
+    "hoursMinutes",
+    23,
+    59
+   ]
+  },
+  {
+   "seconds": 86370,
+   "expect": [
+    "moreThanDay"
+   ]
+  },
+  {
+   "seconds": 90000,
+   "expect": [
+    "moreThanDay"
+   ]
+  }
+ ],
+ "percent": [
+  {
+   "done": 0,
+   "size": 100,
+   "expect": 0
+  },
+  {
+   "done": 1,
+   "size": 100,
+   "expect": 1
+  },
+  {
+   "done": 99,
+   "size": 100,
+   "expect": 99
+  },
+  {
+   "done": 999,
+   "size": 1000,
+   "expect": 99
+  },
+  {
+   "done": 1000,
+   "size": 1000,
+   "expect": 100
+  },
+  {
+   "done": 2147483647,
+   "size": 2147483648,
+   "expect": 99
+  },
+  {
+   "done": 5,
+   "size": 0,
+   "expect": 0
+  }
+ ],
+ "rates": [
+  {
+   "samples": [
+    1000
+   ],
+   "expect": [
+    1000.0
+   ]
+  },
+  {
+   "samples": [
+    1000,
+    0,
+    0
+   ],
+   "expect": [
+    1000.0,
+    700.0,
+    490.0
+   ]
+  },
+  {
+   "samples": [
+    524288,
+    524288,
+    65536
+   ],
+   "expect": [
+    524288.0,
+    524288.0,
+    386662.4
+   ]
+  }
+ ],
+ "eta": [
+  {
+   "size": 1000,
+   "done": 0,
+   "rate": 100,
+   "elapsedSeconds": 2,
+   "expect": null
+  },
+  {
+   "size": 1000,
+   "done": 0,
+   "rate": 100,
+   "elapsedSeconds": 3,
+   "expect": 10
+  },
+  {
+   "size": 1000,
+   "done": 0,
+   "rate": 0,
+   "elapsedSeconds": 10,
+   "expect": null
+  },
+  {
+   "size": 1000,
+   "done": 999,
+   "rate": 100,
+   "elapsedSeconds": 10,
+   "expect": 1
+  },
+  {
+   "size": 2147483648,
+   "done": 0,
+   "rate": 65536,
+   "elapsedSeconds": 5,
+   "expect": 32768
+  }
+ ],
+ "keepOpen": [
+  {
+   "moving": true,
+   "etaSeconds": null,
+   "expect": false
+  },
+  {
+   "moving": true,
+   "etaSeconds": 299,
+   "expect": false
+  },
+  {
+   "moving": true,
+   "etaSeconds": 300,
+   "expect": false
+  },
+  {
+   "moving": true,
+   "etaSeconds": 301,
+   "expect": true
+  },
+  {
+   "moving": false,
+   "etaSeconds": 3600,
+   "expect": false
+  },
+  {
+   "moving": true,
+   "etaSeconds": 3600,
+   "expect": true
+  }
+ ],
+ "notice": [
+  {
+   "textAtMs": 1000,
+   "beginAtMs": 500,
+   "expect": {
+    "shown": false
+   }
+  },
+  {
+   "textAtMs": 1000,
+   "beginAtMs": 1000,
+   "expect": {
+    "shown": false
+   }
+  },
+  {
+   "textAtMs": 1000,
+   "beginAtMs": 11000,
+   "expect": {
+    "shown": false
+   }
+  },
+  {
+   "textAtMs": 1000,
+   "beginAtMs": 11001,
+   "expect": {
+    "shown": true,
+    "atMs": 11000
+   }
+  },
+  {
+   "textAtMs": 1000,
+   "beginAtMs": null,
+   "expect": {
+    "shown": true,
+    "atMs": 11000
+   }
+  }
+ ],
+ "nack": [
+  {
+   "events": [
+    [
+     0,
+     "request"
+    ],
+    [
+     1000,
+     "request"
+    ],
+    [
+     2000,
+     "request"
+    ],
+    [
+     3000,
+     "request"
+    ],
+    [
+     4000,
+     "request"
+    ],
+    [
+     5000,
+     "request"
+    ],
+    [
+     6000,
+     "request"
+    ],
+    [
+     7000,
+     "request"
+    ],
+    [
+     8000,
+     "request"
+    ],
+    [
+     9000,
+     "request"
+    ],
+    [
+     10000,
+     "request"
+    ],
+    [
+     11000,
+     "request"
+    ],
+    [
+     12000,
+     "request"
+    ],
+    [
+     13000,
+     "request"
+    ],
+    [
+     14000,
+     "request"
+    ],
+    [
+     15000,
+     "request"
+    ],
+    [
+     16000,
+     "request"
+    ],
+    [
+     17000,
+     "request"
+    ],
+    [
+     18000,
+     "request"
+    ],
+    [
+     19000,
+     "request"
+    ],
+    [
+     20000,
+     "request"
+    ],
+    [
+     21000,
+     "request"
+    ],
+    [
+     22000,
+     "request"
+    ],
+    [
+     23000,
+     "request"
+    ],
+    [
+     24000,
+     "request"
+    ]
+   ],
+   "expect": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "events": [
+    [
+     0,
+     "request"
+    ],
+    [
+     1000,
+     "request"
+    ],
+    [
+     2000,
+     "request"
+    ],
+    [
+     3000,
+     "request"
+    ],
+    [
+     4000,
+     "request"
+    ],
+    [
+     5000,
+     "request"
+    ],
+    [
+     6000,
+     "request"
+    ],
+    [
+     7000,
+     "request"
+    ],
+    [
+     8000,
+     "request"
+    ],
+    [
+     9000,
+     "request"
+    ],
+    [
+     10000,
+     "request"
+    ],
+    [
+     11000,
+     "request"
+    ],
+    [
+     12000,
+     "request"
+    ],
+    [
+     13000,
+     "request"
+    ],
+    [
+     14000,
+     "request"
+    ],
+    [
+     15000,
+     "request"
+    ],
+    [
+     16000,
+     "request"
+    ],
+    [
+     17000,
+     "request"
+    ],
+    [
+     18000,
+     "request"
+    ],
+    [
+     19000,
+     "request"
+    ],
+    [
+     20000,
+     "request"
+    ],
+    [
+     21000,
+     "request"
+    ],
+    [
+     22000,
+     "request"
+    ],
+    [
+     23000,
+     "request"
+    ],
+    [
+     30000,
+     "progress"
+    ],
+    [
+     31000,
+     "request"
+    ]
+   ],
+   "expect": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "events": [
+    [
+     0,
+     "request"
+    ],
+    [
+     1000,
+     "request"
+    ],
+    [
+     2000,
+     "request"
+    ],
+    [
+     3000,
+     "request"
+    ],
+    [
+     4000,
+     "request"
+    ],
+    [
+     5000,
+     "request"
+    ],
+    [
+     6000,
+     "request"
+    ],
+    [
+     7000,
+     "request"
+    ],
+    [
+     8000,
+     "request"
+    ],
+    [
+     9000,
+     "request"
+    ],
+    [
+     10000,
+     "request"
+    ],
+    [
+     11000,
+     "request"
+    ],
+    [
+     12000,
+     "request"
+    ],
+    [
+     13000,
+     "request"
+    ],
+    [
+     14000,
+     "request"
+    ],
+    [
+     15000,
+     "request"
+    ],
+    [
+     16000,
+     "request"
+    ],
+    [
+     17000,
+     "request"
+    ],
+    [
+     18000,
+     "request"
+    ],
+    [
+     19000,
+     "request"
+    ],
+    [
+     20000,
+     "request"
+    ],
+    [
+     21000,
+     "request"
+    ],
+    [
+     22000,
+     "request"
+    ],
+    [
+     23000,
+     "request"
+    ],
+    [
+     624000,
+     "request"
+    ]
+   ],
+   "expect": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  }
+ ],
+ "freeSpace": [
+  {
+   "size": 1000000,
+   "expect": 101000000
+  },
+  {
+   "size": 300000000,
+   "expect": 400000000
+  },
+  {
+   "size": 2147483648,
+   "expect": 2254857830
+  }
+ ],
+ "autoDownload": [
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": false,
+   "size": 209715200,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "auto"
+  },
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": true,
+   "size": 209715201,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "tap"
+  },
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": true,
+   "size": 1000000000,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "tap"
+  },
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": true,
+   "size": 2147483648,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "tap"
+  },
+  {
+   "device": "phone",
+   "choice": "wifiOnly",
+   "onWifi": true,
+   "size": 100000000,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "auto"
+  },
+  {
+   "device": "phone",
+   "choice": "wifiOnly",
+   "onWifi": false,
+   "size": 100000000,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "tap"
+  },
+  {
+   "device": "phone",
+   "choice": "wifiOnly",
+   "onWifi": false,
+   "size": 1000000,
+   "voice": true,
+   "community": false,
+   "limit": 0,
+   "expect": "auto"
+  },
+  {
+   "device": "phone",
+   "choice": "never",
+   "onWifi": true,
+   "size": 1000000,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "tap"
+  },
+  {
+   "device": "phone",
+   "choice": "never",
+   "onWifi": false,
+   "size": 4194304,
+   "voice": true,
+   "community": false,
+   "limit": 0,
+   "expect": "auto"
+  },
+  {
+   "device": "phone",
+   "choice": "never",
+   "onWifi": true,
+   "size": 4194305,
+   "voice": true,
+   "community": false,
+   "limit": 0,
+   "expect": "tap"
+  },
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": false,
+   "size": 4194305,
+   "voice": true,
+   "community": false,
+   "limit": 0,
+   "expect": "auto"
+  },
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": true,
+   "size": 1000000,
+   "voice": false,
+   "community": true,
+   "limit": 0,
+   "expect": "tap"
+  },
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": true,
+   "size": 100000,
+   "voice": true,
+   "community": true,
+   "limit": 0,
+   "expect": "tap"
+  },
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": true,
+   "size": 0,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "refuse"
+  },
+  {
+   "device": "phone",
+   "choice": "always",
+   "onWifi": true,
+   "size": 2147483649,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "refuse"
+  },
+  {
+   "device": "computer",
+   "choice": "small",
+   "onWifi": true,
+   "size": 200000000,
+   "voice": false,
+   "community": false,
+   "limit": 200000000,
+   "expect": "auto"
+  },
+  {
+   "device": "computer",
+   "choice": "small",
+   "onWifi": true,
+   "size": 200000001,
+   "voice": false,
+   "community": false,
+   "limit": 200000000,
+   "expect": "tap"
+  },
+  {
+   "device": "computer",
+   "choice": "small",
+   "onWifi": true,
+   "size": 2147483648,
+   "voice": false,
+   "community": false,
+   "limit": 4000000000,
+   "expect": "auto"
+  },
+  {
+   "device": "computer",
+   "choice": "always",
+   "onWifi": true,
+   "size": 2147483648,
+   "voice": false,
+   "community": false,
+   "limit": 0,
+   "expect": "auto"
+  },
+  {
+   "device": "computer",
+   "choice": "never",
+   "onWifi": true,
+   "size": 1000000,
+   "voice": false,
+   "community": false,
+   "limit": 200000000,
+   "expect": "tap"
+  },
+  {
+   "device": "computer",
+   "choice": "never",
+   "onWifi": true,
+   "size": 1000000,
+   "voice": true,
+   "community": false,
+   "limit": 200000000,
+   "expect": "auto"
+  },
+  {
+   "device": "computer",
+   "choice": "always",
+   "onWifi": true,
+   "size": 1000000,
+   "voice": false,
+   "community": true,
+   "limit": 0,
+   "expect": "tap"
+  }
+ ],
+ "downloadChoice": {
+  "phone": {
+   "choices": [
+    "never",
+    "wifiOnly",
+    "always"
+   ],
+   "default": "always",
+   "limitBytes": 209715200
+  },
+  "computer": {
+   "choices": [
+    "never",
+    "small",
+    "always"
+   ],
+   "default": "small",
+   "smallDefaultBytes": 200000000,
+   "smallMinMegabytes": 1,
+   "smallMaxMegabytes": 4000,
+   "megabyteBytes": 1000000
+  }
+ },
+ "olderSwitches": [
+  {
+   "choice": "never",
+   "pictures": true,
+   "videos": true,
+   "allFiles": true,
+   "expect": "never"
+  },
+  {
+   "choice": "never",
+   "pictures": false,
+   "videos": false,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "never",
+   "pictures": true,
+   "videos": true,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "never",
+   "pictures": true,
+   "videos": false,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "never",
+   "pictures": false,
+   "videos": true,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "never",
+   "pictures": false,
+   "videos": false,
+   "allFiles": true,
+   "expect": "never"
+  },
+  {
+   "choice": "wifiOnly",
+   "pictures": true,
+   "videos": true,
+   "allFiles": true,
+   "expect": "wifiOnly"
+  },
+  {
+   "choice": "wifiOnly",
+   "pictures": false,
+   "videos": false,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "wifiOnly",
+   "pictures": true,
+   "videos": true,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "wifiOnly",
+   "pictures": true,
+   "videos": false,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "wifiOnly",
+   "pictures": false,
+   "videos": true,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "wifiOnly",
+   "pictures": false,
+   "videos": false,
+   "allFiles": true,
+   "expect": "wifiOnly"
+  },
+  {
+   "choice": "always",
+   "pictures": true,
+   "videos": true,
+   "allFiles": true,
+   "expect": "always"
+  },
+  {
+   "choice": "always",
+   "pictures": false,
+   "videos": false,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "always",
+   "pictures": true,
+   "videos": true,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "always",
+   "pictures": true,
+   "videos": false,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "always",
+   "pictures": false,
+   "videos": true,
+   "allFiles": false,
+   "expect": "never"
+  },
+  {
+   "choice": "always",
+   "pictures": false,
+   "videos": false,
+   "allFiles": true,
+   "expect": "always"
+  }
+ ],
+ "longSendAsk": [
+  {
+   "size": 471859200,
+   "members": 1,
+   "relayed": false,
+   "expect": {
+    "ask": false,
+    "seconds": 900,
+    "words": [
+     "minutes",
+     15
+    ]
+   }
+  },
+  {
+   "size": 471859201,
+   "members": 1,
+   "relayed": false,
+   "expect": {
+    "ask": true,
+    "seconds": 901,
+    "words": [
+     "minutes",
+     15
+    ]
+   }
+  },
+  {
+   "size": 58982400,
+   "members": 1,
+   "relayed": true,
+   "expect": {
+    "ask": false,
+    "seconds": 900,
+    "words": [
+     "minutes",
+     15
+    ]
+   }
+  },
+  {
+   "size": 58982401,
+   "members": 1,
+   "relayed": true,
+   "expect": {
+    "ask": true,
+    "seconds": 901,
+    "words": [
+     "minutes",
+     15
+    ]
+   }
+  },
+  {
+   "size": 155100000,
+   "members": 186,
+   "relayed": false,
+   "expect": {
+    "ask": true,
+    "seconds": 55025,
+    "words": [
+     "hoursMinutes",
+     15,
+     17
+    ]
+   }
+  },
+  {
+   "size": 155100000,
+   "members": 3,
+   "relayed": false,
+   "expect": {
+    "ask": false,
+    "seconds": 888,
+    "words": [
+     "minutes",
+     15
+    ]
+   }
+  },
+  {
+   "size": 155100000,
+   "members": 4,
+   "relayed": false,
+   "expect": {
+    "ask": true,
+    "seconds": 1184,
+    "words": [
+     "minutes",
+     20
+    ]
+   }
+  },
+  {
+   "size": 30000000,
+   "members": 10,
+   "relayed": false,
+   "expect": {
+    "ask": false,
+    "seconds": 573,
+    "words": [
+     "minutes",
+     10
+    ]
+   }
+  },
+  {
+   "size": 30000000,
+   "members": 20,
+   "relayed": false,
+   "expect": {
+    "ask": true,
+    "seconds": 1145,
+    "words": [
+     "minutes",
+     19
+    ]
+   }
+  },
+  {
+   "size": 500000000,
+   "members": 1,
+   "relayed": false,
+   "expect": {
+    "ask": true,
+    "seconds": 954,
+    "words": [
+     "minutes",
+     16
+    ]
+   }
+  },
+  {
+   "size": 2147483648,
+   "members": 0,
+   "relayed": false,
+   "expect": {
+    "ask": true,
+    "seconds": 4096,
+    "words": [
+     "hoursMinutes",
+     1,
+     8
+    ]
+   }
+  },
+  {
+   "size": 1000000,
+   "members": 0,
+   "relayed": false,
+   "expect": {
+    "ask": false,
+    "seconds": 2,
+    "words": [
+     "lessThanMinute"
+    ]
+   }
+  },
+  {
+   "size": 2147483648,
+   "members": 30,
+   "relayed": false,
+   "expect": {
+    "ask": true,
+    "seconds": 122880,
+    "words": [
+     "moreThanDay"
+    ]
+   }
+  },
+  {
+   "size": 0,
+   "members": 5,
+   "relayed": false,
+   "expect": {
+    "ask": false,
+    "seconds": 0,
+    "words": [
+     "lessThanMinute"
+    ]
+   }
+  },
+  {
+   "size": 100000000,
+   "members": 2,
+   "relayed": true,
+   "expect": {
+    "ask": true,
+    "seconds": 1526,
+    "words": [
+     "minutes",
+     25
+    ]
+   }
+  }
+ ],
+ "reofferPacket": {
+  "fileIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "expectHex": "a44b5101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+ },
+ "reofferParse": [
+  {
+   "hex": "a44b5101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "expect": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  },
+  {
+   "hex": "a44b5101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e",
+   "expect": null
+  },
+  {
+   "hex": "a44b5101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00",
+   "expect": null
+  },
+  {
+   "hex": "a54b5101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "expect": null
+  },
+  {
+   "hex": "a44b5102000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "expect": null
+  },
+  {
+   "hex": "a4414101000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+   "expect": null
+  }
+ ],
+ "reofferServes": [
+  {
+   "offeredToThem": true,
+   "here": true,
+   "same": true,
+   "cancelledHere": false,
+   "friend": true,
+   "deletedHere": false,
+   "expect": true
+  },
+  {
+   "offeredToThem": false,
+   "here": true,
+   "same": true,
+   "cancelledHere": false,
+   "friend": true,
+   "deletedHere": false,
+   "expect": false
+  },
+  {
+   "offeredToThem": true,
+   "here": false,
+   "same": true,
+   "cancelledHere": false,
+   "friend": true,
+   "deletedHere": false,
+   "expect": false
+  },
+  {
+   "offeredToThem": true,
+   "here": true,
+   "same": false,
+   "cancelledHere": false,
+   "friend": true,
+   "deletedHere": false,
+   "expect": false
+  },
+  {
+   "offeredToThem": true,
+   "here": true,
+   "same": true,
+   "cancelledHere": true,
+   "friend": true,
+   "deletedHere": false,
+   "expect": false
+  },
+  {
+   "offeredToThem": true,
+   "here": true,
+   "same": true,
+   "cancelledHere": false,
+   "friend": false,
+   "deletedHere": false,
+   "expect": false
+  },
+  {
+   "offeredToThem": true,
+   "here": true,
+   "same": true,
+   "cancelledHere": false,
+   "friend": true,
+   "deletedHere": true,
+   "expect": false
+  }
+ ],
+ "reofferBudget": [
+  {
+   "events": [
+    [
+     0,
+     "a"
+    ],
+    [
+     59999,
+     "a"
+    ],
+    [
+     60000,
+     "a"
+    ]
+   ],
+   "expect": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "events": [
+    [
+     0,
+     "f0"
+    ],
+    [
+     1000,
+     "f1"
+    ],
+    [
+     2000,
+     "f2"
+    ],
+    [
+     3000,
+     "f3"
+    ],
+    [
+     4000,
+     "f4"
+    ],
+    [
+     5000,
+     "f5"
+    ],
+    [
+     6000,
+     "f6"
+    ],
+    [
+     7000,
+     "f7"
+    ],
+    [
+     8000,
+     "f8"
+    ]
+   ],
+   "expect": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "events": [
+    [
+     0,
+     "f0"
+    ],
+    [
+     1000,
+     "f1"
+    ],
+    [
+     2000,
+     "f2"
+    ],
+    [
+     3000,
+     "f3"
+    ],
+    [
+     4000,
+     "f4"
+    ],
+    [
+     5000,
+     "f5"
+    ],
+    [
+     6000,
+     "f6"
+    ],
+    [
+     7000,
+     "f7"
+    ],
+    [
+     600001,
+     "f8"
+    ]
+   ],
+   "expect": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  }
+ ],
+ "fileKind": [
+  {
+   "name": "IMG_2041.JPG",
+   "expect": {
+    "kind": "photo",
+    "box": [
+     4,
+     3
+    ]
+   }
+  },
+  {
+   "name": "photo.jpeg",
+   "expect": {
+    "kind": "photo",
+    "box": [
+     4,
+     3
+    ]
+   }
+  },
+  {
+   "name": "scan.png",
+   "expect": {
+    "kind": "photo",
+    "box": [
+     4,
+     3
+    ]
+   }
+  },
+  {
+   "name": "a.gif",
+   "expect": {
+    "kind": "photo",
+    "box": [
+     4,
+     3
+    ]
+   }
+  },
+  {
+   "name": "pic.webp",
+   "expect": {
+    "kind": "photo",
+    "box": [
+     4,
+     3
+    ]
+   }
+  },
+  {
+   "name": "IMG_0001.HEIC",
+   "expect": {
+    "kind": "photo",
+    "box": [
+     4,
+     3
+    ]
+   }
+  },
+  {
+   "name": "x.heif",
+   "expect": {
+    "kind": "photo",
+    "box": [
+     4,
+     3
+    ]
+   }
+  },
+  {
+   "name": "how to get round the blocks.mp4",
+   "expect": {
+    "kind": "video",
+    "box": [
+     16,
+     9
+    ]
+   }
+  },
+  {
+   "name": "clip.MOV",
+   "expect": {
+    "kind": "video",
+    "box": [
+     16,
+     9
+    ]
+   }
+  },
+  {
+   "name": "v.m4v",
+   "expect": {
+    "kind": "video",
+    "box": [
+     16,
+     9
+    ]
+   }
+  },
+  {
+   "name": "call.3gp",
+   "expect": {
+    "kind": "video",
+    "box": [
+     16,
+     9
+    ]
+   }
+  },
+  {
+   "name": "w.webm",
+   "expect": {
+    "kind": "video",
+    "box": [
+     16,
+     9
+    ]
+   }
+  },
+  {
+   "name": "film.mkv",
+   "expect": {
+    "kind": "video",
+    "box": [
+     16,
+     9
+    ]
+   }
+  },
+  {
+   "name": "old.avi",
+   "expect": {
+    "kind": "video",
+    "box": [
+     16,
+     9
+    ]
+   }
+  },
+  {
+   "name": "notes.pdf",
+   "expect": {
+    "kind": "file",
+    "box": null
+   }
+  },
+  {
+   "name": "voice.file.m4a",
+   "expect": {
+    "kind": "file",
+    "box": null
+   }
+  },
+  {
+   "name": "mp4",
+   "expect": {
+    "kind": "file",
+    "box": null
+   }
+  },
+  {
+   "name": ".mp4",
+   "expect": {
+    "kind": "file",
+    "box": null
+   }
+  },
+  {
+   "name": "archive.mp4.zip",
+   "expect": {
+    "kind": "file",
+    "box": null
+   }
+  },
+  {
+   "name": "noname",
+   "expect": {
+    "kind": "file",
+    "box": null
+   }
+  },
+  {
+   "name": "photo_7f3a91c0.AVIF",
+   "expect": {
+    "kind": "photo",
+    "box": [
+     4,
+     3
+    ]
+   }
+  }
+ ],
+ "stoppedNote": [
+  {
+   "byYou": true,
+   "appClosed": true,
+   "senderOnline": false,
+   "expect": "byYou"
+  },
+  {
+   "byYou": true,
+   "appClosed": false,
+   "senderOnline": true,
+   "expect": "byYou"
+  },
+  {
+   "byYou": false,
+   "appClosed": true,
+   "senderOnline": false,
+   "expect": "appClosed"
+  },
+  {
+   "byYou": false,
+   "appClosed": true,
+   "senderOnline": true,
+   "expect": "appClosed"
+  },
+  {
+   "byYou": false,
+   "appClosed": false,
+   "senderOnline": false,
+   "expect": "senderOffline"
+  },
+  {
+   "byYou": false,
+   "appClosed": false,
+   "senderOnline": true,
+   "expect": "silence"
+  }
+ ],
+ "beginTail": {
+  "msgIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "name": "lesson.mp4",
+  "size": 155100000,
+  "kind": "video",
+  "width": 1920,
+  "height": 1080,
+  "durationMs": 3723000,
+  "posterHex": "ffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+  "expectTailHex": "4b514d0102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+  "expectLength": 1012,
+  "expectHex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9"
+ },
+ "beginTailWrite": [
+  {
+   "kind": "video",
+   "width": 1920,
+   "height": 1080,
+   "durationMs": 3723000,
+   "posterLength": 12288,
+   "expectLength": 12303
+  },
+  {
+   "kind": "video",
+   "width": 1920,
+   "height": 1080,
+   "durationMs": 3723000,
+   "posterLength": 12289,
+   "expectLength": null
+  },
+  {
+   "kind": "photo",
+   "width": 4032,
+   "height": 3024,
+   "durationMs": 5000,
+   "posterLength": 0,
+   "expectLength": null
+  },
+  {
+   "kind": "photo",
+   "width": 4032,
+   "height": 0,
+   "durationMs": 0,
+   "posterLength": 0,
+   "expectLength": null
+  },
+  {
+   "kind": "file",
+   "width": 0,
+   "height": 0,
+   "durationMs": 0,
+   "posterLength": 0,
+   "expectLength": null
+  }
+ ],
+ "posterChecks": [
+  {
+   "what": "clean",
+   "hex": "ffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expectMarkers": [
+    "SOI",
+    "APP0",
+    "DQT",
+    "DQT",
+    "SOF0",
+    "DHT",
+    "DHT",
+    "DHT",
+    "DHT",
+    "SOS",
+    "EOI"
+   ],
+   "expectSides": [
+    32,
+    18
+   ],
+   "expectDrawn": true
+  },
+  {
+   "what": "EXIF and GPS",
+   "hex": "ffd8ffe000104a46494600010100000100010000ffe1001f4578696600004750532034312e30303832204e2032382e393738342045ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expectMarkers": [
+    "SOI",
+    "APP0",
+    "APP1",
+    "DQT",
+    "DQT",
+    "SOF0",
+    "DHT",
+    "DHT",
+    "DHT",
+    "DHT",
+    "SOS",
+    "EOI"
+   ],
+   "expectSides": [
+    32,
+    18
+   ],
+   "expectDrawn": false
+  },
+  {
+   "what": "a comment",
+   "hex": "ffd8ffe000104a46494600010100000100010000fffe00116d616465206f6e20612070686f6e65ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expectMarkers": [
+    "SOI",
+    "APP0",
+    "COM",
+    "DQT",
+    "DQT",
+    "SOF0",
+    "DHT",
+    "DHT",
+    "DHT",
+    "DHT",
+    "SOS",
+    "EOI"
+   ],
+   "expectSides": [
+    32,
+    18
+   ],
+   "expectDrawn": false
+  },
+  {
+   "what": "320 by 180",
+   "hex": "ffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc000110800b4014003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expectMarkers": [
+    "SOI",
+    "APP0",
+    "DQT",
+    "DQT",
+    "SOF0",
+    "DHT",
+    "DHT",
+    "DHT",
+    "DHT",
+    "SOS",
+    "EOI"
+   ],
+   "expectSides": [
+    320,
+    180
+   ],
+   "expectDrawn": false
+  }
+ ],
+ "beginTailRead": [
+  {
+   "what": "a video with its poster",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": {
+    "kind": "video",
+    "width": 1920,
+    "height": 1080,
+    "durationMs": 3723000,
+    "posterHex": "ffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9"
+   }
+  },
+  {
+   "what": "a photo with its poster",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000000494d475f323034312e6a7067000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000036ee8000009058000000624b514d01010fc00bd00000000002aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": {
+    "kind": "photo",
+    "width": 4032,
+    "height": 3024,
+    "durationMs": 0,
+    "posterHex": "ffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9"
+   }
+  },
+  {
+   "what": "a poster with EXIF and a GPS place: dropped",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802cbffd8ffe000104a46494600010100000100010000ffe1001f4578696600004750532034312e30303832204e2032382e393738342045ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": {
+    "kind": "video",
+    "width": 1920,
+    "height": 1080,
+    "durationMs": 3723000,
+    "posterHex": null
+   }
+  },
+  {
+   "what": "a poster with a comment: dropped",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802bdffd8ffe000104a46494600010100000100010000fffe00116d616465206f6e20612070686f6e65ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": {
+    "kind": "video",
+    "width": 1920,
+    "height": 1080,
+    "durationMs": 3723000,
+    "posterHex": null
+   }
+  },
+  {
+   "what": "a poster of 320 by 180 px: dropped",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc000110800b4014003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": {
+    "kind": "video",
+    "width": 1920,
+    "height": 1080,
+    "durationMs": 3723000,
+    "posterHex": null
+   }
+  },
+  {
+   "what": "not a JPEG: dropped",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef8001047494638396100000000000000000000",
+   "expect": {
+    "kind": "video",
+    "width": 1920,
+    "height": 1080,
+    "durationMs": 3723000,
+    "posterHex": null
+   }
+  },
+  {
+   "what": "the tail of a photo on an .mp4: ignored",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0101078004380000000002aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": null
+  },
+  {
+   "what": "the tail of a video on a .pdf",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006e6f7465732e70646600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": null
+  },
+  {
+   "what": "no tail",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea3600000905800001066",
+   "expect": null
+  },
+  {
+   "what": "a tail cut in its header",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d01020780043800",
+   "expect": null
+  },
+  {
+   "what": "a tail cut in its poster",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9ca",
+   "expect": null
+  },
+  {
+   "what": "an unknown version of the tail",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0202078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": null
+  },
+  {
+   "what": "another magic",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b51410102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": null
+  },
+  {
+   "what": "a BEGIN of v2",
+   "hex": "6677881134350212000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d703400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000047868c000000905800007edb67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6dbd9ac72397411290",
+   "expect": null
+  },
+  {
+   "what": "a poster over the cap",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef8300100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "expect": null
+  },
+  {
+   "what": "a photo with a length",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000000494d475f323034312e6a7067000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000036ee8000009058000000624b514d01010fc00bd0000013880000",
+   "expect": null
+  },
+  {
+   "what": "one side without the other",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078000000038cef80000",
+   "expect": null
+  },
+  {
+   "what": "an unknown kind",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0103078004380038cef80000",
+   "expect": null
+  },
+  {
+   "what": "bytes after the poster: passed over",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd96c61746572",
+   "expect": {
+    "kind": "video",
+    "width": 1920,
+    "height": 1080,
+    "durationMs": 3723000,
+    "posterHex": "ffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9"
+   }
+  },
+  {
+   "what": "a circle whose tail says its length and side",
+   "hex": "66778811343501124b51560100002ee001e00000000102030405060708090a0b0c0d0e0f10111213000000005649445f32303236313230375f303931302e6d70340000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000249f0000009058000000414b514d010201e001e000002ee002aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": {
+    "kind": "video",
+    "width": 480,
+    "height": 480,
+    "durationMs": 12000,
+    "posterHex": "ffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9"
+   }
+  },
+  {
+   "what": "a circle whose tail says another length",
+   "hex": "66778811343501124b51560100002ee001e00000000102030405060708090a0b0c0d0e0f10111213000000005649445f32303236313230375f303931302e6d70340000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000249f0000009058000000414b514d010201e001e0000032c802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expect": null
+  },
+  {
+   "what": "a video with no poster and its size not known",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d010200000000000000000000",
+   "expect": {
+    "kind": "video",
+    "width": 0,
+    "height": 0,
+    "durationMs": 0,
+    "posterHex": null
+   }
+  }
+ ],
+ "createdWrite": [
+  {
+   "what": "a file sent at 09:30:00.123",
+   "sentMs": 1797327000123,
+   "originalSentMs": null,
+   "expectCreated": 1797327000
+  },
+  {
+   "what": "its last millisecond of that second",
+   "sentMs": 1797327000999,
+   "originalSentMs": null,
+   "expectCreated": 1797327000
+  },
+  {
+   "what": "the next second",
+   "sentMs": 1797327001000,
+   "originalSentMs": null,
+   "expectCreated": 1797327001
+  },
+  {
+   "what": "the last second four bytes hold",
+   "sentMs": 4294967295999,
+   "originalSentMs": null,
+   "expectCreated": 4294967295
+  },
+  {
+   "what": "past what four bytes hold: no time",
+   "sentMs": 4294967296000,
+   "originalSentMs": null,
+   "expectCreated": 0
+  },
+  {
+   "what": "before 1970: no time",
+   "sentMs": -1,
+   "originalSentMs": null,
+   "expectCreated": 0
+  },
+  {
+   "what": "a forward made a day after the file it forwards: the forward's time",
+   "sentMs": 1797413400123,
+   "originalSentMs": 1797327000123,
+   "expectCreated": 1797413400
+  }
+ ],
+ "createdRead": [
+  {
+   "what": "a single-packet file with its time",
+   "hex": "6677881134350111000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6b210898766f6963652e6f70757300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004f6767530002",
+   "expectSentMs": 1797327000000
+  },
+  {
+   "what": "a single-packet file of an older sender: 0",
+   "hex": "6677881134350111000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000000766f6963652e6f70757300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004f6767530002",
+   "expectSentMs": null
+  },
+  {
+   "what": "a single-packet file of its header alone, no byte of file",
+   "hex": "6677881134350111000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6b210898766f6963652e6f7075730000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "expectSentMs": null
+  },
+  {
+   "what": "a BEGIN of v1 with its time",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6b2108986c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea3600000905800001066",
+   "expectSentMs": 1797327000000
+  },
+  {
+   "what": "a BEGIN of v1 with its time and its tail",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6b2108986c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010664b514d0102078004380038cef802aaffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffdb0043011517171e1a1e3b21213b7c5346537c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7cffc00011080012002003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00ab494d76da38eb518620e45754aa28bb1cca2da27a4041e951b3e460511b60e3d68f68b9ac1caed71adf78fd6928a2b9a5bb355b0514515233ffd9",
+   "expectSentMs": 1797327000000
+  },
+  {
+   "what": "a BEGIN of v1 of an older sender: 0",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000000006c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea3600000905800001066",
+   "expectSentMs": null
+  },
+  {
+   "what": "a BEGIN of v1 cut short",
+   "hex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6b2108986c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea36000009058000010",
+   "expectSentMs": null
+  },
+  {
+   "what": "a BEGIN of v2: its flags at offset 40 are no time",
+   "hex": "6677881134350212000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000001636c69702e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000047868c000000905800007edb67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d1b16b1df538ba12d",
+   "expectSentMs": null
+  },
+  {
+   "what": "a CHUNK: its index at offset 40 is no time",
+   "hex": "6677881134350113000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0000000700000003616263",
+   "expectSentMs": null
+  },
+  {
+   "what": "another magic",
+   "hex": "6677881134360111000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6b210898766f6963652e6f70757300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004f6767530002",
+   "expectSentMs": null
+  }
+ ],
+ "singleCreated": {
+  "msgIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "name": "voice.opus",
+  "dataHex": "4f6767530002",
+  "sentMs": 1797327000123,
+  "expectCreated": 1797327000,
+  "expectHex": "6677881134350111000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6b210898766f6963652e6f70757300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004f6767530002",
+  "expectSentMs": 1797327000000
+ },
+ "beginCreated": {
+  "msgIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "name": "lesson.mp4",
+  "size": 155100000,
+  "sentMs": 1797327000123,
+  "expectCreated": 1797327000,
+  "expectHex": "6677881134350112000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6b2108986c6573736f6e2e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000093ea3600000905800001066",
+  "expectSentMs": 1797327000000
+ },
+ "beginV2": {
+  "msgIdHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "name": "clip.mp4",
+  "size": 1200000000,
+  "sha256Hex": "67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d",
+  "noticeText": "⁨clip.mp4⁩ (1.2 GB): update Khandaq to get this file.",
+  "expectLength": 355,
+  "expectNoticeHashHex": "46672422f50f9ea2",
+  "expectHex": "6677881134350212000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000000636c69702e6d7034000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000047868c000000905800007edb67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d46672422f50f9ea2"
+ }
+}

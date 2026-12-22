@@ -1,14 +1,24 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
-    <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar.Bridge">
+    <!-- KHANDAQ (21.12.2026): the navigation bar of a screen that sets no bar of its own (values/styles.xml). -->
+    <style name="Base.AppTheme" parent="Base.Theme.KQ">
+        <item name="android:navigationBarColor">?attr/kqSurface</item>
+    </style>
+
+    <!-- KHANDAQ (task 16, stage 2b): Base.Theme.KQ (kq_palettes.xml, generated) gives every colour role of the tokens
+         as a theme attribute (?attr/kqInk), its colour resource; an activity puts the palette in force over it. -->
+    <style name="AppTheme" parent="Base.AppTheme">
         <!-- KHANDAQ: keep system bars from overlapping content on Android 15+ (targetSdk 35 edge-to-edge enforcement); ignored on older OS -->
-        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement" tools:targetApi="35">true</item>
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <!-- KHANDAQ: status bar matches toolbar (neutral dark), not off-brand green colorPrimaryDark -->
-        <item name="android:statusBarColor">@color/tg_chat_header_bg</item>
+        <!-- KHANDAQ (task 16, APP-01): a screen that sets no bar of its own (the old ones) has the surface of the
+             palette in force under the status bar, as its header. -->
+        <item name="android:statusBarColor">?attr/kqSurface</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="colorAccent">@color/colorAccent</item>
+        <!-- KHANDAQ (task 16, APP-01): the accent of the palette in force (values/styles.xml). -->
+        <item name="colorAccent">?attr/kqAccent</item>
         <!-- KHANDAQ (#6): branded popups + dialogs app-wide (night AppTheme is a full override). -->
         <item name="popupMenuStyle">@style/KhandaqPopupMenu</item>
         <item name="android:popupMenuStyle">@style/KhandaqPopupMenu</item>
@@ -20,13 +30,14 @@
         <!-- KHANDAQ (0.2.60): the selection bar on the surface, as the chat bar it covers (was brand teal, #4).
              The chats start it through AppCompat (startSupportActionMode), which reads actionModeBackground,
              not the framework attribute: both are set. -->
-        <item name="android:actionModeBackground">@color/kq_surface</item>
-        <item name="actionModeBackground">@color/kq_surface</item>
+        <item name="android:actionModeBackground">?attr/kqSurface</item>
+        <item name="actionModeBackground">?attr/kqSurface</item>
         <item name="windowActionModeOverlay">true</item>
 
-        <item name="material_drawer_background">@color/khandaq_surface</item>
-        <item name="material_drawer_primary_text">@color/khandaq_text</item>
-        <item name="material_drawer_primary_icon">@color/gray</item>
+        <!-- KHANDAQ (task 16, APP-01): the drawers (an old conference's members) in the palette in force. -->
+        <item name="material_drawer_background">?attr/kqSurface</item>
+        <item name="material_drawer_primary_text">?attr/kqInk</item>
+        <item name="material_drawer_primary_icon">?attr/kqInk2</item>
 
         <!--<item name="android:textColorPrimary">@android:color/white</item>-->
         <item name="android:textColorPrimary">@color/md_grey_50</item>
@@ -49,7 +60,7 @@
         <item name="colorControlHighlight">#33FFFFFF</item>
     </style>
 
-    <style name="FullscreenTheme" parent="AppTheme">
+    <style name="FullscreenTheme" parent="AppTheme.PlatformNavigationBar">
         <item name="android:windowActionBarOverlay">true</item>
         <item name="android:windowBackground">@null</item>
         <item name="metaButtonBarStyle">?android:attr/buttonBarStyle</item>
@@ -58,7 +69,7 @@
 
     <style name="DrawerArrowStyle" parent="Widget.AppCompat.DrawerArrowToggle">
         <item name="spinBars">true</item>
-        <item name="color">@color/tg_chat_title</item>
+        <item name="color">?attr/kqInk</item>
     </style>
 
 

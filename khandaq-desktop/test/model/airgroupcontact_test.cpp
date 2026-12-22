@@ -24,6 +24,8 @@
 
 #include <QtTest/QtTest>
 
+#include <tuple>
+
 using namespace Air;
 
 namespace {
@@ -104,12 +106,21 @@ private slots:
     void plainRequestHasNoMarker();
     void gateTakesOneOfferAMinute();
     void gateKeepsMembersApart();
+    void aRequestOfAMemberTakesTheNameKnownLater();
     void offerOfAMemberWaitsAsARequest();
     void offerOfAMemberIsCheckedAsItComes();
+    void aDeclinedOfferThatComesAgainWaitsForNothingAfterARestartToo();
+    void anAcceptedOfferThatComesAgainWaitsForNothingOnceTheContactIsRemoved();
     void ownOffersWaitForTheirAccept();
     void anOfferIsTakenOnceAndOnlyByItsMember();
+    void anOfferOfAHiddenMemberOrABlockedKeyIsNotTakenTheirAcceptOfOursIs();
+    void anAcceptOfOurOfferFromAHiddenMemberTakesIt();
+    void theWidgetAsksTheRuleBeforeAnOfferOrAnAccept();
     void membersBehindContactsAreKept();
+    void theContactBehindAMemberIsLookedUpOnceAndStaysAfterARemoval();
     void privateEntriesAreMarkedOnThisDevice();
+    void privateEntriesStayWhileTheirHistoryMay();
+    void aClearedGroupForgetsItsEntriesAndKeepsItsMembers();
     void everyClientBuildsAndReadsTheSameBytes();
 };
 
@@ -269,6 +280,40 @@ void TestAirGroupContact::gateKeepsMembersApart()
     QVERIFY(!gate.admit(QStringLiteral("g:B"), 3));
 }
 
+/**
+ * KHANDAQ (CNT-11, inbox #141): a member who asked from a group is named by the name they had there
+ * when they asked, else by the one known for their key in the group now, else by the label of their
+ * key, as on iOS. A label kept for none, a name of spaces or of the app's own name is no name.
+ */
+void TestAirGroupContact::aRequestOfAMemberTakesTheNameKnownLater()
+{
+    const QString label = QStringLiteral("Member #888888");
+    const struct
+    {
+        // cppcheck-suppress uninitMemberVarNoCtor
+        const char* kept;
+        const char* known;
+        const char* expect;
+    } cases[] = {
+        {"Maryam", "Maryam B.", "Maryam"},
+        {"", "Maryam", "Maryam"},
+        {"Member #888888", "Maryam", "Maryam"},
+        {"   ", "Maryam", "Maryam"},
+        {"Khandaq", "Yusuf", "Yusuf"},
+        {"", "", "Member #888888"},
+        {"", "Member #888888", "Member #888888"},
+        {"", "  ", "Member #888888"},
+        {"Maryam #888888", "Yusuf", "Maryam #888888"},
+        {"", "t.me/maryam", "t me maryam"},
+    };
+    for (const auto& one : cases) {
+        const QString kept = QString::fromUtf8(one.kept);
+        const QString known = QString::fromUtf8(one.known);
+        QCOMPARE(requesterName(kept, known, memberKey), QString::fromUtf8(one.expect));
+    }
+    QCOMPARE(requesterName(QString(), QString(), memberKey), label);
+}
+
 void TestAirGroupContact::offerOfAMemberWaitsAsARequest()
 {
     LocalStore store;
@@ -310,6 +355,76 @@ void TestAirGroupContact::offerOfAMemberIsCheckedAsItComes()
     QVERIFY(store.block(hexOf(address()).left(64)));
     QVERIFY(!store.addGroupRequest(groupOffer(), now));
     QVERIFY(store.requests().isEmpty());
+}
+
+/**
+ * KHANDAQ (01.12.2026): toxcore may hand an offer (0x61) over again, later, after a restart too.
+ * One declined here stays declined, by its nonce from that member in that group: its copy waits
+ * for no answer, alerts nobody (Widget::onGroupContactPacket) and is not kept. A new offer of the
+ * member waits as before. At most answeredOfferLimit offers are kept so, the oldest going first.
+ */
+void TestAirGroupContact::aDeclinedOfferThatComesAgainWaitsForNothingAfterARestartToo()
+{
+    const QString key = hexOf(address()).left(64);
+    LocalStore store;
+    QVERIFY(store.addGroupRequest(groupOffer(), now));
+    QVERIFY(store.declineRequest(key));
+    QVERIFY(!store.hasRequest(key));
+    QVERIFY(!store.declineRequest(key));
+    QVERIFY(!store.addGroupRequest(groupOffer(), now.addSecs(60)));
+    LocalStore later = reloaded(store);
+    QVERIFY(!later.addGroupRequest(groupOffer(), now.addSecs(3600)));
+    QVERIFY(later.requests().isEmpty());
+
+    // A new offer of hers waits, and its copy does not take its place.
+    LocalStore::WaitingRequest again = groupOffer();
+    again.nonce = QByteArray::fromHex("1111111111111111");
+    QVERIFY(later.addGroupRequest(again, now.addSecs(3700)));
+    QVERIFY(!later.addGroupRequest(groupOffer(), now.addSecs(3800)));
+    QCOMPARE(later.request(key).nonce, again.nonce);
+
+    // The oldest of those answered go first.
+    const auto nonceOf = [](int number) {
+        QByteArray bytes(8, '\x5A');
+        bytes[6] = static_cast<char>((number >> 8) & 0xFF);
+        bytes[7] = static_cast<char>(number & 0xFF);
+        return bytes;
+    };
+    LocalStore many;
+    for (int i = 0; i <= LocalStore::answeredOfferLimit; ++i) {
+        LocalStore::WaitingRequest offer = groupOffer();
+        offer.nonce = nonceOf(i);
+        QVERIFY(many.addGroupRequest(offer, now));
+        QVERIFY(many.declineRequest(key));
+    }
+    LocalStore manyLater = reloaded(many);
+    LocalStore::WaitingRequest newest = groupOffer();
+    newest.nonce = nonceOf(LocalStore::answeredOfferLimit);
+    QVERIFY(!manyLater.addGroupRequest(newest, now));
+    LocalStore::WaitingRequest oldest = groupOffer();
+    oldest.nonce = nonceOf(0);
+    QVERIFY(manyLater.addGroupRequest(oldest, now));
+}
+
+/**
+ * KHANDAQ (01.12.2026): a copy of an offer accepted here waits for nothing either: it shows no
+ * request, also once the contact made by it is removed (a member who is still a contact gets the
+ * accept again, Widget::onGroupContactPacket). A new offer of the member waits as before.
+ */
+void TestAirGroupContact::anAcceptedOfferThatComesAgainWaitsForNothingOnceTheContactIsRemoved()
+{
+    const QString key = hexOf(address()).left(64);
+    LocalStore store;
+    QVERIFY(store.addGroupRequest(groupOffer(), now));
+    QVERIFY(store.acceptRequest(key));
+    QVERIFY(store.forget(key));
+    QVERIFY(!store.addGroupRequest(groupOffer(), now.addSecs(60)));
+    LocalStore later = reloaded(store);
+    QVERIFY(!later.addGroupRequest(groupOffer(), now.addSecs(3600)));
+    QVERIFY(later.requests().isEmpty());
+    LocalStore::WaitingRequest again = groupOffer();
+    again.nonce = QByteArray::fromHex("2222222222222222");
+    QVERIFY(later.addGroupRequest(again, now.addSecs(3700)));
 }
 
 void TestAirGroupContact::ownOffersWaitForTheirAccept()
@@ -383,6 +498,77 @@ void TestAirGroupContact::anOfferIsTakenOnceAndOnlyByItsMember()
     QVERIFY(store.takeContactOffer(nonce, groupKey, memberKey).isNull());
 }
 
+/**
+ * KHANDAQ (GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 7): an offer of a member hidden
+ * here is not taken, as one of a blocked key; their accept of an offer we made is, from anyone,
+ * since the offer was ours (decision of 13.12).
+ */
+void TestAirGroupContact::anOfferOfAHiddenMemberOrABlockedKeyIsNotTakenTheirAcceptOfOursIs()
+{
+    using Kind = GroupContactPacket::Kind;
+    QVERIFY(takesGroupContactPacket(Kind::Offer, false, false));
+    QVERIFY2(!takesGroupContactPacket(Kind::Offer, false, true),
+             "an offer of a hidden member was taken");
+    QVERIFY2(!takesGroupContactPacket(Kind::Offer, true, false),
+             "an offer of a blocked key was taken");
+    QVERIFY(!takesGroupContactPacket(Kind::Offer, true, true));
+    QVERIFY(takesGroupContactPacket(Kind::Accept, false, false));
+    QVERIFY2(takesGroupContactPacket(Kind::Accept, false, true),
+             "the accept of our own offer from a hidden member was dropped");
+    QVERIFY(takesGroupContactPacket(Kind::Accept, true, false));
+    QVERIFY(takesGroupContactPacket(Kind::Accept, true, true));
+}
+
+/**
+ * The accept of a member hidden here comes through the rule to the offer we sent them, and takes
+ * it as anyone's accept does (Widget::onGroupContactPacket, then LocalStore::takeContactOffer).
+ */
+void TestAirGroupContact::anAcceptOfOurOfferFromAHiddenMemberTakesIt()
+{
+    LocalStore store;
+    LocalStore::ContactOffer offer;
+    offer.groupKey = groupKey;
+    offer.memberKey = memberKey;
+    offer.memberName = QStringLiteral("Maryam");
+    offer.nonce = nonce;
+    offer.date = now.toMSecsSinceEpoch();
+    QVERIFY(store.keepContactOffer(offer, now));
+
+    GroupContactPacket accept;
+    QVERIFY(read(groupContactPacket(GroupContactPacket::Kind::Accept, address(), nonce), &accept));
+    QCOMPARE(accept.kind, GroupContactPacket::Kind::Accept);
+    QVERIFY(takesGroupContactPacket(accept.kind, false, true));
+    QCOMPARE(store.takeContactOffer(accept.nonce, groupKey, memberKey).memberName,
+             QStringLiteral("Maryam"));
+    QVERIFY(store.contactOffer(nonce).isNull());
+}
+
+/**
+ * The widget asks the rule with the sender's block and the member's hide before it reads an offer
+ * or an accept, and asks the list of hidden members nowhere else in the exchange: an offer of a
+ * hidden member is never kept, and their accept of ours still finishes it.
+ */
+void TestAirGroupContact::theWidgetAsksTheRuleBeforeAnOfferOrAnAccept()
+{
+    QFile file(QStringLiteral(KHANDAQ_REPOSITORY "/khandaq-desktop/src/widget/widget.cpp"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QString source = QString::fromUtf8(file.readAll()).simplified();
+    const int start = source.indexOf(QStringLiteral("void Widget::onGroupContactPacket("));
+    QVERIFY(start >= 0);
+    const int end = source.indexOf(QStringLiteral("bool Widget::offerGroupContact("), start);
+    QVERIFY(end > start);
+    const QString handler = source.mid(start, end - start);
+    const int rule = handler.indexOf(QStringLiteral(
+        "if (!Air::takesGroupContactPacket(accept ? Air::GroupContactPacket::Kind::Accept "
+        ": Air::GroupContactPacket::Kind::Offer, airLocal->isBlocked(contactPk), "
+        "hidesMember(member))) { return; }"));
+    QVERIFY2(rule >= 0, "the handler does not ask the rule");
+    const int accepts = handler.indexOf(QStringLiteral("if (accept) {"));
+    QVERIFY(accepts > rule);
+    QCOMPARE(handler.count(QStringLiteral("hidesMember(")), 1);
+    QCOMPARE(handler.count(QStringLiteral("isBlocked(")), 1);
+}
+
 void TestAirGroupContact::membersBehindContactsAreKept()
 {
     LocalStore store;
@@ -391,6 +577,8 @@ void TestAirGroupContact::membersBehindContactsAreKept()
     member.memberKey = memberKey;
     member.contactKey = hexOf(address()).left(64);
     member.memberName = QStringLiteral("Maryam");
+    // KHANDAQ (SEC-08): links, which their contacts confirmed (airmemberproof_test has the claims).
+    member.confirmed = true;
     QVERIFY(store.keepMemberContact(member));
     QVERIFY(!store.keepMemberContact(member));
     // The whole ID that comes later fills the member kept without it.
@@ -405,6 +593,18 @@ void TestAirGroupContact::membersBehindContactsAreKept()
     QCOMPARE(reloaded(store).memberOfContact(member.contactKey).memberName, QStringLiteral("Maryam"));
     QVERIFY(store.memberContact(otherGroupKey, memberKey).isNull());
 
+    // Inbox #81: met as a member of a second group too, the contact has both members, the newest
+    // first; a key that is no contact has none.
+    LocalStore::MemberContact second = member;
+    second.groupKey = otherGroupKey;
+    QVERIFY(store.keepMemberContact(second));
+    const QVector<LocalStore::MemberContact> both =
+        reloaded(store).membersOfContact(member.contactKey.toLower());
+    QCOMPARE(both.size(), 2);
+    QCOMPARE(both.at(0).groupKey, otherGroupKey);
+    QCOMPARE(both.at(1).groupKey, groupKey);
+    QVERIFY(store.membersOfContact(memberKey).isEmpty());
+
     // An address of another key, or a broken one, is not kept.
     LocalStore::MemberContact wrong = member;
     wrong.address = hexOf(address(''));
@@ -412,12 +612,87 @@ void TestAirGroupContact::membersBehindContactsAreKept()
     wrong.address = hexOf(address()).left(75) + QStringLiteral("0");
     QVERIFY(!store.keepMemberContact(wrong));
 
-    // A removed contact takes the member along, and so does a left group.
+    // A removed contact keeps the members they were met as, as on iOS and Android, for the same key
+    // added again; their whole ID goes with them, and the next exchange brings it back.
     QVERIFY(store.forget(member.contactKey));
-    QVERIFY(store.memberContact(groupKey, memberKey).isNull());
+    LocalStore::MemberContact kept = member;
+    kept.address.clear();
+    QCOMPARE(store.memberContact(groupKey, memberKey), kept);
+    QCOMPARE(reloaded(store).memberContact(groupKey, memberKey), kept);
+    QCOMPARE(reloaded(store).membersOfContact(member.contactKey).size(), 2);
+    QVERIFY(store.contactAddress(member.contactKey).isEmpty());
+    QVERIFY(!store.forget(member.contactKey));
     QVERIFY(store.keepMemberContact(member));
+    QCOMPARE(store.contactAddress(member.contactKey), member.address);
+
+    // A left group takes its members along.
     QVERIFY(store.forgetGroup(groupKey));
+    QVERIFY(store.memberContact(groupKey, memberKey).isNull());
+    QVERIFY(store.forgetGroup(otherGroupKey));
     QVERIFY(store.memberOfContact(member.contactKey).isNull());
+}
+
+/**
+ * Inbox #81: a group screen shows the photo of the contact behind a member, so it looks each
+ * member up once, not at every redraw of a big group. A member we traded no IDs with has no
+ * contact; the member whose contact is removed keeps the link, which the screen shows only while
+ * that key is a contact.
+ */
+void TestAirGroupContact::theContactBehindAMemberIsLookedUpOnceAndStaysAfterARemoval()
+{
+    LocalStore store;
+    LocalStore::MemberContact traded;
+    traded.groupKey = groupKey;
+    traded.memberKey = memberKey;
+    traded.contactKey = hexOf(address()).left(64);
+    traded.memberName = QStringLiteral("Maryam");
+    traded.confirmed = true;
+    QVERIFY(store.keepMemberContact(traded));
+    const QString stranger = QString(64, QLatin1Char('9'));
+    int asked = 0;
+    const MemberContactCache::Find find = [&store, &asked](const QString& member) {
+        ++asked;
+        return store.memberContact(groupKey, member).contactKey;
+    };
+
+    MemberContactCache cache;
+    QCOMPARE(cache.contactOf(memberKey, find), traded.contactKey);
+    QVERIFY(cache.contactOf(stranger, find).isEmpty());
+    QCOMPARE(asked, 2);
+    // Drawn again, nobody is looked up again.
+    QCOMPARE(cache.contactOf(memberKey, find), traded.contactKey);
+    QVERIFY(cache.contactOf(stranger, find).isEmpty());
+    QCOMPARE(asked, 2);
+    QVERIFY(cache.keeps(traded.contactKey));
+    QVERIFY(!cache.keeps(stranger));
+
+    // The contact is removed: the member stays theirs, as on iOS and Android. The screen asks at
+    // each draw whether that key is a contact now (GroupChatForm::memberPhotos), so the member
+    // shows as a member only, and as the contact again once the same key is added back. Told of a
+    // change to a contact it keeps, the screen looks the member up again and finds the same link.
+    QVERIFY(!store.forget(traded.contactKey));
+    QVERIFY(cache.keeps(traded.contactKey));
+    cache.clear();
+    QCOMPARE(cache.contactOf(memberKey, find), traded.contactKey);
+    QCOMPARE(asked, 3);
+    QVERIFY(cache.keeps(traded.contactKey));
+
+    // Traded again, nothing new is kept; an exchange clears the cache all the same
+    // (memberContactsChanged).
+    QVERIFY(!store.keepMemberContact(traded));
+    cache.clear();
+    QCOMPARE(cache.contactOf(memberKey, find), traded.contactKey);
+    QCOMPARE(asked, 4);
+
+    // The members of a big group come and go: past its limit the cache starts again.
+    for (int member = 0; member < 5000; ++member) {
+        std::ignore = cache.contactOf(QString::number(member), find);
+    }
+    QCOMPARE(asked, 5004);
+    QCOMPARE(cache.contactOf(QStringLiteral("0"), find), QString());
+    QCOMPARE(asked, 5005);
+    QCOMPARE(cache.contactOf(QString::number(4999), find), QString());
+    QCOMPARE(asked, 5005);
 }
 
 void TestAirGroupContact::privateEntriesAreMarkedOnThisDevice()
@@ -439,15 +714,45 @@ void TestAirGroupContact::privateEntriesAreMarkedOnThisDevice()
     mark.peerKey = QStringLiteral("short");
     QVERIFY(!store.markPrivateEntry(entry, mark));
 
-    // The group left takes its marks along; an erased history takes them all.
+    // The history of the group removed takes its marks along; an erased history takes them all.
     mark.peerKey = memberKey;
     const QString elsewhere = textEntryKey(otherGroupKey, memberKey, 1700000000123);
     QVERIFY(store.markPrivateEntry(elsewhere, mark));
-    QVERIFY(store.forgetGroup(groupKey));
+    QVERIFY(store.forgetPrivateEntries(groupKey.toLower()));
+    QVERIFY(!store.forgetPrivateEntries(groupKey));
+    QVERIFY(!store.forgetPrivateEntries(QStringLiteral("not a key")));
     QVERIFY(store.privateEntry(entry).isNull());
     QVERIFY(!store.privateEntry(elsewhere).isNull());
     QVERIFY(store.forgetEntries());
     QVERIFY(store.privateEntry(elsewhere).isNull());
+}
+
+/**
+ * KHANDAQ (29.11.2026, P0): an entry of a group's history without its private mark is shown as a
+ * message of the group, and its Reply and Quote went to every member. "Quit group" keeps the
+ * history unless asked to remove it, and dropped the marks (forgetGroup): joined again, the group
+ * showed the private messages as its own. Nor does a limit drop one: past 4096, the oldest went.
+ */
+void TestAirGroupContact::privateEntriesStayWhileTheirHistoryMay()
+{
+    LocalStore store;
+    PrivateEntry mark;
+    mark.peerKey = memberKey;
+    mark.peerName = QStringLiteral("Maryam");
+    const QString first = textEntryKey(groupKey, memberKey, 1700000000000);
+    QVERIFY(store.markPrivateEntry(first, mark));
+    for (qint64 i = 1; i <= 5000; ++i) {
+        QVERIFY(store.markPrivateEntry(textEntryKey(groupKey, memberKey, 1700000000000 + i), mark));
+    }
+    QVERIFY(!store.privateEntry(first).isNull());
+    QVERIFY(!reloaded(store).privateEntry(first).isNull());
+
+    // The group left, its history kept: the marks stay, in a later launch too.
+    store.forgetGroup(groupKey);
+    QVERIFY(!store.privateEntry(first).isNull());
+    const LocalStore later = reloaded(store);
+    QCOMPARE(later.privateEntry(first).peerKey, memberKey);
+    QVERIFY(!later.privateEntry(textEntryKey(groupKey, memberKey, 1700000005000)).isNull());
 }
 
 void TestAirGroupContact::everyClientBuildsAndReadsTheSameBytes()
@@ -479,6 +784,64 @@ void TestAirGroupContact::everyClientBuildsAndReadsTheSameBytes()
     QVERIFY(readContactRequestMarker(request, &readNonce, &readWords));
     QCOMPARE(readNonce, nonce);
     QCOMPARE(readWords, words);
+}
+
+/**
+ * KHANDAQ (parity GRP-06): the history of a group cleared here takes along what is kept of its
+ * entries and the private messages with its members; its members and the other chats
+ * stay.
+ */
+void TestAirGroupContact::aClearedGroupForgetsItsEntriesAndKeepsItsMembers()
+{
+    LocalStore store;
+    const qint64 at = 1700000000123;
+    const QString text = textEntryKey(groupKey, memberKey, at);
+    const QString elsewhere = textEntryKey(otherGroupKey, memberKey, at);
+    PrivateEntry mark;
+    mark.peerKey = memberKey;
+    EntryMarks marks;
+    marks.edited = true;
+    LocalStore::PrivateLine line;
+    line.groupKey = groupKey;
+    line.peerKey = memberKey;
+    line.text = QStringLiteral("Between us");
+    line.date = at;
+    QVERIFY(store.addPrivateLine(line));
+    line.groupKey = otherGroupKey;
+    QVERIFY(store.addPrivateLine(line));
+    for (const QString& entry : {text, elsewhere}) {
+        QVERIFY(store.setEntryMarks(entry, marks));
+        QVERIFY(store.setWireId(entry, QByteArray("\x01\x02\x03\x04", 4)));
+        QVERIFY(store.markPrivateEntry(entry, mark));
+        QVERIFY(store.markRelayed(entry));
+        QVERIFY(store.setConfirmers(entry, {LocalStore::hashedKey(memberKey)}));
+    }
+    const QString pinned = QStringLiteral("c:") + groupKey;
+    QVERIFY(store.pinMessage(pinned, PinnedMessage(at, memberKey)));
+    KnownMember member;
+    member.key = memberKey;
+    member.name = QStringLiteral("Maryam");
+    QVERIFY(store.rememberMembers(groupKey, {member}, QStringList(), at));
+
+    QVERIFY(!store.forgetGroupHistory(QStringLiteral("not a key")));
+    QVERIFY(store.forgetGroupHistory(groupKey.toLower()));
+    QVERIFY(!store.forgetGroupHistory(groupKey));
+    const LocalStore later = reloaded(store);
+    QVERIFY(later.privateLines(groupKey, memberKey).isEmpty());
+    QVERIFY(!later.entryMarks(text).edited);
+    QVERIFY(later.wireId(text).isEmpty());
+    QVERIFY(later.privateEntry(text).isNull());
+    QVERIFY(!later.isRelayed(text));
+    QVERIFY(later.confirmers(text).isEmpty());
+    QVERIFY(!later.pinnedMessage(pinned).isPinned());
+    QCOMPARE(later.knownMemberName(groupKey, memberKey), QStringLiteral("Maryam"));
+
+    QCOMPARE(later.privateLines(otherGroupKey, memberKey).size(), 1);
+    QVERIFY(later.entryMarks(elsewhere).edited);
+    QVERIFY(!later.wireId(elsewhere).isEmpty());
+    QVERIFY(!later.privateEntry(elsewhere).isNull());
+    QVERIFY(later.isRelayed(elsewhere));
+    QCOMPARE(later.confirmers(elsewhere).size(), 1);
 }
 
 QTEST_GUILESS_MAIN(TestAirGroupContact)

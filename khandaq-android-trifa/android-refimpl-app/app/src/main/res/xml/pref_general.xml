@@ -15,6 +15,13 @@
             android:summary="@string/air_pref_start_after_restart_summary"
             android:title="@string/air_pref_start_after_restart_title" />
 
+        <!-- KHANDAQ (task 19C, SYS-04): asks again for the battery exemption the first start asks for once. -->
+        <Preference
+            android:key="background_work"
+            android:persistent="false"
+            android:summary="@string/air_pref_background_work_off"
+            android:title="@string/air_pref_background_work" />
+
         <SwitchPreference
             android:defaultValue="false"
             android:key="compact_friendlist"
@@ -41,35 +48,6 @@
             android:numeric="integer"
             android:summary="@string/air_pref_page_size_summary"
             android:title="@string/air_pref_page_size_title" />
-
-        <SwitchPreference
-            android:defaultValue="true"
-            android:key="auto_accept_image"
-            android:summary="@string/air_pref_accept_pictures_summary"
-            android:title="@string/air_pref_accept_pictures_title" />
-
-        <SwitchPreference
-            android:defaultValue="true"
-            android:key="auto_accept_video"
-            android:summary="@string/air_pref_accept_videos_summary"
-            android:title="@string/air_pref_accept_videos_title" />
-
-        <SwitchPreference
-            android:defaultValue="true"
-            android:key="auto_accept_all_upto"
-            android:summary="@string/air_pref_accept_files_summary"
-            android:title="@string/air_pref_accept_files_title" />
-
-        <!-- set default value to PREF_GLOBAL_FONT_SIZE_DEFAULT -->
-        <ListPreference
-            android:defaultValue="2"
-            android:entries="@array/air_pref_font_size_entries"
-            android:entryValues="@array/pref_global_font_size_values"
-            android:key="global_font_size"
-            android:negativeButtonText="@null"
-            android:positiveButtonText="@null"
-            android:summary="@string/air_pref_font_size_summary"
-            android:title="@string/air_pref_font_size_title" />
 
         <SwitchPreference
             android:defaultValue="true"
@@ -105,17 +83,46 @@
             android:summary="@string/air_pref_video_chip_summary"
             android:title="@string/air_pref_video_chip_title" />
 
-        <!--<SwitchPreference-->
-        <!--android:defaultValue="true"-->
-        <!--android:key="software_echo_cancel"-->
-        <!--android:summary="@string/pref_description_software_echo_cancel"-->
-        <!--android:title="@string/pref_title_software_echo_cancel"/>-->
-
         <SwitchPreference
             android:defaultValue="false"
             android:key="orbot_enabled"
             android:summary="@string/air_pref_tor_summary"
             android:title="@string/air_pref_tor_title" />
+
+        <!-- KHANDAQ (RU 2026-11, C7): the user's own SOCKS5 proxy (SocksProxy); its keys are SocksProxy.PREF_OWN_* -->
+        <SwitchPreference
+            android:defaultValue="false"
+            android:key="own_proxy_enabled"
+            android:summary="@string/air_pref_own_proxy_summary"
+            android:title="@string/air_pref_own_proxy_title" />
+
+        <!-- KHANDAQ (parity X-2): Proxy type, SOCKS5 alone until the native library takes HTTP (SocksProxy.PREF_OWN_TYPE) -->
+        <ListPreference
+            android:defaultValue="socks5"
+            android:entries="@array/air_pref_own_proxy_type_entries"
+            android:entryValues="@array/air_pref_own_proxy_type_values"
+            android:key="own_proxy_type"
+            android:negativeButtonText="@null"
+            android:positiveButtonText="@null"
+            android:title="@string/air_pref_own_proxy_type_title" />
+
+        <EditTextPreference
+            android:defaultValue=""
+            android:inputType="textUri|textNoSuggestions"
+            android:key="own_proxy_host"
+            android:maxLength="64"
+            android:singleLine="true"
+            android:summary="@string/air_pref_own_proxy_host_summary"
+            android:title="@string/air_pref_own_proxy_host_title" />
+
+        <EditTextPreference
+            android:defaultValue="1080"
+            android:inputType="number"
+            android:key="own_proxy_port"
+            android:maxLength="5"
+            android:numeric="integer"
+            android:summary="@string/air_pref_own_proxy_port_summary"
+            android:title="@string/air_pref_own_proxy_port_title" />
 
         <ListPreference
             android:defaultValue="0"
@@ -173,12 +180,18 @@
 
         <SwitchPreference
             android:defaultValue="true"
+            android:key="aec_active"
+            android:summary="@string/air_pref_echo_summary"
+            android:title="@string/air_pref_echo_title" />
+
+        <SwitchPreference
+            android:defaultValue="true"
             android:key="gainprocessing_active"
             android:summary="@string/air_pref_auto_level_summary"
             android:title="@string/air_pref_auto_level_title" />
 
         <SwitchPreference
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="rnnoise_active"
             android:summary="@string/air_pref_noise_summary"
             android:title="@string/air_pref_noise_title" />
@@ -208,47 +221,33 @@
             android:summary="@string/air_pref_group_notes_summary"
             android:title="@string/air_pref_group_notes_title" />
 
+        <!-- KHANDAQ (NET-03, NET-04): the desktop's three switches, on by default as there, read as the core starts.
+             Use UDP stands before the two rows that need it: android:dependency finds only a preference above it. -->
         <SwitchPreference
-            android:defaultValue="false"
-            android:key="local_discovery_enabled"
-            android:summary="@string/pref_description_local_discovery_enabled"
-            android:title="@string/pref_title_local_discovery_enabled" />
-
-        <SwitchPreference
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="udp_enabled"
-            android:summary="@string/pref_description_udp_enabled"
-            android:title="@string/pref_title_udp_enabled" />
+            android:summary="@string/air_pref_network_next_start"
+            android:title="@string/air_pref_udp_title" />
+
+        <SwitchPreference
+            android:defaultValue="true"
+            android:key="ipv6_enabled"
+            android:summary="@string/air_pref_network_next_start"
+            android:title="@string/air_pref_ipv6_title" />
+
+        <SwitchPreference
+            android:defaultValue="true"
+            android:dependency="udp_enabled"
+            android:key="local_discovery_enabled"
+            android:summary="@string/air_pref_network_next_start"
+            android:title="@string/air_pref_lan_title" />
 
         <SwitchPreference
             android:defaultValue="false"
+            android:dependency="udp_enabled"
             android:key="force_udp_only"
             android:summary="@string/air_pref_direct_only_summary"
             android:title="@string/air_pref_direct_only_title" />
-
-        <EditTextPreference
-            android:defaultValue=""
-            android:key="toxirc_muted_peers_01"
-            android:maxLength="100"
-            android:singleLine="true"
-            android:summary="@string/air_pref_irc_name_1_summary"
-            android:title="@string/air_pref_irc_name_1_title" />
-
-        <EditTextPreference
-            android:defaultValue=""
-            android:key="toxirc_muted_peers_02"
-            android:maxLength="100"
-            android:singleLine="true"
-            android:summary="@string/air_pref_irc_name_more_summary"
-            android:title="@string/air_pref_irc_name_2_title" />
-
-        <EditTextPreference
-            android:defaultValue=""
-            android:key="toxirc_muted_peers_03"
-            android:maxLength="100"
-            android:singleLine="true"
-            android:summary="@string/air_pref_irc_name_more_summary"
-            android:title="@string/air_pref_irc_name_3_title" />
 
     </PreferenceCategory>
 

@@ -6,6 +6,73 @@ import UIKit
 
 enum ThemeChrome {
     static let transitionDuration: TimeInterval = 0.35
+    /// KHANDAQ (redesign v2, 16.12.2026; replaces decision X-8, which drew them in ink): the colour of the actions of an
+    /// alert and of an action sheet is the action colour of the kit, as its own dialogs draw them.
+    static let dialogAction = KQColor.accent
+
+    /// KHANDAQ (redesign v2): the navigation bar of the kit on the system's own bar: the ground of the screen's surface
+    /// with a hairline under it, the title in Plex, the words of a text item (Done, Cancel) in the action colour. The
+    /// glyphs of the bar and the back chevron take the bar's tint, ink-2 (`barTint`). Bars keep their size whatever the
+    /// text size, as the system's do (design/DESIGN.md, Typography).
+    static func navigationBarAppearance(theme: Theme) -> UINavigationBarAppearance {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = theme.colorForType(.NormalBackground)
+        appearance.shadowColor = KQColor.line
+        appearance.titleTextAttributes = [
+            .foregroundColor: theme.colorForType(.NormalText),
+            .font: KQFont.unscaled(.title),
+        ]
+        appearance.buttonAppearance = barItemAppearance(style: .plain, weight: 400)
+        appearance.doneButtonAppearance = barItemAppearance(style: .done, weight: 600)
+        return appearance
+    }
+
+    /// The tint of a navigation bar: its glyphs and the back chevron.
+    static let barTint = KQColor.ink2
+
+    /// KHANDAQ (redesign v2, C02 Select): an item of a navigation bar whose words say a deletion, in danger. The bar's
+    /// appearance writes the words of its items in the action colour (barItemAppearance), over an item's tint: the
+    /// item's own attributes go before it.
+    static func paintDanger(_ item: UIBarButtonItem, weight: Int) {
+        let font = KQFont.unscaled(.body, weight: weight)
+        item.tintColor = KQColor.danger
+        item.setTitleTextAttributes([.foregroundColor: KQColor.danger, .font: font], for: .normal)
+        item.setTitleTextAttributes([.foregroundColor: KQColor.danger.withAlphaComponent(0.72), .font: font], for: .highlighted)
+        item.setTitleTextAttributes([.foregroundColor: KQColor.ink3, .font: font], for: .disabled)
+    }
+
+    private static func barItemAppearance(style: UIBarButtonItemStyle, weight: Int) -> UIBarButtonItemAppearance {
+        let item = UIBarButtonItemAppearance(style: style)
+        let font = KQFont.unscaled(.body, weight: weight)
+        item.normal.titleTextAttributes = [.foregroundColor: KQColor.accent, .font: font]
+        item.highlighted.titleTextAttributes = [.foregroundColor: KQColor.accent.withAlphaComponent(0.72), .font: font]
+        item.disabled.titleTextAttributes = [.foregroundColor: KQColor.ink3, .font: font]
+        return item
+    }
+
+    /// KHANDAQ (redesign v2, COORDINATION 13a): the look of the bottom tabs on the system's own tab bar: the surface with
+    /// a hairline over it, the tabs in ink-2 and the chosen one in the action colour, a count on the action colour. iOS 26
+    /// and later draw their floating glass bar whatever the ground (a recorded difference from the kit's flat bar).
+    static func tabBarAppearance(theme: Theme) -> UITabBarAppearance {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = theme.colorForType(.NormalBackground)
+        appearance.backgroundEffect = nil
+        appearance.shadowColor = KQColor.line
+        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance,
+                       appearance.compactInlineLayoutAppearance] {
+            layout.normal.iconColor = KQColor.ink2
+            layout.normal.titleTextAttributes = [.foregroundColor: KQColor.ink2,
+                                                 .font: KQFont.unscaled(.navigation)]
+            layout.selected.iconColor = KQColor.accent
+            layout.selected.titleTextAttributes = [.foregroundColor: KQColor.accent,
+                                                   .font: KQFont.unscaled(.navigation, weight: 600)]
+            layout.normal.badgeBackgroundColor = KQColor.accent
+            layout.normal.badgeTextAttributes = [.foregroundColor: KQColor.onAccent]
+        }
+        return appearance
+    }
 
     static func themedTableFooter(for theme: Theme) -> UIView {
         let footer = UIView()
@@ -25,29 +92,37 @@ enum ThemeChrome {
         let textColor = theme.colorForType(.NormalText)
 
         UIButton.appearance().tintColor = linkTextColor
-        // The link colour is ink, which turns near-white in the dark theme and swallows the white
-        // knob; the switch token keeps the knob readable in both themes.
+        // KHANDAQ (TF 143033): a navigation bar draws its items with buttons of its own, UIButtons too: with no tint of
+        // their own they take their item's (the grey glyphs of a conversation's header, the colour of live media), or
+        // the bar's, which is the link colour as well.
+        UIButton.appearance(whenContainedInInstancesOf: [UINavigationBar.self]).tintColor = nil
+        // KHANDAQ (redesign v2, C03 Select): so do the buttons of the bar of the messages picked in a conversation,
+        // Forward in ink and Delete in danger; they stood in the link colour.
+        UIButton.appearance(whenContainedInInstancesOf: [ChatSelectBar.self]).tintColor = nil
+        // The switch token keeps the white knob readable in both themes (the kit's action colour, darker in the dark
+        // theme, where the light accent would swallow the knob).
         UISwitch.appearance().onTintColor = KQColor.switchOn
-        UINavigationBar.appearance().tintColor = linkTextColor
+        // KHANDAQ (redesign v2): the caret and the selection of a text field or a text view in the action colour.
+        UITextField.appearance().tintColor = KQColor.accent
+        UITextView.appearance().tintColor = KQColor.accent
+        // KHANDAQ (redesign v2, 16.12.2026; was decision X-8, ink): the actions of an alert and of an action sheet in the
+        // action colour, as the kit draws its dialogs, never the system blue; a destructive one keeps the system's
+        // red, which UIKit draws whatever the tint.
+        UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = ThemeChrome.dialogAction
+        UINavigationBar.appearance().tintColor = barTint
         UINavigationBar.appearance().barTintColor = backgroundColor
         UINavigationBar.appearance().titleTextAttributes = [.foregroundColor: textColor]
         UITabBar.appearance().barTintColor = backgroundColor
-        UITabBar.appearance().tintColor = theme.colorForType(.TabItemActive)
-        UITabBar.appearance().unselectedItemTintColor = theme.colorForType(.TabItemInactive)
+        UITabBar.appearance().tintColor = KQColor.accent
+        UITabBar.appearance().unselectedItemTintColor = KQColor.ink2
 
         if #available(iOS 13.0, *) {
-            let navigationAppearance = UINavigationBarAppearance()
-            navigationAppearance.configureWithOpaqueBackground()
-            navigationAppearance.backgroundColor = backgroundColor
-            navigationAppearance.titleTextAttributes = [.foregroundColor: textColor]
+            let navigationAppearance = navigationBarAppearance(theme: theme)
             UINavigationBar.appearance().standardAppearance = navigationAppearance
             UINavigationBar.appearance().scrollEdgeAppearance = navigationAppearance
             UINavigationBar.appearance().compactAppearance = navigationAppearance
 
-            let tabAppearance = UITabBarAppearance()
-            tabAppearance.configureWithOpaqueBackground()
-            tabAppearance.backgroundColor = backgroundColor
-            tabAppearance.backgroundEffect = nil
+            let tabAppearance = tabBarAppearance(theme: theme)
             UITabBar.appearance().standardAppearance = tabAppearance
             if #available(iOS 15.0, *) {
                 UITabBar.appearance().scrollEdgeAppearance = tabAppearance
@@ -75,7 +150,7 @@ enum ThemeChrome {
             apply(to: navigation, theme: theme)
         } else if let tabBar = root as? UITabBarController {
             apply(to: tabBar, theme: theme)
-        } else {
+        } else if !(root is AirScrollController) {
             root.view.backgroundColor = theme.colorForType(.NormalBackground)
             apply(to: root.view, theme: theme)
         }
@@ -92,18 +167,14 @@ enum ThemeChrome {
     static func apply(to navigation: UINavigationController, theme: Theme) {
         let backgroundColor = theme.colorForType(.NormalBackground)
         let textColor = theme.colorForType(.NormalText)
-        let linkTextColor = theme.colorForType(.LinkText)
 
         navigation.navigationBar.isTranslucent = false
-        navigation.navigationBar.tintColor = linkTextColor
+        navigation.navigationBar.tintColor = barTint
         navigation.navigationBar.barTintColor = backgroundColor
         navigation.navigationBar.titleTextAttributes = [.foregroundColor: textColor]
 
         if #available(iOS 13.0, *) {
-            let appearance = UINavigationBarAppearance()
-            appearance.configureWithOpaqueBackground()
-            appearance.backgroundColor = backgroundColor
-            appearance.titleTextAttributes = [.foregroundColor: textColor]
+            let appearance = navigationBarAppearance(theme: theme)
             navigation.navigationBar.standardAppearance = appearance
             navigation.navigationBar.scrollEdgeAppearance = appearance
             navigation.navigationBar.compactAppearance = appearance
@@ -117,15 +188,13 @@ enum ThemeChrome {
         let backgroundColor = theme.colorForType(.NormalBackground)
         tabBarController.view.backgroundColor = backgroundColor
 
-        if let themedTabBar = tabBarController as? TabBarController {
-            themedTabBar.applyTheme(theme)
-        } else {
-            let backgroundColor = theme.colorForType(.NormalBackground)
-            tabBarController.tabBar.isTranslucent = false
-            tabBarController.tabBar.barTintColor = backgroundColor
-            tabBarController.tabBar.tintColor = theme.colorForType(.TabItemActive)
-            tabBarController.tabBar.unselectedItemTintColor = theme.colorForType(.TabItemInactive)
-        }
+        tabBarController.tabBar.isTranslucent = false
+        tabBarController.tabBar.barTintColor = backgroundColor
+        tabBarController.tabBar.tintColor = KQColor.accent
+        tabBarController.tabBar.unselectedItemTintColor = KQColor.ink2
+        let appearance = tabBarAppearance(theme: theme)
+        tabBarController.tabBar.standardAppearance = appearance
+        tabBarController.tabBar.scrollEdgeAppearance = appearance
 
         tabBarController.viewControllers?.forEach { controller in
             apply(to: controller, theme: theme)
@@ -155,6 +224,14 @@ enum ThemeChrome {
         // content. Painting its clear background turned it into an opaque sheet over the whole tab,
         // navigation bar included. The app's own views and public UIKit containers are themed as before.
         if isUIKitPrivateView(view) {
+            return
+        }
+
+        // KHANDAQ (TestFlight 143044, kit check 18.12.2026): nor into a screen of the kit (AirScrollController). Its
+        // ground is the page's (bg) and its cards the surface, both dynamic, set by the screen; the clear scroll view
+        // and column under them took the normal background (the surface) here, which laid the surface over the page:
+        // the cards of Contacts and Calls, roots of their tabs when the theme is applied, stood invisible on it.
+        if view.next is AirScrollController {
             return
         }
 
@@ -200,42 +277,31 @@ enum ThemeChrome {
     // Liquid Glass look): a circle for icon buttons (e.g. "+") and a pill for text buttons (e.g.
     // "Править"). Applied selectively per screen, NOT globally, so back buttons stay plain as in
     // the design.
-    static func makeCircleNavButton(theme: Theme, image: UIImage?, target: Any?, action: Selector, tint: UIColor? = nil) -> UIBarButtonItem {
-        // KHANDAQ (#iOS nav polish): frameless nav button, NO grey circle (the tester found the circle/
-        // pill chrome cluttered the header). Just the tinted glyph, native/Telegram-clean, consistent
-        // across every screen that uses this helper (Contacts, back button, add-friend and so on).
-        let size: CGFloat = 32.0
-        let button = UIButton(type: .system)
-        button.backgroundColor = .clear
-        button.tintColor = tint ?? theme.colorForType(.LinkText)
-        button.layer.cornerRadius = size / 2.0
-        button.layer.masksToBounds = true
-        button.setImage(image, for: .normal)
-        button.imageView?.contentMode = .scaleAspectFit
-        // Keep the glyph clear of the circle edge regardless of the source image's natural size.
-        button.imageEdgeInsets = UIEdgeInsets(top: 8.0, left: 8.0, bottom: 8.0, right: 8.0)
-        button.addTarget(target, action: action, for: .touchUpInside)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.widthAnchor.constraint(equalToConstant: size).isActive = true
-        button.heightAnchor.constraint(equalToConstant: size).isActive = true
-        // KHANDAQ (redesign stage 5): the glyph keeps its size while the text grows; at the accessibility
-        // text sizes the bar shows it large on a long press (the Large Content Viewer) from these, as it does
-        // for its own items. The screen that names the button sets its title (the back button takes the
-        // title of the screen it returns to).
-        button.showsLargeContentViewer = true
-        button.largeContentImage = image
-        button.scalesLargeContentImage = true
-        return UIBarButtonItem(customView: button)
+    // KHANDAQ (#iOS nav polish): frameless, NO grey circle (the tester found the circle/pill chrome cluttered the
+    // header): just the tinted glyph, consistent across every screen that uses this helper (the back button of the
+    // older screens, add contact).
+    // KHANDAQ (TF 143033): a plain bar item with its name as the title, no longer a button as a custom view. From iOS 26
+    // a navigation bar moves the items it has no room for into a menu behind "⋯", which shows an item by its title and
+    // image and cannot show a custom view; the bar gives its own items the Large Content Viewer from the same title
+    // and image.
+    static func makeCircleNavButton(theme: Theme, image: UIImage?, title: String, target: Any?, action: Selector,
+                                    tint: UIColor? = nil) -> UIBarButtonItem {
+        let item = UIBarButtonItem(image: image, style: .plain, target: target, action: action)
+        item.title = title
+        item.accessibilityLabel = title
+        item.tintColor = tint ?? theme.colorForType(.LinkText)
+        return item
     }
 
-    static func makeCircleNavButton(theme: Theme, systemImage: String, fallback: UIImage?, target: Any?, action: Selector) -> UIBarButtonItem {
+    static func makeCircleNavButton(theme: Theme, systemImage: String, fallback: UIImage?, title: String, target: Any?,
+                                    action: Selector) -> UIBarButtonItem {
         var image = fallback
         if #available(iOS 13.0, *) {
             // KHANDAQ (#G9): 17pt medium reads crisper/lighter than 16pt semibold in the soft circle.
             let config = UIImage.SymbolConfiguration(pointSize: 17.0, weight: .medium)
             image = UIImage(systemName: systemImage, withConfiguration: config) ?? fallback
         }
-        return makeCircleNavButton(theme: theme, image: image, target: target, action: action)
+        return makeCircleNavButton(theme: theme, image: image, title: title, target: target, action: action)
     }
 
     /// Resizable grey capsule used as a bar-button background image; lets a SYSTEM bar button (e.g.

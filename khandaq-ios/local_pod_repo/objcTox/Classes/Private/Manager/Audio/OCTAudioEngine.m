@@ -5,7 +5,14 @@
 #import "OCTAudioEngine+Private.h"
 #import "OCTToxAV+Private.h"
 #import "OCTAudioQueue.h"
+#import "OCTCallAudioPlayout.h"
+#import "OCTCallAudioRateConverter.h"
+#import "OCTCallAudioSender.h"
+#import "OCTCallMediaStats.h"
 #import "OCTLogging.h"
+#if DEBUG
+#import "OCTVideoEngine.h"
+#endif
 
 @import AVFoundation;
 @import AudioToolbox;
@@ -18,40 +25,38 @@
 // fallback (VPIO start failure) and as a user-visible escape hatch: set this NSUserDefaults key
 // to YES (Settings → Advanced) to force the legacy engine.
 NSString *const kOCTCallAudioVPIODisabledKey = @"KhandaqCallAudioVPIODisabled";
+// KHANDAQ (calls, CALL-05): Automatic microphone level of Settings > Calls, on unless this is YES; the voice processing
+// unit's AGC was always on, with no row of its own.
+static NSString *const kOCTCallAudioAGCDisabledKey = @"KhandaqCallAudioAGCDisabled";
 
-// toxav accepts only 8/12/16/24/48 kHz; the VPIO unit runs at the session rate (usually 48 kHz,
-// but e.g. 44.1 kHz hardware or 16 kHz Bluetooth HFP happen) — resample mic chunks to 48 kHz
-// whenever the unit rate is not toxav-legal.
+// toxav accepts only 8/12/16/24/48 kHz.
 static BOOL OCTIsToxLegalRate(double rate)
 {
     return (rate == 8000.0) || (rate == 12000.0) || (rate == 16000.0) || (rate == 24000.0) || (rate == 48000.0);
 }
 
-// Plain linear interpolation; quality is fine for voice and it has no state/latency.
-static int32_t OCTLinearResampleMono(const SInt16 *src, int32_t srcFrames, double srcRate,
-                                     SInt16 *dst, int32_t dstCapacity, double dstRate)
-{
-    if ((srcFrames <= 0) || (srcRate <= 0) || (dstRate <= 0)) {
-        return 0;
-    }
-    int32_t dstFrames = (int32_t)((double)srcFrames * dstRate / srcRate);
-    if (dstFrames > dstCapacity) {
-        dstFrames = dstCapacity;
-    }
-    for (int32_t i = 0; i < dstFrames; i++) {
-        double srcPos = (double)i * srcRate / dstRate;
-        int32_t idx = (int32_t)srcPos;
-        double frac = srcPos - idx;
-        SInt16 a = src[(idx < srcFrames) ? idx : (srcFrames - 1)];
-        SInt16 b = src[(idx + 1 < srcFrames) ? (idx + 1) : (srcFrames - 1)];
-        dst[i] = (SInt16)((1.0 - frac) * a + frac * b);
-    }
-    return dstFrames;
-}
+// KHANDAQ (calls, 30.11): the client format of the unit, whatever the route. VoiceProcessingIO converts it to and from
+// the hardware rate (44.1 kHz, Bluetooth HFP at 16 or 8 kHz) with its own filters. The unit used to run at the
+// session rate, and the call resampled to and from it itself, with straight-line interpolation and no filter: on a
+// Bluetooth headset a full-band stream folded back over the voice.
+static const double kOCTVoiceClientRate = 48000.0;
 
 @interface OCTVoiceUnitIO : NSObject
 
-@property (copy, nonatomic) void (^sendDataBlock)(void *, OCTToxAVSampleCount, OCTToxAVSampleRate, OCTToxAVChannels);
+// KHANDAQ (calls, 30.11): the client rate for the unit: 48 kHz first, then the session rate, only when toxav takes it as
+// it is. `trySet` sets the client format at a rate and says whether the unit took it. 0 when it took none: the unit
+// does not start and the call falls back to the AudioQueue engine.
++ (double)clientRateForSessionRate:(double)sessionRate tryingEach:(OSStatus (^)(double rate))trySet;
+
+// KHANDAQ (calls, CALL-05): the unit's AGC, 1 or 0, as Automatic microphone level says.
++ (UInt32)automaticLevel;
+
+// What is queued for the speaker (for the tests).
+@property (nonatomic, strong, readonly) OCTCallAudioPlayout *playout;
+
+// KHANDAQ (calls, 30.11): hands one 20 ms chunk of the microphone to toxav. Called on the queue of the
+// OCTCallAudioSender, never on the audio IO thread, at a toxav-legal rate.
+@property (copy, nonatomic) OCTCallAudioSendBlock sendDataBlock;
 @property (assign, nonatomic, readonly) BOOL running;
 
 - (BOOL)begin:(NSError **)error;
@@ -66,13 +71,18 @@ static int32_t OCTLinearResampleMono(const SInt16 *src, int32_t srcFrames, doubl
 @implementation OCTVoiceUnitIO
 {
     AudioUnit _unit;
-    TPCircularBuffer _micBuffer;      // mic (render thread) → tox chunks
-    TPCircularBuffer _speakerBuffer;  // tox thread → speaker render callback
+    OCTCallAudioSender *_sender;      // the mic (IO thread) to toxav, in 20 ms chunks on the sender's queue
+    OCTCallAudioPlayout *_playout;    // toxav's thread to the speaker's render callback, its depth held at a target
     double _unitRate;
     BOOL _unitCreated;
     SInt16 *_renderScratch;           // input-callback pull target
-    SInt16 *_chunkScratch;            // 20ms chunk + resample staging
     int32_t _renderScratchFrames;
+    OCTCallAudioRateConverter *_incomingConverter;  // toxav's thread only: a stream at another rate than the unit's
+}
+
++ (UInt32)automaticLevel
+{
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kOCTCallAudioAGCDisabledKey] ? 0 : 1;
 }
 
 @synthesize running = _running;
@@ -85,21 +95,18 @@ static const int32_t kOCTVoiceScratchFrames = 8192;
     if (! self) {
         return nil;
     }
-    TPCircularBufferInit(&_micBuffer, kBufferLength);
-    TPCircularBufferInit(&_speakerBuffer, kBufferLength);
+    // One for the life of the unit IO: the producer (toxav's thread) holds no lock to read it. startUnit resets it.
+    _unitRate = kOCTVoiceClientRate;  // until begin: the rate the unit is asked to run at
+    _playout = [[OCTCallAudioPlayout alloc] initWithSampleRate:_unitRate stats:[OCTCallMediaStats sharedStats]];
     _renderScratchFrames = kOCTVoiceScratchFrames;
     _renderScratch = malloc(sizeof(SInt16) * kOCTVoiceScratchFrames);
-    _chunkScratch = malloc(sizeof(SInt16) * kOCTVoiceScratchFrames);
     return self;
 }
 
 - (void)dealloc
 {
     [self stop];
-    TPCircularBufferCleanup(&_micBuffer);
-    TPCircularBufferCleanup(&_speakerBuffer);
     free(_renderScratch);
-    free(_chunkScratch);
 }
 
 // Speaker: pull PCM queued by provideIncomingPCM; zero-fill on underrun (silence, not garbage).
@@ -111,30 +118,24 @@ static OSStatus OCTVoiceRenderOutput(void *inRefCon,
                                      AudioBufferList *ioData)
 {
     OCTVoiceUnitIO *__unsafe_unretained io = (__bridge OCTVoiceUnitIO *)inRefCon;
+    OCTCallAudioPlayout *__unsafe_unretained playout = io->_playout;
 
     for (UInt32 b = 0; b < ioData->mNumberBuffers; b++) {
         uint8_t *target = ioData->mBuffers[b].mData;
         UInt32 wanted = ioData->mBuffers[b].mDataByteSize;
+        UInt32 frames = wanted / (UInt32)sizeof(SInt16);
 
-        int32_t availableBytes = 0;
-        void *tail = TPCircularBufferTail(&io->_speakerBuffer, &availableBytes);
-
-        UInt32 cpy = 0;
-        if (tail && (availableBytes > 0)) {
-            cpy = MIN((UInt32)availableBytes, wanted);
-            memcpy(target, tail, cpy);
-            TPCircularBufferConsume(&io->_speakerBuffer, (int32_t)cpy);
-        }
-        if (cpy < wanted) {
-            memset(target + cpy, 0, wanted - cpy);
+        OCTCallAudioPlayoutRender(playout, (SInt16 *)target, frames);
+        if (frames * (UInt32)sizeof(SInt16) < wanted) {
+            target[wanted - 1] = 0;
         }
     }
 
     return noErr;
 }
 
-// Mic: render the hardware input into scratch, buffer it, then hand 20ms chunks to toxav
-// (resampled to 48 kHz when the unit runs at a rate toxav does not accept).
+// Mic: render the hardware input into scratch and push it to the sender. KHANDAQ (calls, 30.11): that is all the
+// real-time thread does; the 20 ms chunks, the Opus encoding and toxav's locks are on the sender's queue.
 static OSStatus OCTVoiceInputAvailable(void *inRefCon,
                                        AudioUnitRenderActionFlags *ioActionFlags,
                                        const AudioTimeStamp *inTimeStamp,
@@ -159,43 +160,9 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
         return status;
     }
 
-    TPCircularBufferProduceBytes(&io->_micBuffer, abl.mBuffers[0].mData, abl.mBuffers[0].mDataByteSize);
-
-    double rate = io->_unitRate;
-    int32_t chunkFrames = (int32_t)(rate / 50.0);   // 20ms — a toxav-legal frame duration
-    int32_t chunkBytes = chunkFrames * (int32_t)sizeof(SInt16);
-    if (chunkBytes <= 0) {
-        return noErr;
-    }
-
-    int32_t availableBytes = 0;
-    SInt16 *tail = TPCircularBufferTail(&io->_micBuffer, &availableBytes);
-
-    while (tail && (availableBytes >= chunkBytes)) {
-        void (^send)(void *, OCTToxAVSampleCount, OCTToxAVSampleRate, OCTToxAVChannels) = io->_sendDataBlock;
-        if (send) {
-            if (OCTIsToxLegalRate(rate)) {
-                send(tail, (OCTToxAVSampleCount)chunkFrames, (OCTToxAVSampleRate)rate, 1);
-            }
-            else {
-                int32_t out = OCTLinearResampleMono(tail, chunkFrames, rate,
-                                                    io->_chunkScratch, kOCTVoiceScratchFrames, 48000.0);
-                if (out == 960) {
-                    send(io->_chunkScratch, 960, 48000, 1);
-                }
-                else if (out > 0) {
-                    // Rounded resample output — pad to the exact 20ms frame toxav expects.
-                    while (out < 960) {
-                        io->_chunkScratch[out] = io->_chunkScratch[out - 1];
-                        out++;
-                    }
-                    send(io->_chunkScratch, 960, 48000, 1);
-                }
-            }
-        }
-        TPCircularBufferConsume(&io->_micBuffer, chunkBytes);
-        tail = TPCircularBufferTail(&io->_micBuffer, &availableBytes);
-    }
+    // The sender is replaced only while the unit is stopped, so no reference is taken here (no retain on this thread).
+    OCTCallAudioSender *__unsafe_unretained sender = io->_sender;
+    OCTCallAudioSenderPush(sender, abl.mBuffers[0].mData, abl.mBuffers[0].mDataByteSize / (UInt32)sizeof(SInt16));
 
     return noErr;
 }
@@ -255,33 +222,55 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
         return [self failBegin:error status:status stage:@"enable-output"];
     }
 
-    _unitRate = [AVAudioSession sharedInstance].sampleRate;
-    if (_unitRate <= 0) {
-        _unitRate = kDefaultSampleRate;
-    }
-
-    AudioStreamBasicDescription fmt;
-    memset(&fmt, 0, sizeof(fmt));
-    fmt.mSampleRate = _unitRate;
-    fmt.mFormatID = kAudioFormatLinearPCM;
-    fmt.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
-    fmt.mChannelsPerFrame = 1;
-    fmt.mBytesPerFrame = sizeof(SInt16);
-    fmt.mBitsPerChannel = 8 * sizeof(SInt16);
-    fmt.mFramesPerPacket = 1;
-    fmt.mBytesPerPacket = sizeof(SInt16);
-
     // Client format on both app-facing scopes; the unit converts to/from the hardware format.
-    status = AudioUnitSetProperty(_unit, kAudioUnitProperty_StreamFormat,
-                                  kAudioUnitScope_Output, 1, &fmt, sizeof(fmt));
-    if (status != noErr) {
-        return [self failBegin:error status:status stage:@"format-input"];
+    double sessionRate = [AVAudioSession sharedInstance].sampleRate;
+    AudioUnit unit = _unit;
+    __block OSStatus formatStatus = noErr;
+    __block NSString *formatStage = @"format";
+    double clientRate = [OCTVoiceUnitIO clientRateForSessionRate:sessionRate tryingEach:^OSStatus (double rate) {
+        AudioStreamBasicDescription fmt;
+        memset(&fmt, 0, sizeof(fmt));
+        fmt.mSampleRate = rate;
+        fmt.mFormatID = kAudioFormatLinearPCM;
+        fmt.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+        fmt.mChannelsPerFrame = 1;
+        fmt.mBytesPerFrame = sizeof(SInt16);
+        fmt.mBitsPerChannel = 8 * sizeof(SInt16);
+        fmt.mFramesPerPacket = 1;
+        fmt.mBytesPerPacket = sizeof(SInt16);
+
+        formatStage = @"format-input";
+        formatStatus = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat,
+                                            kAudioUnitScope_Output, 1, &fmt, sizeof(fmt));
+        if (formatStatus == noErr) {
+            formatStage = @"format-output";
+            formatStatus = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat,
+                                                kAudioUnitScope_Input, 0, &fmt, sizeof(fmt));
+        }
+        if (formatStatus != noErr) {
+            OCTLogWarn(@"VPIO refused a %.0f Hz client format at %@: %d", rate, formatStage, (int)formatStatus);
+        }
+        return formatStatus;
+    }];
+    if (clientRate <= 0) {
+        return [self failBegin:error status:((formatStatus != noErr) ? formatStatus : -1) stage:formatStage];
     }
-    status = AudioUnitSetProperty(_unit, kAudioUnitProperty_StreamFormat,
-                                  kAudioUnitScope_Input, 0, &fmt, sizeof(fmt));
-    if (status != noErr) {
-        return [self failBegin:error status:status stage:@"format-output"];
-    }
+    _unitRate = clientRate;
+
+    // KHANDAQ (calls, 30.11): what was queued for the speaker an interruption ago is not played now, and the new unit
+    // may run at another rate.
+    [_playout resetWithSampleRate:_unitRate];
+
+    // A new unit gets a new sender: what the old one still held (an interruption ago) is not sent. The unit's rate is
+    // one toxav takes, so the chunks go as they are.
+    OCTCallAudioSendBlock send = self.sendDataBlock ?: ^OCTCallMediaSendResult (const SInt16 *pcm, int32_t frames,
+                                                                                double rate) {
+        return OCTCallMediaSendResultSkipped;
+    };
+    [_sender stop];
+    _sender = [[OCTCallAudioSender alloc] initWithSampleRate:_unitRate
+                                                       stats:[OCTCallMediaStats sharedStats]
+                                                   sendBlock:send];
 
     AURenderCallbackStruct renderCallback;
     renderCallback.inputProc = OCTVoiceRenderOutput;
@@ -301,8 +290,9 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
         return [self failBegin:error status:status stage:@"input-callback"];
     }
 
-    // AGC directly addresses the "very quiet call" complaint; ignore failure (older devices).
-    UInt32 agc = 1;
+    // AGC directly addresses the "very quiet call" complaint; ignore failure (older devices). KHANDAQ (calls,
+    // CALL-05): it follows Automatic microphone level of Settings > Calls, read as the call starts.
+    UInt32 agc = [OCTVoiceUnitIO automaticLevel];
     AudioUnitSetProperty(_unit, kAUVoiceIOProperty_VoiceProcessingEnableAGC,
                          kAudioUnitScope_Global, 1, &agc, sizeof(agc));
 
@@ -317,7 +307,7 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
         return [self failBegin:error status:status stage:@"start"];
     }
 
-    OCTLogInfo(@"VPIO call audio started (unit rate %.0f Hz)", _unitRate);
+    OCTLogInfo(@"VPIO call audio started (client format %.0f Hz, session %.0f Hz)", _unitRate, sessionRate);
     _running = YES;
     return YES;
 }
@@ -344,7 +334,25 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
     // Unregister first so no interruption/reset notification can restart the unit during teardown.
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self disposeUnit];
+    [_sender stop];
+    _sender = nil;
     _running = NO;
+}
+
+- (OCTCallAudioPlayout *)playout
+{
+    return _playout;
+}
+
++ (double)clientRateForSessionRate:(double)sessionRate tryingEach:(OSStatus (^)(double rate))trySet
+{
+    if (trySet(kOCTVoiceClientRate) == noErr) {
+        return kOCTVoiceClientRate;
+    }
+    if ((sessionRate != kOCTVoiceClientRate) && OCTIsToxLegalRate(sessionRate) && (trySet(sessionRate) == noErr)) {
+        return sessionRate;
+    }
+    return 0;
 }
 
 // Tears down the AudioUnit but keeps the object + ring buffers alive (used by stop and restartUnit).
@@ -419,15 +427,32 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
         }
     }
 
-    if ((double)sampleRate == _unitRate) {
-        TPCircularBufferProduceBytes(&_speakerBuffer, mono, frames * (int32_t)sizeof(SInt16));
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    const double unitRate = _unitRate;
+    if ((double)sampleRate == unitRate) {
+        [_playout enqueuePCM:mono frames:frames at:now];
+        return;
     }
-    else {
-        SInt16 resampled[kMaxIncomingFrames];
-        int32_t out = OCTLinearResampleMono(mono, frames, (double)sampleRate,
-                                            resampled, kMaxIncomingFrames, _unitRate);
+
+    // KHANDAQ (calls, 30.11): a stream at another rate than the unit's (the other side sends 16 or 24 kHz, or the unit
+    // took the session rate) goes through AVAudioConverter, kept from frame to frame so its filter runs on across them.
+    OCTCallAudioRateConverter *converter = _incomingConverter;
+    if ((converter == nil) || (converter.inputRate != (double)sampleRate) || (converter.outputRate != unitRate)) {
+        converter = [[OCTCallAudioRateConverter alloc] initWithInputRate:(double)sampleRate outputRate:unitRate];
+        _incomingConverter = converter;
+        if (converter == nil) {
+            return;
+        }
+    }
+    // In pieces whose output fits `converted` (outputCapacityForFrames keeps 256 samples of room for the filter):
+    // nothing is cut off, whatever the two rates.
+    SInt16 converted[kMaxIncomingFrames];
+    const int32_t piece = MAX(1, (int32_t)floor((double)(kMaxIncomingFrames - 256) * (double)sampleRate / unitRate) - 1);
+    for (int32_t offset = 0; offset < frames; offset += piece) {
+        const int32_t take = MIN(piece, frames - offset);
+        int32_t out = [converter convert:mono + offset frames:take into:converted capacity:kMaxIncomingFrames];
         if (out > 0) {
-            TPCircularBufferProduceBytes(&_speakerBuffer, resampled, out * (int32_t)sizeof(SInt16));
+            [_playout enqueuePCM:converted frames:out at:now];
         }
     }
 }
@@ -448,10 +473,19 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
 // object alive across the call. Every read below takes a local strong ref before use.
 @property (atomic, strong) OCTVoiceUnitIO *voiceIO;
 #endif
+#if DEBUG
+// KHANDAQ (task 33): the silence a walk sends in place of the microphone (OCTVideoEngine qaCallMediaOn); set and cleared
+// on the main thread, read by isAudioRunning from any thread.
+@property (atomic, strong) dispatch_source_t qaSilenceTimer;
+#endif
 
 @end
 
 @implementation OCTAudioEngine
+
+// The AudioQueue fallback sends from the queue's callback thread, which may wait this long for a busy toxav.
+static const NSUInteger kOCTAudioQueueSendAttempts = 4;
+static const useconds_t kOCTAudioQueueSendRetryPauseUs = 500;
 
 #pragma mark - LifeCycle
 - (instancetype)init
@@ -515,12 +549,14 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
         : AVAudioSessionPortOverrideNone;
 
     // KHANDAQ: a speaker toggle must be a *pure* output-port override. We previously also
-    // re-applied setMode: on every toggle ("keep the active call mode"), but the audio path
-    // here is a software AudioQueue (no VoiceProcessingIO/AEC unit whose mode actually matters),
-    // and OCTAudioQueue does NOT observe route-change/interruption notifications — so the extra
-    // setMode: reconfiguration tore down the still-running input and output queues on rapid
-    // toggles, leaving the mic and speaker both dead after a couple of taps mid-call.
-    // overrideOutputAudioPort: alone reroutes output without disturbing the live queues.
+    // re-applied setMode: on every toggle ("keep the active call mode"). The call audio ran on
+    // software AudioQueues then; they remain the fallback when the VoiceProcessingIO unit
+    // (OCTVoiceUnitIO, the engine since #112/#166) cannot start or is switched off in
+    // Settings > Calls, and OCTAudioQueue does NOT observe route-change/interruption
+    // notifications, so the extra setMode: reconfiguration tore down the still-running input
+    // and output queues on rapid toggles, leaving the mic and speaker both dead after a couple
+    // of taps mid-call. overrideOutputAudioPort: alone reroutes output without disturbing either
+    // engine.
     return [session overrideOutputAudioPort:override error:error];
 }
 
@@ -599,6 +635,12 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
               reconfigureSession:(BOOL)reconfigureSession
                            error:(NSError **)error
 {
+#if DEBUG
+    if ([OCTVideoEngine qaCallMediaOn]) {
+        [self qaStartSilence];
+        return YES;
+    }
+#endif
 #if TARGET_OS_IPHONE
     if (! [self ensureRecordPermission:error]) {
         OCTLogError(@"Cannot start audio flow without microphone permission: %@", error ? *error : nil);
@@ -621,21 +663,18 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
         OCTVoiceUnitIO *voiceIO = [[OCTVoiceUnitIO alloc] init];
 
         OCTAudioEngine *__weak welfVoice = self;
-        voiceIO.sendDataBlock = ^(void *data, OCTToxAVSampleCount samples, OCTToxAVSampleRate rate, OCTToxAVChannels channelCount) {
+        voiceIO.sendDataBlock = ^OCTCallMediaSendResult (const SInt16 *pcm, int32_t frames, double rate) {
             OCTAudioEngine *aoi = welfVoice;
 
-            if (aoi.enableMicrophone) {
-                NSError *sendError = nil;
-                [aoi.toxav sendAudioFrame:data
-                              sampleCount:samples
-                                 channels:channelCount
-                               sampleRate:rate
-                                 toFriend:aoi.friendNumber
-                                    error:&sendError];
-                if (sendError) {
-                    OCTLogVerbose(@"sendAudioFrame to friend %u failed: %@", aoi.friendNumber, sendError);
-                }
+            if (! aoi.enableMicrophone) {
+                return OCTCallMediaSendResultSkipped;
             }
+            // On the sender's queue; the sender retries a busy toxav and counts the outcome.
+            return [aoi.toxav trySendAudioFrame:pcm
+                                    sampleCount:(OCTToxAVSampleCount)frames
+                                       channels:1
+                                     sampleRate:(OCTToxAVSampleRate)rate
+                                       toFriend:aoi.friendNumber];
         };
 
         NSError *voiceError = nil;
@@ -660,15 +699,31 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
 
         if (aoi.enableMicrophone) {
             // TOXAUDIO: -outgoing-audio-
-            NSError *sendError = nil;
-            [aoi.toxav sendAudioFrame:data
-                          sampleCount:samples
-                             channels:channelCount
-                           sampleRate:rate
-                             toFriend:aoi.friendNumber
-                                error:&sendError];
-            if (sendError) {
-                OCTLogVerbose(@"sendAudioFrame to friend %u failed: %@", aoi.friendNumber, sendError);
+            // KHANDAQ (calls, 30.11): the AudioQueue callback thread may wait a moment, so a busy toxav gets the
+            // chunk again instead of losing it; what still fails is counted for the call log.
+            OCTToxAV *toxav = aoi.toxav;
+            OCTToxFriendNumber friendNumber = aoi.friendNumber;
+            __block OCTCallMediaSendResult result = OCTCallMediaSendResultFailed;
+            NSUInteger attempts = [OCTToxAV attemptWhileBusy:^BOOL {
+                result = [toxav trySendAudioFrame:data
+                                      sampleCount:samples
+                                         channels:channelCount
+                                       sampleRate:rate
+                                         toFriend:friendNumber];
+                return result == OCTCallMediaSendResultBusy;
+            } maxAttempts:kOCTAudioQueueSendAttempts pauseMicroseconds:kOCTAudioQueueSendRetryPauseUs];
+            OCTCallMediaStats *stats = [OCTCallMediaStats sharedStats];
+            if (result == OCTCallMediaSendResultSent) {
+                OCTCallMediaStatsAdd(stats, OCTCallMediaCounterAudioSent, 1);
+                if (attempts > 1) {
+                    OCTCallMediaStatsAdd(stats, OCTCallMediaCounterAudioSentAfterBusy, 1);
+                }
+            }
+            else if (result == OCTCallMediaSendResultBusy) {
+                OCTCallMediaStatsAdd(stats, OCTCallMediaCounterAudioDroppedBusy, 1);
+            }
+            else {
+                OCTCallMediaStatsAdd(stats, OCTCallMediaCounterAudioFailed, 1);
             }
         }
     };
@@ -686,6 +741,12 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
 
 - (BOOL)stopAudioFlow:(NSError **)error
 {
+#if DEBUG
+    if ([OCTVideoEngine qaCallMediaOn]) {
+        [self qaStopSilence];
+        return YES;
+    }
+#endif
 #if TARGET_OS_IPHONE
     if (self.voiceIO) {
         [self.voiceIO stop];
@@ -714,6 +775,13 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
 
 - (void)provideAudioFrames:(OCTToxAVPCMData *)pcm sampleCount:(OCTToxAVSampleCount)sampleCount channels:(OCTToxAVChannels)channels sampleRate:(OCTToxAVSampleRate)sampleRate fromFriend:(OCTToxFriendNumber)friendNumber
 {
+#if DEBUG
+    if ([OCTVideoEngine qaCallMediaOn]) {
+        // Counted for the call log as the playout counts it, and played nowhere.
+        OCTCallMediaStatsAdd([OCTCallMediaStats sharedStats], OCTCallMediaCounterAudioReceived, 1);
+        return;
+    }
+#endif
 #if TARGET_OS_IPHONE
     OCTVoiceUnitIO *io = self.voiceIO; // atomic getter → strong ref, safe against concurrent stop
     if (io) {
@@ -746,6 +814,11 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
 
 - (BOOL)isAudioRunning:(NSError **)error
 {
+#if DEBUG
+    if ([OCTVideoEngine qaCallMediaOn]) {
+        return self.qaSilenceTimer != nil;
+    }
+#endif
 #if TARGET_OS_IPHONE
     OCTVoiceUnitIO *io = self.voiceIO;
     if (io) {
@@ -754,6 +827,59 @@ static OSStatus OCTVoiceInputAvailable(void *inRefCon,
 #endif
     return self.inputQueue.running && self.outputQueue.running;
 }
+
+#if DEBUG
+#pragma mark - KHANDAQ (task 33) the silence of a walk, Debug builds only
+
+/// 20 ms of silence at 48 kHz, mono, every 20 ms while the microphone is on, counted as the microphone's would be; no
+/// audio unit, queue or session is touched.
+- (void)qaStartSilence
+{
+    if (self.qaSilenceTimer) {
+        return;
+    }
+    dispatch_queue_t queue = dispatch_queue_create("me.dvor.objcTox.OCTAudioEngine.qaSilence", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), 20 * NSEC_PER_MSEC, NSEC_PER_MSEC);
+    __weak OCTAudioEngine *weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        static OCTToxAVPCMData silence[960];
+        OCTAudioEngine *engine = weakSelf;
+        if (! engine.enableMicrophone) {
+            return;
+        }
+        OCTCallMediaSendResult result = [engine.toxav trySendAudioFrame:silence
+                                                            sampleCount:960
+                                                               channels:1
+                                                             sampleRate:48000
+                                                               toFriend:engine.friendNumber];
+        OCTCallMediaStats *stats = [OCTCallMediaStats sharedStats];
+        if (result == OCTCallMediaSendResultSent) {
+            OCTCallMediaStatsAdd(stats, OCTCallMediaCounterAudioSent, 1);
+        }
+        else if (result == OCTCallMediaSendResultBusy) {
+            OCTCallMediaStatsAdd(stats, OCTCallMediaCounterAudioDroppedBusy, 1);
+        }
+        else {
+            OCTCallMediaStatsAdd(stats, OCTCallMediaCounterAudioFailed, 1);
+        }
+    });
+    self.qaSilenceTimer = timer;
+    dispatch_resume(timer);
+    OCTLogInfo(@"QA call media: silence in place of the microphone");
+}
+
+- (void)qaStopSilence
+{
+    dispatch_source_t timer = self.qaSilenceTimer;
+    if (! timer) {
+        return;
+    }
+    dispatch_source_cancel(timer);
+    self.qaSilenceTimer = nil;
+    OCTLogInfo(@"QA call media: silence stops");
+}
+#endif
 
 - (void)makeQueues:(NSError **)error
 {

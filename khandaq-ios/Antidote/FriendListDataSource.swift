@@ -38,6 +38,8 @@ class FriendListDataSource: NSObject {
 
     fileprivate var requestsToken: RLMNotificationToken?
     fileprivate var friendsToken: RLMNotificationToken?
+    fileprivate var ownNodeObserver: NSObjectProtocol?
+    fileprivate var onlineSeenObserver: NSObjectProtocol?
 
     /// In case if requests is nil friend requests won't be shown.
     init(theme: Theme, friends: Results<OCTFriend>, requests: Results<OCTFriendRequest>? = nil) {
@@ -49,11 +51,27 @@ class FriendListDataSource: NSObject {
         super.init()
 
         addNotificationBlocks()
+        // KHANDAQ (PRS-01): the rows say nothing of the contacts' presence while our own node is not online.
+        ownNodeObserver = NotificationCenter.default.addObserver(forName: AirSelfNetwork.didChange, object: nil,
+                                                                 queue: .main) { [weak self] _ in
+            self?.delegate?.friendListDataSourceReloadTable()
+        }
+        // KHANDAQ (PRS-02): your setting changed: the rows show presence the new way.
+        onlineSeenObserver = NotificationCenter.default.addObserver(forName: OnlineSeenNow.didChange, object: nil,
+                                                                    queue: .main) { [weak self] _ in
+            self?.delegate?.friendListDataSourceReloadTable()
+        }
     }
 
     deinit {
         requestsToken?.invalidate()
         friendsToken?.invalidate()
+        if let observer = ownNodeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = onlineSeenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     func numberOfSections() -> Int {
@@ -98,16 +116,20 @@ class FriendListDataSource: NSObject {
                     model.avatar = UIImage(data: data)
                 }
                 else {
-                    model.avatar = avatarManager.avatarFromString(friend.nickname, diameter: CGFloat(FriendListCell.Constants.AvatarSize))
+                    model.avatar = avatarManager.avatarFromString(friend.displayName, diameter: CGFloat(FriendListCell.Constants.AvatarSize))
                 }
-                model.topText = friend.nickname
+                model.topText = friend.displayName
 
                 model.status = UserStatus(connectionStatus: friend.connectionStatus, userStatus: friend.status)
                 model.connectionstatus = ConnectionStatus(connectionStatus: friend.connectionStatus)
                 model.hideStatus = true
 
-                let presence = FriendPresenceFormatter.presence(for: friend)
-                model.accessibilityLabel = friend.nickname
+                // KHANDAQ (PRS-01, docs/DESIGN-online-badge.md section 3): while our own node is not online nothing of
+                // the others is known: no dot and no word of presence.
+                let presence = AirSelfNetwork.state.isOnline
+                    ? FriendPresenceFormatter.presence(for: friend)
+                    : FriendPresence(text: "", isOnline: false)
+                model.accessibilityLabel = friend.displayName
                 model.accessibilityValue = presence.text
                 model.bottomText = presence.text
                 model.presenceIsOnline = presence.isOnline

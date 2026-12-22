@@ -1,5 +1,6 @@
 package com.zoffcc.applications.trifa;
 
+import java.io.File;
 import java.util.List;
 import java.util.Locale;
 
@@ -42,6 +43,8 @@ final class KhandaqCommunity
      * a mute the person makes from now on stays.
      */
     static final String MARK_SOUND_RESTORED = "community.soundRestored";
+    /** KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 7): Got it on the card at the top of the Community's chat. */
+    static final String MARK_HINT_SEEN = "community.hintSeen";
 
     /**
      * The pause before the app asks a full Community again (SPEC-community: "a client whose join fails because the
@@ -68,16 +71,24 @@ final class KhandaqCommunity
 
         void setLeft();
 
-        boolean keptMuted();
+        /**
+         * KHANDAQ (sounds v2, 30.11): the group's muted_until the profile keeps (MARK_MUTED), 0 for none. A mark of
+         * an earlier version (MARK_SET) is FOREVER.
+         */
+        long keptMutedUntil();
 
-        void keepMuted(boolean muted);
+        /** Keeps a muted_until; 0 forgets it. FOREVER is kept as MARK_SET, which earlier versions read. */
+        void keepMutedUntil(long mutedUntil);
 
         /** KHANDAQ (0.2.60): whether restoreSoundOnce ran for the profile (MARK_SOUND_RESTORED). */
         boolean soundRestored();
 
         void setSoundRestored();
 
-        /** KHANDAQ (0.2.60): turns the notifications of the group with this chat id on, as its own switch does. */
+        /**
+         * KHANDAQ (0.2.60): turns the notifications of the group with this chat id on, as its own switch does.
+         * KHANDAQ (sounds v2, 30.11): only a mute for good; a mute for a time only the person sets and lifts.
+         */
         void unmute(String chatId);
     }
 
@@ -168,6 +179,41 @@ final class KhandaqCommunity
     }
 
     /**
+     * KHANDAQ (QA, 05.12.2026): the file in the app's own files that keeps a test profile of a debug build out of
+     * Khandaq Community, as KHANDAQ_QA_NO_COMMUNITY does on the desktop (#788). A test with two clients or with the
+     * demo bot puts it there before the profile first goes online: adb shell run-as (debug builds only) with
+     * touch files/qa-no-community.
+     */
+    static final String QA_NO_COMMUNITY_FILE = "qa-no-community";
+
+    /**
+     * KHANDAQ (07.12.2026, task 24): the file in the app's own files that lets a test profile of a debug build join
+     * Khandaq Community by itself: adb shell run-as with touch files/qa-join-community. A debug build without it stays
+     * out: a build made before QA_NO_COMMUNITY_FILE existed, run on an emulator, joined the real Community with a test
+     * profile, and a test that forgets the file must not do it again.
+     */
+    static final String QA_JOIN_COMMUNITY_FILE = "qa-join-community";
+
+    /**
+     * Whether the profile joins nothing by itself and marks nothing: a debug build stays out unless
+     * QA_JOIN_COMMUNITY_FILE asks it in, and QA_NO_COMMUNITY_FILE keeps it out whatever else is there. Only a debug
+     * build looks at the files, so a release build joins as it always has, and nothing a person installs reads them.
+     */
+    static boolean qaKeepsOut(final boolean debugBuild, final File filesDir)
+    {
+        if (!debugBuild)
+        {
+            return false;
+        }
+        if (filesDir == null)
+        {
+            return true;
+        }
+        return new File(filesDir, QA_NO_COMMUNITY_FILE).isFile()
+               || !new File(filesDir, QA_JOIN_COMMUNITY_FILE).isFile();
+    }
+
+    /**
      * Whether to join it now: our node is connected, the profile never joined it by itself before (autoJoinDone)
      * nor left it (left), and it is not in it already, by hand or from an earlier join.
      */
@@ -218,10 +264,11 @@ final class KhandaqCommunity
             return false;
         }
         boolean unmuted = false;
-        if (!store.left() && store.keptMuted())
+        // KHANDAQ (sounds v2, 30.11): only a mute for good, the kind the auto-join left; never one for a time.
+        if (!store.left() && ChatMute.isForever(store.keptMutedUntil()))
         {
             store.unmute(CHAT_ID);
-            store.keepMuted(false);
+            store.keepMutedUntil(0L);
             unmuted = true;
         }
         store.setSoundRestored();
@@ -263,11 +310,11 @@ final class KhandaqCommunity
      */
     static boolean noteRowDeleted(final Store store, final String groupId)
     {
-        if (!isCommunity(groupId) || !store.keptMuted())
+        if (!isCommunity(groupId) || (store.keptMutedUntil() == 0L))
         {
             return false;
         }
-        store.keepMuted(false);
+        store.keepMutedUntil(0L);
         return true;
     }
 
@@ -279,22 +326,29 @@ final class KhandaqCommunity
      * and the person may have turned either since. A row made after the person deleted the group starts as every
      * group does: the delete forgets the switch (noteRowDeleted).
      */
-    static boolean mutesNewRow(final String groupId, final Store store)
+    static long mutesNewRow(final String groupId, final Store store, final long nowSec)
     {
-        return isCommunity(groupId) && store.keptMuted();
+        if (!isCommunity(groupId))
+        {
+            return 0L;
+        }
+        // KHANDAQ (sounds v2, 30.11): the row takes the kept muted_until; one that has run out applies nothing.
+        final long kept = store.keptMutedUntil();
+        return ChatMute.isMuted(kept, nowSec) ? kept : 0L;
     }
 
     /**
      * The person turned the notifications of a group off or on ({@code muted}): for Khandaq Community the profile
      * keeps it (mutesNewRow). True when that changed the store.
      */
-    static boolean noteSoundChoice(final Store store, final String groupId, final boolean muted)
+    static boolean noteSoundChoice(final Store store, final String groupId, final long mutedUntil)
     {
-        if (!isCommunity(groupId) || (store.keptMuted() == muted))
+        final long kept = Math.max(0L, mutedUntil);
+        if (!isCommunity(groupId) || (store.keptMutedUntil() == kept))
         {
             return false;
         }
-        store.keepMuted(muted);
+        store.keepMutedUntil(kept);
         return true;
     }
 
@@ -380,5 +434,75 @@ final class KhandaqCommunity
     static boolean fileComesByItself(final String groupId, final boolean settingAllows)
     {
         return settingAllows && !isCommunity(groupId);
+    }
+
+    /**
+     * KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 10): the chat id of a group of a test (the QA Community) that the card
+     * and the section of the dossier take for the Community, and nothing else does; set at the start of a debug build
+     * only, from files/qa-community (QaCommunityHook, src/debug), never by a release build. Null for none.
+     */
+    static volatile String qaChatId = null;
+
+    /**
+     * The chat id a value of the hook names, in upper case: only in a debug build ({@code debugBuild}), only 64
+     * hexadecimal digits in either case, with a space, a tab or a line break round them allowed; null for anything else.
+     */
+    static String qaCommunity(final boolean debugBuild, final String value)
+    {
+        if (!debugBuild || (value == null))
+        {
+            return null;
+        }
+        int from = 0;
+        int to = value.length();
+        while ((from < to) && (" \t\r\n".indexOf(value.charAt(from)) >= 0))
+        {
+            from++;
+        }
+        while ((to > from) && (" \t\r\n".indexOf(value.charAt(to - 1)) >= 0))
+        {
+            to--;
+        }
+        final String id = value.substring(from, to);
+        if (id.length() != PUBLIC_KEY_HEX_LENGTH)
+        {
+            return null;
+        }
+        for (int i = 0; i < id.length(); i++)
+        {
+            if ("0123456789abcdefABCDEF".indexOf(id.charAt(i)) < 0)
+            {
+                return null;
+            }
+        }
+        return id.toUpperCase(Locale.ROOT);
+    }
+
+    /** Whether a group explains itself with the card and the section: Khandaq Community, or the QA group {@code qa}. */
+    static boolean explainsItself(final String groupId, final String qa)
+    {
+        if (groupId == null)
+        {
+            return false;
+        }
+        return isCommunity(groupId) || ((qa != null) && qa.equalsIgnoreCase(groupId.trim()));
+    }
+
+    /** explainsItself for the group the hook of this run names. */
+    static boolean explainsItself(final String groupId)
+    {
+        return explainsItself(groupId, qaChatId);
+    }
+
+    /** The section of the dossier: while the profile is a member of a group that explains itself (docs section 2). */
+    static boolean showsSection(final boolean explains, final boolean member)
+    {
+        return explains && member;
+    }
+
+    /** The card at the top of the chat: as the section, until Got it ({@code seen}) (docs section 1). */
+    static boolean showsCard(final boolean explains, final boolean member, final boolean seen)
+    {
+        return showsSection(explains, member) && !seen;
     }
 }

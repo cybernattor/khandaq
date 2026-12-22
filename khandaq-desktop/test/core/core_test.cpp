@@ -27,9 +27,12 @@
 #include "mock/mockcoresettings.h"
 #include "src/core/khandaqlimits.h"
 #include "src/core/corefile.h"
+#include "src/model/air/airgroupsettings.h"
 #include "src/model/air/airmedia.h"
+#include "src/model/air/airvideomessage.h"
 #include "src/model/groupinvite.h"
 
+#include <QDateTime>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 #include <QtGlobal>
@@ -63,6 +66,7 @@ private slots:
     void startup_with_invalid_http_proxy();
     void bootstrap();
     void make_friends();
+    void a_refused_request_says_why_in_its_words();
     void change_name();
     void change_status_message();
     void change_status();
@@ -72,9 +76,20 @@ private slots:
     void read_receipt_reaches_the_friend_as_it_went();
     void group_file_waits_for_a_member_in_the_core_loop();
     void group_file_goes_to_a_member_in_the_core_loop();
+    void a_file_of_one_packet_waits_for_a_member_and_goes_once_one_comes();
+    void a_circle_that_waited_goes_under_its_tag_after_a_start();
     void a_group_being_left_takes_no_text();
     void a_group_goes_by_its_topic_else_by_its_name();
+    void a_member_tells_who_invited_them_their_key_in_the_group();
+    void a_contact_answers_about_their_own_key_in_a_group_only();
+    void a_key_of_previews_comes_from_a_friend_only_never_through_a_group();
+    void a_member_confirms_our_text_under_its_key_in_the_group();
+    void a_private_message_of_1371_bytes_reaches_the_member_whole();
     void an_invite_from_a_friend_online_replaces_a_group_joined_by_its_id();
+    void a_wrong_group_password_is_refused_once_and_the_right_one_lets_us_in();
+    void a_full_group_is_not_asked_again_at_once();
+    void an_invitation_refused_for_its_password_takes_one_entered_after();
+    void a_password_typed_on_an_invitation_lets_us_in();
     void a_file_goes_on_from_where_it_stopped_once_the_friend_is_back();
     void an_offer_of_a_file_partly_here_goes_on_from_what_is_here();
     void an_offer_of_a_file_all_here_ends_quietly();
@@ -87,12 +102,17 @@ private slots:
     void a_file_that_cannot_be_read_any_more_is_cancelled_for_its_receiver();
     void a_file_cancelled_here_leaves_nothing_in_its_folder();
     void a_file_of_ours_cancelled_while_it_waits_is_not_sent();
+    void an_answer_for_another_offer_leaves_the_offer_under_its_number_as_it_is();
 
 private:
-    /** Alice makes a group, and Bob joins it by her invite: both count the two of them then. */
-    void makeGroupWithBob(const QString& name, int& aliceGroup, uint32_t& bobGroup);
+    /**
+     * Alice makes a group, and Bob joins it by her invite: both count the two of them then.
+     * taken, when given, gets the invite Bob took.
+     */
+    void makeGroupWithBob(const QString& name, int& aliceGroup, uint32_t& bobGroup,
+                          GroupInvite* taken = nullptr);
     /** Bob joins a group of Alice's by her invite: both count the two of them then. */
-    void inviteBob(int aliceGroup, uint32_t& bobGroup);
+    void inviteBob(int aliceGroup, uint32_t& bobGroup, GroupInvite* taken = nullptr);
 
     /* Test Variables */
     Core::ToxCoreErrors* err = nullptr;
@@ -107,12 +127,37 @@ namespace {
 const int bootstrap_timeout = 15000;
 const int connected_message_wait = 5000;
 /**
+ * The ceiling of a wait for a group's invitation and peers as a member joins. They come within seconds on a quiet
+ * computer and past 15 s on a loaded one (the Mac of the agents at a load of 150 to 350, 15.12.2026). Each such wait
+ * is by its condition (QTRY_*), so the ceiling costs nothing once the peers are there.
+ */
+const int group_join_wait = 60000;
+/** How long a join may stay unconfirmed before Bob is invited again (inviteBob). */
+const int group_join_try = 20000;
+/**
  * How long a node that hears nothing more from a friend takes to call them offline
  * (FRIEND_CONNECTION_TIMEOUT of toxcore, 32 s), with room for the link to come back after it.
  */
 const int friend_timeout = 50000;
 /** What a file sends in a packet at most (MAX_FILE_DATA_SIZE of toxcore). */
 const qint64 fileChunkMax = 1371;
+
+/**
+ * Whether the node's link to its friend goes direct over UDP, the friend's address known to its toxcore: what a
+ * group's join of that friend needs in this test's network, which has no TCP relay to fall back on.
+ */
+bool directLink(Core& core, uint32_t friendNumber)
+{
+    const QMutexLocker locker{&core.getCoreLoopLock()};
+    Tox_Err_Friend_Query error;
+    if (tox_friend_get_connection_status(core.getTox(), friendNumber, &error) != TOX_CONNECTION_UDP
+        || error != TOX_ERR_FRIEND_QUERY_OK) {
+        return false;
+    }
+    uint8_t address[512] = {};
+    tox_friend_get_connection_ip(core.getTox(), friendNumber, address);
+    return address[0] != 0;
+}
 
 /** The clock of the core loop (monotonicMs in core.cpp). */
 qint64 steadyMs()
@@ -327,7 +372,13 @@ void TestCore::make_friends()
     QSignalSpy spyAliceFriendMsg(alice.get(), &Core::requestSent);
     QSignalSpy spyAliceFriendOnline(alice.get(), &Core::friendStatusChanged);
     QSignalSpy spyBobFriendOnline(bob.get(), &Core::friendStatusChanged);
+    // KHANDAQ (29.11.2026): each one's whole ID reaches the other (DESIGN-contact-ids.md §1).
+    QSignalSpy aliceAddresses(alice.get(), &Core::friendAddressKnown);
+    QSignalSpy bobAddresses(bob.get(), &Core::friendAddressKnown);
     alice->requestFriendship(bob->getSelfId(), friendMsg);
+    // The ID the request went to is Bob's.
+    QCOMPARE(aliceAddresses.count(), 1);
+    QCOMPARE(aliceAddresses[0][1].toString(), bob->getSelfId().toString());
 
     // Wait for the request to arrive. A request goes through the onion, which may still be
     // building its paths right after bootstrap, so it can take longer than a message.
@@ -355,6 +406,57 @@ void TestCore::make_friends()
     // Check for expected signal content
     QVERIFY(spyAliceFriendOnline[0][0].toInt() == static_cast<int>(Status::Status::Online));
     QVERIFY(spyBobFriendOnline[0][0].toInt() == static_cast<int>(Status::Status::Online));
+
+    // Online, each sends the other their own ID: Bob, who accepted by her key alone, learns
+    // Alice's, and Alice hears Bob's from Bob himself.
+    QTRY_VERIFY_WITH_TIMEOUT(bobAddresses.count() >= 1 && aliceAddresses.count() >= 2,
+                             bootstrap_timeout);
+    QCOMPARE(bobAddresses[0][1].toString(), alice->getSelfId().toString());
+    QCOMPARE(aliceAddresses[1][1].toString(), bob->getSelfId().toString());
+}
+
+/**
+ * toxcore refuses a request to a key whose last byte is 0x80 or more as a failed checksum, also
+ * when the check of the ID holds (Messenger.c, m_addfriend: public_key_valid). Core says words true
+ * of both, and each refusal of toxcore in its own words; one the person can do nothing about says
+ * nothing of its own (docs/PARITY.md CNT-13).
+ */
+void TestCore::a_refused_request_says_why_in_its_words()
+{
+    const QString notValid = Core::tr("The ID is not valid: it has a typo or was not copied whole.",
+                                      "Error while sending a request");
+    QCOMPARE(Core::friendAddRefusal(TOX_ERR_FRIEND_ADD_BAD_CHECKSUM), notValid);
+    QCOMPARE(Core::friendAddRefusal(TOX_ERR_FRIEND_ADD_TOO_LONG),
+             Core::tr("The message is too long for a request.", "Error while sending a request"));
+    QCOMPARE(Core::friendAddRefusal(TOX_ERR_FRIEND_ADD_OWN_KEY),
+             Core::tr("This is your own ID: you send it to others, you do not add it.",
+                      "Error while sending a request"));
+    const QString already =
+        Core::tr("They are already in your contacts.", "Error while sending a request");
+    QCOMPARE(Core::friendAddRefusal(TOX_ERR_FRIEND_ADD_ALREADY_SENT), already);
+    QCOMPARE(Core::friendAddRefusal(TOX_ERR_FRIEND_ADD_SET_NEW_NOSPAM), already);
+    QVERIFY(Core::friendAddRefusal(TOX_ERR_FRIEND_ADD_NULL).isEmpty());
+    QVERIFY(Core::friendAddRefusal(TOX_ERR_FRIEND_ADD_MALLOC).isEmpty());
+
+    // Through toxcore itself: the key of Bob with its last byte set, and the check that holds for
+    // it.
+    const ToxId bobsId = bob->getSelfId();
+    QByteArray bytes(reinterpret_cast<const char*>(bobsId.getBytes()), ToxId::size);
+    const int last = ToxPk::size - 1;
+    bytes[last] = static_cast<char>(static_cast<uint8_t>(bytes.at(last)) | 0x80);
+    bytes[ToxId::size - 2] = 0;
+    bytes[ToxId::size - 1] = 0;
+    for (int i = 0; i < ToxPk::size + ToxId::nospamSize; ++i) {
+        const int at = ToxId::size - 2 + i % 2;
+        bytes[at] = static_cast<char>(bytes.at(at) ^ bytes.at(i));
+    }
+    const ToxId refused(bytes);
+    QVERIFY(refused.isValid());
+    QVERIFY(!refused.hasUsableKey());
+    QSignalSpy failed(alice.get(), &Core::failedToAddFriend);
+    alice->requestFriendship(refused, QStringLiteral("Salam"));
+    QCOMPARE(failed.count(), 1);
+    QCOMPARE(failed[0][1].toString(), notValid);
 }
 
 void TestCore::change_name()
@@ -459,6 +561,7 @@ void TestCore::change_nospam()
     qRegisterMetaType<ToxId>("ToxId");
     QSignalSpy aliceSaveRequest(alice.get(), &Core::saveRequest);
     QSignalSpy aliceIdSet(alice.get(), &Core::idSet);
+    QSignalSpy bobAddresses(bob.get(), &Core::friendAddressKnown);
 
     alice->setNospam(0x12345678);
 
@@ -468,6 +571,9 @@ void TestCore::change_nospam()
     QVERIFY(alice->getSelfId().getPublicKey() == before.getPublicKey());
     // ToxId compares the keys alone: the whole ID tells the two apart.
     QVERIFY(alice->getSelfId().toString() != before.toString());
+    // KHANDAQ (29.11.2026): Bob, online, gets the new ID (DESIGN-contact-ids.md §1).
+    QTRY_VERIFY_WITH_TIMEOUT(!bobAddresses.isEmpty(), bootstrap_timeout);
+    QCOMPARE(bobAddresses.last()[1].toString(), alice->getSelfId().toString());
 }
 
 void TestCore::msgv3_receipt_is_not_a_message()
@@ -536,6 +642,8 @@ void TestCore::msgv3_text_comes_with_its_words_and_id()
     QCOMPARE(bobMessages[0][1].toString(), words);
     QCOMPARE(bobMessages[0][2].toBool(), false);
     QCOMPARE(bobMessages[0][3].toByteArray(), id);
+    // KHANDAQ (sounds, 29.11.2026): and the time it was written.
+    QCOMPARE(bobMessages[0][4].toUInt(), 1700000000u);
 
     // A text without an id arrives without one.
     const QString reply{QStringLiteral("plain reply")};
@@ -544,6 +652,7 @@ void TestCore::msgv3_text_comes_with_its_words_and_id()
     QCOMPARE(aliceMessages.count(), 1);
     QCOMPARE(aliceMessages[0][1].toString(), reply);
     QVERIFY(aliceMessages[0][3].toByteArray().isEmpty());
+    QCOMPARE(aliceMessages[0][4].toUInt(), 0u);
 
     // The receipt of the msgV3 receipt comes before that of the reply, which went after it.
     QTRY_VERIFY_WITH_TIMEOUT(!bobReceipts.isEmpty(), connected_message_wait);
@@ -615,19 +724,26 @@ void TestCore::group_file_waits_for_a_member_in_the_core_loop()
     QCOMPARE(failed.count(), 0);
 }
 
-void TestCore::makeGroupWithBob(const QString& name, int& aliceGroup, uint32_t& bobGroup)
+void TestCore::makeGroupWithBob(const QString& name, int& aliceGroup, uint32_t& bobGroup,
+                                GroupInvite* taken)
 {
     const QVector<uint32_t> aliceFriends = alice->getFriendList();
     QCOMPARE(aliceFriends.size(), 1);
     aliceGroup = alice->createGroup(name, TOX_GROUP_PRIVACY_STATE_PRIVATE);
     QVERIFY(aliceGroup >= 0);
-    inviteBob(aliceGroup, bobGroup);
+    inviteBob(aliceGroup, bobGroup, taken);
 }
 
-void TestCore::inviteBob(int aliceGroup, uint32_t& bobGroup)
+void TestCore::inviteBob(int aliceGroup, uint32_t& bobGroup, GroupInvite* taken)
 {
     const QVector<uint32_t> aliceFriends = alice->getFriendList();
     QCOMPARE(aliceFriends.size(), 1);
+    const QVector<uint32_t> bobFriends = bob->getFriendList();
+    QCOMPARE(bobFriends.size(), 1);
+    // The invitation goes once each one's link to the other is direct: with no TCP relay in this network, toxcore
+    // confirms a join only to a member whose address it knows, and asks for none again (see below).
+    QTRY_VERIFY_WITH_TIMEOUT(directLink(*alice, aliceFriends.first()) && directLink(*bob, bobFriends.first()),
+                             group_join_wait);
 
     // The loop of Bob's node tells of the invitation. The context goes before what the
     // connection writes to, and the connection with it.
@@ -645,12 +761,28 @@ void TestCore::inviteBob(int aliceGroup, uint32_t& bobGroup)
         return invites;
     };
     QVERIFY(alice->groupInviteFriend(aliceFriends.first(), aliceGroup));
-    QTRY_COMPARE_WITH_TIMEOUT(received().size(), 1, bootstrap_timeout);
+    QTRY_COMPARE_WITH_TIMEOUT(received().size(), 1, group_join_wait);
     bobGroup = bob->joinGroupchat(received().first());
     QVERIFY(bobGroup != std::numeric_limits<uint32_t>::max());
-    QTRY_VERIFY_WITH_TIMEOUT(alice->getGroupNumberPeers(aliceGroup) == 2
-                                 && bob->getGroupNumberPeers(static_cast<int>(bobGroup)) == 2,
-                             bootstrap_timeout);
+    if (taken) {
+        *taken = received().first();
+    }
+    // If the join is still unconfirmed, Bob is invited and joins again. toxcore confirms a join only when it knows
+    // the other's address from its DHT, which can come some seconds after the link is direct ("friend address
+    // unknown" in its log); with no TCP relay it then spends the invitation, sends no confirm, and never sends one
+    // later: the join would wait for ever. A new invitation, joined as the kept one (toxcore hands over no
+    // invitation into a group it holds), replaces the instance that never synced (Core::joinGroupchat).
+    const auto bothIn = [&] {
+        return alice->getGroupNumberPeers(aliceGroup) == 2
+               && bob->getGroupNumberPeers(static_cast<int>(bobGroup)) == 2;
+    };
+    for (int again = 1; again <= 2 && !QTest::qWaitFor(bothIn, group_join_try); ++again) {
+        qInfo() << "The join of Bob was not confirmed in" << group_join_try << "ms: invited again," << again;
+        QVERIFY(alice->groupInviteFriend(aliceFriends.first(), aliceGroup));
+        bobGroup = bob->joinGroupchat(received().first());
+        QVERIFY(bobGroup != std::numeric_limits<uint32_t>::max());
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(bothIn(), group_join_wait);
 }
 
 void TestCore::group_file_goes_to_a_member_in_the_core_loop()
@@ -682,6 +814,7 @@ void TestCore::group_file_goes_to_a_member_in_the_core_loop()
     QSignalSpy progress(alice.get(), &Core::groupFileSendProgress);
     QSignalSpy sent(alice.get(), &Core::groupFileSent);
     QSignalSpy failed(alice.get(), &Core::groupFileSendFailed);
+    QSignalSpy offered(alice.get(), &Core::groupFileOffered);
     QVERIFY(alice->sendGroupFileFromPath(group, QStringLiteral("photos.zip"), path));
     QCOMPARE(started.count(), 1);
     const QByteArray fileId = started.at(0).at(4).toByteArray();
@@ -696,6 +829,133 @@ void TestCore::group_file_goes_to_a_member_in_the_core_loop()
     QCOMPARE(progress.at(0).at(0).toByteArray(), fileId);
     QVERIFY(progress.last().at(1).toLongLong() < size);
     QCOMPARE(waiting.count(), 0);
+    QCOMPARE(failed.count(), 0);
+    // KHANDAQ (inbox #44): its BEGIN went once, which its caption waits for.
+    QCOMPARE(offered.count(), 1);
+    QCOMPARE(offered.at(0).at(0).toInt(), group);
+    QCOMPARE(offered.at(0).at(1).toByteArray(), fileId);
+}
+
+void TestCore::a_file_of_one_packet_waits_for_a_member_and_goes_once_one_comes()
+{
+    // KHANDAQ (29.11.2026, owner: the files sent from the desktop did not reach the phones of a
+    // group): a file of one packet sent while Alice was alone in a group went to nobody, and was
+    // said sent at once. It waits for a member now, as a file of more packets does, and goes from
+    // the loop of her node once Bob joined; with Bob there, the next one goes at once, as before.
+    // What Bob gets is not checked here (group_file_goes_to_a_member_in_the_core_loop says why).
+    const int group =
+        alice->createGroup(QStringLiteral("A note for Bob"), TOX_GROUP_PRIVACY_STATE_PRIVATE);
+    QVERIFY(group >= 0);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("note.txt"));
+    const QByteArray note = fileBytes(static_cast<int>(NGC_SINGLE_PKT_MAX_FILESIZE), 29);
+    QVERIFY(writeFile(path, note));
+
+    QSignalSpy started(alice.get(), &Core::groupFileSendStarted);
+    QSignalSpy waiting(alice.get(), &Core::groupFileSendWaiting);
+    QSignalSpy sent(alice.get(), &Core::groupFileSent);
+    QSignalSpy failed(alice.get(), &Core::groupFileSendFailed);
+    QSignalSpy offered(alice.get(), &Core::groupFileOffered);
+    // KHANDAQ (inbox #44): the words of its Send wait for it by the id it waits as.
+    QByteArray queued;
+    QVERIFY(alice->sendGroupFile(group, QStringLiteral("note.txt"), path, note, QString(),
+                                 &queued));
+    QCOMPARE(sent.count(), 0);
+    QCOMPARE(started.count(), 1);
+    const QByteArray fileId = started.at(0).at(4).toByteArray();
+    QCOMPARE(queued, fileId);
+
+    // Turns of the loop go by while she is alone, and the file waits.
+    QTRY_VERIFY_WITH_TIMEOUT(waiting.count() >= 1, connected_message_wait);
+    QCOMPARE(waiting.at(0).at(0).toByteArray(), fileId);
+    QCOMPARE(waiting.at(0).at(1).toBool(), true);
+    QTest::qWait(1000);
+    QCOMPARE(sent.count(), 0);
+
+    uint32_t bobsGroup = std::numeric_limits<uint32_t>::max();
+    inviteBob(group, bobsGroup);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(sent.count(), 1, connected_message_wait);
+    QCOMPARE(sent.at(0).at(0).toInt(), group);
+    QCOMPARE(sent.at(0).at(1).toString(), QStringLiteral("note.txt"));
+    QCOMPARE(sent.at(0).at(3).toLongLong(), static_cast<qint64>(note.size()));
+    QCOMPARE(sent.at(0).at(4).toByteArray(), fileId);
+    QCOMPARE(waiting.last().at(0).toByteArray(), fileId);
+    QCOMPARE(waiting.last().at(1).toBool(), false);
+    QCOMPARE(failed.count(), 0);
+
+    QVERIFY(alice->sendGroupFile(group, QStringLiteral("note.txt"), path, note, QString(),
+                                 &queued));
+    QCOMPARE(sent.count(), 2);
+    QVERIFY(sent.at(1).at(4).toByteArray() != fileId);
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(failed.count(), 0);
+    // Each went whole: no BEGIN, and the words after the one that went at once wait for none.
+    QVERIFY(queued.isEmpty());
+    QCOMPARE(offered.count(), 0);
+}
+
+/**
+ * KHANDAQ (MED-19, 13.12.2026): a circle of ours queued into a group where nobody could get it yet
+ * kept its row across a start (History::waitingSentFiles), and goes into the group's queue again
+ * under its tag (Core::queueWaitingGroupFile, as Widget::resumeWaitingGroupFiles calls it): it
+ * waits while Alice is alone and goes, under that tag, once Bob is there. A file changed since it
+ * went is not queued again.
+ */
+void TestCore::a_circle_that_waited_goes_under_its_tag_after_a_start()
+{
+    const int group =
+        alice->createGroup(QStringLiteral("A circle for Bob"), TOX_GROUP_PRIVACY_STATE_PRIVATE);
+    QVERIFY(group >= 0);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString name = QStringLiteral("circle_0a0b0c0d.mp4");
+    const QString path = dir.filePath(name);
+    // Of one packet: a longer one of a video waits for the tail of its BEGIN, made from its
+    // picture, which these bytes are not (Air::LargeFiles::kindBeforeBytes).
+    const QByteArray bytes = fileBytes(static_cast<int>(NGC_SINGLE_PKT_MAX_FILESIZE), 30);
+    QVERIFY(writeFile(path, bytes));
+    const QByteArray tag = Air::VideoMessage::writeTag(
+        2000, Air::VideoMessage::sidePx, QByteArray(Air::VideoMessage::randomBytes, '\x5e'));
+    QCOMPARE(tag.size(), 32);
+    // As the history keeps it: sent once it was written.
+    const qint64 sentMs = QDateTime::currentMSecsSinceEpoch();
+
+    QSignalSpy started(alice.get(), &Core::groupFileSendStarted);
+    QSignalSpy waiting(alice.get(), &Core::groupFileSendWaiting);
+    QSignalSpy sent(alice.get(), &Core::groupFileSent);
+    QSignalSpy failed(alice.get(), &Core::groupFileSendFailed);
+    // Not the circle that waited (another length, or changed since it went): it stays.
+    QVERIFY(!alice->queueWaitingGroupFile(group, name, path, bytes.size() + 1, sentMs, QString(),
+                                          tag));
+    QVERIFY(!alice->queueWaitingGroupFile(group, name, path, bytes.size(),
+                                          sentMs - 60 * 1000, QString(), tag));
+    QCOMPARE(started.count(), 0);
+
+    QVERIFY(alice->queueWaitingGroupFile(group, name, path, bytes.size(), sentMs, QString(), tag));
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(started.at(0).at(0).toInt(), group);
+    QCOMPARE(started.at(0).at(1).toString(), name);
+    QCOMPARE(started.at(0).at(4).toByteArray(), tag);
+    // Alone: it waits.
+    QTRY_VERIFY_WITH_TIMEOUT(waiting.count() >= 1, connected_message_wait);
+    QCOMPARE(waiting.at(0).at(0).toByteArray(), tag);
+    QCOMPARE(waiting.at(0).at(1).toBool(), true);
+    QCOMPARE(sent.count(), 0);
+
+    uint32_t bobsGroup = std::numeric_limits<uint32_t>::max();
+    inviteBob(group, bobsGroup);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(sent.count(), 1, connected_message_wait);
+    QCOMPARE(sent.at(0).at(0).toInt(), group);
+    QCOMPARE(sent.at(0).at(1).toString(), name);
+    QCOMPARE(sent.at(0).at(3).toLongLong(), static_cast<qint64>(bytes.size()));
+    QCOMPARE(sent.at(0).at(4).toByteArray(), tag);
     QCOMPARE(failed.count(), 0);
 }
 
@@ -837,6 +1097,176 @@ void TestCore::a_group_goes_by_its_topic_else_by_its_name()
     QCOMPARE(refusals().size(), 1);
 }
 
+void TestCore::a_member_tells_who_invited_them_their_key_in_the_group()
+{
+    // KHANDAQ (29.11.2026, inbox #70): Bob, who joined by Alice's invitation, tells her his key in
+    // the group (lossless packet 162, why 01, DESIGN-group-invite-members.md §2): not the key of
+    // his profile but the one the group knows him by, which her group lists.
+    QSignalSpy aliceKeys(alice.get(), &Core::contactGroupKeyKnown);
+    int group = -1;
+    uint32_t bobsGroup = std::numeric_limits<uint32_t>::max();
+    GroupInvite taken;
+    makeGroupWithBob(QStringLiteral("Who is who"), group, bobsGroup, &taken);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(aliceKeys.count(), 1, connected_message_wait);
+    const QList<QVariant> told = aliceKeys.first();
+    const QString bobsKey = bob->getGroupSelfPublicKey(static_cast<int>(bobsGroup)).toString();
+    QCOMPARE(told.at(0).toString(),
+             alice->getGroupPersistentId(static_cast<uint32_t>(group)).toString());
+    QCOMPARE(told.at(1).toString(), bob->getSelfPublicKey().toString());
+    QCOMPARE(told.at(2).toString(), bobsKey);
+    QVERIFY(bobsKey != bob->getSelfPublicKey().toString());
+    QCOMPARE(told.at(3).toBool(), false);
+    QStringList listed;
+    for (const uint32_t peer : alice->getGroupPeerList(group)) {
+        listed.append(alice->getGroupPeerPk(group, static_cast<int>(peer)).toString());
+    }
+    QVERIFY2(listed.contains(bobsKey), qPrintable(listed.join(QLatin1Char(' '))));
+
+    // Join on the same card again, in the group already: the group opens as it is, the
+    // invitation is not taken, and nothing more goes to Alice within the minute.
+    QCOMPARE(bob->joinGroupchat(taken), bobsGroup);
+    QCOMPARE(bob->getGroupSelfPublicKey(static_cast<int>(bobsGroup)).toString(), bobsKey);
+    QTest::qWait(1500);
+    QCOMPARE(aliceKeys.count(), 1);
+}
+
+void TestCore::a_contact_answers_about_their_own_key_in_a_group_only()
+{
+    // KHANDAQ (SEC-08, docs/DESIGN-group-member-proof.md sections 4 and 5): Alice asks Bob over
+    // their friend connection whether a key is his in the group (lossless packet 162, why 03). Bob's
+    // node answers yes for his key there and no for any other, Alice's own included; Alice's node
+    // tells each answer with the subject of its question.
+    QSignalSpy answers(alice.get(), &Core::memberKeyAnswered);
+    int group = -1;
+    uint32_t bobsGroup = std::numeric_limits<uint32_t>::max();
+    makeGroupWithBob(QStringLiteral("Proof"), group, bobsGroup);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    const QByteArray chatId =
+        alice->getGroupPersistentId(static_cast<uint32_t>(group)).getByteArray();
+    const QByteArray bobsKey =
+        bob->getGroupSelfPublicKey(static_cast<int>(bobsGroup)).getByteArray();
+    const QByteArray alicesKey = alice->getGroupSelfPublicKey(group).getByteArray();
+    QVERIFY(alice->askMemberKey(bob->getSelfPublicKey(), chatId, bobsKey));
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 1, connected_message_wait);
+    QCOMPARE(answers.at(0).at(0).value<ToxPk>(), bob->getSelfPublicKey());
+    QCOMPARE(answers.at(0).at(1).toByteArray(), Air::MemberProof::subject(chatId, bobsKey));
+    QCOMPARE(answers.at(0).at(2).toBool(), true);
+
+    QVERIFY(alice->askMemberKey(bob->getSelfPublicKey(), chatId, alicesKey));
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 2, connected_message_wait);
+    QCOMPARE(answers.at(1).at(1).toByteArray(), Air::MemberProof::subject(chatId, alicesKey));
+    QCOMPARE(answers.at(1).at(2).toBool(), false);
+
+    // A key of his in another group's chat id is no key of his in this one.
+    QVERIFY(alice->askMemberKey(bob->getSelfPublicKey(), QByteArray(32, '\x01'), bobsKey));
+    QTRY_COMPARE_WITH_TIMEOUT(answers.count(), 3, connected_message_wait);
+    QCOMPARE(answers.at(2).at(2).toBool(), false);
+
+    // Nobody is asked who is no friend.
+    QVERIFY(!alice->askMemberKey(ToxPk(QByteArray(32, '\x5A')), chatId, bobsKey));
+}
+
+void TestCore::a_key_of_previews_comes_from_a_friend_only_never_through_a_group()
+{
+    // KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md): packet 190 comes as a friend's lossless packet, and only that
+    // reaches the window. The same bytes sent in a group, to all of it or to Alice alone, as a member who is no
+    // friend of hers could send them, reach nothing: no key and no groups of a member are ever taken.
+    QSignalSpy kept(alice.get(), &Core::friendPushPreviewPacketReceived);
+    int group = -1;
+    uint32_t bobsGroup = std::numeric_limits<uint32_t>::max();
+    makeGroupWithBob(QStringLiteral("Previews"), group, bobsGroup);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    const QByteArray packet = QByteArray::fromHex("BE0101") + QByteArray(32, '\x42');
+    QVERIFY(bob->sendGroupCustomPacket(static_cast<int>(bobsGroup), packet));
+    QVERIFY(bob->sendGroupCustomPrivatePacket(static_cast<int>(bobsGroup), alice->getGroupSelfPublicKey(group),
+                                              packet));
+    // A text after them in the group: once it is here, so are they, had they gone anywhere.
+    QSignalSpy texts(alice.get(), &Core::groupMessageReceived);
+    uint32_t wireId = 0;
+    QCOMPARE(bob->sendGroupMessage(static_cast<int>(bobsGroup), QStringLiteral("after"), wireId),
+             ICoreGroupMessageSender::SendResult::Sent);
+    QTRY_VERIFY_WITH_TIMEOUT(texts.count() >= 1, connected_message_wait);
+    QCOMPARE(kept.count(), 0);
+
+    // From Bob as a friend: the window gets the packet whole, with his key.
+    QVERIFY(bob->sendFriendLosslessPacket(bob->getFriendList().first(), packet));
+    QTRY_COMPARE_WITH_TIMEOUT(kept.count(), 1, connected_message_wait);
+    QCOMPARE(kept.at(0).at(0).value<ToxPk>(), bob->getSelfPublicKey());
+    QCOMPARE(kept.at(0).at(1).toByteArray(), packet);
+}
+
+void TestCore::a_member_confirms_our_text_under_its_key_in_the_group()
+{
+    // KHANDAQ (30.11.2026): Bob tells Alice that her text came, the delivery receipt the phones
+    // send (packet 0x04, Core::sendGroupDeliveryReceipt): her node tells it with the key the group
+    // knows Bob by, which toxcore gave for the peer it came from, and the id of her text.
+    int group = -1;
+    uint32_t bobsGroup = std::numeric_limits<uint32_t>::max();
+    makeGroupWithBob(QStringLiteral("Receipts"), group, bobsGroup);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QSignalSpy confirmed(alice.get(), &Core::groupDeliveryReceiptReceived);
+    uint32_t wireId = 0;
+    QCOMPARE(alice->sendGroupMessage(group, QStringLiteral("Salam"), wireId),
+             ICoreGroupMessageSender::SendResult::Sent);
+    QVERIFY(wireId != 0);
+    bob->sendGroupDeliveryReceipt(static_cast<int>(bobsGroup), alice->getGroupSelfPublicKey(group),
+                                  wireId);
+    QTRY_COMPARE_WITH_TIMEOUT(confirmed.count(), 1, connected_message_wait);
+    const QList<QVariant> told = confirmed.first();
+    QCOMPARE(told.at(0).toInt(), group);
+    QCOMPARE(told.at(1).value<ToxPk>(), bob->getGroupSelfPublicKey(static_cast<int>(bobsGroup)));
+    QCOMPARE(told.at(2).value<uint32_t>(), wireId);
+}
+
+void TestCore::a_private_message_of_1371_bytes_reaches_the_member_whole()
+{
+    // KHANDAQ (30.11.2026): every released toxcore counts the byte of the type of a private
+    // message when one arrives, and refuses 1 + 1372 (handle_gc_private_message): such a message
+    // never comes, nor what follows it, and about a minute later the sender drops the member.
+    // 1371 bytes reach Bob whole; 1372 Alice's node does not send, and Bob gets what comes next.
+    int group = -1;
+    uint32_t bobsGroup = std::numeric_limits<uint32_t>::max();
+    makeGroupWithBob(QStringLiteral("Private"), group, bobsGroup);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    // The loop of Bob's node tells of what came. The context goes before what the connection
+    // writes to, and the connection with it.
+    QMutex textsLock;
+    QStringList texts;
+    QObject context;
+    connect(bob.get(), &Core::groupPrivateMessageReceived, &context,
+            [&](int, const ToxPk&, const QString& message, bool) {
+                const QMutexLocker locker{&textsLock};
+                texts.append(message);
+            },
+            Qt::DirectConnection);
+    const auto received = [&] {
+        const QMutexLocker locker{&textsLock};
+        return texts;
+    };
+    const ToxPk bobInGroup = bob->getGroupSelfPublicKey(static_cast<int>(bobsGroup));
+    // Bytes of UTF-8, not letters: 685 Cyrillic letters and a full stop are 1371 bytes.
+    const QString fits = QString(685, QChar(0x0436)) + QLatin1Char('.');
+    QVERIFY(alice->sendGroupPrivateMessage(group, bobInGroup, fits));
+    QTRY_COMPARE_WITH_TIMEOUT(received().size(), 1, connected_message_wait);
+    QCOMPARE(received().first(), fits);
+
+    QVERIFY(!alice->sendGroupPrivateMessage(group, bobInGroup, QString(686, QChar(0x0436))));
+    QVERIFY(alice->sendGroupPrivateMessage(group, bobInGroup, QStringLiteral("Salam")));
+    QTRY_COMPARE_WITH_TIMEOUT(received().size(), 2, connected_message_wait);
+    QCOMPARE(received().last(), QStringLiteral("Salam"));
+}
+
 void TestCore::an_invite_from_a_friend_online_replaces_a_group_joined_by_its_id()
 {
     // 0.2.56: a group joined by its ID that never synced goes for an invitation into it from a
@@ -922,6 +1352,310 @@ void TestCore::an_invite_from_a_friend_online_replaces_a_group_joined_by_its_id(
     QCOMPARE(numberOnAlice(), joins().at(2));
 
     alice->removeGroup(static_cast<int>(numberOnAlice()));
+}
+
+namespace {
+/** KHANDAQ (parity GRP-05): the refusals a node tells of, and the groups it joins. */
+class GroupJoinLog : public QObject
+{
+public:
+    GroupJoinLog(Core& core, const QByteArray& chatId)
+    {
+        connect(&core, &Core::groupJoinRefused, this,
+                [this, chatId](const QByteArray& refusedId, int reason) {
+                    const QMutexLocker locker{&lock};
+                    if (refusedId == chatId) {
+                        reasons.append(static_cast<Air::GroupRefusal>(reason));
+                    }
+                },
+                Qt::DirectConnection);
+        connect(&core, &Core::groupJoined, this,
+                [this, chatId](int, const GroupId& groupId) {
+                    const QMutexLocker locker{&lock};
+                    if (groupId.getByteArray() == chatId) {
+                        ++joinedTimes;
+                    }
+                },
+                Qt::DirectConnection);
+    }
+
+    QVector<Air::GroupRefusal> refusals()
+    {
+        const QMutexLocker locker{&lock};
+        return reasons;
+    }
+    int joins()
+    {
+        const QMutexLocker locker{&lock};
+        return joinedTimes;
+    }
+
+private:
+    QMutex lock;
+    QVector<Air::GroupRefusal> reasons;
+    int joinedTimes = 0;
+};
+
+/** The number of the instance a running node holds of the group, or UINT32_MAX. */
+uint32_t groupNumberOn(Core& core, const QByteArray& chatId)
+{
+    const QMutexLocker locker{&core.getCoreLoopLock()};
+    Tox_Err_Group_State_Queries error;
+    const uint32_t number = tox_group_by_chat_id(
+        core.getTox(), reinterpret_cast<const uint8_t*>(chatId.constData()), &error);
+    return error == TOX_ERR_GROUP_STATE_QUERIES_OK ? number : std::numeric_limits<uint32_t>::max();
+}
+
+/** tox_group_is_connected of the group on a node: -1 while nothing connects it. */
+int groupConnectionOn(Core& core, const QByteArray& chatId)
+{
+    return core.getGroupConnection(static_cast<int>(groupNumberOn(core, chatId)));
+}
+} // namespace
+
+/**
+ * KHANDAQ (parity GRP-05): Bob joins a group of Alice's by its ID, with a wrong password. Before,
+ * his node asked again at every refusal, for as long as it ran. Now it says it once and waits for
+ * the person; the right password lets him in, and is kept no more then.
+ */
+void TestCore::a_wrong_group_password_is_refused_once_and_the_right_one_lets_us_in()
+{
+    const QVector<uint32_t> aliceFriends = alice->getFriendList();
+    QCOMPARE(aliceFriends.size(), 1);
+    const int group = alice->createGroup(QStringLiteral("Locked"), TOX_GROUP_PRIVACY_STATE_PUBLIC);
+    QVERIFY(group >= 0);
+    QVERIFY(alice->setGroupPassword(group, QStringLiteral("right")));
+    const QByteArray chatId =
+        alice->getGroupPersistentId(static_cast<uint32_t>(group)).getByteArray();
+    GroupJoinLog log(*bob, chatId);
+
+    // Two nodes find no group by the DHT: Bob's asks Alice's for an invitation (packet 184), which
+    // it takes by itself, with the password the join went with.
+    QVERIFY(bob->joinGroupByChatId(chatId, QStringLiteral("wrong"))
+            != std::numeric_limits<uint32_t>::max());
+    QTRY_COMPARE_WITH_TIMEOUT(log.refusals().size(), 1, bootstrap_timeout);
+    QVERIFY(log.refusals().first() == Air::GroupRefusal::InvalidPassword);
+    QVERIFY(bob->groupTakesPassword(chatId));
+
+    // Not asked again: the group stays as the refusal left it.
+    for (int i = 0; i < 10; ++i) {
+        QTest::qWait(connected_message_wait / 10);
+        QCOMPARE(groupConnectionOn(*bob, chatId), -1);
+    }
+    QCOMPARE(log.refusals().size(), 1);
+
+    // Asked again all the same, it is refused as before, and that is not said again.
+    {
+        const uint32_t number = groupNumberOn(*bob, chatId);
+        const QMutexLocker locker{&bob->getCoreLoopLock()};
+        Tox_Err_Group_Reconnect error;
+        QVERIFY(tox_group_reconnect(bob->getTox(), number, &error));
+        QVERIFY(groupConnectionOn(*bob, chatId) != -1);
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(groupConnectionOn(*bob, chatId), -1, bootstrap_timeout);
+    QCOMPARE(log.refusals().size(), 1);
+
+    // The right one: Bob joins again once toxcore let go of the refused instance, and an invitation
+    // of Alice's, asked for again by the join, is taken with it.
+    const int joinsBefore = log.joins();
+    QVERIFY(bob->joinGroupByChatId(chatId, QStringLiteral("right"))
+            != std::numeric_limits<uint32_t>::max());
+    QTRY_VERIFY_WITH_TIMEOUT(log.joins() > joinsBefore, connected_message_wait);
+    QVERIFY(!bob->getUnsyncedGroupPasswords().isEmpty());
+    QVERIFY(alice->groupInviteFriend(aliceFriends.first(), group));
+    QTRY_COMPARE_WITH_TIMEOUT(groupConnectionOn(*bob, chatId), 1, group_join_wait);
+    QTRY_VERIFY_WITH_TIMEOUT(alice->getGroupNumberPeers(group) == 2, group_join_wait);
+    QCOMPARE(log.refusals().size(), 1);
+    QVERIFY(!bob->groupTakesPassword(chatId));
+    QTRY_COMPARE_WITH_TIMEOUT(bob->getUnsyncedGroupPasswords(), QString(), connected_message_wait);
+    QCOMPARE(bob->getUnsyncedGroupJoins(), QString());
+    const int bobGroup = static_cast<int>(groupNumberOn(*bob, chatId));
+    QCOMPARE(bob->getGroupPassword(bobGroup), QStringLiteral("right"));
+
+    // What the founder changes reaches the member, who is told that something did.
+    QSignalSpy changes(bob.get(), &Core::groupModerationChanged);
+    QVERIFY(alice->setGroupPassword(group, QString()));
+    QTRY_COMPARE_WITH_TIMEOUT(bob->getGroupPassword(bobGroup), QString(), connected_message_wait);
+    QTRY_VERIFY_WITH_TIMEOUT(changes.count() >= 1, connected_message_wait);
+    changes.clear();
+    QVERIFY(alice->setGroupPeerLimit(group, 7));
+    QTRY_COMPARE_WITH_TIMEOUT(bob->getGroupPeerLimit(bobGroup), 7, connected_message_wait);
+    QTRY_VERIFY_WITH_TIMEOUT(changes.count() >= 1, connected_message_wait);
+
+    bob->removeGroup(bobGroup);
+    alice->removeGroup(group);
+}
+
+void TestCore::a_full_group_is_not_asked_again_at_once()
+{
+    const QVector<uint32_t> aliceFriends = alice->getFriendList();
+    QCOMPARE(aliceFriends.size(), 1);
+    const int group = alice->createGroup(QStringLiteral("Full"), TOX_GROUP_PRIVACY_STATE_PRIVATE);
+    QVERIFY(group >= 0);
+    // Alice alone fills it.
+    QVERIFY(alice->setGroupPeerLimit(group, 1));
+    const QByteArray chatId =
+        alice->getGroupPersistentId(static_cast<uint32_t>(group)).getByteArray();
+    GroupJoinLog log(*bob, chatId);
+
+    QMutex inviteLock;
+    QList<GroupInvite> invites;
+    QObject context;
+    connect(bob.get(), &Core::groupInviteReceived, &context,
+            [&](const GroupInvite& invite) {
+                const QMutexLocker locker{&inviteLock};
+                invites.append(invite);
+            },
+            Qt::DirectConnection);
+    const auto received = [&] {
+        const QMutexLocker locker{&inviteLock};
+        return invites;
+    };
+    QVERIFY(alice->groupInviteFriend(aliceFriends.first(), group));
+    QTRY_COMPARE_WITH_TIMEOUT(received().size(), 1, bootstrap_timeout);
+    QVERIFY(bob->joinGroupchat(received().first()) != std::numeric_limits<uint32_t>::max());
+    QTRY_COMPARE_WITH_TIMEOUT(log.refusals().size(), 1, bootstrap_timeout);
+    QVERIFY(log.refusals().first() == Air::GroupRefusal::PeerLimit);
+    // A full group asks no password.
+    QVERIFY(!bob->groupTakesPassword(chatId));
+    for (int i = 0; i < 10; ++i) {
+        QTest::qWait(connected_message_wait / 10);
+        QCOMPARE(groupConnectionOn(*bob, chatId), -1);
+    }
+    QCOMPARE(log.refusals().size(), 1);
+
+    bob->removeGroup(static_cast<int>(groupNumberOn(*bob, chatId)));
+    alice->removeGroup(group);
+}
+
+namespace {
+/** KHANDAQ (GRP-10): the invitations a node shows as cards, told by its loop. */
+class InviteLog : public QObject
+{
+public:
+    explicit InviteLog(Core& core)
+    {
+        connect(&core, &Core::groupInviteReceived, this,
+                [this](const GroupInvite& invite) {
+                    const QMutexLocker locker{&lock};
+                    invites.append(invite);
+                },
+                Qt::DirectConnection);
+    }
+
+    QList<GroupInvite> cards()
+    {
+        const QMutexLocker locker{&lock};
+        return invites;
+    }
+
+private:
+    QMutex lock;
+    QList<GroupInvite> invites;
+};
+} // namespace
+
+/**
+ * KHANDAQ (GRP-10, docs/GROUP-SETTINGS.md section 4, rule 9; the cases i2 and i3): Alice's group by
+ * invitation only has a password. Bob takes her invitation without one; her node refuses him for
+ * it, and that is said once. The group began by an invitation never synced, so Enter password takes
+ * another password (before, only a group joined by its ID did, and Bob was told the refusal with
+ * nothing to do about it). The join by its ID with it waits for an invitation, naming Alice; no
+ * member answers the request of a join by its ID for a private group (packet 184). Alice's next
+ * invitation is taken by itself with the password, with no card, and Bob is in; nothing of the join
+ * is kept then.
+ */
+void TestCore::an_invitation_refused_for_its_password_takes_one_entered_after()
+{
+    const QVector<uint32_t> aliceFriends = alice->getFriendList();
+    QCOMPARE(aliceFriends.size(), 1);
+    const int group =
+        alice->createGroup(QStringLiteral("Locked invitation"), TOX_GROUP_PRIVACY_STATE_PRIVATE);
+    QVERIFY(group >= 0);
+    QVERIFY(alice->setGroupPassword(group, QStringLiteral("right")));
+    const QByteArray chatId =
+        alice->getGroupPersistentId(static_cast<uint32_t>(group)).getByteArray();
+    GroupJoinLog log(*bob, chatId);
+    InviteLog invites(*bob);
+
+    QVERIFY(alice->groupInviteFriend(aliceFriends.first(), group));
+    QTRY_COMPARE_WITH_TIMEOUT(invites.cards().size(), 1, bootstrap_timeout);
+    QVERIFY(bob->joinGroupchat(invites.cards().first()) != std::numeric_limits<uint32_t>::max());
+    QTRY_COMPARE_WITH_TIMEOUT(log.refusals().size(), 1, bootstrap_timeout);
+    QVERIFY(log.refusals().first() == Air::GroupRefusal::InvalidPassword);
+    QVERIFY(bob->groupTakesPassword(chatId));
+    QVERIFY(!bob->groupSyncedHere(chatId));
+    QVERIFY(!bob->groupJoinWaits(chatId));
+
+    // Enter password: the instance the invitation began goes, and the group is joined by its ID.
+    const int joinsBefore = log.joins();
+    QVERIFY(bob->joinGroupByChatId(chatId, QStringLiteral(" right "))
+            != std::numeric_limits<uint32_t>::max());
+    QTRY_VERIFY_WITH_TIMEOUT(log.joins() > joinsBefore, connected_message_wait);
+    QString inviterKey;
+    QVERIFY(bob->groupJoinWaits(chatId, &inviterKey));
+    QCOMPARE(inviterKey, alice->getSelfPublicKey().toString());
+    QCOMPARE(bob->getUnsyncedGroupPasswords(),
+             Air::GroupPasswords::store({{chatId, QByteArray("right")}}));
+    QCOMPARE(bob->getWaitingGroupJoins(), Air::WaitingGroupJoins::store({{chatId, inviterKey}}));
+    QVERIFY(!bob->groupTakesPassword(chatId));
+    for (int i = 0; i < 5; ++i) {
+        QTest::qWait(connected_message_wait / 5);
+        QVERIFY(groupConnectionOn(*bob, chatId) != 1);
+    }
+
+    // Alice invites him again: the answer the join waits for, taken by itself.
+    QVERIFY(alice->groupInviteFriend(aliceFriends.first(), group));
+    QTRY_COMPARE_WITH_TIMEOUT(groupConnectionOn(*bob, chatId), 1, group_join_wait);
+    QTRY_VERIFY_WITH_TIMEOUT(alice->getGroupNumberPeers(group) == 2, group_join_wait);
+    QCOMPARE(invites.cards().size(), 1);
+    QCOMPARE(log.refusals().size(), 1);
+    const int bobGroup = static_cast<int>(groupNumberOn(*bob, chatId));
+    QCOMPARE(bob->getGroupPassword(bobGroup), QStringLiteral("right"));
+    QTRY_VERIFY_WITH_TIMEOUT(bob->groupSyncedHere(chatId), connected_message_wait);
+    QTRY_COMPARE_WITH_TIMEOUT(bob->getUnsyncedGroupPasswords(), QString(), connected_message_wait);
+    QCOMPARE(bob->getWaitingGroupJoins(), QString());
+    QVERIFY(!bob->groupJoinWaits(chatId));
+
+    bob->removeGroup(bobGroup);
+    alice->removeGroup(group);
+}
+
+/**
+ * KHANDAQ (GRP-10, section 4, rule 9.1; the case i4): Join with a password on the card takes the
+ * invitation with the password typed, its white space around it off, and Bob is in at once, refused
+ * by nobody. A password past 32 bytes takes nothing.
+ */
+void TestCore::a_password_typed_on_an_invitation_lets_us_in()
+{
+    const QVector<uint32_t> aliceFriends = alice->getFriendList();
+    QCOMPARE(aliceFriends.size(), 1);
+    const int group =
+        alice->createGroup(QStringLiteral("Typed password"), TOX_GROUP_PRIVACY_STATE_PRIVATE);
+    QVERIFY(group >= 0);
+    QVERIFY(alice->setGroupPassword(group, QStringLiteral("right")));
+    const QByteArray chatId =
+        alice->getGroupPersistentId(static_cast<uint32_t>(group)).getByteArray();
+    GroupJoinLog log(*bob, chatId);
+    InviteLog invites(*bob);
+
+    QVERIFY(alice->groupInviteFriend(aliceFriends.first(), group));
+    QTRY_COMPARE_WITH_TIMEOUT(invites.cards().size(), 1, bootstrap_timeout);
+    QCOMPARE(bob->joinGroupchat(invites.cards().first(), QString(33, QLatin1Char('x'))),
+             std::numeric_limits<uint32_t>::max());
+    QVERIFY(groupNumberOn(*bob, chatId) == std::numeric_limits<uint32_t>::max());
+    QVERIFY(bob->joinGroupchat(invites.cards().first(), QStringLiteral(" right\t"))
+            != std::numeric_limits<uint32_t>::max());
+    QTRY_COMPARE_WITH_TIMEOUT(groupConnectionOn(*bob, chatId), 1, group_join_wait);
+    QTRY_VERIFY_WITH_TIMEOUT(alice->getGroupNumberPeers(group) == 2, group_join_wait);
+    QVERIFY(log.refusals().isEmpty());
+    const int bobGroup = static_cast<int>(groupNumberOn(*bob, chatId));
+    QCOMPARE(bob->getGroupPassword(bobGroup), QStringLiteral("right"));
+    // Held until the group synced (section 2, rule 6), then gone.
+    QTRY_COMPARE_WITH_TIMEOUT(bob->getUnsyncedGroupPasswords(), QString(), connected_message_wait);
+
+    bob->removeGroup(bobGroup);
+    alice->removeGroup(group);
 }
 
 /**
@@ -1292,7 +2026,10 @@ void TestCore::a_file_the_person_refused_comes_again_only_by_their_tap()
     QTRY_COMPARE_WITH_TIMEOUT(bobLog.of(bobLog.offered).size(), 4, connected_message_wait);
     const ToxFile fourth = bobLog.of(bobLog.offered).last();
     bob->getCoreFile()->markFileRecvRefused(fourth.friendId, fourth.resumeFileId);
-    bob->getCoreFile()->acceptFileRecvRequest(fourth.friendId, fourth.fileNum, target);
+    // KHANDAQ (task 31, the audit of MSG-34, D3): the place the person chose stays with the file,
+    // which auto-delete then never takes from there.
+    bob->getCoreFile()->acceptFileRecvRequest(fourth.friendId, fourth.fileNum, target, QByteArray(),
+                                              true);
     QTRY_VERIFY_WITH_TIMEOUT(bobLog.of(bobLog.finished).size() == 1
                                  && aliceLog.of(aliceLog.finished).size() == 1,
                              bootstrap_timeout);
@@ -1300,6 +2037,8 @@ void TestCore::a_file_the_person_refused_comes_again_only_by_their_tap()
     QVERIFY(!bobLog.of(bobLog.accepted).first().refusedHere);
     QVERIFY(!bobLog.of(bobLog.finished).first().refusedHere);
     QCOMPARE(bobLog.of(bobLog.finished).first().filePath, target);
+    QVERIFY(bobLog.of(bobLog.finished).first().placeChosen);
+    QVERIFY(!bobLog.of(bobLog.offered).last().placeChosen);
     QVERIFY(!QFileInfo::exists(Air::partFilePath(target)));
     QVERIFY(readFile(target) == content);
 }
@@ -1479,6 +2218,9 @@ void TestCore::a_file_that_cannot_be_read_any_more_is_cancelled_for_its_receiver
     QTRY_COMPARE_WITH_TIMEOUT(bobLog.of(bobLog.cancelled).size(), 1, connected_message_wait);
     QCOMPARE(aliceLog.of(aliceLog.cancelled).size(), 1);
     QCOMPARE(bobLog.of(bobLog.finished).size(), 0);
+    // KHANDAQ (inbox #36): his entry says its sender cancelled it; hers is a file of ours.
+    QVERIFY(bobLog.of(bobLog.cancelled).first().cancelledThere);
+    QVERIFY(!aliceLog.of(aliceLog.cancelled).first().cancelledThere);
     // Cancelled by its sender, it never goes on from what came: nothing of it stays.
     QVERIFY(!QFileInfo::exists(Air::partFilePath(target)));
     QVERIFY(!QFileInfo::exists(target));
@@ -1552,6 +2294,9 @@ void TestCore::a_file_cancelled_here_leaves_nothing_in_its_folder()
     }
     QTRY_COMPARE_WITH_TIMEOUT(aliceLog.of(aliceLog.cancelled).size(), 1, connected_message_wait);
     QCOMPARE(bobLog.of(bobLog.finished).size(), 1);
+    // KHANDAQ (inbox #36): his own cancel is no cancel of its sender, and hers is of a file of ours.
+    QVERIFY(!bobLog.of(bobLog.cancelled).first().cancelledThere);
+    QVERIFY(!aliceLog.of(aliceLog.cancelled).first().cancelledThere);
 
     // Cancelled while it waits for its sender: the part it left goes too.
     const QString later = dir.filePath(QStringLiteral("course later.mkv"));
@@ -1617,6 +2362,44 @@ void TestCore::a_file_of_ours_cancelled_while_it_waits_is_not_sent()
     bob->acceptFriendRequest(alice->getSelfPublicKey());
     QTRY_VERIFY_WITH_TIMEOUT(linkedTo(*alice, bobOnAlice) && linkedTo(*bob, aliceOnBob),
                              bootstrap_timeout);
+}
+
+/**
+ * KHANDAQ (0.2.91): the window answers an offer a while after it came, once what is on the disk of
+ * it is read off its thread (Widget::dispatchFile), and by then that offer may have ended and
+ * another taken its number. An answer that names another offer than the one under the number now
+ * (its Tox file id) does nothing: no part is made, nothing is accepted, and the offer still waits.
+ * The answer that names it takes it, and the file comes whole.
+ */
+void TestCore::an_answer_for_another_offer_leaves_the_offer_under_its_number_as_it_is()
+{
+    const uint32_t bobOnAlice = alice->getFriendList().first();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray content = fileBytes(64 * 1024 + 9, 291);
+    const QString source = dir.filePath(QStringLiteral("letter.pdf"));
+    const QString target = dir.filePath(QStringLiteral("letter here.pdf"));
+    QVERIFY(writeFile(source, content));
+
+    NodeLog bobLog(*bob);
+    alice->getCoreFile()->sendFile(bobOnAlice, QStringLiteral("letter.pdf"), source, content.size());
+    QTRY_COMPARE_WITH_TIMEOUT(bobLog.of(bobLog.offered).size(), 1, connected_message_wait);
+    const ToxFile offer = bobLog.of(bobLog.offered).first();
+    const QByteArray another(TOX_FILE_ID_LENGTH, '\x91');
+    QVERIFY(offer.resumeFileId != another);
+
+    CoreFile* const files = bob->getCoreFile();
+    files->acceptFileRecvRequest(offer.friendId, offer.fileNum, target, another);
+    files->resumeFileRecv(offer.friendId, offer.fileNum, target, 1000, another);
+    files->finishFileRecvQuietly(offer.friendId, offer.fileNum, 1000, another);
+    QTest::qWait(500);
+    QCOMPARE(bobLog.of(bobLog.accepted).size(), 0);
+    QVERIFY(!QFileInfo::exists(Air::partFilePath(target)));
+    QVERIFY(!QFileInfo::exists(target));
+
+    files->acceptFileRecvRequest(offer.friendId, offer.fileNum, target, offer.resumeFileId);
+    QTRY_COMPARE_WITH_TIMEOUT(bobLog.of(bobLog.accepted).size(), 1, connected_message_wait);
+    QTRY_VERIFY_WITH_TIMEOUT(readFile(target) == content, connected_message_wait);
 }
 
 QTEST_GUILESS_MAIN(TestCore)

@@ -43,13 +43,10 @@ import android.widget.TextView;
 
 import com.amulyakhare.textdrawable.TextDrawable;
 import com.bumptech.glide.Priority;
-import com.bumptech.glide.load.MultiTransformation;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.bitmap.CenterCrop;
 import com.bumptech.glide.load.resource.bitmap.FitCenter;
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
-import com.luseen.autolinklibrary.AutoLinkMode;
 import com.luseen.autolinklibrary.EmojiTextViewLinks;
 import com.mikepenz.google_material_typeface_library.GoogleMaterial;
 import com.mikepenz.iconics.IconicsDrawable;
@@ -77,13 +74,11 @@ import static com.zoffcc.applications.trifa.HelperGeneric.hash_to_bucket;
 import static com.zoffcc.applications.trifa.HelperGeneric.isColorDarkBrightness;
 import static com.zoffcc.applications.trifa.HelperGeneric.lightenColor;
 import static com.zoffcc.applications.trifa.HelperGeneric.short_time_format;
-import static com.zoffcc.applications.trifa.HelperGeneric.string_is_in_list;
 import static com.zoffcc.applications.trifa.HelperFriend.resolve_name_for_pubkey;
 import static com.zoffcc.applications.trifa.HelperGroup.tox_group_peer_get_name__wrapper;
 import static com.zoffcc.applications.trifa.Identicon.bytesToHex;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__compact_chatlist;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__global_font_size;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__toxirc_muted_peers;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_FILES_EXPORT_DIR;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_FILES_OUTGOING_WRAPPER_DIR;
 import static com.zoffcc.applications.trifa.MainActivity.VFS_ENCRYPT;
@@ -125,7 +120,6 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
     TextView file_author;
     /** KHANDAQ (tester 21.11, 8255): the member's tile beside the entry and the column of the file after it. */
     AirTileView file_tile;
-    View file_body;
     boolean is_selected = false;
     boolean is_system_message = false;
     ImageView img_corner;
@@ -153,7 +147,6 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
         img_corner = (ImageView) itemView.findViewById(R.id.img_corner);
         file_author = (TextView) itemView.findViewById(R.id.air_file_author);
         file_tile = itemView.findViewById(R.id.air_file_tile);
-        file_body = itemView.findViewById(R.id.air_file_body);
 
         ft_preview_container = (ViewGroup) itemView.findViewById(R.id.ft_preview_container);
         ft_preview_image = (ImageButton) itemView.findViewById(R.id.ft_preview_image);
@@ -178,10 +171,11 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
     public void bindMessageList(GroupMessage m)
     {
         AirFileEntry.setCopyActions(itemView, null);
-        // KHANDAQ (#192): reaction chips under the bubble
+        // KHANDAQ (#192): reaction chips under the bubble; KHANDAQ (parity GRP-09): not those of members hidden here
         final GroupMessage m_react = m;
-        ChatReactionsUiHelper.bind_reactions_row(itemView, m_react.reactions,
-                emoji -> HelperMessageReaction.toggleOwnGroupReaction(m_react, emoji));
+        // KHANDAQ (inbox #172): with the group's id, for the faces on a chip and who reacted on a long press.
+        ChatReactionsUiHelper.bind_reactions_row(itemView, GroupHiddenMembers.shownReactions(m_react),
+                m_react.group_identifier, emoji -> HelperMessageReaction.toggleOwnGroupReaction(m_react, emoji));
 
         message_ = m;
 
@@ -247,7 +241,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
             try
             {
                 message__tox_peername = res.tox_peername;
-                peer_name_text.setText(message__tox_peername);
+                peer_name_text.setText(NameRules.sanitizeIncomingName(message__tox_peername));
                 message__text = res.text;
                 if (m.private_message == 1)
                 {
@@ -278,15 +272,6 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
             is_selected = selected_group_messages.contains(m.id);
         }
 
-        if (is_selected)
-        {
-            layout_message_container.setBackgroundResource(R.drawable.bg_message_selection);
-        }
-        else
-        {
-            layout_message_container.setBackgroundColor(Color.TRANSPARENT);
-        }
-
         layout_message_container.setOnClickListener(onclick_listener);
         layout_message_container.setOnLongClickListener(onlongclick_listener);
 
@@ -313,53 +298,25 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
         // textView.setText("#" + m.id + ":" + message__text);
         textView.setCustomRegex(TOXURL_PATTERN);
-        textView.addAutoLinkMode(AutoLinkMode.MODE_URL, AutoLinkMode.MODE_EMAIL, AutoLinkMode.MODE_HASHTAG,
-                                 AutoLinkMode.MODE_MENTION, AutoLinkMode.MODE_CUSTOM);
+        textView.addAutoLinkMode(ChatLinkModes.words());
 
         // KHANDAQ (tester 21.11, 8255): the name the member's tile takes its initials from; null for none.
         String tile_name = null;
         try
         {
-            String peer_name = tox_group_peer_get_name__wrapper(m.group_identifier, message__tox_peerpubkey);
-            final String shortPeerId = HelperFriend.peer_pubkey_short_id(message__tox_peerpubkey);
-            if (((peer_name == null) || peer_name.isEmpty() || shortPeerId.equalsIgnoreCase(peer_name))
-                    && (message__tox_peername != null) && !message__tox_peername.isEmpty()
-                    && !"-1".equals(message__tox_peername))
+            // KHANDAQ (docs/NAMES.md §5, §9): the member's name by key now, else the one the entry kept, both cleaned;
+            // neither: the key's label ("Member #A1B2C3"). KHANDAQ (02.12.2026, inbox #115): the tile goes by that key
+            // as well, as a text entry's does; a tile without initials only for an entry with neither a name nor a key.
+            String peer_name = HelperGroup.group_entry_author_label(
+                    HelperGroup.group_entry_author_name(m.group_identifier, message__tox_peerpubkey,
+                                                        message__tox_peername), message__tox_peerpubkey);
+            if (peer_name != null)
             {
-                peer_name = message__tox_peername;
-            }
-
-            if (peer_name == null)
-            {
-                peer_name = message__tox_peername;
-
-                if ((peer_name == null) || (message__tox_peername.equals("")) || (peer_name.equals("-1")))
-                {
-                    peer_name = "Unknown";
-                }
-                else
-                {
-                    tile_name = peer_name;
-                }
+                tile_name = peer_name;
             }
             else
             {
-                if (peer_name.equals("-1"))
-                {
-                    if ((message__tox_peername == null) || (message__tox_peername.equals("")))
-                    {
-                        peer_name = "Unknown";
-                    }
-                    else
-                    {
-                        peer_name = message__tox_peername;
-                        tile_name = peer_name;
-                    }
-                }
-                else
-                {
-                    tile_name = peer_name;
-                }
+                peer_name = HelperFriend.member_fallback_label(message__tox_peerpubkey);
             }
 
             layout_peer_name_container.setVisibility(View.VISIBLE);
@@ -557,17 +514,18 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
                 } : null;
         AirTranscript.bindAuthorTap(file_author, layout_message_container, open_author);
 
-        // KHANDAQ (tester 21.11, 8255): the member's tile beside the last entry of their run, as beside a text, in the
-        // tone the author takes over this entry (AirFileEntry.bindGroup). A file record never carries a signature, so
-        // one the history brought has the plain tile; AirFileEntry.bindGroup puts the tile again as neighbours change.
+        // KHANDAQ (tester 21.11, 8255): the member's tile beside the last bubble of their run, as beside a text, in the
+        // tone the author takes over this one (AirFileEntry.bindGroup); AirBubbles puts it in its place, again as
+        // neighbours change. KHANDAQ (owner, 28.11.2026): one the history brought has the member's tile too.
         final boolean author_named = (tile_name != null) && !tile_name.trim().isEmpty() && !"-1".equals(tile_name);
         final String tone_key = ((m.tox_group_peer_pubkey == null) || m.tox_group_peer_pubkey.isEmpty())
                                 ? tile_name : m.tox_group_peer_pubkey;
-        AirTranscript.bindAuthorTile(file_tile, file_body, layout_message_container, m, this.getAdapterPosition(),
+        AirTranscript.bindAuthorTile(file_tile, layout_message_container, m,
                                      is_system_message ? null : new AirTranscript.AuthorTile(
                                              m.id, GroupMessageListHolder_text_incoming_not_read
-                                                     .should_show_plain_author_tile(m, false, author_named),
-                                             tile_name, AirModel.Tone.index(tone_key), open_author));
+                                                     .should_show_plain_author_tile(m, author_named),
+                                             tile_name, AirModel.Tone.index(tone_key), open_author,
+                                             author_pubkey));
 
         // --------- peer name (show only if different from previous message) ---------
         // --------- peer name (show only if different from previous message) ---------
@@ -675,9 +633,32 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
         // spinner; the touch listener (openGroupMessageMedia) turns a tap into the explicit fetch.
         final boolean needs_manual_download = (message_.direction == 0) && (is_image || is_video || is_audio)
                 && !HelperFiletransfer.isGroupMessageMediaReady(message_, null)
-                && !HelperGroup.ngc_incoming_download_allowed(message_.group_identifier, message_.msg_id_hash);
+                && !HelperGroup.ngc_incoming_download_allowed(message_);
 
-        if (needs_manual_download)
+        // KHANDAQ (task 24, docs/LARGE-FILES.md sections 11.1 and 11.3): a photo or a video of theirs before its
+        // bytes stands in the box AirFileEntry draws (the mark of what it waits for, the poster its BEGIN sent, a tap
+        // doing its first action), and nothing is read of a file that is not here. Loading it put the play glyph of
+        // a missing video, cropped to fill, over that box (a blank white box on the emulator, 07.12.2026), and a load
+        // of a missing photo took its mark away. The tag makes a load still under way for this view drop its result.
+        final boolean boxBeforeBytes = (message_.direction == 0) && (is_image || is_video)
+                                       && !HelperFiletransfer.isGroupMessageMediaReady(message_, null)
+                                       && (AirFileEntry.beforeBytes(message_.file_name) != null);
+        if (boxBeforeBytes)
+        {
+            textView.setVisibility(View.GONE);
+            ft_preview_container.setVisibility(View.VISIBLE);
+            try
+            {
+                GlideApp.with(context).clear(ft_preview_image);
+            }
+            catch (Exception ignored)
+            {
+            }
+            ft_preview_image.setTag(R.id.ft_preview_image,
+                                    "before:" + (message_.msg_id_hash != null ? message_.msg_id_hash : ""));
+            MediaTap.set(ft_preview_image, null, null);
+        }
+        else if (needs_manual_download)
         {
             ChatFileBubbleHelper.showMediaPreview(itemView, (int) dp2px(150));
             textView.setVisibility(View.GONE);
@@ -693,25 +674,26 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
                     icon(GoogleMaterial.Icon.gmd_file_download).color(Color.WHITE).sizeDp(48));
             ft_preview_image.setTag(R.id.ft_preview_image,
                     "dl:" + (message_.msg_id_hash != null ? message_.msg_id_hash : ""));
-            ft_preview_image.setOnTouchListener(groupMediaOpenTouchListener(context, message_, null, layout_message_container));
+            MediaTap.set(ft_preview_image, groupMediaOpenTouchListener(context, message_, null, layout_message_container),
+                         ChatMediaHelper.groupMessageMediaDisplayLabel(context, message_));
         }
         else if (is_image)
         {
             ChatFileBubbleHelper.showMediaPreview(itemView, (int) dp2px(150));
             textView.setVisibility(View.GONE);
 
-            ft_preview_image.setOnTouchListener(groupMediaOpenTouchListener(context, message_, null, layout_message_container));
+            MediaTap.set(ft_preview_image, groupMediaOpenTouchListener(context, message_, null, layout_message_container),
+                         context.getString(R.string.media_label_photo));
 
             final String mediaPath = HelperFiletransfer.resolveGroupMessageMediaPath(message_);
-            // KHANDAQ (Figma): rounded photo bubble that HUGS the image at a sane size (override +
-            // FitCenter) instead of filling the row full-width.
+            // KHANDAQ (Figma): the photo at a sane size (override + FitCenter) instead of the full width of the
+            // row; its bubble cuts it (#102).
             ChatBubbleUiHelper.apply_media_thumb_wrap(ft_preview_container);
             ChatBubbleUiHelper.apply_media_thumb_wrap(ft_preview_image);
             final RequestOptions glide_options = new RequestOptions().
                     override(ChatBubbleUiHelper.media_thumb_max_w_px(context),
                             ChatBubbleUiHelper.media_thumb_max_h_px(context)).
-                    transform(new MultiTransformation<>(new FitCenter(),
-                            new RoundedCorners(ChatBubbleUiHelper.media_corner_radius_px(context))));
+                    transform(new FitCenter());
 
             // KHANDAQ (#67): always (re)issue the load so a recycled/cleared preview is repopulated
             // (served from Glide memory cache on repeat = no flicker); only the spinner reset is gated.
@@ -770,7 +752,9 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
                 {
                     bindVideoPreview(context, HelperFiletransfer.resolveGroupMessageMediaPath(message_), message_.id, null, ft_preview_image);
                 }
-                ft_preview_image.setOnTouchListener(groupMediaOpenTouchListener(context, message_, null, layout_message_container));
+                MediaTap.set(ft_preview_image,
+                             groupMediaOpenTouchListener(context, message_, null, layout_message_container),
+                             context.getString(R.string.media_label_video));
             }
             catch (Exception e)
             {
@@ -850,6 +834,8 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
         }
 
         // KHANDAQ (redesign, stage 3b): the entry's "Save to the phone" does what the old export button did.
+        // KHANDAQ (MED-06, 16.12.2026): and Share hands over the file in the app's store, as a person's does
+        // (AirFileEntry.shareSource); a group's Save keeps no place either.
         final GroupMessage copy_m = m;
         AirFileEntry.setCopyActions(itemView, new AirFileEntry.CopyActions()
         {
@@ -862,13 +848,14 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
             @Override
             public boolean canShare()
             {
-                return false;
+                return AirFileEntry.canShare(null, copy_m.filename_fullpath);
             }
 
             @Override
             public void share(final View anchor)
             {
-                // Never offered: a group's file had no share button here (canShare() is false).
+                AirFileEntry.share(anchor, AirFileEntry.shareSource(null, copy_m.filename_fullpath,
+                                                                    FavoritesChatHelper.groupForwardName(copy_m)));
             }
         });
 
@@ -876,8 +863,8 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
         final GroupMessageLayoutHelper.RowLayout rowLayout =
                 GroupMessageLayoutHelper.layoutFor(m, my_position, context);
+        // KHANDAQ (01.12.2026, #102): no margin of its own; the gap over a bubble is its run's (AirBubbles).
         GroupMessageLayoutHelper.applyRowVisibility(itemView, layout_message_container, rowLayout);
-        GroupMessageLayoutHelper.applyTopMargin(itemView, rowLayout);
         if (!is_system_message)
         {
             if (!rowLayout.showPeerName)
@@ -974,7 +961,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
         }
         final String url = url2;
 
-        final androidx.appcompat.app.AlertDialog.Builder builder = new androidx.appcompat.app.AlertDialog.Builder(this.context);
+        final androidx.appcompat.app.AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(this.context);
         builder.setMessage(url).setTitle(title).
                 setCancelable(false).
                 setPositiveButton("OK", new DialogInterface.OnClickListener()
@@ -1005,7 +992,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
     private void showDialog_email(final Context c, final String title, final String email_addr)
     {
-        final androidx.appcompat.app.AlertDialog.Builder builder = new androidx.appcompat.app.AlertDialog.Builder(this.context);
+        final androidx.appcompat.app.AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(this.context);
         builder.setMessage(email_addr).setTitle(title).
                 setCancelable(false).
                 setPositiveButton("OK", new DialogInterface.OnClickListener()
@@ -1040,7 +1027,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
     private void showDialog_tox(final Context c, final String title, final String toxid)
     {
-        final androidx.appcompat.app.AlertDialog.Builder builder = new androidx.appcompat.app.AlertDialog.Builder(this.context);
+        final androidx.appcompat.app.AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(this.context);
         builder.setMessage(toxid.toUpperCase()).setTitle(title).
                 setCancelable(false).
                 setPositiveButton("OK", new DialogInterface.OnClickListener()
@@ -1129,14 +1116,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
                                         ret.tox_peername = peer_name_corrected;
 
-                                        if (string_is_in_list(peer_name_corrected, PREF__toxirc_muted_peers))
-                                        {
-                                            ret.text = context.getString(R.string.air_irc_message_hidden);
-                                        }
-                                        else
-                                        {
-                                            ret.text = m.text.substring(end_pos + 2);
-                                        }
+                                        ret.text = m.text.substring(end_pos + 2);
 
                                         String new_fake_pubkey = bytesToHex(TrifaSetPatternActivity.sha256(
                                                 TrifaSetPatternActivity.StringToBytes2(
@@ -1178,14 +1158,7 @@ public class GroupMessageListHolder_file_incoming_state_cancel extends RecyclerV
 
                                         ret.tox_peername = peer_name_corrected;
 
-                                        if (string_is_in_list(peer_name_corrected, PREF__toxirc_muted_peers))
-                                        {
-                                            ret.text = context.getString(R.string.air_irc_message_hidden);
-                                        }
-                                        else
-                                        {
-                                            ret.text = ret.text.substring(end_pos + 2);
-                                        }
+                                        ret.text = ret.text.substring(end_pos + 2);
 
                                         String new_fake_pubkey = bytesToHex(TrifaSetPatternActivity.sha256(
                                                 TrifaSetPatternActivity.StringToBytes2(

@@ -29,7 +29,8 @@ enum ChatListContent {
         if let draft = chat.enteredText?.trimmingCharacters(in: .whitespacesAndNewlines),
            !draft.isEmpty,
            draft != "(null)" {
-            var body = draft.replacingOccurrences(of: "\n", with: " ")
+            // KHANDAQ (task 27): as drawn, without the emoji the rules hide.
+            var body = EmojiShown.drawn(draft).replacingOccurrences(of: "\n", with: " ")
             if body.count > 120 {
                 let endIndex = body.index(body.startIndex, offsetBy: 117)
                 body = String(body[..<endIndex]) + "..."
@@ -37,8 +38,14 @@ enum ChatListContent {
             return Preview(text: String(localized: "chat_draft_prefix", body), kind: .draft)
         }
 
-        guard let message = chat.lastMessage else {
+        guard let message = shownLastMessage(in: chat) else {
             return Preview(text: "", kind: .message)
+        }
+
+        // KHANDAQ (30.11.2026, system rows): a group's system line as the conversation draws it (AirSystemLine), never
+        // read as a message: a member named like a quote or a place stays words (NAMES.md §6.3).
+        if message.groupSystemMessage {
+            return Preview(text: AirSystemLine.of(message).text, kind: .message)
         }
 
         if message.messageText != nil {
@@ -46,18 +53,44 @@ enum ChatListContent {
             // wire markup ([KQ|...] ... [KQ/end]).
             let body = MessageReplyHelper.plainBody(for: message) ?? message.messageText?.text ?? ""
             // KHANDAQ (owner, 28.11): a place is named, not shown as its wire text "khandaq-location:...".
-            return Preview(text: LocationMessage.parse(body) == nil ? body : LocationMessage.title, kind: .message)
+            // KHANDAQ (task 27): the words as drawn, "Emoji hidden" when nothing visible is left.
+            return Preview(text: LocationMessage.parse(body) == nil ? EmojiShown.line(body) : LocationMessage.title,
+                           kind: .message)
         }
         else if let file = message.messageFile {
-            let fileName = file.fileName ?? ""
-            return Preview(text: String(localized: message.isOutgoing() ? "chat_outgoing_file" : "chat_incoming_file") + " \(fileName)",
-                           kind: .message)
+            // KHANDAQ (task 26, docs/VIDEO-MESSAGES.md section 5): a circle by its length, "Video message, 0:12".
+            if let ms = VideoMessage.circleMs(of: message, isGroup: chat.isGroup) {
+                return Preview(text: VideoMessageWords.line(lengthMs: ms), kind: .message)
+            }
+            // KHANDAQ (media albums, DESIGN-media-albums.md 5.5): an album by its caption, else by what it holds.
+            if let album = MediaAlbumLog.listPreview(of: message, in: chat) {
+                return Preview(text: EmojiShown.line(album), kind: .message)
+            }
+            return Preview(text: fileLine(fileName: file.fileName, outgoing: message.isOutgoing()), kind: .message)
         }
         else if let call = message.messageCall {
             return callPreview(call, outgoing: message.isOutgoing())
         }
 
         return Preview(text: "", kind: .message)
+    }
+
+    /// KHANDAQ (inbox #141): a file where the list and the peek of a chat read of it, as its notification names it
+    /// (OCTPushPreview.kindForFileName) and as the lists of Android and the desktop do: a voice note, a photo and a
+    /// video by what they are, any other file by its name. A voice note read "Incoming file:" and the name of its file,
+    /// in a group from Android the group's id and a number ("<group id>_<number>.file.m4a").
+    static func fileLine(fileName: String?, outgoing: Bool) -> String {
+        switch PushPreview.Kind(rawValue: OCTPushPreview.kind(forFileName: fileName)) {
+            case .voice?:
+                return String(localized: "voice_message_label")
+            case .photo?:
+                return String(localized: "media_label_photo")
+            case .video?:
+                return String(localized: "media_label_video")
+            default:
+                let name = NameDisplay.isolate(NameDisplay.fileName(fileName))
+                return String(localized: outgoing ? "chat_outgoing_file" : "chat_incoming_file") + " \(name)"
+        }
     }
 
     /// A call under a conversation's name says what its entry in the transcript says: "Call, 24:33",
@@ -67,11 +100,12 @@ enum ChatListContent {
                        kind: .message)
     }
 
-    /// Time for today, a relative date for anything older.
+    /// Time for today, a relative date for anything older (KHANDAQ 09.12.2026: our words for yesterday where the
+    /// language's locale has none, DateFormatter.relativeString).
     static func timeText(for date: Date, timeFormatter: DateFormatter, dateFormatter: DateFormatter) -> String {
         let isToday = (Calendar.current as NSCalendar).compare(Date(), to: date, toUnitGranularity: .day) == .orderedSame
 
-        return isToday ? timeFormatter.string(from: date) : dateFormatter.string(from: date)
+        return isToday ? timeFormatter.string(from: date) : dateFormatter.relativeString(from: date)
     }
 
     /// KHANDAQ (#46): the owner-changeable topic first (an NGC group's name cannot change after creation,
@@ -81,7 +115,11 @@ enum ChatListContent {
         if let fixed = KhandaqCommunity.displayName(for: chat) {
             return fixed
         }
-        return (chat.groupTopic?.isEmpty == false ? chat.groupTopic : chat.groupName)
+        // KHANDAQ (names, docs/NAMES.md §8): display-safe text (no bidi or invisible controls, one line); a topic with
+        // nothing left gives way to the name.
+        // KHANDAQ (task 27): as drawn, without the emoji the rules hide.
+        let title = NameDisplay.text(chat.groupTopic) ?? NameDisplay.text(chat.groupName)
+        return title.map(EmojiShown.drawn).flatMap { EmojiRules.isBlank($0) ? nil : $0 }
             ?? String(localized: "group_chat_default_title")
     }
 
@@ -100,6 +138,14 @@ enum ChatListContent {
         if message.isOutgoing() || message.groupSystemMessage {
             return false
         }
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md 7.4): a message past its end counts for nothing, whether it went yet or not.
+        if AutoDeleteSweeper.isHidden(message) {
+            return false
+        }
+        // KHANDAQ (GRP-09): a hidden member's message, and one the hide marked read, count for nothing.
+        if AirHiddenMembers.countsForNothing(message) {
+            return false
+        }
 
         guard message.groupHistorySync && message.groupSenderPeerId == 0 else {
             return true
@@ -107,10 +153,54 @@ enum ChatListContent {
         return message.messageText?.groupSenderPubkey != nil || message.messageFile?.groupSenderPubkey != nil
     }
 
+    /// KHANDAQ (GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 1): the newest message the row of `chat` shows:
+    /// its last one, unless that is of a member hidden here, then the newest of the others.
+    static func shownLastMessage(in chat: OCTChat) -> OCTMessageAbstract? {
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md 7.4): nor a message past its end, as after a delete.
+        guard let last = chat.lastMessage, (chat.isGroup && AirHiddenMembers.hides(last)) || AutoDeleteSweeper.isHidden(last),
+              let realm = chat.realm else {
+            return chat.lastMessage
+        }
+        let all = NSPredicate(format: "chatUniqueIdentifier == %@", chat.uniqueIdentifier)
+        let shown = AutoDeleteSweeper.shown(chat.isGroup ? AirHiddenMembers.shown(all) : all)
+        return OCTMessageAbstract.objects(in: realm, with: shown)
+            .sortedResults(using: OCTMessageAbstract.chatOrderSortDescriptors(ascending: false))
+            .firstObject() as? OCTMessageAbstract
+    }
+
+    /// KHANDAQ (redesign v2, C02; on Android AirRowPreview): the member a group's row names before its preview: the
+    /// author of the message shown there, when it is shown as a message (not a draft, not typing), is not ours and is
+    /// not a system line (which names its member itself). Empty otherwise, and for an entry that kept no name.
+    static func previewAuthor(of message: OCTMessageAbstract?, shownAsMessage: Bool) -> String {
+        guard shownAsMessage, let message = message, !message.isInvalidated, !message.isOutgoing(),
+              !message.groupSystemMessage else {
+            return ""
+        }
+        return AirGroupTranscript.authorName(of: message) ?? ""
+    }
+
+    /// KHANDAQ (GRP-09): whether `chat` holds a message after its read date that counts as unread (countsAsUnread).
+    static func holdsUnread(_ chat: OCTChat, submanagerObjects: OCTSubmanagerObjects) -> Bool {
+        let predicate = NSPredicate(format: "chatUniqueIdentifier == %@ AND dateInterval > %@",
+                                    chat.uniqueIdentifier,
+                                    NSNumber(value: chat.lastReadDateInterval))
+        guard let results = submanagerObjects.objects(for: .messageAbstract, predicate: predicate) else {
+            return false
+        }
+        for index in 0..<results.count {
+            if let message = results.object(at: index) as? OCTMessageAbstract, countsAsUnread(message) {
+                return true
+            }
+        }
+        return false
+    }
+
     static func unreadCount(for chat: OCTChat,
                             submanagerGroups: OCTSubmanagerGroups,
                             submanagerObjects: OCTSubmanagerObjects) -> Int {
-        let privateUnread = chat.isGroup ? Int(submanagerGroups.totalUnreadPrivateMessageCount(for: chat)) : 0
+        // KHANDAQ (GRP-09): without those of the members hidden here.
+        let privateUnread = chat.isGroup ? AirHiddenMembers.privateUnread(in: chat, groups: submanagerGroups,
+                                                                          objects: submanagerObjects) : 0
         if privateUnread > 0 {
             return privateUnread
         }
@@ -128,39 +218,35 @@ enum ChatListContent {
         guard let results = submanagerObjects.objects(for: .messageAbstract, predicate: predicate) else {
             return 0
         }
-        var count = 0
+        var unread = [OCTMessageAbstract]()
         for index in 0..<results.count {
             guard let message = results.object(at: index) as? OCTMessageAbstract else {
                 continue
             }
-            // KHANDAQ (#41): only genuine incoming messages count: skip outgoing messages and "X joined"
-            // system notices (isOutgoing() returns NO for system messages, so guard explicitly).
-            if countsAsUnread(message) {
-                count += 1
-            }
+            unread.append(message)
         }
-        return count
+        // KHANDAQ (#41): only genuine incoming messages count: skip outgoing messages and "X joined"
+        // system notices (isOutgoing() returns NO for system messages, so guard explicitly).
+        // KHANDAQ (media albums, DESIGN-media-albums.md 5.5): an album with its caption counts once.
+        return MediaAlbumLog.unreadCount(of: unread, isGroup: chat.isGroup, countsAsUnread: countsAsUnread) {
+            AirGroupTranscript.withholdsAuthor(of: $0, in: chat, groups: submanagerGroups)
+        }
     }
 
-    /// Clear the history, or leave the group and remove it; the caller presents the sheet (E21: from
-    /// below on the phone).
-    static func groupDeleteAlert(for chat: OCTChat, submanagerGroups: OCTSubmanagerGroups) -> UIAlertController {
-        let alert = UIAlertController(title: String(localized: "group_delete_chat_title"),
-                                      message: String(localized: "group_delete_chat_message"),
-                                      preferredStyle: .actionSheet)
-
-        alert.addAction(UIAlertAction(title: String(localized: "alert_cancel"), style: .cancel, handler: nil))
-        alert.addAction(UIAlertAction(title: String(localized: "group_clear_history_action"), style: .default) { [weak submanagerGroups] _ in
-            submanagerGroups?.removeAllMessages(in: chat, removeChat: false, leaveGroup: false)
-        })
-        alert.addAction(UIAlertAction(title: String(localized: "group_leave_action"), style: .destructive) { [weak submanagerGroups] _ in
-            guard let submanagerGroups = submanagerGroups else {
+    /// KHANDAQ (X-1, docs/MESSAGE-MENU.md section 5.1; docs/GROUP-SETTINGS.md section 8, rule 5): Delete of a group asks
+    /// once, "Delete %1?": the group, its messages and its files go from this device, left first while we are a member.
+    /// It asked to clear the history or to leave the group. The caller presents the sheet (E21: from below on the phone).
+    static func groupDeleteQuestion(for chat: OCTChat, submanagerGroups: OCTSubmanagerGroups, source: UIView?) -> UIAlertController {
+        let name = NameDisplay.isolate(groupTitle(for: chat))
+        return AirConfirm.sheet(title: String(localized: "air_group_delete_title_format", name),
+                                message: String(localized: "air_group_delete_message"),
+                                verb: String(localized: "alert_delete"),
+                                source: source) { [weak submanagerGroups] in
+            guard let submanagerGroups = submanagerGroups, !chat.isInvalidated else {
                 return
             }
             leaveAndRemove(chat, submanagerGroups: submanagerGroups)
-        })
-
-        return alert
+        }
     }
 
     // KHANDAQ (Figma): mass delete from the multi-select edit mode. 1:1 chats are removed with their
@@ -172,6 +258,8 @@ enum ChatListContent {
                 leaveAndRemove(chat, submanagerGroups: submanagerGroups)
             }
             else {
+                // KHANDAQ (a chat's own sound, 30.11.2026): its sound goes with it.
+                ChatNotifications.chatWillBeDeleted(chat)
                 submanagerChats.removeAllMessages(in: chat, removeChat: true)
             }
         }
@@ -216,10 +304,12 @@ enum ChatListContent {
         }
         else if chat.isGroup {
             title = groupTitle(for: chat)
+            // KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 34): the preview of a long press stands under the group's photo.
+            photo = AirGroupPhoto.image(of: chat)
         }
         else {
             let friend = chat.friends.lastObject() as? OCTFriend
-            title = friend?.nickname ?? String(localized: "contact_deleted")
+            title = friend?.displayName ?? String(localized: "contact_deleted")
             photo = friend?.avatarData.flatMap { UIImage(data: $0) }
         }
 
@@ -229,8 +319,11 @@ enum ChatListContent {
         let showsNotices = !chat.isGroup || UserDefaultsManager().groupShowSystemMessages
         let format = showsNotices
             ? "chatUniqueIdentifier == %@"
-            : "chatUniqueIdentifier == %@ AND groupSystemMessage == NO"
-        let allMessages = submanagerObjects.messages(predicate: NSPredicate(format: format, chat.uniqueIdentifier))
+            : "chatUniqueIdentifier == %@ AND (groupSystemMessage == NO OR \(AutoDeleteWords.lineFormat))"
+        // KHANDAQ (GRP-09): and not the messages of the members hidden here. KHANDAQ (task 31, docs/AUTO-DELETE.md 7.4;
+        // the audit of MSG-34, 2k): nor a message past its end, as the conversation leaves it out.
+        let allMessages = submanagerObjects.messages(predicate: AutoDeleteSweeper.shown(
+            AirHiddenMembers.shown(NSPredicate(format: format, chat.uniqueIdentifier))))
             .sortedResultsUsingDescriptors(OCTMessageAbstract.chatOrderSortDescriptors(ascending: true))
 
         var recent = [OCTMessageAbstract]()
@@ -243,22 +336,64 @@ enum ChatListContent {
 
         // A quote of a message deleted here says so, as in the conversation (inbox #10).
         let deletedReplyTargets = ChatDeletedReplyTargets(chat: chat, submanagerChats: submanagerChats)
-        let entries = ChatPreviewController.entries(of: recent, in: chat, groups: submanagerGroups) { reply, message in
-            deletedReplyTargets.marked(reply, of: message, in: allMessages)
+        // KHANDAQ (inbox #81): the tiles of the members known as contacts show their photos, as in the conversation.
+        let memberPhotos = AirMemberPhotos()
+        if chat.isGroup {
+            memberPhotos.reload(chat: chat, submanagerGroups: submanagerGroups, submanagerObjects: submanagerObjects)
+        }
+        // KHANDAQ (names, docs/NAMES.md §9): a quote names its author as this device does, as in the conversation.
+        // KHANDAQ (B1, docs/MESSAGE-TIME-AND-EDITS.md section 6): and says what the conversation says of it, the words
+        // now of the message it quotes, by the rule of the conversation (MessageReplyHelper.namedHere): the names as
+        // ChatPrivateController and ChatGroupController give them, our key as theirs.
+        let person = chat.isGroup || chat.isSavedMessages ? nil : chat.friends.lastObject() as? OCTFriend
+        let replyAuthorNames = chat.isGroup
+            ? ReplyAuthorNames(people: AirGroupMembers.load(chat: chat, submanagerGroups: submanagerGroups)
+                .map { (key: $0.publicKey, name: $0.cleanName == "" ? "" : $0.name, alias: "") }, role: .member)
+            : ReplyAuthorNames(people: [(key: person?.publicKey, name: person?.cleanName ?? "",
+                                         alias: NameDisplay.clean(person?.nickname))], role: .contact)
+        let ownTail = MessageReplyHelper.pubkeyTail(chat.isGroup ? submanagerGroups.groupSelfPublicKey(for: chat)
+                                                                 : MessageForwarder.toxManager?.user.publicKey)
+        let authors: ReplyTargetMatcher.Authors = chat.isGroup
+            ? .group(ownTail: ownTail)
+            : .direct(ownTail: ownTail, personTail: MessageReplyHelper.pubkeyTail(person?.publicKey))
+        let entries = ChatPreviewController.entries(of: recent, in: chat, groups: submanagerGroups,
+                                                    memberPhotos: memberPhotos.byMember) { reply, message in
+            let headsChat = ReplyHeads.chat(near: { ReplyTargetMatcher.messagesNear($0, in: allMessages) },
+                                            reply: message,
+                                            authors: authors,
+                                            names: replyAuthorNames,
+                                            ownTail: ownTail,
+                                            isGroup: chat.isGroup,
+                                            withholds: { message in
+                                                chat.isGroup && AirGroupTranscript.withholdsAuthor(of: message, in: chat,
+                                                                                                    groups: submanagerGroups)
+                                            },
+                                            deletedWithin: { deletedReplyTargets.deleted(fromMs: $0, toMs: $1) })
+            return MessageReplyHelper.namedHere(deletedReplyTargets.marked(reply, of: message, in: allMessages),
+                                                in: headsChat,
+                                                ourReply: message.isOutgoing())
         }
 
         return ChatPreviewController(theme: theme,
                                      title: title,
                                      tile: tileStyle(for: chat, title: title),
                                      photo: photo,
-                                     entries: entries)
+                                     entries: entries,
+                                     chatKey: ChatWallpaperTarget.key(of: chat))
     }
 
-    private static func leaveAndRemove(_ chat: OCTChat, submanagerGroups: OCTSubmanagerGroups) {
+    /// The group is left (when toxcore still has it) and goes from this device with what it kept here.
+    static func leaveAndRemove(_ chat: OCTChat, submanagerGroups: OCTSubmanagerGroups) {
         // Read while the chat is still there: removing it below invalidates it.
         KhandaqCommunity.willLeave(chat)
+        // KHANDAQ (mute for a time, 30.11.2026): and its muted_until and sound on this device.
+        ChatNotifications.forget(chat)
+        // KHANDAQ (task 16, stage 3, part 2): and its own wallpaper.
+        ThemeAppearance.resetChatBackground(chat: ChatWallpaperTarget.key(of: chat))
         // KHANDAQ (0.2.60): our invitations to it that wait for their contacts go too.
         AirLocalStore.shared.dropOutgoingInvites(groupKey: chat.groupChatIdHex ?? "")
+        // KHANDAQ (29.11.2026, inbox #70): and which of its members each contact said they are.
+        AirLocalStore.shared.dropInviteMembers(groupKey: chat.groupChatIdHex ?? "")
         if chat.groupNumber >= 0 {
             do {
                 try submanagerGroups.leaveGroup(withNumber: OCTToxGroupNumber(chat.groupNumber), partMessage: nil)

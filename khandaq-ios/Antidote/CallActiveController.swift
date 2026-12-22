@@ -12,6 +12,8 @@ protocol CallActiveControllerDelegate: class {
     func callActiveController(_ controller: CallActiveController, outgoingVideo: Bool)
     func callActiveControllerDecline(_ controller: CallActiveController)
     func callActiveControllerSwitchCamera(_ controller: CallActiveController)
+    /// KHANDAQ (redesign v2, C07; W6): the minimise of the top bar: the call goes on in picture in picture.
+    func callActiveControllerMinimise(_ controller: CallActiveController)
 }
 
 private struct Constants {
@@ -19,29 +21,21 @@ private struct Constants {
     static let BigButtonOffset = 30.0
 
     static let SmallBottomOffset: CGFloat = -KQSpace.x32
-
-    // KHANDAQ (calls stage, 26.11): the switch of the camera in the top trailing corner of the picture in
-    // picture: a 32 pt circle with a 20 pt glyph, 6 in from the corner, its touch the full 44 pt target.
-    static let SwitchCameraSide = KQSize.chip
-    static let SwitchCameraOffset = KQSpace.x6
-}
-
-/// KHANDAQ (calls stage, 26.11): a small round button whose touch reaches the 44 pt target around it.
-private final class SwitchCameraButton: UIButton {
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let grow = max(0, KQSize.targetIos - min(bounds.width, bounds.height)) / 2
-        return bounds.insetBy(dx: -grow, dy: -grow).contains(point)
-    }
 }
 
 /// A call that is ringing out or going on (redesign stage 3, E9): the person, "Calling" or the timer in
-/// tabular figures, the link, and the row of 64 pt controls at the bottom with their words: microphone,
-/// speaker, camera and end.
+/// tabular figures, the link, and the row of controls at the bottom with their words: microphone,
+/// speaker, camera and end (60 pt circles, redesign v2, C07).
 ///
 /// KHANDAQ (calls stage, 26.11): the video of the other person fills the stage in the shape of its frame
 /// (R1); yours stands in a box of the shape of your camera in a corner clear of the head and the row
 /// (R2 to R5), which you drag to another corner or tap to swap the two (R6). A call without video
 /// gathers the person's tile, the name, the state and the link in the middle (R9).
+///
+/// KHANDAQ (redesign v2, C07): while the controls show, the stage is a card between the top bar and the
+/// row, 10 in from the sides, with the call-tile corners and ground; the head at its top start over a
+/// gradient of call-ground; your box inside it with the call-self corners; the switch of the camera at
+/// the end of the top bar. Hidden, the stage takes the whole screen as before.
 class CallActiveController: CallBaseController {
     enum State {
         case none
@@ -82,13 +76,30 @@ class CallActiveController: CallBaseController {
                         startCallDurationTimer()
                     }
             }
+            updatePicture()
         }
     }
+
+    // KHANDAQ (CALL-04): the system's picture in picture of this call (AirCallPicture, iOS 15 and later, where the
+    // device has it).
+    fileprivate var picture: AnyObject?
+
+    /// KHANDAQ (redesign v2, C07; W6, parity with Android): the kit's minimise at the start of the top bar: the call goes
+    /// on in picture in picture and the app shows under it (CallCoordinator). No button where picture in picture would
+    /// not show the call (a call without video, the setting off, a device without it).
+    fileprivate var minimiseButton: UIButton!
 
     // KHANDAQ (#121): local smooth call-duration timer (see the .active state case).
     fileprivate var callDurationTimer: Timer?
     fileprivate var callDurationBase: TimeInterval = 0
     fileprivate var callDurationBaseTime: TimeInterval = 0
+
+    /// KHANDAQ (CALL-04): picture in picture shows the person as the call screen does.
+    override var person: AirCallPerson? {
+        didSet {
+            updatePicture()
+        }
+    }
 
     var mute: Bool = false {
         didSet {
@@ -113,6 +124,7 @@ class CallActiveController: CallBaseController {
             refreshOwnFrame()
             if outgoingVideo != oldValue {
                 updateStage()
+                updatePicture()
             }
         }
     }
@@ -124,9 +136,13 @@ class CallActiveController: CallBaseController {
             }
 
             // KHANDAQ (calls stage, 26.11): the feed takes its place in a slot that keeps the shape of its
-            // frames (R1); it was pinned to the edges of the screen and drew them aspect-fit.
-            remoteSlot.show(videoFeed)
+            // frames (R1); it was pinned to the edges of the screen and drew them aspect-fit. CALL-04: while
+            // picture in picture shows the call, the feed is its.
+            if !showFeedInPicture(videoFeed) {
+                remoteSlot.show(videoFeed)
+            }
             updateStage()
+            updatePicture()
             if isViewLoaded {
                 updateViewsWithTraitCollection(self.traitCollection)
             }
@@ -174,6 +190,9 @@ class CallActiveController: CallBaseController {
     fileprivate var snapAnimator: UIViewPropertyAnimator?
     fileprivate var controlsTap: UITapGestureRecognizer!
     fileprivate var switchCameraButton: UIButton!
+    /// C07: the ground of the video card, under the videos, and the gradient under the head on it.
+    fileprivate let cardGround = UIView()
+    fileprivate let headGround = AirCallHeadGround()
 
     fileprivate var bigContainerView: UIView!
     fileprivate var bigCenterContainer: UIView!
@@ -200,6 +219,11 @@ class CallActiveController: CallBaseController {
     }
 
     fileprivate var smallContainerView: UIView!
+    /// C07: the controls of the row in their order, and its two lines: all on the first, or two to a line at the
+    /// large text sizes (AirCallStage.controlsInTwoRows).
+    fileprivate var rowControls: [AirCallControl] = []
+    fileprivate var controlLines: [UIStackView] = []
+    fileprivate(set) var controlsInTwoRows = false
     fileprivate var smallMuteButton: CallButton?
     fileprivate var smallSpeakerButton: CallButton?
     fileprivate var smallVideoButton: CallButton?
@@ -208,14 +232,21 @@ class CallActiveController: CallBaseController {
     override init(theme: Theme, callerName: String) {
         super.init(theme: theme, callerName: callerName)
 
-        // KHANDAQ (calls stage, 26.11): the camera says its format once it runs and when it changes,
-        // and the preview turns with the phone; the box takes the new shape (R2).
+        // KHANDAQ (calls stage, 26.11): the camera says its format once it runs and when it changes;
+        // the box takes the new shape (R2). Task 23: the preview is turned again as the screen stands
+        // whenever its camera may have started over or something may have turned it: back from the
+        // background, after an interruption, a new camera.
         let center = NotificationCenter.default
         for name in [NSNotification.Name.AVCaptureSessionDidStartRunning,
+                     NSNotification.Name.AVCaptureSessionInterruptionEnded,
                      NSNotification.Name.AVCaptureInputPortFormatDescriptionDidChange,
-                     NSNotification.Name.UIDeviceOrientationDidChange] {
+                     NSNotification.Name.UIDeviceOrientationDidChange,
+                     NSNotification.Name.UIApplicationDidBecomeActive] {
             center.addObserver(self, selector: #selector(CallActiveController.cameraMayHaveChanged), name: name, object: nil)
         }
+        // KHANDAQ (CALL-04): the lock and the setting read again as Khandaq leaves the screen.
+        center.addObserver(self, selector: #selector(CallActiveController.updatePicture),
+                           name: NSNotification.Name.UIApplicationWillResignActive, object: nil)
     }
 
     required convenience init?(coder aDecoder: NSCoder) {
@@ -244,11 +275,20 @@ class CallActiveController: CallBaseController {
 
         updateViewsWithTraitCollection(self.traitCollection)
         updateStage()
+        createPicture()
     }
 
     override func willTransition(to newCollection: UITraitCollection, with coordinator: UIViewControllerTransitionCoordinator) {
         updateViewsWithTraitCollection(newCollection)
         showControls = true
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // Task 23: the screen turned; once it stands, the preview and the box stand with it.
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.refreshOwnFrame()
+        }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -260,6 +300,11 @@ class CallActiveController: CallBaseController {
         }
     }
 
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        applyControlsArrangement()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutStage()
@@ -269,6 +314,7 @@ class CallActiveController: CallBaseController {
         super.prepareForRemoval()
 
         stopCallDurationTimer()
+        endPicture()
         bigMuteButton?.isEnabled = false
         bigSpeakerButton?.isEnabled = false
         bigVideoButton?.isEnabled = false
@@ -278,6 +324,117 @@ class CallActiveController: CallBaseController {
         smallSpeakerButton?.isEnabled = false
         smallVideoButton?.isEnabled = false
         smallDeclineButton?.isEnabled = false
+    }
+}
+
+// MARK: Picture in picture (CALL-04)
+extension CallActiveController {
+    /// The call as the rule of docs/CALL-ON-TOP.md section 2 reads it: ours rings while it reaches them.
+    var pictureCall: AirCallOnTop.Call {
+        switch state {
+            case .none:
+                return .none
+            case .reaching:
+                return .ours
+            case .active:
+                return .on
+        }
+    }
+
+    /// What the rule reads now, Khandaq out of the screen: picture in picture only starts from the background.
+    var pictureScene: AirCallOnTop.Scene {
+        return AirCallOnTop.Scene(call: pictureCall,
+                                  video: videoFeed != nil || outgoingVideo,
+                                  appInFront: false,
+                                  locked: AirCallOnTop.locked,
+                                  enabled: AirCallOnTop.enabled(),
+                                  systemCan: AirCallOnTop.systemCan)
+    }
+
+    /// The call screen's picture in picture: nil where the device has none.
+    @available(iOS 15.0, *)
+    var callPicture: AirCallPicture? {
+        return picture as? AirCallPicture
+    }
+
+    /// Whether picture in picture shows the call now.
+    var pictureShown: Bool {
+        if #available(iOS 15.0, *) {
+            return (picture as? AirCallPicture)?.isActive ?? false
+        }
+        return false
+    }
+
+    fileprivate func createPicture() {
+        guard #available(iOS 15.0, *), picture == nil, AirCallOnTop.systemCan else {
+            return
+        }
+        let source: UIView = view
+        let callPicture = AirCallPicture(makeController: { AirCallPicture.makeController(source, $0) })
+        callPicture.takeFeed = { [weak self] in
+            guard let strongSelf = self, let feed = strongSelf.videoFeed else {
+                return nil
+            }
+            strongSelf.remoteSlot.show(nil)
+            return feed
+        }
+        callPicture.giveFeedBack = { [weak self] _ in
+            guard let strongSelf = self else {
+                return
+            }
+            // The feed of now: it may have gone or come while picture in picture showed the call.
+            strongSelf.remoteSlot.show(strongSelf.videoFeed)
+            strongSelf.updateStage()
+        }
+        picture = callPicture
+        updatePicture()
+    }
+
+    @objc func updatePicture() {
+        guard #available(iOS 15.0, *), let callPicture = picture as? AirCallPicture else {
+            minimiseButton?.isHidden = true
+            return
+        }
+        callPicture.content.show(person: person, name: callerName, calling: pictureCall == .ours)
+        callPicture.scene = pictureScene
+        // The minimise only where picture in picture would show the call.
+        minimiseButton?.isHidden = !callPicture.shownWhenLeaving
+    }
+
+    /// While picture in picture shows the call, a feed that comes or goes is its: true then.
+    fileprivate func showFeedInPicture(_ feed: UIView?) -> Bool {
+        guard #available(iOS 15.0, *), let callPicture = picture as? AirCallPicture, callPicture.isActive else {
+            return false
+        }
+        callPicture.content.show(feed: feed)
+        return true
+    }
+
+    fileprivate func endPicture() {
+        guard #available(iOS 15.0, *), let callPicture = picture as? AirCallPicture else {
+            return
+        }
+        callPicture.end()
+        picture = nil
+    }
+}
+
+// MARK: Video card (C07)
+extension CallActiveController {
+    /// The video card: the room between the top bar and the row, inside the safe edges, 10 in from the
+    /// sides and 20 above the row; nil in the middle of a call without video. It shows while the controls
+    /// do; hidden, the big picture takes the whole screen.
+    var videoCard: CGRect? {
+        guard isViewLoaded else {
+            return nil
+        }
+        let safe = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets)
+        return AirCallStage.videoCard(personInMiddle: centresHead,
+                                      zoneLeft: safe.minX,
+                                      zoneTop: topBar.frame.maxY,
+                                      zoneRight: safe.maxX,
+                                      zoneBottom: smallContainerView.frame.minY - AirCallStage.cardGapAboveRow,
+                                      inset: AirCallStage.cardInset)
     }
 }
 
@@ -314,6 +471,8 @@ extension CallActiveController {
 
     @objc func switchCameraButtonPressed() {
         delegate?.callActiveControllerSwitchCamera(self)
+        // Task 23: the other camera comes with a new connection to the preview, at its own turn.
+        refreshOwnFrame()
     }
 
     /// R6: a tap on the box swaps the big and the small video; a tap again swaps them back.
@@ -343,27 +502,36 @@ extension CallActiveController {
                 frame.origin.x = max(view.bounds.minX, min(frame.origin.x, view.bounds.maxX - frame.width))
                 frame.origin.y = max(view.bounds.minY, min(frame.origin.y, view.bounds.maxY - frame.height))
                 box.frame = frame
-            case .ended, .cancelled, .failed:
+            case .ended:
                 draggingBox = false
-                let area = ownArea()
-                let obstacles = ownObstacles()
                 let corner = AirCallStage.snapCorner(center: box.center, velocity: pan.velocity(in: view), size: box.bounds.size,
-                                                     area: area, obstacles: obstacles)
+                                                     area: ownArea(), obstacles: ownObstacles())
                 ownCorner = corner
-                let target = AirCallStage.ownRect(size: box.bounds.size, corner: corner, area: area, obstacles: obstacles)
-                guard !UIAccessibilityIsReduceMotionEnabled() else {
-                    box.frame = target
-                    return
-                }
-                let animator = UIViewPropertyAnimator(duration: KQMotion.layout, timingParameters: KQMotion.easeOut)
-                animator.addAnimations {
-                    box.frame = target
-                }
-                animator.startAnimation()
-                snapAnimator = animator
+                settle(box, in: corner)
+            case .cancelled, .failed:
+                // Task 23: the system took the touch. The swipe home from the bottom edge starts on the box
+                // while the controls are hidden; let go there, it threw the box to the top corner of the
+                // swipe before the app went to the background. The box goes back to the corner it had.
+                draggingBox = false
+                settle(box, in: ownCorner ?? .bottomTrailing(rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft))
             default:
                 break
         }
+    }
+
+    /// R6: the box moves to its place in `corner`, with the layout motion unless motion is reduced.
+    private func settle(_ box: UIView, in corner: AirCallStage.Corner) {
+        let target = AirCallStage.ownRect(size: box.bounds.size, corner: corner, area: ownArea(), obstacles: ownObstacles())
+        guard !UIAccessibilityIsReduceMotionEnabled() else {
+            box.frame = target
+            return
+        }
+        let animator = UIViewPropertyAnimator(duration: KQMotion.layout, timingParameters: KQMotion.easeOut)
+        animator.addAnimations {
+            box.frame = target
+        }
+        animator.startAnimation()
+        snapAnimator = animator
     }
 
     @objc func cameraMayHaveChanged() {
@@ -436,32 +604,50 @@ private extension CallActiveController {
     }
 
     /// KHANDAQ (calls stage, 26.11): the two slots of video, under the head and the controls, and the
-    /// switch of the camera, which stays in the corner of whichever is the box.
+    /// switch of the camera. KHANDAQ (redesign v2, C07): on the ground of the video card, the gradient
+    /// under the head above them; the switch of the camera at the end of the top bar, the glyph alone in
+    /// call-ink, its word to VoiceOver and on a long press at the large text sizes.
     func createStage() {
         remoteSlot.isHidden = true
         ownSlot.isHidden = true
         remoteSlot.accessibilityIdentifier = "air.call.video.remote"
         ownSlot.accessibilityIdentifier = "air.call.video.own"
+        cardGround.isUserInteractionEnabled = false
+        cardGround.backgroundColor = KQColor.callTile
+        cardGround.isHidden = true
+        headGround.isHidden = true
         view.insertSubview(ownSlot, at: 0)
         view.insertSubview(remoteSlot, at: 0)
+        view.insertSubview(cardGround, at: 0)
+        view.insertSubview(headGround, aboveSubview: ownSlot)
 
-        // The 25 pt glyph drawn at the icon size, in the middle of the 32 pt circle.
-        let glyph = UIImage.templateNamed("switch-camera")
-        let glyphBounds = CGRect(x: 0, y: 0, width: KQSize.icon, height: KQSize.icon)
-        let image = UIGraphicsImageRenderer(bounds: glyphBounds).image { _ in
-            glyph.draw(in: AVMakeRect(aspectRatio: glyph.size, insideRect: glyphBounds))
-        }.withRenderingMode(.alwaysTemplate)
-
-        switchCameraButton = SwitchCameraButton()
-        switchCameraButton.tintColor = KQColor.fixedWhite
-        // The dark scrim, as under the link chip, so the white glyph reads over any picture.
-        switchCameraButton.backgroundColor = KQColor.scrim
-        switchCameraButton.layer.cornerRadius = Constants.SwitchCameraSide / 2
-        switchCameraButton.setImage(image, for: UIControlState())
-        switchCameraButton.accessibilityLabel = String(localized: "air_call_switch_camera")
+        let title = String(localized: "air_call_switch_camera")
+        let glyph = AirIcon.image("switch-camera", side: KQSize.iconBar)
+        switchCameraButton = UIButton(type: .custom)
+        switchCameraButton.tintColor = KQColor.callInk
+        switchCameraButton.setImage(glyph, for: UIControlState())
+        switchCameraButton.accessibilityLabel = title
         switchCameraButton.accessibilityIdentifier = "air.call.switch.camera"
         switchCameraButton.addTarget(self, action: #selector(CallActiveController.switchCameraButtonPressed), for: .touchUpInside)
-        ownSlot.addSubview(switchCameraButton)
+        switchCameraButton.isHidden = true
+        AirLargeContent.show(on: switchCameraButton, title: title, image: glyph)
+        topBar.endControl = switchCameraButton
+
+        let minimiseTitle = String(localized: "air_call_minimize")
+        let minimiseGlyph = AirIcon.image("chevron-down", side: KQSize.iconBar)
+        minimiseButton = UIButton(type: .custom)
+        minimiseButton.tintColor = KQColor.callInk2
+        minimiseButton.setImage(minimiseGlyph, for: UIControlState())
+        minimiseButton.accessibilityLabel = minimiseTitle
+        minimiseButton.accessibilityIdentifier = "air.call.minimize"
+        minimiseButton.addTarget(self, action: #selector(CallActiveController.minimiseButtonPressed), for: .touchUpInside)
+        minimiseButton.isHidden = true
+        AirLargeContent.show(on: minimiseButton, title: minimiseTitle, image: minimiseGlyph)
+        topBar.startControl = minimiseButton
+    }
+
+    @objc func minimiseButtonPressed() {
+        delegate?.callActiveControllerMinimise(self)
     }
 
     /// The slot that is the box right now, if any.
@@ -507,54 +693,104 @@ private extension CallActiveController {
 
     /// R2: the shape of your camera as its preview shows it, read again whenever it may have changed.
     func refreshOwnFrame() {
-        let frame = videoPreviewLayer.flatMap { AirCallCamera.shownFrame(of: $0) }
-        guard frame != ownSlot.layerFrame else {
-            return
-        }
-        ownSlot.layerFrame = frame
-        if isViewLoaded {
+        if updateOwnFrame(), isViewLoaded {
             view.setNeedsLayout()
         }
     }
 
-    /// R5: the stage within its safe edges, 16 in.
+    /// Task 23: your preview turned as the screen stands, whatever turned it since (objcTox turned it by the phone
+    /// until task 23), and the shape of the box read from that same turn, so the two never disagree. True when the
+    /// shape changed.
+    @discardableResult
+    func updateOwnFrame() -> Bool {
+        var frame: CGSize?
+        if let layer = videoPreviewLayer {
+            let angle = AirCallCamera.previewRotationAngle(for: screenOrientation())
+            if let preview = layer as? AirCallCameraPreview, let shown = preview.shownRotationAngle, shown != angle {
+                preview.turnPreview(to: angle)
+                // Task 33: a preview its layer turned stands with its sides swapped (AirCallCamera.place).
+                ownSlot.setNeedsLayout()
+            }
+            frame = AirCallCamera.shownFrame(of: layer, angle: angle)
+        }
+        guard frame != ownSlot.layerFrame else {
+            return false
+        }
+        ownSlot.layerFrame = frame
+        return true
+    }
+
+    /// How the call screen stands now.
+    func screenOrientation() -> UIInterfaceOrientation {
+        guard isViewLoaded else {
+            return .portrait
+        }
+        return AirCallCamera.interfaceOrientation(scene: view.window?.windowScene?.interfaceOrientation, stage: view.bounds.size)
+    }
+
+    /// R5: the stage within its safe edges, 16 in; C07: the video card, 16 in, while it shows.
     func ownArea() -> CGRect {
+        if showControls, let card = videoCard {
+            return AirCallStage.ownArea(stage: card, safeInsets: .zero)
+        }
         return AirCallStage.ownArea(stage: view.bounds, safeInsets: view.safeAreaInsets)
     }
 
-    /// R5: the row and what shows of the head, while they show.
+    /// R5: the row and what shows of the head and of the top bar (C07), while they show.
     func ownObstacles() -> [CGRect] {
         guard showControls else {
             return []
         }
-        return [smallContainerView.frame, headContentFrame()]
+        return [smallContainerView.frame, headContentFrame(), topBarContentFrame()]
     }
 
-    /// R1 to R5: the stage takes the whole screen behind the head and the controls; the box its size
-    /// and corner, above them, unless a finger holds it.
+    /// R1 to R5: the stage takes the video card (C07) while the controls show, else the whole screen
+    /// behind the head and the controls; the box its size and corner, above them, unless a finger holds it.
     func layoutStage() {
+        // Task 23: every layout of the stage turns your preview as the screen stands and takes the box's shape
+        // from it: a screen turned, a window resized or a return from the background lays the stage out.
+        updateOwnFrame()
         let current = placement
         remoteSlot.isHidden = videoFeed == nil
         ownSlot.isHidden = videoPreviewLayer == nil
 
+        // C07: the card's ground and the gradient under the head while the card shows; they fade as the
+        // controls hide and the stage takes the whole screen.
+        let card = showControls ? videoCard : nil
+        let stageFrame = card ?? view.bounds
+        cardGround.isHidden = centresHead
+        cardGround.alpha = card == nil ? 0 : 1
+        cardGround.frame = stageFrame
+        cardGround.layer.cornerRadius = card == nil ? 0 : KQRadius.callTile
+        headGround.isHidden = centresHead
+        headGround.alpha = card == nil ? 0 : 1
+        if let card = card {
+            let headBottom = headContentFrame().maxY + KQSpace.x40
+            headGround.frame = CGRect(x: card.minX, y: card.minY, width: card.width, height: max(0, min(card.maxY, headBottom) - card.minY))
+        }
+
         if let stage = slot(for: current.stage) {
             stage.isBox = false
-            stage.frame = view.bounds
-            if view.subviews.first !== stage {
+            stage.isCard = card != nil
+            stage.frame = stageFrame
+            if view.subviews.first !== cardGround || view.subviews.dropFirst().first !== stage {
                 view.sendSubview(toBack: stage)
+                view.sendSubview(toBack: cardGround)
+                view.insertSubview(headGround, aboveSubview: stage)
             }
         }
 
-        // The switch of the camera belongs to the box; left in a slot that became the stage after a
-        // swap, it would stand under the status bar.
+        // The switch of the camera shows while your camera is on, so there is a box.
         guard let box = slot(for: current.box) else {
             switchCameraButton.isHidden = true
             return
         }
         switchCameraButton.isHidden = false
         box.isBox = true
+        box.isCard = false
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let size = AirCallStage.ownSize(frame: ownSlot.layerFrame, stage: view.bounds.size)
+        let area = ownArea()
+        let size = AirCallStage.fitInside(AirCallStage.ownSize(frame: ownSlot.layerFrame, stage: stageFrame.size), room: area.size)
         if draggingBox {
             let center = box.center
             box.bounds.size = size
@@ -562,19 +798,12 @@ private extension CallActiveController {
         }
         else if snapAnimator?.isRunning != true {
             let corner = ownCorner ?? .bottomTrailing(rightToLeft: rightToLeft)
-            box.frame = AirCallStage.ownRect(size: size, corner: corner, area: ownArea(), obstacles: ownObstacles())
+            box.frame = AirCallStage.ownRect(size: size, corner: corner, area: area, obstacles: ownObstacles())
         }
         if view.subviews.last !== debugLabel || view.subviews.dropLast().last !== box {
             view.bringSubview(toFront: box)
             view.bringSubview(toFront: debugLabel)
         }
-
-        if switchCameraButton.superview !== box {
-            box.addSubview(switchCameraButton)
-        }
-        let side = Constants.SwitchCameraSide
-        let inset = Constants.SwitchCameraOffset
-        switchCameraButton.frame = CGRect(x: rightToLeft ? inset : box.bounds.width - inset - side, y: inset, width: side, height: side)
     }
 
     /// The row at the bottom while the controls show; hidden, just past the safe bottom, so no part of
@@ -600,14 +829,24 @@ private extension CallActiveController {
     }
 
     /// The row at the bottom, in the thumb zone: microphone, speaker, camera, end, each with its word.
+    /// C07: two lines of it, the second empty and hidden until the words of large text need two to a line.
     func createSmallViews() {
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.alignment = .top
-        // Equal columns: four words under the circles fit on the narrowest phone.
-        row.distribution = .fillEqually
-        smallContainerView = row
+        controlLines = (0..<2).map { _ in
+            let line = UIStackView()
+            line.axis = .horizontal
+            line.alignment = .top
+            // Equal columns: four words under the circles fit on the narrowest phone.
+            line.distribution = .fillEqually
+            return line
+        }
+        controlLines[1].isHidden = true
+        let rows = UIStackView(arrangedSubviews: controlLines)
+        rows.axis = .vertical
+        rows.alignment = .fill
+        rows.spacing = AirCallStage.controlsRowGap
+        smallContainerView = rows
         view.addSubview(smallContainerView)
+        let row = controlLines[0]
 
         smallMuteButton = addControl(.mute, action: #selector(CallActiveController.muteButtonPressed(_:)), to: row,
                                      identifier: "air.call.mic")
@@ -623,14 +862,48 @@ private extension CallActiveController {
         let button = CallButton(theme: theme, type: type, buttonSize: .small)
         button.accessibilityIdentifier = identifier
         button.addTarget(self, action: action, for: .touchUpInside)
-        row.addArrangedSubview(AirCallControl(button: button, title: CallButton.title(for: type)))
+        let control = AirCallControl(button: button, title: CallButton.title(for: type))
+        row.addArrangedSubview(control)
+        rowControls.append(control)
         return button
+    }
+
+    /// C07 (the kit's large text): all the controls on one line, or two to a line with each circle at the tap size
+    /// and its words beside it once the widest words, shrunk as far as R7 lets them, outgrow the column each has on
+    /// one line. Changes only what differs; the order stays, VoiceOver's too.
+    func applyControlsArrangement() {
+        guard controlLines.count == 2, !rowControls.isEmpty else {
+            return
+        }
+        let safeWidth = view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right
+        let rowWidth = min(AirCallStage.rowMaxWidth, safeWidth - 2 * KQSpace.x16)
+        let widest = rowControls.map { $0.wordsWidth }.max() ?? 0
+        let two = AirCallStage.controlsInTwoRows(ringing: false, widestWords: widest,
+                                                  minShare: AirCallControl.captionMinShare,
+                                                  columnRoom: rowWidth / CGFloat(rowControls.count))
+        guard two != controlsInTwoRows else {
+            return
+        }
+        controlsInTwoRows = two
+        let perLine = two ? (rowControls.count + 1) / 2 : rowControls.count
+        for (index, control) in rowControls.enumerated() {
+            let line = controlLines[index < perLine ? 0 : 1]
+            if control.superview !== line {
+                line.addArrangedSubview(control)
+            }
+            control.wordsBeside = two
+        }
+        controlLines[1].isHidden = !two
+        for line in controlLines {
+            line.alignment = two ? .center : .top
+            line.spacing = two ? AirCallStage.controlsColumnGap : 0
+        }
     }
 
     func createDebugLabel() {
         debugLabel = UILabel()
         debugLabel.isHidden = true
-        debugLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .medium)
+        debugLabel.font = KQFont.tabular(KQFont.unscaled(.caption, weight: 500))
         debugLabel.textColor = .systemYellow
         debugLabel.textAlignment = .center
         debugLabel.numberOfLines = 0

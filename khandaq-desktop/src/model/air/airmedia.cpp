@@ -18,9 +18,15 @@
 */
 
 #include "airmedia.h"
+#include "src/model/air/airforward.h"
+#include "src/model/air/airlargefiles.h"
+#include "src/model/air/airlocation.h"
+#include "src/model/air/airvideomessage.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
 #include <QRegularExpression>
@@ -34,6 +40,13 @@ namespace Air {
 namespace {
 /** The fourth argument of a call row nobody answered; rows of older builds leave it empty. */
 const char unansweredMark[] = "air:unanswered";
+
+/**
+ * KHANDAQ (01.12.2026, #102): the fourth argument of the row of an answered call, by who called;
+ * rows of builds before 0.2.99 leave it empty.
+ */
+const char calledByUsMark[] = "air:outgoing";
+const char calledByThemMark[] = "air:incoming";
 
 constexpr quint32 fourcc(char a, char b, char c, char d)
 {
@@ -155,12 +168,49 @@ qint64 callSeconds(const SystemMessage::Args& args)
     }
     return total;
 }
+
+/** Who called, by the row of an answered call. */
+Caller callerOfAnswered(const SystemMessage::Args& args)
+{
+    if (args[3] == QLatin1String(calledByUsMark)) {
+        return Caller::Us;
+    }
+    return args[3] == QLatin1String(calledByThemMark) ? Caller::Them : Caller::Unknown;
+}
+
+/**
+ * KHANDAQ (0.2.91, from Widget): a dangerous way to find out whether a file can be written at
+ * path: the file is made there and removed.
+ */
+bool canWriteAt(const QString& path)
+{
+    QFile probe(path);
+    const bool writable = probe.open(QIODevice::WriteOnly);
+    probe.remove();
+    return writable;
+}
 } // namespace
 
 bool isVoiceNote(const QString& fileName)
 {
+    // KHANDAQ (14.12.2026, design/DESIGN.md "Files, voice and calls on the phone";
+    // tools/video-messages voiceNames): the one rule of every client. The second form is the name
+    // Android keeps a voice note under when its own is taken already, and forwards it under
+    // (".file.m4a", "_", 30 to 43 letters and digits, ".m4a"); its letters are the Latin ones
+    // alone, as on every client, so no case-insensitive match, which takes some others for them.
     static const QString suffix = QStringLiteral(".file.m4a");
-    return fileName.size() > suffix.size() && fileName.endsWith(suffix, Qt::CaseInsensitive);
+    static const QRegularExpression taken(
+        QRegularExpression::anchoredPattern(
+            QStringLiteral(".+\\.[Ff][Ii][Ll][Ee]\\.[Mm]4[Aa]_[A-Za-z0-9]{30,43}\\.[Mm]4[Aa]")),
+        QRegularExpression::DotMatchesEverythingOption);
+    const bool plain = fileName.size() > suffix.size()
+                       && fileName.endsWith(suffix, Qt::CaseInsensitive);
+    return plain || taken.match(fileName).hasMatch();
+}
+
+bool voiceNoteComesByItself(const QString& fileName, qint64 size)
+{
+    return isVoiceNote(fileName) && size > 0 && size <= voiceNoteByItselfBytes;
 }
 
 FileKind fileKindOf(const QString& fileName)
@@ -176,7 +226,7 @@ FileKind fileKindOf(const QString& fileName)
     static const QStringList photos{QStringLiteral("jpg"),  QStringLiteral("jpeg"),
                                     QStringLiteral("png"),  QStringLiteral("gif"),
                                     QStringLiteral("heic"), QStringLiteral("heif"),
-                                    QStringLiteral("webp")};
+                                    QStringLiteral("webp"), QStringLiteral("avif")};
     const int dot = fileName.lastIndexOf(QLatin1Char('.'));
     if (dot <= 0) {
         return FileKind::File;
@@ -188,9 +238,58 @@ FileKind fileKindOf(const QString& fileName)
     return photos.contains(extension) ? FileKind::Photo : FileKind::File;
 }
 
+FileKind fileKindOf(const QString& fileName, qint64 size, const QByteArray& fileId)
+{
+    return VideoMessage::kindOf(fileName, size, fileId).kind;
+}
+
+bool isAudioFileName(const QString& fileName)
+{
+    if (fileKindOf(fileName) != FileKind::File) {
+        return false;
+    }
+    static const QStringList audio{
+        QStringLiteral("m4a"),  QStringLiteral("m4b"), QStringLiteral("aac"),  QStringLiteral("mp3"),
+        QStringLiteral("wav"),  QStringLiteral("aif"), QStringLiteral("aiff"), QStringLiteral("aifc"),
+        QStringLiteral("caf"),  QStringLiteral("flac"), QStringLiteral("ogg"), QStringLiteral("oga"),
+        QStringLiteral("opus"), QStringLiteral("wma"), QStringLiteral("amr"),  QStringLiteral("mid"),
+        QStringLiteral("midi")};
+    const int dot = fileName.lastIndexOf(QLatin1Char('.'));
+    return dot > 0 && audio.contains(fileName.mid(dot + 1).toLower());
+}
+
+bool isCaption(const RunKey& file, const QString& fileName, const RunKey& text, const QString& raw)
+{
+    if (file.isText || !text.isText || file.author != text.author || !file.date.isValid()
+        || !text.date.isValid()) {
+        return false;
+    }
+    const FileKind kind = fileKindOf(fileName);
+    if (kind != FileKind::Photo && kind != FileKind::Video) {
+        return false;
+    }
+    const qint64 apart = file.date.msecsTo(text.date);
+    if (apart < 0 || apart > captionWindowMs) {
+        return false;
+    }
+    Location place;
+    if (messageLocation(raw, place)) {
+        return false;
+    }
+    const QString words = plainMessageBody(raw);
+    // KHANDAQ (inbox #153, docs/DESIGN-forward-multi.md section 5): a text forwarded right after a
+    // picture stands under its own line "Forwarded from", never as the picture's caption.
+    return !words.trimmed().isEmpty() && forwardHeaders(words).said.isEmpty();
+}
+
 QString voiceNoteFolder(const QString& appDataDir)
 {
     return QDir(appDataDir).filePath(QStringLiteral("voice"));
+}
+
+QString videoMessageFolder(const QString& appDataDir)
+{
+    return QDir(appDataDir).filePath(QStringLiteral("circles"));
 }
 
 QString freeFilePath(const QString& folder, const QString& fileName,
@@ -208,7 +307,8 @@ QString freeFilePath(const QString& folder, const QString& fileName,
     const QString rest = dot > 0 ? name.mid(dot) : QString();
     QString path = dir.filePath(name);
     for (int number = 1; taken && taken(path); ++number) {
-        path = dir.filePath(QStringLiteral("%1 (%2)%3").arg(base).arg(number).arg(rest));
+        // At once: a "%1" in the name of a file stays as it is.
+        path = dir.filePath(QStringLiteral("%1 (%2)%3").arg(base, QString::number(number), rest));
     }
     return path;
 }
@@ -269,7 +369,9 @@ QStringList withMoreFiles(const QStringList& listed, const QStringList& chosen)
 
 bool FileEntryState::isProblem() const
 {
-    return note == FileNote::DownloadStopped || note == FileNote::NotSent;
+    return note == FileNote::DownloadStopped || note == FileNote::NotSent
+           || note == FileNote::StoppedByYou || note == FileNote::StoppedSenderOffline
+           || note == FileNote::StoppedSilence || note == FileNote::StoppedAppClosed;
 }
 
 FileEntryState fileEntryState(const FileFacts& facts)
@@ -292,11 +394,26 @@ FileEntryState fileEntryState(const FileFacts& facts)
     case ToxFile::INITIALIZING:
         if (facts.incoming) {
             // The size is on the line above; Accept is the whole question.
+            // KHANDAQ (inbox #86): but not for a voice note: its Listen takes it (AirVoiceNote,
+            // FileTransferWidget::acceptVoiceNote), and an Accept beside it was one button too
+            // many. A voice note of the person can still be declined.
             if (controls) {
-                state.actions = {FileAction::Accept, FileAction::Decline};
+                state.actions = facts.voiceNote
+                                    ? QVector<FileAction>{FileAction::Decline}
+                                    : QVector<FileAction>{FileAction::Accept, FileAction::Decline};
             } else if (facts.held) {
-                // Here already, in memory: there is nothing to decline from the sender.
-                state.actions = {FileAction::Accept};
+                // Here already, in memory: there is nothing to decline from the sender, and
+                // nothing to accept either (inbox #106): the tap shows it. A voice note's Listen
+                // shows it.
+                if (!facts.voiceNote) {
+                    state.actions = {FileAction::Show};
+                }
+            } else {
+                // KHANDAQ (inbox #106, task 14): a file of a member that waits for a tap, as the
+                // downloads rule has it; a voice note's Listen takes it, as of a person.
+                state.actions = facts.voiceNote
+                                    ? QVector<FileAction>{FileAction::Decline}
+                                    : QVector<FileAction>{FileAction::Accept, FileAction::Decline};
             }
         } else {
             state.note = facts.group ? FileNote::None : FileNote::WaitsAccept;
@@ -312,16 +429,34 @@ FileEntryState fileEntryState(const FileFacts& facts)
             state.note = FileNote::Left;
             state.bytesLeft =
                 static_cast<qint64>(std::ceil(static_cast<double>(facts.size) * (1.0 - share)));
+            // KHANDAQ (task 14, desktop part 2, section 6): its time left, once there is one.
+            if (facts.etaSeconds >= 0) {
+                state.bytesDone =
+                    facts.bytesDone >= 0 ? facts.bytesDone : facts.size - state.bytesLeft;
+                state.bytesTotal = facts.size;
+                state.bytesPerSecond = facts.bytesPerSecond;
+                state.etaSeconds = facts.etaSeconds;
+            }
         }
         if (controls) {
             state.actions = {FileAction::Pause, FileAction::Cancel};
+        } else {
+            // KHANDAQ (inbox #106, PARITY MED-12): ours into a group stops on Cancel, as on the
+            // phones, and one of a member stops here (task 14); nobody pauses a group file.
+            state.actions = {FileAction::Cancel};
         }
         break;
     }
     case ToxFile::PAUSED:
-        // Nobody pauses a group file: ours waits for a member to send it to.
+        // Nobody pauses a group file: ours waits for a member to send it to, and stops on Cancel
+        // (inbox #106).
         if (facts.group && !facts.incoming) {
-            state.note = FileNote::WaitsMembers;
+            // KHANDAQ (UX-1, 03.12.2026): while our own node is not online it waits for the node,
+            // in transit, as a text does; nothing is known of the members then.
+            state.note =
+                nodeOnline(facts.network) ? FileNote::WaitsMembers : FileNote::WaitsOwnNode;
+            state.network = facts.network;
+            state.actions = {FileAction::Cancel};
             break;
         }
         // Only the side that paused can go on.
@@ -340,7 +475,37 @@ FileEntryState fileEntryState(const FileFacts& facts)
     case ToxFile::BROKEN:
     case ToxFile::CANCELED:
         if (facts.incoming) {
-            state.note = FileNote::DownloadStopped;
+            // KHANDAQ (inbox #36): one its sender cancelled tells so, instead of a stop to wonder at.
+            // KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): any other says why it stopped,
+            // by the first that holds. KHANDAQ (MED-20): a file of a person goes on from what came
+            // after a start, so only one of a group, of which nothing is kept, says that the app
+            // closed.
+            if (facts.cancelledThere && facts.status == ToxFile::CANCELED) {
+                state.note = FileNote::CancelledThere;
+            } else {
+                switch (LargeFiles::stoppedNote(facts.status == ToxFile::CANCELED,
+                                                facts.group && facts.stoppedAtClose,
+                                                facts.senderOnline)) {
+                case LargeFiles::StoppedNote::ByYou:
+                    state.note = FileNote::StoppedByYou;
+                    break;
+                case LargeFiles::StoppedNote::SenderOffline:
+                    state.note = FileNote::StoppedSenderOffline;
+                    break;
+                case LargeFiles::StoppedNote::AppClosed:
+                    state.note = FileNote::StoppedAppClosed;
+                    break;
+                case LargeFiles::StoppedNote::Silence:
+                    state.note = FileNote::StoppedSilence;
+                    break;
+                }
+            }
+            // KHANDAQ (inbox #106, task 14): a group file is asked for again from its sender, and
+            // so is a file of a person (docs/LARGE-FILES.md section 10), but one its sender
+            // cancelled.
+            if (facts.group || !(facts.cancelledThere && facts.status == ToxFile::CANCELED)) {
+                state.actions = {FileAction::DownloadAgain};
+            }
         } else {
             state.note = FileNote::NotSent;
             if (facts.canSendAgain) {
@@ -377,6 +542,11 @@ EntryStatus fileStatus(ToxFile::FileStatus status, bool personOnline)
 EntryStatus fileStatus(const ToxFile& file, bool personOnline)
 {
     return fileStatus(file.connectionLost ? ToxFile::INITIALIZING : file.status, personOnline);
+}
+
+EntryStatus groupCircleStatus(ToxFile::FileStatus status)
+{
+    return status == ToxFile::PAUSED ? EntryStatus::Transit : EntryStatus::None;
 }
 
 bool isOffer(const ToxFile& file)
@@ -436,6 +606,22 @@ ToxFile::Stamp fileStampAt(const QString& path)
     return stamp;
 }
 
+bool fileUntouchedAt(const QString& path, qint64 bytes, qint64 modifiedMs)
+{
+    if (path.isEmpty() || bytes < 0 || modifiedMs < 0) {
+        return false;
+    }
+    const ToxFile::Stamp now = fileStampAt(path);
+    if (now.bytes != bytes || now.modifiedMs != modifiedMs) {
+        return false;
+    }
+    // A disk that ignores the case finds it under another case of its name: the names decide.
+    const QFileInfo info(path);
+    return QDir(info.absolutePath())
+        .entryList(QDir::Files | QDir::Hidden | QDir::System)
+        .contains(info.fileName());
+}
+
 bool isOwnPart(const ToxFile::Stamp& recorded, const ToxFile::Stamp& now)
 {
     if (now.bytes < 0 || recorded.bornMs != now.bornMs) {
@@ -457,6 +643,50 @@ bool isSameSource(const ToxFile::Stamp& sent, qint64 size, const ToxFile::Stamp&
 bool downloadsRuleApplies(FileResume::Step step)
 {
     return step == FileResume::Step::NewEntry || step == FileResume::Step::WaitInEntry;
+}
+
+OfferPlan offerPlan(const OfferFacts& facts)
+{
+    OfferPlan plan;
+    if (facts.continued) {
+        plan.resume.step =
+            facts.refused ? FileResume::Step::AskAgain : FileResume::Step::WaitInEntry;
+    } else if (facts.known) {
+        // It goes on in its path only when that is still the part it left there, and no file that
+        // came later goes there too; otherwise from the start under a free name beside it.
+        FileHere here = facts.here;
+        const ToxFile::Stamp partial = fileStampAt(facts.shownPath);
+        here.bytes = here.accepted ? qMax<qint64>(0, partial.bytes) : 0;
+        here.ownPart = here.accepted && isOwnPart(facts.shownStamp, partial)
+                       && !facts.laterGoesThere;
+        plan.resume = fileResume(facts.id, facts.size, here);
+    }
+    if (plan.resume.step == FileResume::Step::GoOn) {
+        plan.goOnPath = facts.shownPath;
+        plan.goOnPlaceChosen = facts.placeChosen;
+        if (plan.resume.newPath) {
+            const auto taken = [](const QString& name) { return QFileInfo::exists(name); };
+            plan.goOnPath = freePartPath(facts.shownPath, taken);
+        }
+    }
+    if (!downloadsRuleApplies(plan.resume.step) || facts.acceptFolder.isEmpty()
+        || (facts.makeFolder && !QDir().mkpath(facts.acceptFolder))) {
+        return plan;
+    }
+    // KHANDAQ (0.2.57): the first name where neither a file nor the part of one is: what comes is
+    // written to its part (partFilePath) until it is whole.
+    const QString path =
+        freeFilePath(facts.acceptFolder, facts.fileName, [](const QString& candidate) {
+            return QFileInfo::exists(candidate) || QFileInfo::exists(partFilePath(candidate));
+        });
+    // Do not automatically accept the file-transfer if the path is not writable.
+    // The user can still accept it manually.
+    if (!path.isEmpty() && canWriteAt(partFilePath(path))) {
+        plan.acceptPath = path;
+    } else {
+        qWarning() << "Cannot write to " << path;
+    }
+    return plan;
 }
 
 qint64 mp4DurationMs(QIODevice& device)
@@ -483,6 +713,12 @@ qint64 mp4DurationMs(QIODevice& device)
     return -1;
 }
 
+qint64 videoLengthMs(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? mp4DurationMs(file) : -1;
+}
+
 QString clockText(qint64 seconds)
 {
     const qint64 total = qMax<qint64>(0, seconds);
@@ -504,16 +740,20 @@ bool callEntryOf(const SystemMessage& message, CallEntry* entry)
     case SystemMessageType::callEnd:
         result.outcome = CallOutcome::Answered;
         result.seconds = callSeconds(message.args);
+        result.caller = callerOfAnswered(message.args);
         break;
     case SystemMessageType::unexpectedCallEnd:
         result.outcome = CallOutcome::CutOff;
         result.seconds = callSeconds(message.args);
+        result.caller = callerOfAnswered(message.args);
         break;
     case SystemMessageType::outgoingCall:
         result.outcome = unanswered ? CallOutcome::NoAnswer : CallOutcome::Outgoing;
+        result.caller = Caller::Us;
         break;
     case SystemMessageType::incomingCall:
         result.outcome = unanswered ? CallOutcome::Missed : CallOutcome::Incoming;
+        result.caller = Caller::Them;
         break;
     default:
         return false;
@@ -524,9 +764,21 @@ bool callEntryOf(const SystemMessage& message, CallEntry* entry)
     return true;
 }
 
-SystemMessage::Args answeredCallArgs(const QString& name, qint64 seconds, const QString& legacyText)
+SystemMessage::Args answeredCallArgs(const QString& name, qint64 seconds, const QString& legacyText,
+                                     Caller caller)
 {
-    return {name, legacyText, QString::number(qMax<qint64>(0, seconds)), QString()};
+    QString mark;
+    switch (caller) {
+    case Caller::Us:
+        mark = QLatin1String(calledByUsMark);
+        break;
+    case Caller::Them:
+        mark = QLatin1String(calledByThemMark);
+        break;
+    case Caller::Unknown:
+        break;
+    }
+    return {name, legacyText, QString::number(qMax<qint64>(0, seconds)), mark};
 }
 
 SystemMessage::Args unansweredCallArgs(const QString& name)

@@ -24,6 +24,7 @@
 #include "src/persistence/profile.h"
 #include "src/persistence/settings.h"
 #include "src/model/status.h"
+#include <QDateTime>
 #include <QMutexLocker>
 #include <QTimer>
 #include <QCoreApplication>
@@ -132,9 +133,56 @@ bool OfflineMsgEngine::removeMessage(uint64_t tag)
     return removed;
 }
 
+bool OfflineMsgEngine::isUnsent(uint64_t tag)
+{
+    if (tag == 0) {
+        return false;
+    }
+    QMutexLocker ml(&mutex);
+    return std::any_of(unsentMessages.begin(), unsentMessages.end(),
+                       [tag](const OfflineMessage& message) { return message.tag == tag; });
+}
+
+bool OfflineMsgEngine::changeUnsent(uint64_t tag, const QString& content)
+{
+    if (tag == 0) {
+        return false;
+    }
+    QMutexLocker ml(&mutex);
+    for (OfflineMessage& message : unsentMessages) {
+        if (message.tag == tag) {
+            message.message.content = content;
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
 * @brief Removes all messages which are being tracked.
 */
+qint64 OfflineMsgEngine::newestWaitingMs()
+{
+    QMutexLocker ml(&mutex);
+    qint64 newest = 0;
+    const auto take = [&newest](const OfflineMessage& waiting) {
+        // A message keeps the time it was written with; one without counts as written now.
+        const QDateTime time = waiting.message.timestamp;
+        newest = std::max(newest, time.isValid() ? time.toMSecsSinceEpoch()
+                                                 : QDateTime::currentMSecsSinceEpoch());
+    };
+    for (const OfflineMessage& waiting : unsentMessages) {
+        take(waiting);
+    }
+    for (const auto& sent : receiptResolver.unAckedMessages) {
+        take(sent.second);
+    }
+    for (const auto& sent : extendedReceiptResolver.unAckedMessages) {
+        take(sent.second);
+    }
+    return newest;
+}
+
 std::vector<OfflineMsgEngine::RemovedMessage> OfflineMsgEngine::removeAllMessages()
 {
     QMutexLocker ml(&mutex);

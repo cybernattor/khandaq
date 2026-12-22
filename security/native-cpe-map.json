@@ -55,6 +55,10 @@
     "qrencode": {
       "cpe": "cpe:2.3:a:fukuchi:libqrencode"
     },
+    "quirc": {
+      "cpe": null,
+      "why": "compiled from a copy pinned by commit, not by version: there is no version to ask NVD about; the advisories of github.com/dlbeer/quirc are followed by hand"
+    },
     "gdb": {
       "cpe": null,
       "why": "инструмент отладки в кросс-образе сборки, в поставку не входит"
@@ -94,6 +98,10 @@
     "toxext_messages": {
       "cpe": null,
       "why": "нет записи в NVD"
+    },
+    "speexdsp": {
+      "cpe": null,
+      "why": "no CPE in NVD (checked 01.12.2026): its xiph:speex entries are the speech codec, a library of its own that is not shipped"
     }
   },
   "patched": {

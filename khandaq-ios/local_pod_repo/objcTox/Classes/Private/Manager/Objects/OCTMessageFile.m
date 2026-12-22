@@ -3,6 +3,8 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 #import "OCTMessageFile.h"
+#import "OCTFileReplyPacket.h"
+#import "OCTSpaceFiles.h"
 
 @interface OCTMessageFile ()
 
@@ -11,6 +13,11 @@
 @implementation OCTMessageFile
 
 #pragma mark -  Public
+
++ (BOOL)isReplyHeader:(NSString *)header
+{
+    return [OCTFileReplyPacket isReplyHeader:header];
+}
 
 // KHANDAQ (#44): media became unreachable after an app relaunch — files persisted on disk but the
 // stored ABSOLUTE path embedded the app's data-container UUID, which iOS can rotate between launches
@@ -44,6 +51,13 @@ static NSString *OCTMessageFileContainerRelativeTail(NSString *path)
 }
 
 - (nullable NSString *)filePath
+{
+    // KHANDAQ (task 18, I8): the file as it is kept; in the open second space it is sealed, and readers read it through
+    // OCTSpaceFiles (in memory, or a copy made when the person opens or shares it).
+    return [self storedFilePath];
+}
+
+- (nullable NSString *)storedFilePath
 {
     NSString *stored = self.internalFilePath;
 

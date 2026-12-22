@@ -7,6 +7,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/**
+ * KHANDAQ (X-1, docs/MESSAGE-MENU.md section 3.3): our file `messageId` of the chat with a person `chatId` went whole at
+ * `at`, the person has it all: it was delivered then (the line under the menu of a message). The first moment counts.
+ */
+FOUNDATION_EXPORT void KQRecordFileDelivery(NSString *chatId, NSString *messageId, NSTimeInterval at);
+
 @interface OCTSubmanagerChatsImpl : NSObject <OCTSubmanagerChats, OCTSubmanagerProtocol>
 
 /**
@@ -14,6 +20,18 @@ NS_ASSUME_NONNULL_BEGIN
  * name and our clock.
  */
 - (NSMutableDictionary<NSString *, id> *)pushPreviewFieldsWithKind:(NSString *)kind;
+
+/**
+ * KHANDAQ (NET-02; docs/WAKE.md 5.6): the way this profile's calls to the push relay go, its core's (its manager's
+ * configuration, KhandaqRelayRoute); held when the data source cannot tell, so that nothing ever goes past a proxy.
+ */
+- (KhandaqRelayRoute *)relayRoute;
+
+/**
+ * One call of a wake to the relay, by relayRoute, with the anchors of the relay (KhandaqPushWakeTransport).
+ */
+- (void)sendWakeRequest:(NSURLRequest *)request
+             completion:(void (^)(NSData *_Nullable data, NSURLResponse *_Nullable response, NSError *_Nullable error))completion;
 
 /**
  * One wake, without retries, to a friend who is offline, carrying a sealed preview. Nothing when the
@@ -43,6 +61,11 @@ NS_ASSUME_NONNULL_BEGIN
  * 190/02 set it sent, which that set depends on, was just stored. Main thread, outside a write to the Realm.
  */
 - (void)sendGroupWakeToFriendWithPublicKey:(NSString *)publicKey;
+
+/**
+ * KHANDAQ (GRP-09): takes the list of hidden members again from groupHiddenMemberKeys. Main thread.
+ */
+- (void)refreshGroupHiddenMemberKeys;
 
 /**
  * Posts kOCTMessageReactionNotification for a reaction someone added to one of our own messages.

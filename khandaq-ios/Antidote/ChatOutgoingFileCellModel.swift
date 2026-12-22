@@ -5,10 +5,15 @@
 import Foundation
 
 class ChatOutgoingFileCellModel: ChatGenericFileCellModel {
+    override var kindSide: AirBubbleSide {
+        return .own
+    }
+
     var delivered: Bool = false
     /// KHANDAQ (0.2.57): the person's read receipt reached past this file (1:1 only; groups have no seen).
     var seen: Bool = false
-    /// KHANDAQ (0.2.57): a file of a 1:1 conversation with a friend (AirStatusMarkView.takesReadReceipts).
-    /// The group controllers and the Saved chat leave it false and keep the marks of 0.2.56.
-    var takesReadReceipts: Bool = false
+    /// KHANDAQ (15.12.2026): kept in Saved Messages, it went to nobody: no mark, on either side, as a note there has
+    /// none (AirEntryStatus.ofOutgoingText; design/DESIGN.md, Marks: notes for yourself carry none), as on Android and
+    /// the desktop.
+    var isSaved: Bool = false
 }

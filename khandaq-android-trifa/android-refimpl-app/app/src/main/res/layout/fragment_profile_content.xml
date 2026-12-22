@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/kq_bg">
+    android:background="?attr/kqBg">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -254,27 +254,6 @@
                 android:textColor="@color/onboarding_title"
                 android:textSize="14sp" />
 
-            <TextView
-                android:id="@+id/show_qr_button"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_profile_pill_btn"
-                android:gravity="center"
-                android:text="@string/profile_show_qr"
-                android:textColor="@color/onboarding_title"
-                android:textSize="14sp" />
-
-            <ImageView
-                android:id="@+id/mytoxid_imageview"
-                android:layout_width="@dimen/profile_qr_code_size"
-                android:layout_height="@dimen/profile_qr_code_size"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="12dp"
-                android:contentDescription="@string/profile_qr_content_description"
-                android:scaleType="fitCenter"
-                android:visibility="gone" />
-
             <View
                 android:layout_width="match_parent"
                 android:layout_height="0.5dp"
@@ -457,16 +436,6 @@
             android:textStyle="bold"
             android:typeface="monospace"
             tools:text="https://" />
-
-        <Button
-            android:id="@+id/new_nospam_button"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginLeft="20dp"
-            android:layout_marginTop="5dp"
-            android:layout_marginRight="20dp"
-            android:layout_marginBottom="5dp"
-            android:text="@string/layout___new_random_nospam" />
 
         <Button
             android:id="@+id/load_network_connections_button"

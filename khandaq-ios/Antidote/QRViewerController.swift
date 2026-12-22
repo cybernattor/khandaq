@@ -9,28 +9,85 @@ protocol QRViewerControllerDelegate: class {
     func qrViewerControllerDidFinishPresenting()
 }
 
+/// The brightness of the screen, which a full-screen code raises while it is shown: a seam, so the tests give their
+/// own and never touch the screen.
+protocol AirScreenBrightness: class {
+    var brightness: CGFloat { get set }
+}
+
+/// The brightness of the phone's screen.
+final class AirMainScreenBrightness: AirScreenBrightness {
+    var brightness: CGFloat {
+        get {
+            return UIScreen.main.brightness
+        }
+        set {
+            UIScreen.main.brightness = newValue
+        }
+    }
+}
+
+/// A QR code full screen, so another phone reads it easily: a heading, a line under it, the code black on white at
+/// the largest whole-module side up to qr-max inside space-24 margins, and Done. Used by My profile, the contact's and
+/// the group's dossiers, and Export appearance.
+///
+/// KHANDAQ (inbox #182, Khandaq Testers 06.12.2026: "at night it blinds"; as Android since #1868,
+/// docs/DESIGN-my-profile.md D2): the screen is no brighter by itself. Brightness under the code (the wallpaper's word,
+/// the sun glyph) turns full brightness on, and a second tap gives the earlier brightness back; VoiceOver hears it as a
+/// switch, selected while on. While it is on, the earlier brightness comes back while the app is in the background and
+/// full brightness again when it comes back; the earlier one comes back when the screen goes, and Brightness is off when
+/// it comes again. Before, the screen went to full brightness as it opened (task 20, F7).
+///
+/// KHANDAQ (redesign v2, C10 qr): the kit's page of a code: the code on its white card at the top, the heading under it
+/// as the title and the line under that. Your own code (`own`) also carries what My profile does with it: the ID card
+/// in groups of four, Copy ID and Copy link side by side with their toasts, and Share profile at the bottom; the code
+/// there is at most qr-page.
 class QRViewerController: UIViewController {
+    /// Your own code's ID and link, for the actions of My profile under it.
+    struct Own {
+        let address: String
+        let link: String
+    }
+
     weak var delegate: QRViewerControllerDelegate?
+    /// The pasteboard; the tests give their own.
+    var copyText: (String) -> Void = { AppPasteboard.current.string = $0 }
 
     fileprivate let theme: Theme
     fileprivate let text: String
     // KHANDAQ (redesign stage 2): the contact dossier shows a contact's key, not your own ID.
     fileprivate let heading: String?
     fileprivate let subtitle: String?
+    /// KHANDAQ (task 16, stage 5): the title of the screen; "My QR code" when none is given.
+    fileprivate let screenTitle: String?
+    fileprivate let screenBrightness: AirScreenBrightness
+    /// The brightness before the code raised it; nil while it is not raised.
+    fileprivate var savedBrightness: CGFloat?
+    /// Brightness, which turns full brightness on and off.
+    private(set) var brightnessButton: AirButton!
+    /// Whether Brightness is on: the screen is at full brightness while the app is in front.
+    var isBright: Bool {
+        return brightnessButton?.isSelected ?? false
+    }
+    fileprivate var observers: [NSObjectProtocol] = []
 
-    fileprivate var previousBrightness: CGFloat = 1.0
+    fileprivate let scroll = UIScrollView()
+    fileprivate var hero: AirHeroView!
+    let codeView = AirQRView()
+    fileprivate let own: Own?
+    fileprivate let actionRow = UIStackView()
+    fileprivate let foot = UIView()
+    private(set) var shareButton: AirButton?
 
-    fileprivate var closeButton: UIButton!
-    fileprivate var headingLabel: UILabel!
-    fileprivate var subtitleLabel: UILabel!
-    fileprivate var cardView: UIView!
-    fileprivate var imageView: UIImageView!
-
-    init(theme: Theme, text: String, heading: String? = nil, subtitle: String? = nil) {
+    init(theme: Theme, text: String, heading: String? = nil, subtitle: String? = nil, screenTitle: String? = nil,
+         own: Own? = nil, brightness: AirScreenBrightness = AirMainScreenBrightness()) {
         self.theme = theme
         self.text = text
         self.heading = heading
         self.subtitle = subtitle
+        self.screenTitle = screenTitle
+        self.own = own
+        self.screenBrightness = brightness
 
         super.init(nibName: nil, bundle: nil)
 
@@ -41,30 +98,65 @@ class QRViewerController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
+
     override func loadView() {
-        loadViewWithBackgroundColor(theme.colorForType(.NormalBackground))
+        loadViewWithBackgroundColor(KQColor.bg)
 
         installNavigationItems()
         createViews()
-        installConstraints()
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = String(localized: "qr_screen_title")
-        installKhandaqCircleBackButton(theme: theme)
+        title = screenTitle ?? String(localized: "qr_screen_title")
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-
-        previousBrightness = UIScreen.main.brightness
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: .UIApplicationWillResignActive, object: nil, queue: .main) { [weak self] _ in
+                self?.giveBrightnessBack()
+            },
+            center.addObserver(forName: .UIApplicationDidBecomeActive, object: nil, queue: .main) { [weak self] _ in
+                guard let self = self, self.isBright else {
+                    return
+                }
+                self.raiseBrightness()
+            },
+        ]
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        giveBrightnessBack()
+        brightnessButton?.isSelected = false
+    }
 
-        UIScreen.main.brightness = previousBrightness
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        var room = view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right - 2 * KQSpace.x24
+        if own != nil {
+            // The kit's code on its own page (qr-page): room for the ID and the actions under it on a phone; a
+            // whole-module side all the same.
+            room = min(room, KQSize.qrPage)
+        }
+        let side = AirQRView.fullSide(modules: codeView.moduleCount, room: room, max: KQSize.qrMax,
+                                      least: KQSize.qrCompact, scale: view.contentScaleFactor)
+        if codeView.side != side {
+            codeView.side = side
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // Copy ID and Copy link one above the other at the accessibility text sizes.
+        actionRow.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
     }
 }
 
@@ -76,6 +168,63 @@ extension QRViewerController {
             return
         }
         delegate.qrViewerControllerDidFinishPresenting()
+    }
+
+    @objc func copyIdTapped() {
+        guard let own = own else {
+            return
+        }
+        copyText(own.address)
+        AirToast.show(String(localized: "air_you_copied"), in: view, above: foot)
+    }
+
+    @objc func copyLinkTapped() {
+        guard let own = own else {
+            return
+        }
+        copyText(own.link)
+        AirToast.show(String(localized: "air_you_link_copied"), in: view, above: foot)
+    }
+
+    /// Share profile, as My profile shares it.
+    @objc func shareTapped() {
+        guard let own = own, let button = shareButton else {
+            return
+        }
+        let share = UIActivityViewController(activityItems: [String(localized: "link_share_text_format", own.link)], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = button
+        share.popoverPresentationController?.sourceRect = button.bounds
+        present(share, animated: true, completion: nil)
+    }
+
+    /// Brightness: full brightness on, or the earlier brightness back.
+    @objc func brightnessTapped() {
+        let on = !isBright
+        brightnessButton.isSelected = on
+        if on {
+            raiseBrightness()
+        }
+        else {
+            giveBrightnessBack()
+        }
+    }
+
+    /// Full brightness, the earlier one kept to give back.
+    func raiseBrightness() {
+        guard savedBrightness == nil else {
+            return
+        }
+        savedBrightness = screenBrightness.brightness
+        screenBrightness.brightness = 1
+    }
+
+    /// The brightness from before the code, once.
+    func giveBrightnessBack() {
+        guard let saved = savedBrightness else {
+            return
+        }
+        savedBrightness = nil
+        screenBrightness.brightness = saved
     }
 }
 
@@ -89,71 +238,98 @@ private extension QRViewerController {
     }
 
     func createViews() {
-        // KHANDAQ design (Figma): "MyID вашего аккаунта" heading + subtitle above the QR.
-        headingLabel = UILabel()
-        headingLabel.text = heading ?? String(localized: "qr_my_id_heading")
-        headingLabel.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
-        headingLabel.textColor = theme.colorForType(.NormalText)
-        view.addSubview(headingLabel)
+        // KHANDAQ design (Figma): the heading of your ID and the line under it, with the QR.
+        // KHANDAQ (task 16, stage 5): a code with no heading or no line under it (an appearance's, titled by its screen)
+        // leaves none.
+        // KHANDAQ (redesign v2, C10 qr): the kit's hero, the code at its top, the heading as its title.
+        let headingText = heading ?? String(localized: "qr_my_id_heading")
+        let subtitleText = subtitle ?? String(localized: "qr_my_id_subtitle")
 
-        subtitleLabel = UILabel()
-        subtitleLabel.text = subtitle ?? String(localized: "qr_my_id_subtitle")
-        subtitleLabel.font = UIFont.systemFont(ofSize: 14.0)
-        subtitleLabel.textColor = theme.colorForType(.ChatListCellMessage)
-        subtitleLabel.numberOfLines = 0
-        view.addSubview(subtitleLabel)
+        // The code stays black on white in both themes so it always scans (AirQRView).
+        codeView.text = text
+        codeView.setContentHuggingPriority(UILayoutPriority(999), for: .horizontal)
+        codeView.setContentHuggingPriority(UILayoutPriority(999), for: .vertical)
+        let hero = AirHeroView(top: codeView, title: headingText, message: subtitleText)
+        hero.titleLabel.accessibilityIdentifier = "air.qr.heading"
+        hero.messageLabel.accessibilityIdentifier = "air.qr.line"
+        self.hero = hero
 
-        // KHANDAQ design (Figma): QR sits in a rounded card — kept white in both themes so the code
-        // always scans.
-        cardView = UIView()
-        cardView.backgroundColor = .white
-        cardView.layer.cornerRadius = 16.0
-        cardView.layer.masksToBounds = true
-        cardView.layer.borderWidth = 0.5
-        cardView.layer.borderColor = theme.colorForType(.SeparatorsAndBorders).cgColor
-        view.addSubview(cardView)
-
-        imageView = UIImageView(image: qrImageFromText())
-        imageView.contentMode = .scaleAspectFit
-        cardView.addSubview(imageView)
-    }
-
-    func installConstraints() {
-        headingLabel.snp.makeConstraints {
-            $0.top.equalTo(view.safeAreaLayoutGuide).offset(20.0)
-            $0.leading.equalTo(view).offset(20.0)
-            $0.trailing.equalTo(view).offset(-20.0)
+        // KHANDAQ (inbox #182): the brightness only by a tap, under the code and its words, as wide as its words.
+        let brightness = AirButton(style: .normal, title: String(localized: "settings_wallpaper_brightness"), icon: "sun")
+        brightness.accessibilityIdentifier = "air.qr.brightness"
+        brightness.addTarget(self, action: #selector(brightnessTapped), for: .touchUpInside)
+        brightnessButton = brightness
+        let brightnessRow = UIView()
+        brightnessRow.addSubview(brightness)
+        brightness.snp.makeConstraints {
+            $0.top.bottom.centerX.equalToSuperview()
+            $0.leading.greaterThanOrEqualToSuperview()
+            $0.height.greaterThanOrEqualTo(AirButton.height)
+            // As narrow as its glyph and words with the button's margins allow.
+            $0.width.equalTo(0).priority(UILayoutPriority(1))
         }
 
-        subtitleLabel.snp.makeConstraints {
-            $0.top.equalTo(headingLabel.snp.bottom).offset(4.0)
-            $0.leading.equalTo(headingLabel)
-            $0.trailing.equalTo(headingLabel)
+        let column = AirKit.column([hero, brightnessRow], spacing: KQSpace.x14)
+        view.addSubview(scroll)
+        scroll.addSubview(column)
+        if let own = own {
+            let card = AirIdCard(title: String(localized: "my_tox_id"), key: own.address)
+            card.accessibilityIdentifier = "air.qr.id"
+            column.addArrangedSubview(card)
+
+            let copyId = AirButton(style: .normal, title: String(localized: "air_you_copy"), icon: "copy")
+            copyId.accessibilityIdentifier = "air.qr.copyId"
+            copyId.addTarget(self, action: #selector(copyIdTapped), for: .touchUpInside)
+            let copyLink = AirButton(style: .normal, title: String(localized: "air_you_copy_link"), icon: "link")
+            copyLink.accessibilityIdentifier = "air.qr.copyLink"
+            copyLink.addTarget(self, action: #selector(copyLinkTapped), for: .touchUpInside)
+            for button in [copyId, copyLink] {
+                actionRow.addArrangedSubview(button)
+                button.snp.makeConstraints {
+                    $0.height.greaterThanOrEqualTo(AirButton.height)
+                }
+            }
+            actionRow.distribution = .fillEqually
+            actionRow.spacing = KQSpace.x10
+            actionRow.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+            column.addArrangedSubview(actionRow)
+
+            // Share profile at the bottom of the screen, on the bar of the screen's foot (.screen-foot).
+            let share = AirButton(style: .ink, title: String(localized: "air_you_share"), icon: "share")
+            share.accessibilityIdentifier = "air.qr.share"
+            share.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
+            shareButton = share
+            foot.backgroundColor = KQColor.surface
+            foot.addSubview(share)
+            view.addSubview(foot)
+            share.snp.makeConstraints {
+                $0.top.equalToSuperview().offset(KQSpace.x10)
+                $0.leading.equalTo(view.safeAreaLayoutGuide).offset(KQSpace.x16)
+                $0.trailing.equalTo(view.safeAreaLayoutGuide).offset(-KQSpace.x16)
+                $0.bottom.equalTo(view.safeAreaLayoutGuide).offset(-KQSpace.x10)
+                // The kit's height; taller only for its words at the largest text sizes, never stretched by the page.
+                $0.height.equalTo(AirButton.height).priority(UILayoutPriority(749))
+                $0.height.greaterThanOrEqualTo(AirButton.height)
+            }
+            foot.snp.makeConstraints {
+                $0.leading.trailing.bottom.equalToSuperview()
+            }
         }
-
-        cardView.snp.makeConstraints {
-            $0.top.equalTo(subtitleLabel.snp.bottom).offset(20.0)
-            $0.leading.equalTo(view).offset(20.0)
-            $0.trailing.equalTo(view).offset(-20.0)
-            $0.height.equalTo(cardView.snp.width)
+        scroll.snp.makeConstraints {
+            $0.top.leading.trailing.equalToSuperview()
+            if own != nil {
+                $0.bottom.equalTo(foot.snp.top)
+            }
+            else {
+                $0.bottom.equalToSuperview()
+            }
         }
-
-        imageView.snp.makeConstraints {
-            $0.edges.equalTo(cardView).inset(16.0)
+        column.snp.makeConstraints {
+            $0.top.equalToSuperview()
+            $0.bottom.equalToSuperview().inset(KQSpace.x24)
+            $0.leading.equalTo(view.safeAreaLayoutGuide).offset(own == nil ? KQSpace.x24 : KQSpace.x16)
+            $0.trailing.equalTo(view.safeAreaLayoutGuide).offset(own == nil ? -KQSpace.x24 : -KQSpace.x16)
         }
-    }
-
-    func qrImageFromText() -> UIImage {
-        let filter = CIFilter(name:"CIQRCodeGenerator")!
-        filter.setDefaults()
-        filter.setValue(text.data(using: String.Encoding.utf8), forKey: "inputMessage")
-
-        let ciImage = filter.outputImage!
-        let screenBounds = UIScreen.main.bounds
-
-        let scale = min(screenBounds.size.width / ciImage.extent.size.width, screenBounds.size.height / ciImage.extent.size.height)
-        let transformedImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-
-        return UIImage(ciImage: transformedImage)
+        scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor).isActive = true
     }
 }

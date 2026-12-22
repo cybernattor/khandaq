@@ -10,6 +10,7 @@ import XCTest
  and after a restart of the app the group had "AZ iOS" again. toxcore keeps the name you use in each group in the
  profile's save, and nothing saved the profile after a rename: the next start loaded the save of before, and the
  members got the old name from us again. A rename now saves the profile, and the name comes back from that save.
+ The tests rename to "AZ iOS Mac": a digit breaks a rule of an own name (docs/NAMES.md §3).
  */
 final class GroupSelfNameTests: XCTestCase {
     private var bed: GroupTestBed?
@@ -27,10 +28,10 @@ final class GroupSelfNameTests: XCTestCase {
             namesAtSave.append((try? bed.tox.groupSelfName(forGroupNumber: bed.group)) ?? "?")
         }
 
-        try bed.groups.setGroupSelfPeerName("AZ iOS1", for: bed.chat)
+        try bed.groups.setGroupSelfPeerName("AZ iOS Mac", for: bed.chat)
 
-        XCTAssertEqual(namesAtSave, ["AZ iOS1"], "the profile was not saved after the rename")
-        XCTAssertEqual(try bed.groups.groupSelfPeerName(for: bed.chat), "AZ iOS1")
+        XCTAssertEqual(namesAtSave, ["AZ iOS Mac"], "the profile was not saved after the rename")
+        XCTAssertEqual(try bed.groups.groupSelfPeerName(for: bed.chat), "AZ iOS Mac")
     }
 
     /// The start after it: a Tox made from that save has the new name in the group.
@@ -41,10 +42,10 @@ final class GroupSelfNameTests: XCTestCase {
             saved = bed.tox.save()
         }
 
-        try bed.groups.setGroupSelfPeerName("AZ iOS1", for: bed.chat)
+        try bed.groups.setGroupSelfPeerName("AZ iOS Mac", for: bed.chat)
 
         let restarted = try GroupTestBed.makeTox(savedData: XCTUnwrap(saved, "nothing was saved"))
-        XCTAssertEqual(try restarted.groupSelfName(forGroupNumber: bed.group), "AZ iOS1")
+        XCTAssertEqual(try restarted.groupSelfName(forGroupNumber: bed.group), "AZ iOS Mac")
     }
 
     /// A name toxcore refuses changes nothing, and there is nothing to save.
@@ -90,14 +91,16 @@ final class GroupTestBed {
         return impl as AnyObject as! OCTSubmanagerGroups
     }
 
-    init(peerName: String, groupName: String = "Tester 21.11") throws {
+    /// `privacy`: a private group by default (nothing is announced); a public one for what toxcore and the clients do
+    /// only there, as the history sync (docs/DESIGN-history-new-members.md, rule 38).
+    init(peerName: String, groupName: String = "Tester 21.11", privacy: OCTToxGroupPrivacyState = .private) throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("group-test-bed-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
 
         let tox = try GroupTestBed.makeTox(savedData: nil)
         var error: NSError?
-        let group = tox.groupNew(with: .private, groupName: groupName, peerName: peerName, error: &error)
+        let group = tox.groupNew(with: privacy, groupName: groupName, peerName: peerName, error: &error)
         if let error = error {
             throw error
         }
@@ -118,7 +121,7 @@ final class GroupTestBed {
         self.chat = realmManager.getOrCreateGroupChat(withGroupNumber: group,
                                                       chatIdHex: chatIdHex,
                                                       groupName: groupName,
-                                                      privacyState: .private)
+                                                      privacyState: privacy)
         self.profile = profile
         self.impl = try GroupTestBed.makeGroups(profile: profile)
     }
@@ -190,5 +193,10 @@ final class GroupTestProfile: NSObject {
 
     @objc func managerUseFauxOfflineMessaging() -> Bool {
         return false
+    }
+
+    /// No file storage: a group deleted here has no folder of files to take (#1757 asks the data source for one).
+    @objc func managerGetFileStorage() -> NSObject? {
+        return nil
     }
 }

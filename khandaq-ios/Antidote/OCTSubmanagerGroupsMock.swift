@@ -8,6 +8,17 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
     weak var delegate: OCTSubmanagerGroupsDelegate?
     /// The files the group asked to send, by path, in order (nothing goes anywhere).
     private(set) var sentFilePaths: [String] = []
+    /// The reply each of those files went with, in the same order; nil for a file that answers nothing.
+    private(set) var sentFileReplyHeaders: [String?] = []
+    /// The files of ours sent again (sendGroupFileAgain(forMessage:)), in their order.
+    private(set) var sentAgainMessages: [OCTMessageAbstract] = []
+    /// The edits the group asked for, the message's id and its whole new text, in order.
+    private(set) var editedMessages: [(messageId: String, text: String)] = []
+    /// KHANDAQ (13.12.2026, MSG-03): the texts changed where they waited for the group.
+    private(set) var changedQueuedMessages: [(messageId: String, text: String)] = []
+    /// The private messages the group asked to send, in order: the key each one was for, and the number of the member
+    /// it went to, nil for one that was refused.
+    private(set) var privateSends: [(text: String, publicKey: String, peerId: UInt32?)] = []
     /// The demo world's store: with it, accepting an invitation adds the group as a real profile would.
     var realm: RLMRealm?
     /// Your peer id in every demo group (the members of a group are seeded in OCTManagerMock).
@@ -18,8 +29,23 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
     var selfRoles: [Int32: OCTToxGroupRole] = [:]
     /// Your name in the demo groups.
     var selfName = ""
+    /// Your key in the demo groups (OCTManagerMock seeds you with it).
+    var selfPublicKey: String? = OCTManagerMock.demoSelfGroupKey
     /// Groups joined by key on this phone that no member has answered yet: they stay "connecting".
     var connectingGroups: Set<Int32> = []
+    /// The offers that wait for their member, "<chat>|<member key in upper case>" (DESIGN-contact-ids.md §3).
+    private(set) var waitingContactOffers: Set<String> = []
+    /// KHANDAQ (13.12.2026, MSG-03): whether a text sent to a group is kept, as objcTox keeps it: sent at once while a
+    /// member besides you is online, otherwise waiting on this device (groupPendingSend, message id 0) until one is.
+    /// Only the demo world (OCTManagerMock, which exists under UI_TESTING alone) turns it on; the unit tests' mock
+    /// sends nothing, as before.
+    var keepsSentTexts = false
+    /// The members of a demo group who are away, by group number. With DEMO_RETURN they come back four seconds after
+    /// a second text begins to wait for them, and what waited goes.
+    var awayPeers: [Int32: Set<Int32>] = [:]
+    private let demoReturn = ProcessInfo.processInfo.arguments.contains("DEMO_RETURN")
+    private var nextMessageId: OCTToxMessageId = 500
+    private var returnsScheduled: Set<Int32> = []
     private var reconnectObserver: NSObjectProtocol?
 
     /// With DEMO_CONNECTING, Bilal invites you to a group 16 seconds after "Connect again" (ten after
@@ -65,37 +91,121 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         // nop
     }
 
+    /// The reactions the screen toggled, by the id of the message (GroupReactionRightTests). Nothing else changes: the
+    /// demo world keeps no reaction of ours.
+    private(set) var toggledReactions: [(messageId: String, emoji: String)] = []
+
     func toggleReaction(onGroupMessage message: OCTMessageAbstract!, emoji: String!, in chat: OCTChat!) {
-        // nop
+        if let message = message, !message.isInvalidated, let messageId = message.uniqueIdentifier, let emoji = emoji {
+            toggledReactions.append((messageId, emoji))
+        }
     }
 
+    /// The ids of the messages the screen deleted for everyone and only from this phone (GroupMessageMenuTests).
+    private(set) var deletedForEveryone: [String] = []
+    private(set) var deletedHere: [String] = []
+
     func deleteGroupMessage(forBoth message: OCTMessageAbstract!, in chat: OCTChat!) {
-        // nop
+        if let id = message?.uniqueIdentifier {
+            deletedForEveryone.append(id)
+        }
     }
 
     func removeGroupMessages(_ messages: [OCTMessageAbstract]!, in chat: OCTChat!) {
-        // nop
+        deletedHere += (messages ?? []).compactMap { $0.uniqueIdentifier }
+    }
+
+    /// KHANDAQ (13.12.2026, MSG-03): a text waiting for its group changes where it waits.
+    func changeQueuedGroupMessage(_ message: OCTMessageAbstract, toText text: String) -> Bool {
+        guard !message.isInvalidated, message.groupPendingSend, let messageText = message.messageText,
+              messageText.messageId == 0 else {
+            return false
+        }
+        changedQueuedMessages.append((messageId: message.uniqueIdentifier, text: text))
+        if let realm = realm, message.realm != nil {
+            realm.beginWriteTransaction()
+            messageText.text = text
+            try? realm.commitWriteTransaction()
+        }
+        else {
+            messageText.text = text
+        }
+        return true
     }
 
     func editGroupMessage(_ message: OCTMessageAbstract!, in chat: OCTChat!, newText: String!) {
-        // nop
+        guard let message = message, !message.isInvalidated else {
+            return
+        }
+        editedMessages.append((messageId: message.uniqueIdentifier, text: newText ?? ""))
     }
 
-    /// The demo members are not asked over a network: the offer to one online now is said to have gone.
+    /// The demo members are not asked over a network: the offer to one online now is said to have gone, and one to a
+    /// member who is not waits for them, as objcTox keeps it.
     func sendContactOfferToMember(withPublicKeyHex memberPublicKeyHex: String, in chat: OCTChat) -> OCTGroupContactOfferResult {
         if contactPublicKey(forMemberPublicKeyHex: memberPublicKeyHex, in: chat) != nil {
             return .alreadyContact
         }
-        guard let peers = peers(for: chat) else {
-            return .memberOffline
-        }
-        for index in 0..<peers.count {
-            if let peer = peers.object(at: index) as? OCTGroupPeer, !peer.isInvalidated,
-               peer.peerPublicKeyHex?.caseInsensitiveCompare(memberPublicKeyHex) == .orderedSame {
-                return isGroupPeerOnline(withId: UInt32(bitPattern: peer.peerId), in: chat) ? .sent : .memberOffline
+        let waitingKey = "\(chat.uniqueIdentifier ?? "")|\(memberPublicKeyHex.uppercased())"
+        if let peers = peers(for: chat) {
+            for index in 0..<peers.count {
+                if let peer = peers.object(at: index) as? OCTGroupPeer, !peer.isInvalidated,
+                   peer.peerPublicKeyHex?.caseInsensitiveCompare(memberPublicKeyHex) == .orderedSame,
+                   isGroupPeerOnline(withId: UInt32(bitPattern: peer.peerId), in: chat) {
+                    waitingContactOffers.remove(waitingKey)
+                    return .sent
+                }
             }
         }
+        waitingContactOffers.insert(waitingKey)
         return .memberOffline
+    }
+
+    func hasWaitingContactOfferToMember(withPublicKeyHex memberPublicKeyHex: String, in chat: OCTChat) -> Bool {
+        return waitingContactOffers.contains("\(chat.uniqueIdentifier ?? "")|\(memberPublicKeyHex.uppercased())")
+    }
+
+    /// The demo knows the members of its group rows, the members it keeps by key and the authors of the group's
+    /// messages.
+    func knownMemberName(forPublicKeyHex memberPublicKeyHex: String, in chat: OCTChat) -> String? {
+        if let own = selfPublicKey, own.caseInsensitiveCompare(memberPublicKeyHex) == .orderedSame {
+            return nil
+        }
+        if let peers = peers(for: chat) {
+            for index in 0..<peers.count {
+                if let peer = peers.object(at: index) as? OCTGroupPeer, !peer.isInvalidated,
+                   peer.peerPublicKeyHex?.caseInsensitiveCompare(memberPublicKeyHex) == .orderedSame {
+                    return peer.peerName ?? ""
+                }
+            }
+        }
+        if let kept = knownMembers(for: chat) {
+            for index in 0..<kept.count {
+                if let member = kept.object(at: index) as? OCTGroupMember, !member.isInvalidated,
+                   member.publicKeyHex.caseInsensitiveCompare(memberPublicKeyHex) == .orderedSame {
+                    return member.name ?? ""
+                }
+            }
+        }
+        guard let realm = realm, let chatKey = chat.uniqueIdentifier else {
+            return nil
+        }
+        let theirs = NSPredicate(format: "chatUniqueIdentifier == %@ AND (messageText.groupSenderPubkey ==[c] %@ OR messageFile.groupSenderPubkey ==[c] %@ OR groupPrivatePeerPubkey ==[c] %@)",
+                                 chatKey, memberPublicKeyHex, memberPublicKeyHex, memberPublicKeyHex)
+        let messages = OCTMessageAbstract.objects(in: realm, with: theirs).sortedResults(usingKeyPath: "dateInterval", ascending: false)
+        guard messages.count > 0 else {
+            return nil
+        }
+        for index in 0..<messages.count {
+            // Ours to them carries our own name: only what they wrote names them.
+            if let message = messages.object(at: index) as? OCTMessageAbstract, !message.isOutgoing() {
+                let name = message.messageText?.groupPeerName ?? message.messageFile?.groupPeerName ?? ""
+                if !name.isEmpty {
+                    return name
+                }
+            }
+        }
+        return ""
     }
 
     /// In the demo world a member who is a contact has the same key in the group as their ID (Bilal).
@@ -109,6 +219,110 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
 
     func contactAddress(forMemberPublicKeyHex memberPublicKeyHex: String, in chat: OCTChat) -> String? {
         return nil
+    }
+
+    /// KHANDAQ (inbox #161): the demo world keeps no link from before the proof.
+    func keptLinkWaits(forMemberPublicKeyHex memberPublicKeyHex: String, in chat: OCTChat) -> Bool {
+        return false
+    }
+
+    /// KHANDAQ (PRS-02): what the member's row keeps (OCTGroupMember.hidesOnline); nobody in the demo world asks.
+    func groupMemberHidesOnline(withPublicKeyHex memberPublicKeyHex: String, in chat: OCTChat) -> Bool {
+        return hidingKeys(of: chat).contains(memberPublicKeyHex.uppercased())
+    }
+
+    /// KHANDAQ (PRS-02): as objcTox reads it, from the rows of the members, the links and the contacts of the realm.
+    func onlineSeenOfMembers(in chat: OCTChat) -> [String: OCTOnlineSeenMember] {
+        guard let realm = realm, !chat.isInvalidated else {
+            return [:]
+        }
+        let asking = hidingKeys(of: chat)
+        var facts: [String: OCTOnlineSeenMember] = [:]
+        for (member, contact) in contactPublicKeysByMemberPublicKeyHex(in: chat) {
+            guard let friend = OCTFriend.objects(in: realm, with: NSPredicate(format: "publicKey ==[c] %@", contact)).firstObject() as? OCTFriend,
+                  !friend.isInvalidated else {
+                continue
+            }
+            facts[member] = OCTOnlineSeenMember(asks: asking.contains(member),
+                                                contactAsks: NSNumber(value: friend.hidesOnline),
+                                                contactOnline: friend.connectionStatus != .none)
+        }
+        for key in asking where facts[key] == nil {
+            facts[key] = OCTOnlineSeenMember(asks: true, contactAsks: nil, contactOnline: false)
+        }
+        return facts
+    }
+
+    /// The keys, upper case, of the members of the chat whose rows say that they ask.
+    private func hidingKeys(of chat: OCTChat) -> Set<String> {
+        guard let kept = knownMembers(for: chat) else {
+            return []
+        }
+        var keys = Set<String>()
+        for index in 0..<kept.count {
+            if let member = kept.object(at: index) as? OCTGroupMember, !member.isInvalidated, member.hidesOnline,
+               !member.publicKeyHex.isEmpty {
+                keys.insert(member.publicKeyHex.uppercased())
+            }
+        }
+        return keys
+    }
+
+    /// KHANDAQ (inbox #81): the members the group lists or keeps by key behind whom contactPublicKey finds a contact.
+    func contactPublicKeysByMemberPublicKeyHex(in chat: OCTChat) -> [String: String] {
+        guard realm != nil, !chat.isInvalidated else {
+            return [:]
+        }
+        var contacts: [String: String] = [:]
+        for key in memberKeys(of: chat) {
+            if let contact = contactPublicKey(forMemberPublicKeyHex: key, in: chat) {
+                contacts[key] = contact.uppercased()
+            }
+        }
+        return contacts
+    }
+
+    /// KHANDAQ (inbox #81): the members of the demo groups known as that contact, by the chat id of their group.
+    func memberPublicKeysByChatIdHex(forContactPublicKeyHex contactPublicKeyHex: String) -> [String: [String]] {
+        guard let realm = realm else {
+            return [:]
+        }
+        var members: [String: [String]] = [:]
+        let groups = OCTChat.objects(in: realm, with: NSPredicate(format: "isGroup == YES"))
+        for index in 0..<groups.count {
+            guard let chat = groups.object(at: index) as? OCTChat, !chat.isInvalidated,
+                  let chatIdHex = chat.groupChatIdHex, !chatIdHex.isEmpty else {
+                continue
+            }
+            let keys = contactPublicKeysByMemberPublicKeyHex(in: chat)
+                .filter { $0.value.caseInsensitiveCompare(contactPublicKeyHex) == .orderedSame }
+                .map { $0.key }
+            if !keys.isEmpty {
+                members[chatIdHex.uppercased()] = keys.sorted()
+            }
+        }
+        return members
+    }
+
+    /// The keys of the members a group lists and keeps by key, in upper case, each once.
+    private func memberKeys(of chat: OCTChat) -> [String] {
+        var keys: [String] = []
+        if let peers = peers(for: chat) {
+            for index in 0..<peers.count {
+                if let peer = peers.object(at: index) as? OCTGroupPeer, !peer.isInvalidated, let key = peer.peerPublicKeyHex, !key.isEmpty {
+                    keys.append(key.uppercased())
+                }
+            }
+        }
+        if let kept = knownMembers(for: chat) {
+            for index in 0..<kept.count {
+                if let member = kept.object(at: index) as? OCTGroupMember, !member.isInvalidated, !member.publicKeyHex.isEmpty {
+                    keys.append(member.publicKeyHex.uppercased())
+                }
+            }
+        }
+        var seen = Set<String>()
+        return keys.filter { seen.insert($0).inserted }
     }
 
     func createPublicGroup(withName groupName: String!, peerName: String!, error: NSErrorPointer) -> OCTToxGroupNumber {
@@ -191,6 +405,14 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         return OCTGroupPeer.objects(in: realm, with: predicate).sortedResults(usingKeyPath: "peerName", ascending: true)
     }
 
+    func knownMembers(for chat: OCTChat!) -> RLMResults<AnyObject>! {
+        let predicate = NSPredicate(format: "chatUniqueIdentifier == %@", chat?.uniqueIdentifier ?? "")
+        guard let realm = realm else {
+            return OCTGroupMember.objects(with: predicate)
+        }
+        return OCTGroupMember.objects(in: realm, with: predicate)
+    }
+
     func refreshPeers(for chat: OCTChat!) {
         // nop
     }
@@ -219,16 +441,100 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         return chat(forGroupNumber: OCTToxGroupNumber(number)) ?? OCTChat()
     }
 
+    func joinGroupInvite(fromFriendNumber friendNumber: OCTToxFriendNumber, invite inviteData: Data!, groupName: String?,
+                         typedPassword: String?) throws -> OCTChat {
+        return try acceptGroupInvite(fromFriendNumber: friendNumber, invite: inviteData, groupName: groupName, password: typedPassword)
+    }
+
+    func groupOffersPasswordEntry(for chat: OCTChat!) -> Bool {
+        return false
+    }
+
+    func groupPasswordEntryRejoinsAsNewMember(for chat: OCTChat!) -> Bool {
+        return false
+    }
+
+    func enterGroupPassword(_ typedPassword: String!, for chat: OCTChat!) throws {
+        // nop
+    }
+
+    func groupPasswordJoinInviterKey(for chat: OCTChat!) -> String? {
+        return nil
+    }
+
     func inviteFriend(withNumber friendNumber: OCTToxFriendNumber, toGroupNumber groupNumber: OCTToxGroupNumber) throws {
         // nop
     }
 
+    /// Nothing unless keepsSentTexts: then the text is stored as objcTox's sendMessageToChat stores it. What waits goes
+    /// first; while something still waits, or nobody besides you is online, the new text waits behind it.
     func sendMessage(to chat: OCTChat!, text: String!, type: OCTToxMessageType, successBlock: ((OCTMessageAbstract?) -> Void)!, failureBlock: ((Error?) -> Void)!) {
-        // nop
+        guard keepsSentTexts, let realm = realm, let chat = chat, !chat.isInvalidated, let text = text else {
+            return
+        }
+        let goes = sendWaitingTexts(in: chat)
+        let now = Date().timeIntervalSince1970
+
+        let messageText = OCTMessageText()
+        messageText.text = text
+        messageText.type = type
+        messageText.isDelivered = goes
+        messageText.messageId = goes ? takeMessageId() : 0
+
+        let message = OCTMessageAbstract()
+        message.chatUniqueIdentifier = chat.uniqueIdentifier
+        message.dateInterval = now
+        message.sortTimestamp = now
+        message.groupPendingSend = !goes
+        if goes {
+            message.groupSyncDedupTimestamp = now
+        }
+        message.messageText = messageText
+
+        realm.beginWriteTransaction()
+        realm.add(message)
+        chat.lastMessage = message
+        chat.lastActivityDateInterval = now
+        try? realm.commitWriteTransaction()
+
+        successBlock?(message)
+
+        if !goes && demoReturn && waitingTexts(in: chat).count > 1 {
+            scheduleReturn(to: chat)
+        }
     }
 
     func sendFile(atPath filePath: String!, to chat: OCTChat!, moveToUploads: Bool, successBlock: ((OCTMessageAbstract?) -> Void)!, failureBlock: ((Error?) -> Void)!) {
+        sendFile(atPath: filePath, to: chat, moveToUploads: moveToUploads, replyHeader: nil, successBlock: successBlock, failureBlock: failureBlock)
+    }
+
+    func sendFile(atPath filePath: String!, to chat: OCTChat!, moveToUploads: Bool, replyHeader: String?, successBlock: ((OCTMessageAbstract?) -> Void)!, failureBlock: ((Error?) -> Void)!) {
         sentFilePaths.append(filePath ?? "")
+        sentFileReplyHeaders.append(replyHeader)
+    }
+
+    func sendFile(atPath filePath: String!, to chat: OCTChat!, moveToUploads: Bool, replyHeader: String?, offeredBlock: ((OCTMessageAbstract?) -> Void)?, successBlock: ((OCTMessageAbstract?) -> Void)!, failureBlock: ((Error?) -> Void)!) {
+        sendFile(atPath: filePath, to: chat, moveToUploads: moveToUploads, replyHeader: replyHeader, successBlock: successBlock, failureBlock: failureBlock)
+    }
+
+    /// KHANDAQ (media albums): the id each file went with, in order; nil for a random one.
+    private(set) var sentFileMsgIds: [String?] = []
+
+    func sendFile(atPath filePath: String!, to chat: OCTChat!, moveToUploads: Bool, replyHeader: String?, msgIdHex: String?, offeredBlock: ((OCTMessageAbstract?) -> Void)?, successBlock: ((OCTMessageAbstract?) -> Void)!, failureBlock: ((Error?) -> Void)!) {
+        sentFileMsgIds.append(msgIdHex)
+        sendFile(atPath: filePath, to: chat, moveToUploads: moveToUploads, replyHeader: replyHeader, offeredBlock: offeredBlock, successBlock: successBlock, failureBlock: failureBlock)
+    }
+
+    func addHeldGroupCaption(withParts parts: [String]!, to chat: OCTChat!) -> [String]? {
+        return nil
+    }
+
+    func releaseHeldGroupMessages(withIdentifiers identifiers: [String]!, in chat: OCTChat!) {
+        // nop
+    }
+
+    func releaseHeldGroupMessages(withIdentifiers identifiers: [String]!, in chat: OCTChat!, wakeAway: Bool) {
+        // nop
     }
 
     func removeAllMessages(in chat: OCTChat!, removeChat: Bool, leaveGroup: Bool) {
@@ -283,6 +589,10 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         return OCTSubmanagerGroupsMock.selfPeerId
     }
 
+    func groupSelfPublicKey(for chat: OCTChat!) -> String? {
+        return selfPublicKey
+    }
+
     func setGroupSelfPeerName(_ name: String!, for chat: OCTChat!) throws {
         selfName = name ?? ""
         guard let realm = realm, let chat = chat,
@@ -299,11 +609,126 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         // nop
     }
 
+    // KHANDAQ (inbox #106, task 14): the rule of the app for a file of a member, and the taps on one.
+    var groupFileComesByItself: ((OCTChat, String, OCTToxFileSize) -> Bool)?
+    var largeFileNoticeNamed: ((OCTChat, String, Data) -> Void)?
+    var largeFileNoticeFate: ((OCTChat, String, String, Int64, Bool, Bool) -> Int)?
+    var groupMessageHoldsPace: ((String, String?, String?, Bool, Bool) -> Bool)?
+    var largeFileV2Send = false
+    var largeFileNoticeText: ((String, UInt64) -> String?)?
+    var largeFileNoticeWent: ((String) -> Bool)?
+    var largeFileNoticeSent: ((OCTChat, String, String, Data) -> Void)?
+    /// The files of members asked for (fetchGroupFile) and stopped (stopGroupFile), in their order.
+    private(set) var fetchedGroupFiles: [OCTMessageAbstract] = []
+    private(set) var stoppedGroupFiles: [OCTMessageAbstract] = []
+
+    func fetchGroupFile(forMessage message: OCTMessageAbstract!) throws {
+        fetchedGroupFiles.append(message)
+    }
+
+    /// KHANDAQ (task 14, part 2): the messages whose files a tap asked for came to nothing, as the tests give them.
+    var notSentAgainMessages = Set<String>()
+
+    func groupFileWasNotSentAgain(_ message: OCTMessageAbstract!) -> Bool {
+        return notSentAgainMessages.contains(message?.uniqueIdentifier ?? "")
+    }
+
+    /// KHANDAQ (task 14, part 2): the pace the tests give.
+    var groupFilePaceMembers = 1
+    var groupFilePaceRelayed = false
+
+    func groupFilePace(for chat: OCTChat!, completion: @escaping (UInt, Bool) -> Void) {
+        let members = UInt(groupFilePaceMembers)
+        let relayed = groupFilePaceRelayed
+        DispatchQueue.main.async {
+            completion(members, relayed)
+        }
+    }
+
+    func stopGroupFile(forMessage message: OCTMessageAbstract!) throws {
+        stoppedGroupFiles.append(message)
+    }
+
+    func sendGroupFileAgain(forMessage message: OCTMessageAbstract!) throws {
+        sentAgainMessages.append(message)
+    }
+
     func setGroupNotificationsSilent(_ silent: Bool, for chat: OCTChat!) {
         // nop
     }
 
     func setPeerNotificationsSilent(_ silent: Bool, peerId: UInt32, for chat: OCTChat!) {
+        // nop
+    }
+
+    /// The demo reaches every member online directly.
+    func groupPeerConnectionStatus(withId peerId: UInt32, in chat: OCTChat!) -> OCTToxConnectionStatus {
+        return isGroupPeerOnline(withId: peerId, in: chat) ? .UDP : .none
+    }
+
+    /// KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 7, rule 2): the members muted by key, by the chat.
+    private(set) var mutedMemberKeys: [String: Set<String>] = [:]
+
+    func isGroupMemberMuted(withPublicKeyHex publicKeyHex: String!, in chat: OCTChat!) -> Bool {
+        guard let chat = chat, !chat.isInvalidated, let key = publicKeyHex?.lowercased(), !key.isEmpty else {
+            return false
+        }
+        return mutedMemberKeys[chat.uniqueIdentifier]?.contains(key) ?? false
+    }
+
+    func setGroupMemberMuted(_ muted: Bool, publicKeyHex: String!, for chat: OCTChat!) {
+        guard let chat = chat, !chat.isInvalidated, let key = publicKeyHex?.lowercased(), !key.isEmpty else {
+            return
+        }
+        var keys = mutedMemberKeys[chat.uniqueIdentifier] ?? []
+        if muted {
+            keys.insert(key)
+        }
+        else {
+            keys.remove(key)
+        }
+        mutedMemberKeys[chat.uniqueIdentifier] = keys
+    }
+
+    /// KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 6, rule 6): the group numbers that have not synced: a demo group has.
+    var unsyncedGroups: Set<Int32> = []
+
+    func isGroupSynced(for chat: OCTChat!) -> Bool {
+        guard let chat = chat, !chat.isInvalidated, chat.groupNumber >= 0 else {
+            return false
+        }
+        return !unsyncedGroups.contains(chat.groupNumber)
+    }
+
+    /// The limit toxcore holds for a group that synced, its default of 100 unless the founder set one.
+    func knownGroupPeerLimit(for chat: OCTChat!) -> Int32 {
+        guard isGroupSynced(for: chat) else {
+            return 0
+        }
+        return chat.groupPeerLimit > 0 ? chat.groupPeerLimit : kOCTDefaultGroupPeerLimit
+    }
+
+    /// KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8): the chats of the groups left with their history.
+    var leftChats: Set<String> = []
+
+    func isGroupLeft(for chat: OCTChat!) -> Bool {
+        guard let chat = chat, !chat.isInvalidated else {
+            return false
+        }
+        return leftChats.contains(chat.uniqueIdentifier)
+    }
+
+    func leaveGroupKeepingHistory(in chat: OCTChat!) throws {
+        guard let chat = chat, !chat.isInvalidated else {
+            return
+        }
+        leftChats.insert(chat.uniqueIdentifier)
+        store(chat) { chat in
+            chat.groupNumber = -1
+        }
+    }
+
+    func groupMembersHiddenChanged() {
         // nop
     }
 
@@ -458,6 +883,10 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         if chat?.groupPrivacyState == Int32(OCTToxGroupPrivacyState.private.rawValue) {
             return .private
         }
+        // As objcTox: not public before the group synced (docs/GROUP-SETTINGS.md section 6, rule 6).
+        if let chat = chat, chat.groupNumber >= 0, unsyncedGroups.contains(chat.groupNumber) {
+            return .private
+        }
         return .public
     }
 
@@ -507,6 +936,35 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         return false
     }
 
+    /// Flip asked for, in order (nothing turns).
+    private(set) var flips = 0
+
+    func switchGroupLiveVideoCamera() {
+        flips += 1
+    }
+
+    func isGroupLiveVideoFrontCamera() -> Bool {
+        return flips % 2 == 0
+    }
+
+    /// Camera as last asked for (nothing starts or stops).
+    private(set) var cameraEnabled = true
+
+    func setGroupLiveVideoCameraEnabled(_ enabled: Bool) {
+        cameraEnabled = enabled
+    }
+
+    func isGroupLiveVideoCameraEnabled() -> Bool {
+        return cameraEnabled
+    }
+
+    /// Next asked for, in order (nothing changes).
+    private(set) var nexts = 0
+
+    func showNextGroupLiveVideoSender(for chat: OCTChat!) {
+        nexts += 1
+    }
+
     func groupLiveVideoIconState(for chat: OCTChat!) -> OCTGroupLiveVideoIconState {
         return .inactive
     }
@@ -519,14 +977,19 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         return nil
     }
 
-    /// Kept as objcTox keeps a private message toxcore took: outgoing, threaded by the member's key.
-    /// Refused as toxcore refuses it: to someone offline, and from an observer.
-    func sendPrivateMessage(_ text: String!, toPeerId peerId: UInt32, in chat: OCTChat!, successBlock: ((OCTMessageAbstract?) -> Void)!, failureBlock: ((Error?) -> Void)!) {
+    /// Kept as objcTox keeps a private message toxcore took: outgoing, threaded by the key asked for. The member is
+    /// found by that key, as objcTox finds them right before the send. Refused as objcTox and toxcore refuse it: a key
+    /// nobody in the group has now, someone offline, and from an observer.
+    func sendPrivateMessage(_ text: String!, toPeerPublicKey peerPublicKeyHex: String!, in chat: OCTChat!, successBlock: ((OCTMessageAbstract?) -> Void)!, failureBlock: ((Error?) -> Void)!) {
+        let key = peerPublicKeyHex ?? ""
         guard let realm = realm, let chat = chat, selfRole(in: chat) != .observer,
-              let member = peer(peerId, in: chat), isGroupPeerOnline(withId: peerId, in: chat) else {
+              let member = peer(withKey: key, in: chat),
+              isGroupPeerOnline(withId: UInt32(bitPattern: member.peerId), in: chat) else {
+            privateSends.append((text: text ?? "", publicKey: key, peerId: nil))
             failureBlock?(NSError(domain: "OCTSubmanagerGroups", code: 0, userInfo: nil))
             return
         }
+        privateSends.append((text: text ?? "", publicKey: key, peerId: UInt32(bitPattern: member.peerId)))
         let messageText = OCTMessageText()
         messageText.text = text
         messageText.isDelivered = true
@@ -535,8 +998,8 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         message.dateInterval = Date().timeIntervalSince1970
         message.groupSenderPeerId = 0
         message.groupPrivateMessage = true
-        message.groupPrivatePeerId = Int32(bitPattern: peerId)
-        message.groupPrivatePeerPubkey = member.peerPublicKeyHex?.lowercased()
+        message.groupPrivatePeerId = member.peerId
+        message.groupPrivatePeerPubkey = key.lowercased()
         message.messageText = messageText
         realm.beginWriteTransaction()
         realm.add(message)
@@ -553,6 +1016,93 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
         return []
     }
 
+    // MARK: - History for new members (inbox #137)
+
+    /// The founder's choice of History for new members in the demo groups, by chat id: Hidden until chosen.
+    private var newMemberHistoryVisible: [String: Bool] = [:]
+
+    func isNewMemberHistoryVisible(in chat: OCTChat) -> Bool {
+        guard let chatId = chat.groupChatIdHex?.uppercased() else {
+            return false
+        }
+        return KhandaqCommunity.isCommunity(chatIdHex: chatId) || newMemberHistoryVisible[chatId] == true
+    }
+
+    func canChooseNewMemberHistory(in chat: OCTChat) -> Bool {
+        return !KhandaqCommunity.isCommunity(chat) && selfRole(in: chat) == .founder
+    }
+
+    func setNewMemberHistoryVisible(_ visible: Bool, in chat: OCTChat) throws {
+        guard canChooseNewMemberHistory(in: chat), let chatId = chat.groupChatIdHex?.uppercased() else {
+            throw NSError(domain: "OCTSubmanagerGroupsMock", code: 1, userInfo: nil)
+        }
+        newMemberHistoryVisible[chatId] = visible
+    }
+
+    func isNewMemberHistoryPreview(_ message: OCTMessageAbstract) -> Bool {
+        return false
+    }
+
+    // KHANDAQ (GRP-25, docs/GROUP-PHOTO.md): the photo of a demo group is kept on its chat as on a real one; nothing goes.
+    var groupPhotoClean: ((Data) -> Data?)?
+
+    func groupPhotoEditCheck(in chat: OCTChat) -> OCTGroupPhotoResult {
+        if !OCTGroupPhoto.isChatId(chat.groupChatIdHex) || KhandaqCommunity.isCommunity(chat) {
+            return .notAllowed
+        }
+        if !isGroupConnected(for: chat) {
+            return .notConnected
+        }
+        return OCTGroupPhoto.isManager(role: selfRole(in: chat).rawValue) ? .done : .notAllowed
+    }
+
+    func canEditGroupPhoto(in chat: OCTChat) -> Bool {
+        return groupPhotoEditCheck(in: chat) == .done
+    }
+
+    func setGroupPhoto(_ image: UIImage, in chat: OCTChat, completion: ((OCTGroupPhotoResult) -> Void)?) {
+        let allowed = groupPhotoEditCheck(in: chat)
+        guard allowed == .done else {
+            completion?(allowed)
+            return
+        }
+        var result = OCTGroupPhotoResult.unusable
+        if let jpeg = OCTGroupPhoto.jpeg(for: image, clean: groupPhotoClean, result: &result) {
+            keepGroupPhoto(jpeg, in: chat)
+        }
+        completion?(result)
+    }
+
+    func setGroupPhoto(data: Data, in chat: OCTChat, completion: ((OCTGroupPhotoResult) -> Void)?) {
+        guard let image = OCTGroupPhoto.image(with: data) else {
+            let allowed = groupPhotoEditCheck(in: chat)
+            completion?(allowed == .done ? .unusable : allowed)
+            return
+        }
+        setGroupPhoto(image, in: chat, completion: completion)
+    }
+
+    func removeGroupPhoto(in chat: OCTChat) -> OCTGroupPhotoResult {
+        let allowed = groupPhotoEditCheck(in: chat)
+        if allowed == .done {
+            keepGroupPhoto(nil, in: chat)
+        }
+        return allowed
+    }
+
+    private func keepGroupPhoto(_ jpeg: Data?, in chat: OCTChat) {
+        let now = UInt64(max(0, Date().timeIntervalSince1970))
+        let held = chat.groupPhotoSetAt != 0 ? OCTGroupPhotoState.removed(at: UInt64(bitPattern: chat.groupPhotoSetAt)) : nil
+        let setAt = OCTGroupPhoto.setAt(held: held, now: now)
+        let state = jpeg.map { OCTGroupPhotoState.photo($0, setAt: setAt) } ?? OCTGroupPhotoState.removed(at: setAt)
+        store(chat) { chat in
+            chat.groupPhotoSetAt = Int64(bitPattern: state.setAt)
+            chat.groupPhotoSize = Int32(state.size)
+            chat.groupPhotoHash = state.digest
+            chat.groupPhotoData = jpeg
+        }
+    }
+
     // MARK: - The demo world
 
     private func peer(_ peerId: UInt32, in chat: OCTChat?) -> OCTGroupPeer? {
@@ -560,6 +1110,16 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
             return nil
         }
         let predicate = NSPredicate(format: "chatUniqueIdentifier == %@ AND peerId == %d", chat.uniqueIdentifier, Int32(bitPattern: peerId))
+        let found = OCTGroupPeer.objects(in: realm, with: predicate)
+        return found.count > 0 ? found.firstObject() as? OCTGroupPeer : nil
+    }
+
+    /// The member of a demo group with this key in it, whatever their number is now.
+    private func peer(withKey key: String, in chat: OCTChat) -> OCTGroupPeer? {
+        guard let realm = realm, !key.isEmpty else {
+            return nil
+        }
+        let predicate = NSPredicate(format: "chatUniqueIdentifier == %@ AND peerPublicKeyHex ==[c] %@", chat.uniqueIdentifier, key)
         let found = OCTGroupPeer.objects(in: realm, with: predicate)
         return found.count > 0 ? found.firstObject() as? OCTGroupPeer : nil
     }
@@ -577,6 +1137,72 @@ class OCTSubmanagerGroupsMock: NSObject, OCTSubmanagerGroups {
     private func postPeersUpdated(_ chat: OCTChat) {
         NotificationCenter.default.post(name: .octGroupPeersUpdated, object: nil,
                                         userInfo: [kOCTGroupPeersUpdatedChatUniqueIdentifierKey: chat.uniqueIdentifier])
+    }
+
+    private func takeMessageId() -> OCTToxMessageId {
+        nextMessageId += 1
+        return nextMessageId
+    }
+
+    /// The texts waiting in `chat` go, in their order, once a member besides you is online and the group is connected,
+    /// as objcTox's flushPendingGroupMessagesForChat sends them (markGroupPendingMessageSent); true when nothing waits.
+    @discardableResult
+    private func sendWaitingTexts(in chat: OCTChat) -> Bool {
+        guard let realm = realm, onlineGroupPeerCount(for: chat) > 0, isGroupConnected(for: chat) else {
+            return false
+        }
+        let messages = waitingTexts(in: chat)
+        guard !messages.isEmpty else {
+            return true
+        }
+        realm.beginWriteTransaction()
+        for message in messages {
+            message.groupPendingSend = false
+            message.messageText?.isDelivered = true
+            message.messageText?.messageId = takeMessageId()
+        }
+        try? realm.commitWriteTransaction()
+        return true
+    }
+
+    /// Our texts waiting in `chat`, oldest first.
+    private func waitingTexts(in chat: OCTChat) -> [OCTMessageAbstract] {
+        guard let realm = realm else {
+            return []
+        }
+        let waiting = OCTMessageAbstract.objects(in: realm, with: NSPredicate(
+                format: "chatUniqueIdentifier == %@ AND groupPendingSend == YES AND messageText != nil", chat.uniqueIdentifier))
+            .sortedResults(usingKeyPath: "dateInterval", ascending: true)
+        var messages: [OCTMessageAbstract] = []
+        for index in 0..<waiting.count {
+            if let message = waiting.object(at: index) as? OCTMessageAbstract {
+                messages.append(message)
+            }
+        }
+        return messages
+    }
+
+    /// DEMO_RETURN: the members away from `chat` (awayPeers) come back four seconds after a second text begins to wait
+    /// for them (the first alone leaves time to change it where it waits), and what waited goes, as objcTox sends it
+    /// when a member joins.
+    private func scheduleReturn(to chat: OCTChat) {
+        let number = chat.groupNumber
+        guard let away = awayPeers[number], !away.isEmpty, !returnsScheduled.contains(number) else {
+            return
+        }
+        returnsScheduled.insert(number)
+        let chatId: String = chat.uniqueIdentifier
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self = self, let realm = self.realm,
+                  let chat = OCTChat.object(in: realm, forPrimaryKey: chatId), !chat.isInvalidated else {
+                return
+            }
+            self.returnsScheduled.remove(number)
+            self.onlinePeers[number, default: []].formUnion(self.awayPeers[number] ?? [])
+            self.awayPeers[number] = nil
+            self.postPeersUpdated(chat)
+            self.sendWaitingTexts(in: chat)
+        }
     }
 
     /// A group created on this phone: you are its founder and its only member.

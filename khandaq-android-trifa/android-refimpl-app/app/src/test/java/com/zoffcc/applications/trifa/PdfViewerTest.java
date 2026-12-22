@@ -160,7 +160,8 @@ public class PdfViewerTest
             assertNotNull(layout, more);
             assertEquals(layout, "ImageButton", more.getTagName());
             assertEquals(layout, "@string/media_viewer_more", more.getAttribute("android:contentDescription"));
-            assertEquals(layout, "@drawable/ic_more_vert_white_24dp", more.getAttribute("android:src"));
+            assertEquals(layout, "@drawable/kq_ic_ellipsis_vertical", more.getAttribute("android:src"));
+            assertEquals(layout, "?attr/kqFixedWhite", more.getAttribute("app:tint"));
             // It stands in the top bar with Back.
             assertEquals(layout, "@+id/media_overlay_bar",
                          ((Element) more.getParentNode()).getAttribute("android:id"));
@@ -192,10 +193,10 @@ public class PdfViewerTest
         assertTrue(read(RES + "xml/stdfilepaths.xml").contains("<external-files-path path=\"/tmpdir/\" name=\"tmpdir\" />"));
         final String cleanup = method(read(JAVA + "HelperGeneric.java"), "public static void cleanup_temp_dirs()");
         assertTrue(cleanup.contains("vfs_deleteFilesAndFilesSubDirectories_real(MainActivity.SD_CARD_TMP_DIR + \"/\");"));
-        // It empties the folders under tmpdir too.
+        // It empties the folders under tmpdir too, through the delete guard (DeleteGuardTest, DeleteEntriesTest).
         assertTrue(method(read(JAVA + "HelperGeneric.java"),
                           "static boolean vfs_deleteFilesAndFilesSubDirectories_real(String directoryName, Set<String> kept)")
-                           .contains("else if (file.isDirectory())"));
+                           .contains("DeleteGuard.emptyFolder(null,"));
     }
 
     @Test

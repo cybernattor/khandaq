@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    KHANDAQ (redesign, stage 3b): a file, a photo, a video or a voice note as an entry of the transcript
-    (design/DESIGN.md, "Files, voice and calls on the phone"), framed like air_entry_text: the time in
-    its column, the author over the first entry of a run, the content, and the mark of our own at the
-    far end. No bubble, no avatar and no wallpaper. AirFileEntry draws it after the row holder; every id
-    the holders and the transfer helpers look up is kept, the old chrome stays hidden.
-    The compact layout is the same entry: an entry is already compact.
+    KHANDAQ (01.12.2026, #102): a file, a photo, a video or a voice note as a bubble (design/DESIGN.md, "Bubbles: the
+    conversation on every client"), framed like air_entry_text: the author over the first bubble of a run in a group,
+    the quote, the content, and its meta, the time and the mark of our own. A picture fills the bubble from edge to
+    edge, and its meta lies over it when nothing stands under it; else the meta stands at the end edge, level with the
+    bottom of the file or the player, or on the caption's last line, as after a text (AirEntryMetaLayout). AirFileEntry
+    draws it after the row holder; every id the holders and the transfer helpers look up is kept, the old chrome stays
+    hidden. The compact layout is the same row: a bubble is already compact.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -13,15 +14,17 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
+    <!-- The day over the first message of it (redesign v2: the kit's plain words, no plate): 12 over its words,
+         2 under them and the 10 over the message's run, as the kit's 7 between and 5 around a day. -->
     <LinearLayout
         android:id="@+id/message_text_date"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
         android:orientation="horizontal"
-        android:paddingStart="@dimen/air_entry_text_start"
-        android:paddingTop="@dimen/kq_space_12"
-        android:paddingEnd="@dimen/kq_space_16"
-        android:paddingBottom="@dimen/kq_space_4"
+        android:paddingStart="@dimen/air_bubble_margin"
+        android:paddingTop="@dimen/kq_space_8"
+        android:paddingEnd="@dimen/air_bubble_margin"
         android:visibility="gone">
 
         <TextView
@@ -29,57 +32,27 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:accessibilityHeading="true"
-            android:textAlignment="viewStart"
-            android:textAppearance="@style/TextAppearance.KQ.Air.CaptionMedium"
-            android:textColor="@color/kq_ink_3" />
+            android:gravity="center"
+            android:paddingTop="@dimen/kq_space_4"
+            android:paddingBottom="@dimen/kq_space_2"
+            android:textAppearance="@style/TextAppearance.KQ.Air.TimeMedium"
+            android:textColor="?attr/kqInk2" />
     </LinearLayout>
 
-    <LinearLayout
+    <com.zoffcc.applications.trifa.AirBubbleRow
         android:id="@+id/layout_message_container"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="@dimen/kq_space_16"
-        android:paddingTop="@dimen/air_entry_inset"
-        android:paddingEnd="@dimen/kq_space_16"
-        android:paddingBottom="@dimen/air_entry_inset">
-
-        <TextView
-            android:id="@+id/date_time"
-            android:layout_width="@dimen/kq_size_time_column_phone"
-            android:layout_height="wrap_content"
-            android:fontFeatureSettings="tnum"
-            android:importantForAccessibility="no"
-            android:maxLines="1"
-            android:textAlignment="viewStart"
-            android:textAppearance="@style/TextAppearance.KQ.Caption"
-            android:textColor="@color/kq_ink_3" />
+        android:layout_height="wrap_content">
 
         <LinearLayout
             android:id="@+id/air_file_body"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/kq_space_10"
-            android:layout_marginEnd="@dimen/kq_space_10"
-            android:layout_weight="1"
             android:orientation="vertical">
-
-            <!-- KHANDAQ (0.2.60): a little air under the author, so the name does not run into the text. -->
-            <TextView
-                android:id="@+id/air_file_author"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="@dimen/kq_space_2"
-                android:ellipsize="end"
-                android:importantForAccessibility="no"
-                android:maxLines="1"
-                android:textAlignment="viewStart"
-                android:textAppearance="@style/TextAppearance.KQ.Air.LabelStrong"
-                android:visibility="gone" />
 
             <LinearLayout
                 android:id="@+id/air_file_row"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
 
@@ -97,12 +70,37 @@
                     android:importantForAccessibility="no"
                     android:visibility="gone" />
 
-                <LinearLayout
+                <com.zoffcc.applications.trifa.AirBubbleLayout
                     android:id="@+id/ft_outgoing_rounded_bg"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content">
+
+                    <TextView
+                        android:id="@+id/air_file_author"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:importantForAccessibility="no"
+                        android:maxLines="2"
+                        android:textAlignment="viewStart"
+                        android:textAppearance="@style/TextAppearance.KQ.Air.LabelStrong"
+                        android:visibility="gone" />
+
+                    <!-- KHANDAQ (15.12.2026, inbox #171): whom a forwarded file came from, over it as over a
+                         forwarded text (ForwardLineUi). -->
+                    <TextView
+                        android:id="@+id/air_entry_forward"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:importantForAccessibility="no"
+                        android:textAlignment="viewStart"
+                        android:textAppearance="@style/TextAppearance.KQ.Label"
+                        android:textColor="?attr/kqBubbleOtherMeta"
+                        android:visibility="gone" />
+
+                    <!-- KHANDAQ (owner, 28.11): the reply the file was sent with, over it as over a text reply
+                         (AirFileEntry). -->
+                    <include layout="@layout/chat_message_reply_quote" />
 
                     <com.luseen.autolinklibrary.EmojiTextViewLinks
                         android:id="@+id/m_text"
@@ -110,8 +108,8 @@
                         android:layout_height="wrap_content"
                         android:textAlignment="viewStart"
                         android:textAppearance="@style/TextAppearance.KQ.Body"
-                        android:textColor="@color/kq_ink"
-                        android:textColorLink="@color/kq_ink"
+                        android:textColor="?attr/kqInk"
+                        android:textColorLink="?attr/kqInk"
                         android:visibility="gone"
                         app:emojiSize="@dimen/emoji_size_in_textview" />
 
@@ -122,67 +120,125 @@
                         android:visibility="gone"
                         app:progress_max="100"
                         app:progress_reached_bar_height="@dimen/kq_size_bar"
-                        app:progress_reached_color="@color/kq_ink"
+                        app:progress_reached_color="?attr/kqInk"
                         app:progress_text_visibility="invisible"
                         app:progress_unreached_bar_height="@dimen/kq_size_bar"
-                        app:progress_unreached_color="@color/kq_sunken" />
+                        app:progress_unreached_color="?attr/kqSunken" />
 
-                    <LinearLayout
-                        android:id="@+id/ft_preview_container"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:visibility="gone">
+                    <com.zoffcc.applications.trifa.AirEntryMetaLayout
+                        android:id="@+id/air_file_frame"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content">
 
-                        <me.jagar.chatvoiceplayerlibrary.VoicePlayerView
-                            android:id="@+id/ft_audio_player"
+                        <LinearLayout
+                            android:id="@+id/ft_preview_container"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:visibility="gone"
-                            app:enableVisualizer="true"
-                            app:playPauseBackgroundColor="@android:color/transparent"
-                            app:playPauseCornerRadius="0"
-                            app:playProgressbarColor="@color/kq_ink_3"
-                            app:progressTimeColor="@color/kq_ink_3"
-                            app:seekBarProgressColor="@color/kq_ink"
-                            app:seekBarThumbColor="@color/kq_ink"
-                            app:shareBackgroundColor="@android:color/transparent"
-                            app:shareCornerRadius="0"
-                            app:showShareButton="false"
-                            app:showTiming="true"
-                            app:timingBackgroundColor="@android:color/transparent"
-                            app:viewBackground="@android:color/transparent"
-                            app:viewCornerRadius="0"
-                            app:visualizationNotPlayedColor="@color/kq_line_strong"
-                            app:visualizationPlayedColor="@color/kq_ink" />
+                            android:orientation="vertical"
+                            android:visibility="gone">
 
-                        <ImageButton
-                            android:id="@+id/ft_preview_image"
+                            <me.jagar.chatvoiceplayerlibrary.VoicePlayerView
+                                android:id="@+id/ft_audio_player"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:visibility="gone"
+                                app:enableVisualizer="true"
+                                app:playPauseBackgroundColor="@android:color/transparent"
+                                app:playPauseCornerRadius="0"
+                                app:playProgressbarColor="?attr/kqBubbleOtherMeta"
+                                app:progressTimeColor="?attr/kqBubbleOtherMeta"
+                                app:seekBarProgressColor="?attr/kqBubbleOtherInk"
+                                app:seekBarThumbColor="?attr/kqBubbleOtherInk"
+                                app:shareBackgroundColor="@android:color/transparent"
+                                app:shareCornerRadius="0"
+                                app:showShareButton="false"
+                                app:showTiming="true"
+                                app:timingBackgroundColor="@android:color/transparent"
+                                app:viewBackground="@android:color/transparent"
+                                app:viewCornerRadius="0"
+                                app:visualizationNotPlayedColor="?attr/kqBubbleOtherMeta"
+                                app:visualizationPlayedColor="?attr/kqBubbleOtherInk" />
+
+                            <ImageButton
+                                android:id="@+id/ft_preview_image"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:adjustViewBounds="false"
+                                android:background="?attr/kqBubbleOtherPlate"
+                                android:contentDescription="@null"
+                                android:minHeight="1dp"
+                                android:padding="0dp"
+                                android:scaleType="centerCrop"
+                                android:src="@null"
+                                android:visibility="gone" />
+
+                            <include layout="@layout/chat_file_attachment_row" />
+
+                            <com.zoffcc.applications.trifa.AirEntryTextView
+                                android:id="@+id/ft_caption_text"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="@dimen/kq_space_6"
+                                android:textAlignment="textStart"
+                                android:textAppearance="@style/TextAppearance.KQ.Body"
+                                android:textColor="?attr/kqBubbleOtherInk"
+                                android:textColorLink="?attr/kqBubbleOtherLink"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <!-- KHANDAQ (task 24): "edited" before the time, for an edited caption (ChatCaptionHelper.show_caption). -->
+                        <TextView
+                            android:id="@+id/air_entry_edited"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:adjustViewBounds="false"
-                            android:background="@drawable/air_file_photo_ground"
-                            android:contentDescription="@null"
-                            android:minHeight="1dp"
-                            android:padding="0dp"
-                            android:scaleType="centerCrop"
-                            android:src="@null"
+                            android:importantForAccessibility="no"
+                            android:maxLines="1"
+                            android:text="@string/message_edited_marker"
+                            android:textAppearance="@style/TextAppearance.KQ.Caption"
+                            android:textColor="?attr/kqBubbleOtherMeta"
                             android:visibility="gone" />
 
-                        <include layout="@layout/chat_file_attachment_row" />
-
-                        <com.luseen.autolinklibrary.EmojiTextViewLinks
-                            android:id="@+id/ft_caption_text"
-                            android:layout_width="match_parent"
+                        <TextView
+                            android:id="@+id/date_time"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="@dimen/kq_space_6"
-                            android:autoLink="web"
-                            android:textAlignment="viewStart"
-                            android:textAppearance="@style/TextAppearance.KQ.Body"
-                            android:textColor="@color/kq_ink"
-                            android:textColorLink="@color/kq_ink"
+                            android:fontFeatureSettings="tnum"
+                            android:importantForAccessibility="no"
+                            android:maxLines="1"
+                            android:textAppearance="@style/TextAppearance.KQ.Caption"
+                            android:textColor="?attr/kqBubbleOtherMeta" />
+
+                        <ImageView
+                            android:id="@+id/m_icon"
+                            android:layout_width="@dimen/kq_size_mark"
+                            android:layout_height="@dimen/kq_size_mark"
+                            android:contentDescription="@null"
+                            android:importantForAccessibility="no"
+                            android:padding="1dp"
+                            android:scaleType="fitCenter"
                             android:visibility="gone" />
-                    </LinearLayout>
+
+                        <TextView
+                            android:id="@id/air_media_length"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/air_bg_media_plate"
+                            android:drawablePadding="@dimen/kq_space_4"
+                            android:drawableStart="@drawable/air_media_length_play"
+                            android:drawableTint="?attr/kqFixedWhite"
+                            android:fontFeatureSettings="tnum"
+                            android:importantForAccessibility="no"
+                            android:layoutDirection="ltr"
+                            android:maxLines="1"
+                            android:paddingStart="@dimen/kq_space_6"
+                            android:paddingTop="@dimen/kq_space_2"
+                            android:paddingEnd="@dimen/kq_space_6"
+                            android:paddingBottom="@dimen/kq_space_2"
+                            android:textAppearance="@style/TextAppearance.KQ.Time"
+                            android:textColor="?attr/kqFixedWhite"
+                            android:textDirection="ltr"
+                            android:visibility="gone" />
+                    </com.zoffcc.applications.trifa.AirEntryMetaLayout>
 
                     <LinearLayout
                         android:id="@+id/ft_buttons_container"
@@ -218,21 +274,11 @@
                             android:importantForAccessibility="no"
                             android:visibility="gone" />
                     </LinearLayout>
-
-                    <include layout="@layout/chat_reactions_row" />
-                </LinearLayout>
+                </com.zoffcc.applications.trifa.AirBubbleLayout>
             </LinearLayout>
-        </LinearLayout>
 
-        <ImageView
-            android:id="@+id/m_icon"
-            android:layout_width="@dimen/kq_size_mark"
-            android:layout_height="@dimen/kq_size_mark"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:padding="1dp"
-            android:scaleType="fitCenter"
-            android:visibility="invisible" />
+            <include layout="@layout/chat_reactions_row" />
+        </LinearLayout>
 
         <ImageView
             android:id="@+id/m_status"
@@ -241,5 +287,5 @@
             android:contentDescription="@null"
             android:importantForAccessibility="no"
             android:visibility="gone" />
-    </LinearLayout>
+    </com.zoffcc.applications.trifa.AirBubbleRow>
 </LinearLayout>

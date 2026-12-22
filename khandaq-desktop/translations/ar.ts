@@ -8,20 +8,12 @@
         <translation>الأبعاد الطبيعية</translation>
     </message>
     <message>
-        <source>Audio/Video</source>
-        <translation>صوت/فيديو</translation>
-    </message>
-    <message>
         <source>Disabled</source>
         <translation>مٌعطل</translation>
     </message>
     <message>
         <source>Select region</source>
         <translation>أختر المنطقة</translation>
-    </message>
-    <message>
-        <source>Audio Settings</source>
-        <translation>إعدادات الصوت</translation>
     </message>
     <message>
         <source>Gain</source>
@@ -40,16 +32,8 @@
         <translation>الصوت</translation>
     </message>
     <message>
-        <source>Video Settings</source>
-        <translation>اعدادات الفيديو</translation>
-    </message>
-    <message>
         <source>Video device</source>
         <translation>جهاز الفيديو</translation>
-    </message>
-    <message>
-        <source>Resolution</source>
-        <translation>الدقة</translation>
     </message>
     <message>
         <source>Rescan devices</source>
@@ -64,22 +48,6 @@
         <translation>جودة الصوت</translation>
     </message>
     <message>
-        <source>High (64 kbps)</source>
-        <translation>عالية (64 kbps)</translation>
-    </message>
-    <message>
-        <source>Medium (32 kbps)</source>
-        <translation>متوسطة (32 kbps)</translation>
-    </message>
-    <message>
-        <source>Low (16 kbps)</source>
-        <translation>منخفضة (16 kbps)</translation>
-    </message>
-    <message>
-        <source>Very low (8 kbps)</source>
-        <translation>منخفضة جدًا (8 kbps)</translation>
-    </message>
-    <message>
         <source>Threshold</source>
         <translation>العتبة</translation>
     </message>
@@ -88,16 +56,8 @@
         <translation>استخدم المنزلق لضبط مستوى صوت السماعات.</translation>
     </message>
     <message>
-        <source>Transmitted audio quality. Lower this setting if your bandwidth is not high enough or if you want to reduce bandwidth usage.</source>
-        <translation>جودة الصوت المُرسَل. اخفض هذا الإعداد إذا لم يكن عرض النطاق لديك كافيًا أو أردت تقليل استهلاكه.</translation>
-    </message>
-    <message>
         <source>Play a test sound while changing the output volume.</source>
         <translation>تشغيل صوت تجريبي أثناء تغيير مستوى صوت الإخراج.</translation>
-    </message>
-    <message>
-        <source>Use slider to set the gain of your input device ranging from %1dB to %2dB.</source>
-        <translation>استخدم المنزلق لضبط تضخيم جهاز الإدخال من %1dB إلى %2dB.</translation>
     </message>
     <message>
         <source>Use slider to set the activation volume for your input device.</source>
@@ -106,6 +66,30 @@
     <message>
         <source>Listen to your microphone while adjusting gain. Use headphones to avoid echo.</source>
         <translation>استمع إلى الميكروفون أثناء ضبط التضخيم. استخدم سماعات الرأس لتجنّب الصدى.</translation>
+    </message>
+    <message>
+        <source>Echo cancellation</source>
+        <translation>إلغاء الصدى</translation>
+    </message>
+    <message>
+        <source>In a call, takes the sound of your speakers out of your microphone, so the other side does not hear themselves.</source>
+        <translation>أثناء المكالمة يزيل صوت مكبّرات الصوت من الميكروفون، كي لا يسمع الطرف الآخر صدى صوته.</translation>
+    </message>
+    <message>
+        <source>Noise reduction</source>
+        <translation>تقليل الضوضاء</translation>
+    </message>
+    <message>
+        <source>In a call, takes a steady background noise, such as a fan or traffic, out of your voice.</source>
+        <translation>أثناء المكالمة يزيل الضجيج الثابت في الخلفية، مثل المروحة أو حركة السير، من صوتك.</translation>
+    </message>
+    <message>
+        <source>Automatic microphone level</source>
+        <translation>المستوى التلقائي للميكروفون</translation>
+    </message>
+    <message>
+        <source>In a call, raises a quiet voice and lowers a loud one, so the other side hears you at one level.</source>
+        <translation>أثناء المكالمة يرفع الصوت الخافت ويخفض الصوت العالي، ليسمعك الطرف الآخر بمستوى واحد.</translation>
     </message>
     <message>
         <source>Test microphone</source>
@@ -119,125 +103,41 @@
         <source>Screen %1 (%2 fps)</source>
         <translation>الشاشة %1 (%2 إطار/ث)</translation>
     </message>
-</context>
-<context>
-    <name>AboutFriendForm</name>
     <message>
-        <source>Dialog</source>
-        <translation>نافذة حوار</translation>
+        <source>Use slider to set the gain of your input device ranging from %1 to %2.</source>
+        <translation>استخدم المنزلق لضبط تضخيم جهاز الإدخال من %1 إلى %2.</translation>
     </message>
     <message>
-        <source>username</source>
-        <translation>اسم المستخدم</translation>
+        <source>Call sound</source>
+        <translation>الصوت في المكالمات</translation>
     </message>
     <message>
-        <source>status message</source>
-        <translation>رسالة الحالة</translation>
+        <source>Higher quality sounds clearer and uses more data. Applies from the next call.</source>
+        <translation>كلما ارتفعت الجودة كان الصوت أوضح واستهلك بيانات أكثر. يسري من المكالمة التالية.</translation>
     </message>
     <message>
-        <source>Used aliases:</source>
-        <translation>الأسماء المستعارة المستخدمة:</translation>
+        <source>Call video</source>
+        <translation>الفيديو في المكالمات</translation>
     </message>
     <message>
-        <source>HISTORY OF ALIASES</source>
-        <translation>سجل الأسماء المستعارة</translation>
+        <source>Camera resolution</source>
+        <translation>دقة الكاميرا</translation>
     </message>
     <message>
-        <source>Automatically accept files from contact if set</source>
-        <translation>قبول الملفات من جهة الاتصال تلقائيًا عند التفعيل</translation>
+        <source>High</source>
+        <translation>عالية</translation>
     </message>
     <message>
-        <source>Default directory to save files:</source>
-        <translation>المجلد الافتراضي لحفظ الملفات:</translation>
+        <source>Medium</source>
+        <translation>متوسطة</translation>
     </message>
     <message>
-        <source>Manual</source>
-        <translation>يدويًا</translation>
-    </message>
-    <message>
-        <source>Audio</source>
-        <translation>صوت</translation>
-    </message>
-    <message>
-        <source>Audio + Video</source>
-        <translation>صوت + فيديو</translation>
-    </message>
-    <message>
-        <source>Automatically accept group chat invitations from this contact if set.</source>
-        <translation>قبول دعوات المجموعات من جهة الاتصال هذه تلقائيًا عند التفعيل.</translation>
-    </message>
-    <message>
-        <source>Remove history (operation can not be undone!)</source>
-        <translation>حذف السجل (لا يمكن التراجع عن ذلك)</translation>
-    </message>
-    <message>
-        <source>Notes</source>
-        <translation>ملاحظات</translation>
-    </message>
-    <message>
-        <source>Input field for notes about the contact</source>
-        <translation>حقل إدخال الملاحظات عن جهة الاتصال</translation>
-    </message>
-    <message>
-        <source>History removed</source>
-        <translation>حُذف السجل</translation>
-    </message>
-    <message>
-        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;This is the public key of your friend, use it to verify their identity via another channel. You can not send this to other people so they can add this contact.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;هذا مفتاح جهة الاتصال، استخدمه للتحقق من هويتها عبر قناة أخرى. لا يمكن إرساله إلى أشخاص آخرين ليضيفوا جهة الاتصال هذه.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
-    </message>
-    <message>
-        <source>Public key (not ToxID):</source>
-        <translation>المفتاح (ليس المعرّف):</translation>
-    </message>
-    <message>
-        <source>Confirmation</source>
-        <translation>تأكيد</translation>
-    </message>
-    <message>
-        <source>Are you sure to remove %1 chat history?</source>
-        <translation>هل تريد حذف سجل المحادثة مع %1؟</translation>
-    </message>
-    <message>
-        <source>Failed to remove chat history with %1!</source>
-        <translation>تعذّر حذف سجل المحادثة مع %1.</translation>
-    </message>
-    <message>
-        <source>Auto-accept files</source>
-        <translation>قبول الملفات تلقائيًا</translation>
-    </message>
-    <message>
-        <source>Auto-accept for this contact is disabled</source>
-        <translation>القبول التلقائي معطّل لجهة الاتصال هذه</translation>
-    </message>
-    <message>
-        <source>Auto-accept call:</source>
-        <translation>قبول المكالمات تلقائيًا:</translation>
-    </message>
-    <message>
-        <source>Auto-accept group invites</source>
-        <translation>قبول دعوات المجموعات تلقائيًا</translation>
-    </message>
-    <message>
-        <source>You can save comments about this contact here.</source>
-        <translation>يمكنك حفظ ملاحظات عن جهة الاتصال هذه هنا.</translation>
-    </message>
-    <message>
-        <source>Choose an auto-accept directory</source>
-        <extracomment>popup title</extracomment>
-        <translation>اختر مجلد القبول التلقائي</translation>
+        <source>Low</source>
+        <translation>منخفضة</translation>
     </message>
 </context>
 <context>
     <name>AddFriendForm</name>
-    <message>
-        <source>Accept</source>
-        <translation>قبول</translation>
-    </message>
-    <message>
-        <source>Reject</source>
-        <translation>رفض</translation>
-    </message>
     <message>
         <source>Import contacts</source>
         <translation>استيراد جهات الاتصال</translation>
@@ -327,6 +227,48 @@
 <context>
     <name>Air</name>
     <message>
+        <source>Clear history</source>
+        <comment>dossier of a person, button under Files, and the verb of its question</comment>
+        <translation>مسح السجل</translation>
+    </message>
+    <message>
+        <source>Clear the history of this chat?</source>
+        <comment>question before the history of a conversation with a person is cleared</comment>
+        <translation>مسح سجل هذه المحادثة؟</translation>
+    </message>
+    <message>
+        <source>The messages are removed from this device only; the other person keeps theirs. The files you saved stay on the disk.</source>
+        <comment>what clearing the history of a conversation with a person does</comment>
+        <translation>تُحذف الرسائل من هذا الجهاز فقط، وتبقى لدى الطرف الآخر. تبقى الملفات المحفوظة على القرص.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) not sent yet will not be sent.</source>
+        <comment>after what clearing the history of a conversation does, when messages of ours still wait for the person: they go too, unsent</comment>
+        <translation>
+            <numerusform>%n رسالة لم تُرسل بعد لن تُرسل.</numerusform>
+            <numerusform>%n رسالة لم تُرسل بعد لن تُرسل.</numerusform>
+            <numerusform>%n رسالتان لم تُرسلا بعد لن تُرسلا.</numerusform>
+            <numerusform>%n رسائل لم تُرسل بعد لن تُرسل.</numerusform>
+            <numerusform>%n رسالة لم تُرسل بعد لن تُرسل.</numerusform>
+            <numerusform>%n رسالة لم تُرسل بعد لن تُرسل.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Hide emoji of living beings</source>
+        <comment>Settings, Chats: switch, as on the phones</comment>
+        <translation>إخفاء الرموز التعبيرية لذوات الأرواح</translation>
+    </message>
+    <message>
+        <source>Hides faces, people, animals and figures in emoji panels, reactions and messages. Hands, hearts and plants stay. Alcohol, idols, sorcery, devils, LGBT symbols and symbols of other religions are always hidden.</source>
+        <comment>Settings, Chats: under Hide emoji of living beings</comment>
+        <translation>تخفي الوجوه والأشخاص والحيوانات والمجسّمات في لوحات الرموز التعبيرية والتفاعلات والرسائل. تبقى الأيدي والقلوب والنباتات. أمّا الخمور والأصنام والسحر والشياطين ورموز المثلية ورموز الأديان الأخرى فهي مخفية دائمًا.</translation>
+    </message>
+    <message>
+        <source>Emoji hidden</source>
+        <comment>A message, a preview or a notification whose words had nothing but emoji the rules hide (docs/DESIGN-emoji.md)</comment>
+        <translation>رمز تعبيري مخفي</translation>
+    </message>
+    <message>
         <source>You</source>
         <comment>accessible name of your own block at the top</comment>
         <translation>أنت</translation>
@@ -360,6 +302,11 @@
         <source>no network: messages wait</source>
         <comment>own node: the device has no network</comment>
         <translation>لا شبكة: الرسائل بالانتظار</translation>
+    </message>
+    <message>
+        <source>no connection through this internet</source>
+        <comment>own node: the computer has a network, and for 3 minutes nothing got through it</comment>
+        <translation>لا اتصال عبر هذا الإنترنت</translation>
     </message>
     <message>
         <source>No network</source>
@@ -447,6 +394,16 @@
         <translation>تعذّر بدء التحديث</translation>
     </message>
     <message>
+        <source>Your name contains characters that are not allowed</source>
+        <comment>band at the top of the window: your name, or your name in a group, was set before the name rules and breaks them; as on the phones</comment>
+        <translation>يحتوي اسمك على أحرف غير مسموح بها</translation>
+    </message>
+    <message>
+        <source>Fix</source>
+        <comment>name band: button that opens the field of the name with a corrected name to save</comment>
+        <translation>إصلاح</translation>
+    </message>
+    <message>
         <source>Install it with this command: %1</source>
         <comment>update band at the top of the window: Linux package; %1 is the command</comment>
         <translation>ثبّته بهذا الأمر: %1</translation>
@@ -465,6 +422,76 @@
         <source>Close Khandaq, move them into the folder you start Khandaq from, and start it again.</source>
         <comment>text file Khandaq opens when an update of a portable Windows folder could not put everything back: the last line, after the folders</comment>
         <translation>أغلق Khandaq، وانقلها إلى المجلد الذي تشغّل منه Khandaq، ثم شغّله من جديد.</translation>
+    </message>
+    <message>
+        <source>A new update is available</source>
+        <comment>update window: title of a regular update</comment>
+        <translation>يتوفر تحديث جديد</translation>
+    </message>
+    <message>
+        <source>An important update is available</source>
+        <comment>update window: title of an important update</comment>
+        <translation>يتوفر تحديث مهم</translation>
+    </message>
+    <message>
+        <source>Update Khandaq to continue</source>
+        <comment>update window over the whole app: this version must be updated, for a reason the next line says</comment>
+        <translation>حدِّث Khandaq للمتابعة</translation>
+    </message>
+    <message>
+        <source>Your version: %1</source>
+        <comment>update window: %1 is the version running now</comment>
+        <translation>إصدارك: %1</translation>
+    </message>
+    <message>
+        <source>New version: %1</source>
+        <comment>update window: %1 is the version on offer</comment>
+        <translation>الإصدار الجديد: %1</translation>
+    </message>
+    <message>
+        <source>More on khandaq.org</source>
+        <comment>update window: link to the release notes on the site</comment>
+        <translation>المزيد على khandaq.org</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <comment>update window and update band: button and tooltip of the cross; the window comes back after a while</comment>
+        <translation>لاحقًا</translation>
+    </message>
+    <message>
+        <source>This version has a serious security problem. Update to keep your conversations safe.</source>
+        <comment>update window over the whole app: why this version must be updated</comment>
+        <translation>في هذا الإصدار مشكلة أمنية خطيرة. حدِّث التطبيق لتبقى محادثاتك آمنة.</translation>
+    </message>
+    <message>
+        <source>This version no longer works with current versions of Khandaq. Update to stay in touch.</source>
+        <comment>update window over the whole app: why this version must be updated</comment>
+        <translation>لم يعد هذا الإصدار يعمل مع إصدارات Khandaq الحالية. حدِّث التطبيق لتبقى على تواصل.</translation>
+    </message>
+    <message>
+        <source>You can update when the call, the voice recording or the file transfer ends.</source>
+        <comment>update window: Update is off while one of these runs</comment>
+        <translation>يمكنك التحديث بعد انتهاء المكالمة أو التسجيل الصوتي أو نقل الملفات.</translation>
+    </message>
+    <message>
+        <source>The update installs when the call, the voice recording or the file transfer ends</source>
+        <comment>update band at the top of the window and update window: Update was pressed and the update waits</comment>
+        <translation>سيُثبَّت التحديث بعد انتهاء المكالمة أو التسجيل الصوتي أو نقل الملفات</translation>
+    </message>
+    <message>
+        <source>Continue for now</source>
+        <comment>update window over the whole app: button after the update failed; the window comes back at the next start</comment>
+        <translation>المتابعة الآن</translation>
+    </message>
+    <message>
+        <source>Installing the update</source>
+        <comment>update band at the top of the window: the Linux package manager installs the new version</comment>
+        <translation>جارٍ تثبيت التحديث</translation>
+    </message>
+    <message>
+        <source>The update was not installed</source>
+        <comment>update band at the top of the window: error, the Linux package manager did not install the package</comment>
+        <translation>لم يُثبَّت التحديث</translation>
     </message>
     <message>
         <source>Find a chat or paste an ID</source>
@@ -576,20 +603,41 @@
         <comment>contact last seen</comment>
         <translation>الآن</translation>
     </message>
-    <message>
-        <source>%1 min ago</source>
+    <message numerus="yes">
+        <source>%n min ago</source>
         <comment>contact last seen</comment>
-        <translation>منذ %1 د</translation>
+        <translation>
+            <numerusform>منذ %n د</numerusform>
+            <numerusform>منذ %n د</numerusform>
+            <numerusform>منذ %n د</numerusform>
+            <numerusform>منذ %n د</numerusform>
+            <numerusform>منذ %n د</numerusform>
+            <numerusform>منذ %n د</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 h ago</source>
+    <message numerus="yes">
+        <source>%n h ago</source>
         <comment>contact last seen</comment>
-        <translation>منذ %1 س</translation>
+        <translation>
+            <numerusform>منذ %n س</numerusform>
+            <numerusform>منذ %n س</numerusform>
+            <numerusform>منذ %n س</numerusform>
+            <numerusform>منذ %n س</numerusform>
+            <numerusform>منذ %n س</numerusform>
+            <numerusform>منذ %n س</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 d ago</source>
+    <message numerus="yes">
+        <source>%n d ago</source>
         <comment>contact last seen</comment>
-        <translation>منذ %1 ي</translation>
+        <translation>
+            <numerusform>منذ %n ي</numerusform>
+            <numerusform>منذ %n ي</numerusform>
+            <numerusform>منذ %n ي</numerusform>
+            <numerusform>منذ %n ي</numerusform>
+            <numerusform>منذ %n ي</numerusform>
+            <numerusform>منذ %n ي</numerusform>
+        </translation>
     </message>
     <message>
         <source>a while ago</source>
@@ -667,6 +715,11 @@
         <translation>إجراءات</translation>
     </message>
     <message>
+        <source>Remove contact</source>
+        <comment>row action: removes the contact from this profile</comment>
+        <translation>حذف جهة الاتصال</translation>
+    </message>
+    <message>
         <source>Add to favorites</source>
         <comment>row action</comment>
         <translation>إضافة إلى المفضلة</translation>
@@ -675,6 +728,21 @@
         <source>Remove from favorites</source>
         <comment>row action</comment>
         <translation>إزالة من المفضلة</translation>
+    </message>
+    <message>
+        <source>Pin</source>
+        <comment>row action: the chat stands at the top of the list, under Saved Messages</comment>
+        <translation>تثبيت</translation>
+    </message>
+    <message>
+        <source>Unpin</source>
+        <comment>row action: the pinned chat goes back to its place in the list</comment>
+        <translation>إلغاء التثبيت</translation>
+    </message>
+    <message>
+        <source>You can pin no more than 5 chats</source>
+        <comment>toast after Pin when five chats are pinned already; Saved Messages and Khandaq Community do not count</comment>
+        <translation>يمكن تثبيت 5 محادثات على الأكثر</translation>
     </message>
     <message>
         <source>Nobody here yet</source>
@@ -732,11 +800,6 @@
         <translation>عرض كل المحادثات</translation>
     </message>
     <message>
-        <source>Theme:</source>
-        <comment>settings label of the theme choice</comment>
-        <translation>المظهر:</translation>
-    </message>
-    <message>
         <source>Match system</source>
         <comment>theme choice</comment>
         <translation>حسب النظام</translation>
@@ -750,11 +813,6 @@
         <source>Dark</source>
         <comment>theme choice</comment>
         <translation>داكن</translation>
-    </message>
-    <message>
-        <source>The name you see for this contact</source>
-        <comment>label of the alias dialog</comment>
-        <translation>الاسم الذي ترى به جهة الاتصال هذه</translation>
     </message>
     <message>
         <source>Group name</source>
@@ -777,6 +835,11 @@
         <translation>البحث في المحادثة</translation>
     </message>
     <message>
+        <source>%1 of %2</source>
+        <comment>the counter of the search in a conversation, beside its up and down buttons: %1 is the place of the message it stands at, counted from the newest found, %2 how many messages it finds; as chat_search_counter_format on iOS</comment>
+        <translation>%1 من %2</translation>
+    </message>
+    <message>
         <source>Call</source>
         <comment>accessible name of the audio call button in the conversation header</comment>
         <translation>اتصال</translation>
@@ -787,9 +850,9 @@
         <translation>مكالمة فيديو</translation>
     </message>
     <message>
-        <source>Opens the dossier: link, last 24 hours, key</source>
+        <source>Opens the dossier: link, notifications, key</source>
         <comment>tooltip of the name in the conversation header</comment>
-        <translation>يفتح الملف: الاتصال وآخر 24 ساعة والمفتاح</translation>
+        <translation>يفتح الملف: الاتصال والإشعارات والمفتاح</translation>
     </message>
     <message>
         <source>Closes the dossier</source>
@@ -807,29 +870,19 @@
         <translation>أمس</translation>
     </message>
     <message>
-        <source>online, direct link</source>
-        <comment>line under the name in the conversation header</comment>
-        <translation>متصل، اتصال مباشر</translation>
-    </message>
-    <message>
-        <source>online since %1, direct link</source>
-        <comment>line under the name; %1 is the time this computer saw the person come online</comment>
-        <translation>متصل منذ %1، اتصال مباشر</translation>
-    </message>
-    <message>
         <source>online, via a relay</source>
         <comment>line under the name in the conversation header</comment>
         <translation>متصل، عبر خادم وسيط</translation>
     </message>
     <message>
-        <source>online since %1, via a relay</source>
-        <comment>line under the name; %1 is the time this computer saw the person come online</comment>
-        <translation>متصل منذ %1، عبر خادم وسيط</translation>
-    </message>
-    <message>
         <source>waiting for a reply to the request</source>
         <comment>line under the name: our request is not answered yet</comment>
         <translation>بانتظار الرد على الطلب</translation>
+    </message>
+    <message>
+        <source>online in «%1»</source>
+        <comment>line under the name: no link of their own yet, but online in one of our groups; %1 is the group&apos;s name</comment>
+        <translation>متصل في المجموعة «%1»</translation>
     </message>
     <message>
         <source>offline for under a minute</source>
@@ -876,66 +929,6 @@
         <source>offline for over a week</source>
         <comment>line under the name</comment>
         <translation>غير متصل منذ أكثر من أسبوع</translation>
-    </message>
-    <message>
-        <source>direct link</source>
-        <comment>spoken name of the link mark</comment>
-        <translation>اتصال مباشر</translation>
-    </message>
-    <message>
-        <source>link via a relay</source>
-        <comment>spoken name of the link mark</comment>
-        <translation>اتصال عبر خادم وسيط</translation>
-    </message>
-    <message>
-        <source>no link</source>
-        <comment>spoken name of the link mark</comment>
-        <translation>لا اتصال</translation>
-    </message>
-    <message>
-        <source>Last 24 hours</source>
-        <comment>title of the strip of 24 hourly cells under the conversation header</comment>
-        <translation>آخر 24 ساعة</translation>
-    </message>
-    <message>
-        <source>no marks yet</source>
-        <comment>beside the day strip: no hours marked yet</comment>
-        <translation>لا علامات بعد</translation>
-    </message>
-    <message>
-        <source>usually online %1:00 to %2:00</source>
-        <comment>beside the day strip; %1 and %2 are hours of the clock</comment>
-        <translation>متصل عادةً من %1:00 إلى %2:00</translation>
-    </message>
-    <message>
-        <source>online in the past day: %1</source>
-        <comment>beside the day strip; %1 lists runs of hours like 7:00 to 9:00</comment>
-        <translation>متصل خلال آخر 24 ساعة: %1</translation>
-    </message>
-    <message>
-        <source>%1:00 to %2:00</source>
-        <comment>a run of hours; %1 and %2 are hours of the clock</comment>
-        <translation>من %1:00 إلى %2:00</translation>
-    </message>
-    <message>
-        <source>online %1</source>
-        <comment>spoken text of the day strip; %1 lists runs of hours</comment>
-        <translation>متصل %1</translation>
-    </message>
-    <message>
-        <source>no marks</source>
-        <comment>spoken text of an empty day strip</comment>
-        <translation>لا توجد علامات</translation>
-    </message>
-    <message>
-        <source>Online now</source>
-        <comment>spoken after the day strip: the person is online at this moment</comment>
-        <translation>متصل الآن</translation>
-    </message>
-    <message>
-        <source>This computer marks the hours it sees the person online. The marks stay only here, for seven days.</source>
-        <comment>dossier, under the day strip</comment>
-        <translation>يسجّل هذا الحاسوب الساعات التي يرى فيها الشخص متصلًا. تبقى العلامات هنا فقط لمدة سبعة أيام.</translation>
     </message>
     <message>
         <source>Message</source>
@@ -1021,16 +1014,6 @@
         <source>A voice message lasts up to 5 minutes: this one was sent</source>
         <comment>toast when a voice message reached its longest length and went by itself</comment>
         <translation>تستمر الرسالة الصوتية 5 دقائق كحد أقصى، وقد أُرسل التسجيل</translation>
-    </message>
-    <message>
-        <source>Goes right away: %1 is online</source>
-        <comment>line under the message field; %1 is the first name</comment>
-        <translation>ستُرسل فورًا: %1 متصل</translation>
-    </message>
-    <message>
-        <source>Waits in transit: %1 is offline. It will go on its own</source>
-        <comment>line under the message field; %1 is the first name</comment>
-        <translation>ستنتظر في الطريق: %1 غير متصل. ستُرسل تلقائيًا</translation>
     </message>
     <message>
         <source>The note stays only on this device</source>
@@ -1149,16 +1132,6 @@
         <translation>خادم وسيط</translation>
     </message>
     <message>
-        <source>Last 24 hours</source>
-        <comment>dossier section with the day strip</comment>
-        <translation>آخر 24 ساعة</translation>
-    </message>
-    <message>
-        <source>Best time to write: %1:00 to %2:00, when they are online most often.</source>
-        <comment>dossier; %1 and %2 are hours of the clock</comment>
-        <translation>أفضل وقت للكتابة من %1:00 إلى %2:00، حين يكون الشخص متصلًا في الغالب.</translation>
-    </message>
-    <message>
         <source>Notifications</source>
         <comment>dossier section</comment>
         <translation>الإشعارات</translation>
@@ -1172,11 +1145,6 @@
         <source>Mute</source>
         <comment>dossier button: no sound or alerts from this conversation</comment>
         <translation>كتم الصوت</translation>
-    </message>
-    <message>
-        <source>Unmute</source>
-        <comment>dossier button: sound and alerts from this conversation again</comment>
-        <translation>إلغاء كتم الصوت</translation>
     </message>
     <message>
         <source>No sound or alerts from this conversation on this device.</source>
@@ -1234,6 +1202,11 @@
         <translation>تم نسخ المفتاح</translation>
     </message>
     <message>
+        <source>Their full ID comes when they are online with an up-to-date Khandaq.</source>
+        <comment>dossier, beside Copy key: the contact&apos;s whole ID is not known yet; their Khandaq sends it</comment>
+        <translation>سيصل المعرّف الكامل عندما يكون متصلًا بإصدار حديث من Khandaq.</translation>
+    </message>
+    <message>
         <source>QR code</source>
         <comment>dossier button</comment>
         <translation>رمز QR</translation>
@@ -1252,6 +1225,51 @@
         <source>Files</source>
         <comment>dossier section: files of this conversation</comment>
         <translation>الملفات</translation>
+    </message>
+    <message>
+        <source>Attachments</source>
+        <comment>dossier button and the title of the panel that lists the files, the audio and the voice messages of this conversation</comment>
+        <translation>المرفقات</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <comment>Attachments: the tab of the files that are neither audio nor voice messages</comment>
+        <translation>الملفات</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <comment>Attachments: the tab of the audio files</comment>
+        <translation>الصوتيات</translation>
+    </message>
+    <message>
+        <source>Voice</source>
+        <comment>Attachments: the tab of the voice messages</comment>
+        <translation>الرسائل الصوتية</translation>
+    </message>
+    <message>
+        <source>Nothing here yet</source>
+        <comment>Attachments: a tab with no files in it</comment>
+        <translation>لا شيء هنا بعد</translation>
+    </message>
+    <message>
+        <source>This file has not been downloaded yet.</source>
+        <comment>Attachments: under a file of theirs that has not come whole</comment>
+        <translation>لم يتم تنزيل هذا الملف بعد.</translation>
+    </message>
+    <message>
+        <source>This file is no longer on this computer.</source>
+        <comment>Attachments: under a file that was moved or deleted from where it was kept</comment>
+        <translation>لم يعد هذا الملف على هذا الحاسوب.</translation>
+    </message>
+    <message>
+        <source>%1, %2 at %3</source>
+        <comment>Attachments: the line under a file; %1 its size, %2 the date it came, %3 the time</comment>
+        <translation>%1، %2 في %3</translation>
+    </message>
+    <message>
+        <source>Show %1 in folder</source>
+        <comment>Attachments, for a screen reader: the button beside a file; %1 is the file name</comment>
+        <translation>إظهار %1 في المجلد</translation>
     </message>
     <message>
         <source>Block</source>
@@ -1359,6 +1377,16 @@
         <translation>إلغاء التعديل</translation>
     </message>
     <message>
+        <source>Text too long to edit-sync (max ~1300 bytes)</source>
+        <comment>an edit of a message of ours with its quote and mentions is over the 1300 bytes one edit carries; the editor stays; as chat_edit_too_long on Android</comment>
+        <translation>النص أطول من أن تتم مزامنة تعديله (بحد أقصى 1300 بايت تقريبا)</translation>
+    </message>
+    <message>
+        <source>Could not edit the message</source>
+        <comment>Enter or Save on an edit of a message of ours that stopped being ours to edit while the field held it: its 48 hours passed, or it was deleted; nothing goes and the editor closes; as chat_edit_failed on Android</comment>
+        <translation>تعذر تعديل الرسالة</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <comment>dialog button that deletes</comment>
         <translation>حذف</translation>
@@ -1446,6 +1474,11 @@
         <translation>لم يتطابق التحقق: في المعرّف خطأ أو لم يُنسخ كاملًا. انسخه مرة أخرى.</translation>
     </message>
     <message>
+        <source>The ID is not valid: it has a typo or was not copied whole.</source>
+        <comment>new contact: verdict on a whole ID whose check holds but whose key Tox refuses (its last byte 0x80 or more), so the request could not go</comment>
+        <translation>المعرّف غير صالح: فيه خطأ مطبعي أو لم يُنسخ كاملًا.</translation>
+    </message>
+    <message>
         <source>This is your own ID: you send it to others, you do not add it.</source>
         <comment>new contact: verdict</comment>
         <translation>هذا معرّفك أنت: تُرسله إلى الآخرين ولا تضيفه.</translation>
@@ -1454,6 +1487,21 @@
         <source>%1 is already in your contacts.</source>
         <comment>new contact: verdict; %1 is the contact&apos;s name</comment>
         <translation>%1 موجود في جهات الاتصال.</translation>
+    </message>
+    <message>
+        <source>This is your own key.</source>
+        <comment>new contact: verdict on 64 characters, the key of your ID or yours in a group</comment>
+        <translation>هذا مفتاحك أنت.</translation>
+    </message>
+    <message>
+        <source>«%1» is in your contacts.</source>
+        <comment>new contact: verdict on 64 characters, a contact&apos;s key; %1 is the contact&apos;s name</comment>
+        <translation>«%1» ضمن جهات اتصالك.</translation>
+    </message>
+    <message>
+        <source>This is a key, not an ID: a Khandaq ID has 76 characters. Ask them for their ID, or use Add to contacts on them in a group.</source>
+        <comment>new contact: verdict on 64 characters nobody you know has</comment>
+        <translation>هذا مفتاح وليس معرّفًا: معرّف Khandaq من 76 حرفًا. اطلب منه معرّفه، أو استخدم «إضافة إلى جهات الاتصال» عليه في مجموعة.</translation>
     </message>
     <message>
         <source>This person has already sent you a request. It is waiting in Requests.</source>
@@ -1648,9 +1696,24 @@
         <translation>لم يتطابق التحقق</translation>
     </message>
     <message>
+        <source>the ID is not valid</source>
+        <comment>command line: note of the New contact row</comment>
+        <translation>المعرّف غير صالح</translation>
+    </message>
+    <message>
         <source>already in contacts</source>
         <comment>command line: note of the New contact row</comment>
         <translation>موجود في جهات الاتصال</translation>
+    </message>
+    <message>
+        <source>this is your key</source>
+        <comment>command line: note of the New contact row, 64 characters of your own key</comment>
+        <translation>هذا مفتاحك</translation>
+    </message>
+    <message>
+        <source>a key, not an ID</source>
+        <comment>command line: note of the New contact row, 64 characters nobody you know has</comment>
+        <translation>مفتاح وليس معرّفًا</translation>
     </message>
     <message>
         <source>Join the group with this key</source>
@@ -1733,9 +1796,9 @@
         <translation>مراقب</translation>
     </message>
     <message>
-        <source>You founded the group. You name moderators, make anyone a member or an observer, remove members and change the group settings.</source>
+        <source>You founded the group. You manage its members, moderators and settings.</source>
         <comment>group dossier: Your role</comment>
-        <translation>أنت مؤسس المجموعة: تعيّن المشرفين، وتجعل أي شخص عضوًا أو مراقبًا، وتزيل الأعضاء، وتغيّر إعدادات المجموعة.</translation>
+        <translation>أنت مؤسس المجموعة: تدير أعضاءها ومشرفيها وإعداداتها.</translation>
     </message>
     <message>
         <source>You are a moderator. You make members observers and observers members, and you can remove them from the group.</source>
@@ -1753,14 +1816,14 @@
         <translation>أنت مراقب: تقرأ المجموعة لكن لا يمكنك الكتابة. يمكن لمشرف أن يمنحك حق الكتابة.</translation>
     </message>
     <message>
-        <source>%1, %2 online now</source>
+        <source>%1, %2 online</source>
         <comment>group header: %1 is the member count, %2 how many of the others are online</comment>
-        <translation>%1، المتصلون الآن: %2</translation>
+        <translation>%1، المتصلون: %2</translation>
     </message>
     <message>
-        <source>%1, only you online now</source>
+        <source>%1, only you online</source>
         <comment>group header: %1 is the member count</comment>
-        <translation>%1، لا أحد غيرك متصل الآن</translation>
+        <translation>%1، لا أحد غيرك متصل</translation>
     </message>
     <message>
         <source>%1, not connected to the group</source>
@@ -1768,24 +1831,19 @@
         <translation>%1، لا اتصال بالمجموعة</translation>
     </message>
     <message>
+        <source>only you online</source>
+        <comment>group header of a group open to anyone, which says no member count</comment>
+        <translation>لا أحد غيرك متصل</translation>
+    </message>
+    <message>
+        <source>not connected to the group</source>
+        <comment>group header of a group open to anyone, which says no member count</comment>
+        <translation>لا اتصال بالمجموعة</translation>
+    </message>
+    <message>
         <source>Only you are in the group so far: invite people from the group dossier</source>
         <comment>line under the field of a group</comment>
         <translation>أنت وحدك في المجموعة حتى الآن: ادعُ آخرين من ملف المجموعة</translation>
-    </message>
-    <message>
-        <source>The other member is online and gets it now</source>
-        <comment>line under the field of a group of two</comment>
-        <translation>العضو الآخر متصل ويستلمها الآن</translation>
-    </message>
-    <message>
-        <source>Get it now</source>
-        <comment>group header: the strip of the members who get a message right away</comment>
-        <translation>يستلمونها الآن</translation>
-    </message>
-    <message>
-        <source>Get it now: %1</source>
-        <comment>screen reader: %1 is the list of names</comment>
-        <translation>يستلمونها الآن: %1</translation>
     </message>
     <message>
         <source>Opens the group dossier</source>
@@ -1868,14 +1926,29 @@
         <translation>من يستلم الرسالة الآن</translation>
     </message>
     <message>
-        <source>Online now: %1 of %2. The others get messages when they come online.</source>
+        <source>Online now: %1 of %2, not counting you. The others get messages when they come online.</source>
         <comment>group dossier: %1 online of %2 others</comment>
-        <translation>متصلون الآن: %1 من %2. يستلم الباقون الرسائل عند اتصالهم.</translation>
+        <translation>متصلون الآن: %1 من %2 دون احتسابك. يستلم الباقون الرسائل عند اتصالهم.</translation>
+    </message>
+    <message>
+        <source>Online now: %1, not counting you. The others get messages when they come online.</source>
+        <comment>group dossier of a group open to anyone: %1 others online</comment>
+        <translation>متصلون الآن: %1 دون احتسابك. يستلم الباقون الرسائل عند اتصالهم.</translation>
     </message>
     <message>
         <source>Members</source>
         <comment>group dossier section</comment>
         <translation>الأعضاء</translation>
+    </message>
+    <message>
+        <source>Members this device has seen: %1</source>
+        <comment>group dossier section of a group open to anyone: %1 is how many are on the list, you included</comment>
+        <translation>الأعضاء الذين رآهم هذا الجهاز: %1</translation>
+    </message>
+    <message>
+        <source>Not seen for a long time</source>
+        <comment>group dossier: over the members at the end of the list</comment>
+        <translation>لم يتصلوا منذ مدة طويلة</translation>
     </message>
     <message>
         <source>Find a member</source>
@@ -1936,11 +2009,6 @@
         <source>Leave the group</source>
         <comment>group dossier button</comment>
         <translation>مغادرة المجموعة</translation>
-    </message>
-    <message>
-        <source>Its messages stop coming, and the history leaves this device.</source>
-        <comment>group dossier, under Leave the group</comment>
-        <translation>تتوقف رسائلها عن الوصول، ويُحذف السجل من هذا الجهاز.</translation>
     </message>
     <message>
         <source>Leave %1?</source>
@@ -2048,11 +2116,6 @@
         <translation>لم يعد %1 في المجموعة</translation>
     </message>
     <message>
-        <source>Invite to the group</source>
-        <comment>title of the invitation list</comment>
-        <translation>دعوة إلى المجموعة</translation>
-    </message>
-    <message>
         <source>An invitation goes over your connection with the contact: a contact offline now gets it once they are online.</source>
         <comment>invitation list</comment>
         <translation>تُرسل الدعوة عبر اتصالك بجهة الاتصال: من ليس متصلًا الآن يتلقاها عند اتصاله.</translation>
@@ -2066,6 +2129,21 @@
         <source>gets the invitation once online</source>
         <comment>invitation list: a contact who is offline; the invitation waits for them</comment>
         <translation>سيتلقى الدعوة عند اتصاله</translation>
+    </message>
+    <message>
+        <source>already in the group</source>
+        <comment>invitation list: a contact who is in the group already and cannot be chosen</comment>
+        <translation>في المجموعة بالفعل</translation>
+    </message>
+    <message>
+        <source>%1 (already in the group)</source>
+        <comment>contact menu, Invite to group: a group the contact is in already, which cannot be chosen; %1 is the item with the name of the group</comment>
+        <translation>%1 (في المجموعة بالفعل)</translation>
+    </message>
+    <message>
+        <source>«%1» is already in the group</source>
+        <comment>toast after inviting: the contact is in the group already; %1 is the contact&apos;s name</comment>
+        <translation>«%1» في المجموعة بالفعل</translation>
     </message>
     <message>
         <source>No contacts yet: add someone first.</source>
@@ -2228,9 +2306,9 @@
         <translation>فتح المحادثة</translation>
     </message>
     <message>
-        <source>%1 is offline in this group: ask again when they are back</source>
-        <comment>toast: the offer to become contacts goes only while the member is online in the group; %1 is the member</comment>
-        <translation>%1 غير متصل في هذه المجموعة: اطلب مرة أخرى عند عودته</translation>
+        <source>The request goes when «%1» is back in «%2».</source>
+        <comment>toast and New contact: the offer to become contacts waits for the member to be online in the group; %1 is the member, %2 the group</comment>
+        <translation>سيُرسل الطلب عندما يعود «%1» إلى المجموعة «%2».</translation>
     </message>
     <message>
         <source>Request sent: %1 will be in your contacts once they accept</source>
@@ -2271,6 +2349,11 @@
         <source>This key is theirs only in this group: it does not add them as a contact. Use Add to contacts.</source>
         <comment>a member&apos;s private messages: under the member&apos;s key in the group</comment>
         <translation>هذا المفتاح خاص به في هذه المجموعة فقط: لا يضيفه إلى جهات الاتصال. استخدم «إضافة إلى جهات الاتصال».</translation>
+    </message>
+    <message>
+        <source>This member was linked to one of your contacts. The link comes back when that contact confirms it in an updated Khandaq.</source>
+        <comment>a member&apos;s own page: a link of the member to one of your contacts, kept before the proof, waits for that contact (docs/DESIGN-group-member-proof.md section 8); names no contact</comment>
+        <translation>كان هذا العضو مرتبطًا بإحدى جهات اتصالك. سيعود الارتباط عندما تؤكده جهة الاتصال تلك في إصدار حديث من Khandaq.</translation>
     </message>
     <message>
         <source>«%1» in the group «%2»</source>
@@ -2337,30 +2420,6 @@
             <numerusform>%n أعضاء</numerusform>
             <numerusform>%n عضوًا</numerusform>
             <numerusform>%n عضو</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>All %n get it now: everyone is online</source>
-        <comment>line under the field of a group</comment>
-        <translation>
-            <numerusform>يستلمها الآن الجميع (%n): كلهم متصلون</numerusform>
-            <numerusform>يستلمها الآن الجميع (%n): كلهم متصلون</numerusform>
-            <numerusform>يستلمها الآن الاثنان: كلاهما متصل</numerusform>
-            <numerusform>يستلمها الآن الجميع (%n): كلهم متصلون</numerusform>
-            <numerusform>يستلمها الآن الجميع (%n): كلهم متصلون</numerusform>
-            <numerusform>يستلمها الآن الجميع (%n): كلهم متصلون</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n of %1 get it now, the rest when they come online</source>
-        <comment>line under the field of a group: %n online of %1 others</comment>
-        <translation>
-            <numerusform>يستلمها الآن %n من %1، والباقون عند اتصالهم</numerusform>
-            <numerusform>يستلمها الآن %n من %1، والباقون عند اتصالهم</numerusform>
-            <numerusform>يستلمها الآن %n من %1، والباقون عند اتصالهم</numerusform>
-            <numerusform>يستلمها الآن %n من %1، والباقون عند اتصالهم</numerusform>
-            <numerusform>يستلمها الآن %n من %1، والباقون عند اتصالهم</numerusform>
-            <numerusform>يستلمها الآن %n من %1، والباقون عند اتصالهم</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -2479,9 +2538,58 @@
         <translation>إظهار في المجلد</translation>
     </message>
     <message>
+        <source>Show</source>
+        <comment>file entry: a file of Khandaq Community that is on this computer already and waits for a click: shows it</comment>
+        <translation>عرض</translation>
+    </message>
+    <message>
         <source>%1 left</source>
         <comment>file entry while it moves: %1 is a size such as 1.2 MB</comment>
         <translation>المتبقي %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2, %3/s, %4 left</source>
+        <comment>file entry while it moves, 3 s into it: %1 what moved and %2 the size, such as 1.2 GB; %3 a size moved each second; %4 a time such as 5 min</comment>
+        <translation>%1 من %2، %3/ث، المتبقي %4</translation>
+    </message>
+    <message>
+        <source>less than a minute</source>
+        <comment>time left of a file that moves: 45 s or less</comment>
+        <translation>أقل من دقيقة</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n min</source>
+        <comment>time left of a file that moves, in minutes; short, as 5 min</comment>
+        <translation>
+            <numerusform>%n دقيقة</numerusform>
+            <numerusform>%n دقيقة</numerusform>
+            <numerusform>%n دقيقتان</numerusform>
+            <numerusform>%n دقائق</numerusform>
+            <numerusform>%n دقيقة</numerusform>
+            <numerusform>%n دقيقة</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n h</source>
+        <comment>time left of a file that moves, in hours; short, as 1 h; minutes follow it</comment>
+        <translation>
+            <numerusform>%n ساعة</numerusform>
+            <numerusform>%n ساعة</numerusform>
+            <numerusform>%n ساعتان</numerusform>
+            <numerusform>%n ساعات</numerusform>
+            <numerusform>%n ساعة</numerusform>
+            <numerusform>%n ساعة</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 %2</source>
+        <comment>time left of a file that moves: %1 the hours, %2 the minutes, as 1 h 30 min</comment>
+        <translation>%1 و%2</translation>
+    </message>
+    <message>
+        <source>more than a day</source>
+        <comment>time left of a file that moves: a day or more</comment>
+        <translation>أكثر من يوم</translation>
     </message>
     <message>
         <source>Paused</source>
@@ -2509,6 +2617,26 @@
         <translation>توقف التنزيل</translation>
     </message>
     <message>
+        <source>You stopped the download.</source>
+        <comment>file entry of theirs the person stopped or declined</comment>
+        <translation>أوقفتَ التنزيل.</translation>
+    </message>
+    <message>
+        <source>%1 is offline. Download it again when they are back.</source>
+        <comment>file entry of theirs that stopped; %1 is its sender</comment>
+        <translation>%1 غير متصل. نزّله مجددًا عند عودته.</translation>
+    </message>
+    <message>
+        <source>Nothing came from %1 for a minute.</source>
+        <comment>file entry of theirs that stopped; %1 is its sender</comment>
+        <translation>لم يصل شيء من %1 منذ دقيقة.</translation>
+    </message>
+    <message>
+        <source>The sender cancelled it</source>
+        <comment>file entry of theirs: the person who sent it cancelled the transfer before it was all here</comment>
+        <translation>ألغى المرسل الإرسال</translation>
+    </message>
+    <message>
         <source>Not sent</source>
         <comment>file entry of ours that broke or was cancelled</comment>
         <translation>لم يُرسل</translation>
@@ -2517,6 +2645,11 @@
         <source>Waiting for the connection</source>
         <comment>file entry, either way: the other person went offline in the middle of the transfer; it goes on by itself from where it stopped once they are back</comment>
         <translation>بانتظار الاتصال</translation>
+    </message>
+    <message>
+        <source>The file waits for your click</source>
+        <comment>file entry, for a screen reader: a file of Khandaq Community that is on this computer already; nothing of it shows before the click on Show</comment>
+        <translation>الملف ينتظر نقرتك</translation>
     </message>
     <message>
         <source>%1, %2</source>
@@ -2549,9 +2682,9 @@
         <translation>%1 غير متصل. لا يُرسل الملف إلا وأنتما متصلان معًا.</translation>
     </message>
     <message>
-        <source>%1 is too large: a file can be up to %2.</source>
-        <comment>why a file was not sent: %1 the file name, %2 a size such as 200 MB</comment>
-        <translation>الملف %1 كبير جدًا: الحد الأقصى للملف %2.</translation>
+        <source>%1 (%2) is too large: a file can be up to %3.</source>
+        <comment>why a file was not sent: %1 the file name, %2 its size, %3 the limit; sizes such as 200 MB</comment>
+        <translation>%1 (%2) كبير جدًا: يمكن إرسال ملف حتى %3.</translation>
     </message>
     <message>
         <source>%1 is empty: there is nothing to send.</source>
@@ -2572,6 +2705,76 @@
         <source>The group is not connected right now. Try again once it is.</source>
         <comment>why a file was not sent to a group</comment>
         <translation>لا اتصال بالمجموعة الآن. حاول مرة أخرى عند عودة الاتصال.</translation>
+    </message>
+    <message>
+        <source>Saving to Saved Messages</source>
+        <comment>toast while files are still being copied into Saved Messages after 1 s</comment>
+        <translation>جارٍ الحفظ في «الرسائل المحفوظة»</translation>
+    </message>
+    <message>
+        <source>Could not save %1 of %2 files to Saved Messages</source>
+        <comment>toast when copies into Saved Messages failed: %1 how many failed, %2 how many there were</comment>
+        <translation>تعذّر حفظ %1 من %2 من الملفات في «الرسائل المحفوظة»</translation>
+    </message>
+    <message>
+        <source>Not enough space: %1 needs %2, %3 free.</source>
+        <comment>why a file was not taken or saved: %1 the file name, %2 the space it needs, %3 the space free; sizes such as 2.25 GB</comment>
+        <translation>لا توجد مساحة كافية: يحتاج %1 إلى %2، والمتاح %3.</translation>
+    </message>
+    <message>
+        <source>Their Khandaq takes files up to %1.</source>
+        <comment>toast when an earlier Khandaq of the person refused a file of ours at once for its size; %1 is a size such as 200 MB</comment>
+        <translation>يقبل Khandaq لديهم ملفات حتى %1.</translation>
+    </message>
+    <message>
+        <source>Download again</source>
+        <comment>file entry: ask the sender of a file that stopped, or was declined or cancelled here, for it again</comment>
+        <translation>التنزيل مجددًا</translation>
+    </message>
+    <message>
+        <source>%1 did not send it again. It may no longer be on their device.</source>
+        <comment>toast when a person did not offer a file again within 30 s of Download again: %1 is the person</comment>
+        <translation>لم يُرسل %1 الملف مجددًا. ربما لم يعد على جهازه.</translation>
+    </message>
+    <message>
+        <source>Send to the group?</source>
+        <comment>title of the question before a send to a group that would take more than 15 minutes to reach everyone</comment>
+        <translation>إرسال إلى المجموعة؟</translation>
+    </message>
+    <message>
+        <source>About %1 to reach everyone.</source>
+        <comment>question before a long send to a group: %1 an estimate of the time until every member it goes to has the files, such as 15 h 17 min; one file or several</comment>
+        <translation>سيستغرق الوصول إلى الجميع نحو %1.</translation>
+    </message>
+    <message>
+        <source>More than a day to reach everyone.</source>
+        <comment>question before a long send to a group: the estimate of the time until every member it goes to has the files is a day or more</comment>
+        <translation>سيستغرق الوصول إلى الجميع أكثر من يوم.</translation>
+    </message>
+    <message>
+        <source>Send in a personal chat</source>
+        <comment>question before a long send to a group: send the same files to one person instead</comment>
+        <translation>أرسِل في محادثة خاصة</translation>
+    </message>
+    <message>
+        <source>A personal chat takes files up to %1.</source>
+        <comment>question before a long send to a group, when a file is too large for a personal chat: %1 the limit, such as 2 GB</comment>
+        <translation>تقبل المحادثة الخاصة ملفات حتى %1.</translation>
+    </message>
+    <message>
+        <source>%1 is blocked on this device: the files were not sent.</source>
+        <comment>after Send in a personal chat: %1 the person chosen, whom this device blocked</comment>
+        <translation>%1 محظور على هذا الجهاز: لم تُرسَل الملفات.</translation>
+    </message>
+    <message>
+        <source>%1 (%2): update Khandaq to get this file.</source>
+        <comment>a group text the desktop sends for members whose Khandaq is too old for a file over 200 MB: %1 the name of the file, %2 its size such as 1.2 GB; it must read exactly as the phones send it</comment>
+        <translation>%1 (%2): حدّث Khandaq لتحصل على هذا الملف.</translation>
+    </message>
+    <message>
+        <source>A file of %1 did not come in: the limit is %2</source>
+        <comment>toast when a file the person offered was refused for its size: %1 its size, %2 the limit; sizes such as 2 GB</comment>
+        <translation>لم يُستقبل ملف حجمه %1: الحد الأقصى %2</translation>
     </message>
     <message numerus="yes">
         <source>Send %n file(s)?</source>
@@ -2603,9 +2806,39 @@
         <translation>إضافة المزيد</translation>
     </message>
     <message>
+        <source>Video message</source>
+        <comment>a round video message, a circle: its kind, as a reply quotes it</comment>
+        <translation>رسالة فيديو</translation>
+    </message>
+    <message>
+        <source>Video message, %1</source>
+        <comment>the chat list: the last entry is a video message; %1 its length such as 0:12</comment>
+        <translation>رسالة فيديو، %1</translation>
+    </message>
+    <message>
+        <source>Video message, %1, from %2</source>
+        <comment>what a screen reader says for a video message of someone else: %1 its length such as 0:12, %2 who sent it</comment>
+        <translation>رسالة فيديو، %1، من %2</translation>
+    </message>
+    <message>
+        <source>Not played yet</source>
+        <comment>what a screen reader says after a video message of someone else not yet played with sound to its end</comment>
+        <translation>لم يُشاهَد بعد</translation>
+    </message>
+    <message>
+        <source>Play</source>
+        <comment>video message: plays it with sound, the action a screen reader offers</comment>
+        <translation>تشغيل</translation>
+    </message>
+    <message>
         <source>Voice message</source>
         <comment>the name a voice note shows and a screen reader says</comment>
         <translation>رسالة صوتية</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <comment>a file without a name (an empty one, or only an extension such as .pdf): the word its entry shows and a screen reader says in place of its name, before its size</comment>
+        <translation>ملف</translation>
     </message>
     <message>
         <source>Listen</source>
@@ -2616,6 +2849,16 @@
         <source>Pause</source>
         <comment>voice note: pauses it</comment>
         <translation>إيقاف مؤقت</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <comment>voice note: what a screen reader says of the knob on the wave; %1 is where it stands, %2 the length of the note, both as 0:12</comment>
+        <translation>%1 من %2</translation>
+    </message>
+    <message>
+        <source>Playback speed</source>
+        <comment>voice note or audio file: what a screen reader says for the button of its speed, and its tooltip</comment>
+        <translation>سرعة التشغيل</translation>
     </message>
     <message>
         <source>Couldn&apos;t play the voice message</source>
@@ -2843,24 +3086,9 @@
         <translation>لا اتصال الآن</translation>
     </message>
     <message>
-        <source>No calls in groups</source>
-        <comment>group header, where the call buttons of a conversation stand</comment>
-        <translation>لا مكالمات في المجموعات</translation>
-    </message>
-    <message>
-        <source>Tox groups carry messages and files, not calls. Call a member from your conversation with them.</source>
-        <comment>group header: tooltip of No calls in groups</comment>
-        <translation>تنقل مجموعات Tox الرسائل والملفات لا المكالمات. اتصل بالعضو من محادثتك معه.</translation>
-    </message>
-    <message>
         <source>QR code of your ID</source>
         <comment>You: what a screen reader says for the QR code</comment>
         <translation>رمز QR لمعرّفك</translation>
-    </message>
-    <message>
-        <source>Scanned in New contact on a phone</source>
-        <comment>You: under the QR code</comment>
-        <translation>يُمسح من «جهة اتصال جديدة» على الهاتف</translation>
     </message>
     <message>
         <source>Copy ID</source>
@@ -2963,6 +3191,21 @@
         <translation>التفاصيل</translation>
     </message>
     <message>
+        <source>Connection</source>
+        <comment>You, Details: row, how our node is linked (the Link row of Settings, Network)</comment>
+        <translation>الاتصال</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <comment>You: the state pill, our node is online (directly or via a relay)</comment>
+        <translation>متصل</translation>
+    </message>
+    <message>
+        <source>Offline</source>
+        <comment>You: the state pill, the computer has no network</comment>
+        <translation>غير متصل</translation>
+    </message>
+    <message>
         <source>Key</source>
         <comment>You: the first part of the ID, 64 characters</comment>
         <translation>المفتاح</translation>
@@ -2978,29 +3221,214 @@
         <translation>التحقق</translation>
     </message>
     <message>
-        <source>Change antispam</source>
-        <comment>You: button</comment>
-        <translation>تغيير مضاد الإزعاج</translation>
+        <source>Copy link</source>
+        <comment>You: copies the link to your profile, https://khandaq.org/u#...</comment>
+        <translation>نسخ الرابط</translation>
     </message>
     <message>
-        <source>Change antispam?</source>
-        <comment>You: question before changing the antispam</comment>
-        <translation>تغيير مضاد الإزعاج؟</translation>
+        <source>Link copied</source>
+        <comment>You: toast after Copy link</comment>
+        <translation>تم نسخ الرابط</translation>
     </message>
     <message>
-        <source>Your old ID will stop taking new requests. Contacts stay; the ID and the QR code change.</source>
-        <comment>You: consequence of changing the antispam</comment>
-        <translation>سيتوقف معرّفك القديم عن استقبال طلبات جديدة. تبقى جهات اتصالك، ويتغيّر المعرّف ورمز QR.</translation>
+        <source>Share profile</source>
+        <comment>You: button with a menu of the ways to share your link</comment>
+        <translation>مشاركة الملف الشخصي</translation>
     </message>
     <message>
-        <source>Change</source>
-        <comment>You: the verb of the antispam question</comment>
-        <translation>تغيير</translation>
+        <source>Copy invitation</source>
+        <comment>You, Share profile: copies a sentence with your link, ready to send</comment>
+        <translation>نسخ الدعوة</translation>
     </message>
     <message>
-        <source>Antispam changed: share the new ID</source>
-        <comment>You: toast after changing the antispam</comment>
-        <translation>تم تغيير مضاد الإزعاج: شارك المعرّف الجديد</translation>
+        <source>Invitation copied</source>
+        <comment>You: toast after Copy invitation</comment>
+        <translation>تم نسخ الدعوة</translation>
+    </message>
+    <message>
+        <source>Add me on Khandaq: %1</source>
+        <comment>the sentence Copy invitation copies; %1 is the link</comment>
+        <translation>أضفني في Khandaq: %1</translation>
+    </message>
+    <message>
+        <source>Reset link</source>
+        <comment>You, Share profile: changes the antispam, so old links stop working</comment>
+        <translation>إعادة تعيين الرابط</translation>
+    </message>
+    <message>
+        <source>Reset your link?</source>
+        <comment>You: question before resetting the link</comment>
+        <translation>إعادة تعيين رابطك؟</translation>
+    </message>
+    <message>
+        <source>Old links, QR codes and your old ID will stop taking new requests. Your contacts stay.</source>
+        <comment>You: consequence of resetting the link, the one change of the antispam</comment>
+        <translation>ستتوقف الروابط ورموز QR ومعرّفك القديم عن استقبال الطلبات الجديدة. تبقى جهات اتصالك.</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <comment>You: the verb of the question before resetting the link</comment>
+        <translation>إعادة تعيين</translation>
+    </message>
+    <message>
+        <source>Link reset: share the new one</source>
+        <comment>You: toast after resetting the link</comment>
+        <translation>تمت إعادة تعيين الرابط: شارك الرابط الجديد</translation>
+    </message>
+    <message>
+        <source>My profile</source>
+        <comment>My profile: the title of the page about yourself</comment>
+        <translation>ملفي الشخصي</translation>
+    </message>
+    <message>
+        <source>My QR code</source>
+        <comment>My profile: the title of the card of your QR code, and of the code full screen</comment>
+        <translation>رمز QR الخاص بي</translation>
+    </message>
+    <message>
+        <source>Scan to add me</source>
+        <comment>My profile: under the title of the card of your QR code</comment>
+        <translation>امسح الرمز لإضافتي</translation>
+    </message>
+    <message>
+        <source>Opens the code full screen</source>
+        <comment>My profile: what a screen reader says the card of your QR code does</comment>
+        <translation>يفتح الرمز بملء الشاشة</translation>
+    </message>
+    <message>
+        <source>More</source>
+        <comment>My profile: the button with three dots and its menu</comment>
+        <translation>المزيد</translation>
+    </message>
+    <message>
+        <source>Edit name</source>
+        <comment>My profile: menu item and button that put the caret in your name</comment>
+        <translation>تعديل الاسم</translation>
+    </message>
+    <message>
+        <source>Edit status</source>
+        <comment>My profile: menu item and button that put the caret in your status</comment>
+        <translation>تعديل الحالة</translation>
+    </message>
+    <message>
+        <source>Change photo</source>
+        <comment>My profile: menu item that offers to change your photo</comment>
+        <translation>تغيير الصورة</translation>
+    </message>
+    <message>
+        <source>Show QR code</source>
+        <comment>My profile: menu item that opens your QR code full screen</comment>
+        <translation>عرض رمز QR</translation>
+    </message>
+    <message>
+        <source>Loading your ID</source>
+        <comment>My profile: on the card of the QR code before your ID exists</comment>
+        <translation>جاري تحميل معرفك</translation>
+    </message>
+    <message>
+        <source>Invitation</source>
+        <comment>the card a link to a person opens: its title</comment>
+        <translation>دعوة</translation>
+    </message>
+    <message>
+        <source>Group invitation</source>
+        <comment>the card a link to a group opens: its title</comment>
+        <translation>دعوة إلى مجموعة</translation>
+    </message>
+    <message>
+        <source>Khandaq link</source>
+        <comment>the card of a link that cannot be opened: its title</comment>
+        <translation>رابط Khandaq</translation>
+    </message>
+    <message>
+        <source>Name given in the link</source>
+        <comment>link card: under a name that only the link says, which anyone can write</comment>
+        <translation>الاسم مذكور في الرابط</translation>
+    </message>
+    <message>
+        <source>Contact %1</source>
+        <comment>link card: a person whose link gives no name; %1 is the end of their key, #A1B2C3</comment>
+        <translation>جهة الاتصال %1</translation>
+    </message>
+    <message>
+        <source>Group %1</source>
+        <comment>link card: a group whose link gives no name; %1 is the end of its key, #A1B2C3</comment>
+        <translation>المجموعة %1</translation>
+    </message>
+    <message>
+        <source>Show the whole ID</source>
+        <comment>link card: shows the whole ID or key the link holds</comment>
+        <translation>إظهار المعرّف كاملًا</translation>
+    </message>
+    <message>
+        <source>This is your own link.</source>
+        <comment>link card: the link is to your own profile</comment>
+        <translation>هذا رابطك أنت.</translation>
+    </message>
+    <message>
+        <source>You blocked this person.</source>
+        <comment>link card: the person is blocked on this device</comment>
+        <translation>لقد حظرت هذا الشخص.</translation>
+    </message>
+    <message>
+        <source>Request sent, waiting for a reply.</source>
+        <comment>link card: our request to the person has not been accepted yet</comment>
+        <translation>تم إرسال الطلب، في انتظار الرد.</translation>
+    </message>
+    <message>
+        <source>This person has already sent you a request.</source>
+        <comment>link card: their request waits in Requests</comment>
+        <translation>أرسل إليك هذا الشخص طلبًا بالفعل.</translation>
+    </message>
+    <message>
+        <source>Accept request</source>
+        <comment>link card: accepts the request the person sent</comment>
+        <translation>قبول الطلب</translation>
+    </message>
+    <message>
+        <source>Add to contacts</source>
+        <comment>link card: sends a contact request, as New contact does</comment>
+        <translation>إضافة إلى جهات الاتصال</translation>
+    </message>
+    <message>
+        <source>Join the group</source>
+        <comment>link card: joins a group open to anyone with its key</comment>
+        <translation>الانضمام إلى المجموعة</translation>
+    </message>
+    <message>
+        <source>The link is damaged or cut short. Ask for it to be sent again.</source>
+        <comment>link card: the link does not check out</comment>
+        <translation>الرابط تالف أو مقطوع. اطلب إرساله مرة أخرى.</translation>
+    </message>
+    <message>
+        <source>This link needs a newer version of Khandaq. Update the app.</source>
+        <comment>link card: the link is of a kind or version this app does not know</comment>
+        <translation>يحتاج هذا الرابط إلى إصدار أحدث من Khandaq. حدّث التطبيق.</translation>
+    </message>
+    <message>
+        <source>This is not a Khandaq link.</source>
+        <comment>link card, or the paste of first launch: the text holds no link of ours</comment>
+        <translation>هذا ليس رابط Khandaq.</translation>
+    </message>
+    <message>
+        <source>Enter an ID yourself</source>
+        <comment>link card of a damaged link: opens an empty New contact</comment>
+        <translation>أدخل المعرّف بنفسك</translation>
+    </message>
+    <message>
+        <source>Download the new version</source>
+        <comment>link card of a link for a newer app: opens the download page of khandaq.org</comment>
+        <translation>تنزيل الإصدار الجديد</translation>
+    </message>
+    <message>
+        <source>Have an invitation link?</source>
+        <comment>first launch, ID ready: over the button that pastes a link someone sent</comment>
+        <translation>هل لديك رابط دعوة؟</translation>
+    </message>
+    <message>
+        <source>Paste an invitation link</source>
+        <comment>first launch, ID ready: reads the clipboard only when pressed</comment>
+        <translation>لصق رابط الدعوة</translation>
     </message>
     <message>
         <source>Password</source>
@@ -3108,11 +3536,6 @@
         <translation>يوجد ملف شخصي باسم %1 بالفعل. اختر اسمًا آخر.</translation>
     </message>
     <message>
-        <source>Export</source>
-        <comment>You: saves a copy of the profile file</comment>
-        <translation>تصدير</translation>
-    </message>
-    <message>
         <source>The profile file holds your ID and contacts. Chat history stays on this device.</source>
         <comment>You: under the profile file</comment>
         <translation>يحمل ملف الملف الشخصي معرّفك وجهات اتصالك. يبقى سجل المحادثات على هذا الجهاز.</translation>
@@ -3213,6 +3636,11 @@
         <translation>الإشعارات</translation>
     </message>
     <message>
+        <source>Sounds</source>
+        <comment>Settings: section; the set of chat sounds and Sounds in chat</comment>
+        <translation>الأصوات</translation>
+    </message>
+    <message>
         <source>Privacy</source>
         <comment>Settings: section</comment>
         <translation>الخصوصية</translation>
@@ -3233,9 +3661,29 @@
         <translation>الشبكة</translation>
     </message>
     <message>
-        <source>Startup and window</source>
+        <source>Startup</source>
         <comment>Settings: section of starting the app, its icon and its windows</comment>
-        <translation>التشغيل والنافذة</translation>
+        <translation>التشغيل</translation>
+    </message>
+    <message>
+        <source>Chats</source>
+        <comment>Settings: section of how chats show messages</comment>
+        <translation>المحادثات</translation>
+    </message>
+    <message>
+        <source>Data and storage</source>
+        <comment>Settings: section of the files that download by themselves and where they go</comment>
+        <translation>البيانات والتخزين</translation>
+    </message>
+    <message>
+        <source>Help</source>
+        <comment>Settings: section of the questions and answers and of reporting a problem</comment>
+        <translation>المساعدة</translation>
+    </message>
+    <message>
+        <source>FAQ</source>
+        <comment>Settings, Help: opens the questions and answers on the website</comment>
+        <translation>الأسئلة الشائعة</translation>
     </message>
     <message>
         <source>About</source>
@@ -3244,13 +3692,38 @@
     </message>
     <message>
         <source>Theme</source>
-        <comment>Settings, Appearance: row of Match system, Light and Dark</comment>
+        <comment>Settings, Appearance: the heading of the theme cards</comment>
         <translation>السمة</translation>
     </message>
     <message>
+        <source>Mode</source>
+        <comment>Settings, Appearance: row of Match system, Light and Dark</comment>
+        <translation>الوضع</translation>
+    </message>
+    <message>
+        <source>Theme: %1</source>
+        <comment>Settings, Appearance: a theme card for a screen reader; %1 is the name of the theme</comment>
+        <translation>السمة: %1</translation>
+    </message>
+    <message>
+        <source>Black background in the dark theme</source>
+        <comment>Settings, Appearance: switch under the theme cards</comment>
+        <translation>خلفية سوداء في السمة الداكنة</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <comment>Settings, Appearance: the bar of a theme previewed, puts it on</comment>
+        <translation>تطبيق</translation>
+    </message>
+    <message>
         <source>Language</source>
-        <comment>Settings, Appearance: language of the interface</comment>
+        <comment>Settings: the row of the language of the interface, in the list of sections after Appearance</comment>
         <translation>اللغة</translation>
+    </message>
+    <message>
+        <source>Match system</source>
+        <comment>Settings, Appearance: language choice, the language of the system</comment>
+        <translation>حسب النظام</translation>
     </message>
     <message>
         <source>Chat list</source>
@@ -3266,6 +3739,111 @@
         <source>Compact</source>
         <comment>Settings, Appearance: chat list choice, the rows closer together</comment>
         <translation>مضغوطة</translation>
+    </message>
+    <message>
+        <source>Message size</source>
+        <comment>Settings, Appearance: how large the words of messages are drawn, XS to XL</comment>
+        <translation>حجم الرسائل</translation>
+    </message>
+    <message>
+        <source>Exact size</source>
+        <comment>Settings, Appearance: the message size as a percentage, in steps of 5</comment>
+        <translation>الحجم بالضبط</translation>
+    </message>
+    <message>
+        <source>Extra small</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>صغير جدًا</translation>
+    </message>
+    <message>
+        <source>Small</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>صغير</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>متوسط</translation>
+    </message>
+    <message>
+        <source>Large</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>كبير</translation>
+    </message>
+    <message>
+        <source>Extra large</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>كبير جدًا</translation>
+    </message>
+    <message>
+        <source>Heavier text</source>
+        <comment>Settings, Appearance: the words of messages one weight heavier</comment>
+        <translation>خط أثقل</translation>
+    </message>
+    <message>
+        <source>Line spacing</source>
+        <comment>Settings, Appearance: the room between the lines of a message</comment>
+        <translation>تباعد الأسطر</translation>
+    </message>
+    <message>
+        <source>Compact</source>
+        <comment>Settings, Appearance: line spacing choice, the lines closer together</comment>
+        <translation>متقارب</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <comment>Settings, Appearance: line spacing choice</comment>
+        <translation>عادي</translation>
+    </message>
+    <message>
+        <source>Relaxed</source>
+        <comment>Settings, Appearance: line spacing choice, the lines further apart</comment>
+        <translation>واسع</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <comment>Settings, Appearance: the message size, Heavier and the line spacing as they come</comment>
+        <translation>الافتراضي</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <comment>Settings, Appearance: button that puts the message size, Heavier and the line spacing back</comment>
+        <translation>إعادة الضبط</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <comment>Settings, Appearance: a short conversation in the chosen message size, as a screen reader names it</comment>
+        <translation>معاينة</translation>
+    </message>
+    <message>
+        <source>Font per script</source>
+        <comment>Settings, Appearance: heading of the faces of people&apos;s words, one per script</comment>
+        <translation>الخط لكل كتابة</translation>
+    </message>
+    <message>
+        <source>Latin and Cyrillic</source>
+        <comment>Settings, Appearance: the face of Latin and Cyrillic letters in messages</comment>
+        <translation>اللاتينية والسيريلية</translation>
+    </message>
+    <message>
+        <source>Arabic</source>
+        <comment>Settings, Appearance: the face of Arabic letters in messages</comment>
+        <translation>العربية</translation>
+    </message>
+    <message>
+        <source>Plex</source>
+        <comment>Settings, Appearance: font choice, IBM Plex, the app&apos;s own</comment>
+        <translation>Plex</translation>
+    </message>
+    <message>
+        <source>Naskh</source>
+        <comment>Settings, Appearance: font choice for Arabic, Noto Naskh Arabic</comment>
+        <translation>النسخ</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <comment>Settings, Appearance: font choice, the font of the system</comment>
+        <translation>النظام</translation>
     </message>
     <message>
         <source>Interface size</source>
@@ -3291,31 +3869,6 @@
         <source>Restart</source>
         <comment>Settings, Appearance: button of the dialog; closes Khandaq and starts it again</comment>
         <translation>إعادة التشغيل</translation>
-    </message>
-    <message>
-        <source>Conversations</source>
-        <comment>Settings, Appearance: group of how messages look</comment>
-        <translation>المحادثات</translation>
-    </message>
-    <message>
-        <source>Message font</source>
-        <comment>Settings, Appearance: font of the messages; also the title of the font dialog</comment>
-        <translation>خط الرسائل</translation>
-    </message>
-    <message>
-        <source>As in the app</source>
-        <comment>Settings, Appearance: message font choice, the font of the interface</comment>
-        <translation>كما في التطبيق</translation>
-    </message>
-    <message>
-        <source>%1, %2 px</source>
-        <comment>Settings, Appearance: %1 is the name of the font, %2 its size in pixels</comment>
-        <translation>%1، %2 بكسل</translation>
-    </message>
-    <message>
-        <source>Choose a font</source>
-        <comment>Settings, Appearance: opens the font dialog</comment>
-        <translation>اختيار خط</translation>
     </message>
     <message>
         <source>Text formatting</source>
@@ -3373,11 +3926,6 @@
         <translation>من انضم أو غادر أو غيّر اسمه</translation>
     </message>
     <message>
-        <source>Status changes in chats</source>
-        <comment>Settings, Appearance: a line in the chat when the contact goes online, away or busy</comment>
-        <translation>تغييرات الحالة في المحادثات</translation>
-    </message>
-    <message>
         <source>Check spelling</source>
         <comment>Settings, Appearance: in the message field</comment>
         <translation>التدقيق الإملائي</translation>
@@ -3388,14 +3936,39 @@
         <translation>التنبيه بالرسائل الجديدة</translation>
     </message>
     <message>
-        <source>Show message text</source>
-        <comment>Settings, Notifications: switch</comment>
-        <translation>إظهار نص الرسائل</translation>
+        <source>Notification content</source>
+        <comment>Settings, Notifications: the row of the four levels of this profile&apos;s notifications (task 18)</comment>
+        <translation>محتوى الإشعارات</translation>
     </message>
     <message>
-        <source>Names, message text and file names show in notifications. Turned off, a notification only says that something new came.</source>
-        <comment>Settings, Notifications: under Show message text</comment>
-        <translation>تظهر الأسماء ونص الرسائل وأسماء الملفات في الإشعارات. عند الإيقاف يقول الإشعار فقط إن شيئًا جديدًا وصل.</translation>
+        <source>Off</source>
+        <comment>Settings, Notifications, Notification content: nothing shows</comment>
+        <translation>متوقفة</translation>
+    </message>
+    <message>
+        <source>No text</source>
+        <comment>Settings, Notifications, Notification content: who wrote, without the words</comment>
+        <translation>بلا نص</translation>
+    </message>
+    <message>
+        <source>No sender name</source>
+        <comment>Settings, Notifications, Notification content: the words, without who wrote them</comment>
+        <translation>بلا اسم المرسل</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <comment>Settings, Notifications, Notification content: who wrote and the words</comment>
+        <translation>عادية</translation>
+    </message>
+    <message>
+        <source>No text names who wrote and keeps the words out. No sender name shows the words without the name, the group or the photo, though the words themselves can tell who wrote them. Off shows nothing for this profile.</source>
+        <comment>Settings, Notifications: under Notification content</comment>
+        <translation>«بلا نص» يذكر من كتب دون الكلمات. «بلا اسم المرسل» يُظهر الكلمات دون الاسم أو المجموعة أو الصورة، مع أن الكلمات نفسها قد تدل على كاتبها. «متوقفة» لا تُظهر شيئًا لهذا الملف الشخصي.</translation>
+    </message>
+    <message>
+        <source>Until you choose here, system notifications leave out the name too, as they did with Show message text off.</source>
+        <comment>Settings, Notifications: under Notification content, while the level moved over from Show message text is not chosen yet</comment>
+        <translation>إلى أن تختار هنا، لا تُظهر إشعارات النظام الاسم أيضًا، كما كان مع إيقاف «إظهار نص الرسائل».</translation>
     </message>
     <message>
         <source>System notifications</source>
@@ -3403,9 +3976,9 @@
         <translation>إشعارات النظام</translation>
     </message>
     <message>
-        <source>They come through the Khandaq icon: turn it on in Startup and window.</source>
+        <source>They come through the Khandaq icon: turn it on in Startup.</source>
         <comment>Settings, Notifications: why System notifications is off; Startup and window is the section</comment>
-        <translation>تصل عبر أيقونة Khandaq: فعّلها في قسم «التشغيل والنافذة».</translation>
+        <translation>تصل عبر أيقونة Khandaq: فعّلها في قسم «التشغيل».</translation>
     </message>
     <message>
         <source>This desktop shows no tray icons, and system notifications come through the Khandaq icon.</source>
@@ -3426,6 +3999,136 @@
         <source>Sound while Busy</source>
         <comment>Settings, Notifications: switch; Busy is the status</comment>
         <translation>الصوت في حالة «مشغول»</translation>
+    </message>
+    <message>
+        <source>Sounds in chat</source>
+        <comment>Settings, Notifications: switch; the drop when a message is sent, and when one comes into the chat that is open</comment>
+        <translation>الأصوات داخل المحادثة</translation>
+    </message>
+    <message>
+        <source>A sound when you send or receive a message in an open chat</source>
+        <comment>Settings, Notifications: under Sounds in chat</comment>
+        <translation>صوت عند إرسال رسالة أو استلامها في محادثة مفتوحة</translation>
+    </message>
+    <message>
+        <source>Sound set</source>
+        <comment>Settings, Sounds: row; its value is the chosen set of chat sounds (Drops, Clicks, Wood, Paper, Bubbles), and it opens the list of them</comment>
+        <translation>مجموعة الأصوات</translation>
+    </message>
+    <message>
+        <source>Tap a set to hear its notification</source>
+        <comment>Settings, Sounds: under Sound set; picking a set plays its notification sound once</comment>
+        <translation>اضغط على مجموعة لسماع صوت إشعارها</translation>
+    </message>
+    <message>
+        <source>Drops</source>
+        <comment>name of a set of chat sounds: water drops (the default)</comment>
+        <translation>قطرات</translation>
+    </message>
+    <message>
+        <source>Clicks</source>
+        <comment>name of a set of chat sounds: small plastic clicks</comment>
+        <translation>نقرات</translation>
+    </message>
+    <message>
+        <source>Wood</source>
+        <comment>name of a set of chat sounds: knocks on wood</comment>
+        <translation>خشب</translation>
+    </message>
+    <message>
+        <source>Paper</source>
+        <comment>name of a set of chat sounds: pages flicked</comment>
+        <translation>ورق</translation>
+    </message>
+    <message>
+        <source>Bubbles</source>
+        <comment>name of a set of chat sounds: bubbles that pop</comment>
+        <translation>فقاعات</translation>
+    </message>
+    <message>
+        <source>Mute notifications</source>
+        <comment>a chat&apos;s menu (its row in the list and the bell of its header): submenu, and the tooltip of the bell; muting a chat for a time or for good</comment>
+        <translation>كتم الإشعارات</translation>
+    </message>
+    <message>
+        <source>Unmute</source>
+        <comment>a chat&apos;s menu, Mute notifications: first item while the chat is muted; turns its notifications on again</comment>
+        <translation>إلغاء كتم الإشعارات</translation>
+    </message>
+    <message>
+        <source>For 1 hour</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for an hour</comment>
+        <translation>لمدة ساعة واحدة</translation>
+    </message>
+    <message>
+        <source>For 8 hours</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for 8 hours</comment>
+        <translation>لمدة 8 ساعات</translation>
+    </message>
+    <message>
+        <source>For 12 hours</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for 12 hours</comment>
+        <translation>لمدة 12 ساعة</translation>
+    </message>
+    <message>
+        <source>For 1 day</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for a day</comment>
+        <translation>لمدة يوم واحد</translation>
+    </message>
+    <message>
+        <source>For 3 days</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for 3 days</comment>
+        <translation>لمدة 3 أيام</translation>
+    </message>
+    <message>
+        <source>Until a date and time</source>
+        <comment>a chat&apos;s menu, Mute notifications: opens a picker of the date and time the mute ends</comment>
+        <translation>حتى تاريخ ووقت محددين</translation>
+    </message>
+    <message>
+        <source>Forever</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it until it is unmuted</comment>
+        <translation>إلى الأبد</translation>
+    </message>
+    <message>
+        <source>Mute until</source>
+        <comment>title of the picker of Until a date and time, over the field of the date and time</comment>
+        <translation>كتم حتى</translation>
+    </message>
+    <message>
+        <source>Mute</source>
+        <comment>button of the picker of Until a date and time: mutes the chat until the time picked</comment>
+        <translation>كتم</translation>
+    </message>
+    <message>
+        <source>Pick a time later than now</source>
+        <comment>toast: the time picked in Until a date and time is not later than now, so nothing was muted</comment>
+        <translation>اختر وقتًا بعد الآن</translation>
+    </message>
+    <message>
+        <source>Choose sound</source>
+        <comment>a chat&apos;s menu, Mute notifications: submenu of the chat&apos;s own notification sound (Default, a set, No sound)</comment>
+        <translation>اختيار الصوت</translation>
+    </message>
+    <message>
+        <source>Turn off sound</source>
+        <comment>a chat&apos;s menu, Mute notifications: its notifications keep showing, without a sound</comment>
+        <translation>إيقاف الصوت</translation>
+    </message>
+    <message>
+        <source>Turn on sound</source>
+        <comment>a chat&apos;s menu, Mute notifications: in place of Turn off sound while it is off</comment>
+        <translation>تشغيل الصوت</translation>
+    </message>
+    <message>
+        <source>Default (%1)</source>
+        <comment>a chat&apos;s menu, Choose sound: the sound set of the settings; %1 is its name (Drops, Clicks, Wood, Paper, Bubbles)</comment>
+        <translation>الافتراضي (%1)</translation>
+    </message>
+    <message>
+        <source>No sound</source>
+        <comment>a chat&apos;s menu, Choose sound: the chat&apos;s notifications show without a sound</comment>
+        <translation>بلا صوت</translation>
     </message>
     <message>
         <source>Groups</source>
@@ -3453,11 +4156,6 @@
         <translation>إرسال إشعارات القراءة</translation>
     </message>
     <message>
-        <source>Turned off, others do not see that you have read their messages.</source>
-        <comment>Settings, Privacy: under Send read receipts</comment>
-        <translation>عند الإيقاف لا يرى الآخرون أنك قرأت رسائلهم.</translation>
-    </message>
-    <message>
         <source>Keep chat history</source>
         <comment>Settings, Privacy: switch</comment>
         <translation>حفظ سجل المحادثات</translation>
@@ -3466,6 +4164,366 @@
         <source>Turned off, new messages are not kept on this device. Messages waiting to be sent are kept either way.</source>
         <comment>Settings, Privacy: under Keep chat history</comment>
         <translation>عند الإيقاف لا تُحفظ الرسائل الجديدة على هذا الجهاز. تُحفظ الرسائل التي تنتظر الإرسال في كل الأحوال.</translation>
+    </message>
+    <message>
+        <source>Block screenshots</source>
+        <comment>Settings, Privacy: switch; the words of the phones</comment>
+        <translation>منع لقطات الشاشة</translation>
+    </message>
+    <message>
+        <source>Khandaq&apos;s windows stay out of the screenshots and screen recordings most apps make on this computer.</source>
+        <comment>Settings, Privacy: under Block screenshots</comment>
+        <translation>لا تظهر نوافذ Khandaq في لقطات الشاشة وتسجيلاتها التي تصنعها معظم التطبيقات على هذا الحاسوب.</translation>
+    </message>
+    <message>
+        <source>Enter your PIN</source>
+        <comment>Lock screen: the prompt of a PIN</comment>
+        <translation>أدخل رمز PIN</translation>
+    </message>
+    <message>
+        <source>Enter your password</source>
+        <comment>Lock screen: the prompt of a password</comment>
+        <translation>أدخل كلمة المرور</translation>
+    </message>
+    <message>
+        <source>Too many tries. Try again in %1.</source>
+        <comment>Lock screen: a wait; %1 is minutes and seconds, such as 4:59</comment>
+        <translation>محاولات كثيرة. حاول مرة أخرى بعد %1.</translation>
+    </message>
+    <message>
+        <source>Tries left before everything on this device is erased: %1.</source>
+        <comment>Lock screen: from the seventh wrong try when erasing is on; %1 is a number</comment>
+        <translation>المحاولات المتبقية قبل مسح كل شيء على هذا الجهاز: %1.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 entered</source>
+        <comment>Lock screen: what a screen reader hears of the PIN cells; %1 and %2 are numbers</comment>
+        <translation>تم إدخال %1 من %2</translation>
+    </message>
+    <message>
+        <source>Delete the last digit</source>
+        <comment>Lock screen: the key that deletes a digit, for a screen reader</comment>
+        <translation>حذف الرقم الأخير</translation>
+    </message>
+    <message>
+        <source>Forgot PIN?</source>
+        <comment>Lock screen: quiet button</comment>
+        <translation>نسيت رمز PIN؟</translation>
+    </message>
+    <message>
+        <source>Forgot password?</source>
+        <comment>Lock screen: quiet button, when the lock takes a password</comment>
+        <translation>نسيت كلمة المرور؟</translation>
+    </message>
+    <message>
+        <source>Open without the PIN</source>
+        <comment>Lock screen: Forgot PIN, title</comment>
+        <translation>الفتح دون رمز PIN</translation>
+    </message>
+    <message>
+        <source>Open with your recovery key, or with your profile&apos;s password where it has one. Then choose a new PIN.</source>
+        <comment>Lock screen: Forgot PIN, the words</comment>
+        <translation>افتح باستخدام مفتاح الاسترداد، أو بكلمة مرور الملف الشخصي إن كانت له كلمة مرور. ثم اختر رمز PIN جديدًا.</translation>
+    </message>
+    <message>
+        <source>Use a recovery key</source>
+        <comment>Lock screen: Forgot PIN, the verb</comment>
+        <translation>استخدام مفتاح الاسترداد</translation>
+    </message>
+    <message>
+        <source>Use the profile password</source>
+        <comment>Lock screen: Forgot PIN, a choice shown when the profile has a password</comment>
+        <translation>استخدام كلمة مرور الملف الشخصي</translation>
+    </message>
+    <message>
+        <source>The 28 characters of the recovery key</source>
+        <comment>Lock screen: the field of a recovery key</comment>
+        <translation>الأحرف الثمانية والعشرون لمفتاح الاسترداد</translation>
+    </message>
+    <message>
+        <source>This is not a recovery key. Check its 28 characters.</source>
+        <comment>Lock screen: text that is no recovery key</comment>
+        <translation>هذا ليس مفتاح استرداد. تحقق من أحرفه الثمانية والعشرين.</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <comment>Lock screen: the verb of the recovery key and the profile password</comment>
+        <translation>فتح</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <comment>Menu, tray and shortcut: lock the app now</comment>
+        <translation>قفل</translation>
+    </message>
+    <message>
+        <source>Khandaq asks for a PIN or a password when it opens, when you lock it and after the time below.</source>
+        <comment>Settings, Privacy, Lock: what the switch does</comment>
+        <translation>يطلب Khandaq رمز PIN أو كلمة مرور عند فتحه وعند قفله وبعد المدة المحددة أدناه.</translation>
+    </message>
+    <message>
+        <source>Immediately</source>
+        <comment>Settings, Privacy, Lock: locks as soon as the window leaves the screen</comment>
+        <translation>فورًا</translation>
+    </message>
+    <message>
+        <source>PIN or password</source>
+        <comment>Settings, Privacy, Lock: the input format of the lock</comment>
+        <translation>رمز PIN أو كلمة المرور</translation>
+    </message>
+    <message>
+        <source>%1 digits</source>
+        <comment>Settings, Privacy, Lock: a PIN of 6 digits; %1 is 6</comment>
+        <translation>%1 أرقام</translation>
+    </message>
+    <message>
+        <source>%1 digits</source>
+        <comment>Settings, Privacy, Lock: a PIN of 4 digits; %1 is 4</comment>
+        <translation>%1 أرقام</translation>
+    </message>
+    <message>
+        <source>Password</source>
+        <comment>Settings, Privacy, Lock: the lock takes a password</comment>
+        <translation>كلمة مرور</translation>
+    </message>
+    <message>
+        <source>Change the PIN</source>
+        <comment>Settings, Privacy, Lock: row and question</comment>
+        <translation>تغيير رمز PIN</translation>
+    </message>
+    <message>
+        <source>Change the lock password</source>
+        <comment>Settings, Privacy, Lock: row and question, when the lock takes a password</comment>
+        <translation>تغيير كلمة مرور القفل</translation>
+    </message>
+    <message>
+        <source>Change</source>
+        <comment>Settings, Privacy, Lock: the button and verb that change the lock</comment>
+        <translation>تغيير</translation>
+    </message>
+    <message>
+        <source>New recovery key</source>
+        <comment>Settings, Privacy, Lock: row and question</comment>
+        <translation>مفتاح استرداد جديد</translation>
+    </message>
+    <message>
+        <source>Any earlier key will open nothing.</source>
+        <comment>Settings, Privacy, Lock: under New recovery key</comment>
+        <translation>لن يفتح أي مفتاح سابق أي شيء بعد ذلك.</translation>
+    </message>
+    <message>
+        <source>Make</source>
+        <comment>Settings, Privacy, Lock: the button and verb that make a new recovery key</comment>
+        <translation>إنشاء</translation>
+    </message>
+    <message>
+        <source>Erase after %1 wrong tries</source>
+        <comment>Settings, Privacy, Lock: the switch; %1 is 10</comment>
+        <translation>المسح بعد %1 محاولات خاطئة</translation>
+    </message>
+    <message>
+        <source>Choose a PIN of %1 digits. Later you can make it %2 digits or a password.</source>
+        <comment>Lock: under its title; %1 is 6, %2 is 4</comment>
+        <translation>اختر رمز PIN من %1 أرقام. يمكنك لاحقًا جعله %2 أرقام أو كلمة مرور.</translation>
+    </message>
+    <message>
+        <source>New PIN</source>
+        <comment>Lock: the field of a new PIN</comment>
+        <translation>رمز PIN الجديد</translation>
+    </message>
+    <message>
+        <source>New password</source>
+        <comment>Lock: the field of a new password of the lock</comment>
+        <translation>كلمة المرور الجديدة</translation>
+    </message>
+    <message>
+        <source>Turn on</source>
+        <comment>Lock: the verb that sets a lock</comment>
+        <translation>تشغيل</translation>
+    </message>
+    <message>
+        <source>This PIN cannot be used. Choose another.</source>
+        <comment>Lock: a new PIN refused, the same words whatever the reason</comment>
+        <translation>لا يمكن استخدام رمز PIN هذا. اختر رمزًا آخر.</translation>
+    </message>
+    <message>
+        <source>This password cannot be used. Choose another.</source>
+        <comment>Lock: a new password of the lock refused</comment>
+        <translation>لا يمكن استخدام كلمة المرور هذه. اختر كلمة أخرى.</translation>
+    </message>
+    <message>
+        <source>The lock was not changed</source>
+        <comment>Lock: a notice when a change did not happen</comment>
+        <translation>لم يتغير القفل</translation>
+    </message>
+    <message>
+        <source>Nothing was written. Try again.</source>
+        <comment>Lock: under its title, when the vault could not be written</comment>
+        <translation>لم يُكتب شيء. حاول مرة أخرى.</translation>
+    </message>
+    <message>
+        <source>Turn off the lock?</source>
+        <comment>Lock: question</comment>
+        <translation>إيقاف القفل؟</translation>
+    </message>
+    <message>
+        <source>Khandaq will open without a PIN, and the recovery key will open nothing.</source>
+        <comment>Lock: what turning it off means</comment>
+        <translation>سيُفتح Khandaq دون رمز PIN، ولن يفتح مفتاح الاسترداد أي شيء.</translation>
+    </message>
+    <message>
+        <source>Turn off</source>
+        <comment>Lock: the verb that takes the lock off</comment>
+        <translation>إيقاف</translation>
+    </message>
+    <message>
+        <source>Change to: %1</source>
+        <comment>Lock: question before another format; %1 is 4 digits, 6 digits or Password</comment>
+        <translation>التغيير إلى: %1</translation>
+    </message>
+    <message>
+        <source>You get a new recovery key; any earlier key will open nothing.</source>
+        <comment>Lock: what another format means</comment>
+        <translation>ستحصل على مفتاح استرداد جديد، ولن يفتح أي مفتاح سابق أي شيء.</translation>
+    </message>
+    <message>
+        <source>Your recovery key</source>
+        <comment>Lock: the dialog that shows a new recovery key once</comment>
+        <translation>مفتاح الاسترداد الخاص بك</translation>
+    </message>
+    <message>
+        <source>Write it down and keep it away from this computer. If you forget the PIN, it opens Khandaq. It is shown only now.</source>
+        <comment>Lock: under the recovery key</comment>
+        <translation>اكتبه واحفظه بعيدًا عن هذا الحاسوب. إذا نسيت رمز PIN فسيفتح Khandaq. لن يظهر إلا الآن.</translation>
+    </message>
+    <message>
+        <source>I wrote it down</source>
+        <comment>Lock: the verb under a recovery key shown once</comment>
+        <translation>كتبته</translation>
+    </message>
+    <message>
+        <source>No recovery key</source>
+        <comment>Lock: a notice when the person did not keep the recovery key</comment>
+        <translation>بلا مفتاح استرداد</translation>
+    </message>
+    <message>
+        <source>Without the key, a forgotten PIN is passed only with the profile&apos;s password, where it has one, or by erasing everything.</source>
+        <comment>Lock: the one sentence said when the recovery key is not kept</comment>
+        <translation>من دون المفتاح لا يمكن تجاوز رمز PIN المنسي إلا بكلمة مرور الملف الشخصي إن وُجدت، أو بمسح كل شيء.</translation>
+    </message>
+    <message>
+        <source>Set a new PIN</source>
+        <comment>Lock: after it opened without the PIN</comment>
+        <translation>عيّن رمز PIN جديدًا</translation>
+    </message>
+    <message>
+        <source>You opened Khandaq without the PIN. Choose a new one; you also get a new recovery key.</source>
+        <comment>Lock: under its title, after a recovery key or the profile&apos;s password opened it</comment>
+        <translation>فتحت Khandaq دون رمز PIN. اختر رمزًا جديدًا، وستحصل أيضًا على مفتاح استرداد جديد.</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <comment>Lock: the verb that sets a new PIN after it opened without one</comment>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>The lock is on.</source>
+        <comment>Lock: said once it was set</comment>
+        <translation>القفل مُفعّل.</translation>
+    </message>
+    <message>
+        <source>The lock is off.</source>
+        <comment>Lock: said once it was taken off</comment>
+        <translation>القفل متوقف.</translation>
+    </message>
+    <message>
+        <source>The lock was changed.</source>
+        <comment>Lock: said after a new PIN, format or recovery key</comment>
+        <translation>تم تغيير القفل.</translation>
+    </message>
+    <message>
+        <source>Erase everything</source>
+        <comment>Lock: the third way out of a forgotten PIN, the row of Settings and the verb that erases every profile of this computer</comment>
+        <translation>مسح كل شيء</translation>
+    </message>
+    <message>
+        <source>Every profile on this computer goes, with its chats, contacts, files and settings, and the lock.</source>
+        <comment>Settings, Privacy, Lock: under Erase everything</comment>
+        <translation>تُمسح كل الملفات الشخصية على هذا الحاسوب بمحادثاتها وجهات اتصالها وملفاتها وإعداداتها، مع القفل.</translation>
+    </message>
+    <message>
+        <source>Erase everything on this computer?</source>
+        <comment>Lock: the question before Erase everything</comment>
+        <translation>مسح كل شيء على هذا الحاسوب؟</translation>
+    </message>
+    <message>
+        <source>This erases the profile %1 on this computer and everything in it, with the lock. This cannot be undone.</source>
+        <comment>Lock: what Erase everything erases with one profile; %1 is its name</comment>
+        <translation>سيُمسح الملف الشخصي %1 على هذا الحاسوب بكل ما فيه، مع القفل. لا يمكن التراجع عن ذلك.</translation>
+    </message>
+    <message>
+        <source>This erases %1 profiles on this computer: %2, and everything in them, with the lock. This cannot be undone.</source>
+        <comment>Lock: what Erase everything erases; %1 is how many profiles, %2 their names</comment>
+        <translation>ستُمسح كل الملفات الشخصية على هذا الحاسوب (%1): %2، بكل ما فيها، مع القفل. لا يمكن التراجع عن ذلك.</translation>
+    </message>
+    <message>
+        <source>This erases the lock and everything Khandaq keeps on this computer. This cannot be undone.</source>
+        <comment>Lock: what Erase everything erases when no profile is left</comment>
+        <translation>سيُمسح القفل وكل ما يحفظه Khandaq على هذا الحاسوب. لا يمكن التراجع عن ذلك.</translation>
+    </message>
+    <message>
+        <source>To erase, hold Erase everything for %1 seconds.</source>
+        <comment>Lock: after what Erase everything erases; %1 is 3</comment>
+        <translation>للمسح، اضغط مطولًا على «مسح كل شيء» لمدة %1 ثوانٍ.</translation>
+    </message>
+    <message>
+        <source>Nothing was erased</source>
+        <comment>Lock: a notice when the erase could not start</comment>
+        <translation>لم يُمسح شيء</translation>
+    </message>
+    <message>
+        <source>Khandaq could not start the erase. Try again.</source>
+        <comment>Lock: under its title</comment>
+        <translation>تعذّر على Khandaq بدء المسح. حاول مرة أخرى.</translation>
+    </message>
+    <message>
+        <source>Open the profile only with the PIN</source>
+        <comment>Settings, Privacy, Lock: the switch of level 2, the profile&apos;s password kept only under the lock; the words of the phones</comment>
+        <translation>فتح الملف الشخصي برمز PIN فقط</translation>
+    </message>
+    <message>
+        <source>After a restart, Khandaq stays offline until you enter the PIN. The profile&apos;s password is not kept in this computer&apos;s system credential store.</source>
+        <comment>Settings, Privacy, Lock: under Open the profile only with the PIN</comment>
+        <translation>بعد إعادة التشغيل يبقى Khandaq غير متصل حتى تُدخل رمز PIN. لا تُحفظ كلمة مرور الملف الشخصي في مخزن بيانات الاعتماد في نظام هذا الحاسوب.</translation>
+    </message>
+    <message>
+        <source>Set a password for the profile first, in My profile, Password.</source>
+        <comment>Settings, Privacy, Lock: under Open the profile only with the PIN, when the profile has no password; My profile and Password are the page and the section as the app names them</comment>
+        <translation>عيّن أولًا كلمة مرور للملف الشخصي من ملفي الشخصي، كلمة المرور.</translation>
+    </message>
+    <message>
+        <source>Open the profile only with the PIN?</source>
+        <comment>Lock: the question before level 2; the words of the phones</comment>
+        <translation>فتح الملف الشخصي برمز PIN فقط؟</translation>
+    </message>
+    <message>
+        <source>If you forget the PIN, the profile opens with its password or with the recovery key.</source>
+        <comment>Lock: under the question before level 2</comment>
+        <translation>إذا نسيت رمز PIN فسيُفتح الملف الشخصي بكلمة مروره أو بمفتاح الاسترداد.</translation>
+    </message>
+    <message>
+        <source>While the profile opens only with the PIN, its password cannot be changed. Turn that off in Settings, Privacy, Lock first.</source>
+        <comment>My profile, Password: why the password cannot be changed or removed at level 2; the words of the phones</comment>
+        <translation>ما دام الملف الشخصي يُفتح برمز PIN فقط، لا يمكن تغيير كلمة مروره. أوقف ذلك أولًا من الإعدادات، الخصوصية، القفل.</translation>
+    </message>
+    <message>
+        <source>Open the profile without the PIN first?</source>
+        <comment>Lock: the question when the lock is turned off at level 2; the words of the phones</comment>
+        <translation>فتح الملف الشخصي دون رمز PIN أولًا؟</translation>
+    </message>
+    <message>
+        <source>The profile opens only with the PIN, so the lock stays on until that is turned off. Then you can turn the lock off.</source>
+        <comment>Lock: under that question; the words of the phones</comment>
+        <translation>يُفتح الملف الشخصي برمز PIN فقط، لذا يبقى القفل حتى يُوقَف ذلك. بعدها يمكنك إيقاف القفل.</translation>
     </message>
     <message>
         <source>Erase the history kept so far?</source>
@@ -3563,16 +4621,6 @@
         <translation>البحث عن جهات الاتصال في الشبكة المحلية</translation>
     </message>
     <message>
-        <source>Proxy</source>
-        <comment>Settings, Network: row of None, SOCKS5 and HTTP</comment>
-        <translation>الوكيل</translation>
-    </message>
-    <message>
-        <source>None</source>
-        <comment>Settings, Network: no proxy</comment>
-        <translation>بدون</translation>
-    </message>
-    <message>
         <source>Proxy address</source>
         <comment>Settings, Network: field</comment>
         <translation>عنوان الوكيل</translation>
@@ -3586,6 +4634,16 @@
         <source>Network settings take effect the next time you log in.</source>
         <comment>Settings, Network: under the proxy</comment>
         <translation>تسري إعدادات الشبكة عند تسجيل الدخول التالي.</translation>
+    </message>
+    <message>
+        <source>Enter the address of the proxy first: an IP address, such as 127.0.0.1.</source>
+        <comment>Settings, Network: under the proxy&apos;s fields, and under the state of the node while it waits for them</comment>
+        <translation>أدخل عنوان الوكيل أولًا: عنوان IP مثل 127.0.0.1.</translation>
+    </message>
+    <message>
+        <source>Enter a port from 1 to 65535.</source>
+        <comment>Settings, Network: under the proxy&apos;s fields, and under the state of the node while it waits for them</comment>
+        <translation>أدخل منفذًا من 1 إلى 65535.</translation>
     </message>
     <message>
         <source>Download attachments</source>
@@ -3628,11 +4686,6 @@
         <translation>الملفات التي لا تُنزَّل تلقائيًا تنتظر «قبول» في المحادثة.</translation>
     </message>
     <message>
-        <source>Technical log</source>
-        <comment>Settings, Network: group of the log support asks for</comment>
-        <translation>السجل التقني</translation>
-    </message>
-    <message>
         <source>Save the log</source>
         <comment>Settings, Network: button; also the title of the save dialog</comment>
         <translation>حفظ السجل</translation>
@@ -3651,6 +4704,16 @@
         <source>Log copied</source>
         <comment>Settings, Network: toast</comment>
         <translation>تم نسخ السجل</translation>
+    </message>
+    <message>
+        <source>Copy diagnostics</source>
+        <comment>Settings, Network: button beside the log; the network as the app sees it, as text for support</comment>
+        <translation>نسخ معلومات التشخيص</translation>
+    </message>
+    <message>
+        <source>Diagnostics copied</source>
+        <comment>Settings, Network: toast</comment>
+        <translation>تم نسخ معلومات التشخيص</translation>
     </message>
     <message>
         <source>The log wasn&apos;t saved</source>
@@ -3688,9 +4751,289 @@
         <translation>تمت استعادة إعدادات الشبكة</translation>
     </message>
     <message>
-        <source>Startup</source>
-        <comment>Settings, Startup and window: group</comment>
-        <translation>التشغيل</translation>
+        <source>Restore default appearance</source>
+        <comment>Settings, Appearance: button in the danger style</comment>
+        <translation>استعادة المظهر الافتراضي</translation>
+    </message>
+    <message>
+        <source>Restore default appearance?</source>
+        <comment>Settings, Appearance: question</comment>
+        <translation>استعادة المظهر الافتراضي؟</translation>
+    </message>
+    <message>
+        <source>The theme, your colours, the chat backgrounds and the text settings go back to how Khandaq looks at first.</source>
+        <comment>Settings, Appearance: consequence of restoring</comment>
+        <translation>ستعود السمة وألوانك وخلفيات المحادثات وإعدادات النص إلى مظهر Khandaq الأول.</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <comment>Settings, Appearance: the verb of the restore question</comment>
+        <translation>استعادة</translation>
+    </message>
+    <message>
+        <source>Your colours</source>
+        <comment>Settings, Appearance: the row under the black switch, and the title of its page</comment>
+        <translation>ألوانك</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <comment>Settings, Appearance: the value of the Your colours row while they are the theme</comment>
+        <translation>مُفعّلة</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <comment>Settings, Your colours: the button that goes back to Appearance</comment>
+        <translation>رجوع</translation>
+    </message>
+    <message>
+        <source>light</source>
+        <comment>Settings, Your colours: the light side, named in a warning of one side</comment>
+        <translation>فاتح</translation>
+    </message>
+    <message>
+        <source>dark</source>
+        <comment>Settings, Your colours: the dark side, named in a warning of one side</comment>
+        <translation>داكن</translation>
+    </message>
+    <message>
+        <source>Accent</source>
+        <comment>Settings, Your colours: group of the accent</comment>
+        <translation>لون التمييز</translation>
+    </message>
+    <message>
+        <source>Your messages</source>
+        <comment>Settings, Your colours: group of the fill of your messages</comment>
+        <translation>رسائلك</translation>
+    </message>
+    <message>
+        <source>Their messages</source>
+        <comment>Settings, Your colours: group of the fill of their messages</comment>
+        <translation>رسائلهم</translation>
+    </message>
+    <message>
+        <source>Chat background</source>
+        <comment>Settings, Your colours: group of the ground of a conversation</comment>
+        <translation>خلفية المحادثة</translation>
+    </message>
+    <message>
+        <source>Theme&apos;s</source>
+        <comment>Settings, Your colours: the choice of the colour of the theme, no colour of yours</comment>
+        <translation>من السمة</translation>
+    </message>
+    <message>
+        <source>Other colour</source>
+        <comment>Settings, Your colours: the choice that opens the colour picker</comment>
+        <translation>لون آخر</translation>
+    </message>
+    <message>
+        <source>Reset colours</source>
+        <comment>Settings, Your colours: button, every group back to the theme&apos;s colour</comment>
+        <translation>إعادة تعيين الألوان</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <comment>Settings, Your colours: a warning of both sides; %1 is the group, %2 the warning</comment>
+        <translation>%1: %2</translation>
+    </message>
+    <message>
+        <source>%1, %2: %3</source>
+        <comment>Settings, Your colours: a warning of one side; %1 is the group, %2 the side, %3 the warning</comment>
+        <translation>%1، %2: %3</translation>
+    </message>
+    <message>
+        <source>Fix</source>
+        <comment>Settings, Your colours: button of a warning, the nearest colour without it</comment>
+        <translation>إصلاح</translation>
+    </message>
+    <message>
+        <source>Keep</source>
+        <comment>Settings, Your colours: button of a warning, the colour stays and the warning goes</comment>
+        <translation>إبقاء</translation>
+    </message>
+    <message>
+        <source>Fix the warning first</source>
+        <comment>Settings, Your colours: why Apply waits</comment>
+        <translation>أصلح التحذير أولًا</translation>
+    </message>
+    <message>
+        <source>Text on this colour can&apos;t be read</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>لا يمكن قراءة النص على هذا اللون</translation>
+    </message>
+    <message>
+        <source>Text on this colour is hard to read</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>يصعب قراءة النص على هذا اللون</translation>
+    </message>
+    <message>
+        <source>Messages blend into the background</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>تختلط الرسائل بالخلفية</translation>
+    </message>
+    <message>
+        <source>Your messages look like theirs</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>رسائلك تشبه رسائلهم</translation>
+    </message>
+    <message>
+        <source>Looks like a private message</source>
+        <comment>Settings, Your colours: warning, your messages near the fill of a private message</comment>
+        <translation>يشبه رسالة خاصة</translation>
+    </message>
+    <message>
+        <source>Looks like a message on its way</source>
+        <comment>Settings, Your colours: warning, your messages near the fill of a message on its way</comment>
+        <translation>يشبه رسالة في الطريق</translation>
+    </message>
+    <message>
+        <source>Looks like a message that was not sent</source>
+        <comment>Settings, Your colours: warning, your messages near the fill of a message that failed</comment>
+        <translation>يشبه رسالة لم تُرسل</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of online</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of online</comment>
+        <translation>يشبه لون «متصل»</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of a message on its way</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of a message on its way</comment>
+        <translation>يشبه لون رسالة في الطريق</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of an error</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of an error</comment>
+        <translation>يشبه لون الخطأ</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of a private message</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of a private message</comment>
+        <translation>يشبه لون رسالة خاصة</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of the keyboard focus</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of the keyboard focus</comment>
+        <translation>يشبه لون تركيز لوحة المفاتيح</translation>
+    </message>
+    <message>
+        <source>Marks on this colour are hard to see</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>يصعب رؤية العلامات على هذا اللون</translation>
+    </message>
+    <message>
+        <source>Chat wallpaper</source>
+        <comment>Settings, Appearance: the row under Your colours, and the title of its page</comment>
+        <translation>خلفية الدردشة</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <comment>Settings, Chat wallpaper: the tile of the plain ground, and the value of the row without a wallpaper</comment>
+        <translation>بلا</translation>
+    </message>
+    <message>
+        <source>Gradient</source>
+        <comment>Settings, Chat wallpaper: the tile of the gradient down the view</comment>
+        <translation>تدرّج</translation>
+    </message>
+    <message>
+        <source>Radial</source>
+        <comment>Settings, Chat wallpaper: the tile of the gradient from the top middle</comment>
+        <translation>شعاعي</translation>
+    </message>
+    <message>
+        <source>Solid colour</source>
+        <comment>Settings, Chat wallpaper: the value of the row for a colour of its own</comment>
+        <translation>لون واحد</translation>
+    </message>
+    <message>
+        <source>Intensity</source>
+        <comment>Settings, Chat wallpaper: slider of a pattern</comment>
+        <translation>الكثافة</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <comment>Settings, Chat wallpaper: slider of a pattern</comment>
+        <translation>الحجم</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <comment>Settings, Chat wallpaper: slider of a pattern and a gradient</comment>
+        <translation>السطوع</translation>
+    </message>
+    <message>
+        <source>%1 moved to %2 so messages stand out</source>
+        <comment>Settings, Chat wallpaper: what the fit moved on both sides; %1 is the setting, %2 its value</comment>
+        <translation>تغيّر %1 إلى %2 لتبقى الرسائل واضحة</translation>
+    </message>
+    <message>
+        <source>%1 moved to %2 so messages stand out in the light theme</source>
+        <comment>Settings, Chat wallpaper: what the fit moved for the light side; %1 is the setting, %2 its value</comment>
+        <translation>تغيّر %1 إلى %2 لتبقى الرسائل واضحة في السمة الفاتحة</translation>
+    </message>
+    <message>
+        <source>%1 moved to %2 so messages stand out in the dark theme</source>
+        <comment>Settings, Chat wallpaper: what the fit moved for the dark side; %1 is the setting, %2 its value</comment>
+        <translation>تغيّر %1 إلى %2 لتبقى الرسائل واضحة في السمة الداكنة</translation>
+    </message>
+    <message>
+        <source>Messages blend into the background in the light theme</source>
+        <comment>Settings, Chat wallpaper: warning of the light side</comment>
+        <translation>تختلط الرسائل بالخلفية في السمة الفاتحة</translation>
+    </message>
+    <message>
+        <source>Messages blend into the background in the dark theme</source>
+        <comment>Settings, Chat wallpaper: warning of the dark side</comment>
+        <translation>تختلط الرسائل بالخلفية في السمة الداكنة</translation>
+    </message>
+    <message>
+        <source>Set back</source>
+        <comment>Settings, Chat wallpaper: button of what the fit moved, the person&apos;s values back</comment>
+        <translation>إرجاع</translation>
+    </message>
+    <message>
+        <source>Wallpaper</source>
+        <comment>A chat&apos;s menu in the list and its dossier: the item and the section that open the chat&apos;s wallpaper</comment>
+        <translation>الخلفية</translation>
+    </message>
+    <message>
+        <source>Reset for this chat</source>
+        <comment>A chat&apos;s wallpaper: the button that removes the chat&apos;s own wallpaper</comment>
+        <translation>إعادة تعيين لهذه الدردشة</translation>
+    </message>
+    <message>
+        <source>Same as all chats</source>
+        <comment>A chat&apos;s dossier, Wallpaper: the value when the chat has no wallpaper of its own</comment>
+        <translation>مثل كل الدردشات</translation>
+    </message>
+    <message>
+        <source>Your photo</source>
+        <comment>Settings, Chat wallpaper: the tile of a photo of the person&apos;s own, and the value of the row for it</comment>
+        <translation>صورتك</translation>
+    </message>
+    <message>
+        <source>Choose another photo</source>
+        <comment>Settings, Chat wallpaper: the button under the settings of a photo that opens the picker again</comment>
+        <translation>اختر صورة أخرى</translation>
+    </message>
+    <message>
+        <source>This picture could not be opened</source>
+        <comment>Settings, Chat wallpaper: the line when the picture chosen does not decode</comment>
+        <translation>تعذّر فتح هذه الصورة</translation>
+    </message>
+    <message>
+        <source>Dim</source>
+        <comment>Settings, Chat wallpaper: slider of a photo, how far it fades to the ground</comment>
+        <translation>التعتيم</translation>
+    </message>
+    <message>
+        <source>Blur</source>
+        <comment>Settings, Chat wallpaper: slider of a photo chosen and not applied yet</comment>
+        <translation>التمويه</translation>
+    </message>
+    <message>
+        <source>To change the blur, choose the photo again</source>
+        <comment>Settings, Chat wallpaper: the line in place of Blur once the photo is written</comment>
+        <translation>لتغيير التمويه، اختر الصورة مجددًا</translation>
     </message>
     <message>
         <source>Open Khandaq when you log in to the computer</source>
@@ -3731,11 +5074,6 @@
         <source>Light icon</source>
         <comment>Settings, Startup and window: for a dark menu bar or tray</comment>
         <translation>أيقونة فاتحة</translation>
-    </message>
-    <message>
-        <source>Windows</source>
-        <comment>Settings, Startup and window: group</comment>
-        <translation>النوافذ</translation>
     </message>
     <message>
         <source>Chats in a separate window</source>
@@ -3788,16 +5126,6 @@
         <translation>إصدار Qt</translation>
     </message>
     <message>
-        <source>Check for updates</source>
-        <comment>Settings, About: switch</comment>
-        <translation>التحقق من التحديثات</translation>
-    </message>
-    <message>
-        <source>Check now</source>
-        <comment>Settings, About: button that checks for a newer version at once</comment>
-        <translation>تحقق الآن</translation>
-    </message>
-    <message>
         <source>Checking</source>
         <comment>Settings, About: beside Check now, while it checks</comment>
         <translation>جارٍ التحقق</translation>
@@ -3844,13 +5172,18 @@
     </message>
     <message>
         <source>Report a problem</source>
-        <comment>Settings, About: opens the website with a report that names the versions</comment>
+        <comment>Settings, Help: a mail to support that names the system and the versions</comment>
         <translation>الإبلاغ عن مشكلة</translation>
     </message>
     <message>
-        <source>License</source>
+        <source>No mail app is set up. The address of support and the details are copied.</source>
+        <comment>toast: Report a problem found no mail app, so the address and the lines of the mail went to the clipboard</comment>
+        <translation>لا يوجد تطبيق بريد مُعدّ. نُسخ عنوان الدعم والتفاصيل.</translation>
+    </message>
+    <message>
+        <source>Licenses</source>
         <comment>Settings, About: group of the license notice</comment>
-        <translation>الترخيص</translation>
+        <translation>التراخيص</translation>
     </message>
     <message>
         <source>Files sent in a group are saved as they come, each group in its own folder in Khandaq Groups.</source>
@@ -3876,16 +5209,6 @@
         <source>Waits in transit: this computer has no network. It will go on its own</source>
         <comment>line under the message field while the computer has no network</comment>
         <translation>ستنتظر في الطريق: لا شبكة على هذا الحاسوب. ستُرسل تلقائيًا</translation>
-    </message>
-    <message>
-        <source>No connection to the group: the app is connecting. You can send once it connects</source>
-        <comment>line under the field of a group while our own node looks for the network: Send waits</comment>
-        <translation>لا اتصال بالمجموعة: التطبيق يتصل بالشبكة. يمكنك الإرسال عندما يعود الاتصال</translation>
-    </message>
-    <message>
-        <source>No connection to the group: this computer has no network. You can send once it is back</source>
-        <comment>line under the field of a group while the computer has no network: Send waits</comment>
-        <translation>لا اتصال بالمجموعة: لا شبكة على هذا الحاسوب. يمكنك الإرسال عند عودتها</translation>
     </message>
     <message>
         <source>Technical details of the app and its connection, if support asks for them.</source>
@@ -3931,6 +5254,16 @@
         <source>This computer has no internet. New messages wait in transit and go once it is back.</source>
         <comment>Settings, Network: what having no network means</comment>
         <translation>لا يوجد إنترنت على هذا الحاسوب. تنتظر الرسائل الجديدة في الطريق وستُرسل عند عودته.</translation>
+    </message>
+    <message>
+        <source>No connection through this internet</source>
+        <comment>Settings, Network: the state of our node, a network that let nothing through for 3 minutes</comment>
+        <translation>لا اتصال عبر هذا الإنترنت</translation>
+    </message>
+    <message>
+        <source>No connection to the Khandaq network through this internet. On mobile internet in Russia this usually means restrictions; Khandaq reconnects by itself on Wi-Fi or home internet.</source>
+        <comment>Settings, Network: the one hint of a restricted-network episode</comment>
+        <translation>لا يوجد اتصال بشبكة Khandaq عبر هذا الإنترنت. على إنترنت الهاتف المحمول في روسيا يعني هذا عادةً وجود قيود؛ سيعيد Khandaq الاتصال تلقائيًا عبر Wi-Fi أو الإنترنت المنزلي.</translation>
     </message>
     <message>
         <source>Internet</source>
@@ -4195,6 +5528,31 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>يذكرك</translation>
     </message>
     <message>
+        <source>new reactions: %1</source>
+        <comment>accessible text of the reaction mark of a chat row: how many reactions to your messages you have not seen; as air_badge_reactions on the phones</comment>
+        <translation>تفاعلات جديدة: %1</translation>
+    </message>
+    <message>
+        <source>mentions of you: %1</source>
+        <comment>accessible text of the @ mark of a group row: how many mentions of you you have not seen; as air_badge_mentions on the phones</comment>
+        <translation>إشارات إليك: %1</translation>
+    </message>
+    <message>
+        <source>Next mention, %1</source>
+        <comment>the round @ button over the foot of a group chat: goes to the next mention of you not seen yet; %1 is how many are left; what a screen reader says for it, and its tooltip</comment>
+        <translation>الإشارة التالية، %1</translation>
+    </message>
+    <message>
+        <source>Next reaction, %1</source>
+        <comment>the round button with an emoji over the foot of a chat: goes to the next of your messages with reactions not seen yet; %1 is how many are left; what a screen reader says for it, and its tooltip</comment>
+        <translation>التفاعل التالي، %1</translation>
+    </message>
+    <message>
+        <source>Mark all as read</source>
+        <comment>the only item of the menu of the @ button and of the reaction button of a chat: clears that mark without going through the messages</comment>
+        <translation>تعليم الكل كمقروء</translation>
+    </message>
+    <message>
         <source>Messages</source>
         <comment>what a screen reader calls the list of messages of a conversation</comment>
         <translation>الرسائل</translation>
@@ -4225,9 +5583,19 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>معدلة</translation>
     </message>
     <message>
+        <source>Read more</source>
+        <comment>under a long message that shows only its start; shows the whole message; as air_entry_read_more on the phones</comment>
+        <translation>اقرأ المزيد</translation>
+    </message>
+    <message>
         <source>Unknown</source>
         <comment>in the quote of a reply, in place of the name when the reply does not say who wrote the quoted message; as chat_reply_unknown_sender on the phones</comment>
         <translation>غير معروف</translation>
+    </message>
+    <message>
+        <source>Author not confirmed</source>
+        <comment>over a message of a group that a member relayed from its history, in place of the name of the author it names, which nothing proved; as air_group_author_unconfirmed on the phones</comment>
+        <translation>المرسل غير مؤكد</translation>
     </message>
     <message>
         <source>In reply to %1</source>
@@ -4238,6 +5606,16 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>In reply to yourself</source>
         <comment>the title above the message field when the message answers one of your own; as chat_reply_header_self on the phones</comment>
         <translation>ردا على نفسك</translation>
+    </message>
+    <message>
+        <source>Reply to a message</source>
+        <comment>the title above the message field when the message answers one whose author is not named, and what a screen reader says before such a quote; as chat_reply_header_message on the phones</comment>
+        <translation>رد على رسالة</translation>
+    </message>
+    <message>
+        <source>You</source>
+        <comment>in the quote of a reply, in place of the name, when you wrote the quoted message; as chat_reply_self_name on the phones</comment>
+        <translation>أنت</translation>
     </message>
     <message>
         <source>Report</source>
@@ -4255,9 +5633,258 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>إلغاء الرد</translation>
     </message>
     <message>
+        <source>The quoted message is not in this chat</source>
+        <comment>toast after a click on the quote of a reply when the chat holds no message it quotes; as chat_reply_target_missing on the phones</comment>
+        <translation>الرسالة المقتبسة غير موجودة في هذه الدردشة</translation>
+    </message>
+    <message>
+        <source>Go to the quoted message</source>
+        <comment>what a screen reader offers to do on a reply: brings the message its quote quotes to the middle of the chat, as a click on the quote does</comment>
+        <translation>الانتقال إلى الرسالة المقتبسة</translation>
+    </message>
+    <message>
+        <source>Deleted message</source>
+        <comment>in the quote of a reply, in place of the quoted words, when the quoted message was deleted on this device; as chat_reply_deleted on the phones</comment>
+        <translation>رسالة محذوفة</translation>
+    </message>
+    <message>
+        <source>Back to the reply</source>
+        <comment>the round button over the foot of the chat after a click on the quote of a reply: goes back to the reply; what a screen reader says for it, and its tooltip</comment>
+        <translation>العودة إلى الرد</translation>
+    </message>
+    <message>
+        <source>To the latest messages</source>
+        <comment>the same round button once it has gone back to every reply: goes to the end of the chat; as air_chat_jump_latest on iOS</comment>
+        <translation>إلى أحدث الرسائل</translation>
+    </message>
+    <message>
+        <source>To the latest messages, new: %1</source>
+        <comment>what a screen reader says of the round button down while new messages of others below are not seen yet: %1 is how many</comment>
+        <translation>إلى أحدث الرسائل، الجديدة: %1</translation>
+    </message>
+    <message>
         <source>React</source>
         <comment>menu of a message or a file: the emoji to react with, ours checked; choosing it again takes it back; as chat_react_action on the phones</comment>
         <translation>تفاعل</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <comment>menu action on a text of yours: its words go into the message field to change; as Telegram&apos;s Edit</comment>
+        <translation>تعديل</translation>
+    </message>
+    <message>
+        <source>Pin</source>
+        <comment>menu action on a message: it joins the pinned messages of the chat, which a bar over the chat shows, on this device only</comment>
+        <translation>تثبيت</translation>
+    </message>
+    <message>
+        <source>Unpin</source>
+        <comment>menu action on a pinned message, and the cross of the bar over the chat: that pin goes, and the bar with the last one</comment>
+        <translation>إلغاء التثبيت</translation>
+    </message>
+    <message>
+        <source>Copy Text</source>
+        <comment>menu action on a message: copies all its words, or the words chosen in it</comment>
+        <translation>نسخ النص</translation>
+    </message>
+    <message>
+        <source>Copy Link</source>
+        <comment>menu action on a message: copies the link pressed, or the first link of its words</comment>
+        <translation>نسخ الرابط</translation>
+    </message>
+    <message>
+        <source>Copy Photo</source>
+        <comment>menu action on a photo without words: copies the picture</comment>
+        <translation>نسخ الصورة</translation>
+    </message>
+    <message>
+        <source>Forward</source>
+        <comment>menu action on a message, and a button of the bar of chosen messages: sends them on to a chat you choose</comment>
+        <translation>إعادة توجيه</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <comment>menu action on a message, and a button of the bar of chosen messages; asks first</comment>
+        <translation>حذف</translation>
+    </message>
+    <message>
+        <source>Delete for Me</source>
+        <comment>the choice that deletes a message on this device only</comment>
+        <translation>حذف لديّ</translation>
+    </message>
+    <message>
+        <source>Delete for Everyone</source>
+        <comment>the choice that deletes a message of yours for the person or the group too</comment>
+        <translation>حذف لدى الجميع</translation>
+    </message>
+    <message>
+        <source>Select</source>
+        <comment>menu action on a message: starts choosing messages with it; a click chooses more, Esc ends</comment>
+        <translation>تحديد</translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete %n message(s)?</source>
+        <comment>title of the confirmation before chosen messages are deleted</comment>
+        <translation>
+            <numerusform>حذف %n رسالة؟</numerusform>
+            <numerusform>حذف %n رسالة؟</numerusform>
+            <numerusform>حذف %n رسالتين؟</numerusform>
+            <numerusform>حذف %n رسائل؟</numerusform>
+            <numerusform>حذف %n رسالة؟</numerusform>
+            <numerusform>حذف %n رسالة؟</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Pinned Message</source>
+        <comment>the bar over a chat with the start of its pinned message; a click shows the message</comment>
+        <translation>رسالة مثبتة</translation>
+    </message>
+    <message>
+        <source>Pinned Message %1 of %2</source>
+        <comment>the bar over a chat with several pinned messages: %1 the number of the one it shows, 1 the earliest pinned, %2 how many the chat has; the bar of a chat with one says Pinned Message</comment>
+        <translation>رسالة مثبتة %1 من %2</translation>
+    </message>
+    <message>
+        <source>Forward to</source>
+        <comment>title of the window that chooses the chat a forward goes to</comment>
+        <translation>إعادة التوجيه إلى</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <comment>the search field of the window that chooses the chat a forward goes to</comment>
+        <translation>البحث في المحادثات</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <comment>the button of the window that chooses a chat: the forward goes to the chat chosen</comment>
+        <translation>إرسال</translation>
+    </message>
+    <message>
+        <source>Forwarded from %1</source>
+        <comment>the first line of a forwarded message: %1 is who wrote it; as the phones write it</comment>
+        <translation>أُعيد توجيهها من %1</translation>
+    </message>
+    <message>
+        <source>Forwarded</source>
+        <comment>the first line of a forwarded message whose header names nobody, before the dot and the group when it has one; as the phones write it</comment>
+        <translation>أُعيد توجيهها</translation>
+    </message>
+    <message>
+        <source>Forwarded from you</source>
+        <comment>the first line of a forwarded message of yours whose header an older version wrote with its word for you; only shown, never sent</comment>
+        <translation>أُعيد توجيهها منك</translation>
+    </message>
+    <message>
+        <source>No chat by that name</source>
+        <comment>the window that chooses the chats a forward goes to, when its search finds none</comment>
+        <translation>لا توجد دردشة بهذا الاسم</translation>
+    </message>
+    <message>
+        <source>Add a comment</source>
+        <comment>the field under the chats chosen for a forward: words that go before the messages forwarded</comment>
+        <translation>أضف تعليقًا</translation>
+    </message>
+    <message>
+        <source>Send (%1)</source>
+        <comment>the button that sends a forward: %1 is how many chats are chosen</comment>
+        <translation>إرسال (%1)</translation>
+    </message>
+    <message>
+        <source>Send to chats: %1</source>
+        <comment>what a screen reader says of the button that sends a forward: %1 is how many chats are chosen</comment>
+        <translation>إرسال إلى الدردشات: %1</translation>
+    </message>
+    <message>
+        <source>You can choose up to 20 chats</source>
+        <comment>said when one more chat is chosen for a forward than it may go to; keep the number 20</comment>
+        <translation>يمكنك اختيار 20 دردشة كحد أقصى</translation>
+    </message>
+    <message>
+        <source>Forwarded to chats: %1</source>
+        <comment>the line of the toast after a forward to several chats: %1 is how many got it</comment>
+        <translation>تمت إعادة التوجيه إلى الدردشات: %1</translation>
+    </message>
+    <message>
+        <source>Not sent to %1: %2</source>
+        <comment>a line of the toast after a forward: %1 is the chat that did not get it, %2 why, in the words of that chat</comment>
+        <translation>لم يُرسل إلى %1: %2</translation>
+    </message>
+    <message>
+        <source>A deleted message was not forwarded</source>
+        <comment>a line of the toast after a forward: a message chosen was deleted before Send</comment>
+        <translation>لم تتم إعادة توجيه رسالة محذوفة</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <comment>why a group takes no forward: you may not write there</comment>
+        <translation>للقراءة فقط</translation>
+    </message>
+    <message>
+        <source>Files that are not on this device yet can&apos;t be forwarded</source>
+        <comment>why Forward does nothing: a file chosen has not come whole to this computer</comment>
+        <translation>لا يمكن إعادة توجيه ملفات ليست على هذا الجهاز بعد</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n selected</source>
+        <comment>the bar of chosen messages, in place of the message field: how many are chosen</comment>
+        <translation>
+            <numerusform>المحدد: %n</numerusform>
+            <numerusform>المحدد: %n</numerusform>
+            <numerusform>المحدد: %n</numerusform>
+            <numerusform>المحدد: %n</numerusform>
+            <numerusform>المحدد: %n</numerusform>
+            <numerusform>المحدد: %n</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <comment>a button of the bar of chosen messages: copies their words, one after another</comment>
+        <translation>نسخ</translation>
+    </message>
+    <message>
+        <source>today at %1</source>
+        <comment>under the menu of a message of yours, after two ticks: it was read today; %1 is the time</comment>
+        <translation>اليوم في %1</translation>
+    </message>
+    <message>
+        <source>yesterday at %1</source>
+        <comment>under the menu of a message of yours, after two ticks: it was read yesterday; %1 is the time</comment>
+        <translation>أمس في %1</translation>
+    </message>
+    <message>
+        <source>%1 at %2</source>
+        <comment>under the menu of a message of yours, after two ticks: it was read on a day before; %1 is the date, %2 the time</comment>
+        <translation>%1 في %2</translation>
+    </message>
+    <message>
+        <source>read</source>
+        <comment>under the menu of a message of yours, after two ticks: it was read, when is not known</comment>
+        <translation>مقروءة</translation>
+    </message>
+    <message>
+        <source>delivered at %1</source>
+        <comment>under the menu of a message of yours, after a tick: it reached the person today; %1 is the time</comment>
+        <translation>سُلّمت في %1</translation>
+    </message>
+    <message>
+        <source>delivered yesterday at %1</source>
+        <comment>under the menu of a message of yours, after a tick: it reached the person yesterday; %1 is the time</comment>
+        <translation>سُلّمت أمس في %1</translation>
+    </message>
+    <message>
+        <source>delivered %1 at %2</source>
+        <comment>under the menu of a message of yours, after a tick: it reached the person on a day before; %1 is the date, %2 the time</comment>
+        <translation>سُلّمت %1 في %2</translation>
+    </message>
+    <message>
+        <source>delivered</source>
+        <comment>under the menu of a message of yours, after a tick: it reached the person, when is not known</comment>
+        <translation>سُلّمت</translation>
+    </message>
+    <message>
+        <source>sending</source>
+        <comment>under the menu of a message of yours, after a clock: it has not reached the person yet</comment>
+        <translation>جارٍ الإرسال</translation>
     </message>
     <message>
         <source>New reaction</source>
@@ -4318,6 +5945,130 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>Reacted %1 to your location</source>
         <comment>notification and band under who reacted: %1 is the emoji, on a place you shared</comment>
         <translation>تفاعل بـ %1 على موقعك</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <comment>dialog before photos go: the switch that sends two or more photos and videos as one album; off, each goes as a file of its own</comment>
+        <translation>تجميع</translation>
+    </message>
+    <message>
+        <source>Up to 20 photos and videos at once</source>
+        <comment>dialog before photos go: why the 21st photo or video makes no album</comment>
+        <translation>حتى 20 صورة ومقطع فيديو في المرة الواحدة</translation>
+    </message>
+    <message>
+        <source>The caption is too long: shorten it</source>
+        <comment>dialog before photos go: under the caption past its limit; Send stays off</comment>
+        <translation>التعليق طويل جدًا: اختصره</translation>
+    </message>
+    <message>
+        <source>Add a caption</source>
+        <comment>dialog before photos go: the empty field for the words of the album</comment>
+        <translation>أضف تعليقًا</translation>
+    </message>
+    <message>
+        <source>Album: %1</source>
+        <comment>an album of photos and videos in the list of chats, a reply and a notification: %1 is what it holds, as &quot;5 photos&quot;</comment>
+        <translation>ألبوم: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n photo(s)</source>
+        <comment>what an album holds: how many photos</comment>
+        <translation>
+            <numerusform>%n صورة</numerusform>
+            <numerusform>صورة واحدة</numerusform>
+            <numerusform>صورتان</numerusform>
+            <numerusform>%n صور</numerusform>
+            <numerusform>%n صورة</numerusform>
+            <numerusform>%n صورة</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n video(s)</source>
+        <comment>what an album holds: how many videos</comment>
+        <translation>
+            <numerusform>%n فيديو</numerusform>
+            <numerusform>فيديو واحد</numerusform>
+            <numerusform>فيديوهان</numerusform>
+            <numerusform>%n فيديوهات</numerusform>
+            <numerusform>%n فيديو</numerusform>
+            <numerusform>%n فيديو</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <comment>what an album holds: %1 how many photos, %2 how many videos, as &quot;3 photos, 2 videos&quot;</comment>
+        <translation>%1، %2</translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <comment>dialog before photos go, over Send: %1 the album, as &quot;Album: 5 photos&quot;, %2 the size of all of it, as &quot;12.4 MB&quot;</comment>
+        <translation>%1، %2</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <comment>the viewer of an album, over the photo: %1 which one shows, %2 how many the album has</comment>
+        <translation>%1 من %2</translation>
+    </message>
+    <message>
+        <source>Download all</source>
+        <comment>menu of an album: accept every item still offered</comment>
+        <translation>تنزيل الكل</translation>
+    </message>
+    <message>
+        <source>Show all</source>
+        <comment>menu of an album of Khandaq Community: show every item that is on this computer already and waits for a click</comment>
+        <translation>عرض الكل</translation>
+    </message>
+    <message>
+        <source>Cancel sending</source>
+        <comment>menu of an album of ours: stop every item that still goes or waits to go</comment>
+        <translation>إلغاء الإرسال</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <comment>menu of an album: copy every item that is here into a folder</comment>
+        <translation>حفظ الكل</translation>
+    </message>
+    <message>
+        <source>Copy caption</source>
+        <comment>menu of an album: copy its words</comment>
+        <translation>نسخ التعليق</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <comment>dialog before photos go: the control on a photo or video that takes it out of what goes</comment>
+        <translation>إزالة</translation>
+    </message>
+    <message>
+        <source>Drag to change the order</source>
+        <comment>dialog before photos go: what the handle of a photo or video says to a screen reader and as a tooltip</comment>
+        <translation>اسحب لتغيير الترتيب</translation>
+    </message>
+    <message>
+        <source>Chosen: %1 of %2</source>
+        <comment>dialog before photos go, over them: %1 how many photos and videos are chosen, %2 the most an album takes</comment>
+        <translation>المحدد: %1 من %2</translation>
+    </message>
+    <message>
+        <source>Sending: %1 of %2, %3%</source>
+        <comment>over the bottom of an album of ours while it goes: %1 the items that went whole, %2 how many it has, %3 the share of its bytes that went, in percent</comment>
+        <translation>جارٍ الإرسال: %1 من %2، %3%</translation>
+    </message>
+    <message>
+        <source>Received: %1 of %2</source>
+        <comment>over the bottom of an album that comes: %1 the items here whole, %2 how many it has</comment>
+        <translation>تم الاستلام: %1 من %2</translation>
+    </message>
+    <message>
+        <source>Not sent: %1</source>
+        <comment>over the bottom of an album of ours: how many of its items were not sent; a tap on one sends it again</comment>
+        <translation>لم يُرسل: %1</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <comment>the viewer of an album: copy the photo or video shown into a folder</comment>
+        <translation>حفظ</translation>
     </message>
     <message>
         <source>via a relay</source>
@@ -4515,6 +6266,11 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>جارٍ فتح الملف الشخصي</translation>
     </message>
     <message>
+        <source>%1. %2</source>
+        <comment>sign-in: what a screen reader hears as the page comes; %1 the profile&apos;s name, %2 what the page says of it</comment>
+        <translation>%1. %2</translation>
+    </message>
+    <message>
         <source>Enter the password first.</source>
         <comment>sign-in: why Log in waits</comment>
         <translation>أدخل كلمة المرور أولًا.</translation>
@@ -4568,6 +6324,11 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>Delete this profile</source>
         <comment>sign-in: a choice of Forgot the password</comment>
         <translation>حذف هذا الملف الشخصي</translation>
+    </message>
+    <message>
+        <source>%1: the profile, its contacts and history are erased from this computer without its password. This cannot be undone. To erase it, hold Delete for 3 seconds.</source>
+        <comment>sign-in: Forgot the password, then Delete this profile; %1 is the name of the profile; Delete is the dialog button that deletes</comment>
+        <translation>%1: سيُمحى الملف الشخصي وجهات اتصاله وسجلّه من هذا الحاسوب دون كلمة المرور. لا يمكن التراجع عن ذلك. للمحو، اضغط مطولًا على «حذف» لمدة 3 ثوانٍ.</translation>
     </message>
     <message>
         <source>Wrong password. Check the keyboard language and Caps Lock.</source>
@@ -4714,6 +6475,1604 @@ Opening it can run a program on your computer. Links in messages come from other
         <comment>The verb of the import question for a profile file opened with the app, as on the phones</comment>
         <translation>نقل</translation>
     </message>
+    <message>
+        <source>Open menu for %1</source>
+        <comment>what a screen reader says for the name of a member in a line of a group nobody wrote, as &quot;Amina has joined the group&quot;: it opens the member&apos;s menu, as a click on it does; %1 is the name</comment>
+        <translation>فتح قائمة %1</translation>
+    </message>
+    <message>
+        <source>Who can write</source>
+        <comment>group dossier section: who may write in the group</comment>
+        <translation>من يمكنه الكتابة</translation>
+    </message>
+    <message>
+        <source>All members</source>
+        <comment>who may write in a group</comment>
+        <translation>كل الأعضاء</translation>
+    </message>
+    <message>
+        <source>Everyone except observers.</source>
+        <comment>who may write in a group: what All members means</comment>
+        <translation>الجميع ما عدا المراقبين.</translation>
+    </message>
+    <message>
+        <source>Moderators and founder</source>
+        <comment>who may write in a group</comment>
+        <translation>المشرفون والمؤسس</translation>
+    </message>
+    <message>
+        <source>Founder only</source>
+        <comment>who may write in a group</comment>
+        <translation>المؤسس فقط</translation>
+    </message>
+    <message>
+        <source>Only the founder and moderators change the name</source>
+        <comment>group dossier: the founder&apos;s switch</comment>
+        <translation>لا يغيّر الاسمَ إلا المؤسس والمشرفون</translation>
+    </message>
+    <message>
+        <source>Only the founder and moderators change the topic</source>
+        <comment>dossier of Khandaq Community, which keeps its name: the founder&apos;s switch</comment>
+        <translation>لا يغيّر الموضوع إلا المؤسس والمشرفون</translation>
+    </message>
+    <message>
+        <source>Group password</source>
+        <comment>group dossier section, and the field of joining by key</comment>
+        <translation>كلمة مرور المجموعة</translation>
+    </message>
+    <message>
+        <source>Set</source>
+        <comment>group dossier: the group has a password</comment>
+        <translation>مُعيّنة</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <comment>group dossier: the group has no password</comment>
+        <translation>لا توجد</translation>
+    </message>
+    <message>
+        <source>New members will need the password. Those already in the group stay in it.</source>
+        <comment>group dossier: under the password field</comment>
+        <translation>سيحتاج الأعضاء الجدد إلى كلمة المرور، ومن في المجموعة الآن يبقى فيها.</translation>
+    </message>
+    <message>
+        <source>Password is too long.</source>
+        <comment>group password, under the field</comment>
+        <translation>كلمة المرور طويلة جدا.</translation>
+    </message>
+    <message>
+        <source>Member limit</source>
+        <comment>group dossier section: how many can be in the group</comment>
+        <translation>حد الأعضاء</translation>
+    </message>
+    <message>
+        <source>The group is full: new members cannot join until the limit is raised.</source>
+        <comment>group dossier: under the member limit</comment>
+        <translation>المجموعة ممتلئة: لن ينضم أعضاء جدد حتى يُرفع الحد.</translation>
+    </message>
+    <message>
+        <source>The limit is a number from 1 to 65,535.</source>
+        <comment>group dossier: under the member limit when it is no such number</comment>
+        <translation>الحد رقم من 1 إلى 65535.</translation>
+    </message>
+    <message>
+        <source>The group&apos;s founder changes this.</source>
+        <comment>group dossier: under the settings a member sees</comment>
+        <translation>يغيّر هذا مؤسس المجموعة.</translation>
+    </message>
+    <message>
+        <source>This device is not in the group now, so its settings cannot change here.</source>
+        <comment>group dossier: why the founder&apos;s settings wait</comment>
+        <translation>هذا الجهاز ليس في المجموعة الآن، لذا لا يمكن تغيير إعداداتها هنا.</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <comment>toast after a change of the group password or the member limit</comment>
+        <translation>تم الحفظ</translation>
+    </message>
+    <message>
+        <source>History for new members</source>
+        <comment>group dossier section of the founder: whether those who join get earlier messages</comment>
+        <translation>السجل للأعضاء الجدد</translation>
+    </message>
+    <message>
+        <source>Visible</source>
+        <comment>History for new members: the founder lets them get earlier messages</comment>
+        <translation>مرئي</translation>
+    </message>
+    <message>
+        <source>Hidden</source>
+        <comment>History for new members: the founder keeps earlier messages from them</comment>
+        <translation>مخفي</translation>
+    </message>
+    <message>
+        <source>New members get up to %1 messages of the last %2 days from a member who is online.</source>
+        <comment>History for new members, under Visible: %1 is 500 messages, %2 is 7 days; the words are written for those numbers</comment>
+        <translation>يحصل الأعضاء الجدد على ما يصل إلى %1 رسالة من آخر %2 أيام من عضو متصل.</translation>
+    </message>
+    <message>
+        <source>New members get only the messages of about the last 2 hours.</source>
+        <comment>History for new members, under Hidden, in a group anyone with its key joins</comment>
+        <translation>يحصل الأعضاء الجدد على رسائل آخر ساعتين تقريبًا فقط.</translation>
+    </message>
+    <message>
+        <source>New members get no earlier messages.</source>
+        <comment>History for new members, under Hidden, in a group by invitation only</comment>
+        <translation>لا يحصل الأعضاء الجدد على الرسائل السابقة.</translation>
+    </message>
+    <message>
+        <source>Preview only: the picture was sent before you joined.</source>
+        <comment>a picture of a group that a new member got small, as a preview: said by its entry to a screen reader and shown in its viewer</comment>
+        <translation>معاينة فقط: أُرسلت الصورة قبل انضمامك.</translation>
+    </message>
+    <message>
+        <source>Invalid group password.</source>
+        <comment>why the members of a group do not let us in</comment>
+        <translation>كلمة مرور المجموعة غير صحيحة.</translation>
+    </message>
+    <message>
+        <source>This group is full. The peer limit has been reached.</source>
+        <comment>why the members of a group do not let us in</comment>
+        <translation>المجموعة ممتلئة. تم بلوغ الحد الأقصى للأعضاء.</translation>
+    </message>
+    <message>
+        <source>Enter password</source>
+        <comment>button after a wrong group password: opens joining by key on its password field</comment>
+        <translation>إدخال كلمة المرور</translation>
+    </message>
+    <message>
+        <source>If the founder set one</source>
+        <comment>join by key: placeholder of the password</comment>
+        <translation>إن عيّنها المؤسس</translation>
+    </message>
+    <message>
+        <source>Leave it empty if the group has none.</source>
+        <comment>join by key: under the password</comment>
+        <translation>اتركه فارغًا إن لم تكن للمجموعة كلمة مرور.</translation>
+    </message>
+    <message>
+        <source>The members of this group did not take the password. With the right one you join it as a new member.</source>
+        <comment>join by key: the key is of a group in the list that refused our password</comment>
+        <translation>لم يقبل أعضاء هذه المجموعة كلمة المرور. بكلمة المرور الصحيحة تنضم إليها عضوًا جديدًا.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t change the group&apos;s settings</source>
+        <comment>title of the error when the group refused a change of its password, its member limit, who writes or who renames it</comment>
+        <translation>تعذّر تغيير إعدادات المجموعة</translation>
+    </message>
+    <message>
+        <source>History</source>
+        <comment>group dossier section: the history of the group on this device</comment>
+        <translation>السجل</translation>
+    </message>
+    <message>
+        <source>Remove service messages: %1</source>
+        <comment>group dossier button; %1 is how many there are</comment>
+        <translation>حذف رسائل النظام: %1</translation>
+    </message>
+    <message>
+        <source>Remove the service messages of this group?</source>
+        <comment>question before they are removed</comment>
+        <translation>حذف رسائل النظام في هذه المجموعة؟</translation>
+    </message>
+    <message>
+        <source>Notes about joins, leaves and changes of the group are removed from this device.</source>
+        <comment>what removing the service messages of a group does</comment>
+        <translation>تُحذف من هذا الجهاز ملاحظات الانضمام والمغادرة وتغييرات المجموعة.</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <comment>the verb of the question before the service messages of a group are removed</comment>
+        <translation>حذف</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <comment>group dossier button, and the verb of its question</comment>
+        <translation>مسح السجل</translation>
+    </message>
+    <message>
+        <source>Clear the history of this group?</source>
+        <comment>question before the history of a group is cleared</comment>
+        <translation>مسح سجل هذه المجموعة؟</translation>
+    </message>
+    <message>
+        <source>The messages are removed from this device only; the members keep theirs. The files you saved stay on the disk.</source>
+        <comment>what clearing the history of a group does</comment>
+        <translation>تُحذف الرسائل من هذا الجهاز فقط، وتبقى لدى الأعضاء. تبقى الملفات المحفوظة على القرص.</translation>
+    </message>
+    <message>
+        <source>Only on this device.</source>
+        <comment>group dossier: under Clear history</comment>
+        <translation>على هذا الجهاز فقط.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t clear the history</source>
+        <comment>title of the error when the history of a group could not be cleared</comment>
+        <translation>تعذّر مسح السجل</translation>
+    </message>
+    <message>
+        <source>Scan QR</source>
+        <comment>New contact and joining a group by its key: button; opens the menu of where the code is</comment>
+        <translation>مسح رمز QR</translation>
+    </message>
+    <message>
+        <source>QR from a picture</source>
+        <comment>QR menu, and the title of the file dialog</comment>
+        <translation>رمز QR من صورة</translation>
+    </message>
+    <message>
+        <source>QR from the clipboard</source>
+        <comment>QR menu</comment>
+        <translation>رمز QR من الحافظة</translation>
+    </message>
+    <message>
+        <source>QR from the screen</source>
+        <comment>QR menu: a part of the screen is selected</comment>
+        <translation>رمز QR من الشاشة</translation>
+    </message>
+    <message>
+        <source>Reading the picture</source>
+        <comment>under the field while a picture is searched for a QR code</comment>
+        <translation>جارٍ قراءة الصورة</translation>
+    </message>
+    <message>
+        <source>There is no ID in this QR code.</source>
+        <comment>the QR code of the picture is not of Khandaq</comment>
+        <translation>لا يوجد معرّف في رمز QR هذا.</translation>
+    </message>
+    <message>
+        <source>No QR code found in this image.</source>
+        <comment>the picture has no QR code</comment>
+        <translation>لم يتم العثور على رمز QR في هذه الصورة.</translation>
+    </message>
+    <message>
+        <source>There is no picture in the clipboard.</source>
+        <comment>QR from the clipboard</comment>
+        <translation>لا توجد صورة في الحافظة.</translation>
+    </message>
+    <message>
+        <source>The picture could not be read.</source>
+        <comment>QR from a picture</comment>
+        <translation>تعذّرت قراءة الصورة.</translation>
+    </message>
+    <message>
+        <source>The picture is too large.</source>
+        <comment>QR from a picture: it has too many pixels, or the file is too long</comment>
+        <translation>الصورة كبيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <comment>the Edit menu of macOS: takes back the last change of the field that has the focus</comment>
+        <translation>تراجع</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <comment>the Edit menu of macOS: makes the change taken back again</comment>
+        <translation>إعادة</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <comment>the Edit menu of macOS: moves the selected text to the clipboard</comment>
+        <translation>قص</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <comment>the Edit menu of macOS: copies what is selected</comment>
+        <translation>نسخ</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <comment>the Edit menu of macOS: puts the clipboard into the field that has the focus</comment>
+        <translation>لصق</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <comment>the Edit menu of macOS: selects everything in the field or the conversation that has the focus</comment>
+        <translation>تحديد الكل</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <comment>dossier, Notifications: the chat notifies as usual (the phones&apos; value of the Notifications row)</comment>
+        <translation>مفعّلة</translation>
+    </message>
+    <message>
+        <source>Sound off</source>
+        <comment>dossier, Notifications: the chat notifies without a sound (its own sound is No sound)</comment>
+        <translation>بلا صوت</translation>
+    </message>
+    <message>
+        <source>Muted until %1</source>
+        <comment>dossier, Notifications: the chat is muted until %1, a clock time today or a date with a time</comment>
+        <translation>مكتومة حتى %1</translation>
+    </message>
+    <message>
+        <source>Muted</source>
+        <comment>dossier, Notifications: the chat is muted for good</comment>
+        <translation>مكتومة</translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <comment>group conversation: %1 wrote the message, %2 is their role (founder or moderator)</comment>
+        <translation>%1، %2</translation>
+    </message>
+    <message>
+        <source>Chat windows</source>
+        <comment>Settings, Startup and window: group of the app&apos;s own windows of chats (Chats in a separate window, A window for each chat), not the operating system</comment>
+        <translation>النوافذ</translation>
+    </message>
+    <message>
+        <source>Record a video message</source>
+        <comment>the button at the end of the message field when it is switched to the camera: its name</comment>
+        <translation>تسجيل رسالة فيديو</translation>
+    </message>
+    <message>
+        <source>Switch to video messages</source>
+        <comment>the button at the end of the message field: its menu, and what a click does while it shows the microphone</comment>
+        <translation>التبديل إلى رسائل الفيديو</translation>
+    </message>
+    <message>
+        <source>Switch to voice messages</source>
+        <comment>the button at the end of the message field: its menu, and what a click does while it shows the camera</comment>
+        <translation>التبديل إلى الرسائل الصوتية</translation>
+    </message>
+    <message>
+        <source>Hold to record. Click to switch between voice and video messages.</source>
+        <comment>the tooltip of the button at the end of the message field, and a note shown once, the first time a click switches it</comment>
+        <translation>اضغط مع الاستمرار للتسجيل. انقر للتبديل بين الرسائل الصوتية ورسائل الفيديو.</translation>
+    </message>
+    <message>
+        <source>Slide to cancel</source>
+        <comment>in place of the message field while the button is held to record: moving the pointer to the start of the line cancels</comment>
+        <translation>اسحب للإلغاء</translation>
+    </message>
+    <message>
+        <source>Too short. Hold longer, or slide up to record hands-free.</source>
+        <comment>toast when the button was held to record for less than a second: nothing was sent</comment>
+        <translation>قصير جدًا. اضغط مع الاستمرار لمدة أطول، أو اسحب لأعلى للتسجيل دون إمساك الزر.</translation>
+    </message>
+    <message>
+        <source>Switch camera</source>
+        <comment>button under the video message being recorded: turns to another camera</comment>
+        <translation>تبديل الكاميرا</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <comment>button while a video message is recorded hands-free: ends it and shows it before it is sent</comment>
+        <translation>إيقاف</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <comment>the trash while a video message is recorded: drops it, nothing is sent</comment>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <comment>the trash while a recorded video message is shown before it is sent: drops it</comment>
+        <translation>حذف</translation>
+    </message>
+    <message>
+        <source>Khandaq needs the camera and the microphone to record a video message.</source>
+        <comment>dialog when the system refuses the camera or the microphone for a video message</comment>
+        <translation>يحتاج Khandaq إلى الكاميرا والميكروفون لتسجيل رسالة فيديو.</translation>
+    </message>
+    <message>
+        <source>The video message could not be recorded.</source>
+        <comment>toast when the camera gave no picture or the video message could not be written</comment>
+        <translation>تعذّر تسجيل رسالة الفيديو.</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <comment>Settings, Privacy, Lock: the button that makes the second space with a new ID, and the verb of its questions</comment>
+        <translation>إنشاء</translation>
+    </message>
+    <message>
+        <source>Create a second space</source>
+        <comment>Lock: title of the questions before the second space is made with a new ID</comment>
+        <translation>إنشاء مساحة ثانية</translation>
+    </message>
+    <message>
+        <source>Import a profile as the second space</source>
+        <comment>Lock: title of the questions and of the file dialog when the second space takes a profile file</comment>
+        <translation>استيراد ملف شخصي كمساحة ثانية</translation>
+    </message>
+    <message>
+        <source>This erases any other space on this device, with its chats, contacts, files and settings. Your current space is not touched.</source>
+        <comment>Lock: said every time before a second space is made, the format changes or the lock is turned off, whether a second space is there or not</comment>
+        <translation>سيؤدي هذا إلى مسح أي مساحة أخرى على هذا الجهاز، مع محادثاتها وجهات اتصالها وملفاتها وإعداداتها. لن تتأثر مساحتك الحالية.</translation>
+    </message>
+    <message>
+        <source>The second space is ready. Lock Khandaq and enter its PIN to open it. Its notifications are off until you turn them on there.</source>
+        <comment>Lock: once the second space is made and its recovery key shown</comment>
+        <translation>المساحة الثانية جاهزة. اقفل Khandaq وأدخل رمز PIN الخاص بها لفتحها. إشعاراتها متوقفة حتى تشغّلها من داخلها.</translation>
+    </message>
+    <message>
+        <source>This is the profile open now. The second space needs an account of its own.</source>
+        <comment>Lock: a profile file refused for the second space, as it holds the ID of the profile open now</comment>
+        <translation>هذا هو الملف الشخصي المفتوح الآن. تحتاج المساحة الثانية إلى حساب خاص بها.</translation>
+    </message>
+    <message>
+        <source>Delete this space</source>
+        <comment>Settings, Privacy, Lock, in the second space: the row that deletes it, and the title of its question</comment>
+        <translation>حذف هذه المساحة</translation>
+    </message>
+    <message>
+        <source>Its account, chats, contacts, files and settings, its PIN and its recovery key are erased from this device. This cannot be undone.</source>
+        <comment>Lock, in the second space: under Delete this space, and in its question</comment>
+        <translation>يُمسح من هذا الجهاز حسابها ومحادثاتها وجهات اتصالها وملفاتها وإعداداتها ورمز PIN الخاص بها ومفتاح استردادها. لا يمكن التراجع عن ذلك.</translation>
+    </message>
+    <message>
+        <source>This space could not be opened</source>
+        <comment>Lock: its PIN was right, and its files did not open</comment>
+        <translation>تعذّر فتح هذه المساحة</translation>
+    </message>
+    <message>
+        <source>Its files on this device are damaged or missing.</source>
+        <comment>Lock: under This space could not be opened</comment>
+        <translation>ملفاتها على هذا الجهاز تالفة أو مفقودة.</translation>
+    </message>
+    <message>
+        <source>Settings of this computer (language, sounds, window, devices, network) changed here last only until you lock this space.</source>
+        <comment>Settings, in the second space only: under the title of each section; its own settings are kept, those of the computer are not</comment>
+        <translation>إعدادات هذا الحاسوب (اللغة والأصوات والنافذة والأجهزة والشبكة) التي تُغيَّر هنا تبقى سارية حتى تقفل هذه المساحة فقط.</translation>
+    </message>
+    <message>
+        <source>Export appearance</source>
+        <comment>Settings, Appearance: the row above Restore default appearance, the title of its page and of the code of the appearance</comment>
+        <translation>تصدير المظهر</translation>
+    </message>
+    <message>
+        <source>Import appearance</source>
+        <comment>Settings, Appearance: the row under Export appearance, and the title of its page</comment>
+        <translation>استيراد المظهر</translation>
+    </message>
+    <message>
+        <source>Include my photo (%1)</source>
+        <comment>Export appearance: switch, off each time; %1 is the size of the photo of the chat wallpaper, as 154 KB</comment>
+        <translation>تضمين صورتي (%1)</translation>
+    </message>
+    <message>
+        <source>Save as a file</source>
+        <comment>Export appearance: saves the appearance to a file</comment>
+        <translation>حفظ كملف</translation>
+    </message>
+    <message>
+        <source>Show code</source>
+        <comment>Export appearance: shows the QR code of the appearance, for a phone to scan</comment>
+        <translation>عرض الرمز</translation>
+    </message>
+    <message>
+        <source>This appearance is too large for a code. Export it as a file.</source>
+        <comment>Export appearance: in place of Show code when the appearance does not fit in a QR code</comment>
+        <translation>هذا المظهر أكبر من أن يتسع في رمز. صدّره كملف.</translation>
+    </message>
+    <message>
+        <source>Khandaq appearance (*.khandaq-appearance)</source>
+        <comment>Export appearance: the file type of the save dialog; keep (*.khandaq-appearance)</comment>
+        <translation>مظهر Khandaq (*.khandaq-appearance)</translation>
+    </message>
+    <message>
+        <source>Appearance exported</source>
+        <comment>Export appearance: toast once the file is saved</comment>
+        <translation>تم تصدير المظهر</translation>
+    </message>
+    <message>
+        <source>Paste a link</source>
+        <comment>Import appearance: the field for a link of an appearance, with Import beside it</comment>
+        <translation>لصق رابط</translation>
+    </message>
+    <message>
+        <source>Apply replaces your theme, colours, wallpaper and text settings. Wallpapers of single chats stay.</source>
+        <comment>Import appearance: under the preview of the appearance, before Apply</comment>
+        <translation>يستبدل «تطبيق» السمة والألوان والخلفية وإعدادات النص. تبقى خلفيات الدردشات المنفردة.</translation>
+    </message>
+    <message>
+        <source>The photo is not included: your wallpaper stays as it is.</source>
+        <comment>Import appearance: under the preview when the appearance came without its photo</comment>
+        <translation>الصورة غير مضمّنة: تبقى خلفيتك كما هي.</translation>
+    </message>
+    <message>
+        <source>This file is too large to be a Khandaq appearance.</source>
+        <comment>Import appearance: a file refused for its size</comment>
+        <translation>هذا الملف أكبر من أن يكون مظهرًا لـ Khandaq.</translation>
+    </message>
+    <message>
+        <source>This is not a Khandaq appearance file.</source>
+        <comment>Import appearance: a file of something else</comment>
+        <translation>هذا ليس ملف مظهر Khandaq.</translation>
+    </message>
+    <message>
+        <source>This appearance is damaged and cannot be imported.</source>
+        <comment>Import appearance: a file that is broken or holds a value out of its range</comment>
+        <translation>هذا المظهر تالف ولا يمكن استيراده.</translation>
+    </message>
+    <message>
+        <source>This appearance was made by a newer Khandaq. Update the app to import it.</source>
+        <comment>Import appearance: a file of a newer version, or with a theme or pattern this version does not have</comment>
+        <translation>صُنع هذا المظهر في إصدار أحدث من Khandaq. حدّث التطبيق لاستيراده.</translation>
+    </message>
+    <message>
+        <source>The photo in this file could not be opened.</source>
+        <comment>Import appearance: the photo of the chat wallpaper in the file does not open</comment>
+        <translation>تعذّر فتح الصورة في هذا الملف.</translation>
+    </message>
+    <message>
+        <source>Select</source>
+        <comment>menu action on a chat of the list: starts choosing chats with it, to delete them together; a click chooses more, Esc ends</comment>
+        <translation>تحديد</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <comment>over the chat list while chats are chosen: how many are chosen</comment>
+        <translation>المحدد: %1</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <comment>a button over the chat list while chats are chosen: asks, then deletes them</comment>
+        <translation>حذف</translation>
+    </message>
+    <message>
+        <source>Delete selected chats (%1)?</source>
+        <comment>question before the chats chosen in the list are deleted: %1 how many</comment>
+        <translation>حذف المحادثات المحددة (%1)؟</translation>
+    </message>
+    <message>
+        <source>The conversations will be deleted from this device, and you will leave the selected groups.</source>
+        <comment>what deleting the chats chosen in the list does</comment>
+        <translation>ستُحذف المحادثات من هذا الجهاز، وستغادر المجموعات المحددة.</translation>
+    </message>
+    <message>
+        <source>%1 couldn&apos;t be cleaned of its location, device and dates. As a file, it goes with them.</source>
+        <comment>why a photo or a video did not go as one: %1 the file name; the location, the device and the dates its camera wrote in it could not be taken out, and the dialog offers to send it as a file, as it is</comment>
+        <translation>تعذّر حذف الموقع والجهاز والتواريخ من %1. إذا أُرسل كملف فسيُرسل معها.</translation>
+    </message>
+    <message>
+        <source>Send as files</source>
+        <comment>dialog before files go, when a photo or a video is among two or more files: the button between Add more and Send that sends every file as it is, a photo or a video with the location, the device and the dates its camera wrote in it; Send sends photos and videos without them</comment>
+        <translation>إرسال كملفات</translation>
+    </message>
+    <message>
+        <source>Send as a file</source>
+        <comment>the same button for one file; and the button that sends as a file, as it is, a photo or a video that could not be cleaned of its location, device and dates</comment>
+        <translation>إرسال كملف</translation>
+    </message>
+    <message>
+        <source>The download stopped when Khandaq was closed.</source>
+        <comment>file entry of theirs that was under way as the app closed</comment>
+        <translation>توقّف التنزيل عند إغلاق Khandaq.</translation>
+    </message>
+    <message>
+        <source>Send a message</source>
+        <comment>link card: opens the chat with a contact</comment>
+        <translation>إرسال رسالة</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t edit photo</source>
+        <comment>toast when the photo chosen to be edited before it goes could not be read, or its edit could not be written</comment>
+        <translation>تعذر تعديل الصورة</translation>
+    </message>
+    <message>
+        <source>Crop</source>
+        <comment>the editor of a photo before it goes: what a screen reader says for the photo with its frame, which the arrow keys move</comment>
+        <translation>قص</translation>
+    </message>
+    <message>
+        <source>Original</source>
+        <comment>the editor of a photo before it goes: the frame held to the photo&apos;s own proportions, beside 1:1, 4:3 and 16:9</comment>
+        <translation>الأصلي</translation>
+    </message>
+    <message>
+        <source>Rotate</source>
+        <comment>the editor of a photo before it goes: turns the photo a quarter to the left</comment>
+        <translation>تدوير</translation>
+    </message>
+    <message>
+        <source>Set back</source>
+        <comment>the editor of a photo before it goes: takes back every crop and turn, the photo as it was chosen</comment>
+        <translation>إرجاع</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <comment>the editor of a photo before it goes: closes it and keeps the photo as it was before it opened</comment>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <comment>the editor of a photo before it goes: closes it, and the photo goes cropped and turned so</comment>
+        <translation>تم</translation>
+    </message>
+    <message>
+        <source>Next voice message</source>
+        <comment>what a screen reader says when the next voice note of the conversation starts by itself, the one before having played to its end</comment>
+        <translation>الرسالة الصوتية التالية</translation>
+    </message>
+    <message>
+        <source>Next video message</source>
+        <comment>what a screen reader says when the next video message (a circle) of the conversation starts by itself, the one before having played to its end</comment>
+        <translation>رسالة الفيديو التالية</translation>
+    </message>
+    <message>
+        <source>Play</source>
+        <comment>the viewer of a video: the button that plays it</comment>
+        <translation>تشغيل</translation>
+    </message>
+    <message>
+        <source>Pause</source>
+        <comment>the viewer of a video: the button that pauses it</comment>
+        <translation>إيقاف مؤقت</translation>
+    </message>
+    <message>
+        <source>Mute the sound</source>
+        <comment>the viewer of a video: the button that turns its sound off</comment>
+        <translation>كتم الصوت</translation>
+    </message>
+    <message>
+        <source>Unmute the sound</source>
+        <comment>the viewer of a video: the button that turns its sound back on</comment>
+        <translation>إلغاء كتم الصوت</translation>
+    </message>
+    <message>
+        <source>Volume</source>
+        <comment>the viewer of a video: the slider of its loudness</comment>
+        <translation>الصوت</translation>
+    </message>
+    <message>
+        <source>Playback position</source>
+        <comment>the viewer of a video: what a screen reader calls the bar of where it stands</comment>
+        <translation>موضع التشغيل</translation>
+    </message>
+    <message>
+        <source>More</source>
+        <comment>the viewer of a video: the button of its menu</comment>
+        <translation>المزيد</translation>
+    </message>
+    <message>
+        <source>Open in another app</source>
+        <comment>the viewer of a video: its menu, plays the file in the player of the system</comment>
+        <translation>فتح في تطبيق آخر</translation>
+    </message>
+    <message>
+        <source>Edit photo</source>
+        <comment>dialog before files go: the button on the line or the square of a photo that opens the menu of its editors, Crop and rotate and Draw and write</comment>
+        <translation>تعديل الصورة</translation>
+    </message>
+    <message>
+        <source>Crop and rotate</source>
+        <comment>the editor of a photo before it goes: its title, between Cancel and Done, and the item of the menu of Edit photo that opens it</comment>
+        <translation>قص وتدوير</translation>
+    </message>
+    <message>
+        <source>Draw and write</source>
+        <comment>the second editor of a photo before it goes: its title, between Cancel and Done, and the item of the menu of Edit photo that opens it</comment>
+        <translation>رسم وكتابة</translation>
+    </message>
+    <message>
+        <source>Photo</source>
+        <comment>Draw and write: what a screen reader says for the photo drawn on, where the arrow keys move the words put last</comment>
+        <translation>صورة</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <comment>Draw and write: closes it and keeps the photo as it was before it opened</comment>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <comment>Draw and write: closes it, and the photo goes with what was drawn and written on it</comment>
+        <translation>تم</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <comment>Draw and write: takes back the last line or words put on the photo</comment>
+        <translation>تراجع</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <comment>Draw and write: the button that puts words on the photo, asking for them first</comment>
+        <translation>نص</translation>
+    </message>
+    <message>
+        <source>Add text</source>
+        <comment>Draw and write: the title of the question that asks for the words to put on the photo</comment>
+        <translation>إضافة نص</translation>
+    </message>
+    <message>
+        <source>Type the words</source>
+        <comment>Draw and write: the placeholder of the field of Add text</comment>
+        <translation>اكتب النص</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <comment>Draw and write: puts the words typed in Add text in the middle of the photo</comment>
+        <translation>موافق</translation>
+    </message>
+    <message>
+        <source>White</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>أبيض</translation>
+    </message>
+    <message>
+        <source>Black</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>أسود</translation>
+    </message>
+    <message>
+        <source>Red</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>أحمر</translation>
+    </message>
+    <message>
+        <source>Yellow</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>أصفر</translation>
+    </message>
+    <message>
+        <source>Green</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>أخضر</translation>
+    </message>
+    <message>
+        <source>Blue</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>أزرق</translation>
+    </message>
+    <message>
+        <source>Export profile</source>
+        <comment>You, and Settings, Profile transfer: saves a copy of the profile file; also the title of the file dialog</comment>
+        <translation>تصدير الملف الشخصي</translation>
+    </message>
+    <message>
+        <source>Exact interface size</source>
+        <comment>Settings, Appearance: what a screen reader says for Exact size under Interface size, the size as a percentage in steps of 5</comment>
+        <translation>حجم الواجهة بالضبط</translation>
+    </message>
+    <message>
+        <source>While your status is Busy (My profile, Status) messages come without a sound, unless this is on.</source>
+        <comment>Settings, Notifications: under Sound while Busy</comment>
+        <translation>عندما تكون حالتك «مشغول» (ملفي الشخصي، الحالة) تصل الرسائل بلا صوت، ما لم يكن هذا مفعّلًا.</translation>
+    </message>
+    <message>
+        <source>Turned off, others don&apos;t see that you have read their messages.</source>
+        <comment>Settings, Privacy: under Send read receipts</comment>
+        <translation>عند الإيقاف لن يرى الآخرون أنك قرأت رسائلهم.</translation>
+    </message>
+    <message>
+        <source>Wrong PIN.</source>
+        <comment>Lock screen: after any wrong PIN, the same words</comment>
+        <translation>رمز PIN غير صحيح.</translation>
+    </message>
+    <message>
+        <source>Wrong password.</source>
+        <comment>Lock screen: after any wrong password, the same words</comment>
+        <translation>كلمة المرور غير صحيحة.</translation>
+    </message>
+    <message>
+        <source>App lock</source>
+        <comment>Settings, Privacy, Lock: the switch of the app lock</comment>
+        <translation>قفل التطبيق</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <comment>Settings, Privacy: the row that opens the page of the app lock, and the title of that page</comment>
+        <translation>القفل</translation>
+    </message>
+    <message>
+        <source>Lock timeout</source>
+        <comment>Settings, Privacy, Lock: the auto-lock interval</comment>
+        <translation>مهلة القفل</translation>
+    </message>
+    <message>
+        <source>After 1 minute</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 1 minute</comment>
+        <translation>بعد دقيقة</translation>
+    </message>
+    <message>
+        <source>After 5 minutes</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 5 minutes</comment>
+        <translation>بعد 5 دقائق</translation>
+    </message>
+    <message>
+        <source>After 15 minutes</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 15 minutes</comment>
+        <translation>بعد 15 دقيقة</translation>
+    </message>
+    <message>
+        <source>After 30 minutes</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 30 minutes</comment>
+        <translation>بعد 30 دقيقة</translation>
+    </message>
+    <message>
+        <source>After 1 hour</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 1 hour</comment>
+        <translation>بعد ساعة</translation>
+    </message>
+    <message>
+        <source>After ten wrong tries in a row, everything Khandaq keeps on this computer is erased.</source>
+        <comment>Settings, Privacy, Lock: under the switch</comment>
+        <translation>بعد عشر محاولات خاطئة متتالية يُمسح كل ما يحفظه Khandaq على هذا الحاسوب.</translation>
+    </message>
+    <message>
+        <source>Set a PIN</source>
+        <comment>Lock: the question that sets a lock, which starts at a PIN of 6 digits</comment>
+        <translation>تعيين رمز PIN</translation>
+    </message>
+    <message>
+        <source>Repeat the PIN</source>
+        <comment>Lock: the field that repeats a new PIN</comment>
+        <translation>أعد إدخال رمز PIN</translation>
+    </message>
+    <message>
+        <source>Repeat the password</source>
+        <comment>Lock: the field that repeats a new lock password</comment>
+        <translation>أعد إدخال كلمة المرور</translation>
+    </message>
+    <message>
+        <source>The PINs do not match. Set it again.</source>
+        <comment>Lock: the new PIN and its repetition differ</comment>
+        <translation>رمزا PIN غير متطابقين. عيّنه من جديد.</translation>
+    </message>
+    <message>
+        <source>The passwords do not match. Set it again.</source>
+        <comment>Lock: the new lock password and its repetition differ</comment>
+        <translation>كلمتا المرور غير متطابقتين. عيّنها من جديد.</translation>
+    </message>
+    <message>
+        <source>Enter the current PIN</source>
+        <comment>Lock: the field of the PIN in force, asked before a change</comment>
+        <translation>أدخل رمز PIN الحالي</translation>
+    </message>
+    <message>
+        <source>Enter the current password</source>
+        <comment>Lock: the field of the lock password in force, asked before a change</comment>
+        <translation>أدخل كلمة المرور الحالية</translation>
+    </message>
+    <message>
+        <source>Create a second space</source>
+        <comment>Settings, Privacy, Lock: the row of the second space, a separate account behind a PIN of its own on the same lock screen</comment>
+        <translation>إنشاء مساحة ثانية</translation>
+    </message>
+    <message>
+        <source>Its own chats, contacts and Khandaq ID, opened by its own PIN on the same lock screen.</source>
+        <comment>Settings, Privacy, Lock: under Create a second space</comment>
+        <translation>محادثاتها وجهات اتصالها ومعرّف Khandaq الخاص بها، ويفتحها رمز PIN خاص بها على شاشة القفل نفسها.</translation>
+    </message>
+    <message>
+        <source>Its chats, contacts, files and settings are erased, and Khandaq returns to your other space, locked.</source>
+        <comment>Settings, Privacy, Lock, in the second space: under Delete this space</comment>
+        <translation>تُمسح محادثاتها وجهات اتصالها وملفاتها وإعداداتها، ويعود Khandaq إلى مساحتك الأخرى مقفلًا.</translation>
+    </message>
+    <message>
+        <source>Import profile</source>
+        <comment>Settings, Profile transfer: opens a profile from a file; also the title of the file dialog</comment>
+        <translation>استيراد ملف شخصي</translation>
+    </message>
+    <message>
+        <source>Connect through your own proxy</source>
+        <comment>Settings, Network: the switch of a proxy the person runs; its type, address and port show under it while it is on</comment>
+        <translation>الاتصال عبر وكيلك الخاص</translation>
+    </message>
+    <message>
+        <source>Proxy type</source>
+        <comment>Settings, Network: the kind of the proxy, SOCKS5 or HTTP, under Connect through your own proxy</comment>
+        <translation>نوع الوكيل</translation>
+    </message>
+    <message>
+        <source>Log for support</source>
+        <comment>Settings, Network: group of the log support asks for</comment>
+        <translation>سجل للدعم الفني</translation>
+    </message>
+    <message>
+        <source>Check for updates automatically</source>
+        <comment>Settings, About: switch</comment>
+        <translation>التحقق من التحديثات تلقائيًا</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <comment>Settings, About: the row and its button that check for a newer version at once</comment>
+        <translation>التحقق من وجود تحديثات</translation>
+    </message>
+    <message>
+        <source>Join with a password</source>
+        <comment>group invitation card button, and the title over its field: joins the group with the password the founder set</comment>
+        <translation>الانضمام بكلمة مرور</translation>
+    </message>
+    <message>
+        <source>If the group does not open, ask %1 to invite you again.</source>
+        <comment>under the field of a group, and under Group password in its dossier, while it is joined again with a password and waits for an invitation: %1 is the contact whose invitation was taken</comment>
+        <translation>إن لم تُفتح المجموعة، فاطلب من %1 أن يدعوك من جديد.</translation>
+    </message>
+    <message>
+        <source>If the group does not open, ask a member to invite you again.</source>
+        <comment>under the field of a group, and under Group password in its dossier, while it is joined again with a password and waits for an invitation, when no contact can be named</comment>
+        <translation>إن لم تُفتح المجموعة، فاطلب من أحد الأعضاء أن يدعوك من جديد.</translation>
+    </message>
+    <message>
+        <source>Remove the password</source>
+        <comment>group dossier: the founder&apos;s button under the password field; the group has no password then</comment>
+        <translation>إزالة كلمة المرور</translation>
+    </message>
+    <message>
+        <source>You join the group again as a new member: its history stays on this device, your role in it does not.</source>
+        <comment>Enter password in a group this device was in: what joining it again with another password does</comment>
+        <translation>ستنضم إلى المجموعة من جديد كعضو جديد: يبقى السجل على هذا الجهاز، أما دورك في المجموعة فلا يبقى.</translation>
+    </message>
+    <message>
+        <source>sent</source>
+        <comment>under the menu of a message of yours, after one check: it left this device and no receipt came yet</comment>
+        <translation>أُرسلت</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <comment>the paper clip&apos;s menu: opens the system dialog, where one file or several are chosen, an audio file too</comment>
+        <translation>ملف</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <comment>the paper clip&apos;s menu: takes a picture of the screen to send</comment>
+        <translation>لقطة شاشة</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <comment>the paper clip&apos;s menu: takes a photo or records a video with the camera of calls; the title of its window too</comment>
+        <translation>الكاميرا</translation>
+    </message>
+    <message>
+        <source>Photo</source>
+        <comment>the camera of the paper clip&apos;s menu: the choice that takes a photo, and the shutter&apos;s words then</comment>
+        <translation>صورة</translation>
+    </message>
+    <message>
+        <source>Video</source>
+        <comment>the camera of the paper clip&apos;s menu: the choice that records a video, and the shutter&apos;s words then</comment>
+        <translation>فيديو</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <comment>the camera of the paper clip&apos;s menu: the shutter while a video records; it ends it and the video waits over the field</comment>
+        <translation>إيقاف</translation>
+    </message>
+    <message>
+        <source>Camera access is disabled. Allow camera access in Settings to use this feature.</source>
+        <comment>the system refuses the camera for Camera of the paper clip&apos;s menu; Open Settings follows</comment>
+        <translation>الوصول إلى الكاميرا معطل. اسمح بالوصول إلى الكاميرا من الإعدادات لاستخدام هذه الميزة.</translation>
+    </message>
+    <message>
+        <source>Microphone access is disabled. Allow microphone access in Settings to use this feature.</source>
+        <comment>the system refuses the microphone as a video of the paper clip&apos;s camera starts; Open Settings follows</comment>
+        <translation>الوصول إلى الميكروفون معطل. اسمح بالميكروفون في الإعدادات لاستخدام هذه الميزة.</translation>
+    </message>
+    <message>
+        <source>Could not prepare video for sending.</source>
+        <comment>the camera of the paper clip&apos;s menu: the video could not be recorded or written</comment>
+        <translation>تعذر تحضير الفيديو للإرسال.</translation>
+    </message>
+    <message>
+        <source>Info</source>
+        <comment>the menu of a chat&apos;s row: opens the chat with its dossier</comment>
+        <translation>معلومات</translation>
+    </message>
+    <message>
+        <source>Delete the chat?</source>
+        <comment>the question of Delete in the menu of a person&apos;s row and of Saved Messages</comment>
+        <translation>حذف المحادثة؟</translation>
+    </message>
+    <message>
+        <source>The conversation will be deleted from this device; the contact stays.</source>
+        <comment>under Delete the chat? of a person&apos;s row</comment>
+        <translation>ستُحذف المحادثة من هذا الجهاز، وتبقى جهة الاتصال.</translation>
+    </message>
+    <message>
+        <source>Delete %1?</source>
+        <comment>the question of Delete in the menu of a group&apos;s row; %1 the group&apos;s name</comment>
+        <translation>حذف %1؟</translation>
+    </message>
+    <message>
+        <source>The group, its messages and its files are deleted from this device. If you are still in the group, you leave it.</source>
+        <comment>under the question of Delete of a group&apos;s row</comment>
+        <translation>تُحذف المجموعة ورسائلها وملفاتها من هذا الجهاز. وإن كنت ما زلت فيها فستغادرها.</translation>
+    </message>
+    <message>
+        <source>More</source>
+        <comment>the menu of a message: the button at the end of the quick reactions that opens every emoji, as a screen reader names it</comment>
+        <translation>المزيد</translation>
+    </message>
+    <message>
+        <source>Emoji</source>
+        <comment>the menu of a message: the list of every emoji a reaction may be, as a screen reader names it</comment>
+        <translation>الرموز التعبيرية</translation>
+    </message>
+    <message>
+        <source>An encrypted backup carries the whole profile with its chats and files, under a password you choose. The .tox file carries only your ID and contacts, for moving to another Tox app.</source>
+        <comment>Export profile: the line under its title, before the two ways to export</comment>
+        <translation>تنقل النسخة الاحتياطية المشفرة الملف الشخصي كله مع محادثاته وملفاته، وتحميها كلمة مرور تختارها. أما ملف ‎.tox فينقل معرّفك وجهات اتصالك فقط، للانتقال إلى تطبيق Tox آخر.</translation>
+    </message>
+    <message>
+        <source>Make an encrypted backup</source>
+        <comment>Export profile: the main button, opens the sheet of the backup</comment>
+        <translation>إنشاء نسخة احتياطية مشفرة</translation>
+    </message>
+    <message>
+        <source>Export the .tox file</source>
+        <comment>Export profile: the button under the backup, saves the profile file for another Tox app; keep .tox</comment>
+        <translation>تصدير ملف ‎.tox</translation>
+    </message>
+    <message>
+        <source>Encrypted backup</source>
+        <comment>the sheet of a backup: its title; also the title of what went wrong with one</comment>
+        <translation>نسخة احتياطية مشفرة</translation>
+    </message>
+    <message>
+        <source>This password protects the whole profile: messages, media and identity. If you lose it, the backup cannot be opened; there is no recovery.</source>
+        <comment>the sheet of a backup: said before the password is chosen</comment>
+        <translation>تحمي كلمة المرور هذه ملفك الشخصي بالكامل: الرسائل والوسائط والهوية. إذا فقدتها فلن يمكن فتح النسخة الاحتياطية، ولا توجد طريقة لاستعادتها.</translation>
+    </message>
+    <message>
+        <source>Backup password</source>
+        <comment>the sheet of a backup, and restoring one: the placeholder of the password field</comment>
+        <translation>كلمة مرور النسخة الاحتياطية</translation>
+    </message>
+    <message>
+        <source>Repeat password</source>
+        <comment>the sheet of a backup: the placeholder of the field that repeats the password</comment>
+        <translation>تأكيد كلمة المرور</translation>
+    </message>
+    <message>
+        <source>Include files (%1)</source>
+        <comment>the sheet of a backup: a switch, on by default; %1 how large the files are, as 2.25 GB</comment>
+        <translation>تضمين الملفات (%1)</translation>
+    </message>
+    <message>
+        <source>Photos, videos, voice messages and files of every chat that are on this device.</source>
+        <comment>the sheet of a backup: what Include files takes</comment>
+        <translation>صور ومقاطع فيديو ورسائل صوتية وملفات كل محادثة موجودة على هذا الجهاز.</translation>
+    </message>
+    <message>
+        <source>Include my photos (%1)</source>
+        <comment>the sheet of a backup: a switch, off by default, for the photos of wallpapers; %1 how large they are, as 340 KB</comment>
+        <translation>تضمين صوري (%1)</translation>
+    </message>
+    <message>
+        <source>Choose where to save</source>
+        <comment>the sheet of a backup: the main button, opens the dialog where the file goes</comment>
+        <translation>اختيار مكان الحفظ</translation>
+    </message>
+    <message>
+        <source>Creating an encrypted backup</source>
+        <comment>while a backup is being made: the title over its bar</comment>
+        <translation>جاري إنشاء نسخة احتياطية مشفرة</translation>
+    </message>
+    <message>
+        <source>Backup created.</source>
+        <comment>a toast once the backup is saved</comment>
+        <translation>تم إنشاء النسخة الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>The backup was not made: there is not enough free space where it was to be saved.</source>
+        <comment>why a backup failed</comment>
+        <translation>لم تُنشأ النسخة الاحتياطية: لا توجد مساحة كافية في المكان الذي كانت ستُحفظ فيه.</translation>
+    </message>
+    <message>
+        <source>The backup was not made: the file could not be written there.</source>
+        <comment>why a backup failed</comment>
+        <translation>لم تُنشأ النسخة الاحتياطية: تعذّرت كتابة الملف هناك.</translation>
+    </message>
+    <message>
+        <source>Khandaq backup (*.kbk)</source>
+        <comment>the kind of file a backup is saved as, in the file dialog; keep (*.kbk)</comment>
+        <translation>نسخة احتياطية من Khandaq (*.kbk)</translation>
+    </message>
+    <message>
+        <source>Profile or backup (*.tox *.kbk)</source>
+        <comment>Import profile: the kind of file the file dialog shows first; keep (*.tox *.kbk)</comment>
+        <translation>ملف شخصي أو نسخة احتياطية (*.tox *.kbk)</translation>
+    </message>
+    <message>
+        <source>Restore backup</source>
+        <comment>restoring a backup: the title of the page that asks for its password</comment>
+        <translation>استعادة النسخة الاحتياطية</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <comment>restoring a backup: the main button under its password</comment>
+        <translation>فتح</translation>
+    </message>
+    <message>
+        <source>Restore this backup?</source>
+        <comment>restoring a backup: the title of the page that says what it holds</comment>
+        <translation>استعادة هذه النسخة الاحتياطية؟</translation>
+    </message>
+    <message>
+        <source>Made %1 on %2: %3, %4 (%5).</source>
+        <comment>restoring a backup: what it holds; %1 the day it was made, %2 Android, iPhone or a computer, %3 how many chats, %4 how many files, %5 their size</comment>
+        <translation>أُنشئت في %1 على %2: %3، %4 (%5).</translation>
+    </message>
+    <message>
+        <source>It comes as a profile of its own; the profiles here stay.</source>
+        <comment>restoring a backup: after what it holds, when it is added beside the profiles of this device</comment>
+        <translation>تُضاف كملف شخصي مستقل؛ وتبقى الملفات الشخصية الموجودة هنا.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chat(s)</source>
+        <comment>restoring a backup: how many chats it holds, in the line of what it holds</comment>
+        <translation>
+            <numerusform>%n محادثة</numerusform>
+            <numerusform>محادثة واحدة</numerusform>
+            <numerusform>محادثتان</numerusform>
+            <numerusform>%n محادثات</numerusform>
+            <numerusform>%n محادثة</numerusform>
+            <numerusform>%n محادثة</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <comment>restoring a backup: how many files it holds, in the line of what it holds</comment>
+        <translation>
+            <numerusform>%n ملف</numerusform>
+            <numerusform>ملف واحد</numerusform>
+            <numerusform>ملفان</numerusform>
+            <numerusform>%n ملفات</numerusform>
+            <numerusform>%n ملفًا</numerusform>
+            <numerusform>%n ملف</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>a computer</source>
+        <comment>restoring a backup: where it was made, in Made 12 December on a computer</comment>
+        <translation>حاسوب</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <comment>restoring a backup: the main button that restores it</comment>
+        <translation>استعادة</translation>
+    </message>
+    <message>
+        <source>This profile is already on this device. Replace it with the backup?</source>
+        <comment>restoring a backup of a profile that is here: the title of the page</comment>
+        <translation>هذا الملف الشخصي موجود بالفعل على هذا الجهاز. هل تستبدله بالنسخة الاحتياطية؟</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <comment>restoring a backup of a profile that is here: the main button, the backup takes its place</comment>
+        <translation>استبدال</translation>
+    </message>
+    <message>
+        <source>Restoring the backup</source>
+        <comment>while a backup is restored: the title over its bar</comment>
+        <translation>جاري استعادة النسخة الاحتياطية</translation>
+    </message>
+    <message>
+        <source>Profile restored.</source>
+        <comment>once a backup is restored, before the profile opens</comment>
+        <translation>تمت استعادة الملف الشخصي.</translation>
+    </message>
+    <message>
+        <source>Your appearance was not restored: it was made by a newer version of Khandaq.</source>
+        <comment>once a backup is restored: what did not come</comment>
+        <translation>لم يُستعد مظهرك: أُنشئ بإصدار أحدث من Khandaq.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) of a newer kind were left out.</source>
+        <comment>once a backup is restored: what did not come</comment>
+        <translation>
+            <numerusform>تُركت %n رسالة من نوع أحدث.</numerusform>
+            <numerusform>تُركت رسالة واحدة من نوع أحدث.</numerusform>
+            <numerusform>تُركت رسالتان من نوع أحدث.</numerusform>
+            <numerusform>تُركت %n رسائل من نوع أحدث.</numerusform>
+            <numerusform>تُركت %n رسالة من نوع أحدث.</numerusform>
+            <numerusform>تُركت %n رسالة من نوع أحدث.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) had been auto-deleted.</source>
+        <comment>once a backup is restored: messages whose auto-delete time had passed, not restored</comment>
+        <translation>
+            <numerusform>كانت قد حُذفت %n رسالة تلقائيًا.</numerusform>
+            <numerusform>كانت قد حُذفت رسالة واحدة تلقائيًا.</numerusform>
+            <numerusform>كانت قد حُذفت رسالتان تلقائيًا.</numerusform>
+            <numerusform>كانت قد حُذفت %n رسائل تلقائيًا.</numerusform>
+            <numerusform>كانت قد حُذفت %n رسالة تلقائيًا.</numerusform>
+            <numerusform>كانت قد حُذفت %n رسالة تلقائيًا.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>This backup was made by an older Khandaq for Android. Restore it on Android, then make a new backup there.</source>
+        <comment>restoring a backup: why one made by an older Android app is not restored</comment>
+        <translation>أُنشئت هذه النسخة الاحتياطية بإصدار أقدم من Khandaq على Android. استعِدها على Android، ثم أنشئ هناك نسخة احتياطية جديدة.</translation>
+    </message>
+    <message>
+        <source>This backup was made by a newer version of Khandaq. Update the app first.</source>
+        <comment>restoring a backup: why it is not restored</comment>
+        <translation>أُنشئت هذه النسخة الاحتياطية بإصدار أحدث من Khandaq. حدّث التطبيق أولًا.</translation>
+    </message>
+    <message>
+        <source>The backup is damaged and cannot be restored.</source>
+        <comment>restoring a backup: why it is not restored; Details give the code</comment>
+        <translation>النسخة الاحتياطية تالفة ولا يمكن استعادتها.</translation>
+    </message>
+    <message>
+        <source>Not enough space: the backup needs %1, %2 free.</source>
+        <comment>restoring a backup: why it does not start; %1 the room it needs, %2 the room free, as 2.4 GB</comment>
+        <translation>لا توجد مساحة كافية: تحتاج النسخة الاحتياطية إلى %1، والمتاح %2.</translation>
+    </message>
+    <message>
+        <source>Some files were not in the backup; they show as not on this device.</source>
+        <comment>once a backup is restored: what did not come</comment>
+        <translation>بعض الملفات لم تكن في النسخة الاحتياطية؛ تظهر على أنها غير موجودة على هذا الجهاز.</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <comment>the quote of a reply to an audio file (an mp3): the kind of file it answers, as the phones say it</comment>
+        <translation>صوت</translation>
+    </message>
+    <message>
+        <source>Key and link</source>
+        <comment>member menu: opens the member&apos;s own page, with their key in the group and how this computer reaches them</comment>
+        <translation>المفتاح والاتصال</translation>
+    </message>
+    <message>
+        <source>What is this bot?</source>
+        <comment>member menu of an automated test client: says what it is</comment>
+        <translation>ما هذا البوت؟</translation>
+    </message>
+    <message>
+        <source>Group member</source>
+        <comment>the title of a member&apos;s own page, which Key and link opens</comment>
+        <translation>عضو المجموعة</translation>
+    </message>
+    <message>
+        <source>muted</source>
+        <comment>a member&apos;s own page: joined to their role and presence, as in &quot;member, online, muted&quot;</comment>
+        <translation>مكتوم</translation>
+    </message>
+    <message>
+        <source>Automated client</source>
+        <comment>the title of What is this bot?</comment>
+        <translation>عميل آلي</translation>
+    </message>
+    <message>
+        <source>Not a human tester: a headless TRIfA/CI client in the public group. Names like Cameron Willis come from RandomNameGenerator in TRIfA. Its key in this group: %1</source>
+        <comment>What is this bot?: %1 is the client&apos;s key in the group, 64 hexadecimal characters</comment>
+        <translation>ليس مختبرا بشريا: عميل TRIfA/CI بلا واجهة في المجموعة العامة. أسماء مثل Cameron Willis تأتي من RandomNameGenerator في TRIfA. مفتاحه في هذه المجموعة: %1</translation>
+    </message>
+    <message>
+        <source>%1 is not in the group now</source>
+        <comment>toast: an item of a member&apos;s menu found them gone from the group, and did nothing; %1 is their name</comment>
+        <translation>%1 ليس في المجموعة الآن</translation>
+    </message>
+    <message>
+        <source>Its messages stop coming. You choose whether its history stays on this device.</source>
+        <comment>group dossier, under Leave the group: the question that follows asks whether the history stays</comment>
+        <translation>تتوقف رسائلها عن الوصول. أنت تختار هل يبقى سجلها على هذا الجهاز.</translation>
+    </message>
+    <message>
+        <source>Leave and keep the history</source>
+        <comment>question before leaving a group: the group stays in the list as one we left, its messages and files on this device</comment>
+        <translation>المغادرة مع الاحتفاظ بالسجل</translation>
+    </message>
+    <message>
+        <source>Leave and delete the history</source>
+        <comment>question before leaving a group: the group, its messages and its files go from this device</comment>
+        <translation>المغادرة مع حذف السجل</translation>
+    </message>
+    <message>
+        <source>You left this group.</source>
+        <comment>in place of the field of a group we left and kept the history of; the line under its name</comment>
+        <translation>لقد غادرت هذه المجموعة.</translation>
+    </message>
+    <message>
+        <source>Khandaq wants to update to version %1.</source>
+        <comment>the password dialog of macOS: Khandaq asks an administrator to let it put the new version in place; macOS adds its own line about the password; %1 is the version</comment>
+        <translation>يريد Khandaq التحديث إلى الإصدار %1.</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <comment>QR menu: the code is read with the camera of calls</comment>
+        <translation>الكاميرا</translation>
+    </message>
+    <message>
+        <source>Scan a code</source>
+        <comment>title of the camera&apos;s picture while it reads a QR code</comment>
+        <translation>مسح رمز</translation>
+    </message>
+    <message>
+        <source>Point the camera at a QR code</source>
+        <comment>under the camera&apos;s picture while it reads a QR code</comment>
+        <translation>وجه الكاميرا نحو رمز QR</translation>
+    </message>
+    <message>
+        <source>No camera available</source>
+        <comment>title: Camera of the QR menu on a computer with no camera</comment>
+        <translation>لا توجد كاميرا متاحة</translation>
+    </message>
+    <message>
+        <source>No camera is available on this device.</source>
+        <comment>Camera of the QR menu on a computer with no camera</comment>
+        <translation>لا توجد كاميرا متاحة على هذا الجهاز.</translation>
+    </message>
+    <message>
+        <source>No access to the camera</source>
+        <comment>title: the system refuses the camera for reading a QR code</comment>
+        <translation>لا يوجد إذن للكاميرا</translation>
+    </message>
+    <message>
+        <source>Scanning needs the camera: allow it for Khandaq, or choose a photo of the code</source>
+        <comment>the system refuses the camera for reading a QR code; Open Settings follows</comment>
+        <translation>المسح يحتاج إلى الكاميرا: اسمح لـ Khandaq باستخدامها، أو اختر صورة للرمز</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t turn on the camera</source>
+        <comment>the camera gave no picture while a QR code was to be read</comment>
+        <translation>تعذّر تشغيل الكاميرا</translation>
+    </message>
+    <message>
+        <source>Auto-delete messages</source>
+        <comment>the row of a chat's info and of Settings, Privacy: a timer after which new messages are deleted</comment>
+        <translation>الحذف التلقائي للرسائل</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <comment>auto-delete: no timer, the value of its row and the first choice</comment>
+        <translation>متوقف</translation>
+    </message>
+    <message>
+        <source>Other period</source>
+        <comment>auto-delete: the choice that opens the list of the other periods</comment>
+        <translation>مدة أخرى</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n minute(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n دقيقة</numerusform>
+            <numerusform>دقيقة واحدة</numerusform>
+            <numerusform>دقيقتان</numerusform>
+            <numerusform>%n دقائق</numerusform>
+            <numerusform>%n دقيقة</numerusform>
+            <numerusform>%n دقيقة</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n hour(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n ساعة</numerusform>
+            <numerusform>ساعة واحدة</numerusform>
+            <numerusform>ساعتان</numerusform>
+            <numerusform>%n ساعات</numerusform>
+            <numerusform>%n ساعة</numerusform>
+            <numerusform>%n ساعة</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n day(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n يوم</numerusform>
+            <numerusform>يوم واحد</numerusform>
+            <numerusform>يومان</numerusform>
+            <numerusform>%n أيام</numerusform>
+            <numerusform>%n يومًا</numerusform>
+            <numerusform>%n يوم</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n week(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n أسبوع</numerusform>
+            <numerusform>أسبوع واحد</numerusform>
+            <numerusform>أسبوعان</numerusform>
+            <numerusform>%n أسابيع</numerusform>
+            <numerusform>%n أسبوعًا</numerusform>
+            <numerusform>%n أسبوع</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n month(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n شهر</numerusform>
+            <numerusform>شهر واحد</numerusform>
+            <numerusform>شهران</numerusform>
+            <numerusform>%n أشهر</numerusform>
+            <numerusform>%n شهرًا</numerusform>
+            <numerusform>%n شهر</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>1 year</source>
+        <comment>auto-delete: the longest period</comment>
+        <translation>سنة واحدة</translation>
+    </message>
+    <message>
+        <source>Deletes in %1</source>
+        <comment>the line under the menu of a message: the time left before it is auto-deleted, %1 a period as 6 days</comment>
+        <translation>المتبقي حتى الحذف: %1</translation>
+    </message>
+    <message>
+        <source>Auto-delete: %1</source>
+        <comment>what a screen reader says of the timer in the header of a chat, %1 a period as 1 week</comment>
+        <translation>الحذف التلقائي: %1</translation>
+    </message>
+    <message>
+        <source>Applies to new messages in this chat, for both of you. Messages sent before stay.</source>
+        <comment>auto-delete in a chat with a person: under its choices</comment>
+        <translation>ينطبق على الرسائل الجديدة في هذه المحادثة لديكما كليكما. تبقى الرسائل المرسلة سابقًا.</translation>
+    </message>
+    <message>
+        <source>Older versions of Khandaq and other Tox apps keep the messages.</source>
+        <comment>auto-delete: under its choices</comment>
+        <translation>الإصدارات القديمة من Khandaq وتطبيقات Tox الأخرى تحتفظ بالرسائل.</translation>
+    </message>
+    <message>
+        <source>%1 gets this when they are online.</source>
+        <comment>auto-delete: under the row while the person has not been online since the change, %1 their name</comment>
+        <translation>سيصل هذا التغيير إلى %1 عندما يكون متصلًا.</translation>
+    </message>
+    <message>
+        <source>%1's app does not support auto-delete: messages stay on their device.</source>
+        <comment>auto-delete: under the row when the person's app never answered the change, %1 their name</comment>
+        <translation>تطبيق %1 لا يدعم الحذف التلقائي: تبقى الرسائل على جهازه.</translation>
+    </message>
+    <message>
+        <source>Applies to new chats with a person and to your messages in groups you create or join. Chats you have now stay as they are.</source>
+        <comment>Settings, Privacy: under the default timer of auto-delete</comment>
+        <translation>ينطبق على المحادثات الجديدة مع شخص وعلى رسائلك في المجموعات التي تنشئها أو تنضم إليها. تبقى محادثاتك الحالية كما هي.</translation>
+    </message>
+    <message>
+        <source>Apply to chats</source>
+        <comment>Settings, Privacy: opens the chats to give the default timer of auto-delete</comment>
+        <translation>تطبيق على المحادثات</translation>
+    </message>
+    <message>
+        <source>You set messages to auto-delete after %1.</source>
+        <comment>service line of a chat: you turned on the timer, %1 a period as 1 week</comment>
+        <translation>فعّلتَ الحذف التلقائي للرسائل: %1.</translation>
+    </message>
+    <message>
+        <source>You turned off auto-delete.</source>
+        <comment>service line of a chat</comment>
+        <translation>أوقفتَ الحذف التلقائي.</translation>
+    </message>
+    <message>
+        <source>Your default timer applies here: new messages are deleted %1 after they are sent.</source>
+        <comment>service line of a new chat, %1 a period as 1 week</comment>
+        <translation>يُطبَّق هنا مؤقتك الافتراضي: %1. تُحذف الرسائل الجديدة بعد هذه المدة من إرسالها.</translation>
+    </message>
+    <message>
+        <source>%1 set messages to auto-delete after %2.</source>
+        <comment>service line of a chat: the person turned on the timer, %1 their name, %2 a period as 1 week</comment>
+        <translation>فعّل %1 الحذف التلقائي للرسائل: %2.</translation>
+    </message>
+    <message>
+        <source>%1 turned off auto-delete.</source>
+        <comment>service line of a chat, %1 the person's name</comment>
+        <translation>أوقف %1 الحذف التلقائي.</translation>
+    </message>
+    <message>
+        <source>%1 has auto-delete on for new chats: new messages here are deleted %2 after they are sent.</source>
+        <comment>service line of a new chat, %1 the person's name, %2 a period as 1 week</comment>
+        <translation>فعّل %1 الحذف التلقائي للمحادثات الجديدة: %2. تُحذف الرسائل الجديدة هنا بعد هذه المدة من إرسالها.</translation>
+    </message>
+    <message>
+        <source>Auto-delete my messages</source>
+        <comment>the row of a group's settings: our own timer for the messages we send there</comment>
+        <translation>الحذف التلقائي لرسائلي</translation>
+    </message>
+    <message>
+        <source>Applies to the messages you send in this group from now on, for every member. Messages sent before stay.</source>
+        <comment>auto-delete in a group: under its choices</comment>
+        <translation>ينطبق على الرسائل التي ترسلها في هذه المجموعة من الآن فصاعدًا، لدى كل الأعضاء. تبقى الرسائل المرسلة سابقًا.</translation>
+    </message>
+    <message>
+        <source>Your messages in this group are deleted %1 after they are sent.</source>
+        <comment>service line of a group, on this device only: you turned on your own timer, %1 a period as 1 week</comment>
+        <translation>الحذف التلقائي لرسائلك في هذه المجموعة: %1 بعد الإرسال.</translation>
+    </message>
+    <message>
+        <source>You turned off auto-delete for your messages in this group.</source>
+        <comment>service line of a group, on this device only</comment>
+        <translation>أوقفتَ الحذف التلقائي لرسائلك في هذه المجموعة.</translation>
+    </message>
+    <message>
+        <source>Your default timer applies here: your messages in this group are deleted %1 after they are sent.</source>
+        <comment>service line of a new group, on this device only, %1 a period as 1 week</comment>
+        <translation>يُطبَّق هنا مؤقتك الافتراضي: %1. تُحذف رسائلك في هذه المجموعة بعد هذه المدة من إرسالها.</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <comment>the video call stage: the switch of our camera, under its circle</comment>
+        <translation>الكاميرا</translation>
+    </message>
+    <message>
+        <source>Call with %1</source>
+        <comment>the small window of a call that stays over other programs: its title and the name a screen reader says; %1 the person</comment>
+        <translation>مكالمة مع %1</translation>
+    </message>
+    <message>
+        <source>Turn the camera off</source>
+        <comment>the small window of a video call: the tooltip of the switch of our camera while it is on</comment>
+        <translation>إيقاف الكاميرا</translation>
+    </message>
+    <message>
+        <source>Turn the camera on</source>
+        <comment>the small window of a video call: the tooltip of the switch of our camera while it is off</comment>
+        <translation>تشغيل الكاميرا</translation>
+    </message>
+    <message>
+        <source>Keep the call on top</source>
+        <comment>Settings, Calls: the switch of the small window of a call that stays over other programs</comment>
+        <translation>إبقاء المكالمة فوق النوافذ</translation>
+    </message>
+    <message>
+        <source>A small window of the call stays over other programs while Khandaq&apos;s window is minimised or behind them.</source>
+        <comment>Settings, Calls: the line under Keep the call on top</comment>
+        <translation>تبقى نافذة صغيرة للمكالمة فوق البرامج الأخرى ما دامت نافذة Khandaq مصغّرة أو خلفها.</translation>
+    </message>
+    <message>
+        <source>Wayland does not let a program keep its window over others.</source>
+        <comment>Settings, Calls: the line under Keep the call on top where the system is Wayland, which has no window on top; the switch is off</comment>
+        <translation>لا يسمح Wayland لأي برنامج بإبقاء نافذته فوق النوافذ الأخرى.</translation>
+    </message>
+    <message>
+        <source>Sharing from other apps</source>
+        <comment>Settings, Data and storage, Windows: the switch that puts Khandaq in the Send to menu of files</comment>
+        <translation>المشاركة من تطبيقات أخرى</translation>
+    </message>
+    <message>
+        <source>Puts Khandaq in the Send to menu of files: what you send there goes to the chat you choose.</source>
+        <comment>Settings, Data and storage, Windows: under Sharing from other apps</comment>
+        <translation>يضيف Khandaq إلى قائمة «إرسال إلى» للملفات: ما ترسله من هناك يذهب إلى المحادثة التي تختارها.</translation>
+    </message>
+    <message>
+        <source>Send to</source>
+        <comment>title of the window that chooses the chat files another program shared go to</comment>
+        <translation>إرسال إلى</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <comment>the button of the window that chooses the chat shared files go to: the chat opens with its list of files and Send</comment>
+        <translation>التالي</translation>
+    </message>
+    <message>
+        <source>Windows did not open this lock&apos;s key on this computer. Try again, or open it with your recovery key.</source>
+        <comment>Lock screen and the current PIN&apos;s question, Windows: the system did not give back the key that binds the lock to this computer and account (another computer, another account, a password reset), so the PIN was not checked</comment>
+        <translation>لم يفتح Windows مفتاح هذا القفل على هذا الكمبيوتر. حاول مرة أخرى أو افتحه بمفتاح الاسترداد الخاص بك.</translation>
+    </message>
+    <message>
+        <source>They go on their own once %1 comes online. The phone gets a signal with no text and fetches them itself.</source>
+        <comment>under the tray heading, when a wake goes to their phone (NOT-03); %1 is the first name</comment>
+        <translation>ستُرسل تلقائيًا حين يتصل %1. سيتلقى الهاتف إشارة بلا نص ويجلبها بنفسه.</translation>
+    </message>
+    <message>
+        <source>You can wait here: their phone gets a signal with no text, and the call starts once they are online.</source>
+        <comment>question before calling someone offline, when a wake goes to their phone (NOT-03)</comment>
+        <translation>يمكنك الانتظار هنا: يصل إلى هاتفه تنبيه بلا نص، وتبدأ المكالمة حين يتصل.</translation>
+    </message>
+    <message>
+        <source>A signal with no text went to their phone. The call starts on its own once they are online.</source>
+        <comment>the call band while it waits, when a wake goes to their phone (NOT-03)</comment>
+        <translation>أُرسل إلى هاتفه تنبيه بلا نص. تبدأ المكالمة تلقائيًا حين يتصل.</translation>
+    </message>
+    <message>
+        <source>What is this group?</source>
+        <comment>Khandaq Community: the title of the card at the top of its chat, and the heading of the section of its dossier that says the same (docs/COMMUNITY-HINT.md)</comment>
+        <translation>ما هذه المجموعة؟</translation>
+    </message>
+    <message>
+        <source>%1 is where the people of Khandaq meet: news of the app, questions and help. Every new profile joins it by itself. You can mute it or leave it in the group's info: click its name at the top. An invitation or its link brings you back.</source>
+        <comment>Khandaq Community: the words of the card at the top of its chat, until Got it. %1 is the name Khandaq Community, never translated. The group's info is its dossier, which a click on the name at the top of the chat opens</comment>
+        <translation>في %1 يلتقي مستخدمو Khandaq: أخبار التطبيق والأسئلة والمساعدة. ينضم إليها كل حساب جديد تلقائيًا. يمكنك كتم إشعاراتها أو مغادرتها من معلومات المجموعة: انقر على اسمها في الأعلى. تعيدك إليها دعوة أو رابطها.</translation>
+    </message>
+    <message>
+        <source>%1 is where the people of Khandaq meet: news of the app, questions and help. Every new profile joins it by itself. You can mute it or leave it here. An invitation or its link brings you back.</source>
+        <comment>Khandaq Community: the section of its dossier, always there while the person is in it. %1 is the name Khandaq Community, never translated. Here: in this dossier, where its mute and Leave the group are</comment>
+        <translation>في %1 يلتقي مستخدمو Khandaq: أخبار التطبيق والأسئلة والمساعدة. ينضم إليها كل حساب جديد تلقائيًا. يمكنك كتم إشعاراتها أو مغادرتها من هنا. تعيدك إليها دعوة أو رابطها.</translation>
+    </message>
+    <message>
+        <source>Got it</source>
+        <comment>Khandaq Community: the button of the card at the top of its chat, which takes the card away for good</comment>
+        <translation>فهمت</translation>
+    </message>
 </context>
 <context>
     <name>AppManager</name>
@@ -4739,7 +8098,7 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
     <message>
         <source>on/off</source>
-        <translation>on/off</translation>
+        <translation>تشغيل/إيقاف</translation>
     </message>
     <message>
         <source>Sets UDP &lt;on&gt;/&lt;off&gt;. Default is ON.</source>
@@ -4781,18 +8140,7 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>ChatTextEdit</name>
-    <message>
-        <source>Type your message here...</source>
-        <translation>اكتب رسالتك هنا...</translation>
-    </message>
-</context>
-<context>
     <name>ChatWidget</name>
-    <message>
-        <source>%1 is typing</source>
-        <translation>%1 يكتب الآن</translation>
-    </message>
     <message>
         <source>Copy</source>
         <translation>نسخ</translation>
@@ -4805,23 +8153,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>in transit</source>
         <extracomment>Copied text of several messages: in place of the time of one that has not gone yet</extracomment>
         <translation>في الطريق</translation>
-    </message>
-</context>
-<context>
-    <name>CircleWidget</name>
-    <message>
-        <source>Rename circle</source>
-        <comment>Menu for renaming a circle</comment>
-        <translation>اعادة تسمية القائمة</translation>
-    </message>
-    <message>
-        <source>Remove circle</source>
-        <comment>Menu for removing a circle</comment>
-        <translation>ازالة القائمة</translation>
-    </message>
-    <message>
-        <source>Open all in new window</source>
-        <translation>فتح الجميع في نوافذ مستقلة</translation>
     </message>
 </context>
 <context>
@@ -4842,6 +8173,11 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>هذا الشخص موجود في جهات الاتصال.</translation>
     </message>
     <message>
+        <source>This is your own ID: you send it to others, you do not add it.</source>
+        <comment>Error while sending a request</comment>
+        <translation>هذا معرّفك أنت: تُرسله إلى الآخرين ولا تضيفه.</translation>
+    </message>
+    <message>
         <source>Group %1</source>
         <extracomment>Name of a group that has none; %1 is the start of the group key</extracomment>
         <translation>مجموعة %1</translation>
@@ -4854,25 +8190,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>/me sent a request: &quot;%1&quot;</source>
         <extracomment>Written into the history when you send a request; /me stands for your name</extracomment>
         <translation>/me، طلب مُرسَل: «%1»</translation>
-    </message>
-</context>
-<context>
-    <name>ExtensionStatus</name>
-    <message>
-        <source>All extensions supported</source>
-        <translation>كل الإضافات مدعومة</translation>
-    </message>
-    <message>
-        <source>No extensions supported</source>
-        <translation>لا توجد إضافات مدعومة</translation>
-    </message>
-    <message>
-        <source>Not all extensions supported</source>
-        <translation>ليست كل الإضافات مدعومة</translation>
-    </message>
-    <message>
-        <source>Multipart Messages: </source>
-        <translation>الرسائل متعددة الأجزاء: </translation>
     </message>
 </context>
 <context>
@@ -4892,33 +8209,6 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>FriendListWidget</name>
-    <message>
-        <source>Today</source>
-        <translation>اليوم</translation>
-    </message>
-    <message>
-        <source>Yesterday</source>
-        <translation>أمس</translation>
-    </message>
-    <message>
-        <source>Last 7 days</source>
-        <translation>آخر 7 أيام</translation>
-    </message>
-    <message>
-        <source>This month</source>
-        <translation>هذا الشهر</translation>
-    </message>
-    <message>
-        <source>Never</source>
-        <translation>أبدًا</translation>
-    </message>
-    <message>
-        <source>Older than 6 months</source>
-        <translation>أقدم من 6 أشهر</translation>
-    </message>
-</context>
-<context>
     <name>FriendWidget</name>
     <message>
         <source>Open chat in new window</source>
@@ -4934,30 +8224,9 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>دعوة لمجموعة</translation>
     </message>
     <message>
-        <source>Move to circle...</source>
-        <comment>Menu to move a friend into a different circle</comment>
-        <translation>نقل الى قائمة...</translation>
-    </message>
-    <message>
-        <source>To new circle</source>
-        <translation>الى قائمة جديدة</translation>
-    </message>
-    <message>
-        <source>Remove from circle &apos;%1&apos;</source>
-        <translation>ازالة من القائمة &apos;%1&apos;</translation>
-    </message>
-    <message>
-        <source>Set alias...</source>
-        <translation>تعيين الاسم...</translation>
-    </message>
-    <message>
         <source>Auto accept files from this friend</source>
         <comment>context menu entry</comment>
         <translation>قبول الملفات من جهة الاتصال هذه تلقائيًا</translation>
-    </message>
-    <message>
-        <source>Show details</source>
-        <translation>اظهار التفاصيل</translation>
     </message>
     <message>
         <source>Choose an auto accept directory</source>
@@ -4993,19 +8262,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>إضافة إلى مجموعة &apos;%1&apos;</translation>
     </message>
     <message>
-        <source>Move to circle &quot;%1&quot;</source>
-        <translation>نقل إلى الدائرة «%1»</translation>
-    </message>
-    <message>
-        <source>Remove friend</source>
-        <comment>Menu to remove the friend from the friend list</comment>
-        <translation>حذف جهة الاتصال</translation>
-    </message>
-    <message>
-        <source>Blocked</source>
-        <translation>محظور</translation>
-    </message>
-    <message>
         <source>Negotiating</source>
         <translation>جارٍ التفاوض</translation>
     </message>
@@ -5015,14 +8271,6 @@ Opening it can run a program on your computer. Links in messages come from other
     <message>
         <source>Save chat log</source>
         <translation>حفظ سجل المحادثة</translation>
-    </message>
-    <message>
-        <source>Send message</source>
-        <translation>إرسال رسالة</translation>
-    </message>
-    <message>
-        <source>Smileys</source>
-        <translation>الإبتسامات</translation>
     </message>
     <message>
         <source>Send a screenshot</source>
@@ -5070,60 +8318,6 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>GroupInviteForm</name>
-    <message>
-        <source>Groups</source>
-        <translation>المجموعات</translation>
-    </message>
-    <message>
-        <source>Create new group</source>
-        <translation>إنشاء مجموعة جديدة</translation>
-    </message>
-    <message>
-        <source>Group invites</source>
-        <translation>إضافات المجموعة</translation>
-    </message>
-    <message>
-        <source>Group ID may only contain A-F and 0-9.</source>
-        <translation>يمكن أن يحتوي معرّف المجموعة على A-F و0-9 فقط.</translation>
-    </message>
-    <message>
-        <source>Group ID must be 64 hex characters (%1/64).</source>
-        <translation>يجب أن يتكون معرّف المجموعة من 64 رمزًا ست عشريًا (%1/64).</translation>
-    </message>
-    <message>
-        <source>Could not join group. Check the Group ID and try again.</source>
-        <translation>تعذّر الانضمام إلى المجموعة. تحقّق من معرّف المجموعة وحاول مرة أخرى.</translation>
-    </message>
-    <message>
-        <source>Join group by ID</source>
-        <translation>الانضمام إلى مجموعة بالمعرّف</translation>
-    </message>
-    <message>
-        <source>Join</source>
-        <translation>انضمام</translation>
-    </message>
-</context>
-<context>
-    <name>GroupInviteWidget</name>
-    <message>
-        <source>Join</source>
-        <translation>انضم</translation>
-    </message>
-    <message>
-        <source>Decline</source>
-        <translation>انخفاض</translation>
-    </message>
-    <message>
-        <source>a group</source>
-        <translation>مجموعة</translation>
-    </message>
-    <message>
-        <source>Invited by %1 to %2 on %3 at %4.</source>
-        <translation>دعاك %1 إلى %2 في %3 الساعة %4.</translation>
-    </message>
-</context>
-<context>
     <name>GroupWidget</name>
     <message>
         <source>Open chat in new window</source>
@@ -5132,15 +8326,6 @@ Opening it can run a program on your computer. Links in messages come from other
     <message>
         <source>Remove chat from this window</source>
         <translation>ازالة المحادثة من هذه النافذة</translation>
-    </message>
-    <message>
-        <source>Set title...</source>
-        <translation>ضع عنواناً...</translation>
-    </message>
-    <message>
-        <source>Quit group</source>
-        <comment>Menu to quit a groupchat</comment>
-        <translation>الخروج من المجموعة</translation>
     </message>
     <message numerus="yes">
         <source>%n user(s) in chat</source>
@@ -5179,109 +8364,6 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>MainWindow</name>
-    <message>
-        <source>Your name</source>
-        <translation>الإسم</translation>
-    </message>
-    <message>
-        <source>Your status</source>
-        <translation>الحالة</translation>
-    </message>
-    <message>
-        <source>...</source>
-        <translation>...</translation>
-    </message>
-    <message>
-        <source>Add friends</source>
-        <translation>إضافة جهات اتصال</translation>
-    </message>
-    <message>
-        <source>Create a group chat</source>
-        <translation>إنشاء محادثة جماعية</translation>
-    </message>
-    <message>
-        <source>View completed file transfers</source>
-        <translation>عرض الملفات التي تم نقلها</translation>
-    </message>
-    <message>
-        <source>Change your settings</source>
-        <translation>تغيير الإعدادات</translation>
-    </message>
-    <message>
-        <source>Close</source>
-        <translation>إغلاق</translation>
-    </message>
-    <message>
-        <source>Open profile</source>
-        <translation>فتح الملف الشخصي</translation>
-    </message>
-    <message>
-        <source>Open profile page when clicked</source>
-        <translation>فتح صفحة الملف الشخصي عند النقر</translation>
-    </message>
-    <message>
-        <source>Status message input</source>
-        <translation>ادخال رسالة الحالة</translation>
-    </message>
-    <message>
-        <source>Set your status message that will be shown to others</source>
-        <translation>تعيين رسالة الحالة التي سيتم عرضها للآخرين</translation>
-    </message>
-    <message>
-        <source>Status</source>
-        <translation>الحالة</translation>
-    </message>
-    <message>
-        <source>Set availability status</source>
-        <translation>تعيين حالة التوفر</translation>
-    </message>
-    <message>
-        <source>Contact search</source>
-        <translation>البحث عن جهة اتصال</translation>
-    </message>
-    <message>
-        <source>Contact search input for known friends</source>
-        <translation>حقل البحث في جهات الاتصال</translation>
-    </message>
-    <message>
-        <source>Sorting and visibility</source>
-        <translation>الفرز والرؤية</translation>
-    </message>
-    <message>
-        <source>Set friends sorting and visibility</source>
-        <translation>ترتيب جهات الاتصال وإظهارها</translation>
-    </message>
-    <message>
-        <source>Open Add friends page</source>
-        <translation>فتح صفحة إضافة جهات الاتصال</translation>
-    </message>
-    <message>
-        <source>Groupchat</source>
-        <translation>دردشة جماعية</translation>
-    </message>
-    <message>
-        <source>Open groupchat management page</source>
-        <translation>فتح صفحة ادارة الدردشة الجماعية</translation>
-    </message>
-    <message>
-        <source>File transfers history</source>
-        <translation>تاريخ نقل الملف</translation>
-    </message>
-    <message>
-        <source>Open File transfers history</source>
-        <translation>فتح سجل نقل الملفات</translation>
-    </message>
-    <message>
-        <source>Settings</source>
-        <translation>الاعدادات</translation>
-    </message>
-    <message>
-        <source>Open Settings</source>
-        <translation>فتح إعدادات</translation>
-    </message>
-</context>
-<context>
     <name>MessageBoxManager</name>
     <message>
         <source>Executable file</source>
@@ -5289,45 +8371,116 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>ملف تنفيذي</translation>
     </message>
     <message>
-        <source>You have asked Khandaq to open an executable file. Executable files can potentially damage your computer. Are you sure want to open this file?</source>
+        <source>You have asked Khandaq to open an executable file. Executable files can potentially damage your computer. Are you sure you want to open this file?</source>
         <comment>popup text</comment>
         <translation>طلبت من Khandaq فتح ملف تنفيذي. قد تُلحق الملفات التنفيذية الضرر بحاسوبك. هل تريد فتح هذا الملف؟</translation>
     </message>
 </context>
 <context>
+    <name>Names</name>
+    <message>
+        <source>Enter a name.</source>
+        <comment>under the name field: it is empty</comment>
+        <translation>أدخل اسمًا.</translation>
+    </message>
+    <message>
+        <source>The name is too long. Shorten it by %1 character(s).</source>
+        <comment>under the name field; %1 is how many characters must go</comment>
+        <translation>الاسم طويل جدًا. اختصره بمقدار %1 من الأحرف.</translation>
+    </message>
+    <message>
+        <source>HTML and code are not allowed in a name. Use letters and digits only.</source>
+        <comment>under the name field: it has &lt;, &gt;, an &amp;entity; or javascript:</comment>
+        <translation>لا يُسمح بـ HTML أو الشيفرة في الاسم. استخدم الحروف والأرقام فقط.</translation>
+    </message>
+    <message>
+        <source>This number sign is not allowed in a name: “%1”. Use regular letters and digits.</source>
+        <comment>under the name field; %1 is a superscript, a circled number, a Roman numeral or a fraction</comment>
+        <translation>لا يُسمح بهذا الرمز العددي في الاسم: «%1». استخدم الحروف والأرقام العادية.</translation>
+    </message>
+    <message>
+        <source>A hyphen or an apostrophe can only stand between two letters; other punctuation is not allowed: “%1”.</source>
+        <comment>under the name field; %1 is the punctuation mark</comment>
+        <translation>يمكن وضع الشرطة أو الفاصلة العليا بين حرفين فقط، ولا يُسمح بعلامات ترقيم أخرى: «%1».</translation>
+    </message>
+    <message>
+        <source>Symbols are not allowed in a name: “%1”. Use letters and digits only.</source>
+        <comment>under the name field; %1 is the symbol</comment>
+        <translation>لا يُسمح بالرموز في الاسم: «%1». استخدم الحروف والأرقام فقط.</translation>
+    </message>
+    <message>
+        <source>Emoji are not allowed in a name. Remove them.</source>
+        <comment>under the name field</comment>
+        <translation>لا يُسمح بالرموز التعبيرية في الاسم. أزِلها.</translation>
+    </message>
+    <message>
+        <source>Separate words with a regular space only, not with tabs or line breaks.</source>
+        <comment>under the name field: a tab, a line break or another kind of space</comment>
+        <translation>افصل بين الكلمات بمسافة عادية فقط، دون علامات جدولة أو فواصل أسطر.</translation>
+    </message>
+    <message>
+        <source>Use a single space between words.</source>
+        <comment>under the name field</comment>
+        <translation>استخدم مسافة واحدة فقط بين الكلمات.</translation>
+    </message>
+    <message>
+        <source>The name contains invisible characters. Delete them or type the name again.</source>
+        <comment>under the name field</comment>
+        <translation>يحتوي الاسم على أحرف غير مرئية. احذفها أو اكتب الاسم من جديد.</translation>
+    </message>
+    <message>
+        <source>The name contains an unsupported character. Type the name again.</source>
+        <comment>under the name field</comment>
+        <translation>يحتوي الاسم على حرف غير مدعوم. اكتب الاسم من جديد.</translation>
+    </message>
+    <message>
+        <source>An accent or vowel mark must follow a letter.</source>
+        <comment>under the name field</comment>
+        <translation>يجب أن تأتي علامة التشكيل أو النبر بعد حرف.</translation>
+    </message>
+    <message>
+        <source>Too many marks on one letter: keep at most %1 different ones.</source>
+        <comment>under the name field; %1 is a number (4)</comment>
+        <translation>علامات كثيرة جدًا على حرف واحد: أبقِ %1 علامات مختلفة على الأكثر.</translation>
+    </message>
+    <message>
+        <source>Use regular letters and digits instead of styled ones: “%1”.</source>
+        <comment>under the name field; %1 is a styled letter or digit such as a full-width or bold mathematical one</comment>
+        <translation>استخدم الحروف والأرقام العادية بدلًا من المزخرفة: «%1».</translation>
+    </message>
+    <message>
+        <source>The word “%1” mixes alphabets. Type each word in one alphabet.</source>
+        <comment>under the name field; %1 is the word</comment>
+        <translation>الكلمة «%1» تخلط بين أبجديات مختلفة. اكتب كل كلمة بأبجدية واحدة.</translation>
+    </message>
+    <message>
+        <source>A name needs at least one letter.</source>
+        <comment>under the name field: it has only digits</comment>
+        <translation>يجب أن يحتوي الاسم على حرف واحد على الأقل.</translation>
+    </message>
+    <message>
+        <source>The name mixes digits of different writing systems: “%1”. Type all digits the same way.</source>
+        <comment>under the name field; %1 is the first digit that is not like the others</comment>
+        <translation>في الاسم أرقام من أنظمة كتابة مختلفة: «%1». اكتب كل الأرقام بالشكل نفسه.</translation>
+    </message>
+    <message>
+        <source>A username cannot contain spaces.</source>
+        <comment>under a username field</comment>
+        <translation>لا يمكن أن يحتوي اسم المستخدم على مسافات.</translation>
+    </message>
+    <message>
+        <source>Member #%1</source>
+        <comment>a group member whose name shows nothing; %1 is the last 6 hex digits of their key</comment>
+        <translation>عضو #%1</translation>
+    </message>
+    <message>
+        <source>Contact #%1</source>
+        <comment>a contact whose name shows nothing; %1 is the last 6 hex digits of their key</comment>
+        <translation>جهة اتصال #%1</translation>
+    </message>
+</context>
+<context>
     <name>NetCamView</name>
-    <message>
-        <source>Full Screen</source>
-        <translation>ملء الشاشة</translation>
-    </message>
-    <message>
-        <source>Toggle video preview</source>
-        <translation>إظهار معاينة الفيديو أو إخفاؤها</translation>
-    </message>
-    <message>
-        <source>Mute audio</source>
-        <translation>كتم الصوت</translation>
-    </message>
-    <message>
-        <source>Mute microphone</source>
-        <translation>كتم الميكروفون</translation>
-    </message>
-    <message>
-        <source>End video call</source>
-        <translation>إنهاء مكالمة الفيديو</translation>
-    </message>
-    <message>
-        <source>Exit full screen</source>
-        <translation>الخروج من ملء الشاشة</translation>
-    </message>
-    <message>
-        <source>Hide messages</source>
-        <translation>إخفاء الرسائل</translation>
-    </message>
-    <message>
-        <source>Show messages</source>
-        <translation>إظهار الرسائل</translation>
-    </message>
     <message>
         <source>Video call</source>
         <extracomment>Title of the window of a video call</extracomment>
@@ -5366,35 +8519,10 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>NotificationEdgeWidget</name>
-    <message numerus="yes">
-        <source>Unread message(s)</source>
-        <translation>
-            <numerusform>لا يوجد رسائل غير مقروءة</numerusform>
-            <numerusform>رسالة غير مقروءة</numerusform>
-            <numerusform>رسالتين غير مقروءة</numerusform>
-            <numerusform>رسائل غير مقروءة</numerusform>
-            <numerusform>عدة رسائل غير مقروءة</numerusform>
-            <numerusform>مئات الرسائل غير مقروءة</numerusform>
-        </translation>
-    </message>
-</context>
-<context>
     <name>PasswordEdit</name>
     <message>
         <source>CAPS-LOCK ENABLED</source>
         <translation>CAPS-LOCK مُفعل</translation>
-    </message>
-</context>
-<context>
-    <name>Profile</name>
-    <message>
-        <source>Failed to derive key from password, the profile won&apos;t use the new password.</source>
-        <translation>تعذّر اشتقاق المفتاح من كلمة المرور، ولن يستخدم الملف الشخصي كلمة المرور الجديدة.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t change database password, it may be corrupted or use the old password.</source>
-        <translation>تعذّر تغيير كلمة مرور قاعدة البيانات، فقد تكون تالفة أو تستخدم كلمة المرور القديمة.</translation>
     </message>
 </context>
 <context>
@@ -5429,7 +8557,7 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
     <message>
         <source>Khandaq couldn&apos;t open your chat logs, they will be disabled.</source>
-        <translation>غير قادر على فتح سجل المحادثات , قد يكون معطلاً.</translation>
+        <translation>تعذّر على Khandaq فتح سجلات محادثاتك، وسيتم تعطيلها.</translation>
     </message>
     <message>
         <source>None</source>
@@ -5442,79 +8570,9 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>سطح المكتب</translation>
     </message>
     <message>
-        <source>Default</source>
-        <translation>افتراضي</translation>
-    </message>
-    <message>
-        <source>Blue</source>
-        <translation>ازرق</translation>
-    </message>
-    <message>
-        <source>Olive</source>
-        <translation>زيتوني</translation>
-    </message>
-    <message>
-        <source>Red</source>
-        <translation>احمر</translation>
-    </message>
-    <message>
-        <source>Violet</source>
-        <translation>بنفسجي</translation>
-    </message>
-    <message>
-        <source>Dark</source>
-        <translation>داكن</translation>
-    </message>
-    <message>
-        <source>Dark blue</source>
-        <translation>أزرق داكن</translation>
-    </message>
-    <message>
-        <source>Dark olive</source>
-        <translation>زيتوني داكن</translation>
-    </message>
-    <message>
-        <source>Dark red</source>
-        <translation>أحمر داكن</translation>
-    </message>
-    <message>
-        <source>Dark violet</source>
-        <translation>بنفسجي داكن</translation>
-    </message>
-    <message>
-        <source>online</source>
-        <comment>contact status</comment>
-        <translation>متصل</translation>
-    </message>
-    <message>
-        <source>away</source>
-        <comment>contact status</comment>
-        <translation>بعيد</translation>
-    </message>
-    <message>
-        <source>busy</source>
-        <comment>contact status</comment>
-        <translation>مشغول</translation>
-    </message>
-    <message>
-        <source>offline</source>
-        <comment>contact status</comment>
-        <translation>غير متصل</translation>
-    </message>
-    <message>
-        <source>blocked</source>
-        <comment>contact status</comment>
-        <translation>محظور</translation>
-    </message>
-    <message>
         <source>Reformatting text...</source>
         <comment>Waiting for text to be reformatted</comment>
         <translation>جارٍ إعادة تنسيق النص...</translation>
-    </message>
-    <message>
-        <source>negotitating</source>
-        <comment>contact status</comment>
-        <translation>جارٍ التفاوض</translation>
     </message>
     <message>
         <source>Failed to send file &quot;%1&quot;</source>
@@ -5541,25 +8599,9 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>تم المسح</translation>
     </message>
     <message>
-        <source>Call with %1 ended unexpectedly. %2</source>
-        <translation>انتهت المكالمة مع %1 بشكل غير متوقع. %2</translation>
-    </message>
-    <message>
-        <source>Call with %1 ended. %2</source>
-        <translation>انتهت المكالمة مع %1. %2</translation>
-    </message>
-    <message>
         <source>%1 is now %2</source>
         <comment>e.g. &quot;Dubslow is now online&quot;</comment>
         <translation>%1 الآن %2</translation>
-    </message>
-    <message>
-        <source>Calling %1</source>
-        <translation>جارٍ الاتصال بـ %1</translation>
-    </message>
-    <message>
-        <source>%1 calling</source>
-        <translation>%1 يتصل</translation>
     </message>
     <message>
         <source>Message failed to send</source>
@@ -5688,13 +8730,14 @@ Opening it can run a program on your computer. Links in messages come from other
         <comment>[Enter] key on the keyboard</comment>
         <translation>أدخل</translation>
     </message>
+    <message>
+        <source>Press %1 to read the QR code of the selection, %2 to hide/show Khandaq window, or %3 to cancel.</source>
+        <comment>Help text shown when a region with a QR code has been selected</comment>
+        <translation>اضغط %1 لقراءة رمز QR في المنطقة المحددة، أو %2 لإخفاء/إظهار نافذة Khandaq، أو %3 للإلغاء.</translation>
+    </message>
 </context>
 <context>
     <name>SearchForm</name>
-    <message>
-        <source>The text could not be found.</source>
-        <translation>تعذّر العثور على النص.</translation>
-    </message>
     <message>
         <source>Start</source>
         <translation>البداية</translation>
@@ -5702,10 +8745,6 @@ Opening it can run a program on your computer. Links in messages come from other
 </context>
 <context>
     <name>SearchSettingsForm</name>
-    <message>
-        <source>Form</source>
-        <translation>نموذج</translation>
-    </message>
     <message>
         <source>Start search:</source>
         <translation>بدء البحث:</translation>
@@ -5782,16 +8821,12 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>إدخال كلمة المرور</translation>
     </message>
     <message>
-        <source>Password input field, minimum 6 characters long</source>
-        <translation>حقل كلمة المرور ، الحد الأدنى 6 أحرف</translation>
+        <source>Password input field, minimum 8 characters long</source>
+        <translation>حقل كلمة المرور ، الحد الأدنى 8 أحرف</translation>
     </message>
 </context>
 <context>
     <name>Settings</name>
-    <message>
-        <source>Circle #%1</source>
-        <translation>قائمة #%1</translation>
-    </message>
     <message>
         <source>Failed to load personal settings</source>
         <translation>تعذّر تحميل الإعدادات الشخصية</translation>
@@ -5812,46 +8847,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>الحالة</translation>
     </message>
     <message>
-        <source>Your name</source>
-        <translation>اسمك</translation>
-    </message>
-    <message>
-        <source>Add new circle...</source>
-        <translation>اضافة قائمة جديدة...</translation>
-    </message>
-    <message>
-        <source>By Name</source>
-        <translation>بالاسم</translation>
-    </message>
-    <message>
-        <source>By Activity</source>
-        <translation>بالنشاط</translation>
-    </message>
-    <message>
-        <source>All</source>
-        <translation>الجميع</translation>
-    </message>
-    <message>
-        <source>Online</source>
-        <translation>متصل</translation>
-    </message>
-    <message>
-        <source>Offline</source>
-        <translation>غير متصل</translation>
-    </message>
-    <message>
-        <source>Friends</source>
-        <translation>جهات الاتصال</translation>
-    </message>
-    <message>
-        <source>Groups</source>
-        <translation>المجموعات</translation>
-    </message>
-    <message>
-        <source>Search Contacts</source>
-        <translation>بحث عن جهة إتصال</translation>
-    </message>
-    <message>
         <source>Online</source>
         <comment>Button to set your status to &apos;Online&apos;</comment>
         <translation>متصل</translation>
@@ -5867,10 +8862,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>مشغول</translation>
     </message>
     <message>
-        <source>Filter...</source>
-        <translation>فلتر...</translation>
-    </message>
-    <message>
         <source>File</source>
         <translation>ملف</translation>
     </message>
@@ -5883,34 +8874,14 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>جهات الاتصال</translation>
     </message>
     <message>
-        <source>Create new group...</source>
-        <translation>إنشاء مجموعة جديدة...</translation>
-    </message>
-    <message>
         <source>Show</source>
         <comment>Tray action menu to show Khandaq window</comment>
         <translation>عرض</translation>
     </message>
     <message>
-        <source>Group invites</source>
-        <comment>title of the window</comment>
-        <translation>دعوات المجموعة</translation>
-    </message>
-    <message>
         <source>File transfers</source>
         <comment>title of the window</comment>
         <translation>نقل الملفات</translation>
-    </message>
-    <message numerus="yes">
-        <source>%n new group invite(s)</source>
-        <translation>
-            <numerusform>دعوات جديدة إلى مجموعات: %n</numerusform>
-            <numerusform>دعوات جديدة إلى مجموعات: %n</numerusform>
-            <numerusform>دعوات جديدة إلى مجموعات: %n</numerusform>
-            <numerusform>دعوات جديدة إلى مجموعات: %n</numerusform>
-            <numerusform>دعوات جديدة إلى مجموعات: %n</numerusform>
-            <numerusform>دعوات جديدة إلى مجموعات: %n</numerusform>
-        </translation>
     </message>
     <message>
         <source>Exit</source>
@@ -5937,10 +8908,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>Group %1</source>
         <extracomment>Name of a group until its own name arrives; %1 is the start of the group key</extracomment>
         <translation>مجموعة %1</translation>
-    </message>
-    <message>
-        <source>Join group by ID...</source>
-        <translation>الانضمام إلى مجموعة بالمعرّف...</translation>
     </message>
 </context>
 </TS>

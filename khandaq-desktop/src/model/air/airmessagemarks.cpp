@@ -20,11 +20,15 @@
 #include "airmessagemarks.h"
 
 #include "src/model/air/airlocalstore.h"
+#include "src/persistence/emojirules.h"
+#include "src/model/air/airmodel.h"
 
 #include <QCryptographicHash>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace Air {
 
@@ -62,7 +66,15 @@ constexpr int groupReactionBase = ngcHeader + 1 + anchorLength + anchorLength + 
 
 constexpr uint8_t anchorText = 1;
 constexpr uint8_t anchorFile = 2;
-constexpr int maxEditBytes = 1300;
+constexpr int maxEditBytes = editTextLimitBytes;
+// KHANDAQ (28.11.2026): a file sent as a reply. 191: the header, the anchor type, the file id and
+// the time, then the head of the reply; 0x45: the same after the NGC header.
+constexpr uint8_t friendFileReplyId = 191;
+constexpr uint8_t groupFileReplyId = 0x45;
+constexpr int fileReplyFields = 1 + anchorLength + timeLength;
+// KHANDAQ (28.11.2026, review, SPEC 28.11 item 2): what the head of a file's reply ends with, and
+// nothing after it, on all three clients: the footer of Air::replyHead and its line feed.
+const QString fileReplyEnd = QStringLiteral("[KQ/end]\n");
 constexpr int maxEmojiBytes = 16;
 // KHANDAQ (0.2.63): the emoji of a reaction taken back, as Android sends it.
 constexpr char removedEmoji = '*';
@@ -155,10 +167,57 @@ QString digest(const QString& text)
     const QByteArray hash = QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256);
     return QString::fromLatin1(hash.left(16).toHex());
 }
+
+/** The words of an edit as both packets carry them: 1 to maxEditBytes bytes, not blank. */
+QByteArray editWords(const QString& text)
+{
+    const QByteArray words = text.toUtf8();
+    if (words.isEmpty() || words.size() > maxEditBytes || text.trimmed().isEmpty()) {
+        return QByteArray();
+    }
+    return words;
+}
+
+/** What 191 and 0x45 carry after their headers; empty for a reply either would drop. */
+QByteArray fileReplyBody(const FileReply& reply)
+{
+    if (reply.fileId.size() != anchorLength || !isFileReplyHead(reply.head)) {
+        return QByteArray();
+    }
+    QByteArray body;
+    body.reserve(fileReplyFields + maxEditBytes);
+    body.append(static_cast<char>(anchorFile));
+    body.append(reply.fileId);
+    // The same four big-endian bytes as a group's message id.
+    body.append(groupWireId(reply.time));
+    body.append(reply.head.toUtf8());
+    return body;
+}
+
+/** Reads what follows the header of 191 or 0x45, from at: a head that ends it (isFileReplyHead). */
+bool readFileReplyBody(const QByteArray& packet, int at, FileReply* reply)
+{
+    const int headBytes = packet.size() - at - fileReplyFields;
+    const uint8_t* const bytes = bytesOf(packet);
+    if (headBytes < 1 || headBytes > maxEditBytes || bytes[at] != anchorFile) {
+        return false;
+    }
+    const QString head = utf8(bytes + at + fileReplyFields, headBytes);
+    if (!isFileReplyHead(head)) {
+        return false;
+    }
+    FileReply read;
+    read.fileId = packet.mid(at + 1, anchorLength);
+    read.time = bigEndian(bytes + at + 1 + anchorLength);
+    read.head = head;
+    *reply = read;
+    return true;
+}
 } // namespace
 
 constexpr int EntryMarks::maxEmoji;
 constexpr int EntryMarks::maxActors;
+constexpr int EntryMarks::maxReactionTimes;
 
 bool readFriendPacket(const QByteArray& packet, MessageEffect* effect)
 {
@@ -325,13 +384,237 @@ QByteArray groupWireId(quint32 messageId)
     return bytes;
 }
 
+QByteArray friendEditPacket(const QByteArray& msgV3Id, quint32 time, const QString& text)
+{
+    const QByteArray words = editWords(text);
+    if (msgV3Id.size() != anchorLength || words.isEmpty()) {
+        return QByteArray();
+    }
+    QByteArray packet;
+    packet.reserve(friendBase + words.size());
+    packet.append(static_cast<char>(friendEditId));
+    packet.append('K');
+    packet.append('Q');
+    packet.append(static_cast<char>(kqVersion));
+    packet.append(msgV3Id);
+    // The same four big-endian bytes as a group's message id.
+    packet.append(groupWireId(time));
+    packet.append(words);
+    return packet;
+}
+
+QByteArray groupEditPacket(const QByteArray& messageId, quint32 time, const QString& text)
+{
+    const QByteArray words = editWords(text);
+    if (messageId.size() != messageIdLength || !isNamedMessage(messageId) || words.isEmpty()) {
+        return QByteArray();
+    }
+    QByteArray packet(reinterpret_cast<const char*>(ngcMagic), static_cast<int>(sizeof(ngcMagic)));
+    packet.reserve(groupBase + words.size());
+    packet.append(static_cast<char>(ngcVersion));
+    packet.append(static_cast<char>(groupEditId));
+    packet.append(messageId);
+    packet.append(groupWireId(time));
+    packet.append(words);
+    return packet;
+}
+
+QByteArray friendDeletePacket(MessageEffect::Anchor anchor, const QByteArray& anchorId,
+                              quint32 time)
+{
+    if (anchorId.size() != anchorLength) {
+        return QByteArray();
+    }
+    QByteArray packet;
+    packet.reserve(friendBase + 1);
+    packet.append(static_cast<char>(friendDeleteId));
+    packet.append('K');
+    packet.append('Q');
+    packet.append(static_cast<char>(kqVersion));
+    if (anchor == MessageEffect::Anchor::File) {
+        packet.append(static_cast<char>(anchorFile));
+    }
+    packet.append(anchorId);
+    packet.append(groupWireId(time));
+    return packet;
+}
+
+QByteArray groupDeletePacket(MessageEffect::Anchor anchor, const QByteArray& anchorId,
+                             quint32 time)
+{
+    const bool text = anchor == MessageEffect::Anchor::Text;
+    if (anchorId.size() != (text ? messageIdLength : anchorLength)
+        || (text && !isNamedMessage(anchorId))) {
+        return QByteArray();
+    }
+    QByteArray packet(reinterpret_cast<const char*>(ngcMagic), static_cast<int>(sizeof(ngcMagic)));
+    packet.reserve(groupFileDelete);
+    packet.append(static_cast<char>(ngcVersion));
+    packet.append(static_cast<char>(groupDeleteId));
+    if (!text) {
+        packet.append(static_cast<char>(anchorFile));
+    }
+    packet.append(anchorId);
+    packet.append(groupWireId(time));
+    return packet;
+}
+
+int editRetryMs(double uniform)
+{
+    const double share = std::min(1.0, std::max(0.0, uniform));
+    return static_cast<int>(std::lround(editRetryBaseMs * (0.8 + 0.4 * share)));
+}
+
+bool isFileReplyHead(const QString& head)
+{
+    const int bytes = head.toUtf8().size();
+    if (bytes < 1 || bytes > maxEditBytes) {
+        return false;
+    }
+    // KHANDAQ (28.11.2026, review): exactly the head: it ends with its footer and one line feed,
+    // with no other line break, no space and no line after them (replyHeadLength takes the first
+    // footer, and the line feed after it when there is one).
+    return head.endsWith(fileReplyEnd) && replyHeadLength(head) == head.size();
+}
+
+QByteArray friendFileReplyPacket(const FileReply& reply)
+{
+    const QByteArray body = fileReplyBody(reply);
+    if (body.isEmpty()) {
+        return QByteArray();
+    }
+    QByteArray packet;
+    packet.reserve(kqHeader + body.size());
+    packet.append(static_cast<char>(friendFileReplyId));
+    packet.append('K');
+    packet.append('Q');
+    packet.append(static_cast<char>(kqVersion));
+    packet.append(body);
+    return packet;
+}
+
+QByteArray groupFileReplyPacket(const FileReply& reply)
+{
+    const QByteArray body = fileReplyBody(reply);
+    if (body.isEmpty()) {
+        return QByteArray();
+    }
+    QByteArray packet(reinterpret_cast<const char*>(ngcMagic), static_cast<int>(sizeof(ngcMagic)));
+    packet.reserve(ngcHeader + body.size());
+    packet.append(static_cast<char>(ngcVersion));
+    packet.append(static_cast<char>(groupFileReplyId));
+    packet.append(body);
+    return packet;
+}
+
+bool readFriendFileReplyPacket(const QByteArray& packet, FileReply* reply)
+{
+    if (packet.size() <= kqHeader + fileReplyFields) {
+        return false;
+    }
+    const uint8_t* const bytes = bytesOf(packet);
+    if (bytes[0] != friendFileReplyId || bytes[1] != 'K' || bytes[2] != 'Q'
+        || bytes[3] != kqVersion) {
+        return false;
+    }
+    return readFileReplyBody(packet, kqHeader, reply);
+}
+
+bool readGroupFileReplyPacket(const QByteArray& packet, FileReply* reply)
+{
+    if (packet.size() <= ngcHeader + fileReplyFields) {
+        return false;
+    }
+    const uint8_t* const bytes = bytesOf(packet);
+    if (std::memcmp(bytes, ngcMagic, sizeof(ngcMagic)) != 0 || bytes[6] != ngcVersion
+        || bytes[7] != groupFileReplyId) {
+        return false;
+    }
+    return readFileReplyBody(packet, ngcHeader, reply);
+}
+
+bool isFriendFileReplyPacket(const uint8_t* data, size_t length)
+{
+    return length > 0 && data[0] == friendFileReplyId;
+}
+
+bool isGroupFileReplyPacket(const uint8_t* data, size_t length)
+{
+    return length >= static_cast<size_t>(ngcHeader)
+           && std::memcmp(data, ngcMagic, sizeof(ngcMagic)) == 0 && data[6] == ngcVersion
+           && data[7] == groupFileReplyId;
+}
+
+constexpr qint64 FileReplyWaits::keepMs;
+constexpr int FileReplyWaits::limit;
+
+void FileReplyWaits::prune(qint64 nowMs)
+{
+    waits.erase(std::remove_if(waits.begin(), waits.end(),
+                               [nowMs](const Wait& wait) {
+                                   return nowMs - wait.since >= keepMs || nowMs < wait.since;
+                               }),
+                waits.end());
+}
+
+void FileReplyWaits::keep(const QByteArray& sender, const QByteArray& fileId, const QString& head,
+                          qint64 nowMs)
+{
+    prune(nowMs);
+    if (fileId.isEmpty() || head.isEmpty()) {
+        return;
+    }
+    // The file offered again sends its reply again: the newer one waits from now.
+    waits.erase(std::remove_if(waits.begin(), waits.end(),
+                               [&sender, &fileId](const Wait& wait) {
+                                   return wait.sender == sender && wait.fileId == fileId;
+                               }),
+                waits.end());
+    while (waits.size() >= limit) {
+        waits.removeFirst();
+    }
+    Wait wait;
+    wait.sender = sender;
+    wait.fileId = fileId;
+    wait.head = head;
+    wait.since = nowMs;
+    waits.append(wait);
+}
+
+QString FileReplyWaits::take(const QByteArray& sender, const QByteArray& fileId, qint64 nowMs)
+{
+    prune(nowMs);
+    for (int i = 0; i < waits.size(); ++i) {
+        if (waits.at(i).sender == sender && waits.at(i).fileId == fileId) {
+            const QString head = waits.at(i).head;
+            waits.remove(i);
+            return head;
+        }
+    }
+    return QString();
+}
+
+int FileReplyWaits::size(qint64 nowMs)
+{
+    prune(nowMs);
+    return waits.size();
+}
+
+// KHANDAQ (task 27, docs/DESIGN-emoji.md): the quick reactions are the rules' (tools/emoji):
+// U+2764 U+FE0F, U+1F44D, U+1F44E, U+1F602, U+1F62E, U+1F622, U+1F525.
 QStringList quickReactions()
 {
-    // U+2764 U+FE0F, U+1F44D, U+1F44E, U+1F602, U+1F62E, U+1F622, U+1F525.
-    return {QString::fromUtf8("\xE2\x9D\xA4\xEF\xB8\x8F"), QString::fromUtf8("\xF0\x9F\x91\x8D"),
-            QString::fromUtf8("\xF0\x9F\x91\x8E"),         QString::fromUtf8("\xF0\x9F\x98\x82"),
-            QString::fromUtf8("\xF0\x9F\x98\xAE"),         QString::fromUtf8("\xF0\x9F\x98\xA2"),
-            QString::fromUtf8("\xF0\x9F\x94\xA5")};
+    return EmojiRules::quickReactions(false);
+}
+
+bool isLivingQuickReaction(const QString& emoji)
+{
+    return EmojiRules::classify(emoji) == EmojiRules::Kind::Living;
+}
+
+QStringList quickReactions(bool hideLivingBeings)
+{
+    return EmojiRules::quickReactions(hideLivingBeings);
 }
 
 QString ownReactionActor()
@@ -387,6 +670,15 @@ QByteArray groupReactionPacket(MessageEffect::Anchor anchor, const QByteArray& a
     return packet;
 }
 
+quint32 nextReactionTime(quint32 sentBefore, quint32 now)
+{
+    // A time past the last second a packet can carry is not one: now goes then.
+    if (sentBefore < now || sentBefore == std::numeric_limits<quint32>::max()) {
+        return now;
+    }
+    return sentBefore + 1;
+}
+
 QByteArray seenPacket(const SeenReceipt& receipt)
 {
     if (receipt.anchorId.size() != anchorLength) {
@@ -439,12 +731,13 @@ bool Reaction::operator==(const Reaction& other) const
 
 bool EntryMarks::isEmpty() const
 {
-    return !edited && reactions.isEmpty();
+    return !edited && reactions.isEmpty() && reactedAt.isEmpty();
 }
 
 bool EntryMarks::operator==(const EntryMarks& other) const
 {
-    return edited == other.edited && editedAt == other.editedAt && reactions == other.reactions;
+    return edited == other.edited && editedAt == other.editedAt && reactions == other.reactions
+           && reactedAt == other.reactedAt;
 }
 
 bool EntryMarks::operator!=(const EntryMarks& other) const
@@ -486,6 +779,50 @@ bool EntryMarks::react(const QString& actor, const QString& emoji, bool add)
         return false;
     }
     reactions = next;
+    return true;
+}
+
+bool EntryMarks::reactAt(const QString& actor, const QString& emoji, bool add, quint32 time)
+{
+    if (time == 0) {
+        return react(actor, emoji, add);
+    }
+    // KHANDAQ (01.12.2026): the packet carries the state, not the change, and toxcore may hand
+    // it over again later, after newer ones and after a restart: an older one changes nothing,
+    // nor does a copy of the newest, its second and its state. Another state in the second of the
+    // newest goes as it came: a build before 01.12.2026 sends two quick taps in one second, which
+    // a build since never does (nextReactionTime).
+    const auto kept = reactedAt.constFind(actor);
+    const bool known = kept != reactedAt.constEnd();
+    const quint32 keptTime = known ? kept.value() : 0;
+    if (known && time < keptTime) {
+        return false;
+    }
+    const bool sameSecond = known && time == keptTime;
+    if (sameSecond && emojiOf(actor) == (add ? emoji : QString())) {
+        return false;
+    }
+    const bool shown = react(actor, emoji, add);
+    if (sameSecond) {
+        return shown;
+    }
+    reactedAt.insert(actor, time);
+    // Bounded: of the others, the oldest time of an actor with no reaction now goes first, then
+    // the oldest of all. One comes in at a time, so one goes.
+    if (reactedAt.size() > maxReactionTimes) {
+        auto oldest = reactedAt.end();
+        auto oldestShown = reactedAt.end();
+        for (auto it = reactedAt.begin(); it != reactedAt.end(); ++it) {
+            if (it.key() == actor) {
+                continue;
+            }
+            auto& slot = emojiOf(it.key()).isEmpty() ? oldest : oldestShown;
+            if (slot == reactedAt.end() || it.value() < slot.value()) {
+                slot = it;
+            }
+        }
+        reactedAt.erase(oldest != reactedAt.end() ? oldest : oldestShown);
+    }
     return true;
 }
 
@@ -540,6 +877,21 @@ QString fileEntryKey(const QString& chatKey, const QByteArray& fileId)
                                                   QString::fromLatin1(fileId.toHex().toUpper())));
 }
 
+QString fileReplyKey(const QString& chatKey, const QByteArray& fileId, const QString& authorKey)
+{
+    return entryKeyPrefix(chatKey)
+           + digest(QStringLiteral("R|%1|%2|%3")
+                        .arg(chatKey.toUpper(), authorKey.toUpper(),
+                             QString::fromLatin1(fileId.toHex().toUpper())));
+}
+
+QString keptFileReply(const EntryMarksStore& store, const QString& chatKey,
+                      const QByteArray& fileId, const QString& authorKey)
+{
+    const QString head = store.fileReply(fileReplyKey(chatKey, fileId, authorKey));
+    return head.isEmpty() ? store.fileReply(fileEntryKey(chatKey, fileId)) : head;
+}
+
 bool PrivateEntry::isNull() const
 {
     return peerKey.isEmpty();
@@ -548,6 +900,16 @@ bool PrivateEntry::isNull() const
 bool PrivateEntry::operator==(const PrivateEntry& other) const
 {
     return peerKey == other.peerKey && peerName == other.peerName && ours == other.ours;
+}
+
+bool countConfirmer(QStringList* confirmers, const QString& member)
+{
+    if (member.isEmpty() || confirmers->size() >= groupConfirmersKept
+        || confirmers->contains(member)) {
+        return false;
+    }
+    confirmers->append(member);
+    return true;
 }
 
 EntryMarksStore::~EntryMarksStore() = default;

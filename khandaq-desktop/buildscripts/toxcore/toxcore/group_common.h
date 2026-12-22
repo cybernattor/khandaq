@@ -90,10 +90,37 @@ typedef struct GC_Message_Array_Entry {
     uint8_t *data;
     uint16_t data_length;
     uint8_t  packet_type;
+    /* KHANDAQ (gc held broadcasts, custom packets): the first fragment of a packet we send in fragments, which starts
+     * with the type of the packet (gcc_send_lossless_packet_fragments()). */
+    bool     first_fragment;
     uint64_t message_id;
     uint64_t time_added;
     uint64_t last_send_try;
 } GC_Message_Array_Entry;
+
+/** KHANDAQ (gc held broadcasts): a broadcast kept to be handled or sent later. */
+typedef struct GC_Held_Broadcast {
+    uint8_t *data;
+    uint16_t length;
+    /* KHANDAQ (gc held broadcasts, custom packets): the type a packet kept to be sent again goes as: a broadcast, a
+     * custom packet or a custom private packet (unsent_broadcasts). */
+    uint8_t packet_type;
+} GC_Held_Broadcast;
+
+/* KHANDAQ (gc held broadcasts): the most broadcasts kept from a peer we have not confirmed yet, and the most bytes one
+ * may hold. The largest broadcast we send is a message: 1 + 1 + MAX_GC_MESSAGE_RAW_SIZE bytes. */
+#define GC_MAX_HELD_BROADCASTS 32
+#define GC_MAX_HELD_BROADCAST_SIZE 2048
+
+/* KHANDAQ (gc held broadcasts, custom packets): what a new handshake left unacknowledged is kept for as many slots as
+ * it takes in the send array of the new connection (a packet takes one, or one for each fragment and one that ends
+ * them: 36 for a custom packet of MAX_GC_CUSTOM_PACKET_SIZE bytes), up to what that array holds less
+ * GC_UNSENT_RESERVED_SLOTS. Those are left for what the new connection sends besides: the invite request and our peer
+ * info, a sync response with an announce for each peer and the group state, and what the client sends meanwhile.
+ * Kept packets move out of the old send array (one sent in fragments is made whole and its fragments are freed), so
+ * they take no more memory than they did there. */
+#define GC_UNSENT_RESERVED_SLOTS 512
+#define GC_MAX_UNSENT_SLOTS (GCC_BUFFER_SIZE - 1 - GC_UNSENT_RESERVED_SLOTS)
 
 typedef struct GC_Connection {
     uint64_t send_message_id;   /* message_id of the next message we send to peer */
@@ -105,6 +132,17 @@ typedef struct GC_Connection {
     GC_Message_Array_Entry *recv_array;
 
     uint64_t    last_chunk_id;  /* The message ID of the last packet fragment we received */
+
+    /* KHANDAQ (gc held broadcasts): broadcasts the peer sent before we confirmed it, in the order they came; handed
+     * on once its peer info confirms it. */
+    GC_Held_Broadcast *held_broadcasts;
+    uint16_t    held_broadcasts_count;
+
+    /* KHANDAQ (gc held broadcasts): messages we sent the peer that a new handshake left unacknowledged, oldest
+     * first; sent again after our peer info on the new connection. KHANDAQ (gc held broadcasts, custom packets): and
+     * the custom packets that go again (unsent_packet_goes_again()), in the order we sent them all. */
+    GC_Held_Broadcast *unsent_broadcasts;
+    uint16_t    unsent_broadcasts_count;
 
     GC_PeerAddress   addr;   /* holds peer's extended real public key and ip_port */
     uint32_t    public_key_hash;   /* Jenkins one at a time hash of peer's real encryption public key */
@@ -144,6 +182,20 @@ typedef struct GC_Connection {
 
     bool        pending_delete;  /* true if this peer has been marked for deletion */
     GC_Exit_Info exit_info;
+
+    /* KHANDAQ (gc deferred invite): the invite request the peer sent before we had the group's shared state, kept
+     * to be answered once we have it unless the peer pings us first (do_deferred_invite_requests()): its data, its
+     * length and when it came. One per peer; dropped with the peer, by a ping of the peer, and after
+     * GC_DEFERRED_INVITE_REQUEST_TIMEOUT. */
+    bool        deferred_invite_request;
+    uint16_t    deferred_invite_request_length;
+    uint64_t    deferred_invite_request_time;
+    uint8_t     deferred_invite_request_data[sizeof(uint16_t) + MAX_GC_PASSWORD_SIZE];
+
+    /* KHANDAQ (gc deferred invite): the peer has not answered our invite request of this session, and whether it
+     * went again (send_gc_invite_request_again()). */
+    bool        invite_request_unanswered;
+    bool        invite_request_sent_again;
 } GC_Connection;
 
 /***

@@ -57,6 +57,25 @@ final class SavedNoteEditTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(tox).packets.count, 0, "an edit of a note went out to someone")
     }
 
+    /// KHANDAQ (16.12.2026): the caption of an album kept in Saved Messages is a note under the tag of its caption, its
+    /// msgV3 id; objcTox keeps an id only when it is one (64 hex digits), and the note is still edited in place only.
+    func testANoteKeptUnderAnIdKeepsItAndIsEditedInPlace() throws {
+        let realmManager = try XCTUnwrap(self.realmManager)
+        let saved = try XCTUnwrap(realmManager.getOrCreateSavedMessagesChat())
+        let id = try XCTUnwrap(MediaAlbum.plan(count: 2, videos: 0, hasCaption: true)?.captionId)
+        let caption = try XCTUnwrap(realmManager.addSavedTextMessage("The garden", msgv3HashHex: id.lowercased(),
+                                                                     to: saved))
+        XCTAssertEqual(hash(of: caption), id.uppercased())
+        let wrong = try XCTUnwrap(realmManager.addSavedTextMessage("The sea", msgv3HashHex: "not hex", to: saved))
+        XCTAssertEqual(hash(of: wrong), "")
+
+        try XCTUnwrap(chats).editMessage(caption, newText: "The garden in spring")
+
+        XCTAssertEqual(text(of: caption), "The garden in spring")
+        XCTAssertEqual(caption.value(forKey: "editPending") as? Bool, false, "a note waits to be delivered to nobody")
+        XCTAssertEqual(try XCTUnwrap(tox).packets.count, 0, "an edit of a note went out to someone")
+    }
+
     /// The check that moved still holds for a friend: the packet names the message by its hash.
     func testAMessageToAFriendIsStillEditedAndSent() throws {
         let hash = String(repeating: "0123456789ABCDEF", count: 4)
@@ -85,6 +104,40 @@ final class SavedNoteEditTests: XCTestCase {
         XCTAssertEqual(text(of: message), "See you at six")
         XCTAssertEqual(message.value(forKey: "edited") as? Bool, false)
         XCTAssertEqual(try XCTUnwrap(tox).packets.count, 0)
+    }
+
+    /// KHANDAQ (28.11.2026, groups-2811 SPEC item 1): a note goes nowhere and takes an edit of any length, as a new
+    /// note does (Android isDirectEditTooLong).
+    func testANoteTakesAnEditLongerThanAPacket() throws {
+        let realmManager = try XCTUnwrap(self.realmManager)
+        let saved = try XCTUnwrap(realmManager.getOrCreateSavedMessagesChat())
+        let note = try XCTUnwrap(realmManager.addSavedTextMessage("Buy dates", to: saved))
+        let long = String(repeating: "Buy dates and milk. ", count: 100) + "Thanks"
+        XCTAssertGreaterThan(long.utf8.count, Int(kOCTMaxEditTextBytes))
+
+        try XCTUnwrap(chats).editMessage(note, newText: long)
+
+        XCTAssertEqual(text(of: note), long, "a long edit of a note was refused")
+        XCTAssertEqual(try XCTUnwrap(tox).packets.count, 0)
+    }
+
+    /// The edit of a message to a friend goes in one packet: 1300 bytes of text with the header of its reply, no more.
+    func testAnEditOfAReplyToAFriendCarriesItsHeaderUpToThePacket() throws {
+        let hash = String(repeating: "0123456789ABCDEF", count: 4)
+        let header = "[KQ|42|A1B2C3D4|1795867200000|Amina]\nSee you at five\n[KQ/end]\n"
+        let message = try storeSentText(header + "On my way", msgv3HashHex: hash)
+        let fits = header + String(repeating: "a", count: Int(kOCTMaxEditTextBytes) - header.utf8.count)
+        let chats = try XCTUnwrap(self.chats)
+
+        chats.editMessage(message, newText: fits + "a")
+        XCTAssertEqual(text(of: message), header + "On my way", "an edit longer than its packet changed the message")
+        XCTAssertEqual(try XCTUnwrap(tox).packets.count, 0)
+
+        chats.editMessage(message, newText: fits)
+        XCTAssertEqual(text(of: message), fits)
+        let packet = [UInt8](try XCTUnwrap(try XCTUnwrap(tox).packets.first))
+        XCTAssertEqual(packet.count, 40 + Int(kOCTMaxEditTextBytes))
+        XCTAssertEqual(String(decoding: packet.dropFirst(40), as: UTF8.self), fits, "the packet lost the header of the reply")
     }
 
     // MARK: - Helpers

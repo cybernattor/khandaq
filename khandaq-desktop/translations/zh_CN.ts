@@ -4,10 +4,6 @@
 <context>
     <name>AVForm</name>
     <message>
-        <source>Audio/Video</source>
-        <translation>音频/视频</translation>
-    </message>
-    <message>
         <source>Default resolution</source>
         <translation>默认分辨率</translation>
     </message>
@@ -18,10 +14,6 @@
     <message>
         <source>Select region</source>
         <translation>选择区域</translation>
-    </message>
-    <message>
-        <source>Audio Settings</source>
-        <translation>音频设置</translation>
     </message>
     <message>
         <source>Gain</source>
@@ -40,16 +32,8 @@
         <translation>音量</translation>
     </message>
     <message>
-        <source>Video Settings</source>
-        <translation>视频设置</translation>
-    </message>
-    <message>
         <source>Video device</source>
         <translation>视频设备</translation>
-    </message>
-    <message>
-        <source>Resolution</source>
-        <translation>分辨率</translation>
     </message>
     <message>
         <source>Rescan devices</source>
@@ -64,22 +48,6 @@
         <translation>音频质量</translation>
     </message>
     <message>
-        <source>High (64 kbps)</source>
-        <translation>高 (64 kbps)</translation>
-    </message>
-    <message>
-        <source>Medium (32 kbps)</source>
-        <translation>中 (32kbps)</translation>
-    </message>
-    <message>
-        <source>Low (16 kbps)</source>
-        <translation>低 (16 kbps)</translation>
-    </message>
-    <message>
-        <source>Very low (8 kbps)</source>
-        <translation>极低 (8 kbps)</translation>
-    </message>
-    <message>
         <source>Threshold</source>
         <translation>阈值</translation>
     </message>
@@ -88,16 +56,8 @@
         <translation>拖动滑块调整音量.</translation>
     </message>
     <message>
-        <source>Transmitted audio quality. Lower this setting if your bandwidth is not high enough or if you want to reduce bandwidth usage.</source>
-        <translation>传输的音频质量。如果带宽不够高或想要减少带宽使用，请降低此设置。</translation>
-    </message>
-    <message>
         <source>Play a test sound while changing the output volume.</source>
         <translation>在更改输出音量的同时播放测试声音。</translation>
-    </message>
-    <message>
-        <source>Use slider to set the gain of your input device ranging from %1dB to %2dB.</source>
-        <translation>使用滑块设置输入设备的增益范围为 %1dB 到 %2dB。</translation>
     </message>
     <message>
         <source>Use slider to set the activation volume for your input device.</source>
@@ -106,6 +66,30 @@
     <message>
         <source>Listen to your microphone while adjusting gain. Use headphones to avoid echo.</source>
         <translation>调整增益时监听你的麦克风。请使用耳机以避免回声。</translation>
+    </message>
+    <message>
+        <source>Echo cancellation</source>
+        <translation>回声消除</translation>
+    </message>
+    <message>
+        <source>In a call, takes the sound of your speakers out of your microphone, so the other side does not hear themselves.</source>
+        <translation>通话时从麦克风中去除扬声器的声音，对方就不会听到自己的回声。</translation>
+    </message>
+    <message>
+        <source>Noise reduction</source>
+        <translation>降噪</translation>
+    </message>
+    <message>
+        <source>In a call, takes a steady background noise, such as a fan or traffic, out of your voice.</source>
+        <translation>通话时去掉你声音中稳定的背景噪声，例如风扇声或车流声。</translation>
+    </message>
+    <message>
+        <source>Automatic microphone level</source>
+        <translation>麦克风自动音量</translation>
+    </message>
+    <message>
+        <source>In a call, raises a quiet voice and lowers a loud one, so the other side hears you at one level.</source>
+        <translation>通话时把轻声调高、把大声调低，让对方听到的音量一致。</translation>
     </message>
     <message>
         <source>Test microphone</source>
@@ -119,125 +103,41 @@
         <source>Screen %1 (%2 fps)</source>
         <translation>屏幕 %1（%2 fps）</translation>
     </message>
-</context>
-<context>
-    <name>AboutFriendForm</name>
     <message>
-        <source>Dialog</source>
-        <translation>对话框</translation>
+        <source>Use slider to set the gain of your input device ranging from %1 to %2.</source>
+        <translation>使用滑块设置输入设备的增益范围为 %1 到 %2。</translation>
     </message>
     <message>
-        <source>username</source>
-        <translation>用户名</translation>
+        <source>Call sound</source>
+        <translation>通话声音</translation>
     </message>
     <message>
-        <source>status message</source>
-        <translation>状态消息</translation>
+        <source>Higher quality sounds clearer and uses more data. Applies from the next call.</source>
+        <translation>音质越高声音越清楚，用的流量也越多。从下一次通话起生效。</translation>
     </message>
     <message>
-        <source>Used aliases:</source>
-        <translation>已用的别名：</translation>
+        <source>Call video</source>
+        <translation>通话视频</translation>
     </message>
     <message>
-        <source>HISTORY OF ALIASES</source>
-        <translation>曾用的别名</translation>
+        <source>Camera resolution</source>
+        <translation>摄像头分辨率</translation>
     </message>
     <message>
-        <source>Automatically accept files from contact if set</source>
-        <translation>如果设置则自动接收来自联系人的文件</translation>
+        <source>High</source>
+        <translation>高</translation>
     </message>
     <message>
-        <source>Default directory to save files:</source>
-        <translation>默认文件保存目录：</translation>
+        <source>Medium</source>
+        <translation>中</translation>
     </message>
     <message>
-        <source>Manual</source>
-        <translation>手动</translation>
-    </message>
-    <message>
-        <source>Audio</source>
-        <translation>音频</translation>
-    </message>
-    <message>
-        <source>Audio + Video</source>
-        <translation>音视频</translation>
-    </message>
-    <message>
-        <source>Automatically accept group chat invitations from this contact if set.</source>
-        <translation>如果设置此项则自动接受来自该联系人的群聊邀请。</translation>
-    </message>
-    <message>
-        <source>Remove history (operation can not be undone!)</source>
-        <translation>删除历史记录（操作无法撤消！）</translation>
-    </message>
-    <message>
-        <source>Notes</source>
-        <translation>附注</translation>
-    </message>
-    <message>
-        <source>Input field for notes about the contact</source>
-        <translation>关于该联系人附注信息的输入框</translation>
-    </message>
-    <message>
-        <source>History removed</source>
-        <translation>已删除历史记录</translation>
-    </message>
-    <message>
-        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;This is the public key of your friend, use it to verify their identity via another channel. You can not send this to other people so they can add this contact.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;这是该联系人的公钥，可通过其他渠道用它核实对方身份。不能把它发给别人来添加这个联系人。&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
-    </message>
-    <message>
-        <source>Public key (not ToxID):</source>
-        <translation>公钥（不是 ID）：</translation>
-    </message>
-    <message>
-        <source>Confirmation</source>
-        <translation>证实</translation>
-    </message>
-    <message>
-        <source>Are you sure to remove %1 chat history?</source>
-        <translation>您确定要移除与 %1 的聊天记录吗？</translation>
-    </message>
-    <message>
-        <source>Failed to remove chat history with %1!</source>
-        <translation>移除与 %1 的聊天记录失败！</translation>
-    </message>
-    <message>
-        <source>Auto-accept files</source>
-        <translation>自动接受文件</translation>
-    </message>
-    <message>
-        <source>Auto-accept for this contact is disabled</source>
-        <translation>此联系人的自动接受已禁用</translation>
-    </message>
-    <message>
-        <source>Auto-accept call:</source>
-        <translation>自动接受呼叫：</translation>
-    </message>
-    <message>
-        <source>Auto-accept group invites</source>
-        <translation>自动接受组邀请</translation>
-    </message>
-    <message>
-        <source>You can save comments about this contact here.</source>
-        <translation>您可以在此处保存有关此联系人的注释。</translation>
-    </message>
-    <message>
-        <source>Choose an auto-accept directory</source>
-        <extracomment>popup title</extracomment>
-        <translation>选择一个自动接受目录</translation>
+        <source>Low</source>
+        <translation>低</translation>
     </message>
 </context>
 <context>
     <name>AddFriendForm</name>
-    <message>
-        <source>Accept</source>
-        <translation>同意</translation>
-    </message>
-    <message>
-        <source>Reject</source>
-        <translation>拒绝</translation>
-    </message>
     <message>
         <source>Import contacts</source>
         <translation>导入联系人</translation>
@@ -307,6 +207,43 @@
 <context>
     <name>Air</name>
     <message>
+        <source>Clear history</source>
+        <comment>dossier of a person, button under Files, and the verb of its question</comment>
+        <translation>清空历史</translation>
+    </message>
+    <message>
+        <source>Clear the history of this chat?</source>
+        <comment>question before the history of a conversation with a person is cleared</comment>
+        <translation>清空此聊天的历史？</translation>
+    </message>
+    <message>
+        <source>The messages are removed from this device only; the other person keeps theirs. The files you saved stay on the disk.</source>
+        <comment>what clearing the history of a conversation with a person does</comment>
+        <translation>消息只会从本设备删除，对方那里仍会保留。已保存的文件仍保留在磁盘上。</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) not sent yet will not be sent.</source>
+        <comment>after what clearing the history of a conversation does, when messages of ours still wait for the person: they go too, unsent</comment>
+        <translation>
+            <numerusform>%n 条尚未发送的消息将不会发送。</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Hide emoji of living beings</source>
+        <comment>Settings, Chats: switch, as on the phones</comment>
+        <translation>隐藏含生物的表情符号</translation>
+    </message>
+    <message>
+        <source>Hides faces, people, animals and figures in emoji panels, reactions and messages. Hands, hearts and plants stay. Alcohol, idols, sorcery, devils, LGBT symbols and symbols of other religions are always hidden.</source>
+        <comment>Settings, Chats: under Hide emoji of living beings</comment>
+        <translation>在表情面板、回应和消息中隐藏人脸、人物、动物和人形物品。手势、爱心和植物保留。酒类、偶像、巫术、恶魔、LGBT 符号和其他宗教的符号始终隐藏。</translation>
+    </message>
+    <message>
+        <source>Emoji hidden</source>
+        <comment>A message, a preview or a notification whose words had nothing but emoji the rules hide (docs/DESIGN-emoji.md)</comment>
+        <translation>表情已隐藏</translation>
+    </message>
+    <message>
         <source>You</source>
         <comment>accessible name of your own block at the top</comment>
         <translation>你</translation>
@@ -340,6 +277,11 @@
         <source>no network: messages wait</source>
         <comment>own node: the device has no network</comment>
         <translation>无网络：消息将等待发送</translation>
+    </message>
+    <message>
+        <source>no connection through this internet</source>
+        <comment>own node: the computer has a network, and for 3 minutes nothing got through it</comment>
+        <translation>无法通过此网络连接</translation>
     </message>
     <message>
         <source>No network</source>
@@ -427,6 +369,16 @@
         <translation>无法启动更新</translation>
     </message>
     <message>
+        <source>Your name contains characters that are not allowed</source>
+        <comment>band at the top of the window: your name, or your name in a group, was set before the name rules and breaks them; as on the phones</comment>
+        <translation>你的名字包含不允许的字符</translation>
+    </message>
+    <message>
+        <source>Fix</source>
+        <comment>name band: button that opens the field of the name with a corrected name to save</comment>
+        <translation>修改</translation>
+    </message>
+    <message>
         <source>Install it with this command: %1</source>
         <comment>update band at the top of the window: Linux package; %1 is the command</comment>
         <translation>请用此命令安装：%1</translation>
@@ -445,6 +397,76 @@
         <source>Close Khandaq, move them into the folder you start Khandaq from, and start it again.</source>
         <comment>text file Khandaq opens when an update of a portable Windows folder could not put everything back: the last line, after the folders</comment>
         <translation>请关闭 Khandaq，把它们移到你启动 Khandaq 的那个文件夹，然后重新启动 Khandaq。</translation>
+    </message>
+    <message>
+        <source>A new update is available</source>
+        <comment>update window: title of a regular update</comment>
+        <translation>有新的更新可用</translation>
+    </message>
+    <message>
+        <source>An important update is available</source>
+        <comment>update window: title of an important update</comment>
+        <translation>有重要更新可用</translation>
+    </message>
+    <message>
+        <source>Update Khandaq to continue</source>
+        <comment>update window over the whole app: this version must be updated, for a reason the next line says</comment>
+        <translation>请更新 Khandaq 以继续使用</translation>
+    </message>
+    <message>
+        <source>Your version: %1</source>
+        <comment>update window: %1 is the version running now</comment>
+        <translation>当前版本：%1</translation>
+    </message>
+    <message>
+        <source>New version: %1</source>
+        <comment>update window: %1 is the version on offer</comment>
+        <translation>新版本：%1</translation>
+    </message>
+    <message>
+        <source>More on khandaq.org</source>
+        <comment>update window: link to the release notes on the site</comment>
+        <translation>在 khandaq.org 上了解更多</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <comment>update window and update band: button and tooltip of the cross; the window comes back after a while</comment>
+        <translation>稍后</translation>
+    </message>
+    <message>
+        <source>This version has a serious security problem. Update to keep your conversations safe.</source>
+        <comment>update window over the whole app: why this version must be updated</comment>
+        <translation>此版本存在严重的安全问题。请更新，以确保您的对话安全。</translation>
+    </message>
+    <message>
+        <source>This version no longer works with current versions of Khandaq. Update to stay in touch.</source>
+        <comment>update window over the whole app: why this version must be updated</comment>
+        <translation>此版本已无法与当前版本的 Khandaq 配合使用。请更新以保持联系。</translation>
+    </message>
+    <message>
+        <source>You can update when the call, the voice recording or the file transfer ends.</source>
+        <comment>update window: Update is off while one of these runs</comment>
+        <translation>通话、语音录制或文件传输结束后即可更新。</translation>
+    </message>
+    <message>
+        <source>The update installs when the call, the voice recording or the file transfer ends</source>
+        <comment>update band at the top of the window and update window: Update was pressed and the update waits</comment>
+        <translation>通话、语音录制或文件传输结束后将安装更新</translation>
+    </message>
+    <message>
+        <source>Continue for now</source>
+        <comment>update window over the whole app: button after the update failed; the window comes back at the next start</comment>
+        <translation>暂时继续</translation>
+    </message>
+    <message>
+        <source>Installing the update</source>
+        <comment>update band at the top of the window: the Linux package manager installs the new version</comment>
+        <translation>正在安装更新</translation>
+    </message>
+    <message>
+        <source>The update was not installed</source>
+        <comment>update band at the top of the window: error, the Linux package manager did not install the package</comment>
+        <translation>未能安装更新</translation>
     </message>
     <message>
         <source>Find a chat or paste an ID</source>
@@ -556,20 +578,26 @@
         <comment>contact last seen</comment>
         <translation>刚刚</translation>
     </message>
-    <message>
-        <source>%1 min ago</source>
+    <message numerus="yes">
+        <source>%n min ago</source>
         <comment>contact last seen</comment>
-        <translation>%1 分钟前</translation>
+        <translation>
+            <numerusform>%n 分钟前</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 h ago</source>
+    <message numerus="yes">
+        <source>%n h ago</source>
         <comment>contact last seen</comment>
-        <translation>%1 小时前</translation>
+        <translation>
+            <numerusform>%n 小时前</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 d ago</source>
+    <message numerus="yes">
+        <source>%n d ago</source>
         <comment>contact last seen</comment>
-        <translation>%1 天前</translation>
+        <translation>
+            <numerusform>%n 天前</numerusform>
+        </translation>
     </message>
     <message>
         <source>a while ago</source>
@@ -647,6 +675,11 @@
         <translation>操作</translation>
     </message>
     <message>
+        <source>Remove contact</source>
+        <comment>row action: removes the contact from this profile</comment>
+        <translation>删除联系人</translation>
+    </message>
+    <message>
         <source>Add to favorites</source>
         <comment>row action</comment>
         <translation>加入收藏</translation>
@@ -655,6 +688,21 @@
         <source>Remove from favorites</source>
         <comment>row action</comment>
         <translation>取消收藏</translation>
+    </message>
+    <message>
+        <source>Pin</source>
+        <comment>row action: the chat stands at the top of the list, under Saved Messages</comment>
+        <translation>置顶</translation>
+    </message>
+    <message>
+        <source>Unpin</source>
+        <comment>row action: the pinned chat goes back to its place in the list</comment>
+        <translation>取消置顶</translation>
+    </message>
+    <message>
+        <source>You can pin no more than 5 chats</source>
+        <comment>toast after Pin when five chats are pinned already; Saved Messages and Khandaq Community do not count</comment>
+        <translation>最多只能置顶 5 个聊天</translation>
     </message>
     <message>
         <source>Nobody here yet</source>
@@ -712,11 +760,6 @@
         <translation>显示全部聊天</translation>
     </message>
     <message>
-        <source>Theme:</source>
-        <comment>settings label of the theme choice</comment>
-        <translation>主题：</translation>
-    </message>
-    <message>
         <source>Match system</source>
         <comment>theme choice</comment>
         <translation>跟随系统</translation>
@@ -730,11 +773,6 @@
         <source>Dark</source>
         <comment>theme choice</comment>
         <translation>深色</translation>
-    </message>
-    <message>
-        <source>The name you see for this contact</source>
-        <comment>label of the alias dialog</comment>
-        <translation>你看到的这个联系人的名字</translation>
     </message>
     <message>
         <source>Group name</source>
@@ -757,6 +795,11 @@
         <translation>搜索聊天记录</translation>
     </message>
     <message>
+        <source>%1 of %2</source>
+        <comment>the counter of the search in a conversation, beside its up and down buttons: %1 is the place of the message it stands at, counted from the newest found, %2 how many messages it finds; as chat_search_counter_format on iOS</comment>
+        <translation>第 %1 条，共 %2 条</translation>
+    </message>
+    <message>
         <source>Call</source>
         <comment>accessible name of the audio call button in the conversation header</comment>
         <translation>语音通话</translation>
@@ -767,9 +810,9 @@
         <translation>视频通话</translation>
     </message>
     <message>
-        <source>Opens the dossier: link, last 24 hours, key</source>
+        <source>Opens the dossier: link, notifications, key</source>
         <comment>tooltip of the name in the conversation header</comment>
-        <translation>打开档案：连接、过去 24 小时、密钥</translation>
+        <translation>打开档案：连接、通知、密钥</translation>
     </message>
     <message>
         <source>Closes the dossier</source>
@@ -787,29 +830,19 @@
         <translation>昨天</translation>
     </message>
     <message>
-        <source>online, direct link</source>
-        <comment>line under the name in the conversation header</comment>
-        <translation>在线，直连</translation>
-    </message>
-    <message>
-        <source>online since %1, direct link</source>
-        <comment>line under the name; %1 is the time this computer saw the person come online</comment>
-        <translation>%1 起在线，直连</translation>
-    </message>
-    <message>
         <source>online, via a relay</source>
         <comment>line under the name in the conversation header</comment>
         <translation>在线，经中继</translation>
     </message>
     <message>
-        <source>online since %1, via a relay</source>
-        <comment>line under the name; %1 is the time this computer saw the person come online</comment>
-        <translation>%1 起在线，经中继</translation>
-    </message>
-    <message>
         <source>waiting for a reply to the request</source>
         <comment>line under the name: our request is not answered yet</comment>
         <translation>等待对方回应请求</translation>
+    </message>
+    <message>
+        <source>online in «%1»</source>
+        <comment>line under the name: no link of their own yet, but online in one of our groups; %1 is the group&apos;s name</comment>
+        <translation>在群组「%1」中在线</translation>
     </message>
     <message>
         <source>offline for under a minute</source>
@@ -841,66 +874,6 @@
         <source>offline for over a week</source>
         <comment>line under the name</comment>
         <translation>已离线超过一周</translation>
-    </message>
-    <message>
-        <source>direct link</source>
-        <comment>spoken name of the link mark</comment>
-        <translation>直连</translation>
-    </message>
-    <message>
-        <source>link via a relay</source>
-        <comment>spoken name of the link mark</comment>
-        <translation>经中继连接</translation>
-    </message>
-    <message>
-        <source>no link</source>
-        <comment>spoken name of the link mark</comment>
-        <translation>未连接</translation>
-    </message>
-    <message>
-        <source>Last 24 hours</source>
-        <comment>title of the strip of 24 hourly cells under the conversation header</comment>
-        <translation>过去 24 小时</translation>
-    </message>
-    <message>
-        <source>no marks yet</source>
-        <comment>beside the day strip: no hours marked yet</comment>
-        <translation>暂无记录</translation>
-    </message>
-    <message>
-        <source>usually online %1:00 to %2:00</source>
-        <comment>beside the day strip; %1 and %2 are hours of the clock</comment>
-        <translation>通常在线 %1:00 至 %2:00</translation>
-    </message>
-    <message>
-        <source>online in the past day: %1</source>
-        <comment>beside the day strip; %1 lists runs of hours like 7:00 to 9:00</comment>
-        <translation>过去 24 小时在线：%1</translation>
-    </message>
-    <message>
-        <source>%1:00 to %2:00</source>
-        <comment>a run of hours; %1 and %2 are hours of the clock</comment>
-        <translation>%1:00 至 %2:00</translation>
-    </message>
-    <message>
-        <source>online %1</source>
-        <comment>spoken text of the day strip; %1 lists runs of hours</comment>
-        <translation>在线时段：%1</translation>
-    </message>
-    <message>
-        <source>no marks</source>
-        <comment>spoken text of an empty day strip</comment>
-        <translation>没有记录</translation>
-    </message>
-    <message>
-        <source>Online now</source>
-        <comment>spoken after the day strip: the person is online at this moment</comment>
-        <translation>现在在线</translation>
-    </message>
-    <message>
-        <source>This computer marks the hours it sees the person online. The marks stay only here, for seven days.</source>
-        <comment>dossier, under the day strip</comment>
-        <translation>此电脑会记下看到对方在线的小时。记录只保存在这里，保留七天。</translation>
     </message>
     <message>
         <source>Message</source>
@@ -986,16 +959,6 @@
         <source>A voice message lasts up to 5 minutes: this one was sent</source>
         <comment>toast when a voice message reached its longest length and went by itself</comment>
         <translation>语音消息最长 5 分钟，录音已发送</translation>
-    </message>
-    <message>
-        <source>Goes right away: %1 is online</source>
-        <comment>line under the message field; %1 is the first name</comment>
-        <translation>会立即发出：%1 在线</translation>
-    </message>
-    <message>
-        <source>Waits in transit: %1 is offline. It will go on its own</source>
-        <comment>line under the message field; %1 is the first name</comment>
-        <translation>将在传送中等待：%1 不在线，之后会自动发出</translation>
     </message>
     <message>
         <source>The note stays only on this device</source>
@@ -1099,16 +1062,6 @@
         <translation>中继</translation>
     </message>
     <message>
-        <source>Last 24 hours</source>
-        <comment>dossier section with the day strip</comment>
-        <translation>过去 24 小时</translation>
-    </message>
-    <message>
-        <source>Best time to write: %1:00 to %2:00, when they are online most often.</source>
-        <comment>dossier; %1 and %2 are hours of the clock</comment>
-        <translation>最佳联系时间：%1:00 至 %2:00，对方通常在这段时间在线。</translation>
-    </message>
-    <message>
         <source>Notifications</source>
         <comment>dossier section</comment>
         <translation>通知</translation>
@@ -1122,11 +1075,6 @@
         <source>Mute</source>
         <comment>dossier button: no sound or alerts from this conversation</comment>
         <translation>静音</translation>
-    </message>
-    <message>
-        <source>Unmute</source>
-        <comment>dossier button: sound and alerts from this conversation again</comment>
-        <translation>取消静音</translation>
     </message>
     <message>
         <source>No sound or alerts from this conversation on this device.</source>
@@ -1184,6 +1132,11 @@
         <translation>密钥已复制</translation>
     </message>
     <message>
+        <source>Their full ID comes when they are online with an up-to-date Khandaq.</source>
+        <comment>dossier, beside Copy key: the contact&apos;s whole ID is not known yet; their Khandaq sends it</comment>
+        <translation>对方使用最新版 Khandaq 上线后，会发来完整 ID。</translation>
+    </message>
+    <message>
         <source>QR code</source>
         <comment>dossier button</comment>
         <translation>二维码</translation>
@@ -1202,6 +1155,51 @@
         <source>Files</source>
         <comment>dossier section: files of this conversation</comment>
         <translation>文件</translation>
+    </message>
+    <message>
+        <source>Attachments</source>
+        <comment>dossier button and the title of the panel that lists the files, the audio and the voice messages of this conversation</comment>
+        <translation>附件</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <comment>Attachments: the tab of the files that are neither audio nor voice messages</comment>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <comment>Attachments: the tab of the audio files</comment>
+        <translation>音频</translation>
+    </message>
+    <message>
+        <source>Voice</source>
+        <comment>Attachments: the tab of the voice messages</comment>
+        <translation>语音</translation>
+    </message>
+    <message>
+        <source>Nothing here yet</source>
+        <comment>Attachments: a tab with no files in it</comment>
+        <translation>这里还没有内容</translation>
+    </message>
+    <message>
+        <source>This file has not been downloaded yet.</source>
+        <comment>Attachments: under a file of theirs that has not come whole</comment>
+        <translation>此文件尚未下载。</translation>
+    </message>
+    <message>
+        <source>This file is no longer on this computer.</source>
+        <comment>Attachments: under a file that was moved or deleted from where it was kept</comment>
+        <translation>此文件已不在这台电脑上。</translation>
+    </message>
+    <message>
+        <source>%1, %2 at %3</source>
+        <comment>Attachments: the line under a file; %1 its size, %2 the date it came, %3 the time</comment>
+        <translation>%1，%2 %3</translation>
+    </message>
+    <message>
+        <source>Show %1 in folder</source>
+        <comment>Attachments, for a screen reader: the button beside a file; %1 is the file name</comment>
+        <translation>在文件夹中显示 %1</translation>
     </message>
     <message>
         <source>Block</source>
@@ -1309,6 +1307,16 @@
         <translation>取消编辑</translation>
     </message>
     <message>
+        <source>Text too long to edit-sync (max ~1300 bytes)</source>
+        <comment>an edit of a message of ours with its quote and mentions is over the 1300 bytes one edit carries; the editor stays; as chat_edit_too_long on Android</comment>
+        <translation>文本太长，无法同步编辑（最多约 1300 字节）</translation>
+    </message>
+    <message>
+        <source>Could not edit the message</source>
+        <comment>Enter or Save on an edit of a message of ours that stopped being ours to edit while the field held it: its 48 hours passed, or it was deleted; nothing goes and the editor closes; as chat_edit_failed on Android</comment>
+        <translation>无法编辑这条消息</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <comment>dialog button that deletes</comment>
         <translation>删除</translation>
@@ -1391,6 +1399,11 @@
         <translation>校验不符：ID 有错字或没有完整复制。请重新复制。</translation>
     </message>
     <message>
+        <source>The ID is not valid: it has a typo or was not copied whole.</source>
+        <comment>new contact: verdict on a whole ID whose check holds but whose key Tox refuses (its last byte 0x80 or more), so the request could not go</comment>
+        <translation>ID 无效：有输入错误，或没有完整复制。</translation>
+    </message>
+    <message>
         <source>This is your own ID: you send it to others, you do not add it.</source>
         <comment>new contact: verdict</comment>
         <translation>这是您自己的 ID：应把它发给对方，而不是添加。</translation>
@@ -1399,6 +1412,21 @@
         <source>%1 is already in your contacts.</source>
         <comment>new contact: verdict; %1 is the contact&apos;s name</comment>
         <translation>%1 已在联系人中。</translation>
+    </message>
+    <message>
+        <source>This is your own key.</source>
+        <comment>new contact: verdict on 64 characters, the key of your ID or yours in a group</comment>
+        <translation>这是你自己的密钥。</translation>
+    </message>
+    <message>
+        <source>«%1» is in your contacts.</source>
+        <comment>new contact: verdict on 64 characters, a contact&apos;s key; %1 is the contact&apos;s name</comment>
+        <translation>「%1」已在你的联系人中。</translation>
+    </message>
+    <message>
+        <source>This is a key, not an ID: a Khandaq ID has 76 characters. Ask them for their ID, or use Add to contacts on them in a group.</source>
+        <comment>new contact: verdict on 64 characters nobody you know has</comment>
+        <translation>这是密钥，不是 ID：Khandaq ID 有 76 个字符。请向对方要 ID，或在群组中对其使用“添加到联系人”。</translation>
     </message>
     <message>
         <source>This person has already sent you a request. It is waiting in Requests.</source>
@@ -1588,9 +1616,24 @@
         <translation>校验不符</translation>
     </message>
     <message>
+        <source>the ID is not valid</source>
+        <comment>command line: note of the New contact row</comment>
+        <translation>ID 无效</translation>
+    </message>
+    <message>
         <source>already in contacts</source>
         <comment>command line: note of the New contact row</comment>
         <translation>已在联系人中</translation>
+    </message>
+    <message>
+        <source>this is your key</source>
+        <comment>command line: note of the New contact row, 64 characters of your own key</comment>
+        <translation>这是你的密钥</translation>
+    </message>
+    <message>
+        <source>a key, not an ID</source>
+        <comment>command line: note of the New contact row, 64 characters nobody you know has</comment>
+        <translation>这是密钥，不是 ID</translation>
     </message>
     <message>
         <source>Join the group with this key</source>
@@ -1673,9 +1716,9 @@
         <translation>旁观者</translation>
     </message>
     <message>
-        <source>You founded the group. You name moderators, make anyone a member or an observer, remove members and change the group settings.</source>
+        <source>You founded the group. You manage its members, moderators and settings.</source>
         <comment>group dossier: Your role</comment>
-        <translation>你创建了这个群组：可以任命管理员，把任何人设为成员或旁观者，移除成员，并更改群组设置。</translation>
+        <translation>你创建了这个群组：管理成员、管理员和群组设置。</translation>
     </message>
     <message>
         <source>You are a moderator. You make members observers and observers members, and you can remove them from the group.</source>
@@ -1693,14 +1736,14 @@
         <translation>你是旁观者：可以阅读群组，但不能发言。管理员可以授予你发言权。</translation>
     </message>
     <message>
-        <source>%1, %2 online now</source>
+        <source>%1, %2 online</source>
         <comment>group header: %1 is the member count, %2 how many of the others are online</comment>
         <translation>%1，%2 人在线</translation>
     </message>
     <message>
-        <source>%1, only you online now</source>
+        <source>%1, only you online</source>
         <comment>group header: %1 is the member count</comment>
-        <translation>%1，当前仅你在线</translation>
+        <translation>%1，仅你在线</translation>
     </message>
     <message>
         <source>%1, not connected to the group</source>
@@ -1708,24 +1751,19 @@
         <translation>%1，未连接到群组</translation>
     </message>
     <message>
+        <source>only you online</source>
+        <comment>group header of a group open to anyone, which says no member count</comment>
+        <translation>仅你在线</translation>
+    </message>
+    <message>
+        <source>not connected to the group</source>
+        <comment>group header of a group open to anyone, which says no member count</comment>
+        <translation>未连接到群组</translation>
+    </message>
+    <message>
         <source>Only you are in the group so far: invite people from the group dossier</source>
         <comment>line under the field of a group</comment>
         <translation>群组里目前只有你：可在群组资料中邀请他人</translation>
-    </message>
-    <message>
-        <source>The other member is online and gets it now</source>
-        <comment>line under the field of a group of two</comment>
-        <translation>另一位成员在线，会立即收到</translation>
-    </message>
-    <message>
-        <source>Get it now</source>
-        <comment>group header: the strip of the members who get a message right away</comment>
-        <translation>立即收到</translation>
-    </message>
-    <message>
-        <source>Get it now: %1</source>
-        <comment>screen reader: %1 is the list of names</comment>
-        <translation>立即收到：%1</translation>
     </message>
     <message>
         <source>Opens the group dossier</source>
@@ -1808,14 +1846,29 @@
         <translation>谁会立即收到消息</translation>
     </message>
     <message>
-        <source>Online now: %1 of %2. The others get messages when they come online.</source>
+        <source>Online now: %1 of %2, not counting you. The others get messages when they come online.</source>
         <comment>group dossier: %1 online of %2 others</comment>
-        <translation>当前在线 %1 人（共 %2 人），其他人上线后会收到消息。</translation>
+        <translation>当前在线 %1 人（除你之外共 %2 人），其他人上线后会收到消息。</translation>
+    </message>
+    <message>
+        <source>Online now: %1, not counting you. The others get messages when they come online.</source>
+        <comment>group dossier of a group open to anyone: %1 others online</comment>
+        <translation>当前在线 %1 人（不含你），其他人上线后会收到消息。</translation>
     </message>
     <message>
         <source>Members</source>
         <comment>group dossier section</comment>
         <translation>成员</translation>
+    </message>
+    <message>
+        <source>Members this device has seen: %1</source>
+        <comment>group dossier section of a group open to anyone: %1 is how many are on the list, you included</comment>
+        <translation>此设备见过的成员：%1</translation>
+    </message>
+    <message>
+        <source>Not seen for a long time</source>
+        <comment>group dossier: over the members at the end of the list</comment>
+        <translation>很久未上线</translation>
     </message>
     <message>
         <source>Find a member</source>
@@ -1876,11 +1929,6 @@
         <source>Leave the group</source>
         <comment>group dossier button</comment>
         <translation>退出群组</translation>
-    </message>
-    <message>
-        <source>Its messages stop coming, and the history leaves this device.</source>
-        <comment>group dossier, under Leave the group</comment>
-        <translation>将不再收到群组消息，历史记录会从本设备删除。</translation>
     </message>
     <message>
         <source>Leave %1?</source>
@@ -1988,11 +2036,6 @@
         <translation>%1 已不在群组中</translation>
     </message>
     <message>
-        <source>Invite to the group</source>
-        <comment>title of the invitation list</comment>
-        <translation>邀请加入群组</translation>
-    </message>
-    <message>
         <source>An invitation goes over your connection with the contact: a contact offline now gets it once they are online.</source>
         <comment>invitation list</comment>
         <translation>邀请通过你与联系人的连接发送：当前不在线的联系人会在上线后收到。</translation>
@@ -2006,6 +2049,21 @@
         <source>gets the invitation once online</source>
         <comment>invitation list: a contact who is offline; the invitation waits for them</comment>
         <translation>上线后会收到邀请</translation>
+    </message>
+    <message>
+        <source>already in the group</source>
+        <comment>invitation list: a contact who is in the group already and cannot be chosen</comment>
+        <translation>已在群组中</translation>
+    </message>
+    <message>
+        <source>%1 (already in the group)</source>
+        <comment>contact menu, Invite to group: a group the contact is in already, which cannot be chosen; %1 is the item with the name of the group</comment>
+        <translation>%1（已在群组中）</translation>
+    </message>
+    <message>
+        <source>«%1» is already in the group</source>
+        <comment>toast after inviting: the contact is in the group already; %1 is the contact&apos;s name</comment>
+        <translation>「%1」已在群组中</translation>
     </message>
     <message>
         <source>No contacts yet: add someone first.</source>
@@ -2168,9 +2226,9 @@
         <translation>打开对话</translation>
     </message>
     <message>
-        <source>%1 is offline in this group: ask again when they are back</source>
-        <comment>toast: the offer to become contacts goes only while the member is online in the group; %1 is the member</comment>
-        <translation>%1 在本群组中不在线：等对方回来后再试一次</translation>
+        <source>The request goes when «%1» is back in «%2».</source>
+        <comment>toast and New contact: the offer to become contacts waits for the member to be online in the group; %1 is the member, %2 the group</comment>
+        <translation>「%1」回到群组「%2」时，请求会自动发出。</translation>
     </message>
     <message>
         <source>Request sent: %1 will be in your contacts once they accept</source>
@@ -2211,6 +2269,11 @@
         <source>This key is theirs only in this group: it does not add them as a contact. Use Add to contacts.</source>
         <comment>a member&apos;s private messages: under the member&apos;s key in the group</comment>
         <translation>这个密钥只在本群组中属于对方：不能用它添加联系人。请使用“添加到联系人”。</translation>
+    </message>
+    <message>
+        <source>This member was linked to one of your contacts. The link comes back when that contact confirms it in an updated Khandaq.</source>
+        <comment>a member&apos;s own page: a link of the member to one of your contacts, kept before the proof, waits for that contact (docs/DESIGN-group-member-proof.md section 8); names no contact</comment>
+        <translation>此成员曾与你的一位联系人关联。该联系人在最新版 Khandaq 中确认后，关联会恢复。</translation>
     </message>
     <message>
         <source>«%1» in the group «%2»</source>
@@ -2272,20 +2335,6 @@
         <comment>group header: how many are in the group, you included</comment>
         <translation>
             <numerusform>%n 位成员</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>All %n get it now: everyone is online</source>
-        <comment>line under the field of a group</comment>
-        <translation>
-            <numerusform>%n 人全部在线，会立即收到</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>%n of %1 get it now, the rest when they come online</source>
-        <comment>line under the field of a group: %n online of %1 others</comment>
-        <translation>
-            <numerusform>现在有 %n 人（共 %1 人）会收到，其他人上线后收到</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -2379,9 +2428,48 @@
         <translation>在文件夹中显示</translation>
     </message>
     <message>
+        <source>Show</source>
+        <comment>file entry: a file of Khandaq Community that is on this computer already and waits for a click: shows it</comment>
+        <translation>显示</translation>
+    </message>
+    <message>
         <source>%1 left</source>
         <comment>file entry while it moves: %1 is a size such as 1.2 MB</comment>
         <translation>剩余 %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2, %3/s, %4 left</source>
+        <comment>file entry while it moves, 3 s into it: %1 what moved and %2 the size, such as 1.2 GB; %3 a size moved each second; %4 a time such as 5 min</comment>
+        <translation>%1 / %2，%3/秒，剩余 %4</translation>
+    </message>
+    <message>
+        <source>less than a minute</source>
+        <comment>time left of a file that moves: 45 s or less</comment>
+        <translation>不到一分钟</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n min</source>
+        <comment>time left of a file that moves, in minutes; short, as 5 min</comment>
+        <translation>
+            <numerusform>%n 分钟</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n h</source>
+        <comment>time left of a file that moves, in hours; short, as 1 h; minutes follow it</comment>
+        <translation>
+            <numerusform>%n 小时</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 %2</source>
+        <comment>time left of a file that moves: %1 the hours, %2 the minutes, as 1 h 30 min</comment>
+        <translation>%1 %2</translation>
+    </message>
+    <message>
+        <source>more than a day</source>
+        <comment>time left of a file that moves: a day or more</comment>
+        <translation>超过一天</translation>
     </message>
     <message>
         <source>Paused</source>
@@ -2409,6 +2497,26 @@
         <translation>下载已中断</translation>
     </message>
     <message>
+        <source>You stopped the download.</source>
+        <comment>file entry of theirs the person stopped or declined</comment>
+        <translation>你停止了下载。</translation>
+    </message>
+    <message>
+        <source>%1 is offline. Download it again when they are back.</source>
+        <comment>file entry of theirs that stopped; %1 is its sender</comment>
+        <translation>%1 已离线。等对方回来后再下载。</translation>
+    </message>
+    <message>
+        <source>Nothing came from %1 for a minute.</source>
+        <comment>file entry of theirs that stopped; %1 is its sender</comment>
+        <translation>一分钟内没有收到 %1 的任何数据。</translation>
+    </message>
+    <message>
+        <source>The sender cancelled it</source>
+        <comment>file entry of theirs: the person who sent it cancelled the transfer before it was all here</comment>
+        <translation>发送方已取消发送</translation>
+    </message>
+    <message>
         <source>Not sent</source>
         <comment>file entry of ours that broke or was cancelled</comment>
         <translation>未发送</translation>
@@ -2417,6 +2525,11 @@
         <source>Waiting for the connection</source>
         <comment>file entry, either way: the other person went offline in the middle of the transfer; it goes on by itself from where it stopped once they are back</comment>
         <translation>等待连接</translation>
+    </message>
+    <message>
+        <source>The file waits for your click</source>
+        <comment>file entry, for a screen reader: a file of Khandaq Community that is on this computer already; nothing of it shows before the click on Show</comment>
+        <translation>文件等待你点击</translation>
     </message>
     <message>
         <source>%1, %2</source>
@@ -2449,9 +2562,9 @@
         <translation>%1 不在线。只有双方都在线时文件才能发送。</translation>
     </message>
     <message>
-        <source>%1 is too large: a file can be up to %2.</source>
-        <comment>why a file was not sent: %1 the file name, %2 a size such as 200 MB</comment>
-        <translation>%1 太大：文件最大为 %2。</translation>
+        <source>%1 (%2) is too large: a file can be up to %3.</source>
+        <comment>why a file was not sent: %1 the file name, %2 its size, %3 the limit; sizes such as 200 MB</comment>
+        <translation>%1（%2）太大：可发送的文件最大为 %3。</translation>
     </message>
     <message>
         <source>%1 is empty: there is nothing to send.</source>
@@ -2473,6 +2586,76 @@
         <comment>why a file was not sent to a group</comment>
         <translation>当前未连接到群组，连接后请重试。</translation>
     </message>
+    <message>
+        <source>Saving to Saved Messages</source>
+        <comment>toast while files are still being copied into Saved Messages after 1 s</comment>
+        <translation>正在保存到收藏夹</translation>
+    </message>
+    <message>
+        <source>Could not save %1 of %2 files to Saved Messages</source>
+        <comment>toast when copies into Saved Messages failed: %1 how many failed, %2 how many there were</comment>
+        <translation>有 %1 个文件（共 %2 个）未能保存到收藏夹</translation>
+    </message>
+    <message>
+        <source>Not enough space: %1 needs %2, %3 free.</source>
+        <comment>why a file was not taken or saved: %1 the file name, %2 the space it needs, %3 the space free; sizes such as 2.25 GB</comment>
+        <translation>空间不足：%1 需要 %2，可用 %3。</translation>
+    </message>
+    <message>
+        <source>Their Khandaq takes files up to %1.</source>
+        <comment>toast when an earlier Khandaq of the person refused a file of ours at once for its size; %1 is a size such as 200 MB</comment>
+        <translation>对方的 Khandaq 只接收最大 %1 的文件。</translation>
+    </message>
+    <message>
+        <source>Download again</source>
+        <comment>file entry: ask the sender of a file that stopped, or was declined or cancelled here, for it again</comment>
+        <translation>重新下载</translation>
+    </message>
+    <message>
+        <source>%1 did not send it again. It may no longer be on their device.</source>
+        <comment>toast when a person did not offer a file again within 30 s of Download again: %1 is the person</comment>
+        <translation>%1 没有再次发送此文件。它可能已不在对方的设备上。</translation>
+    </message>
+    <message>
+        <source>Send to the group?</source>
+        <comment>title of the question before a send to a group that would take more than 15 minutes to reach everyone</comment>
+        <translation>发送到群组？</translation>
+    </message>
+    <message>
+        <source>About %1 to reach everyone.</source>
+        <comment>question before a long send to a group: %1 an estimate of the time until every member it goes to has the files, such as 15 h 17 min; one file or several</comment>
+        <translation>送达所有人大约需要 %1。</translation>
+    </message>
+    <message>
+        <source>More than a day to reach everyone.</source>
+        <comment>question before a long send to a group: the estimate of the time until every member it goes to has the files is a day or more</comment>
+        <translation>送达所有人需要超过一天。</translation>
+    </message>
+    <message>
+        <source>Send in a personal chat</source>
+        <comment>question before a long send to a group: send the same files to one person instead</comment>
+        <translation>在私聊中发送</translation>
+    </message>
+    <message>
+        <source>A personal chat takes files up to %1.</source>
+        <comment>question before a long send to a group, when a file is too large for a personal chat: %1 the limit, such as 2 GB</comment>
+        <translation>私聊可发送的文件最大为 %1。</translation>
+    </message>
+    <message>
+        <source>%1 is blocked on this device: the files were not sent.</source>
+        <comment>after Send in a personal chat: %1 the person chosen, whom this device blocked</comment>
+        <translation>%1 已在此设备上被屏蔽：文件未发送。</translation>
+    </message>
+    <message>
+        <source>%1 (%2): update Khandaq to get this file.</source>
+        <comment>a group text the desktop sends for members whose Khandaq is too old for a file over 200 MB: %1 the name of the file, %2 its size such as 1.2 GB; it must read exactly as the phones send it</comment>
+        <translation>%1（%2）：请更新 Khandaq 以接收此文件。</translation>
+    </message>
+    <message>
+        <source>A file of %1 did not come in: the limit is %2</source>
+        <comment>toast when a file the person offered was refused for its size: %1 its size, %2 the limit; sizes such as 2 GB</comment>
+        <translation>未接收 %1 的文件：上限为 %2</translation>
+    </message>
     <message numerus="yes">
         <source>Send %n file(s)?</source>
         <comment>dialog before files go: the title; the files are listed under it, then Cancel and Send</comment>
@@ -2493,9 +2676,39 @@
         <translation>添加更多</translation>
     </message>
     <message>
+        <source>Video message</source>
+        <comment>a round video message, a circle: its kind, as a reply quotes it</comment>
+        <translation>视频消息</translation>
+    </message>
+    <message>
+        <source>Video message, %1</source>
+        <comment>the chat list: the last entry is a video message; %1 its length such as 0:12</comment>
+        <translation>视频消息，%1</translation>
+    </message>
+    <message>
+        <source>Video message, %1, from %2</source>
+        <comment>what a screen reader says for a video message of someone else: %1 its length such as 0:12, %2 who sent it</comment>
+        <translation>视频消息，%1，来自 %2</translation>
+    </message>
+    <message>
+        <source>Not played yet</source>
+        <comment>what a screen reader says after a video message of someone else not yet played with sound to its end</comment>
+        <translation>尚未播放</translation>
+    </message>
+    <message>
+        <source>Play</source>
+        <comment>video message: plays it with sound, the action a screen reader offers</comment>
+        <translation>播放</translation>
+    </message>
+    <message>
         <source>Voice message</source>
         <comment>the name a voice note shows and a screen reader says</comment>
         <translation>语音消息</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <comment>a file without a name (an empty one, or only an extension such as .pdf): the word its entry shows and a screen reader says in place of its name, before its size</comment>
+        <translation>文件</translation>
     </message>
     <message>
         <source>Listen</source>
@@ -2506,6 +2719,16 @@
         <source>Pause</source>
         <comment>voice note: pauses it</comment>
         <translation>暂停</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <comment>voice note: what a screen reader says of the knob on the wave; %1 is where it stands, %2 the length of the note, both as 0:12</comment>
+        <translation>%1，共 %2</translation>
+    </message>
+    <message>
+        <source>Playback speed</source>
+        <comment>voice note or audio file: what a screen reader says for the button of its speed, and its tooltip</comment>
+        <translation>播放速度</translation>
     </message>
     <message>
         <source>Couldn&apos;t play the voice message</source>
@@ -2733,24 +2956,9 @@
         <translation>当前没有连接</translation>
     </message>
     <message>
-        <source>No calls in groups</source>
-        <comment>group header, where the call buttons of a conversation stand</comment>
-        <translation>群组不支持通话</translation>
-    </message>
-    <message>
-        <source>Tox groups carry messages and files, not calls. Call a member from your conversation with them.</source>
-        <comment>group header: tooltip of No calls in groups</comment>
-        <translation>Tox 群组只传送消息和文件，不支持通话。请在与成员的单独对话中呼叫对方。</translation>
-    </message>
-    <message>
         <source>QR code of your ID</source>
         <comment>You: what a screen reader says for the QR code</comment>
         <translation>你的 ID 二维码</translation>
-    </message>
-    <message>
-        <source>Scanned in New contact on a phone</source>
-        <comment>You: under the QR code</comment>
-        <translation>在手机的“新联系人”中扫描</translation>
     </message>
     <message>
         <source>Copy ID</source>
@@ -2853,6 +3061,21 @@
         <translation>详情</translation>
     </message>
     <message>
+        <source>Connection</source>
+        <comment>You, Details: row, how our node is linked (the Link row of Settings, Network)</comment>
+        <translation>连接方式</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <comment>You: the state pill, our node is online (directly or via a relay)</comment>
+        <translation>在线</translation>
+    </message>
+    <message>
+        <source>Offline</source>
+        <comment>You: the state pill, the computer has no network</comment>
+        <translation>离线</translation>
+    </message>
+    <message>
         <source>Key</source>
         <comment>You: the first part of the ID, 64 characters</comment>
         <translation>公钥</translation>
@@ -2868,29 +3091,214 @@
         <translation>校验</translation>
     </message>
     <message>
-        <source>Change antispam</source>
-        <comment>You: button</comment>
-        <translation>更换防骚扰码</translation>
+        <source>Copy link</source>
+        <comment>You: copies the link to your profile, https://khandaq.org/u#...</comment>
+        <translation>复制链接</translation>
     </message>
     <message>
-        <source>Change antispam?</source>
-        <comment>You: question before changing the antispam</comment>
-        <translation>更换防骚扰码？</translation>
+        <source>Link copied</source>
+        <comment>You: toast after Copy link</comment>
+        <translation>链接已复制</translation>
     </message>
     <message>
-        <source>Your old ID will stop taking new requests. Contacts stay; the ID and the QR code change.</source>
-        <comment>You: consequence of changing the antispam</comment>
-        <translation>旧 ID 将不再接收新的请求。联系人会保留，ID 和二维码会更换。</translation>
+        <source>Share profile</source>
+        <comment>You: button with a menu of the ways to share your link</comment>
+        <translation>分享个人资料</translation>
     </message>
     <message>
-        <source>Change</source>
-        <comment>You: the verb of the antispam question</comment>
-        <translation>更换</translation>
+        <source>Copy invitation</source>
+        <comment>You, Share profile: copies a sentence with your link, ready to send</comment>
+        <translation>复制邀请</translation>
     </message>
     <message>
-        <source>Antispam changed: share the new ID</source>
-        <comment>You: toast after changing the antispam</comment>
-        <translation>防骚扰码已更换：请分享新的 ID</translation>
+        <source>Invitation copied</source>
+        <comment>You: toast after Copy invitation</comment>
+        <translation>邀请已复制</translation>
+    </message>
+    <message>
+        <source>Add me on Khandaq: %1</source>
+        <comment>the sentence Copy invitation copies; %1 is the link</comment>
+        <translation>在 Khandaq 上加我：%1</translation>
+    </message>
+    <message>
+        <source>Reset link</source>
+        <comment>You, Share profile: changes the antispam, so old links stop working</comment>
+        <translation>重置链接</translation>
+    </message>
+    <message>
+        <source>Reset your link?</source>
+        <comment>You: question before resetting the link</comment>
+        <translation>重置你的链接？</translation>
+    </message>
+    <message>
+        <source>Old links, QR codes and your old ID will stop taking new requests. Your contacts stay.</source>
+        <comment>You: consequence of resetting the link, the one change of the antispam</comment>
+        <translation>旧的链接、二维码和旧 ID 将不再接收新的请求。联系人会保留。</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <comment>You: the verb of the question before resetting the link</comment>
+        <translation>重置</translation>
+    </message>
+    <message>
+        <source>Link reset: share the new one</source>
+        <comment>You: toast after resetting the link</comment>
+        <translation>链接已重置：请分享新链接</translation>
+    </message>
+    <message>
+        <source>My profile</source>
+        <comment>My profile: the title of the page about yourself</comment>
+        <translation>我的资料</translation>
+    </message>
+    <message>
+        <source>My QR code</source>
+        <comment>My profile: the title of the card of your QR code, and of the code full screen</comment>
+        <translation>我的二维码</translation>
+    </message>
+    <message>
+        <source>Scan to add me</source>
+        <comment>My profile: under the title of the card of your QR code</comment>
+        <translation>扫码添加我</translation>
+    </message>
+    <message>
+        <source>Opens the code full screen</source>
+        <comment>My profile: what a screen reader says the card of your QR code does</comment>
+        <translation>全屏显示二维码</translation>
+    </message>
+    <message>
+        <source>More</source>
+        <comment>My profile: the button with three dots and its menu</comment>
+        <translation>更多</translation>
+    </message>
+    <message>
+        <source>Edit name</source>
+        <comment>My profile: menu item and button that put the caret in your name</comment>
+        <translation>编辑名字</translation>
+    </message>
+    <message>
+        <source>Edit status</source>
+        <comment>My profile: menu item and button that put the caret in your status</comment>
+        <translation>编辑状态</translation>
+    </message>
+    <message>
+        <source>Change photo</source>
+        <comment>My profile: menu item that offers to change your photo</comment>
+        <translation>更换头像</translation>
+    </message>
+    <message>
+        <source>Show QR code</source>
+        <comment>My profile: menu item that opens your QR code full screen</comment>
+        <translation>显示二维码</translation>
+    </message>
+    <message>
+        <source>Loading your ID</source>
+        <comment>My profile: on the card of the QR code before your ID exists</comment>
+        <translation>正在加载你的 ID</translation>
+    </message>
+    <message>
+        <source>Invitation</source>
+        <comment>the card a link to a person opens: its title</comment>
+        <translation>邀请</translation>
+    </message>
+    <message>
+        <source>Group invitation</source>
+        <comment>the card a link to a group opens: its title</comment>
+        <translation>群组邀请</translation>
+    </message>
+    <message>
+        <source>Khandaq link</source>
+        <comment>the card of a link that cannot be opened: its title</comment>
+        <translation>Khandaq 链接</translation>
+    </message>
+    <message>
+        <source>Name given in the link</source>
+        <comment>link card: under a name that only the link says, which anyone can write</comment>
+        <translation>名称由链接提供</translation>
+    </message>
+    <message>
+        <source>Contact %1</source>
+        <comment>link card: a person whose link gives no name; %1 is the end of their key, #A1B2C3</comment>
+        <translation>联系人 %1</translation>
+    </message>
+    <message>
+        <source>Group %1</source>
+        <comment>link card: a group whose link gives no name; %1 is the end of its key, #A1B2C3</comment>
+        <translation>群组 %1</translation>
+    </message>
+    <message>
+        <source>Show the whole ID</source>
+        <comment>link card: shows the whole ID or key the link holds</comment>
+        <translation>显示完整 ID</translation>
+    </message>
+    <message>
+        <source>This is your own link.</source>
+        <comment>link card: the link is to your own profile</comment>
+        <translation>这是你自己的链接。</translation>
+    </message>
+    <message>
+        <source>You blocked this person.</source>
+        <comment>link card: the person is blocked on this device</comment>
+        <translation>你已屏蔽此人。</translation>
+    </message>
+    <message>
+        <source>Request sent, waiting for a reply.</source>
+        <comment>link card: our request to the person has not been accepted yet</comment>
+        <translation>请求已发送，正在等待回复。</translation>
+    </message>
+    <message>
+        <source>This person has already sent you a request.</source>
+        <comment>link card: their request waits in Requests</comment>
+        <translation>此人已经向你发送了请求。</translation>
+    </message>
+    <message>
+        <source>Accept request</source>
+        <comment>link card: accepts the request the person sent</comment>
+        <translation>接受请求</translation>
+    </message>
+    <message>
+        <source>Add to contacts</source>
+        <comment>link card: sends a contact request, as New contact does</comment>
+        <translation>添加到联系人</translation>
+    </message>
+    <message>
+        <source>Join the group</source>
+        <comment>link card: joins a group open to anyone with its key</comment>
+        <translation>加入群组</translation>
+    </message>
+    <message>
+        <source>The link is damaged or cut short. Ask for it to be sent again.</source>
+        <comment>link card: the link does not check out</comment>
+        <translation>链接已损坏或不完整。请让对方重新发送。</translation>
+    </message>
+    <message>
+        <source>This link needs a newer version of Khandaq. Update the app.</source>
+        <comment>link card: the link is of a kind or version this app does not know</comment>
+        <translation>此链接需要更新版本的 Khandaq。请更新应用。</translation>
+    </message>
+    <message>
+        <source>This is not a Khandaq link.</source>
+        <comment>link card, or the paste of first launch: the text holds no link of ours</comment>
+        <translation>这不是 Khandaq 链接。</translation>
+    </message>
+    <message>
+        <source>Enter an ID yourself</source>
+        <comment>link card of a damaged link: opens an empty New contact</comment>
+        <translation>手动输入 ID</translation>
+    </message>
+    <message>
+        <source>Download the new version</source>
+        <comment>link card of a link for a newer app: opens the download page of khandaq.org</comment>
+        <translation>下载新版本</translation>
+    </message>
+    <message>
+        <source>Have an invitation link?</source>
+        <comment>first launch, ID ready: over the button that pastes a link someone sent</comment>
+        <translation>有邀请链接吗？</translation>
+    </message>
+    <message>
+        <source>Paste an invitation link</source>
+        <comment>first launch, ID ready: reads the clipboard only when pressed</comment>
+        <translation>粘贴邀请链接</translation>
     </message>
     <message>
         <source>Password</source>
@@ -2998,11 +3406,6 @@
         <translation>已存在名为 %1 的档案。请换一个名称。</translation>
     </message>
     <message>
-        <source>Export</source>
-        <comment>You: saves a copy of the profile file</comment>
-        <translation>导出</translation>
-    </message>
-    <message>
         <source>The profile file holds your ID and contacts. Chat history stays on this device.</source>
         <comment>You: under the profile file</comment>
         <translation>档案文件包含你的 ID 和联系人。聊天记录留在这台设备上。</translation>
@@ -3103,6 +3506,11 @@
         <translation>通知</translation>
     </message>
     <message>
+        <source>Sounds</source>
+        <comment>Settings: section; the set of chat sounds and Sounds in chat</comment>
+        <translation>声音</translation>
+    </message>
+    <message>
         <source>Privacy</source>
         <comment>Settings: section</comment>
         <translation>隐私</translation>
@@ -3123,9 +3531,29 @@
         <translation>网络</translation>
     </message>
     <message>
-        <source>Startup and window</source>
+        <source>Startup</source>
         <comment>Settings: section of starting the app, its icon and its windows</comment>
-        <translation>启动与窗口</translation>
+        <translation>启动</translation>
+    </message>
+    <message>
+        <source>Chats</source>
+        <comment>Settings: section of how chats show messages</comment>
+        <translation>聊天</translation>
+    </message>
+    <message>
+        <source>Data and storage</source>
+        <comment>Settings: section of the files that download by themselves and where they go</comment>
+        <translation>数据和存储</translation>
+    </message>
+    <message>
+        <source>Help</source>
+        <comment>Settings: section of the questions and answers and of reporting a problem</comment>
+        <translation>帮助</translation>
+    </message>
+    <message>
+        <source>FAQ</source>
+        <comment>Settings, Help: opens the questions and answers on the website</comment>
+        <translation>常见问题</translation>
     </message>
     <message>
         <source>About</source>
@@ -3134,13 +3562,38 @@
     </message>
     <message>
         <source>Theme</source>
-        <comment>Settings, Appearance: row of Match system, Light and Dark</comment>
+        <comment>Settings, Appearance: the heading of the theme cards</comment>
         <translation>主题</translation>
     </message>
     <message>
+        <source>Mode</source>
+        <comment>Settings, Appearance: row of Match system, Light and Dark</comment>
+        <translation>模式</translation>
+    </message>
+    <message>
+        <source>Theme: %1</source>
+        <comment>Settings, Appearance: a theme card for a screen reader; %1 is the name of the theme</comment>
+        <translation>主题：%1</translation>
+    </message>
+    <message>
+        <source>Black background in the dark theme</source>
+        <comment>Settings, Appearance: switch under the theme cards</comment>
+        <translation>深色主题使用纯黑背景</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <comment>Settings, Appearance: the bar of a theme previewed, puts it on</comment>
+        <translation>应用</translation>
+    </message>
+    <message>
         <source>Language</source>
-        <comment>Settings, Appearance: language of the interface</comment>
+        <comment>Settings: the row of the language of the interface, in the list of sections after Appearance</comment>
         <translation>语言</translation>
+    </message>
+    <message>
+        <source>Match system</source>
+        <comment>Settings, Appearance: language choice, the language of the system</comment>
+        <translation>跟随系统</translation>
     </message>
     <message>
         <source>Chat list</source>
@@ -3156,6 +3609,111 @@
         <source>Compact</source>
         <comment>Settings, Appearance: chat list choice, the rows closer together</comment>
         <translation>紧凑</translation>
+    </message>
+    <message>
+        <source>Message size</source>
+        <comment>Settings, Appearance: how large the words of messages are drawn, XS to XL</comment>
+        <translation>消息字号</translation>
+    </message>
+    <message>
+        <source>Exact size</source>
+        <comment>Settings, Appearance: the message size as a percentage, in steps of 5</comment>
+        <translation>精确大小</translation>
+    </message>
+    <message>
+        <source>Extra small</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>特小</translation>
+    </message>
+    <message>
+        <source>Small</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>小</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>中</translation>
+    </message>
+    <message>
+        <source>Large</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>大</translation>
+    </message>
+    <message>
+        <source>Extra large</source>
+        <comment>Settings, Appearance: a message size, as a screen reader says XS to XL</comment>
+        <translation>特大</translation>
+    </message>
+    <message>
+        <source>Heavier text</source>
+        <comment>Settings, Appearance: the words of messages one weight heavier</comment>
+        <translation>加粗文字</translation>
+    </message>
+    <message>
+        <source>Line spacing</source>
+        <comment>Settings, Appearance: the room between the lines of a message</comment>
+        <translation>行距</translation>
+    </message>
+    <message>
+        <source>Compact</source>
+        <comment>Settings, Appearance: line spacing choice, the lines closer together</comment>
+        <translation>紧凑</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <comment>Settings, Appearance: line spacing choice</comment>
+        <translation>标准</translation>
+    </message>
+    <message>
+        <source>Relaxed</source>
+        <comment>Settings, Appearance: line spacing choice, the lines further apart</comment>
+        <translation>宽松</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <comment>Settings, Appearance: the message size, Heavier and the line spacing as they come</comment>
+        <translation>默认</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <comment>Settings, Appearance: button that puts the message size, Heavier and the line spacing back</comment>
+        <translation>重置</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <comment>Settings, Appearance: a short conversation in the chosen message size, as a screen reader names it</comment>
+        <translation>预览</translation>
+    </message>
+    <message>
+        <source>Font per script</source>
+        <comment>Settings, Appearance: heading of the faces of people&apos;s words, one per script</comment>
+        <translation>按文字设置字体</translation>
+    </message>
+    <message>
+        <source>Latin and Cyrillic</source>
+        <comment>Settings, Appearance: the face of Latin and Cyrillic letters in messages</comment>
+        <translation>拉丁文和西里尔文</translation>
+    </message>
+    <message>
+        <source>Arabic</source>
+        <comment>Settings, Appearance: the face of Arabic letters in messages</comment>
+        <translation>阿拉伯文</translation>
+    </message>
+    <message>
+        <source>Plex</source>
+        <comment>Settings, Appearance: font choice, IBM Plex, the app&apos;s own</comment>
+        <translation>Plex</translation>
+    </message>
+    <message>
+        <source>Naskh</source>
+        <comment>Settings, Appearance: font choice for Arabic, Noto Naskh Arabic</comment>
+        <translation>Naskh</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <comment>Settings, Appearance: font choice, the font of the system</comment>
+        <translation>系统</translation>
     </message>
     <message>
         <source>Interface size</source>
@@ -3181,31 +3739,6 @@
         <source>Restart</source>
         <comment>Settings, Appearance: button of the dialog; closes Khandaq and starts it again</comment>
         <translation>重启</translation>
-    </message>
-    <message>
-        <source>Conversations</source>
-        <comment>Settings, Appearance: group of how messages look</comment>
-        <translation>对话</translation>
-    </message>
-    <message>
-        <source>Message font</source>
-        <comment>Settings, Appearance: font of the messages; also the title of the font dialog</comment>
-        <translation>消息字体</translation>
-    </message>
-    <message>
-        <source>As in the app</source>
-        <comment>Settings, Appearance: message font choice, the font of the interface</comment>
-        <translation>与应用一致</translation>
-    </message>
-    <message>
-        <source>%1, %2 px</source>
-        <comment>Settings, Appearance: %1 is the name of the font, %2 its size in pixels</comment>
-        <translation>%1，%2 像素</translation>
-    </message>
-    <message>
-        <source>Choose a font</source>
-        <comment>Settings, Appearance: opens the font dialog</comment>
-        <translation>选择字体</translation>
     </message>
     <message>
         <source>Text formatting</source>
@@ -3263,11 +3796,6 @@
         <translation>谁加入、离开或改了名字</translation>
     </message>
     <message>
-        <source>Status changes in chats</source>
-        <comment>Settings, Appearance: a line in the chat when the contact goes online, away or busy</comment>
-        <translation>聊天中的状态变化</translation>
-    </message>
-    <message>
         <source>Check spelling</source>
         <comment>Settings, Appearance: in the message field</comment>
         <translation>检查拼写</translation>
@@ -3278,14 +3806,39 @@
         <translation>新消息提醒</translation>
     </message>
     <message>
-        <source>Show message text</source>
-        <comment>Settings, Notifications: switch</comment>
-        <translation>显示消息内容</translation>
+        <source>Notification content</source>
+        <comment>Settings, Notifications: the row of the four levels of this profile&apos;s notifications (task 18)</comment>
+        <translation>通知内容</translation>
     </message>
     <message>
-        <source>Names, message text and file names show in notifications. Turned off, a notification only says that something new came.</source>
-        <comment>Settings, Notifications: under Show message text</comment>
-        <translation>通知中会显示名字、消息内容和文件名。关闭后，通知只提示有新内容。</translation>
+        <source>Off</source>
+        <comment>Settings, Notifications, Notification content: nothing shows</comment>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>No text</source>
+        <comment>Settings, Notifications, Notification content: who wrote, without the words</comment>
+        <translation>不显示内容</translation>
+    </message>
+    <message>
+        <source>No sender name</source>
+        <comment>Settings, Notifications, Notification content: the words, without who wrote them</comment>
+        <translation>不显示发送者</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <comment>Settings, Notifications, Notification content: who wrote and the words</comment>
+        <translation>正常</translation>
+    </message>
+    <message>
+        <source>No text names who wrote and keeps the words out. No sender name shows the words without the name, the group or the photo, though the words themselves can tell who wrote them. Off shows nothing for this profile.</source>
+        <comment>Settings, Notifications: under Notification content</comment>
+        <translation>“不显示内容”只显示是谁发来的，不显示内容。“不显示发送者”显示内容，但不显示名字、群组和头像，不过内容本身仍可能透露是谁写的。“关闭”时此个人资料不显示任何通知。</translation>
+    </message>
+    <message>
+        <source>Until you choose here, system notifications leave out the name too, as they did with Show message text off.</source>
+        <comment>Settings, Notifications: under Notification content, while the level moved over from Show message text is not chosen yet</comment>
+        <translation>在您于此处选择之前，系统通知也不显示名字，与关闭“显示消息内容”时相同。</translation>
     </message>
     <message>
         <source>System notifications</source>
@@ -3293,9 +3846,9 @@
         <translation>系统通知</translation>
     </message>
     <message>
-        <source>They come through the Khandaq icon: turn it on in Startup and window.</source>
+        <source>They come through the Khandaq icon: turn it on in Startup.</source>
         <comment>Settings, Notifications: why System notifications is off; Startup and window is the section</comment>
-        <translation>系统通知通过 Khandaq 图标发出：请在“启动与窗口”中开启图标。</translation>
+        <translation>系统通知通过 Khandaq 图标发出：请在“启动”中开启图标。</translation>
     </message>
     <message>
         <source>This desktop shows no tray icons, and system notifications come through the Khandaq icon.</source>
@@ -3316,6 +3869,136 @@
         <source>Sound while Busy</source>
         <comment>Settings, Notifications: switch; Busy is the status</comment>
         <translation>“忙碌”时也播放声音</translation>
+    </message>
+    <message>
+        <source>Sounds in chat</source>
+        <comment>Settings, Notifications: switch; the drop when a message is sent, and when one comes into the chat that is open</comment>
+        <translation>聊天中的声音</translation>
+    </message>
+    <message>
+        <source>A sound when you send or receive a message in an open chat</source>
+        <comment>Settings, Notifications: under Sounds in chat</comment>
+        <translation>在已打开的聊天中发送或收到消息时播放声音</translation>
+    </message>
+    <message>
+        <source>Sound set</source>
+        <comment>Settings, Sounds: row; its value is the chosen set of chat sounds (Drops, Clicks, Wood, Paper, Bubbles), and it opens the list of them</comment>
+        <translation>提示音方案</translation>
+    </message>
+    <message>
+        <source>Tap a set to hear its notification</source>
+        <comment>Settings, Sounds: under Sound set; picking a set plays its notification sound once</comment>
+        <translation>点按方案即可试听通知音</translation>
+    </message>
+    <message>
+        <source>Drops</source>
+        <comment>name of a set of chat sounds: water drops (the default)</comment>
+        <translation>水滴</translation>
+    </message>
+    <message>
+        <source>Clicks</source>
+        <comment>name of a set of chat sounds: small plastic clicks</comment>
+        <translation>咔嗒</translation>
+    </message>
+    <message>
+        <source>Wood</source>
+        <comment>name of a set of chat sounds: knocks on wood</comment>
+        <translation>木头</translation>
+    </message>
+    <message>
+        <source>Paper</source>
+        <comment>name of a set of chat sounds: pages flicked</comment>
+        <translation>纸张</translation>
+    </message>
+    <message>
+        <source>Bubbles</source>
+        <comment>name of a set of chat sounds: bubbles that pop</comment>
+        <translation>气泡</translation>
+    </message>
+    <message>
+        <source>Mute notifications</source>
+        <comment>a chat&apos;s menu (its row in the list and the bell of its header): submenu, and the tooltip of the bell; muting a chat for a time or for good</comment>
+        <translation>关闭通知</translation>
+    </message>
+    <message>
+        <source>Unmute</source>
+        <comment>a chat&apos;s menu, Mute notifications: first item while the chat is muted; turns its notifications on again</comment>
+        <translation>开启通知</translation>
+    </message>
+    <message>
+        <source>For 1 hour</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for an hour</comment>
+        <translation>1 小时</translation>
+    </message>
+    <message>
+        <source>For 8 hours</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for 8 hours</comment>
+        <translation>8 小时</translation>
+    </message>
+    <message>
+        <source>For 12 hours</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for 12 hours</comment>
+        <translation>12 小时</translation>
+    </message>
+    <message>
+        <source>For 1 day</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for a day</comment>
+        <translation>1 天</translation>
+    </message>
+    <message>
+        <source>For 3 days</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it for 3 days</comment>
+        <translation>3 天</translation>
+    </message>
+    <message>
+        <source>Until a date and time</source>
+        <comment>a chat&apos;s menu, Mute notifications: opens a picker of the date and time the mute ends</comment>
+        <translation>至指定日期和时间</translation>
+    </message>
+    <message>
+        <source>Forever</source>
+        <comment>a chat&apos;s menu, Mute notifications: mutes it until it is unmuted</comment>
+        <translation>永久</translation>
+    </message>
+    <message>
+        <source>Mute until</source>
+        <comment>title of the picker of Until a date and time, over the field of the date and time</comment>
+        <translation>静音至</translation>
+    </message>
+    <message>
+        <source>Mute</source>
+        <comment>button of the picker of Until a date and time: mutes the chat until the time picked</comment>
+        <translation>静音</translation>
+    </message>
+    <message>
+        <source>Pick a time later than now</source>
+        <comment>toast: the time picked in Until a date and time is not later than now, so nothing was muted</comment>
+        <translation>请选择晚于现在的时间</translation>
+    </message>
+    <message>
+        <source>Choose sound</source>
+        <comment>a chat&apos;s menu, Mute notifications: submenu of the chat&apos;s own notification sound (Default, a set, No sound)</comment>
+        <translation>选择提示音</translation>
+    </message>
+    <message>
+        <source>Turn off sound</source>
+        <comment>a chat&apos;s menu, Mute notifications: its notifications keep showing, without a sound</comment>
+        <translation>关闭声音</translation>
+    </message>
+    <message>
+        <source>Turn on sound</source>
+        <comment>a chat&apos;s menu, Mute notifications: in place of Turn off sound while it is off</comment>
+        <translation>开启声音</translation>
+    </message>
+    <message>
+        <source>Default (%1)</source>
+        <comment>a chat&apos;s menu, Choose sound: the sound set of the settings; %1 is its name (Drops, Clicks, Wood, Paper, Bubbles)</comment>
+        <translation>默认（%1）</translation>
+    </message>
+    <message>
+        <source>No sound</source>
+        <comment>a chat&apos;s menu, Choose sound: the chat&apos;s notifications show without a sound</comment>
+        <translation>无声音</translation>
     </message>
     <message>
         <source>Groups</source>
@@ -3343,11 +4026,6 @@
         <translation>发送已读回执</translation>
     </message>
     <message>
-        <source>Turned off, others do not see that you have read their messages.</source>
-        <comment>Settings, Privacy: under Send read receipts</comment>
-        <translation>关闭后，对方不会看到你已读他们的消息。</translation>
-    </message>
-    <message>
         <source>Keep chat history</source>
         <comment>Settings, Privacy: switch</comment>
         <translation>保存聊天记录</translation>
@@ -3356,6 +4034,366 @@
         <source>Turned off, new messages are not kept on this device. Messages waiting to be sent are kept either way.</source>
         <comment>Settings, Privacy: under Keep chat history</comment>
         <translation>关闭后，新消息不会保存在这台设备上。等待发送的消息无论如何都会保留。</translation>
+    </message>
+    <message>
+        <source>Block screenshots</source>
+        <comment>Settings, Privacy: switch; the words of the phones</comment>
+        <translation>禁止截屏</translation>
+    </message>
+    <message>
+        <source>Khandaq&apos;s windows stay out of the screenshots and screen recordings most apps make on this computer.</source>
+        <comment>Settings, Privacy: under Block screenshots</comment>
+        <translation>Khandaq 的窗口不会出现在此电脑上大多数应用的截屏和录屏中。</translation>
+    </message>
+    <message>
+        <source>Enter your PIN</source>
+        <comment>Lock screen: the prompt of a PIN</comment>
+        <translation>输入 PIN 码</translation>
+    </message>
+    <message>
+        <source>Enter your password</source>
+        <comment>Lock screen: the prompt of a password</comment>
+        <translation>输入密码</translation>
+    </message>
+    <message>
+        <source>Too many tries. Try again in %1.</source>
+        <comment>Lock screen: a wait; %1 is minutes and seconds, such as 4:59</comment>
+        <translation>尝试次数过多。请在 %1 后重试。</translation>
+    </message>
+    <message>
+        <source>Tries left before everything on this device is erased: %1.</source>
+        <comment>Lock screen: from the seventh wrong try when erasing is on; %1 is a number</comment>
+        <translation>在清除此设备上的全部内容之前还剩 %1 次尝试。</translation>
+    </message>
+    <message>
+        <source>%1 of %2 entered</source>
+        <comment>Lock screen: what a screen reader hears of the PIN cells; %1 and %2 are numbers</comment>
+        <translation>已输入 %1/%2</translation>
+    </message>
+    <message>
+        <source>Delete the last digit</source>
+        <comment>Lock screen: the key that deletes a digit, for a screen reader</comment>
+        <translation>删除最后一位数字</translation>
+    </message>
+    <message>
+        <source>Forgot PIN?</source>
+        <comment>Lock screen: quiet button</comment>
+        <translation>忘记 PIN 码？</translation>
+    </message>
+    <message>
+        <source>Forgot password?</source>
+        <comment>Lock screen: quiet button, when the lock takes a password</comment>
+        <translation>忘记密码？</translation>
+    </message>
+    <message>
+        <source>Open without the PIN</source>
+        <comment>Lock screen: Forgot PIN, title</comment>
+        <translation>不用 PIN 码打开</translation>
+    </message>
+    <message>
+        <source>Open with your recovery key, or with your profile&apos;s password where it has one. Then choose a new PIN.</source>
+        <comment>Lock screen: Forgot PIN, the words</comment>
+        <translation>使用恢复密钥打开，若档案设有密码也可用档案密码打开。然后设置新的 PIN 码。</translation>
+    </message>
+    <message>
+        <source>Use a recovery key</source>
+        <comment>Lock screen: Forgot PIN, the verb</comment>
+        <translation>使用恢复密钥</translation>
+    </message>
+    <message>
+        <source>Use the profile password</source>
+        <comment>Lock screen: Forgot PIN, a choice shown when the profile has a password</comment>
+        <translation>使用档案密码</translation>
+    </message>
+    <message>
+        <source>The 28 characters of the recovery key</source>
+        <comment>Lock screen: the field of a recovery key</comment>
+        <translation>恢复密钥的 28 个字符</translation>
+    </message>
+    <message>
+        <source>This is not a recovery key. Check its 28 characters.</source>
+        <comment>Lock screen: text that is no recovery key</comment>
+        <translation>这不是恢复密钥。请检查这 28 个字符。</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <comment>Lock screen: the verb of the recovery key and the profile password</comment>
+        <translation>打开</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <comment>Menu, tray and shortcut: lock the app now</comment>
+        <translation>锁定</translation>
+    </message>
+    <message>
+        <source>Khandaq asks for a PIN or a password when it opens, when you lock it and after the time below.</source>
+        <comment>Settings, Privacy, Lock: what the switch does</comment>
+        <translation>Khandaq 会在打开时、你锁定时以及下方设定的时间过后要求输入 PIN 码或密码。</translation>
+    </message>
+    <message>
+        <source>Immediately</source>
+        <comment>Settings, Privacy, Lock: locks as soon as the window leaves the screen</comment>
+        <translation>立即</translation>
+    </message>
+    <message>
+        <source>PIN or password</source>
+        <comment>Settings, Privacy, Lock: the input format of the lock</comment>
+        <translation>PIN 码或密码</translation>
+    </message>
+    <message>
+        <source>%1 digits</source>
+        <comment>Settings, Privacy, Lock: a PIN of 6 digits; %1 is 6</comment>
+        <translation>%1 位数字</translation>
+    </message>
+    <message>
+        <source>%1 digits</source>
+        <comment>Settings, Privacy, Lock: a PIN of 4 digits; %1 is 4</comment>
+        <translation>%1 位数字</translation>
+    </message>
+    <message>
+        <source>Password</source>
+        <comment>Settings, Privacy, Lock: the lock takes a password</comment>
+        <translation>密码</translation>
+    </message>
+    <message>
+        <source>Change the PIN</source>
+        <comment>Settings, Privacy, Lock: row and question</comment>
+        <translation>更改 PIN 码</translation>
+    </message>
+    <message>
+        <source>Change the lock password</source>
+        <comment>Settings, Privacy, Lock: row and question, when the lock takes a password</comment>
+        <translation>更改锁定密码</translation>
+    </message>
+    <message>
+        <source>Change</source>
+        <comment>Settings, Privacy, Lock: the button and verb that change the lock</comment>
+        <translation>更改</translation>
+    </message>
+    <message>
+        <source>New recovery key</source>
+        <comment>Settings, Privacy, Lock: row and question</comment>
+        <translation>新的恢复密钥</translation>
+    </message>
+    <message>
+        <source>Any earlier key will open nothing.</source>
+        <comment>Settings, Privacy, Lock: under New recovery key</comment>
+        <translation>之前的任何密钥都将无法再打开任何内容。</translation>
+    </message>
+    <message>
+        <source>Make</source>
+        <comment>Settings, Privacy, Lock: the button and verb that make a new recovery key</comment>
+        <translation>生成</translation>
+    </message>
+    <message>
+        <source>Erase after %1 wrong tries</source>
+        <comment>Settings, Privacy, Lock: the switch; %1 is 10</comment>
+        <translation>错误 %1 次后清除</translation>
+    </message>
+    <message>
+        <source>Choose a PIN of %1 digits. Later you can make it %2 digits or a password.</source>
+        <comment>Lock: under its title; %1 is 6, %2 is 4</comment>
+        <translation>请设置 %1 位数字的 PIN 码。之后可以改为 %2 位数字或密码。</translation>
+    </message>
+    <message>
+        <source>New PIN</source>
+        <comment>Lock: the field of a new PIN</comment>
+        <translation>新 PIN 码</translation>
+    </message>
+    <message>
+        <source>New password</source>
+        <comment>Lock: the field of a new password of the lock</comment>
+        <translation>新密码</translation>
+    </message>
+    <message>
+        <source>Turn on</source>
+        <comment>Lock: the verb that sets a lock</comment>
+        <translation>开启</translation>
+    </message>
+    <message>
+        <source>This PIN cannot be used. Choose another.</source>
+        <comment>Lock: a new PIN refused, the same words whatever the reason</comment>
+        <translation>无法使用此 PIN 码，请换一个。</translation>
+    </message>
+    <message>
+        <source>This password cannot be used. Choose another.</source>
+        <comment>Lock: a new password of the lock refused</comment>
+        <translation>无法使用此密码，请换一个。</translation>
+    </message>
+    <message>
+        <source>The lock was not changed</source>
+        <comment>Lock: a notice when a change did not happen</comment>
+        <translation>应用锁未更改</translation>
+    </message>
+    <message>
+        <source>Nothing was written. Try again.</source>
+        <comment>Lock: under its title, when the vault could not be written</comment>
+        <translation>未写入任何内容，请重试。</translation>
+    </message>
+    <message>
+        <source>Turn off the lock?</source>
+        <comment>Lock: question</comment>
+        <translation>关闭应用锁？</translation>
+    </message>
+    <message>
+        <source>Khandaq will open without a PIN, and the recovery key will open nothing.</source>
+        <comment>Lock: what turning it off means</comment>
+        <translation>Khandaq 打开时将不再需要 PIN 码，恢复密钥也将失效。</translation>
+    </message>
+    <message>
+        <source>Turn off</source>
+        <comment>Lock: the verb that takes the lock off</comment>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Change to: %1</source>
+        <comment>Lock: question before another format; %1 is 4 digits, 6 digits or Password</comment>
+        <translation>改为：%1</translation>
+    </message>
+    <message>
+        <source>You get a new recovery key; any earlier key will open nothing.</source>
+        <comment>Lock: what another format means</comment>
+        <translation>你会获得新的恢复密钥，之前的任何密钥都将失效。</translation>
+    </message>
+    <message>
+        <source>Your recovery key</source>
+        <comment>Lock: the dialog that shows a new recovery key once</comment>
+        <translation>你的恢复密钥</translation>
+    </message>
+    <message>
+        <source>Write it down and keep it away from this computer. If you forget the PIN, it opens Khandaq. It is shown only now.</source>
+        <comment>Lock: under the recovery key</comment>
+        <translation>请把它写下来，并与这台电脑分开保存。如果忘记 PIN 码，可以用它打开 Khandaq。它只显示这一次。</translation>
+    </message>
+    <message>
+        <source>I wrote it down</source>
+        <comment>Lock: the verb under a recovery key shown once</comment>
+        <translation>我已记下</translation>
+    </message>
+    <message>
+        <source>No recovery key</source>
+        <comment>Lock: a notice when the person did not keep the recovery key</comment>
+        <translation>没有恢复密钥</translation>
+    </message>
+    <message>
+        <source>Without the key, a forgotten PIN is passed only with the profile&apos;s password, where it has one, or by erasing everything.</source>
+        <comment>Lock: the one sentence said when the recovery key is not kept</comment>
+        <translation>没有密钥时，忘记 PIN 码只能用个人资料密码（如果有）或清除全部数据来解决。</translation>
+    </message>
+    <message>
+        <source>Set a new PIN</source>
+        <comment>Lock: after it opened without the PIN</comment>
+        <translation>设置新的 PIN 码</translation>
+    </message>
+    <message>
+        <source>You opened Khandaq without the PIN. Choose a new one; you also get a new recovery key.</source>
+        <comment>Lock: under its title, after a recovery key or the profile&apos;s password opened it</comment>
+        <translation>你没有使用 PIN 码打开了 Khandaq。请设置新的 PIN 码，你还会获得新的恢复密钥。</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <comment>Lock: the verb that sets a new PIN after it opened without one</comment>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>The lock is on.</source>
+        <comment>Lock: said once it was set</comment>
+        <translation>应用锁已开启。</translation>
+    </message>
+    <message>
+        <source>The lock is off.</source>
+        <comment>Lock: said once it was taken off</comment>
+        <translation>应用锁已关闭。</translation>
+    </message>
+    <message>
+        <source>The lock was changed.</source>
+        <comment>Lock: said after a new PIN, format or recovery key</comment>
+        <translation>应用锁已更改。</translation>
+    </message>
+    <message>
+        <source>Erase everything</source>
+        <comment>Lock: the third way out of a forgotten PIN, the row of Settings and the verb that erases every profile of this computer</comment>
+        <translation>清除全部</translation>
+    </message>
+    <message>
+        <source>Every profile on this computer goes, with its chats, contacts, files and settings, and the lock.</source>
+        <comment>Settings, Privacy, Lock: under Erase everything</comment>
+        <translation>这台电脑上的所有个人资料都将被清除，包括聊天、联系人、文件和设置，以及应用锁。</translation>
+    </message>
+    <message>
+        <source>Erase everything on this computer?</source>
+        <comment>Lock: the question before Erase everything</comment>
+        <translation>清除这台电脑上的全部数据？</translation>
+    </message>
+    <message>
+        <source>This erases the profile %1 on this computer and everything in it, with the lock. This cannot be undone.</source>
+        <comment>Lock: what Erase everything erases with one profile; %1 is its name</comment>
+        <translation>这将清除这台电脑上的个人资料 %1 及其全部内容，以及应用锁。此操作无法撤销。</translation>
+    </message>
+    <message>
+        <source>This erases %1 profiles on this computer: %2, and everything in them, with the lock. This cannot be undone.</source>
+        <comment>Lock: what Erase everything erases; %1 is how many profiles, %2 their names</comment>
+        <translation>这将清除这台电脑上的 %1 个个人资料：%2，以及其中的全部内容和应用锁。此操作无法撤销。</translation>
+    </message>
+    <message>
+        <source>This erases the lock and everything Khandaq keeps on this computer. This cannot be undone.</source>
+        <comment>Lock: what Erase everything erases when no profile is left</comment>
+        <translation>这将清除应用锁以及 Khandaq 在这台电脑上保存的全部内容。此操作无法撤销。</translation>
+    </message>
+    <message>
+        <source>To erase, hold Erase everything for %1 seconds.</source>
+        <comment>Lock: after what Erase everything erases; %1 is 3</comment>
+        <translation>要清除，请按住“清除全部” %1 秒。</translation>
+    </message>
+    <message>
+        <source>Nothing was erased</source>
+        <comment>Lock: a notice when the erase could not start</comment>
+        <translation>未清除任何内容</translation>
+    </message>
+    <message>
+        <source>Khandaq could not start the erase. Try again.</source>
+        <comment>Lock: under its title</comment>
+        <translation>Khandaq 无法开始清除，请重试。</translation>
+    </message>
+    <message>
+        <source>Open the profile only with the PIN</source>
+        <comment>Settings, Privacy, Lock: the switch of level 2, the profile&apos;s password kept only under the lock; the words of the phones</comment>
+        <translation>仅凭 PIN 码打开档案</translation>
+    </message>
+    <message>
+        <source>After a restart, Khandaq stays offline until you enter the PIN. The profile&apos;s password is not kept in this computer&apos;s system credential store.</source>
+        <comment>Settings, Privacy, Lock: under Open the profile only with the PIN</comment>
+        <translation>重启后，在您输入 PIN 码之前 Khandaq 保持离线。档案的密码不会保存在这台电脑的系统凭据存储中。</translation>
+    </message>
+    <message>
+        <source>Set a password for the profile first, in My profile, Password.</source>
+        <comment>Settings, Privacy, Lock: under Open the profile only with the PIN, when the profile has no password; My profile and Password are the page and the section as the app names them</comment>
+        <translation>请先在“我的资料”“密码”中为档案设置密码。</translation>
+    </message>
+    <message>
+        <source>Open the profile only with the PIN?</source>
+        <comment>Lock: the question before level 2; the words of the phones</comment>
+        <translation>仅凭 PIN 码打开档案？</translation>
+    </message>
+    <message>
+        <source>If you forget the PIN, the profile opens with its password or with the recovery key.</source>
+        <comment>Lock: under the question before level 2</comment>
+        <translation>如果忘记 PIN 码，可以用档案的密码或恢复密钥打开档案。</translation>
+    </message>
+    <message>
+        <source>While the profile opens only with the PIN, its password cannot be changed. Turn that off in Settings, Privacy, Lock first.</source>
+        <comment>My profile, Password: why the password cannot be changed or removed at level 2; the words of the phones</comment>
+        <translation>档案仅凭 PIN 码打开时，无法更改其密码。请先在“设置”“隐私”“锁定”中关闭此项。</translation>
+    </message>
+    <message>
+        <source>Open the profile without the PIN first?</source>
+        <comment>Lock: the question when the lock is turned off at level 2; the words of the phones</comment>
+        <translation>先改为无需 PIN 码打开档案？</translation>
+    </message>
+    <message>
+        <source>The profile opens only with the PIN, so the lock stays on until that is turned off. Then you can turn the lock off.</source>
+        <comment>Lock: under that question; the words of the phones</comment>
+        <translation>档案仅凭 PIN 码打开，因此在关闭此项之前锁定会保持开启。之后即可关闭锁定。</translation>
     </message>
     <message>
         <source>Erase the history kept so far?</source>
@@ -3453,16 +4491,6 @@
         <translation>在局域网中发现联系人</translation>
     </message>
     <message>
-        <source>Proxy</source>
-        <comment>Settings, Network: row of None, SOCKS5 and HTTP</comment>
-        <translation>代理</translation>
-    </message>
-    <message>
-        <source>None</source>
-        <comment>Settings, Network: no proxy</comment>
-        <translation>无</translation>
-    </message>
-    <message>
         <source>Proxy address</source>
         <comment>Settings, Network: field</comment>
         <translation>代理地址</translation>
@@ -3476,6 +4504,16 @@
         <source>Network settings take effect the next time you log in.</source>
         <comment>Settings, Network: under the proxy</comment>
         <translation>网络设置将在下次登录时生效。</translation>
+    </message>
+    <message>
+        <source>Enter the address of the proxy first: an IP address, such as 127.0.0.1.</source>
+        <comment>Settings, Network: under the proxy&apos;s fields, and under the state of the node while it waits for them</comment>
+        <translation>请先填写代理地址：IP 地址，例如 127.0.0.1。</translation>
+    </message>
+    <message>
+        <source>Enter a port from 1 to 65535.</source>
+        <comment>Settings, Network: under the proxy&apos;s fields, and under the state of the node while it waits for them</comment>
+        <translation>请填写 1 到 65535 之间的端口。</translation>
     </message>
     <message>
         <source>Download attachments</source>
@@ -3518,11 +4556,6 @@
         <translation>没有自动下载的文件会在聊天中等待“接收”。</translation>
     </message>
     <message>
-        <source>Technical log</source>
-        <comment>Settings, Network: group of the log support asks for</comment>
-        <translation>技术日志</translation>
-    </message>
-    <message>
         <source>Save the log</source>
         <comment>Settings, Network: button; also the title of the save dialog</comment>
         <translation>保存日志</translation>
@@ -3541,6 +4574,16 @@
         <source>Log copied</source>
         <comment>Settings, Network: toast</comment>
         <translation>日志已复制</translation>
+    </message>
+    <message>
+        <source>Copy diagnostics</source>
+        <comment>Settings, Network: button beside the log; the network as the app sees it, as text for support</comment>
+        <translation>复制诊断信息</translation>
+    </message>
+    <message>
+        <source>Diagnostics copied</source>
+        <comment>Settings, Network: toast</comment>
+        <translation>诊断信息已复制</translation>
     </message>
     <message>
         <source>The log wasn&apos;t saved</source>
@@ -3578,9 +4621,289 @@
         <translation>网络设置已恢复</translation>
     </message>
     <message>
-        <source>Startup</source>
-        <comment>Settings, Startup and window: group</comment>
-        <translation>启动</translation>
+        <source>Restore default appearance</source>
+        <comment>Settings, Appearance: button in the danger style</comment>
+        <translation>恢复默认外观</translation>
+    </message>
+    <message>
+        <source>Restore default appearance?</source>
+        <comment>Settings, Appearance: question</comment>
+        <translation>恢复默认外观？</translation>
+    </message>
+    <message>
+        <source>The theme, your colours, the chat backgrounds and the text settings go back to how Khandaq looks at first.</source>
+        <comment>Settings, Appearance: consequence of restoring</comment>
+        <translation>主题、你的颜色、聊天背景和文字设置将恢复为 Khandaq 最初的样子。</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <comment>Settings, Appearance: the verb of the restore question</comment>
+        <translation>恢复</translation>
+    </message>
+    <message>
+        <source>Your colours</source>
+        <comment>Settings, Appearance: the row under the black switch, and the title of its page</comment>
+        <translation>你的颜色</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <comment>Settings, Appearance: the value of the Your colours row while they are the theme</comment>
+        <translation>开</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <comment>Settings, Your colours: the button that goes back to Appearance</comment>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>light</source>
+        <comment>Settings, Your colours: the light side, named in a warning of one side</comment>
+        <translation>浅色</translation>
+    </message>
+    <message>
+        <source>dark</source>
+        <comment>Settings, Your colours: the dark side, named in a warning of one side</comment>
+        <translation>深色</translation>
+    </message>
+    <message>
+        <source>Accent</source>
+        <comment>Settings, Your colours: group of the accent</comment>
+        <translation>强调色</translation>
+    </message>
+    <message>
+        <source>Your messages</source>
+        <comment>Settings, Your colours: group of the fill of your messages</comment>
+        <translation>你的消息</translation>
+    </message>
+    <message>
+        <source>Their messages</source>
+        <comment>Settings, Your colours: group of the fill of their messages</comment>
+        <translation>对方的消息</translation>
+    </message>
+    <message>
+        <source>Chat background</source>
+        <comment>Settings, Your colours: group of the ground of a conversation</comment>
+        <translation>聊天背景</translation>
+    </message>
+    <message>
+        <source>Theme&apos;s</source>
+        <comment>Settings, Your colours: the choice of the colour of the theme, no colour of yours</comment>
+        <translation>主题默认</translation>
+    </message>
+    <message>
+        <source>Other colour</source>
+        <comment>Settings, Your colours: the choice that opens the colour picker</comment>
+        <translation>其他颜色</translation>
+    </message>
+    <message>
+        <source>Reset colours</source>
+        <comment>Settings, Your colours: button, every group back to the theme&apos;s colour</comment>
+        <translation>重置颜色</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <comment>Settings, Your colours: a warning of both sides; %1 is the group, %2 the warning</comment>
+        <translation>%1：%2</translation>
+    </message>
+    <message>
+        <source>%1, %2: %3</source>
+        <comment>Settings, Your colours: a warning of one side; %1 is the group, %2 the side, %3 the warning</comment>
+        <translation>%1，%2：%3</translation>
+    </message>
+    <message>
+        <source>Fix</source>
+        <comment>Settings, Your colours: button of a warning, the nearest colour without it</comment>
+        <translation>修正</translation>
+    </message>
+    <message>
+        <source>Keep</source>
+        <comment>Settings, Your colours: button of a warning, the colour stays and the warning goes</comment>
+        <translation>保留</translation>
+    </message>
+    <message>
+        <source>Fix the warning first</source>
+        <comment>Settings, Your colours: why Apply waits</comment>
+        <translation>请先修正警告</translation>
+    </message>
+    <message>
+        <source>Text on this colour can&apos;t be read</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>此颜色上的文字无法阅读</translation>
+    </message>
+    <message>
+        <source>Text on this colour is hard to read</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>此颜色上的文字难以阅读</translation>
+    </message>
+    <message>
+        <source>Messages blend into the background</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>消息与背景融为一体</translation>
+    </message>
+    <message>
+        <source>Your messages look like theirs</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>你的消息看起来像对方的</translation>
+    </message>
+    <message>
+        <source>Looks like a private message</source>
+        <comment>Settings, Your colours: warning, your messages near the fill of a private message</comment>
+        <translation>看起来像私密消息</translation>
+    </message>
+    <message>
+        <source>Looks like a message on its way</source>
+        <comment>Settings, Your colours: warning, your messages near the fill of a message on its way</comment>
+        <translation>看起来像正在发送的消息</translation>
+    </message>
+    <message>
+        <source>Looks like a message that was not sent</source>
+        <comment>Settings, Your colours: warning, your messages near the fill of a message that failed</comment>
+        <translation>看起来像未发送的消息</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of online</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of online</comment>
+        <translation>看起来像“在线”的颜色</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of a message on its way</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of a message on its way</comment>
+        <translation>看起来像发送中消息的颜色</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of an error</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of an error</comment>
+        <translation>看起来像错误的颜色</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of a private message</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of a private message</comment>
+        <translation>看起来像私密消息的颜色</translation>
+    </message>
+    <message>
+        <source>Looks like the colour of the keyboard focus</source>
+        <comment>Settings, Your colours: warning, the accent near the colour of the keyboard focus</comment>
+        <translation>看起来像键盘焦点的颜色</translation>
+    </message>
+    <message>
+        <source>Marks on this colour are hard to see</source>
+        <comment>Settings, Your colours: warning</comment>
+        <translation>此颜色上的标记难以看清</translation>
+    </message>
+    <message>
+        <source>Chat wallpaper</source>
+        <comment>Settings, Appearance: the row under Your colours, and the title of its page</comment>
+        <translation>聊天壁纸</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <comment>Settings, Chat wallpaper: the tile of the plain ground, and the value of the row without a wallpaper</comment>
+        <translation>无</translation>
+    </message>
+    <message>
+        <source>Gradient</source>
+        <comment>Settings, Chat wallpaper: the tile of the gradient down the view</comment>
+        <translation>渐变</translation>
+    </message>
+    <message>
+        <source>Radial</source>
+        <comment>Settings, Chat wallpaper: the tile of the gradient from the top middle</comment>
+        <translation>径向</translation>
+    </message>
+    <message>
+        <source>Solid colour</source>
+        <comment>Settings, Chat wallpaper: the value of the row for a colour of its own</comment>
+        <translation>纯色</translation>
+    </message>
+    <message>
+        <source>Intensity</source>
+        <comment>Settings, Chat wallpaper: slider of a pattern</comment>
+        <translation>强度</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <comment>Settings, Chat wallpaper: slider of a pattern</comment>
+        <translation>缩放</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <comment>Settings, Chat wallpaper: slider of a pattern and a gradient</comment>
+        <translation>亮度</translation>
+    </message>
+    <message>
+        <source>%1 moved to %2 so messages stand out</source>
+        <comment>Settings, Chat wallpaper: what the fit moved on both sides; %1 is the setting, %2 its value</comment>
+        <translation>%1 已调整为 %2，使消息更清晰</translation>
+    </message>
+    <message>
+        <source>%1 moved to %2 so messages stand out in the light theme</source>
+        <comment>Settings, Chat wallpaper: what the fit moved for the light side; %1 is the setting, %2 its value</comment>
+        <translation>%1 已调整为 %2，使浅色主题中的消息更清晰</translation>
+    </message>
+    <message>
+        <source>%1 moved to %2 so messages stand out in the dark theme</source>
+        <comment>Settings, Chat wallpaper: what the fit moved for the dark side; %1 is the setting, %2 its value</comment>
+        <translation>%1 已调整为 %2，使深色主题中的消息更清晰</translation>
+    </message>
+    <message>
+        <source>Messages blend into the background in the light theme</source>
+        <comment>Settings, Chat wallpaper: warning of the light side</comment>
+        <translation>浅色主题中的消息与背景融为一体</translation>
+    </message>
+    <message>
+        <source>Messages blend into the background in the dark theme</source>
+        <comment>Settings, Chat wallpaper: warning of the dark side</comment>
+        <translation>深色主题中的消息与背景融为一体</translation>
+    </message>
+    <message>
+        <source>Set back</source>
+        <comment>Settings, Chat wallpaper: button of what the fit moved, the person&apos;s values back</comment>
+        <translation>恢复原值</translation>
+    </message>
+    <message>
+        <source>Wallpaper</source>
+        <comment>A chat&apos;s menu in the list and its dossier: the item and the section that open the chat&apos;s wallpaper</comment>
+        <translation>壁纸</translation>
+    </message>
+    <message>
+        <source>Reset for this chat</source>
+        <comment>A chat&apos;s wallpaper: the button that removes the chat&apos;s own wallpaper</comment>
+        <translation>重置此聊天</translation>
+    </message>
+    <message>
+        <source>Same as all chats</source>
+        <comment>A chat&apos;s dossier, Wallpaper: the value when the chat has no wallpaper of its own</comment>
+        <translation>与所有聊天相同</translation>
+    </message>
+    <message>
+        <source>Your photo</source>
+        <comment>Settings, Chat wallpaper: the tile of a photo of the person&apos;s own, and the value of the row for it</comment>
+        <translation>你的照片</translation>
+    </message>
+    <message>
+        <source>Choose another photo</source>
+        <comment>Settings, Chat wallpaper: the button under the settings of a photo that opens the picker again</comment>
+        <translation>选择其他照片</translation>
+    </message>
+    <message>
+        <source>This picture could not be opened</source>
+        <comment>Settings, Chat wallpaper: the line when the picture chosen does not decode</comment>
+        <translation>无法打开此图片</translation>
+    </message>
+    <message>
+        <source>Dim</source>
+        <comment>Settings, Chat wallpaper: slider of a photo, how far it fades to the ground</comment>
+        <translation>调暗</translation>
+    </message>
+    <message>
+        <source>Blur</source>
+        <comment>Settings, Chat wallpaper: slider of a photo chosen and not applied yet</comment>
+        <translation>模糊</translation>
+    </message>
+    <message>
+        <source>To change the blur, choose the photo again</source>
+        <comment>Settings, Chat wallpaper: the line in place of Blur once the photo is written</comment>
+        <translation>如需更改模糊，请重新选择照片</translation>
     </message>
     <message>
         <source>Open Khandaq when you log in to the computer</source>
@@ -3621,11 +4944,6 @@
         <source>Light icon</source>
         <comment>Settings, Startup and window: for a dark menu bar or tray</comment>
         <translation>浅色图标</translation>
-    </message>
-    <message>
-        <source>Windows</source>
-        <comment>Settings, Startup and window: group</comment>
-        <translation>窗口</translation>
     </message>
     <message>
         <source>Chats in a separate window</source>
@@ -3678,16 +4996,6 @@
         <translation>Qt 版本</translation>
     </message>
     <message>
-        <source>Check for updates</source>
-        <comment>Settings, About: switch</comment>
-        <translation>检查更新</translation>
-    </message>
-    <message>
-        <source>Check now</source>
-        <comment>Settings, About: button that checks for a newer version at once</comment>
-        <translation>立即检查</translation>
-    </message>
-    <message>
         <source>Checking</source>
         <comment>Settings, About: beside Check now, while it checks</comment>
         <translation>正在检查</translation>
@@ -3734,13 +5042,18 @@
     </message>
     <message>
         <source>Report a problem</source>
-        <comment>Settings, About: opens the website with a report that names the versions</comment>
+        <comment>Settings, Help: a mail to support that names the system and the versions</comment>
         <translation>报告问题</translation>
     </message>
     <message>
-        <source>License</source>
+        <source>No mail app is set up. The address of support and the details are copied.</source>
+        <comment>toast: Report a problem found no mail app, so the address and the lines of the mail went to the clipboard</comment>
+        <translation>未设置邮件应用。已复制支持邮箱地址和详细信息。</translation>
+    </message>
+    <message>
+        <source>Licenses</source>
         <comment>Settings, About: group of the license notice</comment>
-        <translation>许可协议</translation>
+        <translation>许可证</translation>
     </message>
     <message>
         <source>Files sent in a group are saved as they come, each group in its own folder in Khandaq Groups.</source>
@@ -3766,16 +5079,6 @@
         <source>Waits in transit: this computer has no network. It will go on its own</source>
         <comment>line under the message field while the computer has no network</comment>
         <translation>将在传送中等待：这台电脑没有网络，之后会自动发出</translation>
-    </message>
-    <message>
-        <source>No connection to the group: the app is connecting. You can send once it connects</source>
-        <comment>line under the field of a group while our own node looks for the network: Send waits</comment>
-        <translation>未连接到群组：应用正在连接，连接后才能发送</translation>
-    </message>
-    <message>
-        <source>No connection to the group: this computer has no network. You can send once it is back</source>
-        <comment>line under the field of a group while the computer has no network: Send waits</comment>
-        <translation>未连接到群组：这台电脑没有网络，网络恢复后才能发送</translation>
     </message>
     <message>
         <source>Technical details of the app and its connection, if support asks for them.</source>
@@ -3821,6 +5124,16 @@
         <source>This computer has no internet. New messages wait in transit and go once it is back.</source>
         <comment>Settings, Network: what having no network means</comment>
         <translation>这台电脑没有网络。新消息在传送中等待，网络恢复后会发出。</translation>
+    </message>
+    <message>
+        <source>No connection through this internet</source>
+        <comment>Settings, Network: the state of our node, a network that let nothing through for 3 minutes</comment>
+        <translation>无法通过此网络连接</translation>
+    </message>
+    <message>
+        <source>No connection to the Khandaq network through this internet. On mobile internet in Russia this usually means restrictions; Khandaq reconnects by itself on Wi-Fi or home internet.</source>
+        <comment>Settings, Network: the one hint of a restricted-network episode</comment>
+        <translation>无法通过此网络连接到 Khandaq 网络。在俄罗斯的移动网络上，这通常意味着网络受到限制；连接 Wi-Fi 或家庭宽带后，Khandaq 会自动重新连接。</translation>
     </message>
     <message>
         <source>Internet</source>
@@ -4075,6 +5388,31 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>提到了你</translation>
     </message>
     <message>
+        <source>new reactions: %1</source>
+        <comment>accessible text of the reaction mark of a chat row: how many reactions to your messages you have not seen; as air_badge_reactions on the phones</comment>
+        <translation>新的表情回应：%1</translation>
+    </message>
+    <message>
+        <source>mentions of you: %1</source>
+        <comment>accessible text of the @ mark of a group row: how many mentions of you you have not seen; as air_badge_mentions on the phones</comment>
+        <translation>提到你：%1</translation>
+    </message>
+    <message>
+        <source>Next mention, %1</source>
+        <comment>the round @ button over the foot of a group chat: goes to the next mention of you not seen yet; %1 is how many are left; what a screen reader says for it, and its tooltip</comment>
+        <translation>下一个提及，%1</translation>
+    </message>
+    <message>
+        <source>Next reaction, %1</source>
+        <comment>the round button with an emoji over the foot of a chat: goes to the next of your messages with reactions not seen yet; %1 is how many are left; what a screen reader says for it, and its tooltip</comment>
+        <translation>下一个表情回应，%1</translation>
+    </message>
+    <message>
+        <source>Mark all as read</source>
+        <comment>the only item of the menu of the @ button and of the reaction button of a chat: clears that mark without going through the messages</comment>
+        <translation>全部标为已读</translation>
+    </message>
+    <message>
         <source>Messages</source>
         <comment>what a screen reader calls the list of messages of a conversation</comment>
         <translation>消息</translation>
@@ -4105,9 +5443,19 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>已编辑</translation>
     </message>
     <message>
+        <source>Read more</source>
+        <comment>under a long message that shows only its start; shows the whole message; as air_entry_read_more on the phones</comment>
+        <translation>阅读全文</translation>
+    </message>
+    <message>
         <source>Unknown</source>
         <comment>in the quote of a reply, in place of the name when the reply does not say who wrote the quoted message; as chat_reply_unknown_sender on the phones</comment>
         <translation>未知</translation>
+    </message>
+    <message>
+        <source>Author not confirmed</source>
+        <comment>over a message of a group that a member relayed from its history, in place of the name of the author it names, which nothing proved; as air_group_author_unconfirmed on the phones</comment>
+        <translation>作者未确认</translation>
     </message>
     <message>
         <source>In reply to %1</source>
@@ -4118,6 +5466,16 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>In reply to yourself</source>
         <comment>the title above the message field when the message answers one of your own; as chat_reply_header_self on the phones</comment>
         <translation>回复自己</translation>
+    </message>
+    <message>
+        <source>Reply to a message</source>
+        <comment>the title above the message field when the message answers one whose author is not named, and what a screen reader says before such a quote; as chat_reply_header_message on the phones</comment>
+        <translation>回复消息</translation>
+    </message>
+    <message>
+        <source>You</source>
+        <comment>in the quote of a reply, in place of the name, when you wrote the quoted message; as chat_reply_self_name on the phones</comment>
+        <translation>你</translation>
     </message>
     <message>
         <source>Report</source>
@@ -4135,9 +5493,248 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>取消回复</translation>
     </message>
     <message>
+        <source>The quoted message is not in this chat</source>
+        <comment>toast after a click on the quote of a reply when the chat holds no message it quotes; as chat_reply_target_missing on the phones</comment>
+        <translation>此聊天中没有被引用的消息</translation>
+    </message>
+    <message>
+        <source>Go to the quoted message</source>
+        <comment>what a screen reader offers to do on a reply: brings the message its quote quotes to the middle of the chat, as a click on the quote does</comment>
+        <translation>转到被引用的消息</translation>
+    </message>
+    <message>
+        <source>Deleted message</source>
+        <comment>in the quote of a reply, in place of the quoted words, when the quoted message was deleted on this device; as chat_reply_deleted on the phones</comment>
+        <translation>已删除的消息</translation>
+    </message>
+    <message>
+        <source>Back to the reply</source>
+        <comment>the round button over the foot of the chat after a click on the quote of a reply: goes back to the reply; what a screen reader says for it, and its tooltip</comment>
+        <translation>返回到回复</translation>
+    </message>
+    <message>
+        <source>To the latest messages</source>
+        <comment>the same round button once it has gone back to every reply: goes to the end of the chat; as air_chat_jump_latest on iOS</comment>
+        <translation>跳到最新消息</translation>
+    </message>
+    <message>
+        <source>To the latest messages, new: %1</source>
+        <comment>what a screen reader says of the round button down while new messages of others below are not seen yet: %1 is how many</comment>
+        <translation>跳到最新消息，新消息：%1</translation>
+    </message>
+    <message>
         <source>React</source>
         <comment>menu of a message or a file: the emoji to react with, ours checked; choosing it again takes it back; as chat_react_action on the phones</comment>
         <translation>回应</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <comment>menu action on a text of yours: its words go into the message field to change; as Telegram&apos;s Edit</comment>
+        <translation>编辑</translation>
+    </message>
+    <message>
+        <source>Pin</source>
+        <comment>menu action on a message: it joins the pinned messages of the chat, which a bar over the chat shows, on this device only</comment>
+        <translation>置顶</translation>
+    </message>
+    <message>
+        <source>Unpin</source>
+        <comment>menu action on a pinned message, and the cross of the bar over the chat: that pin goes, and the bar with the last one</comment>
+        <translation>取消置顶</translation>
+    </message>
+    <message>
+        <source>Copy Text</source>
+        <comment>menu action on a message: copies all its words, or the words chosen in it</comment>
+        <translation>复制文本</translation>
+    </message>
+    <message>
+        <source>Copy Link</source>
+        <comment>menu action on a message: copies the link pressed, or the first link of its words</comment>
+        <translation>复制链接</translation>
+    </message>
+    <message>
+        <source>Copy Photo</source>
+        <comment>menu action on a photo without words: copies the picture</comment>
+        <translation>复制照片</translation>
+    </message>
+    <message>
+        <source>Forward</source>
+        <comment>menu action on a message, and a button of the bar of chosen messages: sends them on to a chat you choose</comment>
+        <translation>转发</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <comment>menu action on a message, and a button of the bar of chosen messages; asks first</comment>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Delete for Me</source>
+        <comment>the choice that deletes a message on this device only</comment>
+        <translation>仅为我删除</translation>
+    </message>
+    <message>
+        <source>Delete for Everyone</source>
+        <comment>the choice that deletes a message of yours for the person or the group too</comment>
+        <translation>为所有人删除</translation>
+    </message>
+    <message>
+        <source>Select</source>
+        <comment>menu action on a message: starts choosing messages with it; a click chooses more, Esc ends</comment>
+        <translation>选择</translation>
+    </message>
+    <message numerus="yes">
+        <source>Delete %n message(s)?</source>
+        <comment>title of the confirmation before chosen messages are deleted</comment>
+        <translation>
+            <numerusform>删除 %n 条消息？</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Pinned Message</source>
+        <comment>the bar over a chat with the start of its pinned message; a click shows the message</comment>
+        <translation>置顶消息</translation>
+    </message>
+    <message>
+        <source>Pinned Message %1 of %2</source>
+        <comment>the bar over a chat with several pinned messages: %1 the number of the one it shows, 1 the earliest pinned, %2 how many the chat has; the bar of a chat with one says Pinned Message</comment>
+        <translation>置顶消息 %1/%2</translation>
+    </message>
+    <message>
+        <source>Forward to</source>
+        <comment>title of the window that chooses the chat a forward goes to</comment>
+        <translation>转发到</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <comment>the search field of the window that chooses the chat a forward goes to</comment>
+        <translation>搜索聊天</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <comment>the button of the window that chooses a chat: the forward goes to the chat chosen</comment>
+        <translation>发送</translation>
+    </message>
+    <message>
+        <source>Forwarded from %1</source>
+        <comment>the first line of a forwarded message: %1 is who wrote it; as the phones write it</comment>
+        <translation>转发自 %1</translation>
+    </message>
+    <message>
+        <source>Forwarded</source>
+        <comment>the first line of a forwarded message whose header names nobody, before the dot and the group when it has one; as the phones write it</comment>
+        <translation>已转发</translation>
+    </message>
+    <message>
+        <source>Forwarded from you</source>
+        <comment>the first line of a forwarded message of yours whose header an older version wrote with its word for you; only shown, never sent</comment>
+        <translation>转发自你</translation>
+    </message>
+    <message>
+        <source>No chat by that name</source>
+        <comment>the window that chooses the chats a forward goes to, when its search finds none</comment>
+        <translation>没有这个名称的聊天</translation>
+    </message>
+    <message>
+        <source>Add a comment</source>
+        <comment>the field under the chats chosen for a forward: words that go before the messages forwarded</comment>
+        <translation>添加评论</translation>
+    </message>
+    <message>
+        <source>Send (%1)</source>
+        <comment>the button that sends a forward: %1 is how many chats are chosen</comment>
+        <translation>发送（%1）</translation>
+    </message>
+    <message>
+        <source>Send to chats: %1</source>
+        <comment>what a screen reader says of the button that sends a forward: %1 is how many chats are chosen</comment>
+        <translation>发送到聊天：%1</translation>
+    </message>
+    <message>
+        <source>You can choose up to 20 chats</source>
+        <comment>said when one more chat is chosen for a forward than it may go to; keep the number 20</comment>
+        <translation>最多可选择 20 个聊天</translation>
+    </message>
+    <message>
+        <source>Forwarded to chats: %1</source>
+        <comment>the line of the toast after a forward to several chats: %1 is how many got it</comment>
+        <translation>已转发到聊天：%1</translation>
+    </message>
+    <message>
+        <source>Not sent to %1: %2</source>
+        <comment>a line of the toast after a forward: %1 is the chat that did not get it, %2 why, in the words of that chat</comment>
+        <translation>未发送到 %1：%2</translation>
+    </message>
+    <message>
+        <source>A deleted message was not forwarded</source>
+        <comment>a line of the toast after a forward: a message chosen was deleted before Send</comment>
+        <translation>已删除的消息未转发</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <comment>why a group takes no forward: you may not write there</comment>
+        <translation>只读</translation>
+    </message>
+    <message>
+        <source>Files that are not on this device yet can&apos;t be forwarded</source>
+        <comment>why Forward does nothing: a file chosen has not come whole to this computer</comment>
+        <translation>尚未下载到此设备的文件无法转发</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n selected</source>
+        <comment>the bar of chosen messages, in place of the message field: how many are chosen</comment>
+        <translation>
+            <numerusform>已选择 %n 条</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <comment>a button of the bar of chosen messages: copies their words, one after another</comment>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>today at %1</source>
+        <comment>under the menu of a message of yours, after two ticks: it was read today; %1 is the time</comment>
+        <translation>今天 %1</translation>
+    </message>
+    <message>
+        <source>yesterday at %1</source>
+        <comment>under the menu of a message of yours, after two ticks: it was read yesterday; %1 is the time</comment>
+        <translation>昨天 %1</translation>
+    </message>
+    <message>
+        <source>%1 at %2</source>
+        <comment>under the menu of a message of yours, after two ticks: it was read on a day before; %1 is the date, %2 the time</comment>
+        <translation>%1 %2</translation>
+    </message>
+    <message>
+        <source>read</source>
+        <comment>under the menu of a message of yours, after two ticks: it was read, when is not known</comment>
+        <translation>已读</translation>
+    </message>
+    <message>
+        <source>delivered at %1</source>
+        <comment>under the menu of a message of yours, after a tick: it reached the person today; %1 is the time</comment>
+        <translation>%1 已送达</translation>
+    </message>
+    <message>
+        <source>delivered yesterday at %1</source>
+        <comment>under the menu of a message of yours, after a tick: it reached the person yesterday; %1 is the time</comment>
+        <translation>昨天 %1 已送达</translation>
+    </message>
+    <message>
+        <source>delivered %1 at %2</source>
+        <comment>under the menu of a message of yours, after a tick: it reached the person on a day before; %1 is the date, %2 the time</comment>
+        <translation>%1 %2 已送达</translation>
+    </message>
+    <message>
+        <source>delivered</source>
+        <comment>under the menu of a message of yours, after a tick: it reached the person, when is not known</comment>
+        <translation>已送达</translation>
+    </message>
+    <message>
+        <source>sending</source>
+        <comment>under the menu of a message of yours, after a clock: it has not reached the person yet</comment>
+        <translation>发送中</translation>
     </message>
     <message>
         <source>New reaction</source>
@@ -4198,6 +5795,120 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>Reacted %1 to your location</source>
         <comment>notification and band under who reacted: %1 is the emoji, on a place you shared</comment>
         <translation>对你的位置回应了 %1</translation>
+    </message>
+    <message>
+        <source>Group</source>
+        <comment>dialog before photos go: the switch that sends two or more photos and videos as one album; off, each goes as a file of its own</comment>
+        <translation>组合发送</translation>
+    </message>
+    <message>
+        <source>Up to 20 photos and videos at once</source>
+        <comment>dialog before photos go: why the 21st photo or video makes no album</comment>
+        <translation>一次最多 20 张照片和视频</translation>
+    </message>
+    <message>
+        <source>The caption is too long: shorten it</source>
+        <comment>dialog before photos go: under the caption past its limit; Send stays off</comment>
+        <translation>说明文字太长：请缩短</translation>
+    </message>
+    <message>
+        <source>Add a caption</source>
+        <comment>dialog before photos go: the empty field for the words of the album</comment>
+        <translation>添加说明</translation>
+    </message>
+    <message>
+        <source>Album: %1</source>
+        <comment>an album of photos and videos in the list of chats, a reply and a notification: %1 is what it holds, as &quot;5 photos&quot;</comment>
+        <translation>相册：%1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n photo(s)</source>
+        <comment>what an album holds: how many photos</comment>
+        <translation>
+            <numerusform>%n 张照片</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n video(s)</source>
+        <comment>what an album holds: how many videos</comment>
+        <translation>
+            <numerusform>%n 个视频</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <comment>what an album holds: %1 how many photos, %2 how many videos, as &quot;3 photos, 2 videos&quot;</comment>
+        <translation>%1，%2</translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <comment>dialog before photos go, over Send: %1 the album, as &quot;Album: 5 photos&quot;, %2 the size of all of it, as &quot;12.4 MB&quot;</comment>
+        <translation>%1，%2</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <comment>the viewer of an album, over the photo: %1 which one shows, %2 how many the album has</comment>
+        <translation>%1 / %2</translation>
+    </message>
+    <message>
+        <source>Download all</source>
+        <comment>menu of an album: accept every item still offered</comment>
+        <translation>全部下载</translation>
+    </message>
+    <message>
+        <source>Show all</source>
+        <comment>menu of an album of Khandaq Community: show every item that is on this computer already and waits for a click</comment>
+        <translation>全部显示</translation>
+    </message>
+    <message>
+        <source>Cancel sending</source>
+        <comment>menu of an album of ours: stop every item that still goes or waits to go</comment>
+        <translation>取消发送</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <comment>menu of an album: copy every item that is here into a folder</comment>
+        <translation>全部保存</translation>
+    </message>
+    <message>
+        <source>Copy caption</source>
+        <comment>menu of an album: copy its words</comment>
+        <translation>复制说明</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <comment>dialog before photos go: the control on a photo or video that takes it out of what goes</comment>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Drag to change the order</source>
+        <comment>dialog before photos go: what the handle of a photo or video says to a screen reader and as a tooltip</comment>
+        <translation>拖动以调整顺序</translation>
+    </message>
+    <message>
+        <source>Chosen: %1 of %2</source>
+        <comment>dialog before photos go, over them: %1 how many photos and videos are chosen, %2 the most an album takes</comment>
+        <translation>已选：%1 / %2</translation>
+    </message>
+    <message>
+        <source>Sending: %1 of %2, %3%</source>
+        <comment>over the bottom of an album of ours while it goes: %1 the items that went whole, %2 how many it has, %3 the share of its bytes that went, in percent</comment>
+        <translation>正在发送：%1 / %2，%3%</translation>
+    </message>
+    <message>
+        <source>Received: %1 of %2</source>
+        <comment>over the bottom of an album that comes: %1 the items here whole, %2 how many it has</comment>
+        <translation>已接收：%1 / %2</translation>
+    </message>
+    <message>
+        <source>Not sent: %1</source>
+        <comment>over the bottom of an album of ours: how many of its items were not sent; a tap on one sends it again</comment>
+        <translation>未发送：%1</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <comment>the viewer of an album: copy the photo or video shown into a folder</comment>
+        <translation>保存</translation>
     </message>
     <message>
         <source>via a relay</source>
@@ -4395,6 +6106,11 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>正在打开档案</translation>
     </message>
     <message>
+        <source>%1. %2</source>
+        <comment>sign-in: what a screen reader hears as the page comes; %1 the profile&apos;s name, %2 what the page says of it</comment>
+        <translation>%1。%2</translation>
+    </message>
+    <message>
         <source>Enter the password first.</source>
         <comment>sign-in: why Log in waits</comment>
         <translation>请先输入密码。</translation>
@@ -4448,6 +6164,11 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>Delete this profile</source>
         <comment>sign-in: a choice of Forgot the password</comment>
         <translation>删除这个档案</translation>
+    </message>
+    <message>
+        <source>%1: the profile, its contacts and history are erased from this computer without its password. This cannot be undone. To erase it, hold Delete for 3 seconds.</source>
+        <comment>sign-in: Forgot the password, then Delete this profile; %1 is the name of the profile; Delete is the dialog button that deletes</comment>
+        <translation>%1：档案及其联系人和聊天记录会在没有密码的情况下从这台电脑上抹除，且无法撤销。要抹除，请按住“删除”3 秒。</translation>
     </message>
     <message>
         <source>Wrong password. Check the keyboard language and Caps Lock.</source>
@@ -4594,6 +6315,1559 @@ Opening it can run a program on your computer. Links in messages come from other
         <comment>The verb of the import question for a profile file opened with the app, as on the phones</comment>
         <translation>转移</translation>
     </message>
+    <message>
+        <source>Open menu for %1</source>
+        <comment>what a screen reader says for the name of a member in a line of a group nobody wrote, as &quot;Amina has joined the group&quot;: it opens the member&apos;s menu, as a click on it does; %1 is the name</comment>
+        <translation>打开 %1 的菜单</translation>
+    </message>
+    <message>
+        <source>Who can write</source>
+        <comment>group dossier section: who may write in the group</comment>
+        <translation>谁可以发言</translation>
+    </message>
+    <message>
+        <source>All members</source>
+        <comment>who may write in a group</comment>
+        <translation>所有成员</translation>
+    </message>
+    <message>
+        <source>Everyone except observers.</source>
+        <comment>who may write in a group: what All members means</comment>
+        <translation>除旁观者外的所有人。</translation>
+    </message>
+    <message>
+        <source>Moderators and founder</source>
+        <comment>who may write in a group</comment>
+        <translation>管理员和创建者</translation>
+    </message>
+    <message>
+        <source>Founder only</source>
+        <comment>who may write in a group</comment>
+        <translation>仅创建者</translation>
+    </message>
+    <message>
+        <source>Only the founder and moderators change the name</source>
+        <comment>group dossier: the founder&apos;s switch</comment>
+        <translation>只有创建者和管理员可以更改名称</translation>
+    </message>
+    <message>
+        <source>Only the founder and moderators change the topic</source>
+        <comment>dossier of Khandaq Community, which keeps its name: the founder&apos;s switch</comment>
+        <translation>仅创建者和管理员可更改主题</translation>
+    </message>
+    <message>
+        <source>Group password</source>
+        <comment>group dossier section, and the field of joining by key</comment>
+        <translation>群密码</translation>
+    </message>
+    <message>
+        <source>Set</source>
+        <comment>group dossier: the group has a password</comment>
+        <translation>已设置</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <comment>group dossier: the group has no password</comment>
+        <translation>无</translation>
+    </message>
+    <message>
+        <source>New members will need the password. Those already in the group stay in it.</source>
+        <comment>group dossier: under the password field</comment>
+        <translation>新成员需要输入密码，已在群组中的成员会继续留在群组中。</translation>
+    </message>
+    <message>
+        <source>Password is too long.</source>
+        <comment>group password, under the field</comment>
+        <translation>密码太长了。</translation>
+    </message>
+    <message>
+        <source>Member limit</source>
+        <comment>group dossier section: how many can be in the group</comment>
+        <translation>成员上限</translation>
+    </message>
+    <message>
+        <source>The group is full: new members cannot join until the limit is raised.</source>
+        <comment>group dossier: under the member limit</comment>
+        <translation>群组已满：提高上限之前，新成员无法加入。</translation>
+    </message>
+    <message>
+        <source>The limit is a number from 1 to 65,535.</source>
+        <comment>group dossier: under the member limit when it is no such number</comment>
+        <translation>上限为 1 到 65535 之间的数字。</translation>
+    </message>
+    <message>
+        <source>The group&apos;s founder changes this.</source>
+        <comment>group dossier: under the settings a member sees</comment>
+        <translation>此项由群组创建者更改。</translation>
+    </message>
+    <message>
+        <source>This device is not in the group now, so its settings cannot change here.</source>
+        <comment>group dossier: why the founder&apos;s settings wait</comment>
+        <translation>此设备目前不在群组中，因此无法在这里更改设置。</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <comment>toast after a change of the group password or the member limit</comment>
+        <translation>已保存</translation>
+    </message>
+    <message>
+        <source>History for new members</source>
+        <comment>group dossier section of the founder: whether those who join get earlier messages</comment>
+        <translation>新成员的历史消息</translation>
+    </message>
+    <message>
+        <source>Visible</source>
+        <comment>History for new members: the founder lets them get earlier messages</comment>
+        <translation>可见</translation>
+    </message>
+    <message>
+        <source>Hidden</source>
+        <comment>History for new members: the founder keeps earlier messages from them</comment>
+        <translation>隐藏</translation>
+    </message>
+    <message>
+        <source>New members get up to %1 messages of the last %2 days from a member who is online.</source>
+        <comment>History for new members, under Visible: %1 is 500 messages, %2 is 7 days; the words are written for those numbers</comment>
+        <translation>新成员可从在线成员处获取最近 %2 天内最多 %1 条消息。</translation>
+    </message>
+    <message>
+        <source>New members get only the messages of about the last 2 hours.</source>
+        <comment>History for new members, under Hidden, in a group anyone with its key joins</comment>
+        <translation>新成员只能获取大约最近 2 小时的消息。</translation>
+    </message>
+    <message>
+        <source>New members get no earlier messages.</source>
+        <comment>History for new members, under Hidden, in a group by invitation only</comment>
+        <translation>新成员无法获取之前的消息。</translation>
+    </message>
+    <message>
+        <source>Preview only: the picture was sent before you joined.</source>
+        <comment>a picture of a group that a new member got small, as a preview: said by its entry to a screen reader and shown in its viewer</comment>
+        <translation>仅预览：此图片在您加入前发送。</translation>
+    </message>
+    <message>
+        <source>Invalid group password.</source>
+        <comment>why the members of a group do not let us in</comment>
+        <translation>群组密码不正确。</translation>
+    </message>
+    <message>
+        <source>This group is full. The peer limit has been reached.</source>
+        <comment>why the members of a group do not let us in</comment>
+        <translation>该群组已满，人数已达上限。</translation>
+    </message>
+    <message>
+        <source>Enter password</source>
+        <comment>button after a wrong group password: opens joining by key on its password field</comment>
+        <translation>输入密码</translation>
+    </message>
+    <message>
+        <source>If the founder set one</source>
+        <comment>join by key: placeholder of the password</comment>
+        <translation>如果创建者设置了密码</translation>
+    </message>
+    <message>
+        <source>Leave it empty if the group has none.</source>
+        <comment>join by key: under the password</comment>
+        <translation>如果群组没有密码，请留空。</translation>
+    </message>
+    <message>
+        <source>The members of this group did not take the password. With the right one you join it as a new member.</source>
+        <comment>join by key: the key is of a group in the list that refused our password</comment>
+        <translation>该群组的成员未接受此密码。输入正确的密码后，您将以新成员身份加入。</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t change the group&apos;s settings</source>
+        <comment>title of the error when the group refused a change of its password, its member limit, who writes or who renames it</comment>
+        <translation>无法更改群组设置</translation>
+    </message>
+    <message>
+        <source>History</source>
+        <comment>group dossier section: the history of the group on this device</comment>
+        <translation>历史</translation>
+    </message>
+    <message>
+        <source>Remove service messages: %1</source>
+        <comment>group dossier button; %1 is how many there are</comment>
+        <translation>删除系统消息：%1 条</translation>
+    </message>
+    <message>
+        <source>Remove the service messages of this group?</source>
+        <comment>question before they are removed</comment>
+        <translation>删除此群组的系统消息？</translation>
+    </message>
+    <message>
+        <source>Notes about joins, leaves and changes of the group are removed from this device.</source>
+        <comment>what removing the service messages of a group does</comment>
+        <translation>将从本设备删除加入、退出和群组变更的通知。</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <comment>the verb of the question before the service messages of a group are removed</comment>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <comment>group dossier button, and the verb of its question</comment>
+        <translation>清空历史</translation>
+    </message>
+    <message>
+        <source>Clear the history of this group?</source>
+        <comment>question before the history of a group is cleared</comment>
+        <translation>清空此群组的历史？</translation>
+    </message>
+    <message>
+        <source>The messages are removed from this device only; the members keep theirs. The files you saved stay on the disk.</source>
+        <comment>what clearing the history of a group does</comment>
+        <translation>消息只会从本设备删除，成员那里仍会保留。已保存的文件仍保留在磁盘上。</translation>
+    </message>
+    <message>
+        <source>Only on this device.</source>
+        <comment>group dossier: under Clear history</comment>
+        <translation>仅在本设备上。</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t clear the history</source>
+        <comment>title of the error when the history of a group could not be cleared</comment>
+        <translation>无法清空历史</translation>
+    </message>
+    <message>
+        <source>Scan QR</source>
+        <comment>New contact and joining a group by its key: button; opens the menu of where the code is</comment>
+        <translation>扫描二维码</translation>
+    </message>
+    <message>
+        <source>QR from a picture</source>
+        <comment>QR menu, and the title of the file dialog</comment>
+        <translation>从图片识别二维码</translation>
+    </message>
+    <message>
+        <source>QR from the clipboard</source>
+        <comment>QR menu</comment>
+        <translation>从剪贴板识别二维码</translation>
+    </message>
+    <message>
+        <source>QR from the screen</source>
+        <comment>QR menu: a part of the screen is selected</comment>
+        <translation>从屏幕识别二维码</translation>
+    </message>
+    <message>
+        <source>Reading the picture</source>
+        <comment>under the field while a picture is searched for a QR code</comment>
+        <translation>正在读取图片</translation>
+    </message>
+    <message>
+        <source>There is no ID in this QR code.</source>
+        <comment>the QR code of the picture is not of Khandaq</comment>
+        <translation>此二维码中没有 ID。</translation>
+    </message>
+    <message>
+        <source>No QR code found in this image.</source>
+        <comment>the picture has no QR code</comment>
+        <translation>图片中未找到 QR 码。</translation>
+    </message>
+    <message>
+        <source>There is no picture in the clipboard.</source>
+        <comment>QR from the clipboard</comment>
+        <translation>剪贴板中没有图片。</translation>
+    </message>
+    <message>
+        <source>The picture could not be read.</source>
+        <comment>QR from a picture</comment>
+        <translation>无法读取图片。</translation>
+    </message>
+    <message>
+        <source>The picture is too large.</source>
+        <comment>QR from a picture: it has too many pixels, or the file is too long</comment>
+        <translation>图片太大。</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <comment>the Edit menu of macOS: takes back the last change of the field that has the focus</comment>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <comment>the Edit menu of macOS: makes the change taken back again</comment>
+        <translation>重做</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <comment>the Edit menu of macOS: moves the selected text to the clipboard</comment>
+        <translation>剪切</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <comment>the Edit menu of macOS: copies what is selected</comment>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <comment>the Edit menu of macOS: puts the clipboard into the field that has the focus</comment>
+        <translation>粘贴</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <comment>the Edit menu of macOS: selects everything in the field or the conversation that has the focus</comment>
+        <translation>全选</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <comment>dossier, Notifications: the chat notifies as usual (the phones&apos; value of the Notifications row)</comment>
+        <translation>已开启</translation>
+    </message>
+    <message>
+        <source>Sound off</source>
+        <comment>dossier, Notifications: the chat notifies without a sound (its own sound is No sound)</comment>
+        <translation>无声音</translation>
+    </message>
+    <message>
+        <source>Muted until %1</source>
+        <comment>dossier, Notifications: the chat is muted until %1, a clock time today or a date with a time</comment>
+        <translation>已静音至 %1</translation>
+    </message>
+    <message>
+        <source>Muted</source>
+        <comment>dossier, Notifications: the chat is muted for good</comment>
+        <translation>已静音</translation>
+    </message>
+    <message>
+        <source>%1, %2</source>
+        <comment>group conversation: %1 wrote the message, %2 is their role (founder or moderator)</comment>
+        <translation>%1，%2</translation>
+    </message>
+    <message>
+        <source>Chat windows</source>
+        <comment>Settings, Startup and window: group of the app&apos;s own windows of chats (Chats in a separate window, A window for each chat), not the operating system</comment>
+        <translation>窗口</translation>
+    </message>
+    <message>
+        <source>Record a video message</source>
+        <comment>the button at the end of the message field when it is switched to the camera: its name</comment>
+        <translation>录制视频消息</translation>
+    </message>
+    <message>
+        <source>Switch to video messages</source>
+        <comment>the button at the end of the message field: its menu, and what a click does while it shows the microphone</comment>
+        <translation>切换到视频消息</translation>
+    </message>
+    <message>
+        <source>Switch to voice messages</source>
+        <comment>the button at the end of the message field: its menu, and what a click does while it shows the camera</comment>
+        <translation>切换到语音消息</translation>
+    </message>
+    <message>
+        <source>Hold to record. Click to switch between voice and video messages.</source>
+        <comment>the tooltip of the button at the end of the message field, and a note shown once, the first time a click switches it</comment>
+        <translation>按住即可录制。点击可在语音消息和视频消息之间切换。</translation>
+    </message>
+    <message>
+        <source>Slide to cancel</source>
+        <comment>in place of the message field while the button is held to record: moving the pointer to the start of the line cancels</comment>
+        <translation>滑动取消</translation>
+    </message>
+    <message>
+        <source>Too short. Hold longer, or slide up to record hands-free.</source>
+        <comment>toast when the button was held to record for less than a second: nothing was sent</comment>
+        <translation>录音太短。请按住更久，或向上滑动开始录音，无需一直按住。</translation>
+    </message>
+    <message>
+        <source>Switch camera</source>
+        <comment>button under the video message being recorded: turns to another camera</comment>
+        <translation>切换摄像头</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <comment>button while a video message is recorded hands-free: ends it and shows it before it is sent</comment>
+        <translation>停止</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <comment>the trash while a video message is recorded: drops it, nothing is sent</comment>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <comment>the trash while a recorded video message is shown before it is sent: drops it</comment>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Khandaq needs the camera and the microphone to record a video message.</source>
+        <comment>dialog when the system refuses the camera or the microphone for a video message</comment>
+        <translation>Khandaq 需要使用摄像头和麦克风来录制视频消息。</translation>
+    </message>
+    <message>
+        <source>The video message could not be recorded.</source>
+        <comment>toast when the camera gave no picture or the video message could not be written</comment>
+        <translation>无法录制视频消息。</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <comment>Settings, Privacy, Lock: the button that makes the second space with a new ID, and the verb of its questions</comment>
+        <translation>创建</translation>
+    </message>
+    <message>
+        <source>Create a second space</source>
+        <comment>Lock: title of the questions before the second space is made with a new ID</comment>
+        <translation>创建第二个空间</translation>
+    </message>
+    <message>
+        <source>Import a profile as the second space</source>
+        <comment>Lock: title of the questions and of the file dialog when the second space takes a profile file</comment>
+        <translation>将档案导入为第二个空间</translation>
+    </message>
+    <message>
+        <source>This erases any other space on this device, with its chats, contacts, files and settings. Your current space is not touched.</source>
+        <comment>Lock: said every time before a second space is made, the format changes or the lock is turned off, whether a second space is there or not</comment>
+        <translation>这会清除此设备上的任何其他空间，连同其聊天、联系人、文件和设置。你当前的空间不受影响。</translation>
+    </message>
+    <message>
+        <source>The second space is ready. Lock Khandaq and enter its PIN to open it. Its notifications are off until you turn them on there.</source>
+        <comment>Lock: once the second space is made and its recovery key shown</comment>
+        <translation>第二个空间已就绪。锁定 Khandaq 并输入它的 PIN 码即可打开。在你于其中开启通知之前，它的通知保持关闭。</translation>
+    </message>
+    <message>
+        <source>This is the profile open now. The second space needs an account of its own.</source>
+        <comment>Lock: a profile file refused for the second space, as it holds the ID of the profile open now</comment>
+        <translation>这是当前打开的档案。第二个空间需要一个自己的账号。</translation>
+    </message>
+    <message>
+        <source>Delete this space</source>
+        <comment>Settings, Privacy, Lock, in the second space: the row that deletes it, and the title of its question</comment>
+        <translation>删除此空间</translation>
+    </message>
+    <message>
+        <source>Its account, chats, contacts, files and settings, its PIN and its recovery key are erased from this device. This cannot be undone.</source>
+        <comment>Lock, in the second space: under Delete this space, and in its question</comment>
+        <translation>它的账号、聊天、联系人、文件和设置，以及它的 PIN 码和恢复密钥，都将从这台设备上清除。此操作无法撤销。</translation>
+    </message>
+    <message>
+        <source>This space could not be opened</source>
+        <comment>Lock: its PIN was right, and its files did not open</comment>
+        <translation>无法打开此空间</translation>
+    </message>
+    <message>
+        <source>Its files on this device are damaged or missing.</source>
+        <comment>Lock: under This space could not be opened</comment>
+        <translation>它在这台设备上的文件已损坏或丢失。</translation>
+    </message>
+    <message>
+        <source>Settings of this computer (language, sounds, window, devices, network) changed here last only until you lock this space.</source>
+        <comment>Settings, in the second space only: under the title of each section; its own settings are kept, those of the computer are not</comment>
+        <translation>在这里更改的本机设置（语言、声音、窗口、设备、网络）只在你锁定此空间之前有效。</translation>
+    </message>
+    <message>
+        <source>Export appearance</source>
+        <comment>Settings, Appearance: the row above Restore default appearance, the title of its page and of the code of the appearance</comment>
+        <translation>导出外观</translation>
+    </message>
+    <message>
+        <source>Import appearance</source>
+        <comment>Settings, Appearance: the row under Export appearance, and the title of its page</comment>
+        <translation>导入外观</translation>
+    </message>
+    <message>
+        <source>Include my photo (%1)</source>
+        <comment>Export appearance: switch, off each time; %1 is the size of the photo of the chat wallpaper, as 154 KB</comment>
+        <translation>包含我的照片（%1）</translation>
+    </message>
+    <message>
+        <source>Save as a file</source>
+        <comment>Export appearance: saves the appearance to a file</comment>
+        <translation>保存为文件</translation>
+    </message>
+    <message>
+        <source>Show code</source>
+        <comment>Export appearance: shows the QR code of the appearance, for a phone to scan</comment>
+        <translation>显示二维码</translation>
+    </message>
+    <message>
+        <source>This appearance is too large for a code. Export it as a file.</source>
+        <comment>Export appearance: in place of Show code when the appearance does not fit in a QR code</comment>
+        <translation>此外观太大，无法生成二维码。请导出为文件。</translation>
+    </message>
+    <message>
+        <source>Khandaq appearance (*.khandaq-appearance)</source>
+        <comment>Export appearance: the file type of the save dialog; keep (*.khandaq-appearance)</comment>
+        <translation>Khandaq 外观 (*.khandaq-appearance)</translation>
+    </message>
+    <message>
+        <source>Appearance exported</source>
+        <comment>Export appearance: toast once the file is saved</comment>
+        <translation>外观已导出</translation>
+    </message>
+    <message>
+        <source>Paste a link</source>
+        <comment>Import appearance: the field for a link of an appearance, with Import beside it</comment>
+        <translation>粘贴链接</translation>
+    </message>
+    <message>
+        <source>Apply replaces your theme, colours, wallpaper and text settings. Wallpapers of single chats stay.</source>
+        <comment>Import appearance: under the preview of the appearance, before Apply</comment>
+        <translation>“应用”将替换你的主题、颜色、壁纸和文字设置。单个聊天的壁纸保持不变。</translation>
+    </message>
+    <message>
+        <source>The photo is not included: your wallpaper stays as it is.</source>
+        <comment>Import appearance: under the preview when the appearance came without its photo</comment>
+        <translation>未包含照片：你的壁纸保持不变。</translation>
+    </message>
+    <message>
+        <source>This file is too large to be a Khandaq appearance.</source>
+        <comment>Import appearance: a file refused for its size</comment>
+        <translation>此文件太大，不是 Khandaq 外观文件。</translation>
+    </message>
+    <message>
+        <source>This is not a Khandaq appearance file.</source>
+        <comment>Import appearance: a file of something else</comment>
+        <translation>这不是 Khandaq 外观文件。</translation>
+    </message>
+    <message>
+        <source>This appearance is damaged and cannot be imported.</source>
+        <comment>Import appearance: a file that is broken or holds a value out of its range</comment>
+        <translation>此外观已损坏，无法导入。</translation>
+    </message>
+    <message>
+        <source>This appearance was made by a newer Khandaq. Update the app to import it.</source>
+        <comment>Import appearance: a file of a newer version, or with a theme or pattern this version does not have</comment>
+        <translation>此外观由较新版本的 Khandaq 创建。请更新应用后再导入。</translation>
+    </message>
+    <message>
+        <source>The photo in this file could not be opened.</source>
+        <comment>Import appearance: the photo of the chat wallpaper in the file does not open</comment>
+        <translation>无法打开此文件中的照片。</translation>
+    </message>
+    <message>
+        <source>Select</source>
+        <comment>menu action on a chat of the list: starts choosing chats with it, to delete them together; a click chooses more, Esc ends</comment>
+        <translation>选择</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <comment>over the chat list while chats are chosen: how many are chosen</comment>
+        <translation>已选择：%1</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <comment>a button over the chat list while chats are chosen: asks, then deletes them</comment>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Delete selected chats (%1)?</source>
+        <comment>question before the chats chosen in the list are deleted: %1 how many</comment>
+        <translation>删除所选的 %1 个聊天？</translation>
+    </message>
+    <message>
+        <source>The conversations will be deleted from this device, and you will leave the selected groups.</source>
+        <comment>what deleting the chats chosen in the list does</comment>
+        <translation>这些对话将从这台设备上删除，你也会退出所选的群组。</translation>
+    </message>
+    <message>
+        <source>%1 couldn&apos;t be cleaned of its location, device and dates. As a file, it goes with them.</source>
+        <comment>why a photo or a video did not go as one: %1 the file name; the location, the device and the dates its camera wrote in it could not be taken out, and the dialog offers to send it as a file, as it is</comment>
+        <translation>无法清除 %1 中的位置、设备和日期信息。以文件形式发送时，这些信息会一并发出。</translation>
+    </message>
+    <message>
+        <source>Send as files</source>
+        <comment>dialog before files go, when a photo or a video is among two or more files: the button between Add more and Send that sends every file as it is, a photo or a video with the location, the device and the dates its camera wrote in it; Send sends photos and videos without them</comment>
+        <translation>以文件形式发送</translation>
+    </message>
+    <message>
+        <source>Send as a file</source>
+        <comment>the same button for one file; and the button that sends as a file, as it is, a photo or a video that could not be cleaned of its location, device and dates</comment>
+        <translation>以文件形式发送</translation>
+    </message>
+    <message>
+        <source>The download stopped when Khandaq was closed.</source>
+        <comment>file entry of theirs that was under way as the app closed</comment>
+        <translation>Khandaq 关闭时下载已停止。</translation>
+    </message>
+    <message>
+        <source>Send a message</source>
+        <comment>link card: opens the chat with a contact</comment>
+        <translation>发送消息</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t edit photo</source>
+        <comment>toast when the photo chosen to be edited before it goes could not be read, or its edit could not be written</comment>
+        <translation>无法编辑照片</translation>
+    </message>
+    <message>
+        <source>Crop</source>
+        <comment>the editor of a photo before it goes: what a screen reader says for the photo with its frame, which the arrow keys move</comment>
+        <translation>裁剪</translation>
+    </message>
+    <message>
+        <source>Original</source>
+        <comment>the editor of a photo before it goes: the frame held to the photo&apos;s own proportions, beside 1:1, 4:3 and 16:9</comment>
+        <translation>原始比例</translation>
+    </message>
+    <message>
+        <source>Rotate</source>
+        <comment>the editor of a photo before it goes: turns the photo a quarter to the left</comment>
+        <translation>旋转</translation>
+    </message>
+    <message>
+        <source>Set back</source>
+        <comment>the editor of a photo before it goes: takes back every crop and turn, the photo as it was chosen</comment>
+        <translation>恢复原值</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <comment>the editor of a photo before it goes: closes it and keeps the photo as it was before it opened</comment>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <comment>the editor of a photo before it goes: closes it, and the photo goes cropped and turned so</comment>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Next voice message</source>
+        <comment>what a screen reader says when the next voice note of the conversation starts by itself, the one before having played to its end</comment>
+        <translation>下一条语音消息</translation>
+    </message>
+    <message>
+        <source>Next video message</source>
+        <comment>what a screen reader says when the next video message (a circle) of the conversation starts by itself, the one before having played to its end</comment>
+        <translation>下一条视频消息</translation>
+    </message>
+    <message>
+        <source>Play</source>
+        <comment>the viewer of a video: the button that plays it</comment>
+        <translation>播放</translation>
+    </message>
+    <message>
+        <source>Pause</source>
+        <comment>the viewer of a video: the button that pauses it</comment>
+        <translation>暂停</translation>
+    </message>
+    <message>
+        <source>Mute the sound</source>
+        <comment>the viewer of a video: the button that turns its sound off</comment>
+        <translation>关闭声音</translation>
+    </message>
+    <message>
+        <source>Unmute the sound</source>
+        <comment>the viewer of a video: the button that turns its sound back on</comment>
+        <translation>打开声音</translation>
+    </message>
+    <message>
+        <source>Volume</source>
+        <comment>the viewer of a video: the slider of its loudness</comment>
+        <translation>音量</translation>
+    </message>
+    <message>
+        <source>Playback position</source>
+        <comment>the viewer of a video: what a screen reader calls the bar of where it stands</comment>
+        <translation>播放位置</translation>
+    </message>
+    <message>
+        <source>More</source>
+        <comment>the viewer of a video: the button of its menu</comment>
+        <translation>更多</translation>
+    </message>
+    <message>
+        <source>Open in another app</source>
+        <comment>the viewer of a video: its menu, plays the file in the player of the system</comment>
+        <translation>在其他应用中打开</translation>
+    </message>
+    <message>
+        <source>Edit photo</source>
+        <comment>dialog before files go: the button on the line or the square of a photo that opens the menu of its editors, Crop and rotate and Draw and write</comment>
+        <translation>编辑照片</translation>
+    </message>
+    <message>
+        <source>Crop and rotate</source>
+        <comment>the editor of a photo before it goes: its title, between Cancel and Done, and the item of the menu of Edit photo that opens it</comment>
+        <translation>裁剪和旋转</translation>
+    </message>
+    <message>
+        <source>Draw and write</source>
+        <comment>the second editor of a photo before it goes: its title, between Cancel and Done, and the item of the menu of Edit photo that opens it</comment>
+        <translation>绘制和书写</translation>
+    </message>
+    <message>
+        <source>Photo</source>
+        <comment>Draw and write: what a screen reader says for the photo drawn on, where the arrow keys move the words put last</comment>
+        <translation>照片</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <comment>Draw and write: closes it and keeps the photo as it was before it opened</comment>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <comment>Draw and write: closes it, and the photo goes with what was drawn and written on it</comment>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <comment>Draw and write: takes back the last line or words put on the photo</comment>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <comment>Draw and write: the button that puts words on the photo, asking for them first</comment>
+        <translation>文字</translation>
+    </message>
+    <message>
+        <source>Add text</source>
+        <comment>Draw and write: the title of the question that asks for the words to put on the photo</comment>
+        <translation>添加文字</translation>
+    </message>
+    <message>
+        <source>Type the words</source>
+        <comment>Draw and write: the placeholder of the field of Add text</comment>
+        <translation>输入文字</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <comment>Draw and write: puts the words typed in Add text in the middle of the photo</comment>
+        <translation>确认</translation>
+    </message>
+    <message>
+        <source>White</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>白色</translation>
+    </message>
+    <message>
+        <source>Black</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>黑色</translation>
+    </message>
+    <message>
+        <source>Red</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>红色</translation>
+    </message>
+    <message>
+        <source>Yellow</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>黄色</translation>
+    </message>
+    <message>
+        <source>Green</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>绿色</translation>
+    </message>
+    <message>
+        <source>Blue</source>
+        <comment>Draw and write: a colour of the lines and the words, a swatch under the photo</comment>
+        <translation>蓝色</translation>
+    </message>
+    <message>
+        <source>Export profile</source>
+        <comment>You, and Settings, Profile transfer: saves a copy of the profile file; also the title of the file dialog</comment>
+        <translation>导出档案</translation>
+    </message>
+    <message>
+        <source>Exact interface size</source>
+        <comment>Settings, Appearance: what a screen reader says for Exact size under Interface size, the size as a percentage in steps of 5</comment>
+        <translation>精确界面大小</translation>
+    </message>
+    <message>
+        <source>While your status is Busy (My profile, Status) messages come without a sound, unless this is on.</source>
+        <comment>Settings, Notifications: under Sound while Busy</comment>
+        <translation>当你的状态为“忙碌”（我的资料，状态）时，消息到达时不发出声音，除非开启此项。</translation>
+    </message>
+    <message>
+        <source>Turned off, others don&apos;t see that you have read their messages.</source>
+        <comment>Settings, Privacy: under Send read receipts</comment>
+        <translation>关闭后，对方看不到你已读过他们的消息。</translation>
+    </message>
+    <message>
+        <source>Wrong PIN.</source>
+        <comment>Lock screen: after any wrong PIN, the same words</comment>
+        <translation>PIN 码错误。</translation>
+    </message>
+    <message>
+        <source>Wrong password.</source>
+        <comment>Lock screen: after any wrong password, the same words</comment>
+        <translation>密码错误。</translation>
+    </message>
+    <message>
+        <source>App lock</source>
+        <comment>Settings, Privacy, Lock: the switch of the app lock</comment>
+        <translation>应用锁</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <comment>Settings, Privacy: the row that opens the page of the app lock, and the title of that page</comment>
+        <translation>锁定</translation>
+    </message>
+    <message>
+        <source>Lock timeout</source>
+        <comment>Settings, Privacy, Lock: the auto-lock interval</comment>
+        <translation>自动锁定时间</translation>
+    </message>
+    <message>
+        <source>After 1 minute</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 1 minute</comment>
+        <translation>1 分钟后</translation>
+    </message>
+    <message>
+        <source>After 5 minutes</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 5 minutes</comment>
+        <translation>5 分钟后</translation>
+    </message>
+    <message>
+        <source>After 15 minutes</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 15 minutes</comment>
+        <translation>15 分钟后</translation>
+    </message>
+    <message>
+        <source>After 30 minutes</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 30 minutes</comment>
+        <translation>30 分钟后</translation>
+    </message>
+    <message>
+        <source>After 1 hour</source>
+        <comment>Settings, Privacy, Lock, Lock timeout: the interval of 1 hour</comment>
+        <translation>1 小时后</translation>
+    </message>
+    <message>
+        <source>After ten wrong tries in a row, everything Khandaq keeps on this computer is erased.</source>
+        <comment>Settings, Privacy, Lock: under the switch</comment>
+        <translation>连续输错十次后，Khandaq 在这台电脑上保存的全部内容都会被清除。</translation>
+    </message>
+    <message>
+        <source>Set a PIN</source>
+        <comment>Lock: the question that sets a lock, which starts at a PIN of 6 digits</comment>
+        <translation>设置 PIN 码</translation>
+    </message>
+    <message>
+        <source>Repeat the PIN</source>
+        <comment>Lock: the field that repeats a new PIN</comment>
+        <translation>再次输入 PIN 码</translation>
+    </message>
+    <message>
+        <source>Repeat the password</source>
+        <comment>Lock: the field that repeats a new lock password</comment>
+        <translation>再次输入密码</translation>
+    </message>
+    <message>
+        <source>The PINs do not match. Set it again.</source>
+        <comment>Lock: the new PIN and its repetition differ</comment>
+        <translation>两次输入的 PIN 码不一致，请重新设置。</translation>
+    </message>
+    <message>
+        <source>The passwords do not match. Set it again.</source>
+        <comment>Lock: the new lock password and its repetition differ</comment>
+        <translation>两次输入的密码不一致，请重新设置。</translation>
+    </message>
+    <message>
+        <source>Enter the current PIN</source>
+        <comment>Lock: the field of the PIN in force, asked before a change</comment>
+        <translation>输入当前 PIN 码</translation>
+    </message>
+    <message>
+        <source>Enter the current password</source>
+        <comment>Lock: the field of the lock password in force, asked before a change</comment>
+        <translation>输入当前密码</translation>
+    </message>
+    <message>
+        <source>Create a second space</source>
+        <comment>Settings, Privacy, Lock: the row of the second space, a separate account behind a PIN of its own on the same lock screen</comment>
+        <translation>创建第二个空间</translation>
+    </message>
+    <message>
+        <source>Its own chats, contacts and Khandaq ID, opened by its own PIN on the same lock screen.</source>
+        <comment>Settings, Privacy, Lock: under Create a second space</comment>
+        <translation>有自己的聊天、联系人和 Khandaq ID，在同一个锁屏上用它自己的 PIN 码打开。</translation>
+    </message>
+    <message>
+        <source>Its chats, contacts, files and settings are erased, and Khandaq returns to your other space, locked.</source>
+        <comment>Settings, Privacy, Lock, in the second space: under Delete this space</comment>
+        <translation>它的聊天、联系人、文件和设置都会被清除，Khandaq 会回到你的另一个空间并处于锁定状态。</translation>
+    </message>
+    <message>
+        <source>Import profile</source>
+        <comment>Settings, Profile transfer: opens a profile from a file; also the title of the file dialog</comment>
+        <translation>导入档案</translation>
+    </message>
+    <message>
+        <source>Connect through your own proxy</source>
+        <comment>Settings, Network: the switch of a proxy the person runs; its type, address and port show under it while it is on</comment>
+        <translation>通过你自己的代理连接</translation>
+    </message>
+    <message>
+        <source>Proxy type</source>
+        <comment>Settings, Network: the kind of the proxy, SOCKS5 or HTTP, under Connect through your own proxy</comment>
+        <translation>代理类型</translation>
+    </message>
+    <message>
+        <source>Log for support</source>
+        <comment>Settings, Network: group of the log support asks for</comment>
+        <translation>供客服查看的日志</translation>
+    </message>
+    <message>
+        <source>Check for updates automatically</source>
+        <comment>Settings, About: switch</comment>
+        <translation>自动检查更新</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <comment>Settings, About: the row and its button that check for a newer version at once</comment>
+        <translation>检查更新</translation>
+    </message>
+    <message>
+        <source>Join with a password</source>
+        <comment>group invitation card button, and the title over its field: joins the group with the password the founder set</comment>
+        <translation>使用密码加入</translation>
+    </message>
+    <message>
+        <source>If the group does not open, ask %1 to invite you again.</source>
+        <comment>under the field of a group, and under Group password in its dossier, while it is joined again with a password and waits for an invitation: %1 is the contact whose invitation was taken</comment>
+        <translation>如果群组打不开，请让 %1 再次邀请您。</translation>
+    </message>
+    <message>
+        <source>If the group does not open, ask a member to invite you again.</source>
+        <comment>under the field of a group, and under Group password in its dossier, while it is joined again with a password and waits for an invitation, when no contact can be named</comment>
+        <translation>如果群组打不开，请让一位成员再次邀请您。</translation>
+    </message>
+    <message>
+        <source>Remove the password</source>
+        <comment>group dossier: the founder&apos;s button under the password field; the group has no password then</comment>
+        <translation>移除密码</translation>
+    </message>
+    <message>
+        <source>You join the group again as a new member: its history stays on this device, your role in it does not.</source>
+        <comment>Enter password in a group this device was in: what joining it again with another password does</comment>
+        <translation>您将以新成员身份重新加入群组：历史记录会留在此设备上，但您在群组中的角色不会保留。</translation>
+    </message>
+    <message>
+        <source>sent</source>
+        <comment>under the menu of a message of yours, after one check: it left this device and no receipt came yet</comment>
+        <translation>已发送</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <comment>the paper clip&apos;s menu: opens the system dialog, where one file or several are chosen, an audio file too</comment>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <comment>the paper clip&apos;s menu: takes a picture of the screen to send</comment>
+        <translation>截图</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <comment>the paper clip&apos;s menu: takes a photo or records a video with the camera of calls; the title of its window too</comment>
+        <translation>摄像头</translation>
+    </message>
+    <message>
+        <source>Photo</source>
+        <comment>the camera of the paper clip&apos;s menu: the choice that takes a photo, and the shutter&apos;s words then</comment>
+        <translation>照片</translation>
+    </message>
+    <message>
+        <source>Video</source>
+        <comment>the camera of the paper clip&apos;s menu: the choice that records a video, and the shutter&apos;s words then</comment>
+        <translation>视频</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <comment>the camera of the paper clip&apos;s menu: the shutter while a video records; it ends it and the video waits over the field</comment>
+        <translation>停止</translation>
+    </message>
+    <message>
+        <source>Camera access is disabled. Allow camera access in Settings to use this feature.</source>
+        <comment>the system refuses the camera for Camera of the paper clip&apos;s menu; Open Settings follows</comment>
+        <translation>相机权限已关闭。请在设置中允许访问相机以使用此功能。</translation>
+    </message>
+    <message>
+        <source>Microphone access is disabled. Allow microphone access in Settings to use this feature.</source>
+        <comment>the system refuses the microphone as a video of the paper clip&apos;s camera starts; Open Settings follows</comment>
+        <translation>麦克风访问已关闭。请在设置中允许麦克风以使用此功能。</translation>
+    </message>
+    <message>
+        <source>Could not prepare video for sending.</source>
+        <comment>the camera of the paper clip&apos;s menu: the video could not be recorded or written</comment>
+        <translation>无法准备要发送的视频。</translation>
+    </message>
+    <message>
+        <source>Info</source>
+        <comment>the menu of a chat&apos;s row: opens the chat with its dossier</comment>
+        <translation>信息</translation>
+    </message>
+    <message>
+        <source>Delete the chat?</source>
+        <comment>the question of Delete in the menu of a person&apos;s row and of Saved Messages</comment>
+        <translation>删除聊天？</translation>
+    </message>
+    <message>
+        <source>The conversation will be deleted from this device; the contact stays.</source>
+        <comment>under Delete the chat? of a person&apos;s row</comment>
+        <translation>对话将从这台设备上删除，联系人会保留。</translation>
+    </message>
+    <message>
+        <source>Delete %1?</source>
+        <comment>the question of Delete in the menu of a group&apos;s row; %1 the group&apos;s name</comment>
+        <translation>删除 %1？</translation>
+    </message>
+    <message>
+        <source>The group, its messages and its files are deleted from this device. If you are still in the group, you leave it.</source>
+        <comment>under the question of Delete of a group&apos;s row</comment>
+        <translation>群组及其消息和文件会从本设备删除。如果你仍在群组中，就会退出该群组。</translation>
+    </message>
+    <message>
+        <source>More</source>
+        <comment>the menu of a message: the button at the end of the quick reactions that opens every emoji, as a screen reader names it</comment>
+        <translation>更多</translation>
+    </message>
+    <message>
+        <source>Emoji</source>
+        <comment>the menu of a message: the list of every emoji a reaction may be, as a screen reader names it</comment>
+        <translation>表情</translation>
+    </message>
+    <message>
+        <source>An encrypted backup carries the whole profile with its chats and files, under a password you choose. The .tox file carries only your ID and contacts, for moving to another Tox app.</source>
+        <comment>Export profile: the line under its title, before the two ways to export</comment>
+        <translation>加密备份会转移整个档案，包括聊天和文件，并由你设定的密码保护。.tox 文件只转移你的 ID 和联系人，用于迁到别的 Tox 应用。</translation>
+    </message>
+    <message>
+        <source>Make an encrypted backup</source>
+        <comment>Export profile: the main button, opens the sheet of the backup</comment>
+        <translation>创建加密备份</translation>
+    </message>
+    <message>
+        <source>Export the .tox file</source>
+        <comment>Export profile: the button under the backup, saves the profile file for another Tox app; keep .tox</comment>
+        <translation>导出 .tox 文件</translation>
+    </message>
+    <message>
+        <source>Encrypted backup</source>
+        <comment>the sheet of a backup: its title; also the title of what went wrong with one</comment>
+        <translation>加密备份</translation>
+    </message>
+    <message>
+        <source>This password protects the whole profile: messages, media and identity. If you lose it, the backup cannot be opened; there is no recovery.</source>
+        <comment>the sheet of a backup: said before the password is chosen</comment>
+        <translation>此密码保护整个档案：消息、媒体和身份。一旦丢失，备份将无法打开，也无法找回。</translation>
+    </message>
+    <message>
+        <source>Backup password</source>
+        <comment>the sheet of a backup, and restoring one: the placeholder of the password field</comment>
+        <translation>备份密码</translation>
+    </message>
+    <message>
+        <source>Repeat password</source>
+        <comment>the sheet of a backup: the placeholder of the field that repeats the password</comment>
+        <translation>再次输入密码</translation>
+    </message>
+    <message>
+        <source>Include files (%1)</source>
+        <comment>the sheet of a backup: a switch, on by default; %1 how large the files are, as 2.25 GB</comment>
+        <translation>包含文件（%1）</translation>
+    </message>
+    <message>
+        <source>Photos, videos, voice messages and files of every chat that are on this device.</source>
+        <comment>the sheet of a backup: what Include files takes</comment>
+        <translation>这台设备上每个聊天的照片、视频、语音消息和文件。</translation>
+    </message>
+    <message>
+        <source>Include my photos (%1)</source>
+        <comment>the sheet of a backup: a switch, off by default, for the photos of wallpapers; %1 how large they are, as 340 KB</comment>
+        <translation>包含我的照片（%1）</translation>
+    </message>
+    <message>
+        <source>Choose where to save</source>
+        <comment>the sheet of a backup: the main button, opens the dialog where the file goes</comment>
+        <translation>选择保存位置</translation>
+    </message>
+    <message>
+        <source>Creating an encrypted backup</source>
+        <comment>while a backup is being made: the title over its bar</comment>
+        <translation>正在创建加密备份</translation>
+    </message>
+    <message>
+        <source>Backup created.</source>
+        <comment>a toast once the backup is saved</comment>
+        <translation>备份已创建。</translation>
+    </message>
+    <message>
+        <source>The backup was not made: there is not enough free space where it was to be saved.</source>
+        <comment>why a backup failed</comment>
+        <translation>备份未创建：要保存的位置没有足够的可用空间。</translation>
+    </message>
+    <message>
+        <source>The backup was not made: the file could not be written there.</source>
+        <comment>why a backup failed</comment>
+        <translation>备份未创建：无法在那里写入文件。</translation>
+    </message>
+    <message>
+        <source>Khandaq backup (*.kbk)</source>
+        <comment>the kind of file a backup is saved as, in the file dialog; keep (*.kbk)</comment>
+        <translation>Khandaq 备份 (*.kbk)</translation>
+    </message>
+    <message>
+        <source>Profile or backup (*.tox *.kbk)</source>
+        <comment>Import profile: the kind of file the file dialog shows first; keep (*.tox *.kbk)</comment>
+        <translation>档案或备份 (*.tox *.kbk)</translation>
+    </message>
+    <message>
+        <source>Restore backup</source>
+        <comment>restoring a backup: the title of the page that asks for its password</comment>
+        <translation>恢复备份</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <comment>restoring a backup: the main button under its password</comment>
+        <translation>打开</translation>
+    </message>
+    <message>
+        <source>Restore this backup?</source>
+        <comment>restoring a backup: the title of the page that says what it holds</comment>
+        <translation>恢复这个备份？</translation>
+    </message>
+    <message>
+        <source>Made %1 on %2: %3, %4 (%5).</source>
+        <comment>restoring a backup: what it holds; %1 the day it was made, %2 Android, iPhone or a computer, %3 how many chats, %4 how many files, %5 their size</comment>
+        <translation>%1 在%2上创建：%3，%4（%5）。</translation>
+    </message>
+    <message>
+        <source>It comes as a profile of its own; the profiles here stay.</source>
+        <comment>restoring a backup: after what it holds, when it is added beside the profiles of this device</comment>
+        <translation>它会作为一个单独的档案加入；这里现有的档案保持不变。</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n chat(s)</source>
+        <comment>restoring a backup: how many chats it holds, in the line of what it holds</comment>
+        <translation>
+            <numerusform>%n 个聊天</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <comment>restoring a backup: how many files it holds, in the line of what it holds</comment>
+        <translation>
+            <numerusform>%n 个文件</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>a computer</source>
+        <comment>restoring a backup: where it was made, in Made 12 December on a computer</comment>
+        <translation>电脑</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <comment>restoring a backup: the main button that restores it</comment>
+        <translation>恢复</translation>
+    </message>
+    <message>
+        <source>This profile is already on this device. Replace it with the backup?</source>
+        <comment>restoring a backup of a profile that is here: the title of the page</comment>
+        <translation>这个档案已在这台设备上。要用备份替换它吗？</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <comment>restoring a backup of a profile that is here: the main button, the backup takes its place</comment>
+        <translation>替换</translation>
+    </message>
+    <message>
+        <source>Restoring the backup</source>
+        <comment>while a backup is restored: the title over its bar</comment>
+        <translation>正在恢复备份</translation>
+    </message>
+    <message>
+        <source>Profile restored.</source>
+        <comment>once a backup is restored, before the profile opens</comment>
+        <translation>档案已恢复。</translation>
+    </message>
+    <message>
+        <source>Your appearance was not restored: it was made by a newer version of Khandaq.</source>
+        <comment>once a backup is restored: what did not come</comment>
+        <translation>你的外观没有恢复：它由更新版本的 Khandaq 创建。</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) of a newer kind were left out.</source>
+        <comment>once a backup is restored: what did not come</comment>
+        <translation>
+            <numerusform>略过了 %n 条新类型的消息。</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n message(s) had been auto-deleted.</source>
+        <comment>once a backup is restored: messages whose auto-delete time had passed, not restored</comment>
+        <translation>
+            <numerusform>%n 条消息已被自动删除。</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>This backup was made by an older Khandaq for Android. Restore it on Android, then make a new backup there.</source>
+        <comment>restoring a backup: why one made by an older Android app is not restored</comment>
+        <translation>这个备份由旧版的 Android 版 Khandaq 创建。请先在 Android 上恢复它，再在那里创建新的备份。</translation>
+    </message>
+    <message>
+        <source>This backup was made by a newer version of Khandaq. Update the app first.</source>
+        <comment>restoring a backup: why it is not restored</comment>
+        <translation>这个备份由更新版本的 Khandaq 创建。请先更新应用。</translation>
+    </message>
+    <message>
+        <source>The backup is damaged and cannot be restored.</source>
+        <comment>restoring a backup: why it is not restored; Details give the code</comment>
+        <translation>备份已损坏，无法恢复。</translation>
+    </message>
+    <message>
+        <source>Not enough space: the backup needs %1, %2 free.</source>
+        <comment>restoring a backup: why it does not start; %1 the room it needs, %2 the room free, as 2.4 GB</comment>
+        <translation>空间不足：备份需要 %1，可用 %2。</translation>
+    </message>
+    <message>
+        <source>Some files were not in the backup; they show as not on this device.</source>
+        <comment>once a backup is restored: what did not come</comment>
+        <translation>部分文件不在备份中；它们会显示为不在这台设备上。</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <comment>the quote of a reply to an audio file (an mp3): the kind of file it answers, as the phones say it</comment>
+        <translation>音频</translation>
+    </message>
+    <message>
+        <source>Key and link</source>
+        <comment>member menu: opens the member&apos;s own page, with their key in the group and how this computer reaches them</comment>
+        <translation>密钥和连接</translation>
+    </message>
+    <message>
+        <source>What is this bot?</source>
+        <comment>member menu of an automated test client: says what it is</comment>
+        <translation>这个机器人是什么？</translation>
+    </message>
+    <message>
+        <source>Group member</source>
+        <comment>the title of a member&apos;s own page, which Key and link opens</comment>
+        <translation>群成员</translation>
+    </message>
+    <message>
+        <source>muted</source>
+        <comment>a member&apos;s own page: joined to their role and presence, as in &quot;member, online, muted&quot;</comment>
+        <translation>已静音</translation>
+    </message>
+    <message>
+        <source>Automated client</source>
+        <comment>the title of What is this bot?</comment>
+        <translation>自动化客户端</translation>
+    </message>
+    <message>
+        <source>Not a human tester: a headless TRIfA/CI client in the public group. Names like Cameron Willis come from RandomNameGenerator in TRIfA. Its key in this group: %1</source>
+        <comment>What is this bot?: %1 is the client&apos;s key in the group, 64 hexadecimal characters</comment>
+        <translation>不是真人测试者，而是公开群里的 TRIfA/CI 无界面客户端。像 Cameron Willis 这样的名字来自 TRIfA 的 RandomNameGenerator。它在此群组中的密钥：%1</translation>
+    </message>
+    <message>
+        <source>%1 is not in the group now</source>
+        <comment>toast: an item of a member&apos;s menu found them gone from the group, and did nothing; %1 is their name</comment>
+        <translation>%1 目前不在群组中</translation>
+    </message>
+    <message>
+        <source>Its messages stop coming. You choose whether its history stays on this device.</source>
+        <comment>group dossier, under Leave the group: the question that follows asks whether the history stays</comment>
+        <translation>将不再收到群组消息。历史记录是否留在本设备上，由您决定。</translation>
+    </message>
+    <message>
+        <source>Leave and keep the history</source>
+        <comment>question before leaving a group: the group stays in the list as one we left, its messages and files on this device</comment>
+        <translation>退出并保留历史记录</translation>
+    </message>
+    <message>
+        <source>Leave and delete the history</source>
+        <comment>question before leaving a group: the group, its messages and its files go from this device</comment>
+        <translation>退出并删除历史记录</translation>
+    </message>
+    <message>
+        <source>You left this group.</source>
+        <comment>in place of the field of a group we left and kept the history of; the line under its name</comment>
+        <translation>你已退出该群组。</translation>
+    </message>
+    <message>
+        <source>Khandaq wants to update to version %1.</source>
+        <comment>the password dialog of macOS: Khandaq asks an administrator to let it put the new version in place; macOS adds its own line about the password; %1 is the version</comment>
+        <translation>Khandaq 想要更新到版本 %1。</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <comment>QR menu: the code is read with the camera of calls</comment>
+        <translation>摄像头</translation>
+    </message>
+    <message>
+        <source>Scan a code</source>
+        <comment>title of the camera&apos;s picture while it reads a QR code</comment>
+        <translation>扫描二维码</translation>
+    </message>
+    <message>
+        <source>Point the camera at a QR code</source>
+        <comment>under the camera&apos;s picture while it reads a QR code</comment>
+        <translation>将摄像头对准 QR 码</translation>
+    </message>
+    <message>
+        <source>No camera available</source>
+        <comment>title: Camera of the QR menu on a computer with no camera</comment>
+        <translation>没有可用的相机</translation>
+    </message>
+    <message>
+        <source>No camera is available on this device.</source>
+        <comment>Camera of the QR menu on a computer with no camera</comment>
+        <translation>此设备没有可用的相机。</translation>
+    </message>
+    <message>
+        <source>No access to the camera</source>
+        <comment>title: the system refuses the camera for reading a QR code</comment>
+        <translation>没有相机权限</translation>
+    </message>
+    <message>
+        <source>Scanning needs the camera: allow it for Khandaq, or choose a photo of the code</source>
+        <comment>the system refuses the camera for reading a QR code; Open Settings follows</comment>
+        <translation>扫描需要相机：请允许 Khandaq 使用相机，或选择一张二维码照片</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t turn on the camera</source>
+        <comment>the camera gave no picture while a QR code was to be read</comment>
+        <translation>无法打开摄像头</translation>
+    </message>
+    <message>
+        <source>Auto-delete messages</source>
+        <comment>the row of a chat's info and of Settings, Privacy: a timer after which new messages are deleted</comment>
+        <translation>自动删除消息</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <comment>auto-delete: no timer, the value of its row and the first choice</comment>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Other period</source>
+        <comment>auto-delete: the choice that opens the list of the other periods</comment>
+        <translation>其他时长</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n minute(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n 分钟</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n hour(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n 小时</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n day(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n 天</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n week(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n 周</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n month(s)</source>
+        <comment>auto-delete: a period, a whole phrase in the nominative</comment>
+        <translation>
+            <numerusform>%n 个月</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>1 year</source>
+        <comment>auto-delete: the longest period</comment>
+        <translation>1 年</translation>
+    </message>
+    <message>
+        <source>Deletes in %1</source>
+        <comment>the line under the menu of a message: the time left before it is auto-deleted, %1 a period as 6 days</comment>
+        <translation>%1后删除</translation>
+    </message>
+    <message>
+        <source>Auto-delete: %1</source>
+        <comment>what a screen reader says of the timer in the header of a chat, %1 a period as 1 week</comment>
+        <translation>自动删除：%1</translation>
+    </message>
+    <message>
+        <source>Applies to new messages in this chat, for both of you. Messages sent before stay.</source>
+        <comment>auto-delete in a chat with a person: under its choices</comment>
+        <translation>适用于此聊天中的新消息，对你们双方都生效。之前发送的消息会保留。</translation>
+    </message>
+    <message>
+        <source>Older versions of Khandaq and other Tox apps keep the messages.</source>
+        <comment>auto-delete: under its choices</comment>
+        <translation>旧版 Khandaq 和其他 Tox 应用会保留这些消息。</translation>
+    </message>
+    <message>
+        <source>%1 gets this when they are online.</source>
+        <comment>auto-delete: under the row while the person has not been online since the change, %1 their name</comment>
+        <translation>%1 上线后会收到此更改。</translation>
+    </message>
+    <message>
+        <source>%1's app does not support auto-delete: messages stay on their device.</source>
+        <comment>auto-delete: under the row when the person's app never answered the change, %1 their name</comment>
+        <translation>%1 的应用不支持自动删除：消息会保留在对方的设备上。</translation>
+    </message>
+    <message>
+        <source>Applies to new chats with a person and to your messages in groups you create or join. Chats you have now stay as they are.</source>
+        <comment>Settings, Privacy: under the default timer of auto-delete</comment>
+        <translation>适用于与他人的新聊天，以及你在自己创建或加入的群组中发送的消息。现有聊天保持不变。</translation>
+    </message>
+    <message>
+        <source>Apply to chats</source>
+        <comment>Settings, Privacy: opens the chats to give the default timer of auto-delete</comment>
+        <translation>应用到聊天</translation>
+    </message>
+    <message>
+        <source>You set messages to auto-delete after %1.</source>
+        <comment>service line of a chat: you turned on the timer, %1 a period as 1 week</comment>
+        <translation>你将消息设置为 %1后自动删除。</translation>
+    </message>
+    <message>
+        <source>You turned off auto-delete.</source>
+        <comment>service line of a chat</comment>
+        <translation>你关闭了自动删除。</translation>
+    </message>
+    <message>
+        <source>Your default timer applies here: new messages are deleted %1 after they are sent.</source>
+        <comment>service line of a new chat, %1 a period as 1 week</comment>
+        <translation>此处使用你的默认计时器：新消息会在发送 %1后删除。</translation>
+    </message>
+    <message>
+        <source>%1 set messages to auto-delete after %2.</source>
+        <comment>service line of a chat: the person turned on the timer, %1 their name, %2 a period as 1 week</comment>
+        <translation>%1 将消息设置为 %2后自动删除。</translation>
+    </message>
+    <message>
+        <source>%1 turned off auto-delete.</source>
+        <comment>service line of a chat, %1 the person's name</comment>
+        <translation>%1 关闭了自动删除。</translation>
+    </message>
+    <message>
+        <source>%1 has auto-delete on for new chats: new messages here are deleted %2 after they are sent.</source>
+        <comment>service line of a new chat, %1 the person's name, %2 a period as 1 week</comment>
+        <translation>%1 为新聊天开启了自动删除：此处的新消息会在发送 %2后删除。</translation>
+    </message>
+    <message>
+        <source>Auto-delete my messages</source>
+        <comment>the row of a group's settings: our own timer for the messages we send there</comment>
+        <translation>自动删除我的消息</translation>
+    </message>
+    <message>
+        <source>Applies to the messages you send in this group from now on, for every member. Messages sent before stay.</source>
+        <comment>auto-delete in a group: under its choices</comment>
+        <translation>适用于你从现在起在此群组中发送的消息，对所有成员都生效。之前发送的消息会保留。</translation>
+    </message>
+    <message>
+        <source>Your messages in this group are deleted %1 after they are sent.</source>
+        <comment>service line of a group, on this device only: you turned on your own timer, %1 a period as 1 week</comment>
+        <translation>你在此群组中的消息会在发送 %1后删除。</translation>
+    </message>
+    <message>
+        <source>You turned off auto-delete for your messages in this group.</source>
+        <comment>service line of a group, on this device only</comment>
+        <translation>你关闭了自己在此群组中消息的自动删除。</translation>
+    </message>
+    <message>
+        <source>Your default timer applies here: your messages in this group are deleted %1 after they are sent.</source>
+        <comment>service line of a new group, on this device only, %1 a period as 1 week</comment>
+        <translation>此处使用你的默认计时器：你在此群组中的消息会在发送 %1后删除。</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <comment>the video call stage: the switch of our camera, under its circle</comment>
+        <translation>相机</translation>
+    </message>
+    <message>
+        <source>Call with %1</source>
+        <comment>the small window of a call that stays over other programs: its title and the name a screen reader says; %1 the person</comment>
+        <translation>与 %1 通话</translation>
+    </message>
+    <message>
+        <source>Turn the camera off</source>
+        <comment>the small window of a video call: the tooltip of the switch of our camera while it is on</comment>
+        <translation>关闭相机</translation>
+    </message>
+    <message>
+        <source>Turn the camera on</source>
+        <comment>the small window of a video call: the tooltip of the switch of our camera while it is off</comment>
+        <translation>开启相机</translation>
+    </message>
+    <message>
+        <source>Keep the call on top</source>
+        <comment>Settings, Calls: the switch of the small window of a call that stays over other programs</comment>
+        <translation>通话窗口置顶</translation>
+    </message>
+    <message>
+        <source>A small window of the call stays over other programs while Khandaq&apos;s window is minimised or behind them.</source>
+        <comment>Settings, Calls: the line under Keep the call on top</comment>
+        <translation>Khandaq 的窗口最小化或在其他程序后面时，通话的小窗口会停留在其他程序之上。</translation>
+    </message>
+    <message>
+        <source>Wayland does not let a program keep its window over others.</source>
+        <comment>Settings, Calls: the line under Keep the call on top where the system is Wayland, which has no window on top; the switch is off</comment>
+        <translation>Wayland 不允许程序把自己的窗口保持在其他窗口之上。</translation>
+    </message>
+    <message>
+        <source>Sharing from other apps</source>
+        <comment>Settings, Data and storage, Windows: the switch that puts Khandaq in the Send to menu of files</comment>
+        <translation>从其他应用分享</translation>
+    </message>
+    <message>
+        <source>Puts Khandaq in the Send to menu of files: what you send there goes to the chat you choose.</source>
+        <comment>Settings, Data and storage, Windows: under Sharing from other apps</comment>
+        <translation>把 Khandaq 加入文件的“发送到”菜单：从那里发送的内容会进入你选择的聊天。</translation>
+    </message>
+    <message>
+        <source>Send to</source>
+        <comment>title of the window that chooses the chat files another program shared go to</comment>
+        <translation>发送给</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <comment>the button of the window that chooses the chat shared files go to: the chat opens with its list of files and Send</comment>
+        <translation>下一步</translation>
+    </message>
+    <message>
+        <source>Windows did not open this lock&apos;s key on this computer. Try again, or open it with your recovery key.</source>
+        <comment>Lock screen and the current PIN&apos;s question, Windows: the system did not give back the key that binds the lock to this computer and account (another computer, another account, a password reset), so the PIN was not checked</comment>
+        <translation>Windows 未能在这台电脑上打开此应用锁的密钥。请重试，或用你的恢复密钥解锁。</translation>
+    </message>
+    <message>
+        <source>They go on their own once %1 comes online. The phone gets a signal with no text and fetches them itself.</source>
+        <comment>under the tray heading, when a wake goes to their phone (NOT-03); %1 is the first name</comment>
+        <translation>%1 上线后会自动发出。对方手机会收到不含文字的信号，并自行取回。</translation>
+    </message>
+    <message>
+        <source>You can wait here: their phone gets a signal with no text, and the call starts once they are online.</source>
+        <comment>question before calling someone offline, when a wake goes to their phone (NOT-03)</comment>
+        <translation>可以在这里等待：对方手机会收到一个不含文字的信号，对方上线后通话自动开始。</translation>
+    </message>
+    <message>
+        <source>A signal with no text went to their phone. The call starts on its own once they are online.</source>
+        <comment>the call band while it waits, when a wake goes to their phone (NOT-03)</comment>
+        <translation>已向对方手机发送不含文字的信号。对方上线后通话会自动开始。</translation>
+    </message>
+    <message>
+        <source>What is this group?</source>
+        <comment>Khandaq Community: the title of the card at the top of its chat, and the heading of the section of its dossier that says the same (docs/COMMUNITY-HINT.md)</comment>
+        <translation>这是什么群组？</translation>
+    </message>
+    <message>
+        <source>%1 is where the people of Khandaq meet: news of the app, questions and help. Every new profile joins it by itself. You can mute it or leave it in the group's info: click its name at the top. An invitation or its link brings you back.</source>
+        <comment>Khandaq Community: the words of the card at the top of its chat, until Got it. %1 is the name Khandaq Community, never translated. The group's info is its dossier, which a click on the name at the top of the chat opens</comment>
+        <translation>%1 是 Khandaq 用户相聚的地方：应用动态、提问与帮助。每个新档案都会自动加入。你可以在群组信息中关闭它的通知或退出：点击顶部的群组名称。凭邀请或它的链接可以重新加入。</translation>
+    </message>
+    <message>
+        <source>%1 is where the people of Khandaq meet: news of the app, questions and help. Every new profile joins it by itself. You can mute it or leave it here. An invitation or its link brings you back.</source>
+        <comment>Khandaq Community: the section of its dossier, always there while the person is in it. %1 is the name Khandaq Community, never translated. Here: in this dossier, where its mute and Leave the group are</comment>
+        <translation>%1 是 Khandaq 用户相聚的地方：应用动态、提问与帮助。每个新档案都会自动加入。你可以在这里关闭它的通知或退出。凭邀请或它的链接可以重新加入。</translation>
+    </message>
+    <message>
+        <source>Got it</source>
+        <comment>Khandaq Community: the button of the card at the top of its chat, which takes the card away for good</comment>
+        <translation>知道了</translation>
+    </message>
 </context>
 <context>
     <name>AppManager</name>
@@ -4661,18 +7935,7 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>ChatTextEdit</name>
-    <message>
-        <source>Type your message here...</source>
-        <translation>在这里输入将要发送的消息...</translation>
-    </message>
-</context>
-<context>
     <name>ChatWidget</name>
-    <message>
-        <source>%1 is typing</source>
-        <translation>%1 正在输入</translation>
-    </message>
     <message>
         <source>Copy</source>
         <translation>复制</translation>
@@ -4685,23 +7948,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>in transit</source>
         <extracomment>Copied text of several messages: in place of the time of one that has not gone yet</extracomment>
         <translation>传送中</translation>
-    </message>
-</context>
-<context>
-    <name>CircleWidget</name>
-    <message>
-        <source>Rename circle</source>
-        <comment>Menu for renaming a circle</comment>
-        <translation>重命名圈子</translation>
-    </message>
-    <message>
-        <source>Remove circle</source>
-        <comment>Menu for removing a circle</comment>
-        <translation>删除圈子</translation>
-    </message>
-    <message>
-        <source>Open all in new window</source>
-        <translation>全部在新窗口中打开</translation>
     </message>
 </context>
 <context>
@@ -4722,6 +7968,11 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>此人已在联系人中。</translation>
     </message>
     <message>
+        <source>This is your own ID: you send it to others, you do not add it.</source>
+        <comment>Error while sending a request</comment>
+        <translation>这是您自己的 ID：应把它发给对方，而不是添加。</translation>
+    </message>
+    <message>
         <source>Group %1</source>
         <extracomment>Name of a group that has none; %1 is the start of the group key</extracomment>
         <translation>群组 %1</translation>
@@ -4734,25 +7985,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>/me sent a request: &quot;%1&quot;</source>
         <extracomment>Written into the history when you send a request; /me stands for your name</extracomment>
         <translation>/me 发送了请求：“%1”</translation>
-    </message>
-</context>
-<context>
-    <name>ExtensionStatus</name>
-    <message>
-        <source>All extensions supported</source>
-        <translation>所有扩展都受支持</translation>
-    </message>
-    <message>
-        <source>No extensions supported</source>
-        <translation>没有扩展受支持</translation>
-    </message>
-    <message>
-        <source>Not all extensions supported</source>
-        <translation>并非所有扩展都受支持</translation>
-    </message>
-    <message>
-        <source>Multipart Messages: </source>
-        <translation>多部分消息： </translation>
     </message>
 </context>
 <context>
@@ -4772,33 +8004,6 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>FriendListWidget</name>
-    <message>
-        <source>Today</source>
-        <translation>今天</translation>
-    </message>
-    <message>
-        <source>Yesterday</source>
-        <translation>昨天</translation>
-    </message>
-    <message>
-        <source>Last 7 days</source>
-        <translation>近七天</translation>
-    </message>
-    <message>
-        <source>This month</source>
-        <translation>本月</translation>
-    </message>
-    <message>
-        <source>Never</source>
-        <translation>永不</translation>
-    </message>
-    <message>
-        <source>Older than 6 months</source>
-        <translation>6 个月以上</translation>
-    </message>
-</context>
-<context>
     <name>FriendWidget</name>
     <message>
         <source>Invite to group</source>
@@ -4810,17 +8015,9 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>在新窗口打开</translation>
     </message>
     <message>
-        <source>Set alias...</source>
-        <translation>添加备注名...</translation>
-    </message>
-    <message>
         <source>Auto accept files from this friend</source>
         <comment>context menu entry</comment>
         <translation>自动接收此联系人发送的文件</translation>
-    </message>
-    <message>
-        <source>Show details</source>
-        <translation>查看详情</translation>
     </message>
     <message>
         <source>Online</source>
@@ -4856,34 +8053,8 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>邀请进入群聊 &apos;%1&apos;</translation>
     </message>
     <message>
-        <source>Move to circle...</source>
-        <comment>Menu to move a friend into a different circle</comment>
-        <translation>移动到圈子...</translation>
-    </message>
-    <message>
-        <source>To new circle</source>
-        <translation>到新建圈子</translation>
-    </message>
-    <message>
-        <source>Remove from circle &apos;%1&apos;</source>
-        <translation>从圈子 &apos;%1&apos; 中移除</translation>
-    </message>
-    <message>
         <source>New message</source>
         <translation>新消息</translation>
-    </message>
-    <message>
-        <source>Move to circle &quot;%1&quot;</source>
-        <translation>移动到圈子“%1”</translation>
-    </message>
-    <message>
-        <source>Remove friend</source>
-        <comment>Menu to remove the friend from the friend list</comment>
-        <translation>删除联系人</translation>
-    </message>
-    <message>
-        <source>Blocked</source>
-        <translation>阻止</translation>
     </message>
     <message>
         <source>Negotiating</source>
@@ -4892,14 +8063,6 @@ Opening it can run a program on your computer. Links in messages come from other
 </context>
 <context>
     <name>GenericChatForm</name>
-    <message>
-        <source>Send message</source>
-        <translation>发送消息</translation>
-    </message>
-    <message>
-        <source>Smileys</source>
-        <translation>表情</translation>
-    </message>
     <message>
         <source>Send a screenshot</source>
         <translation>发送屏幕截图</translation>
@@ -4950,73 +8113,10 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>GroupInviteForm</name>
-    <message>
-        <source>Groups</source>
-        <translation>群组</translation>
-    </message>
-    <message>
-        <source>Create new group</source>
-        <translation>创建聊天群组</translation>
-    </message>
-    <message>
-        <source>Group invites</source>
-        <translation>群组邀请</translation>
-    </message>
-    <message>
-        <source>Group ID may only contain A-F and 0-9.</source>
-        <translation>群组 ID 只能包含 A-F 和 0-9。</translation>
-    </message>
-    <message>
-        <source>Group ID must be 64 hex characters (%1/64).</source>
-        <translation>群组 ID 必须是 64 个十六进制字符（%1/64）。</translation>
-    </message>
-    <message>
-        <source>Could not join group. Check the Group ID and try again.</source>
-        <translation>无法加入群组。请检查群组 ID 后重试。</translation>
-    </message>
-    <message>
-        <source>Join group by ID</source>
-        <translation>通过 ID 加入群组</translation>
-    </message>
-    <message>
-        <source>Join</source>
-        <translation>加入</translation>
-    </message>
-</context>
-<context>
-    <name>GroupInviteWidget</name>
-    <message>
-        <source>Join</source>
-        <translation>加入</translation>
-    </message>
-    <message>
-        <source>Decline</source>
-        <translation>拒绝</translation>
-    </message>
-    <message>
-        <source>a group</source>
-        <translation>一个群组</translation>
-    </message>
-    <message>
-        <source>Invited by %1 to %2 on %3 at %4.</source>
-        <translation>%1 于 %3 %4 邀请你加入 %2。</translation>
-    </message>
-</context>
-<context>
     <name>GroupWidget</name>
     <message>
         <source>Remove chat from this window</source>
         <translation>从这个窗口中删除会话</translation>
-    </message>
-    <message>
-        <source>Set title...</source>
-        <translation>设置名称...</translation>
-    </message>
-    <message>
-        <source>Quit group</source>
-        <comment>Menu to quit a groupchat</comment>
-        <translation>退出群组</translation>
     </message>
     <message>
         <source>Open chat in new window</source>
@@ -5054,109 +8154,6 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>MainWindow</name>
-    <message>
-        <source>Your name</source>
-        <translation>您的名字</translation>
-    </message>
-    <message>
-        <source>Your status</source>
-        <translation>您的状态</translation>
-    </message>
-    <message>
-        <source>...</source>
-        <translation>...</translation>
-    </message>
-    <message>
-        <source>Add friends</source>
-        <translation>添加联系人</translation>
-    </message>
-    <message>
-        <source>Create a group chat</source>
-        <translation>创建聊天群组</translation>
-    </message>
-    <message>
-        <source>View completed file transfers</source>
-        <translation>查看已完成的文件传输</translation>
-    </message>
-    <message>
-        <source>Change your settings</source>
-        <translation>更改设置</translation>
-    </message>
-    <message>
-        <source>Close</source>
-        <translation>关闭</translation>
-    </message>
-    <message>
-        <source>Open profile</source>
-        <translation>打开个人档案</translation>
-    </message>
-    <message>
-        <source>Open profile page when clicked</source>
-        <translation>点击后打开个人档案页面</translation>
-    </message>
-    <message>
-        <source>Status message input</source>
-        <translation>输入状态消息</translation>
-    </message>
-    <message>
-        <source>Set your status message that will be shown to others</source>
-        <translation>设置您要展示给他人的个人状态消息</translation>
-    </message>
-    <message>
-        <source>Status</source>
-        <translation>状态</translation>
-    </message>
-    <message>
-        <source>Set availability status</source>
-        <translation>设置个人状态</translation>
-    </message>
-    <message>
-        <source>Contact search</source>
-        <translation>搜索联系人</translation>
-    </message>
-    <message>
-        <source>Contact search input for known friends</source>
-        <translation>联系人搜索输入框</translation>
-    </message>
-    <message>
-        <source>Sorting and visibility</source>
-        <translation>排序和可见性</translation>
-    </message>
-    <message>
-        <source>Set friends sorting and visibility</source>
-        <translation>设置联系人排序和可见性</translation>
-    </message>
-    <message>
-        <source>Open Add friends page</source>
-        <translation>打开添加联系人页面</translation>
-    </message>
-    <message>
-        <source>Groupchat</source>
-        <translation>群聊</translation>
-    </message>
-    <message>
-        <source>Open groupchat management page</source>
-        <translation>打开群聊管理页面</translation>
-    </message>
-    <message>
-        <source>File transfers history</source>
-        <translation>文件传输历史记录</translation>
-    </message>
-    <message>
-        <source>Open File transfers history</source>
-        <translation>打开文件传输历史记录</translation>
-    </message>
-    <message>
-        <source>Settings</source>
-        <translation>设置</translation>
-    </message>
-    <message>
-        <source>Open Settings</source>
-        <translation>打开设置</translation>
-    </message>
-</context>
-<context>
     <name>MessageBoxManager</name>
     <message>
         <source>Executable file</source>
@@ -5164,45 +8161,116 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>可执行文件</translation>
     </message>
     <message>
-        <source>You have asked Khandaq to open an executable file. Executable files can potentially damage your computer. Are you sure want to open this file?</source>
+        <source>You have asked Khandaq to open an executable file. Executable files can potentially damage your computer. Are you sure you want to open this file?</source>
         <comment>popup text</comment>
         <translation>你请求 Khandaq 打开一个可执行文件。可执行文件可能会破坏您的计算机。确定要打开此文件吗？</translation>
     </message>
 </context>
 <context>
+    <name>Names</name>
+    <message>
+        <source>Enter a name.</source>
+        <comment>under the name field: it is empty</comment>
+        <translation>请输入名字。</translation>
+    </message>
+    <message>
+        <source>The name is too long. Shorten it by %1 character(s).</source>
+        <comment>under the name field; %1 is how many characters must go</comment>
+        <translation>名字太长。请删去 %1 个字符。</translation>
+    </message>
+    <message>
+        <source>HTML and code are not allowed in a name. Use letters and digits only.</source>
+        <comment>under the name field: it has &lt;, &gt;, an &amp;entity; or javascript:</comment>
+        <translation>名字中不能包含 HTML 和代码。请只使用文字和数字。</translation>
+    </message>
+    <message>
+        <source>This number sign is not allowed in a name: “%1”. Use regular letters and digits.</source>
+        <comment>under the name field; %1 is a superscript, a circled number, a Roman numeral or a fraction</comment>
+        <translation>名字中不能使用这种数字符号：“%1”。请使用普通的文字和数字。</translation>
+    </message>
+    <message>
+        <source>A hyphen or an apostrophe can only stand between two letters; other punctuation is not allowed: “%1”.</source>
+        <comment>under the name field; %1 is the punctuation mark</comment>
+        <translation>连字符和撇号只能放在两个文字之间，不能使用其他标点符号：“%1”。</translation>
+    </message>
+    <message>
+        <source>Symbols are not allowed in a name: “%1”. Use letters and digits only.</source>
+        <comment>under the name field; %1 is the symbol</comment>
+        <translation>名字中不能包含符号：“%1”。请只使用文字和数字。</translation>
+    </message>
+    <message>
+        <source>Emoji are not allowed in a name. Remove them.</source>
+        <comment>under the name field</comment>
+        <translation>名字中不能包含表情符号。请删除它们。</translation>
+    </message>
+    <message>
+        <source>Separate words with a regular space only, not with tabs or line breaks.</source>
+        <comment>under the name field: a tab, a line break or another kind of space</comment>
+        <translation>单词之间只能使用普通空格，不能使用制表符或换行。</translation>
+    </message>
+    <message>
+        <source>Use a single space between words.</source>
+        <comment>under the name field</comment>
+        <translation>单词之间只能有一个空格。</translation>
+    </message>
+    <message>
+        <source>The name contains invisible characters. Delete them or type the name again.</source>
+        <comment>under the name field</comment>
+        <translation>名字中含有不可见字符。请删除它们或重新输入名字。</translation>
+    </message>
+    <message>
+        <source>The name contains an unsupported character. Type the name again.</source>
+        <comment>under the name field</comment>
+        <translation>名字中含有不支持的字符。请重新输入名字。</translation>
+    </message>
+    <message>
+        <source>An accent or vowel mark must follow a letter.</source>
+        <comment>under the name field</comment>
+        <translation>重音符号或元音符号必须跟在字母后面。</translation>
+    </message>
+    <message>
+        <source>Too many marks on one letter: keep at most %1 different ones.</source>
+        <comment>under the name field; %1 is a number (4)</comment>
+        <translation>一个字母上的符号太多：最多保留 %1 个不同的符号。</translation>
+    </message>
+    <message>
+        <source>Use regular letters and digits instead of styled ones: “%1”.</source>
+        <comment>under the name field; %1 is a styled letter or digit such as a full-width or bold mathematical one</comment>
+        <translation>请使用普通的字母和数字，不要使用花式字符：“%1”。</translation>
+    </message>
+    <message>
+        <source>The word “%1” mixes alphabets. Type each word in one alphabet.</source>
+        <comment>under the name field; %1 is the word</comment>
+        <translation>单词“%1”混用了不同的字母表。请每个单词只用一种字母表。</translation>
+    </message>
+    <message>
+        <source>A name needs at least one letter.</source>
+        <comment>under the name field: it has only digits</comment>
+        <translation>名字中至少要有一个字母或文字。</translation>
+    </message>
+    <message>
+        <source>The name mixes digits of different writing systems: “%1”. Type all digits the same way.</source>
+        <comment>under the name field; %1 is the first digit that is not like the others</comment>
+        <translation>名字中混用了不同文字的数字：“%1”。所有数字请使用同一种写法。</translation>
+    </message>
+    <message>
+        <source>A username cannot contain spaces.</source>
+        <comment>under a username field</comment>
+        <translation>用户名中不能包含空格。</translation>
+    </message>
+    <message>
+        <source>Member #%1</source>
+        <comment>a group member whose name shows nothing; %1 is the last 6 hex digits of their key</comment>
+        <translation>成员 #%1</translation>
+    </message>
+    <message>
+        <source>Contact #%1</source>
+        <comment>a contact whose name shows nothing; %1 is the last 6 hex digits of their key</comment>
+        <translation>联系人 #%1</translation>
+    </message>
+</context>
+<context>
     <name>NetCamView</name>
-    <message>
-        <source>Full Screen</source>
-        <translation>全屏</translation>
-    </message>
-    <message>
-        <source>Toggle video preview</source>
-        <translation>切换视频预览</translation>
-    </message>
-    <message>
-        <source>Mute audio</source>
-        <translation>对视频静音</translation>
-    </message>
-    <message>
-        <source>Mute microphone</source>
-        <translation>对麦克风静音</translation>
-    </message>
-    <message>
-        <source>End video call</source>
-        <translation>结束视频通话</translation>
-    </message>
-    <message>
-        <source>Exit full screen</source>
-        <translation>退出全屏</translation>
-    </message>
-    <message>
-        <source>Hide messages</source>
-        <translation>隐藏消息</translation>
-    </message>
-    <message>
-        <source>Show messages</source>
-        <translation>显示消息</translation>
-    </message>
     <message>
         <source>Video call</source>
         <extracomment>Title of the window of a video call</extracomment>
@@ -5241,15 +8309,6 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>NotificationEdgeWidget</name>
-    <message numerus="yes">
-        <source>Unread message(s)</source>
-        <translation>
-            <numerusform>未读消息</numerusform>
-        </translation>
-    </message>
-</context>
-<context>
     <name>PasswordEdit</name>
     <message>
         <source>CAPS-LOCK ENABLED</source>
@@ -5257,21 +8316,10 @@ Opening it can run a program on your computer. Links in messages come from other
     </message>
 </context>
 <context>
-    <name>Profile</name>
-    <message>
-        <source>Failed to derive key from password, the profile won&apos;t use the new password.</source>
-        <translation>从密码获取密钥失败，该档案将不会使用新的密码。</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t change database password, it may be corrupted or use the old password.</source>
-        <translation>无法更改数据库密码，它可能已损坏或使用旧密码。</translation>
-    </message>
-</context>
-<context>
     <name>QApplication</name>
     <message>
         <source>Ok</source>
-        <translation>Ok</translation>
+        <translation>确定</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -5294,26 +8342,6 @@ Opening it can run a program on your computer. Links in messages come from other
 <context>
     <name>QObject</name>
     <message>
-        <source>Default</source>
-        <translation>默认</translation>
-    </message>
-    <message>
-        <source>Blue</source>
-        <translation>蓝色</translation>
-    </message>
-    <message>
-        <source>Olive</source>
-        <translation>橄榄绿</translation>
-    </message>
-    <message>
-        <source>Red</source>
-        <translation>红色</translation>
-    </message>
-    <message>
-        <source>Violet</source>
-        <translation>紫色</translation>
-    </message>
-    <message>
         <source>Error</source>
         <translation>错误</translation>
     </message>
@@ -5332,59 +8360,9 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>桌面</translation>
     </message>
     <message>
-        <source>Dark</source>
-        <translation>暗色</translation>
-    </message>
-    <message>
-        <source>Dark blue</source>
-        <translation>深蓝</translation>
-    </message>
-    <message>
-        <source>Dark olive</source>
-        <translation>橄榄绿</translation>
-    </message>
-    <message>
-        <source>Dark red</source>
-        <translation>暗红</translation>
-    </message>
-    <message>
-        <source>Dark violet</source>
-        <translation>紫罗兰</translation>
-    </message>
-    <message>
-        <source>online</source>
-        <comment>contact status</comment>
-        <translation>在线</translation>
-    </message>
-    <message>
-        <source>away</source>
-        <comment>contact status</comment>
-        <translation>离开</translation>
-    </message>
-    <message>
-        <source>busy</source>
-        <comment>contact status</comment>
-        <translation>忙碌</translation>
-    </message>
-    <message>
-        <source>offline</source>
-        <comment>contact status</comment>
-        <translation>离线</translation>
-    </message>
-    <message>
-        <source>blocked</source>
-        <comment>contact status</comment>
-        <translation>已屏蔽</translation>
-    </message>
-    <message>
         <source>Reformatting text...</source>
         <comment>Waiting for text to be reformatted</comment>
         <translation>重新格式化文本...</translation>
-    </message>
-    <message>
-        <source>negotitating</source>
-        <comment>contact status</comment>
-        <translation>协商</translation>
     </message>
     <message>
         <source>Failed to send file &quot;%1&quot;</source>
@@ -5411,25 +8389,9 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>已清除</translation>
     </message>
     <message>
-        <source>Call with %1 ended unexpectedly. %2</source>
-        <translation>与 %1 的通话意外中断。%2</translation>
-    </message>
-    <message>
-        <source>Call with %1 ended. %2</source>
-        <translation>与 %1 的通话结束. %2</translation>
-    </message>
-    <message>
         <source>%1 is now %2</source>
         <comment>e.g. &quot;Dubslow is now online&quot;</comment>
         <translation>%1 现在是 %2</translation>
-    </message>
-    <message>
-        <source>Calling %1</source>
-        <translation>正在呼叫 %1</translation>
-    </message>
-    <message>
-        <source>%1 calling</source>
-        <translation>%1 呼叫中</translation>
     </message>
     <message>
         <source>Message failed to send</source>
@@ -5558,13 +8520,14 @@ Opening it can run a program on your computer. Links in messages come from other
         <comment>[Enter] key on the keyboard</comment>
         <translation>回车</translation>
     </message>
+    <message>
+        <source>Press %1 to read the QR code of the selection, %2 to hide/show Khandaq window, or %3 to cancel.</source>
+        <comment>Help text shown when a region with a QR code has been selected</comment>
+        <translation>按 %1 识别所选区域中的二维码，按 %2 隐藏/显示 Khandaq 窗口，或按 %3 取消。</translation>
+    </message>
 </context>
 <context>
     <name>SearchForm</name>
-    <message>
-        <source>The text could not be found.</source>
-        <translation>无法找到文本。</translation>
-    </message>
     <message>
         <source>Start</source>
         <translation>开始</translation>
@@ -5572,10 +8535,6 @@ Opening it can run a program on your computer. Links in messages come from other
 </context>
 <context>
     <name>SearchSettingsForm</name>
-    <message>
-        <source>Form</source>
-        <translation>表单</translation>
-    </message>
     <message>
         <source>Start search:</source>
         <translation>开始搜索：</translation>
@@ -5652,16 +8611,12 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>密码输入</translation>
     </message>
     <message>
-        <source>Password input field, minimum 6 characters long</source>
-        <translation>密码输入框，最小长度为 6 个字符</translation>
+        <source>Password input field, minimum 8 characters long</source>
+        <translation>密码输入框，最小长度为 8 个字符</translation>
     </message>
 </context>
 <context>
     <name>Settings</name>
-    <message>
-        <source>Circle #%1</source>
-        <translation>圈子 # %1</translation>
-    </message>
     <message>
         <source>Failed to load personal settings</source>
         <translation>未能加载个人设置</translation>
@@ -5679,10 +8634,6 @@ Opening it can run a program on your computer. Links in messages come from other
     <name>Widget</name>
     <message>
         <source>Online</source>
-        <translation>在线</translation>
-    </message>
-    <message>
-        <source>Online</source>
         <comment>Button to set your status to &apos;Online&apos;</comment>
         <translation>在线</translation>
     </message>
@@ -5697,52 +8648,8 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>忙碌</translation>
     </message>
     <message>
-        <source>Your name</source>
-        <translation>您的名字</translation>
-    </message>
-    <message>
-        <source>Offline</source>
-        <translation>离线</translation>
-    </message>
-    <message>
-        <source>Groups</source>
-        <translation>群组</translation>
-    </message>
-    <message>
         <source>Status</source>
         <translation>状态</translation>
-    </message>
-    <message>
-        <source>Create new group...</source>
-        <translation>创建新群聊...</translation>
-    </message>
-    <message>
-        <source>Add new circle...</source>
-        <translation>添加新圈子...</translation>
-    </message>
-    <message>
-        <source>By Name</source>
-        <translation>按名称</translation>
-    </message>
-    <message>
-        <source>By Activity</source>
-        <translation>按活动日期</translation>
-    </message>
-    <message>
-        <source>All</source>
-        <translation>全部</translation>
-    </message>
-    <message>
-        <source>Friends</source>
-        <translation>联系人</translation>
-    </message>
-    <message>
-        <source>Search Contacts</source>
-        <translation>搜索联系人</translation>
-    </message>
-    <message>
-        <source>Filter...</source>
-        <translation>筛选...</translation>
     </message>
     <message>
         <source>File</source>
@@ -5762,20 +8669,9 @@ Opening it can run a program on your computer. Links in messages come from other
         <translation>显示</translation>
     </message>
     <message>
-        <source>Group invites</source>
-        <comment>title of the window</comment>
-        <translation>群组邀请</translation>
-    </message>
-    <message>
         <source>File transfers</source>
         <comment>title of the window</comment>
         <translation>文件传输</translation>
-    </message>
-    <message numerus="yes">
-        <source>%n new group invite(s)</source>
-        <translation>
-            <numerusform>%n 个新群组邀请</numerusform>
-        </translation>
     </message>
     <message>
         <source>Exit</source>
@@ -5802,10 +8698,6 @@ Opening it can run a program on your computer. Links in messages come from other
         <source>Group %1</source>
         <extracomment>Name of a group until its own name arrives; %1 is the start of the group key</extracomment>
         <translation>群组 %1</translation>
-    </message>
-    <message>
-        <source>Join group by ID...</source>
-        <translation>通过 ID 加入群组...</translation>
     </message>
 </context>
 </TS>

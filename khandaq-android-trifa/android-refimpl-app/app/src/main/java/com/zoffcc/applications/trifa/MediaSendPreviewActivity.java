@@ -3,18 +3,27 @@ package com.zoffcc.applications.trifa;
 import org.khandaq.messenger.R;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -22,27 +31,40 @@ import android.widget.TextView;
 
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.github.chrisbanes.photoview.PhotoView;
-import com.mikepenz.fontawesome_typeface_library.FontAwesome;
-import com.mikepenz.iconics.IconicsDrawable;
 import com.vanniktech.emoji.EmojiEditText;
 import com.vanniktech.emoji.EmojiPopup;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.core.content.IntentCompat;
 import androidx.core.os.BundleCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
 
-public class MediaSendPreviewActivity extends AppCompatActivity
+public class MediaSendPreviewActivity extends KqActivity
 {
     private static final String TAG = "trifa.MediaSendPrev";
+
+    /** KHANDAQ (redesign v2, design/DESIGN.md "Media screens"): drawn in the dark side of the theme in force. */
+    @Override
+    protected boolean drawnDark()
+    {
+        return true;
+    }
     /** KHANDAQ (Khandaq Testers 8265): the chat's media picker, opened by the tile that adds more. */
     private static final int REQUEST_ADD_MORE = 8011;
     /** KHANDAQ (Khandaq Testers 8264): Draw and write (PhotoMarkupActivity), the second edit of a photo. */
@@ -55,6 +77,8 @@ public class MediaSendPreviewActivity extends AppCompatActivity
     private EmojiEditText captionField;
     private EmojiPopup emojiPopup;
     private TextView counterView;
+    /** KHANDAQ (accessibility A, docs/SPOKEN.md): the counter's plate says a failed edit once, as it shows it. */
+    private SpokenOnce counterSpoken;
     private ViewPager2 pager;
     private RecyclerView thumbs;
     private ThumbnailAdapter thumbAdapter;
@@ -62,6 +86,24 @@ public class MediaSendPreviewActivity extends AppCompatActivity
     private PreviewAdapter previewAdapter;
     private ImageButton editButton;
     private int editingPosition = -1;
+    // KHANDAQ (owner task 4): the album made here (DESIGN-media-albums.md 1.1).
+    private ImageButton sendButton;
+    /** KHANDAQ (redesign v2, C05 preview): Group, a check row (it was a switch); its state and handler as before. */
+    private CompoundButton groupSwitch;
+    private View albumBar;
+    private TextView albumLine;
+    /** KHANDAQ (task 14): "Chosen: 7 of 20", over the strip. */
+    private TextView chosenCount;
+    private TextView captionError;
+    /** Counts the album lines asked for: a size read late for an older line is not shown. */
+    private int albumLineAsked = 0;
+    /** KHANDAQ (task 35a): no player is open over this screen (softInputStateBeforePlayer). */
+    static final int NO_PLAYER = -1;
+    /**
+     * KHANDAQ (task 35a): the state of the soft input the window had before a video of this screen went to the player,
+     * given back once the window has the focus again; NO_PLAYER while no player is open over it.
+     */
+    private int softInputStateBeforePlayer = NO_PLAYER;
     /**
      * KHANDAQ (0.2.56): Back closes the open emoji panel first; on only while it is open, as Android 16 no
      * longer calls onBackPressed for an app that targets it. Back that leaves sends nothing: the result
@@ -106,7 +148,10 @@ public class MediaSendPreviewActivity extends AppCompatActivity
         MediaSendPreviewHelper.persistUriPermissions(this, uris);
 
         captionField = findViewById(R.id.media_preview_caption);
+        // KHANDAQ (task 27, docs/DESIGN-emoji.md): the caption takes no removed emoji, as the field of a chat.
+        captionField.setFilters(new android.text.InputFilter[]{new KhandaqEmojiShown.FieldFilter()});
         counterView = findViewById(R.id.media_preview_counter);
+        counterSpoken = new SpokenOnce(counterView);
         pager = findViewById(R.id.media_preview_pager);
         thumbs = findViewById(R.id.media_preview_thumbs);
 
@@ -126,11 +171,9 @@ public class MediaSendPreviewActivity extends AppCompatActivity
             }
         });
 
-        if (uris.size() > 1)
-        {
-            counterView.setVisibility(View.VISIBLE);
-            updateCounter(0);
-        }
+        // KHANDAQ (redesign v2, C05 preview; DECISIONS-W1): the kit's "1 / N" in the top bar, for one item too.
+        counterView.setVisibility(View.VISIBLE);
+        updateCounter(0);
 
         // KHANDAQ (Khandaq Testers 8265): the strip shows for one item too, as it ends in the tile that adds more.
         thumbs.setVisibility(View.VISIBLE);
@@ -141,7 +184,7 @@ public class MediaSendPreviewActivity extends AppCompatActivity
         thumbs.setAdapter(thumbAdapter);
 
         final ImageButton backButton = findViewById(R.id.media_preview_close);
-        final ImageButton sendButton = findViewById(R.id.media_preview_send);
+        sendButton = findViewById(R.id.media_preview_send);
         final ImageView emojiButton = findViewById(R.id.media_preview_emoji);
 
         // KHANDAQ (#7): crop/rotate the current photo before sending.
@@ -164,23 +207,67 @@ public class MediaSendPreviewActivity extends AppCompatActivity
             // KHANDAQ (Khandaq Testers 8265): the chat reads what was added here once this screen is gone.
             MediaSendPreviewHelper.grantContentUriReadPermissions(result, this, uris);
             final String caption = captionField.getText() == null ? "" : captionField.getText().toString().trim();
+            if (!captionAllowed())
+            {
+                return;
+            }
             if (!caption.isEmpty())
             {
                 result.putExtra(MediaSendPreviewHelper.EXTRA_CAPTION, caption);
+            }
+            // KHANDAQ (owner task 4): "Group" on sends two to twenty as one album; off, each as a file of its own.
+            result.putExtra(MediaSendPreviewHelper.EXTRA_GROUPED, groupSwitch.isChecked());
+            // KHANDAQ (MED-25, docs/MEDIA-METADATA.md section 1): what was picked with File and not edited here goes as
+            // a file; a crop or a drawing is a picture made anew, and goes as media.
+            final ArrayList<Uri> asFiles = asFilesOf(uris, getIntent().getParcelableArrayListExtra(
+                    MediaSendPreviewHelper.EXTRA_AS_FILES));
+            if (!asFiles.isEmpty())
+            {
+                result.putParcelableArrayListExtra(MediaSendPreviewHelper.EXTRA_AS_FILES, asFiles);
             }
             setResult(Activity.RESULT_OK, result);
             finish();
         };
         sendButton.setOnClickListener(sendListener);
 
+        // KHANDAQ (owner task 4): the item on screen is removed, a thumbnail dragged to its place, "Group" sends the
+        // items as one album; the line over Send says what goes, and a caption past an album's limit keeps Send off.
+        groupSwitch = findViewById(R.id.media_preview_group);
+        albumBar = findViewById(R.id.media_preview_album_bar);
+        albumLine = findViewById(R.id.media_preview_album_line);
+        chosenCount = findViewById(R.id.media_preview_chosen);
+        captionError = findViewById(R.id.media_preview_caption_error);
+        findViewById(R.id.media_preview_remove).setOnClickListener(v -> removeAt(pager.getCurrentItem()));
+        groupSwitch.setOnCheckedChangeListener((button, on) -> refreshAlbumBar());
+        new ItemTouchHelper(new ThumbMover()).attachToRecyclerView(thumbs);
+        captionField.addTextChangedListener(new TextWatcher()
+        {
+            @Override
+            public void beforeTextChanged(final CharSequence text, final int start, final int count, final int after)
+            {
+            }
+
+            @Override
+            public void onTextChanged(final CharSequence text, final int start, final int before, final int count)
+            {
+            }
+
+            @Override
+            public void afterTextChanged(final Editable text)
+            {
+                refreshCaptionLimit();
+            }
+        });
+        refreshAlbumBar();
+
         emojiPopup = EmojiPopup.Builder.fromRootView(findViewById(R.id.media_preview_root)).
                 setOnEmojiPopupShownListener(() -> {
-                    emojiButton.setImageDrawable(new IconicsDrawable(this).icon(FontAwesome.Icon.faw_keyboard).
-                            color(Color.WHITE).sizeDp(24));
+                    // KHANDAQ (redesign v2, C05 preview): the composer's glyphs, in the button's tint.
+                    emojiButton.setImageDrawable(AirChatPanel.emojiGlyph(this, true));
                     emojiBackCallback.setEnabled(true);
                 }).
                 setOnEmojiPopupDismissListener(() -> {
-                    emojiButton.setImageResource(R.drawable.ic_emoji_smile_24);
+                    emojiButton.setImageDrawable(AirChatPanel.emojiGlyph(this, false));
                     emojiBackCallback.setEnabled(false);
                 }).
                 setBackgroundColor(getResources().getColor(R.color.md_grey_800)).
@@ -237,6 +324,94 @@ public class MediaSendPreviewActivity extends AppCompatActivity
     }
 
     /**
+     * KHANDAQ (task 35a, 22.12.2026): a video of this screen plays in the player of a chat's videos
+     * (MediaViewerActivity, opened by ChatMediaHelper.openVideoViewer as for a message), with no message behind it: no
+     * sender, no date, no Save. This screen stays under it as it was left, so Back finds the caption, the items, Group
+     * and the place in the strip as they were.
+     */
+    static void playVideo(final Context context, final Uri uri)
+    {
+        // A picked item is a content Uri, which the player reads as a chat's file of the storage framework; a file of
+        // the app's own goes by its path.
+        final boolean content = ContentResolver.SCHEME_CONTENT.equals(uri.getScheme());
+        String mimeType = null;
+        try
+        {
+            mimeType = context.getContentResolver().getType(uri);
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "playVideo:type:EE:" + e.getMessage());
+        }
+        ChatMediaHelper.openVideoViewer(context, content ? uri.toString() : uri.getPath(), -1L, false, content, null,
+                                        mimeType, "", 0L);
+    }
+
+    /**
+     * KHANDAQ (task 35a, 22.12.2026): a video of this screen plays, and the screen has the keyboard back as it was: put
+     * away if it was, up again if the caption was being written. Left to itself, the window showed the keyboard again
+     * on the caption, which keeps the focus under the player (seen on Android 13 after Back from the player, the
+     * keyboard put away before Play).
+     */
+    void play(final Uri uri)
+    {
+        final WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(getWindow().getDecorView());
+        final boolean keyboardUp = (insets != null) && insets.isVisible(WindowInsetsCompat.Type.ime());
+        softInputStateBeforePlayer = keyboardForPlayer(getWindow(), keyboardUp, softInputStateBeforePlayer);
+        playVideo(this, uri);
+    }
+
+    /**
+     * KHANDAQ (task 35a): what the window asks of the keyboard when it has the focus back from the player: always
+     * hidden, or always shown on the caption, which has the focus. Only the state changes; how the window makes room
+     * for the keyboard stays.
+     *
+     * @return the state of the soft input the window had before the player, to give back (keyboardBack); the one
+     * given, if a player was asked for already
+     */
+    static int keyboardForPlayer(final Window window, final boolean keyboardUp, final int stateBefore)
+    {
+        final WindowManager.LayoutParams attributes = window.getAttributes();
+        final int before = (stateBefore != NO_PLAYER) ? stateBefore
+                                                      : (attributes.softInputMode
+                                                         & WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE);
+        attributes.softInputMode = (attributes.softInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
+                                   | (keyboardUp ? WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                                                 : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        window.setAttributes(attributes);
+        return before;
+    }
+
+    /**
+     * KHANDAQ (task 35a): the window's own state of the soft input back, once it had the focus back with the keyboard
+     * as it was. Not marked as a window gone forward into: it was gone back to, though the attributes it was made with
+     * keep the mark of its start.
+     */
+    static void keyboardBack(final Window window, final int stateBefore)
+    {
+        final WindowManager.LayoutParams attributes = window.getAttributes();
+        attributes.softInputMode = (attributes.softInputMode
+                                    & ~(WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
+                                        | WindowManager.LayoutParams.SOFT_INPUT_IS_FORWARD_NAVIGATION))
+                                   | stateBefore;
+        window.setAttributes(attributes);
+    }
+
+    @Override
+    public void onWindowFocusChanged(final boolean hasFocus)
+    {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && (softInputStateBeforePlayer != NO_PLAYER))
+        {
+            // The input method has the focus gained right after this call, with the state asked for the return from
+            // the player; the window's own comes back after that.
+            final int before = softInputStateBeforePlayer;
+            softInputStateBeforePlayer = NO_PLAYER;
+            new Handler(Looper.getMainLooper()).post(() -> keyboardBack(getWindow(), before));
+        }
+    }
+
+    /**
      * KHANDAQ (Khandaq Testers 8265): the items picked go after those already here, and the first of them shows.
      * What is no photo or video, is here already, or is past the limit of a send is left out; the size of the
      * files is checked when they are sent, as for the first pick.
@@ -271,6 +446,204 @@ public class MediaSendPreviewActivity extends AppCompatActivity
         pager.setCurrentItem(first, true);
         updateCounter(first);
         thumbs.scrollToPosition(first);
+        refreshAlbumBar();
+    }
+
+    // ---- the album (owner task 4) ----
+
+    /** Whether the items go as one album: 2 to 20 of them, with "Group" on. */
+    private boolean sendsAlbum()
+    {
+        final int n = (uris == null) ? 0 : uris.size();
+        return (groupSwitch != null) && groupSwitch.isChecked() && (n >= MediaAlbum.MIN_COUNT)
+               && (n <= MediaAlbum.MAX_COUNT);
+    }
+
+    /** An album's caption is at most 1334 bytes (DESIGN-media-albums.md 6); any other caption goes as a text does. */
+    private boolean captionAllowed()
+    {
+        final String caption = (captionField == null || captionField.getText() == null)
+                               ? "" : captionField.getText().toString().trim();
+        return !sendsAlbum() || MediaAlbum.captionFits(caption);
+    }
+
+    private void refreshCaptionLimit()
+    {
+        if ((sendButton == null) || (captionError == null))
+        {
+            return;
+        }
+        final boolean allowed = captionAllowed();
+        captionError.setVisibility(allowed ? View.GONE : View.VISIBLE);
+        sendButton.setEnabled(allowed);
+        sendButton.setAlpha(allowed ? 1f : 0.4f);
+    }
+
+    /** The line over Send: "Album: 5 photos, 12.4 MB" (the size once read), or why more than 20 go one by one. */
+    private void refreshAlbumBar()
+    {
+        if ((albumBar == null) || (uris == null))
+        {
+            return;
+        }
+        final int n = uris.size();
+        final int asked = ++albumLineAsked;
+        // KHANDAQ (task 14, DESIGN-media-albums.md 1.1): over the strip, which shows for one item too.
+        MediaSendPreviewHelper.showChosen(chosenCount, n);
+        if (n > MediaAlbum.MAX_COUNT)
+        {
+            albumBar.setVisibility(View.VISIBLE);
+            groupSwitch.setVisibility(View.GONE);
+            albumLine.setText(R.string.album_too_many);
+        }
+        else if (n >= MediaAlbum.MIN_COUNT)
+        {
+            albumBar.setVisibility(View.VISIBLE);
+            groupSwitch.setVisibility(View.VISIBLE);
+            final List<Uri> items = new ArrayList<>(uris);
+            final boolean grouped = groupSwitch.isChecked();
+            final Context app = getApplicationContext();
+            final MediaAlbum.Words words = MediaAlbumUi.words(this);
+            new Thread(() -> {
+                int videos = 0;
+                long bytes = 0L;
+                for (final Uri uri : items)
+                {
+                    videos += MediaSendPreviewHelper.isVideoUri(app, uri) ? 1 : 0;
+                    bytes += Math.max(0L, HelperFiletransfer.resolve_uri_file_size(app, uri));
+                }
+                final String holds = grouped ? MediaAlbum.albumText(items.size(), videos, words)
+                                             : MediaAlbum.holdsText(items.size(), videos, words);
+                final String line = (bytes > 0L) ? getString(R.string.album_and_size, holds,
+                                                             AirByteSize.text(app, bytes)) : holds;
+                runOnUiThread(() -> {
+                    if ((asked == albumLineAsked) && !isFinishing())
+                    {
+                        albumLine.setText(line);
+                    }
+                });
+            }, "album-preview-line").start();
+        }
+        else
+        {
+            albumBar.setVisibility(View.GONE);
+        }
+        refreshCaptionLimit();
+    }
+
+    /** The item at {@code position} goes out of what is sent; with the last one the preview closes, sending nothing. */
+    private void removeAt(final int position)
+    {
+        if ((uris == null) || (position < 0) || (position >= uris.size()))
+        {
+            return;
+        }
+        uris.remove(position);
+        if (uris.isEmpty())
+        {
+            setResult(Activity.RESULT_CANCELED);
+            finish();
+            return;
+        }
+        previewAdapter.notifyItemRemoved(position);
+        thumbAdapter.notifyItemRemoved(position);
+        thumbAdapter.setAddShown(addMoreRoom() > 0);
+        final int shown = Math.min(position, uris.size() - 1);
+        thumbAdapter.setSelected(shown);
+        pager.setCurrentItem(shown, false);
+        counterView.setVisibility(View.VISIBLE);
+        updateCounter(shown);
+        updateEditButtonVisibility(shown);
+        refreshAlbumBar();
+    }
+
+    /** A thumbnail held down is dragged along the strip to its new place; the tile that adds more stays last. */
+    private final class ThumbMover extends ItemTouchHelper.SimpleCallback
+    {
+        /** Where the item on screen stands while a thumbnail is dragged; -1 while none is. */
+        private int dragShown = -1;
+
+        ThumbMover()
+        {
+            super(ItemTouchHelper.START | ItemTouchHelper.END, 0);
+        }
+
+        @Override
+        public void onSelectedChanged(final RecyclerView.ViewHolder holder, final int actionState)
+        {
+            super.onSelectedChanged(holder, actionState);
+            if ((actionState == ItemTouchHelper.ACTION_STATE_DRAG) && (dragShown < 0))
+            {
+                dragShown = pager.getCurrentItem();
+            }
+        }
+
+        @Override
+        public void clearView(@NonNull final RecyclerView list, @NonNull final RecyclerView.ViewHolder holder)
+        {
+            super.clearView(list, holder);
+            if (dragShown < 0)
+            {
+                return;
+            }
+            // The pager and the strip follow once the thumbnail is let go: a rebind during the drag would drop it.
+            final int shown = Math.min(dragShown, uris.size() - 1);
+            dragShown = -1;
+            pager.setCurrentItem(shown, false);
+            thumbAdapter.selected = shown;
+            thumbAdapter.notifyItemRangeChanged(0, uris.size());
+            updateCounter(shown);
+            updateEditButtonVisibility(shown);
+        }
+
+        @Override
+        public int getMovementFlags(@NonNull final RecyclerView list, @NonNull final RecyclerView.ViewHolder holder)
+        {
+            return (holder instanceof ThumbnailAdapter.Holder) ? super.getMovementFlags(list, holder) : 0;
+        }
+
+        @Override
+        public boolean onMove(@NonNull final RecyclerView list, @NonNull final RecyclerView.ViewHolder from,
+                              @NonNull final RecyclerView.ViewHolder to)
+        {
+            final int a = from.getBindingAdapterPosition();
+            final int b = to.getBindingAdapterPosition();
+            if ((a < 0) || (b < 0) || (a >= uris.size()) || (b >= uris.size()) || (a == b))
+            {
+                return false;
+            }
+            uris.add(b, uris.remove(a));
+            thumbAdapter.notifyItemMoved(a, b);
+            previewAdapter.notifyItemMoved(a, b);
+            if (dragShown >= 0)
+            {
+                dragShown = movedIndex(dragShown, a, b);
+            }
+            return true;
+        }
+
+        @Override
+        public void onSwiped(@NonNull final RecyclerView.ViewHolder holder, final int direction)
+        {
+        }
+    }
+
+    /** Where the item at {@code index} stands once the item at {@code from} moved to {@code to}. */
+    static int movedIndex(final int index, final int from, final int to)
+    {
+        if (index == from)
+        {
+            return to;
+        }
+        if ((from < index) && (index <= to))
+        {
+            return index - 1;
+        }
+        if ((to <= index) && (index < from))
+        {
+            return index + 1;
+        }
+        return index;
     }
 
     // KHANDAQ (#7): show the edit (crop/rotate) button only for image pages, never for video.
@@ -287,7 +660,9 @@ public class MediaSendPreviewActivity extends AppCompatActivity
     /** KHANDAQ (Khandaq Testers 8264): the edit button asks which edit, as on iOS: crop it, or draw on it. */
     private void showEditMenu(final View anchor, final int position)
     {
-        final PopupMenu menu = new PopupMenu(this, anchor);
+        // A menu over a media screen is in the app's theme (design/DESIGN.md).
+        final Context themed = AirUi.appThemed(this);
+        final PopupMenu menu = new PopupMenu(themed, anchor);
         menu.getMenu().add(0, EDIT_CROP, 0, R.string.media_send_edit_crop);
         menu.getMenu().add(0, EDIT_MARKUP, 1, R.string.media_send_edit_markup);
         menu.setOnMenuItemClickListener(item -> {
@@ -358,7 +733,9 @@ public class MediaSendPreviewActivity extends AppCompatActivity
             final com.yalantis.ucrop.UCrop.Options options = new com.yalantis.ucrop.UCrop.Options();
             options.setToolbarColor(getResources().getColor(R.color.colorPrimaryDark));
             options.setStatusBarColor(getResources().getColor(R.color.colorPrimaryDark));
-            options.setActiveControlsWidgetColor(getResources().getColor(R.color.colorPrimary));
+            options.setActiveControlsWidgetColor(AirUi.cropActiveControls(this));
+            // The title, X and check of its bar in the ink of media screens, not uCrop's black (CropBarInkTest).
+            options.setToolbarWidgetColor(AirUi.color(this, R.color.kq_fixed_white));
             options.setFreeStyleCropEnabled(true); // any aspect ratio; rotate/scale gestures on by default
             options.setCompressionFormat(Bitmap.CompressFormat.JPEG);
             options.setCompressionQuality(90);
@@ -366,6 +743,8 @@ public class MediaSendPreviewActivity extends AppCompatActivity
                     .withMaxResultSize(2560, 2560)
                     .withOptions(options)
                     .getIntent(this);
+            // Clear of the system bars, which uCrop's own screen is not on Android 15 and later.
+            crop.setClass(this, PhotoCropActivity.class);
             startActivityForResult(crop, com.yalantis.ucrop.UCrop.REQUEST_CROP);
         }
         catch (Exception e)
@@ -379,7 +758,7 @@ public class MediaSendPreviewActivity extends AppCompatActivity
 
     /**
      * E21: an edit that failed is said at the top bar, next to the edit button, on the counter's plate,
-     * instead of in a toast; the counter (or nothing, for a single picture) comes back after the notice.
+     * instead of in a toast; the counter comes back after the notice.
      */
     private void sayEditFailed()
     {
@@ -391,7 +770,8 @@ public class MediaSendPreviewActivity extends AppCompatActivity
         final String words = getString(R.string.media_send_edit_failed);
         counterView.setText(words);
         counterView.setVisibility(View.VISIBLE);
-        counterView.announceForAccessibility(words);
+        // Said by the plate that shows the words, once: the counter that comes back after them is not said.
+        counterSpoken.say(words);
         counterView.postDelayed(restoreCounter, AirComposerNotice.SHOW_MS);
     }
 
@@ -400,7 +780,7 @@ public class MediaSendPreviewActivity extends AppCompatActivity
         {
             return;
         }
-        if (uris != null && uris.size() > 1)
+        if (uris != null && !uris.isEmpty())
         {
             updateCounter(pager.getCurrentItem());
         }
@@ -454,6 +834,27 @@ public class MediaSendPreviewActivity extends AppCompatActivity
         }
     }
 
+    /**
+     * KHANDAQ (MED-25): the items of {@code uris} that were picked with File ({@code pickedAsFiles}) and are still
+     * there: an edited page holds the edit's copy instead, and one added from the gallery was never among them.
+     */
+    static ArrayList<Uri> asFilesOf(final List<Uri> uris, @Nullable final List<Uri> pickedAsFiles)
+    {
+        final ArrayList<Uri> out = new ArrayList<>();
+        if ((uris == null) || (pickedAsFiles == null))
+        {
+            return out;
+        }
+        for (final Uri uri : uris)
+        {
+            if ((uri != null) && pickedAsFiles.contains(uri))
+            {
+                out.add(uri);
+            }
+        }
+        return out;
+    }
+
     /** The page edited takes the edit's copy in place, the crop's or the drawing's. */
     private void replaceEdited(final int pos, final Uri edited)
     {
@@ -468,6 +869,7 @@ public class MediaSendPreviewActivity extends AppCompatActivity
             {
                 thumbAdapter.notifyItemChanged(pos);
             }
+            refreshAlbumBar();
         }
     }
 
@@ -486,8 +888,20 @@ public class MediaSendPreviewActivity extends AppCompatActivity
         private static final int TYPE_THUMB = 0;
         /** KHANDAQ (Khandaq Testers 8265): the tile at the end, which adds more items. */
         private static final int TYPE_ADD = 1;
+        /** The bind that only shows a length read late, without loading the picture again. */
+        private static final Object PAYLOAD_LENGTH = new Object();
+        /** KHANDAQ (redesign v2, C05 preview): reads the lengths of the strip's videos, one at a time. */
+        private static final ExecutorService LENGTHS = Executors.newSingleThreadExecutor(work -> {
+            final Thread thread = new Thread(work, "media-send-length");
+            thread.setDaemon(true);
+            thread.setPriority(Thread.MIN_PRIORITY);
+            return thread;
+        });
 
         private final Context context;
+        /** The length of each video of the strip by its Uri, -1 where it could not be read; read once. */
+        private final Map<String, Long> lengths = new ConcurrentHashMap<>();
+        private final Set<String> reading = ConcurrentHashMap.newKeySet();
         private final List<Uri> items;
         private final ThumbClickListener listener;
         private final Runnable onAdd;
@@ -567,8 +981,14 @@ public class MediaSendPreviewActivity extends AppCompatActivity
             final Holder holder = (Holder) viewHolder;
             final Uri uri = items.get(position);
             final boolean isVideo = MediaSendPreviewHelper.isVideoUri(context, uri);
-            holder.videoIcon.setVisibility(isVideo ? View.VISIBLE : View.GONE);
+            holder.length.setVisibility(isVideo ? View.VISIBLE : View.GONE);
             holder.selectedOverlay.setVisibility(position == selected ? View.VISIBLE : View.GONE);
+            // KHANDAQ (owner task 4): held down, a thumbnail is dragged to change the order.
+            holder.itemView.setContentDescription(context.getString(R.string.album_move_item));
+            if (isVideo)
+            {
+                showLength(holder, uri);
+            }
 
             GlideApp.with(context).
                     load(uri).
@@ -585,6 +1005,103 @@ public class MediaSendPreviewActivity extends AppCompatActivity
                     listener.onThumbClick(pos);
                 }
             });
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull final RecyclerView.ViewHolder viewHolder, final int position,
+                                     @NonNull final List<Object> payloads)
+        {
+            if (payloads.contains(PAYLOAD_LENGTH) && (viewHolder instanceof Holder) && (position < items.size()))
+            {
+                showLength((Holder) viewHolder, items.get(position));
+                return;
+            }
+            super.onBindViewHolder(viewHolder, position, payloads);
+        }
+
+        /**
+         * KHANDAQ (redesign v2, C05 preview): a video's length on its plate, as an album's cell shows it; the play
+         * glyph alone until it is read, off the main thread, once per item, and where the length does not fit the
+         * tile (large text). TalkBack hears "Video", its length once known, then how to move it.
+         */
+        private void showLength(final Holder holder, final Uri uri)
+        {
+            final String key = uri.toString();
+            final Long known = lengths.get(key);
+            final String label = (known == null) ? null : MediaAlbum.videoLength(known);
+            final TextView plate = holder.length;
+            final int gap = context.getResources().getDimensionPixelSize(R.dimen.kq_space_2);
+            final boolean shown = (label != null) && lengthFits(plate, label, gap, holder.itemView);
+            plate.setText(shown ? label : null);
+            // The glyph alone sits in the middle of its plate: no gap after it.
+            plate.setCompoundDrawablePadding(shown ? gap : 0);
+            final SpokenJoin join = SpokenJoin.of(context);
+            holder.itemView.setContentDescription(MediaAlbumPlates.spoken(
+                    context.getString(R.string.media_label_video), label, join) + join.parts
+                                                  + context.getString(R.string.album_move_item));
+            if ((known != null) || !reading.add(key))
+            {
+                return;
+            }
+            final Context app = context.getApplicationContext();
+            LENGTHS.execute(() -> {
+                lengths.put(key, lengthOf(app, uri));
+                if (!(context instanceof Activity))
+                {
+                    return;
+                }
+                final Activity activity = (Activity) context;
+                activity.runOnUiThread(() -> {
+                    final int at = items.indexOf(uri);
+                    if (!activity.isFinishing() && (at >= 0))
+                    {
+                        notifyItemChanged(at, PAYLOAD_LENGTH);
+                    }
+                });
+            });
+        }
+
+        /** Whether {@code label} with the play glyph fits on the plate inside the tile, as now measured. */
+        private static boolean lengthFits(final TextView plate, final String label, final int gap, final View tile)
+        {
+            final Drawable glyph = plate.getCompoundDrawablesRelative()[0];
+            final ViewGroup.LayoutParams at = plate.getLayoutParams();
+            final int margins = (at instanceof ViewGroup.MarginLayoutParams)
+                                ? ((ViewGroup.MarginLayoutParams) at).getMarginStart()
+                                  + ((ViewGroup.MarginLayoutParams) at).getMarginEnd() : 0;
+            final ViewGroup.LayoutParams tileAt = tile.getLayoutParams();
+            final int tileWidth = (tileAt != null && tileAt.width > 0) ? tileAt.width : tile.getWidth();
+            return MediaSendPreviewHelper.lengthPlateFits(plate.getPaint().measureText(label),
+                                                          (glyph == null) ? 0 : glyph.getIntrinsicWidth(), gap,
+                                                          plate.getPaddingStart() + plate.getPaddingEnd(), margins,
+                                                          tileWidth);
+        }
+
+        /** The length of the video at {@code uri} in milliseconds, -1 when it cannot be read; reads the file. */
+        private static long lengthOf(final Context context, final Uri uri)
+        {
+            final MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+            try
+            {
+                retriever.setDataSource(context, uri);
+                final String duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                return (duration == null) ? -1L : Long.parseLong(duration.trim());
+            }
+            catch (Exception e)
+            {
+                Log.i(TAG, "length:EE:" + e.getClass().getSimpleName());
+                return -1L;
+            }
+            finally
+            {
+                try
+                {
+                    retriever.release();
+                }
+                catch (Exception ignored)
+                {
+                }
+            }
         }
 
         @Override
@@ -605,24 +1122,27 @@ public class MediaSendPreviewActivity extends AppCompatActivity
         {
             final ImageView image;
             final View selectedOverlay;
-            final ImageView videoIcon;
+            /** KHANDAQ (redesign v2, C05 preview): a video's length on its plate, in place of a play glyph. */
+            final TextView length;
 
             Holder(final View itemView)
             {
                 super(itemView);
                 image = itemView.findViewById(R.id.media_preview_thumb_image);
                 selectedOverlay = itemView.findViewById(R.id.media_preview_thumb_selected);
-                videoIcon = itemView.findViewById(R.id.media_preview_thumb_video_icon);
+                length = itemView.findViewById(R.id.media_preview_thumb_length);
+                // The tile's rounded corners clip its picture and its ring (air_bg_media_thumb).
+                itemView.setClipToOutline(true);
             }
         }
     }
 
     private static final class PreviewAdapter extends RecyclerView.Adapter<PreviewAdapter.Holder>
     {
-        private final Context context;
+        private final MediaSendPreviewActivity context;
         private final List<Uri> items;
 
-        PreviewAdapter(final Context context, final List<Uri> items)
+        PreviewAdapter(final MediaSendPreviewActivity context, final List<Uri> items)
         {
             this.context = context;
             this.items = items;
@@ -653,6 +1173,10 @@ public class MediaSendPreviewActivity extends AppCompatActivity
                 holder.videoIcon.setVisibility(View.VISIBLE);
                 holder.videoFrame.setImageResource(R.drawable.round_loading_animation);
                 bindVideoFrame(context, uri, holder.videoFrame);
+                // KHANDAQ (task 35a): a touch on the frame or on its Play plays the video, the keyboard kept as it is.
+                final View.OnClickListener play = v -> context.play(uri);
+                holder.videoFrame.setOnClickListener(play);
+                holder.videoIcon.setOnClickListener(play);
             }
             else
             {
@@ -734,6 +1258,8 @@ public class MediaSendPreviewActivity extends AppCompatActivity
                 photoView = itemView.findViewById(R.id.media_preview_photo);
                 videoFrame = itemView.findViewById(R.id.media_preview_video_frame);
                 videoIcon = itemView.findViewById(R.id.media_preview_video_icon);
+                // TalkBack reads "Play video, button"; the frame around it is the same touch for the eye only.
+                AirUi.markAsButton(videoIcon);
             }
         }
     }

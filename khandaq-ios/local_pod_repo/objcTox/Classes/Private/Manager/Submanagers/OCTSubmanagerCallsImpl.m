@@ -6,8 +6,13 @@
 #import "OCTLogging.h"
 #import "OCTTox.h"
 #import "OCTVideoBitRateAdapter.h"
+#import "OCTAutoDeleteBook.h"
+#import "OCTSubmanagerChats.h"
+#import "OCTMessageAbstract.h"
 
-const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
+// KHANDAQ (calls, CALL-05 of docs/DESIGN-call-quality.md): Audio quality of Settings > Calls, in kbit/s (High 64,
+// Medium 32, Low 16), as on Android and the desktop. A call sent 48 kbit/s, with no row for it.
+static NSString *const kOCTCallAudioBitRateKey = @"KhandaqCallAudioBitRate";
 
 @interface OCTSubmanagerCallsImpl () <OCTToxAVDelegate>
 
@@ -23,12 +28,26 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
 @property (strong, nonatomic) dispatch_source_t videoBitRateTimer;
 @property (nonatomic, assign) OCTToxFriendNumber videoBitRateFriendNumber;
 
+/// KHANDAQ (task 10, power P4): toxav_iterate runs only while a call exists, ringing included. Main thread only.
+@property (nonatomic, assign) BOOL toxAVIterating;
+
 @end
 
 @implementation OCTSubmanagerCallsImpl : NSObject
     @synthesize delegate = _delegate;
 @synthesize dataSource = _dataSource;
 @synthesize callKitAudioSessionIsActive = _callKitAudioSessionIsActive;
+
+#pragma mark - Audio quality
+
++ (OCTToxAVAudioBitRate)callAudioBitRate
+{
+    const NSInteger chosen = [[NSUserDefaults standardUserDefaults] integerForKey:kOCTCallAudioBitRateKey];
+    if (chosen == 0 || chosen >= 48) {
+        return OCTToxAVAudioBitRate64;
+    }
+    return (chosen >= 24) ? OCTToxAVAudioBitRate32 : OCTToxAVAudioBitRate16;
+}
 
 #pragma mark - Lifecycle
 
@@ -44,7 +63,9 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
 
     _toxAV = [[OCTToxAV alloc] initWithTox:tox error:nil];
     _toxAV.delegate = self;
-    [_toxAV start];
+    // KHANDAQ (task 10, power P4): toxav_iterate only decodes the media of active calls; the call signalling (MSI)
+    // runs inside tox_iterate. Its timer used to wake the app every 200 ms with no call at all, so it starts with the
+    // first call (createCallWithFriend:status:) and stops when the last one is gone.
 
     return self;
 }
@@ -68,6 +89,10 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
         self.audioEngine.toxav = self.toxAV;
         self.videoEngine = [OCTVideoEngine new];
         self.videoEngine.toxav = self.toxAV;
+        __weak OCTSubmanagerCallsImpl *weakSelf = self;
+        self.videoEngine.cameraPausedHandler = ^(BOOL paused) {
+            [weakSelf cameraPaused:paused];
+        };
 
         status = [self.videoEngine setupAndReturnError:error];
     });
@@ -77,7 +102,7 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
 
 - (OCTCall *)callToChat:(OCTChat *)chat enableAudio:(BOOL)enableAudio enableVideo:(BOOL)enableVideo error:(NSError **)error
 {
-    OCTToxAVAudioBitRate audioBitRate = (enableAudio) ? kDefaultAudioBitRate : OCTToxAVAudioBitRateDisabled;
+    OCTToxAVAudioBitRate audioBitRate = (enableAudio) ? [OCTSubmanagerCallsImpl callAudioBitRate] : OCTToxAVAudioBitRateDisabled;
     OCTToxAVVideoBitRate videoBitRate = (enableVideo) ? self.videoBitRateAdapter.startBitRate : kOCTToxAVVideoBitRateDisable;
 
 
@@ -141,7 +166,7 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
 
 - (BOOL)answerCall:(OCTCall *)call enableAudio:(BOOL)enableAudio enableVideo:(BOOL)enableVideo error:(NSError **)error
 {
-    OCTToxAVAudioBitRate audioBitRate = (enableAudio) ? kDefaultAudioBitRate : OCTToxAVAudioBitRateDisabled;
+    OCTToxAVAudioBitRate audioBitRate = (enableAudio) ? [OCTSubmanagerCallsImpl callAudioBitRate] : OCTToxAVAudioBitRateDisabled;
     OCTToxAVVideoBitRate videoBitRate = (enableVideo) ? self.videoBitRateAdapter.startBitRate : kOCTToxAVVideoBitRateDisable;
 
     if (call.chat.friends.count == 1) {
@@ -232,6 +257,13 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
     return [self.videoEngine videoFeed];
 }
 
+#if DEBUG
+- (void)qaPauseCamera:(BOOL)paused
+{
+    [self.videoEngine qaPauseCamera:paused];
+}
+#endif
+
 - (NSUInteger)receivedVideoFrameCount
 {
     return self.videoEngine.receivedFrameCount;
@@ -297,7 +329,39 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
 
     OCTChat *chat = [realmManager getOrCreateChatWithFriend:friend];
 
+    [self startToxAVIterationIfNeeded];
+
     return [realmManager createCallWithChat:chat status:status];
+}
+
+- (void)startToxAVIterationIfNeeded
+{
+    // KHANDAQ (task 10, power P5): a call may begin in the background at the idle pace, and its signalling (MSI) goes
+    // past the callbacks of OCTTox, so it is no event of the core there: the call takes toxcore's pace here.
+    [self.dataSource managerGetTox].idleIterationAllowed = NO;
+
+    if (self.toxAVIterating) {
+        return;
+    }
+
+    self.toxAVIterating = YES;
+    [self.toxAV start];
+}
+
+- (void)stopToxAVIterationIfNoCalls
+{
+    if (! self.toxAVIterating) {
+        return;
+    }
+
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+
+    if ([realmManager objectsWithClass:[OCTCall class] predicate:nil].count > 0) {
+        return;
+    }
+
+    self.toxAVIterating = NO;
+    [self.toxAV stop];
 }
 
 - (OCTCall *)getCurrentCallForFriendNumber:(OCTToxFriendNumber)friendNumber
@@ -334,6 +398,7 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
     }
 
     [realmManager convertAllCallsToMessages];
+    [self stopToxAVIterationIfNoCalls];
 }
 
 - (void)putOnPause:(BOOL)pause call:(OCTCall *)call
@@ -370,7 +435,13 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
 - (void)addMessageAndDeleteCall:(OCTCall *)call
 {
     OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
-    [realmManager addMessageCall:call];
+    OCTMessageAbstract *line = [realmManager addMessageCall:call];
+    // KHANDAQ (task 31, docs/AUTO-DELETE.md 3.5): a call line carries no end of its own; it ends by the timer this device
+    // held at the call's time.
+    id<OCTSubmanagerChats> chats = [self.dataSource managerGetChats];
+    if ([chats respondsToSelector:@selector(autoDeleteBook)]) {
+        [chats.autoDeleteBook judgeNewMessage:line inChat:call.chat];
+    }
 
     if (! [call isPaused]) {
         [self.timer stopTimer];
@@ -378,8 +449,10 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
 
     // TODO: this one crashes when video was active, and is called directly
     //       there is a race condition somewhere -> fix me!
+    __weak OCTSubmanagerCallsImpl *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [realmManager deleteObject:call];
+        [weakSelf stopToxAVIterationIfNoCalls];
     });
 }
 
@@ -475,6 +548,30 @@ const OCTToxAVAudioBitRate kDefaultAudioBitRate = OCTToxAVAudioBitRate48;
 }
 
 #pragma mark Video bit rate
+
+/**
+ * KHANDAQ (CALL-04): while the camera gives no pictures in the middle of a video call of ours, our video goes at a
+ * rate of 0, which toxav tells the other side as a state without our video, so they show our photo and not our last
+ * picture; when it gives pictures again, the call's rate again. The call's camera switch stays as it is.
+ */
+- (void)cameraPaused:(BOOL)paused
+{
+    OCTCall *call = [self getCurrentCallForFriendNumber:self.videoEngine.friendNumber];
+    if (! call || call.status != OCTCallStatusActive || ! call.videoIsEnabled || [call isPaused]) {
+        return;
+    }
+    if (paused) {
+        [self stopVideoBitRateAdaptation];
+        NSError *error;
+        if (! [self setVideoBitrate:kOCTToxAVVideoBitRateDisable forCall:call error:&error]) {
+            OCTLogInfo(@"video rate 0 for a camera that gives no pictures not set: %@", error);
+        }
+    }
+    else {
+        OCTFriend *friend = [call.chat.friends firstObject];
+        [self startVideoBitRateAdaptationForFriend:friend.friendNumber];
+    }
+}
 
 /// The clock of the video bit rate: monotonic, in seconds.
 - (NSTimeInterval)videoBitRateClock

@@ -72,8 +72,9 @@ final class ChatFileShare
     private static final String UNSAFE_NAME_CHARS = "/\\:*?\"<>|";
     /** The longest end of a name still taken for its extension when the name is shortened. */
     private static final int MAX_EXTENSION_CHARS = 16;
-    private static final int MENU_SHARE = 1;
-    private static final int MENU_OPEN_ELSEWHERE = 2;
+    static final int MENU_SHARE = 1;
+    static final int MENU_OPEN_ELSEWHERE = 2;
+    static final int MENU_SAVE = 3;
 
     /** One file is made ready at a time: a second tap while the first is being decrypted does nothing. */
     private static final AtomicBoolean PREPARING = new AtomicBoolean(false);
@@ -91,22 +92,87 @@ final class ChatFileShare
     static void bindMoreButton(final Activity activity, final Supplier<Source> source,
                                @Nullable final View progress)
     {
+        bindMoreButton(activity, source, progress, null);
+    }
+
+    /**
+     * KHANDAQ (task 14, 03.12.2026): the same, with Save to the phone after them when {@code save} gives, at the tap,
+     * what saves the item shown; null from it, or no {@code save}, leaves the menu as it was.
+     */
+    static void bindMoreButton(final Activity activity, final Supplier<Source> source,
+                               @Nullable final View progress, @Nullable final Supplier<Runnable> save)
+    {
         final View more = activity.findViewById(R.id.media_overlay_more);
         if (more == null)
         {
             return;
         }
-        more.setOnClickListener(anchor -> {
-            final PopupMenu menu = new PopupMenu(activity, anchor);
-            menu.getMenu().add(0, MENU_SHARE, 0, R.string.air_file_share);
-            menu.getMenu().add(0, MENU_OPEN_ELSEWHERE, 1, R.string.media_viewer_open_elsewhere);
-            menu.setOnMenuItemClickListener(item -> {
-                final Action action = (item.getItemId() == MENU_OPEN_ELSEWHERE) ? Action.VIEW : Action.SHARE;
-                start(activity, source.get(), action, progress, null);
-                return true;
-            });
-            menu.show();
-        });
+        more.setOnClickListener(anchor -> moreMenu(activity, anchor, source, progress, save).show());
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C05 viewer): the bottom bar of a viewer, where its layout has one. Share hands the file
+     * over as Share of More does; Save stands at the end when {@code saveShown} (the viewer knows the item it shows,
+     * MediaAlbumViewer.maySave) and saves with what {@code save} gives at the tap, as Save of More; when it gives
+     * nothing, the item is gone and Save goes.
+     */
+    static void bindBottomBar(final Activity activity, final Supplier<Source> source, @Nullable final View progress,
+                              final boolean saveShown, final Supplier<Runnable> save)
+    {
+        final View share = activity.findViewById(R.id.media_viewer_share);
+        if (share != null)
+        {
+            share.setOnClickListener(v -> onMoreItem(activity, MENU_SHARE, source, progress, null));
+        }
+        final View saving = activity.findViewById(R.id.media_viewer_save);
+        if (saving == null)
+        {
+            return;
+        }
+        // Invisible, not gone: the page's place stays in the middle of the bar.
+        saving.setVisibility(saveShown ? View.VISIBLE : View.INVISIBLE);
+        saving.setOnClickListener(saveShown ? v -> {
+            final Runnable run = save.get();
+            if (run == null)
+            {
+                v.setVisibility(View.INVISIBLE);
+                return;
+            }
+            onMoreItem(activity, MENU_SAVE, source, progress, run);
+        } : null);
+    }
+
+    /** The menu of the More button at {@code anchor}, not shown yet; {@code save} is asked for at this tap. */
+    private static PopupMenu moreMenu(final Activity activity, final View anchor, final Supplier<Source> source,
+                                      @Nullable final View progress, @Nullable final Supplier<Runnable> save)
+    {
+        final PopupMenu menu = new PopupMenu(activity, anchor);
+        menu.getMenu().add(0, MENU_SHARE, 0, R.string.air_file_share);
+        menu.getMenu().add(0, MENU_OPEN_ELSEWHERE, 1, R.string.media_viewer_open_elsewhere);
+        final Runnable saving = (save == null) ? null : save.get();
+        if (saving != null)
+        {
+            menu.getMenu().add(0, MENU_SAVE, 2, R.string.air_file_save);
+        }
+        menu.setOnMenuItemClickListener(item -> onMoreItem(activity, item.getItemId(), source, progress, saving));
+        return menu;
+    }
+
+    /** A tap on {@code item} of the More button: Save saves with {@code saving}, the others hand the file over. */
+    static boolean onMoreItem(final Activity activity, final int item, final Supplier<Source> source,
+                              @Nullable final View progress, @Nullable final Runnable saving)
+    {
+        if (item == MENU_SAVE)
+        {
+            if (saving != null)
+            {
+                saving.run();
+            }
+            return true;
+        }
+        final Action action = (item == MENU_OPEN_ELSEWHERE) ? Action.VIEW : Action.SHARE;
+        start(activity, source.get(), action, progress, null);
+        return true;
     }
 
     /**

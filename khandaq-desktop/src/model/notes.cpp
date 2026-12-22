@@ -21,8 +21,18 @@
 
 #include "src/core/icoreidhandler.h"
 #include "src/model/sessionchatlog.h"
+#include "src/model/air/airfilesteps.h"
 #include "src/persistence/outbox.h"
+#include "src/widget/air/aircircleplayer.h"
+#include "src/widget/air/airmediaparts.h"
 #include "src/widget/form/chatform.h"
+
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
+#include <utility>
 
 void NotesChat::setName(const QString& name_)
 {
@@ -80,7 +90,7 @@ std::pair<DispatchedMessageId, DispatchedMessageId> NotesDispatcher::sendMessage
     Message message;
     message.isAction = isAction;
     message.content = content;
-    message.timestamp = QDateTime::currentDateTime();
+    message.timestamp = stamps.nextNow();
     const qint64 noteId = notes ? notes->add(message.timestamp, storedText(isAction, content)) : -1;
 
     const DispatchedMessageId id = nextId++;
@@ -92,6 +102,65 @@ std::pair<DispatchedMessageId, DispatchedMessageId> NotesDispatcher::sendMessage
     emit messageSent(id, message);
     emit messageComplete(id);
     return {id, id};
+}
+
+ToxFile NotesDispatcher::savedFile(const QString& fileName, const QString& path, qint64 size,
+                                   const QByteArray& fileId)
+{
+    ToxFile file(0, 0, fileName, path, static_cast<uint64_t>(qMax<qint64>(0, size)),
+                 ToxFile::SENDING);
+    file.status = ToxFile::FINISHED;
+    file.resumeFileId = fileId;
+    return file;
+}
+
+void NotesDispatcher::setClock(std::function<qint64()> now)
+{
+    stamps.setClock(std::move(now));
+}
+
+void NotesDispatcher::setSavedFolder(const QString& folder_)
+{
+    folder = folder_;
+}
+
+QString NotesDispatcher::savedFolder() const
+{
+    return folder;
+}
+
+void NotesDispatcher::moveSavedFolder(const QString& folder_)
+{
+    const QString from = folder;
+    folder = folder_;
+    if (from.isEmpty() || from == folder || !log) {
+        return;
+    }
+    for (auto& file : filePaths) {
+        file.second = QDir(folder).filePath(QFileInfo(file.second).fileName());
+    }
+    log->retargetFiles(QDir(from).absolutePath(), QDir(folder).absolutePath());
+}
+
+void NotesDispatcher::addFile(const QString& fileName, const QString& path, qint64 size,
+                              const QByteArray& fileId)
+{
+    const QDateTime now = stamps.nextNow();
+    // The database keeps the name of the copy in the folder: it moves with the folder.
+    const qint64 noteId =
+        notes ? notes->addFile(now, fileName, QFileInfo(path).fileName(), size, fileId) : -1;
+    if (!log) {
+        return;
+    }
+    ChatLogFile entry{now, savedFile(fileName, path, size, fileId), {}};
+    const ChatLogIdx idx = log->appendFile(self, entry);
+    noteIds[idx] = noteId;
+    filePaths[idx] = path;
+}
+
+bool NotesDispatcher::isFileNote(ChatLogIdx idx) const
+{
+    return filePaths.find(idx) != filePaths.end();
 }
 
 bool NotesDispatcher::hasNote(ChatLogIdx idx) const
@@ -110,7 +179,31 @@ bool NotesDispatcher::removeNote(ChatLogIdx idx)
     }
     noteIds.erase(found);
     log->hideItem(idx);
+    // KHANDAQ (task 14, desktop part 2, G6): the copy of a note's file goes with it, off the
+    // window's thread.
+    const auto file = filePaths.find(idx);
+    if (file != filePaths.end()) {
+        const QString path = file->second;
+        filePaths.erase(file);
+        // KHANDAQ (13.12.2026): a note or a circle just heard lets go of its file first: Windows
+        // removes no file that is open, and the copy of a note heard stayed.
+        AirVoicePlayer::instance().release(path);
+        AirCirclePlayer::instance().release(path);
+        const QString warning =
+            QStringLiteral("removeNote: could not delete the copy of a saved file");
+        Air::removeHeldFile(path, warning);
+    }
     return true;
+}
+
+std::vector<ChatLogIdx> NotesDispatcher::noteIndexes() const
+{
+    std::vector<ChatLogIdx> indexes;
+    indexes.reserve(noteIds.size());
+    for (const auto& note : noteIds) {
+        indexes.push_back(note.first);
+    }
+    return indexes;
 }
 
 QString NotesDispatcher::editableText(ChatLogIdx idx) const
@@ -161,6 +254,19 @@ std::unique_ptr<SessionChatLog> makeNotesLog(SavedNotes* notes, NotesDispatcher&
     const ToxPk self = selfIds.getSelfPublicKey();
     const QString selfName = selfIds.getUsername();
     for (int i = 0; i < stored.size(); ++i) {
+        const ChatLogIdx at(static_cast<size_t>(i));
+        // KHANDAQ (task 14, desktop part 2, G6): a note that keeps a file shows it as here.
+        if (stored[i].isFile()) {
+            const QString path = QDir(dispatcher.folder).filePath(stored[i].filePath);
+            ChatLogFile entry{stored[i].timestamp,
+                              NotesDispatcher::savedFile(stored[i].fileName, path,
+                                                         stored[i].fileSize, stored[i].fileId),
+                              {}};
+            log->insertFileAtIdx(at, self, selfName, entry);
+            dispatcher.noteIds[at] = stored[i].id;
+            dispatcher.filePaths[at] = path;
+            continue;
+        }
         QString text = stored[i].text;
         const bool isAction = text.startsWith(ChatForm::ACTION_PREFIX, Qt::CaseInsensitive);
         if (isAction) {
@@ -184,6 +290,7 @@ std::unique_ptr<SessionChatLog> makeNotesLog(SavedNotes* notes, NotesDispatcher&
 
     SessionChatLog* const raw = log.get();
     dispatcher.log = raw;
+    dispatcher.self = self;
     QObject::connect(&dispatcher, &IMessageDispatcher::messageSent, raw,
                      &SessionChatLog::onMessageSent);
     QObject::connect(&dispatcher, &IMessageDispatcher::messageComplete, raw,

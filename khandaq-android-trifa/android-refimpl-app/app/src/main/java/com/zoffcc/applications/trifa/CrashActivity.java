@@ -30,7 +30,6 @@ import android.graphics.Color;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
-import androidx.appcompat.app.AppCompatActivity;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
@@ -48,7 +47,7 @@ import java.util.Locale;
 import static com.zoffcc.applications.trifa.HelperGeneric.reset_audio_mode;
 
 
-public class CrashActivity extends AppCompatActivity implements Logging.AsyncResponse
+public class CrashActivity extends KqActivity implements Logging.AsyncResponse
 {
     static final String TAG = "trifa.CrashActy";
 
@@ -61,6 +60,8 @@ public class CrashActivity extends AppCompatActivity implements Logging.AsyncRes
     @Override
     protected void onCreate(Bundle savedInstanceState)
     {
+        // KHANDAQ (inbox 9639): a crash in this process goes to the system, never to another crash screen.
+        CrashLoopGuard.inCrashScreen = true;
         Log.i(TAG, "onCreate");
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_crash);
@@ -337,7 +338,7 @@ public class CrashActivity extends AppCompatActivity implements Logging.AsyncRes
         try
         {
             Log.i(TAG, "processFinish:MainActivity.main_activity_s=" + MainActivity.main_activity_s);
-            MainActivity.main_activity_s.sendEmailWithAttachment(this, KhandaqSupport.FEEDBACK_EMAIL,
+            MainActivity.main_activity_s.sendEmailWithAttachment(this, KhandaqSupport.SUPPORT_EMAIL,
                                                                  getString(R.string.Aboutpage_0) + " (a:" + android.os.Build.VERSION.SDK_INT +
                                                                  ")", feedback_text, full_file_name,
                                                                  full_file_name_suppl);

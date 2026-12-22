@@ -22,10 +22,17 @@
 #include "persistence/settings.h"
 #include "src/core/core.h"
 #include "src/core/coreav.h"
+#include "src/model/air/airexchange.h"
 #include "src/model/groupinvite.h"
 #include "src/model/status.h"
 #include "src/persistence/credentialstore.h"
+#include "src/persistence/locklevel.h"
+#include "src/persistence/locksetup.h"
 #include "src/persistence/profile.h"
+#include "src/persistence/spacefiles.h"
+#include "src/persistence/spaceprofile.h"
+#include "src/persistence/spaces.h"
+#include "src/widget/air/airstrings.h"
 #include "src/widget/widget.h"
 #include "src/widget/style.h"
 #include "video/camerasource.h"
@@ -33,11 +40,15 @@
 #include "src/widget/tool/messageboxmanager.h"
 #include "audio/audio.h"
 #include "src/ipc.h"
+#include "src/platform/autorun.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDateTime>
 #include <QDebug>
+#include <QDir>
 #include <QThread>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <vpx/vpx_image.h>
 
@@ -59,6 +70,8 @@
 
 Q_DECLARE_OPAQUE_POINTER(ToxAV*)
 
+const QString Nexus::linkEventKey = QStringLiteral("uri");
+
 Nexus::Nexus(Settings& settings_, IMessageBoxManager& messageBoxManager_,
     CameraSource& cameraSource_, IPC& ipc_, QObject* parent)
     : QObject(parent)
@@ -69,12 +82,57 @@ Nexus::Nexus(Settings& settings_, IMessageBoxManager& messageBoxManager_,
     , style{new Style()}
     , messageBoxManager{messageBoxManager_}
     , ipc{ipc_}
+    // KHANDAQ (links, task 11): beside the global settings, the place of the app's own state.
+    , pendingLinks{QDir(settings_.getPaths().getSettingsDirPath())
+                       .filePath(QStringLiteral("pending-link.json"))}
+    , linkRouter{pendingLinks, [this] { return linksReady(); },
+                 [] { return QDateTime::currentMSecsSinceEpoch() / 1000; }}
 {
     QObject::connect(this, &Nexus::saveGlobal, &settings, &Settings::saveGlobal);
+
+    // KHANDAQ (links, task 11): both kinds open a card in the main window, which raises itself.
+    const auto showLink = [this](const Links::Link& link) { widget->showLink(link); };
+    linkRouter.setHandler(QLatin1String(Links::personKind), showLink);
+    linkRouter.setHandler(QLatin1String(Links::groupKind), showLink);
+    linkRouter.setErrorHandler(
+        [this](const QString& message, const QString&) { widget->showLinkError(message); });
+    // KHANDAQ (task 16, stage 5): a link of an appearance opens the import preview of Appearance, never applied.
+    linkRouter.setKindReader(&Air::Exchange::isAppearanceLink,
+                             [this](const QString& text) { widget->showAppearanceLink(text); });
+    // The pending link goes once the main window that came up is shown and nothing is before it:
+    // queued, after what the window does by itself at its start (New contact, at first launch).
+    connect(this, &Nexus::openRequestsReady, this, [this] { linkRouter.deliverPending(); },
+            Qt::QueuedConnection);
+    // From the start, the start window included: a link another instance was given waits here
+    // instead of being dropped after IPC::EVENT_GC_TIMEOUT.
+    if (ipc.isAttached()) {
+        ipc.registerEventHandler(linkEventKey, &Links::Router::takeEvent, &linkRouter);
+    }
+    // KHANDAQ (parity SYS-01): shared files wait as links do, for the window and behind the lock,
+    // here in memory: the files are the other program's, and a start that does not open them has
+    // to be shared again.
+    shareInbox.setReady([this] { return linksReady(); });
+    shareInbox.setTaker([this](const QStringList& files) { widget->shareFiles(files); });
+    connect(this, &Nexus::openRequestsReady, this, [this] { shareInbox.deliver(); },
+            Qt::QueuedConnection);
+    if (ipc.isAttached()) {
+        ipc.registerEventHandler(Air::Share::eventKey, &Air::Share::Inbox::takeEvent, &shareInbox);
+    }
 }
 
 Nexus::~Nexus()
 {
+    ipc.unregisterEventHandler(linkEventKey);
+    ipc.unregisterEventHandler(Air::Share::eventKey);
+    // KHANDAQ (task 18, D8): the app quits with the second space open: it closes as it does when it locks, and the log
+    // and the global settings are the main space's again.
+    if (space) {
+        const std::shared_ptr<const ToxEncrypt> key = profile ? profile->getSharedPasskey() : nullptr;
+        stopKeepingSpaceFiles();
+        leaveProfile();
+        SpaceProfile::closed(settings, spaceFolder, key);
+        space = false;
+    }
     delete widget;
     widget = nullptr;
     delete profile;
@@ -163,9 +221,11 @@ void Nexus::setLoginFailure(const QString& profileName, const Air::OpenFailure& 
     loginFailure = failure;
 }
 
-void Nexus::setPendingImport(const QString& path)
+void Nexus::setPendingImport(const QString& path, const QString& fromProfile, const QString& fromKey)
 {
     pendingImport = path;
+    pendingImportProfile = fromProfile;
+    pendingImportKey = fromKey;
 }
 
 /**
@@ -191,8 +251,11 @@ int Nexus::showLogin(const QString& profileName)
     loginFailureProfile.clear();
     loginFailure = Air::OpenFailure();
     if (!pendingImport.isEmpty()) {
+        loginScreen.knowImportOrigin(pendingImportProfile, pendingImportKey);
         loginScreen.moveIn(pendingImport);
         pendingImport.clear();
+        pendingImportProfile.clear();
+        pendingImportKey.clear();
     }
 
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
@@ -276,6 +339,10 @@ void Nexus::bootstrapWithProfile(Profile* p)
         audioControl = std::unique_ptr<IAudioControl>(Audio::makeAudio(settings));
         assert(audioControl != nullptr);
         profile->getCore().getAv()->setAudio(*audioControl);
+#if defined(QTOX_PLATFORM_EXT) && defined(Q_OS_MACOS)
+        // KHANDAQ (task 19C, SYS-03): the start with the Mac of an older version named no profile; it names this one.
+        Platform::migrateAutorun(settings);
+#endif
         start();
     }
 }
@@ -291,6 +358,8 @@ void Nexus::connectLoginScreen(const LoginScreen& loginScreen)
     // LoginScreen -> Nexus
     QObject::connect(&loginScreen, &LoginScreen::createNewProfile, this, &Nexus::onCreateNewProfile);
     QObject::connect(&loginScreen, &LoginScreen::loadProfile, this, &Nexus::onLoadProfile);
+    // KHANDAQ (links, task 11): a pasted invitation waits for the main window like any link.
+    QObject::connect(&loginScreen, &LoginScreen::invitationPasted, this, &Nexus::openLink);
     // LoginScreen -> Settings
     QObject::connect(&loginScreen, &LoginScreen::autoLoginChanged, &settings, &Settings::setAutoLogin);
     QObject::connect(&loginScreen, &LoginScreen::autoLoginChanged, &settings, &Settings::saveGlobal);
@@ -322,6 +391,12 @@ void Nexus::showMainGUI()
 
     // Connections
     connect(profile, &Profile::selfAvatarChanged, widget, &Widget::onSelfAvatarLoaded);
+    // KHANDAQ (task 18, D4): what waited behind the lock (a link, a file the system handed over) goes once it opens.
+    connect(widget, &Widget::lockOpened, this, [this] {
+        if (windowReady && !holdWindow) {
+            emit openRequestsReady();
+        }
+    });
 
     connect(profile, &Profile::coreChanged, widget, &Widget::onCoreChanged);
 
@@ -329,7 +404,7 @@ void Nexus::showMainGUI()
 
     widget->setEnabled(true);
 
-    // Other instances hand their tox: links and files over from now on (Widget::handleToxUri).
+    // Other instances hand their files over from now on (their links, from the start: Nexus).
     // KHANDAQ: after Log out the main window is made again, and takes them again.
     if (ipc.isAttached()) {
         registerIpcHandlers();
@@ -339,6 +414,147 @@ void Nexus::showMainGUI()
     windowReady = true;
     if (!holdWindow) {
         emit openRequestsReady();
+    }
+}
+
+void Nexus::setStartLock(const StartLock& opened)
+{
+    startLock = opened;
+}
+
+Nexus::StartLock Nexus::takeStartLock()
+{
+    StartLock taken = startLock;
+    startLock = StartLock();
+    return taken;
+}
+
+void Nexus::leaveProfile()
+{
+    windowReady = false;
+    delete widget;
+    widget = nullptr;
+    delete profile;
+    profile = nullptr;
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+void Nexus::startMain()
+{
+    if (mainStart) {
+        mainStart();
+    } else {
+        showLogin(settings.getCurrentProfile());
+    }
+}
+
+void Nexus::setMainStart(std::function<void()> start)
+{
+    mainStart = std::move(start);
+}
+
+bool Nexus::inSpace() const
+{
+    return space;
+}
+
+void Nexus::openSpace(std::shared_ptr<LockVault::Opened> slot, bool recovery)
+{
+    if (!slot || slot->slot != 1 || !Spaces::enabled()) {
+        return;
+    }
+    // One live space at a time (3.3): the main space is gone before anything of the second is read.
+    leaveProfile();
+    SpaceProfile::Failure failure = SpaceProfile::Failure::None;
+    Profile* const opened = SpaceProfile::open(settings, slot->contents, cameraSource, messageBoxManager, &failure);
+    if (!opened) {
+        // Its key file or its profile did not open: said once, and the main space comes back, locked.
+        messageBoxManager.showError(AirStrings::text(AirStrings::Text::LockSpaceOpenFailedTitle),
+                                    AirStrings::text(AirStrings::Text::LockSpaceOpenFailed));
+        startMain();
+        return;
+    }
+    space = true;
+    // KHANDAQ (task 18, D9): its plain files sealed while it is open, once they stood still for a pass.
+    spaceFolder = Spaces::folderOf(settings.getPaths().getSettingsDirPath(), slot->contents.spaceId);
+    spaceSeen = std::make_shared<SpaceFiles::Seen>();
+    if (!spaceKeeper) {
+        spaceKeeper = new QTimer(this);
+        spaceKeeper->setInterval(60 * 1000);
+        connect(spaceKeeper, &QTimer::timeout, this, &Nexus::keepSpaceFiles);
+    }
+    spaceKeeper->start();
+    // Its window opens without the lock, just opened; after its recovery key, a new PIN for it is asked at once (11).
+    StartLock open;
+    open.opened = true;
+    open.withoutPin = recovery;
+    open.slot = open.withoutPin ? slot : std::shared_ptr<LockVault::Opened>();
+    setStartLock(open);
+    bootstrapWithProfile(opened);
+    if (widget) {
+        widget->forceShow();
+    }
+}
+
+void Nexus::closeSpace()
+{
+    if (!space) {
+        return;
+    }
+    // KHANDAQ (task 18, D9): the key that seals its files, taken before its profile goes; they are sealed once nothing
+    // of the space writes them any more.
+    const std::shared_ptr<const ToxEncrypt> key = profile ? profile->getSharedPasskey() : nullptr;
+    stopKeepingSpaceFiles();
+    leaveProfile();
+    SpaceProfile::closed(settings, spaceFolder, key);
+    space = false;
+    spaceFolder.clear();
+    startMain();
+}
+
+void Nexus::deleteSpace()
+{
+    if (!space) {
+        return;
+    }
+    stopKeepingSpaceFiles();
+    leaveProfile();
+    // Its slots first, which takes its key, then its folder (13.3).
+    LockSetup::removeSecond(settings.getPaths().getSettingsDirPath());
+    SpaceProfile::closed(settings, spaceFolder);
+    space = false;
+    spaceFolder.clear();
+    startMain();
+}
+
+void Nexus::keepSpaceFiles()
+{
+    if (!space || !profile || spaceKeeping || spaceFolder.isEmpty()) {
+        return;
+    }
+    const std::shared_ptr<const ToxEncrypt> key = profile->getSharedPasskey();
+    if (!key) {
+        return;
+    }
+    const QString folder = spaceFolder;
+    const std::shared_ptr<SpaceFiles::Seen> seen = spaceSeen;
+    spaceKeeping = new QFutureWatcher<int>(this);
+    connect(spaceKeeping, &QFutureWatcher<int>::finished, this, [this] {
+        spaceKeeping->deleteLater();
+        spaceKeeping = nullptr;
+    });
+    spaceKeeping->setFuture(QtConcurrent::run([key, folder, seen] { return SpaceFiles::keep(*key, folder, false, seen.get()); }));
+}
+
+void Nexus::stopKeepingSpaceFiles()
+{
+    if (spaceKeeper) {
+        spaceKeeper->stop();
+    }
+    if (spaceKeeping) {
+        spaceKeeping->waitForFinished();
+        delete spaceKeeping;
+        spaceKeeping = nullptr;
     }
 }
 
@@ -398,7 +614,8 @@ void Nexus::onLoadProfile(const QString& name, const QString& pass, bool without
     Profile* p = Profile::loadProfile(name, pass, settings, parser, cameraSource, messageBoxManager,
                                       &failure, withoutProxy);
     if (p) {
-        if (settings.getAutoLogin()) {
+        // KHANDAQ (task 18, D6): at level 2 no copy of the password is written (DESIGN-spaces.md 5.1).
+        if (settings.getAutoLogin() && LockLevel::copyAllowed(settings.getPaths().getSettingsDirPath(), name)) {
             if (!pass.isEmpty() && CredentialStore::isSupported()) {
                 CredentialStore::save(name, pass);
             }
@@ -450,21 +667,31 @@ bool Nexus::handleToxSave(const QString& path)
     return widget->handleToxSave(path);
 }
 
-bool Nexus::handleToxUri(const QString& uri)
+void Nexus::openLink(const QString& text)
 {
-    assert(widget);
-    return widget->handleToxUri(uri);
+    linkRouter.open(text);
+}
+
+bool Nexus::linksReady() const
+{
+    // KHANDAQ (task 18, D4; DESIGN-spaces.md 9.5): a link waits behind the lock, and goes once it opens.
+    return widget && windowReady && !holdWindow && !widget->isLocked();
+}
+
+void Nexus::shareFiles(const QStringList& files, int quietMs)
+{
+    shareInbox.add(files, quietMs);
 }
 
 bool Nexus::takeOpenRequest(bool profileFile, const QString& target)
 {
+    if (!profileFile) {
+        openLink(target);
+        return true;
+    }
     if (widget && windowReady && !holdWindow) {
         // Taken, whatever comes of it: a file that holds no profile says so, as at start.
-        if (profileFile) {
-            widget->handleToxSave(target);
-        } else {
-            widget->handleToxUri(target);
-        }
+        widget->handleToxSave(target);
         return true;
     }
     if (startWindow && !widget && profileFile) {

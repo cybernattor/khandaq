@@ -58,6 +58,34 @@ enum GroupMentionHelper {
         return parsed
     }
 
+    /// KHANDAQ (28.11.2026): an own group message as its editor takes it (MessageReplyHelper.editableParts): the block of
+    /// the members it mentions, after a reply's header, is markup too, with the line breaks after it, as `parse` reads
+    /// it; the members an edit names are not added to it.
+    /// KHANDAQ (review of PR #283): the block is taken off the words as they stand in the text, not as the editor shows
+    /// them: a handle with a joiner (ZWJ, ZWNJ) after a reply's header was not kept byte for byte.
+    static func editableParts(_ rawText: String) -> MessageReplyHelper.EditableParts {
+        let parts = MessageReplyHelper.rawEditableParts(rawText)
+        let words = parts.body
+        var blockEnd: String.Index?
+        if words.hasPrefix(mentionBlockPrefix) {
+            if let end = words.range(of: mentionBlockSuffix) {
+                blockEnd = end.upperBound
+            }
+            else if let lineEnd = words.firstIndex(of: "\n") {
+                blockEnd = words.index(after: lineEnd)
+            }
+        }
+        else if words.hasPrefix(legacyMentionBlockPrefix), let end = words.range(of: legacyMentionBlockSuffix) {
+            blockEnd = end.upperBound
+        }
+        guard let end = blockEnd else {
+            return MessageReplyHelper.editableParts(rawText)
+        }
+        let wordsStart = words[end...].firstIndex { $0 != "\n" && $0 != "\r" } ?? words.endIndex
+        return MessageReplyHelper.EditableParts(markup: parts.markup + String(words[..<wordsStart]),
+                                                body: MessageReplyHelper.editableWords(String(words[wordsStart...])))
+    }
+
     static func notificationPreviewText(_ rawText: String?) -> String {
         let body = parse(rawText).bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
         return body.replacingOccurrences(of: "\n", with: " ")
@@ -123,10 +151,11 @@ enum GroupMentionHelper {
         return String(handle)
     }
 
-    /// The handle of every member with a key, by the key in upper case: `baseHandle`, else "u" and the first 8
-    /// characters of the key; a handle two members would share (in any case of its letters) gets "_" and the first
-    /// 4 characters of the key, for each of them, and the first 8 when that still leaves two alike, so every
-    /// client names them alike (Android `mentionHandles`, desktop `mentionHandles`).
+    /// The handle of every member with a key, by the key in upper case: KhandaqNames.mentionHandle of the member's
+    /// cleaned name (docs/NAMES.md §4: its words joined with "_"), "u" and the first 8 characters of the key when it
+    /// has none; a handle two members would share (in any case of its letters) gets "_" and the first 4 characters
+    /// of the key, for each of them, and the first 8 when that still leaves two alike, so every client names them
+    /// alike (Android `mentionHandles`, desktop `mentionHandles`).
     static func handles(for members: [AirGroupMember]) -> [String: String] {
         var base: [String: String] = [:]
         for member in members where !member.publicKey.isEmpty {
@@ -134,11 +163,8 @@ enum GroupMentionHelper {
             guard base[key] == nil else {
                 continue
             }
-            var handle = baseHandle(fromName: member.name)
-            if handle.isEmpty {
-                handle = "u" + String(key.prefix(8))
-            }
-            base[key] = handle
+            let clean = member.cleanName ?? NameDisplay.clean(NameDisplay.withoutKeySuffix(member.name))
+            base[key] = KhandaqNames.mentionHandle(cleanName: clean, publicKey: key)
         }
         var result = base
         for digits in [4, 8] {
@@ -291,9 +317,11 @@ enum GroupMentionHelper {
             }
             return Candidate(member: member, handle: handle)
         }
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 5): somebody whose presence shows approximately stands
+        // among the ones offline.
         return list.sorted { left, right in
-            if left.member.isOnline != right.member.isOnline {
-                return left.member.isOnline
+            if left.member.showsOnline != right.member.showsOnline {
+                return left.member.showsOnline
             }
             let order = left.member.name.localizedStandardCompare(right.member.name)
             if order != .orderedSame {
@@ -307,35 +335,31 @@ enum GroupMentionHelper {
         return text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
-    static func attributedMessage(_ message: String,
-                                  mentionHandles: [String],
-                                  textColor: UIColor,
-                                  mentionColor: UIColor,
-                                  font: UIFont) -> NSAttributedString {
-        let baseAttributes: [NSAttributedString.Key: Any] = [
-            .foregroundColor: textColor,
-            .font: font,
-        ]
-        let result = NSMutableAttributedString(string: message, attributes: baseAttributes)
-
-        guard !mentionHandles.isEmpty else {
-            return result
-        }
-
-        let boldFont = UIFont.boldSystemFont(ofSize: font.pointSize)
-        for handle in mentionHandles where !handle.isEmpty {
-            let token = "@" + handle
-            var searchFrom = message.startIndex
-            while searchFrom < message.endIndex,
-                  let range = message.range(of: token, range: searchFrom..<message.endIndex) {
-                let nsRange = NSRange(range, in: message)
-                result.addAttribute(.foregroundColor, value: mentionColor, range: nsRange)
-                result.addAttribute(.font, value: boldFont, range: nsRange)
-                searchFrom = range.upperBound
+    /// KHANDAQ (names, docs/NAMES.md §4): the mentions `mentions` of a received message that this client can stand
+    /// by: those whose handle is the one it makes itself for the member with that key (`handles`, in any case of its
+    /// letters, as a token is matched when it is typed). Any other is left out, and its "@…" stays plain text: the
+    /// sender chose both the key and the handle.
+    static func verified(_ mentions: [MentionEntry], handles: [String: String]) -> [MentionEntry] {
+        return mentions.filter { mention in
+            guard let own = handles[mention.pubkey.uppercased()] else {
+                return false
             }
+            return own.lowercased() == mention.handle.lowercased()
         }
+    }
 
-        return result
+    /// One entry of a block, "<key>:<handle>", read as docs/NAMES.md §4 has it: a key of 64 hex characters and a handle
+    /// KhandaqNames.incomingHandle takes (NFC, 1-64 letters, marks, digits and "_"); nil for anything else.
+    private static func mentionEntry(_ text: Substring) -> MentionEntry? {
+        guard let colon = text.firstIndex(of: ":"), colon > text.startIndex else {
+            return nil
+        }
+        let key = text[..<colon]
+        guard key.utf8.count == 64, key.utf8.allSatisfy({ $0.isHexDigitASCII }),
+              let handle = KhandaqNames.incomingHandle(String(text[text.index(after: colon)...])) else {
+            return nil
+        }
+        return MentionEntry(pubkey: key.uppercased(), handle: handle)
     }
 
     private static func parseMentionPayload(_ payload: String) -> [MentionEntry] {
@@ -343,31 +367,14 @@ enum GroupMentionHelper {
             return []
         }
 
-        return payload.split(separator: ";", omittingEmptySubsequences: false).compactMap { part in
-            let text = String(part)
-            guard let colon = text.firstIndex(of: ":"), colon > text.startIndex else {
-                return nil
-            }
-            var entry = MentionEntry()
-            entry.pubkey = String(text[..<colon]).uppercased()
-            entry.handle = String(text[text.index(after: colon)...])
-            return entry.handle.isEmpty ? nil : entry
-        }
+        return payload.split(separator: ";", omittingEmptySubsequences: false).compactMap(mentionEntry)
     }
 
     private static func parseLegacyMentionPayload(_ payload: String) -> [MentionEntry] {
-        guard !payload.isEmpty else {
+        guard !payload.isEmpty, let entry = mentionEntry(Substring(payload)) else {
             return []
         }
-
-        if let colon = payload.firstIndex(of: ":"), colon > payload.startIndex {
-            var entry = MentionEntry()
-            entry.pubkey = String(payload[..<colon]).uppercased()
-            entry.handle = String(payload[payload.index(after: colon)...])
-            return entry.handle.isEmpty ? [] : [entry]
-        }
-
-        return []
+        return [entry]
     }
 
     private static func trimLeading(_ text: String) -> String {
@@ -399,5 +406,12 @@ enum GroupPeerColors {
             hash = hash &* 33 &+ UInt32(byte)
         }
         return palette[Int(hash % UInt32(palette.count))]
+    }
+}
+
+private extension UInt8 {
+    /// 0-9, A-F, a-f.
+    var isHexDigitASCII: Bool {
+        return (0x30...0x39).contains(self) || (0x41...0x46).contains(self) || (0x61...0x66).contains(self)
     }
 }

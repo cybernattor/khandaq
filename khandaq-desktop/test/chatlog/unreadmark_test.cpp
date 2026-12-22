@@ -22,6 +22,8 @@
 // KHANDAQ (beta feedback 2026-11-22): and which new entry takes the transcript to its foot, one we
 // sent from here (ChatWidget::sentFromHere).
 
+#include "src/chatlog/airbubble.h"
+#include "src/chatlog/airbubbleitem.h"
 #include "src/chatlog/chatline.h"
 #include "src/chatlog/chatwidget.h"
 #include "src/chatlog/content/airlabel.h"
@@ -38,6 +40,7 @@
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 namespace {
@@ -85,9 +88,7 @@ public:
     explicit UnreadLine(const QString& text)
     {
         setLayout(Layout::AirUnread);
-        addColumn(new AirLabel(text, AirTokens::TextRole::Caption, AirLabel::Ink::Ink,
-                               QFont::DemiBold, false),
-                  ColumnFormat());
+        addColumn(new AirPlateLabel(text, AirLabel::Ink::Ink), ColumnFormat());
         addColumn(new AirLabel(QString(), AirTokens::TextRole::Caption, AirLabel::Ink::Ink3, -1,
                                false),
                   ColumnFormat());
@@ -115,7 +116,9 @@ private slots:
     void rowsRelayedFromTheHistoryKeepTheirTimeAndAreLeftOut();
     void oneOfOursFromBeforeEndsTheSearch();
     void looksBackNoFurtherThanItsLimit();
-    void theLineTakesTheRoomOfItsWordsAtTheTextColumn();
+    void inAGroupItStandsOverTheFirstCountedByTime();
+    void theEntriesOfAnAlbumCountOnce();
+    void theLineHoldsItsWordsOnAPlateInTheMiddleOfTheColumn();
     void onlyWhatWeSendFromHereTakesTheTranscriptToItsFoot();
 
 private:
@@ -338,10 +341,72 @@ void TestUnreadMark::looksBackNoFurtherThanItsLimit()
 }
 
 /**
- * @brief The line holds its words at the text column, 8 under its top and 4 over the entry, as the
- * room iOS keeps over the entry for its mark.
+ * @brief KHANDAQ (30.11.2026, inbox #72): a group shows its entries by their time (DisplayOrder):
+ * the line stands over the one of those counted that stands first there, a row relayed among them
+ * with its own time, and a row relayed from before them is still not counted.
  */
-void TestUnreadMark::theLineTakesTheRoomOfItsWordsAtTheTextColumn()
+void TestUnreadMark::inAGroupItStandsOverTheFirstCountedByTime()
+{
+    const QDateTime since = QDateTime::currentDateTime();
+    received(yusuf, QStringLiteral("Read before"), since.addSecs(-3600));
+    const ChatLogIdx first = received(maryam, QStringLiteral("We leave at six"), since.addSecs(60));
+    const ChatLogIdx second =
+        received(yusuf, QStringLiteral("I bring the tent"), since.addSecs(120));
+    const ChatLogIdx relayed = received(yusuf, QStringLiteral("Relayed among them"),
+                                       since.addSecs(90));
+    received(maryam, QStringLiteral("Relayed from before"), since.addSecs(-7200));
+
+    ChatLogIdx idx{0};
+    QVERIFY(ChatWidget::firstUnreadIdx(*log, idHandler.getSelfPublicKey(), ToxPk(), 3, since,
+                                       &idx, true));
+    QCOMPARE(idx, first);
+    // Of the two newest counted the relayed one stands first, between them.
+    QVERIFY(ChatWidget::firstUnreadIdx(*log, idHandler.getSelfPublicKey(), ToxPk(), 2, since,
+                                       &idx, true));
+    QCOMPARE(idx, relayed);
+    // By their index, as a chat with one person shows them, the one that came first.
+    QVERIFY(firstUnread(2, &idx, since));
+    QCOMPARE(idx, second);
+    // One at a time the newest counted, whatever its time.
+    QVERIFY(ChatWidget::firstUnreadIdx(*log, idHandler.getSelfPublicKey(), ToxPk(), 1, since,
+                                       &idx, true));
+    QCOMPARE(idx, relayed);
+}
+
+/**
+ * @brief KHANDAQ (30.11.2026, DESIGN-media-albums.md 5.5): the entries of an album count as one,
+ * as their one alert did, and the line stands over the entry that draws the album.
+ */
+void TestUnreadMark::theEntriesOfAnAlbumCountOnce()
+{
+    const QDateTime since = QDateTime::currentDateTime();
+    const ChatLogIdx before =
+        received(maryam, QStringLiteral("Look at the sea"), since.addSecs(10));
+    const ChatLogIdx anchor = received(maryam, QStringLiteral("sea 0"), since.addSecs(20));
+    const ChatLogIdx item = received(maryam, QStringLiteral("sea 1"), since.addSecs(21));
+    const ChatLogIdx caption = received(maryam, QStringLiteral("At the sea"), since.addSecs(22));
+    const auto oneEntryOf = [anchor, item, caption](ChatLogIdx idx) {
+        return idx == item || idx == caption ? anchor : idx;
+    };
+
+    ChatLogIdx idx{0};
+    QVERIFY(ChatWidget::firstUnreadIdx(*log, idHandler.getSelfPublicKey(), ToxPk(), 1, since, &idx,
+                                       false, oneEntryOf));
+    QCOMPARE(idx, anchor);
+    QVERIFY(ChatWidget::firstUnreadIdx(*log, idHandler.getSelfPublicKey(), ToxPk(), 2, since, &idx,
+                                       true, oneEntryOf));
+    QCOMPARE(idx, before);
+    // Without it each entry counts: one is the newest of them.
+    QVERIFY(firstUnread(1, &idx, since));
+    QCOMPARE(idx, caption);
+}
+
+/**
+ * @brief KHANDAQ (01.12.2026, #102): the line is a plate in the middle of the column, as tall as a
+ * line of its words with 4 px over and under them and as wide as they are with 10 px at either
+ * side; the gaps around it are the log's. The words are in ink, spoken and not copied.
+ */
+void TestUnreadMark::theLineHoldsItsWordsOnAPlateInTheMiddleOfTheColumn()
 {
     using namespace AirTokens;
     QGuiApplication::setLayoutDirection(Qt::LeftToRight);
@@ -349,18 +414,35 @@ void TestUnreadMark::theLineTakesTheRoomOfItsWordsAtTheTextColumn()
     line.layout(600.0, QPointF(0.0, 100.0));
 
     const int caption = AirStyle::instance().lineHeight(TextRole::Caption);
-    QCOMPARE(line.sceneBoundingRect().top(), 100.0);
-    QCOMPARE(line.sceneBoundingRect().height(),
-             static_cast<qreal>(Space::s8 + caption + Space::s4));
+    const qreal height = Space::s4 + caption + Space::s4;
+    QCOMPARE(line.sceneBoundingRect(), QRectF(0.0, 100.0, 600.0, height));
 
-    const ChatLineContent* const words = line.getContent(0);
+    const AirBubbleItem* const plate = line.plateItem();
+    if (plate == nullptr) {
+        QFAIL("The line has no plate");
+    }
+    const QRectF box = plate->box();
+    QCOMPARE(box.top(), 100.0);
+    QCOMPARE(box.height(), height);
+    QVERIFY(std::abs(box.center().x() - 300.0) <= 0.5);
+    QVERIFY(plate->corners() == AirBubble::sameCorners(height / 2));
+    QCOMPARE(plate->fill(), AirStyle::instance().color(Color::ServicePlate));
+    QVERIFY(line.bubbleItem() == nullptr);
+
+    const auto* const words = qobject_cast<const AirLabel*>(line.getContent(0));
+    if (words == nullptr) {
+        QFAIL("The line has no words");
+    }
     QVERIFY(words->isVisible());
-    QCOMPARE(words->pos().x(), static_cast<qreal>(Space::s16 + Size::timeColumn + Space::s10));
-    QCOMPARE(words->pos().y(), 100.0 + Space::s8);
+    QCOMPARE(words->sceneBoundingRect(),
+             box.adjusted(Space::s10, Space::s4, -Space::s10, -Space::s4));
+    QVERIFY(words->boundingRect().width() >= words->naturalWidth());
+    QVERIFY(words->boundingRect().width() < words->naturalWidth() + 1);
+    QCOMPARE(words->paintedColor(), AirStyle::instance().color(Color::Ink));
     QVERIFY(!line.getContent(1)->isVisible());
     QVERIFY(!line.getContent(2)->isVisible());
-    QCOMPARE(line.getContent(0)->getText(), QString());
-    QCOMPARE(line.getContent(0)->getSpokenText(), QStringLiteral("Unread messages"));
+    QCOMPARE(words->getText(), QString());
+    QCOMPARE(words->getSpokenText(), QStringLiteral("Unread messages"));
 }
 
 /**

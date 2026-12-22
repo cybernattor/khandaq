@@ -19,9 +19,13 @@
 
 #include "airlocalstore.h"
 
+#include "src/model/air/aircommunity.h"
 #include "src/model/air/airconversation.h"
 #include "src/model/air/airgroupcontact.h"
+#include "src/model/air/airmemberproof.h"
 #include "src/model/air/airmodel.h"
+#include "src/model/air/airnewmemberhistory.h"
+#include "src/model/air/airsounds.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -29,6 +33,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace Air {
 
@@ -36,12 +41,22 @@ namespace {
 constexpr int storeVersion = 1;
 const QString versionField = QStringLiteral("version");
 const QString contactsField = QStringLiteral("contacts");
-const QString hoursField = QStringLiteral("hours");
 const QString mutedField = QStringLiteral("muted");
+// KHANDAQ (sounds v2, 30.11.2026): muted_until of docs/SOUNDS.md, rule 11. Optional: a contact of
+// version 1 has only "muted", and an older desktop skips it and reads "muted".
+const QString mutedUntilField = QStringLiteral("mutedUntil");
+// KHANDAQ (sounds v2, 30.11.2026): a chat's own sound of rule 10; written only when not Default.
+const QString soundField = QStringLiteral("sound");
 const QString verifiedField = QStringLiteral("verifiedAt");
 const QString askedField = QStringLiteral("askedAt");
 const QString blockedField = QStringLiteral("blocked");
 const QString requestsField = QStringLiteral("requests");
+// KHANDAQ (01.12.2026): LocalStore::answeredOffers. Optional: a store without it reads as before,
+// and an older desktop skips it.
+const QString answeredOffersField = QStringLiteral("answeredOffers");
+// KHANDAQ (task 26): LocalStore::playedCircles. Optional: a store without it reads as before, and an
+// older desktop skips it.
+const QString playedCirclesField = QStringLiteral("playedCircles");
 const QString invitesField = QStringLiteral("invites");
 // KHANDAQ (0.2.60): our invitations waiting for an offline contact. Optional: a store without them
 // reads as before, and a desktop of 0.2.59 skips them.
@@ -62,11 +77,29 @@ const QString editedField = QStringLiteral("edited");
 const QString reactionsField = QStringLiteral("reactions");
 const QString emojiField = QStringLiteral("emoji");
 const QString actorsField = QStringLiteral("actors");
+// KHANDAQ (01.12.2026): the time of each member's newest reaction in a group
+// (EntryMarks::reactedAt), an optional field of an entry that a build before it skips.
+const QString reactedAtField = QStringLiteral("reactedAt");
 const QString wiresField = QStringLiteral("wires");
 const QString idField = QStringLiteral("id");
 // KHANDAQ (0.2.57): read receipts. Optional fields of a contact: a store without them reads as
 // before, and a desktop of 0.2.56 skips them.
 const QString seenUpToField = QStringLiteral("seenUpTo");
+// KHANDAQ (wave 1, 30.11.2026): readAt, deliveredAt and the pinned messages.
+const QString seenStepsField = QStringLiteral("seenSteps");
+const QString seenFloorField = QStringLiteral("seenFloor");
+const QString deliveredField = QStringLiteral("delivered");
+const QString atField = QStringLiteral("at");
+const QString pinsField = QStringLiteral("pins");
+// KHANDAQ (inbox #110, 04.12.2026): every pin of a chat, in the order they were made, by the hash
+// of the chat id. Optional: a store without it reads its one pin per chat from pinsField, which
+// keeps the latest pin of each chat for an earlier version, and an earlier version skips it.
+const QString pinListsField = QStringLiteral("pinLists");
+// KHANDAQ (inbox #123): the reading place of each chat left above its end, by the hash of the chat
+// id: its anchor, how far its top stood below the top of the log, and its time.
+const QString resumeField = QStringLiteral("resume");
+const QString resumeOffsetField = QStringLiteral("offset");
+const QString resumeTimeField = QStringLiteral("time");
 const QString readField = QStringLiteral("read");
 const QString anchorField = QStringLiteral("anchor");
 const QString pendingField = QStringLiteral("pending");
@@ -77,8 +110,14 @@ const QString communityField = QStringLiteral("community");
 const QString autoJoinDoneField = QStringLiteral("autoJoinDone");
 const QString leftField = QStringLiteral("left");
 const QString soundRestoredField = QStringLiteral("soundRestored");
+// KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 7): Got it on the card of the Community.
+const QString hintSeenField = QStringLiteral("hintSeen");
 // KHANDAQ (0.2.57, review): relayed files, optional too: the hash of each group, then its entries.
 const QString relayedField = QStringLiteral("relayed");
+// KHANDAQ (inbox #106): the files of ours cancelled while they went into a group, as relayed.
+const QString cancelledSendsField = QStringLiteral("cancelledSends");
+const QString noticeBeginsField = QStringLiteral("noticeBegins");
+const QString noticesSentField = QStringLiteral("noticesSent");
 // KHANDAQ (26.11.2026): a member of a group to contacts and the private messages in the feed of a
 // group (DESIGN-group-contacts-private-mentions.md). Optional: a store without them reads as
 // before, and an older desktop skips them (and the offers of members among its requests).
@@ -91,13 +130,211 @@ const QString nonceField = QStringLiteral("nonce");
 const QString contactField = QStringLiteral("contact");
 const QString contactOffersField = QStringLiteral("contactOffers");
 const QString memberContactsField = QStringLiteral("memberContacts");
+// KHANDAQ (29.11.2026, inbox #70): ContactGroupKey; a desktop of before skips it.
+const QString contactGroupKeysField = QStringLiteral("contactGroupKeys");
 const QString privateEntriesField = QStringLiteral("privateEntries");
+const QString fileRepliesField = QStringLiteral("fileReplies");
+const QString headField = QStringLiteral("head");
+// KHANDAQ (30.11.2026): who confirmed our texts in groups. Optional: a store without it reads as
+// before, and an older desktop skips it.
+const QString confirmersField = QStringLiteral("confirmers");
+const QString membersField = QStringLiteral("members");
+// KHANDAQ (28.11.2026): our edits waiting for an offline contact, an optional field of a contact:
+// a store without it reads as before, and an older desktop skips it.
+const QString editsField = QStringLiteral("edits");
+const QString packetField = QStringLiteral("packet");
+// KHANDAQ (parity 28.11.2026): what came unread in a conversation, optional fields of a contact or
+// a group: a store without them reads as before, and an older desktop skips them.
+const QString unreadField = QStringLiteral("unread");
+const QString unreadSinceField = QStringLiteral("unreadSince");
+// KHANDAQ (29.11.2026): the whole ID of a contact (DESIGN-contact-ids.md), an optional field of a
+// contact, and the mark of an offer that waits for its member. Optional like the others: a store
+// without them reads as before, and an older desktop skips them.
+const QString idTailField = QStringLiteral("idTail");
+const QString waitingField = QStringLiteral("waiting");
+// KHANDAQ (SEC-08, GRP-21, docs/DESIGN-group-member-proof.md): the proof of a member. A link is kept
+// in memberContacts with confirmed; a claim in memberClaims, which a desktop of before skips, so
+// that it never shows a claim as a link. A member kept by a desktop of before (no confirmed) is
+// read as a claim kept before the proof.
+const QString confirmedField = QStringLiteral("confirmed");
+const QString acceptWaitsField = QStringLiteral("acceptWaits");
+const QString madeByExchangeField = QStringLiteral("madeByExchange");
+const QString sinceField = QStringLiteral("since");
+const QString selfKeyField = QStringLiteral("selfKey");
+const QString silentField = QStringLiteral("silent");
+const QString memberClaimsField = QStringLiteral("memberClaims");
+const QString memberDenialsField = QStringLiteral("memberDenials");
+/** The antispam and the check of a whole ID: what keepContactAddress files under the key's hash. */
+constexpr int idTailLength = toxAddressHexLength - toxKeyHexLength;
+
+// KHANDAQ (28.11.2026, review): our edits no member of a group got, by the hash of the group.
+// Optional too: a store without it reads as before, and an older desktop skips it.
+const QString groupEditsField = QStringLiteral("groupEdits");
+// KHANDAQ (inbox #50, parity with iOS 29.11): the members of groups as this device knew them, by
+// the hash of the group. Optional too: a store without it reads as before, and an older desktop
+// skips it.
+const QString knownMembersField = QStringLiteral("knownMembers");
+// KHANDAQ (GRP-19): the groups left with their history (LeftGroup).
+const QString leftGroupsField = QStringLiteral("leftGroups");
+const QString sharesKeyField = QStringLiteral("sharesKey");
+const QString nameField = QStringLiteral("name");
+const QString roleField = QStringLiteral("role");
+const QString seenField = QStringLiteral("seen");
+// KHANDAQ (inbox #137, 04.12.2026): History for new members, by the hash of the group, and the
+// serves of the device. Optional too: a store without it reads as before, and an older desktop
+// skips it.
+const QString newMemberHistoryField = QStringLiteral("newMemberHistory");
+const QString groupsField = QStringLiteral("groups");
+const QString heldField = QStringLiteral("held");
+const QString ownField = QStringLiteral("own");
+const QString joinedAtField = QStringLiteral("joinedAt");
+const QString attemptField = QStringLiteral("attempt");
+const QString attemptOverField = QStringLiteral("attemptOver");
+const QString servedField = QStringLiteral("served");
+const QString previewsField = QStringLiteral("previews");
+const QString servesField = QStringLiteral("serves");
+constexpr qint64 newMemberHourMs = 3600000;
+constexpr qint64 newMemberDayMs = 24 * newMemberHourMs;
+/** The bytes of a chat id, and of the id of a group file (msgId), which a preview keeps. */
+constexpr int newMemberIdBytes = 32;
+
+/** A role as the store writes it: a word, which does not hang on the order of GroupRole. */
+QString roleWord(GroupRole role)
+{
+    switch (role) {
+    case GroupRole::Founder:
+        return QStringLiteral("founder");
+    case GroupRole::Moderator:
+        return QStringLiteral("moderator");
+    case GroupRole::Member:
+        break;
+    case GroupRole::Observer:
+        return QStringLiteral("observer");
+    }
+    return QStringLiteral("member");
+}
+
+/** The role of a word roleWord wrote; a member for any other. */
+GroupRole roleOfWord(const QString& word)
+{
+    if (word == QLatin1String("founder")) {
+        return GroupRole::Founder;
+    }
+    if (word == QLatin1String("moderator")) {
+        return GroupRole::Moderator;
+    }
+    if (word == QLatin1String("observer")) {
+        return GroupRole::Observer;
+    }
+    return GroupRole::Member;
+}
+
+/**
+ * Whether a change waits for the contact or the group to come back: an edit, or since wave 1
+ * (30.11.2026) a deletion for everyone, which takes the place of an edit of the same message.
+ */
+bool waits(const MessageEffect& effect)
+{
+    return effect.kind == MessageEffect::Kind::Edit || effect.kind == MessageEffect::Kind::Delete;
+}
+
+/** The msgV3 hash (or file id) an edit 186 or a deletion 187 names; empty for any other packet. */
+QByteArray friendEditTarget(const QByteArray& packet)
+{
+    MessageEffect effect;
+    if (!readFriendPacket(packet, &effect) || !waits(effect)) {
+        return QByteArray();
+    }
+    return effect.anchorId;
+}
+
+/** The id (or file id) an edit 0x41 or a deletion 0x42 of a group names; empty for any other. */
+QByteArray groupEditTarget(const QByteArray& packet)
+{
+    MessageEffect effect;
+    if (!readGroupPacket(packet, &effect) || !waits(effect)) {
+        return QByteArray();
+    }
+    return effect.anchorId;
+}
+
+/**
+ * Keeps edit among edits: the newest edit of a text takes the place of one that waited, and goes
+ * last; past LocalStore::pendingEditLimit the oldest goes. False when that very edit waits.
+ */
+bool keepEdit(QVector<LocalStore::PendingEdit>& edits, const LocalStore::PendingEdit& edit)
+{
+    for (int i = 0; i < edits.size(); ++i) {
+        if (edits.at(i).wireId == edit.wireId) {
+            if (edits.at(i).packet == edit.packet) {
+                return false;
+            }
+            edits.remove(i);
+            break;
+        }
+    }
+    edits.append(edit);
+    if (edits.size() > LocalStore::pendingEditLimit) {
+        edits.remove(0, edits.size() - LocalStore::pendingEditLimit);
+    }
+    return true;
+}
+
+/** The edit of the text with that id leaves edits; false when none waited. */
+bool dropEdit(QVector<LocalStore::PendingEdit>& edits, const QByteArray& wireId)
+{
+    for (int i = 0; i < edits.size(); ++i) {
+        if (edits.at(i).wireId == wireId) {
+            edits.remove(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+/** The edits a store kept, through the same door as when they were kept (target). */
+QVector<LocalStore::PendingEdit> readEdits(const QJsonArray& kept,
+                                           QByteArray (*target)(const QByteArray&))
+{
+    QVector<LocalStore::PendingEdit> edits;
+    for (const QJsonValue value : kept) {
+        LocalStore::PendingEdit edit;
+        edit.packet =
+            QByteArray::fromHex(value.toObject().value(packetField).toString().toLatin1());
+        edit.wireId = target(edit.packet);
+        if (!edit.wireId.isEmpty() && edits.size() < LocalStore::pendingEditLimit) {
+            edits.append(edit);
+        }
+    }
+    return edits;
+}
+
+QJsonArray writeEdits(const QVector<LocalStore::PendingEdit>& edits)
+{
+    QJsonArray kept;
+    for (const LocalStore::PendingEdit& edit : edits) {
+        QJsonObject fields;
+        fields.insert(packetField, QString::fromLatin1(edit.packet.toHex()));
+        kept.append(fields);
+    }
+    return kept;
+}
 
 /** A whole Tox ID: 76 hexadecimal characters in upper case whose checksum holds. */
 bool isAddress(const QString& address)
 {
     return address.size() == toxAddressHexLength && address == address.toUpper()
            && toxIdCheckMatches(address);
+}
+
+/** KHANDAQ (29.11.2026): the antispam and check of an ID as a contact keeps them. */
+bool isIdTail(const QString& tail)
+{
+    return tail.size() == idTailLength
+           && std::all_of(tail.cbegin(), tail.cend(), [](QChar c) {
+                  return (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
+                         || (c >= QLatin1Char('A') && c <= QLatin1Char('F'));
+              });
 }
 
 /** An entry key: the hash of a conversation's key, "/", the hash of the entry. */
@@ -116,6 +353,15 @@ bool isEntryKey(const QString& key)
         }
     }
     return true;
+}
+
+/** KHANDAQ (30.11.2026): what LocalStore::hashedKey gives: 32 lower-case hexadecimal digits. */
+bool isKeyHash(const QString& text)
+{
+    return text.size() == 32 && std::all_of(text.cbegin(), text.cend(), [](QChar c) {
+               return (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
+                      || (c >= QLatin1Char('a') && c <= QLatin1Char('f'));
+           });
 }
 
 /** The hash of the conversation an entry key belongs to: what comes before its "/". */
@@ -137,25 +383,94 @@ bool dropPrefix(QHash<QString, Value>& values, QStringList& order, const QString
     }
     return order.size() != before;
 }
+
+/** KHANDAQ (01.12.2026): an offer of a member of a group in LocalStore::answeredOffers. */
+QString answeredOfferKey(const LocalStore::WaitingRequest& offer)
+{
+    return offer.groupKey + QLatin1Char(':') + offer.memberKey + QLatin1Char(':')
+           + QString::fromLatin1(offer.nonce.toHex().toUpper());
+}
+
+/** KHANDAQ (inbox #110): a pin as the store reads it; isPinned false for none. */
+PinnedMessage readPin(const QJsonObject& fields)
+{
+    return PinnedMessage{static_cast<qint64>(fields.value(dateField).toDouble(-1)),
+                         fields.value(keyField).toString().toUpper()};
+}
+
+/** A pin as the store keeps it, as the wave 1 kept its one pin. */
+QJsonObject pinFields(const PinnedMessage& pin)
+{
+    QJsonObject fields;
+    fields.insert(dateField, static_cast<double>(pin.timeMs));
+    fields.insert(keyField, pin.authorKey);
+    return fields;
+}
+
+/** KHANDAQ (inbox #137, 04.12.2026): the id of a preview as kept: 64 lower-case hex digits. */
+bool isPreviewId(const QString& text)
+{
+    return text.size() == 2 * newMemberIdBytes
+           && std::all_of(text.cbegin(), text.cend(), [](QChar c) {
+                  return (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
+                         || (c >= QLatin1Char('a') && c <= QLatin1Char('f'));
+              });
+}
+
+/** KHANDAQ (inbox #137): whether value is a setting a founder gives, Hidden or Visible. */
+bool isNewMemberSetting(int value)
+{
+    return value == NewMemberHistory::settingHidden || value == NewMemberHistory::settingVisible;
+}
+
+/** KHANDAQ (inbox #137): a setting as a store kept it; settingUnknown for anything else. */
+int newMemberSettingIn(const QJsonValue& value)
+{
+    const int kept = value.toInt(NewMemberHistory::settingUnknown);
+    return isNewMemberSetting(kept) ? kept : NewMemberHistory::settingUnknown;
+}
+
+/**
+ * KHANDAQ (inbox #137): whether a time at is within windowMs before nowMs. A time more than an
+ * hour ahead of the clock counts as none, as on Android: a clock set back does not keep a serve.
+ */
+bool isWithin(qint64 at, qint64 nowMs, qint64 windowMs)
+{
+    return at > 0 && nowMs - at < windowMs && at <= nowMs + newMemberHourMs;
+}
 } // namespace
 
 // The initialisers in the class declare these; C++11 also wants a definition once a reference binds
 // to one, as QCOMPARE's does, or a build without inlining fails to link.
-constexpr qint64 LocalStore::keepSeconds;
 constexpr int LocalStore::privateLimit;
 constexpr int LocalStore::entryLimit;
 constexpr int LocalStore::wireLimit;
+constexpr int LocalStore::confirmedLimit;
 constexpr int LocalStore::relayedLimit;
+constexpr int LocalStore::cancelledSendLimit;
 constexpr qint64 LocalStore::outgoingInviteKeepMs;
 constexpr int LocalStore::outgoingInviteLimit;
 constexpr int LocalStore::contactOfferLimit;
+constexpr int LocalStore::answeredOfferLimit;
 constexpr int LocalStore::memberContactLimit;
-constexpr int LocalStore::privateEntryLimit;
+constexpr int LocalStore::contactGroupKeyLimit;
+constexpr int LocalStore::fileReplyLimit;
+constexpr int LocalStore::pendingEditLimit;
+constexpr int LocalStore::seenStepLimit;
+constexpr int LocalStore::deliveredLimit;
+constexpr int LocalStore::knownMemberLimit;
+constexpr int LocalStore::knownMemberTotalLimit;
+constexpr qint64 LocalStore::knownSeenStepMs;
+constexpr int LocalStore::newMemberServeLimit;
+constexpr int LocalStore::newMemberServedLimit;
+constexpr int LocalStore::newMemberPreviewLimit;
+static_assert(LocalStore::newMemberPreviewLimit == NewMemberHistory::mostRows,
+              "a group keeps as many previews as a new member takes rows");
 
 bool LocalStore::PrivateLine::operator==(const PrivateLine& other) const
 {
     return groupKey == other.groupKey && peerKey == other.peerKey && ours == other.ours
-           && text == other.text && date == other.date;
+           && text == other.text && date == other.date && waiting == other.waiting;
 }
 
 bool LocalStore::WaitingRequest::fromGroup() const
@@ -179,7 +494,8 @@ bool LocalStore::ContactOffer::isNull() const
 bool LocalStore::ContactOffer::operator==(const ContactOffer& other) const
 {
     return groupKey == other.groupKey && memberKey == other.memberKey
-           && memberName == other.memberName && nonce == other.nonce && date == other.date;
+           && memberName == other.memberName && nonce == other.nonce && date == other.date
+           && waiting == other.waiting && silent == other.silent;
 }
 
 bool LocalStore::MemberContact::isNull() const
@@ -191,7 +507,16 @@ bool LocalStore::MemberContact::operator==(const MemberContact& other) const
 {
     return groupKey == other.groupKey && memberKey == other.memberKey
            && contactKey == other.contactKey && address == other.address
-           && memberName == other.memberName;
+           && memberName == other.memberName && confirmed == other.confirmed
+           && nonce == other.nonce && acceptWaits == other.acceptWaits
+           && madeByExchange == other.madeByExchange && since == other.since
+           && selfKey == other.selfKey;
+}
+
+bool LocalStore::ContactGroupKey::operator==(const ContactGroupKey& other) const
+{
+    return groupKey == other.groupKey && contactKey == other.contactKey
+           && memberKey == other.memberKey;
 }
 
 bool LocalStore::WaitingInvite::isNull() const
@@ -212,8 +537,9 @@ bool LocalStore::WaitingInvite::operator==(const WaitingInvite& other) const
 
 bool LocalStore::Contact::isEmpty() const
 {
-    return hours.isEmpty() && !muted && verifiedAt < 0 && askedAt < 0 && seenUpTo < 0
-           && readAnchor.isEmpty();
+    return mutedUntil <= 0 && sound.isEmpty() && verifiedAt < 0 && askedAt < 0
+           && seenUpTo < 0 && readAnchor.isEmpty() && pendingEdits.isEmpty() && unread <= 0
+           && idTail.isEmpty() && delivered.isEmpty();
 }
 
 QString LocalStore::hashedKey(const QString& publicKey)
@@ -226,9 +552,11 @@ QString LocalStore::hashedKey(const QString& publicKey)
 void LocalStore::load(const QByteArray& data, const QDateTime& now)
 {
     contacts.clear();
-    since.clear();
     blocked.clear();
     waitingRequests.clear();
+    answeredOffers.clear();
+    playedCircles.clear();
+    playedCircleSet.clear();
     waitingInvites.clear();
     outgoingQueue.clear();
     privateMessages.clear();
@@ -238,13 +566,34 @@ void LocalStore::load(const QByteArray& data, const QDateTime& now)
     wireOrder.clear();
     relayedKeys.clear();
     relayedOrder.clear();
+    cancelledSendKeys.clear();
+    cancelledSendOrder.clear();
+    noticeBeginKeys.clear();
+    noticeBeginOrder.clear();
+    noticeSentKeys.clear();
+    noticeSentOrder.clear();
     offers.clear();
     memberContacts.clear();
+    memberDenials.clear();
+    contactGroupKeys.clear();
     privateEntries.clear();
     privateEntryOrder.clear();
+    fileReplies.clear();
+    fileReplyOrder.clear();
+    confirmed.clear();
+    confirmedOrder.clear();
+    groupEdits.clear();
+    knownGroups.clear();
+    listedGroups.clear();
+    pins.clear();
+    newMemberGroups.clear();
+    newMemberServes.clear();
+    resumePlaces.clear();
     communityJoined = false;
     communityGone = false;
     communitySoundOn = false;
+    communityHintDone = false;
+    leftGroups.clear();
     if (data.isEmpty()) {
         return;
     }
@@ -256,17 +605,48 @@ void LocalStore::load(const QByteArray& data, const QDateTime& now)
     communityJoined = community.value(autoJoinDoneField).toBool();
     communityGone = community.value(leftField).toBool();
     communitySoundOn = community.value(soundRestoredField).toBool();
+    communityHintDone = community.value(hintSeenField).toBool();
     const QJsonObject stored = root.value(contactsField).toObject();
     for (auto it = stored.constBegin(); it != stored.constEnd(); ++it) {
         const QJsonObject fields = it.value().toObject();
+        // KHANDAQ (task 19A, 03.12.2026): the "hours" of an earlier version are left unread, so a
+        // contact kept for them alone is not kept, and the next write leaves them out.
         Contact contact;
-        for (const QJsonValue hour : fields.value(hoursField).toArray()) {
-            contact.hours.append(static_cast<qint64>(hour.toDouble()));
+        // The switch of version 1 was a mute for good; once mutedUntil is written it wins.
+        const QJsonValue until = fields.value(mutedUntilField);
+        if (until.isDouble()) {
+            contact.mutedUntil = std::max<qint64>(0, static_cast<qint64>(until.toDouble()));
+        } else if (fields.value(mutedField).toBool()) {
+            contact.mutedUntil = Sounds::mutedForever;
         }
-        contact.muted = fields.value(mutedField).toBool();
+        contact.sound = fields.value(soundField).toString();
         contact.verifiedAt = static_cast<qint64>(fields.value(verifiedField).toDouble(-1));
         contact.askedAt = static_cast<qint64>(fields.value(askedField).toDouble(-1));
         contact.seenUpTo = static_cast<qint64>(fields.value(seenUpToField).toDouble(-1));
+        // KHANDAQ (wave 1, 30.11.2026): a store of an older version has no floor: all it read
+        // stays read, without a time.
+        contact.seenFloor = fields.contains(seenFloorField)
+                                ? static_cast<qint64>(fields.value(seenFloorField).toDouble(-1))
+                                : contact.seenUpTo;
+        for (const QJsonValue value : fields.value(seenStepsField).toArray()) {
+            SeenStep step;
+            step.upTo = static_cast<qint64>(value.toObject().value(dateField).toDouble(-1));
+            step.atMs = static_cast<qint64>(value.toObject().value(atField).toDouble(-1));
+            // Through the door they came by: ever later, above the floor, up to seenUpTo.
+            const qint64 last =
+                contact.seenSteps.isEmpty() ? contact.seenFloor : contact.seenSteps.last().upTo;
+            if (step.upTo > last && step.upTo <= contact.seenUpTo
+                && contact.seenSteps.size() < seenStepLimit) {
+                contact.seenSteps.append(step);
+            }
+        }
+        for (const QJsonValue value : fields.value(deliveredField).toArray()) {
+            const qint64 timeMs = static_cast<qint64>(value.toObject().value(dateField).toDouble(-1));
+            const qint64 atMs = static_cast<qint64>(value.toObject().value(atField).toDouble(-1));
+            if (timeMs >= 0 && atMs >= 0 && contact.delivered.size() < deliveredLimit) {
+                contact.delivered.insert(timeMs, atMs);
+            }
+        }
         const QJsonObject read = fields.value(readField).toObject();
         const int anchor = read.value(anchorField).toInt();
         const QByteArray readId = QByteArray::fromHex(read.value(idField).toString().toLatin1());
@@ -277,12 +657,35 @@ void LocalStore::load(const QByteArray& data, const QDateTime& now)
             contact.readAnchor.timeMs = static_cast<qint64>(read.value(dateField).toDouble());
             contact.readPending = read.value(pendingField).toBool();
         }
+        // Through the same door as when they were kept: a packet that is no edit stays out.
+        contact.pendingEdits = readEdits(fields.value(editsField).toArray(), friendEditTarget);
+        contact.unread = std::max(0, fields.value(unreadField).toInt());
+        if (contact.unread > 0) {
+            contact.unreadSince = static_cast<qint64>(fields.value(unreadSinceField).toDouble(-1));
+        }
+        // Through the door it came by: a tail that is not 12 hexadecimal characters stays out.
+        const QString idTail = fields.value(idTailField).toString();
+        if (isIdTail(idTail)) {
+            contact.idTail = idTail;
+        }
         if (!contact.isEmpty()) {
             contacts.insert(it.key(), contact);
         }
     }
     for (const QJsonValue key : root.value(blockedField).toArray()) {
         block(key.toString());
+    }
+    for (const QJsonValue value : root.value(answeredOffersField).toArray()) {
+        const QString offer = value.toString();
+        if (!offer.isEmpty() && !answeredOffers.contains(offer)) {
+            answeredOffers.append(offer);
+        }
+    }
+    while (answeredOffers.size() > answeredOfferLimit) {
+        answeredOffers.removeFirst();
+    }
+    for (const QJsonValue value : root.value(playedCirclesField).toArray()) {
+        markCirclePlayed(QByteArray::fromHex(value.toString().toLatin1()));
     }
     // Through the same doors as when they came: a key that is not one, or is blocked, stays out.
     for (const QJsonValue value : root.value(requestsField).toArray()) {
@@ -324,6 +727,7 @@ void LocalStore::load(const QByteArray& data, const QDateTime& now)
         line.ours = fields.value(oursField).toBool();
         line.text = fields.value(textField).toString();
         line.date = static_cast<qint64>(fields.value(dateField).toDouble());
+        line.waiting = line.ours && fields.value(waitingField).toBool();
         addPrivateLine(line);
     }
     // Oldest first, through setEntryMarks: what is not a key or not marks stays out, and so does
@@ -345,6 +749,14 @@ void LocalStore::load(const QByteArray& data, const QDateTime& now)
                 }
             }
         }
+        const QJsonObject times = fields.value(reactedAtField).toObject();
+        for (auto it = times.constBegin(); it != times.constEnd(); ++it) {
+            const double time = it.value().toDouble();
+            if (!it.key().isEmpty() && time >= 1 && time <= 4294967295.0
+                && marks.reactedAt.size() < EntryMarks::maxReactionTimes) {
+                marks.reactedAt.insert(it.key(), static_cast<quint32>(time));
+            }
+        }
         setEntryMarks(fields.value(keyField).toString(), marks);
     }
     for (const QJsonValue value : root.value(wiresField).toArray()) {
@@ -358,6 +770,32 @@ void LocalStore::load(const QByteArray& data, const QDateTime& now)
             markRelayed(it.key() + QLatin1Char('/') + entry.toString());
         }
     }
+    const QJsonObject cancelledSends = root.value(cancelledSendsField).toObject();
+    for (auto it = cancelledSends.constBegin(); it != cancelledSends.constEnd(); ++it) {
+        for (const QJsonValue entry : it.value().toArray()) {
+            markSendCancelled(it.key() + QLatin1Char('/') + entry.toString());
+        }
+    }
+    for (const QJsonValue entry : root.value(noticeBeginsField).toArray()) {
+        const QString hashed = entry.toString();
+        if (!hashed.isEmpty() && !noticeBeginKeys.contains(hashed)) {
+            noticeBeginKeys.insert(hashed);
+            noticeBeginOrder.append(hashed);
+        }
+    }
+    while (noticeBeginOrder.size() > noticeBeginLimit) {
+        noticeBeginKeys.remove(noticeBeginOrder.takeFirst());
+    }
+    for (const QJsonValue entry : root.value(noticesSentField).toArray()) {
+        const QString hashed = entry.toString();
+        if (!hashed.isEmpty() && !noticeSentKeys.contains(hashed)) {
+            noticeSentKeys.insert(hashed);
+            noticeSentOrder.append(hashed);
+        }
+    }
+    while (noticeSentOrder.size() > noticeSentLimit) {
+        noticeSentKeys.remove(noticeSentOrder.takeFirst());
+    }
     for (const QJsonValue value : root.value(contactOffersField).toArray()) {
         const QJsonObject fields = value.toObject();
         ContactOffer offer;
@@ -366,17 +804,43 @@ void LocalStore::load(const QByteArray& data, const QDateTime& now)
         offer.memberName = fields.value(memberNameField).toString();
         offer.nonce = QByteArray::fromHex(fields.value(nonceField).toString().toLatin1());
         offer.date = static_cast<qint64>(fields.value(dateField).toDouble());
+        offer.waiting = fields.value(waitingField).toBool();
+        offer.silent = fields.value(silentField).toBool();
         keepContactOffer(offer, now);
     }
-    for (const QJsonValue value : root.value(memberContactsField).toArray()) {
+    // KHANDAQ (SEC-08): the links, and the claims; a member of a desktop of before is a claim.
+    for (const QString& field : {memberContactsField, memberClaimsField}) {
+        for (const QJsonValue value : root.value(field).toArray()) {
+            const QJsonObject fields = value.toObject();
+            MemberContact member;
+            member.groupKey = fields.value(groupKeyField).toString();
+            member.memberKey = fields.value(memberKeyField).toString();
+            member.contactKey = fields.value(contactField).toString();
+            member.address = fields.value(addressField).toString();
+            member.memberName = fields.value(memberNameField).toString();
+            member.confirmed =
+                field == memberContactsField && fields.value(confirmedField).toBool();
+            member.nonce =
+                QByteArray::fromHex(fields.value(nonceField).toString().toLatin1());
+            member.acceptWaits = fields.value(acceptWaitsField).toBool();
+            member.madeByExchange = fields.value(madeByExchangeField).toBool();
+            member.since = static_cast<qint64>(fields.value(sinceField).toDouble());
+            member.selfKey = fields.value(selfKeyField).toString();
+            keepMemberContact(member);
+        }
+    }
+    for (const QJsonValue value : root.value(memberDenialsField).toArray()) {
         const QJsonObject fields = value.toObject();
-        MemberContact member;
-        member.groupKey = fields.value(groupKeyField).toString();
-        member.memberKey = fields.value(memberKeyField).toString();
-        member.contactKey = fields.value(contactField).toString();
-        member.address = fields.value(addressField).toString();
-        member.memberName = fields.value(memberNameField).toString();
-        keepMemberContact(member);
+        noteMemberDenial(fields.value(groupKeyField).toString(),
+                         fields.value(memberKeyField).toString(),
+                         fields.value(contactField).toString(),
+                         static_cast<qint64>(fields.value(dateField).toDouble()));
+    }
+    for (const QJsonValue value : root.value(contactGroupKeysField).toArray()) {
+        const QJsonObject fields = value.toObject();
+        keepContactGroupKey(fields.value(groupKeyField).toString(),
+                            fields.value(contactField).toString(),
+                            fields.value(memberKeyField).toString());
     }
     for (const QJsonValue value : root.value(privateEntriesField).toArray()) {
         const QJsonObject fields = value.toObject();
@@ -386,7 +850,133 @@ void LocalStore::load(const QByteArray& data, const QDateTime& now)
         entry.ours = fields.value(oursField).toBool();
         markPrivateEntry(fields.value(keyField).toString(), entry);
     }
-    pruneHours(now);
+    for (const QJsonValue value : root.value(fileRepliesField).toArray()) {
+        const QJsonObject fields = value.toObject();
+        setFileReply(fields.value(keyField).toString(), fields.value(headField).toString());
+    }
+    // Oldest first, through setConfirmers, as the marks above.
+    for (const QJsonValue value : root.value(confirmersField).toArray()) {
+        const QJsonObject fields = value.toObject();
+        QStringList members;
+        for (const QJsonValue member : fields.value(membersField).toArray()) {
+            members.append(member.toString());
+        }
+        setConfirmers(fields.value(keyField).toString(), members);
+    }
+    const QJsonObject keptGroupEdits = root.value(groupEditsField).toObject();
+    for (auto it = keptGroupEdits.constBegin(); it != keptGroupEdits.constEnd(); ++it) {
+        const QVector<PendingEdit> edits = readEdits(it.value().toArray(), groupEditTarget);
+        if (!edits.isEmpty()) {
+            groupEdits.insert(it.key(), edits);
+        }
+    }
+    const QJsonObject keptMembers = root.value(knownMembersField).toObject();
+    for (auto it = keptMembers.constBegin(); it != keptMembers.constEnd(); ++it) {
+        QVector<KnownMember> members;
+        QSet<QString> keys;
+        for (const QJsonValue value : it.value().toArray()) {
+            const QJsonObject fields = value.toObject();
+            KnownMember member;
+            member.key = normalizedKey(fields.value(keyField).toString());
+            if (!isPublicKey(member.key) || keys.contains(member.key)
+                || members.size() >= knownMemberLimit) {
+                continue;
+            }
+            keys.insert(member.key);
+            member.name = fields.value(nameField).toString();
+            member.role = roleOfWord(fields.value(roleField).toString());
+            member.seenMs = static_cast<qint64>(fields.value(seenField).toDouble());
+            members.append(member);
+        }
+        if (!members.isEmpty()) {
+            knownGroups.insert(it.key(), members);
+        }
+    }
+    limitKnownMembers(QString());
+    for (const QJsonValue value : root.value(leftGroupsField).toArray()) {
+        const QJsonObject fields = value.toObject();
+        keepLeftGroup(fields.value(keyField).toString(), fields.value(nameField).toString(),
+                      fields.value(sharesKeyField).toBool());
+    }
+    // KHANDAQ (inbox #110): the list of each chat, and the one pin kept where an earlier version
+    // reads it, which joins the list when it is not there (ChatPins::joined).
+    const QJsonObject keptLists = root.value(pinListsField).toObject();
+    const QJsonObject keptPins = root.value(pinsField).toObject();
+    QStringList pinnedChats = keptLists.keys();
+    for (const QString& chat : keptPins.keys()) {
+        if (!keptLists.contains(chat)) {
+            pinnedChats.append(chat);
+        }
+    }
+    for (const QString& chat : pinnedChats) {
+        QVector<PinnedMessage> list;
+        for (const QJsonValue value : keptLists.value(chat).toArray()) {
+            list.append(readPin(value.toObject()));
+        }
+        list = ChatPins::joined(list, readPin(keptPins.value(chat).toObject()));
+        if (!list.isEmpty()) {
+            pins.insert(chat, list);
+        }
+    }
+    // KHANDAQ (inbox #137, 04.12.2026): through the doors they came by: a value that is no
+    // setting is none, a hash or an id of another shape stays out, and so does anything past the
+    // limits or older than a day.
+    const QJsonObject newMemberHistory = root.value(newMemberHistoryField).toObject();
+    const QJsonObject keptNewMemberGroups = newMemberHistory.value(groupsField).toObject();
+    for (auto it = keptNewMemberGroups.constBegin(); it != keptNewMemberGroups.constEnd(); ++it) {
+        if (!isKeyHash(it.key())) {
+            continue;
+        }
+        const QJsonObject fields = it.value().toObject();
+        NewMemberGroup kept;
+        kept.held = newMemberSettingIn(fields.value(heldField));
+        kept.own = newMemberSettingIn(fields.value(ownField));
+        kept.joinedAt =
+            std::max<qint64>(0, static_cast<qint64>(fields.value(joinedAtField).toDouble()));
+        kept.attemptSince =
+            std::max<qint64>(0, static_cast<qint64>(fields.value(attemptField).toDouble()));
+        kept.attemptOver = kept.attemptSince > 0 && fields.value(attemptOverField).toBool();
+        const QJsonObject members = fields.value(servedField).toObject();
+        for (auto member = members.constBegin(); member != members.constEnd(); ++member) {
+            const qint64 at = static_cast<qint64>(member.value().toDouble());
+            if (isKeyHash(member.key()) && at > 0
+                && kept.served.size() < newMemberServedLimit) {
+                kept.served.insert(member.key(), at);
+            }
+        }
+        for (const QJsonValue value : fields.value(previewsField).toArray()) {
+            const QString id = value.toString();
+            if (isPreviewId(id) && !kept.previews.contains(id)
+                && kept.previews.size() < newMemberPreviewLimit) {
+                kept.previews.append(id);
+            }
+        }
+        if (!kept.isEmpty()) {
+            newMemberGroups.insert(it.key(), kept);
+        }
+    }
+    for (const QJsonValue value : newMemberHistory.value(servesField).toArray()) {
+        const qint64 at = static_cast<qint64>(value.toDouble());
+        if (at > 0 && newMemberServes.size() < newMemberServeLimit) {
+            newMemberServes.append(at);
+        }
+    }
+    pruneNewMemberServes(now.toMSecsSinceEpoch());
+    const QJsonObject keptPlaces = root.value(resumeField).toObject();
+    for (auto it = keptPlaces.constBegin(); it != keptPlaces.constEnd(); ++it) {
+        if (!isKeyHash(it.key())) {
+            continue;
+        }
+        const QJsonObject fields = it.value().toObject();
+        Resume::Place place;
+        place.anchor = fields.value(anchorField).toString();
+        place.offset = fields.value(resumeOffsetField).toDouble();
+        place.time = static_cast<qint64>(fields.value(resumeTimeField).toDouble());
+        place.atEnd = place.anchor.isEmpty();
+        if (!place.atEnd) {
+            resumePlaces.insert(it.key(), place);
+        }
+    }
 }
 
 QByteArray LocalStore::save() const
@@ -394,12 +984,14 @@ QByteArray LocalStore::save() const
     QJsonObject stored;
     for (auto it = contacts.constBegin(); it != contacts.constEnd(); ++it) {
         QJsonObject fields;
-        QJsonArray hours;
-        for (const qint64 hour : it.value().hours) {
-            hours.append(static_cast<double>(hour));
+        // What a desktop of version 1 reads: muted for good, or not.
+        fields.insert(mutedField, it.value().mutedUntil >= Sounds::mutedForever);
+        if (it.value().mutedUntil > 0) {
+            fields.insert(mutedUntilField, static_cast<double>(it.value().mutedUntil));
         }
-        fields.insert(hoursField, hours);
-        fields.insert(mutedField, it.value().muted);
+        if (!it.value().sound.isEmpty()) {
+            fields.insert(soundField, it.value().sound);
+        }
         if (it.value().verifiedAt >= 0) {
             fields.insert(verifiedField, static_cast<double>(it.value().verifiedAt));
         }
@@ -408,6 +1000,30 @@ QByteArray LocalStore::save() const
         }
         if (it.value().seenUpTo >= 0) {
             fields.insert(seenUpToField, static_cast<double>(it.value().seenUpTo));
+            // KHANDAQ (wave 1, 30.11.2026): readAt. The floor goes always, an older version's
+            // store being the one without it.
+            fields.insert(seenFloorField, static_cast<double>(it.value().seenFloor));
+            if (!it.value().seenSteps.isEmpty()) {
+                QJsonArray steps;
+                for (const SeenStep& step : it.value().seenSteps) {
+                    QJsonObject kept;
+                    kept.insert(dateField, static_cast<double>(step.upTo));
+                    kept.insert(atField, static_cast<double>(step.atMs));
+                    steps.append(kept);
+                }
+                fields.insert(seenStepsField, steps);
+            }
+        }
+        if (!it.value().delivered.isEmpty()) {
+            QJsonArray delivered;
+            for (auto at = it.value().delivered.constBegin(); at != it.value().delivered.constEnd();
+                 ++at) {
+                QJsonObject kept;
+                kept.insert(dateField, static_cast<double>(at.key()));
+                kept.insert(atField, static_cast<double>(at.value()));
+                delivered.append(kept);
+            }
+            fields.insert(deliveredField, delivered);
         }
         const SeenAnchor& anchor = it.value().readAnchor;
         if (!anchor.isEmpty()) {
@@ -418,6 +1034,18 @@ QByteArray LocalStore::save() const
             read.insert(dateField, static_cast<double>(anchor.timeMs));
             read.insert(pendingField, it.value().readPending);
             fields.insert(readField, read);
+        }
+        if (!it.value().pendingEdits.isEmpty()) {
+            fields.insert(editsField, writeEdits(it.value().pendingEdits));
+        }
+        if (it.value().unread > 0) {
+            fields.insert(unreadField, it.value().unread);
+            if (it.value().unreadSince >= 0) {
+                fields.insert(unreadSinceField, static_cast<double>(it.value().unreadSince));
+            }
+        }
+        if (!it.value().idTail.isEmpty()) {
+            fields.insert(idTailField, it.value().idTail);
         }
         stored.insert(it.key(), fields);
     }
@@ -445,6 +1073,12 @@ QByteArray LocalStore::save() const
             requests.append(fields);
         }
         root.insert(requestsField, requests);
+    }
+    if (!answeredOffers.isEmpty()) {
+        root.insert(answeredOffersField, QJsonArray::fromStringList(answeredOffers));
+    }
+    if (!playedCircles.isEmpty()) {
+        root.insert(playedCirclesField, QJsonArray::fromStringList(playedCircles));
     }
     if (!waitingInvites.isEmpty()) {
         QJsonArray invites;
@@ -478,6 +1112,10 @@ QByteArray LocalStore::save() const
             fields.insert(oursField, line.ours);
             fields.insert(textField, line.text);
             fields.insert(dateField, static_cast<double>(line.date));
+            // KHANDAQ (UX-1, 03.12.2026, #110): only on one that waits; a build before it skips it.
+            if (line.waiting) {
+                fields.insert(waitingField, true);
+            }
             lines.append(fields);
         }
         root.insert(privateField, lines);
@@ -500,6 +1138,14 @@ QByteArray LocalStore::save() const
                     reactions.append(parts);
                 }
                 fields.insert(reactionsField, reactions);
+            }
+            if (!marks.reactedAt.isEmpty()) {
+                QJsonObject times;
+                for (auto it = marks.reactedAt.constBegin(); it != marks.reactedAt.constEnd();
+                     ++it) {
+                    times.insert(it.key(), static_cast<double>(it.value()));
+                }
+                fields.insert(reactedAtField, times);
             }
             entryList.append(fields);
         }
@@ -526,6 +1172,23 @@ QByteArray LocalStore::save() const
         }
         root.insert(relayedField, relayed);
     }
+    if (!cancelledSendOrder.isEmpty()) {
+        QJsonObject cancelledSends;
+        for (auto it = cancelledSendOrder.constBegin(); it != cancelledSendOrder.constEnd(); ++it) {
+            QJsonArray entryList;
+            for (const QString& entryKey : it.value()) {
+                entryList.append(entryKey.mid(it.key().size() + 1));
+            }
+            cancelledSends.insert(it.key(), entryList);
+        }
+        root.insert(cancelledSendsField, cancelledSends);
+    }
+    if (!noticeBeginOrder.isEmpty()) {
+        root.insert(noticeBeginsField, QJsonArray::fromStringList(noticeBeginOrder));
+    }
+    if (!noticeSentOrder.isEmpty()) {
+        root.insert(noticesSentField, QJsonArray::fromStringList(noticeSentOrder));
+    }
     if (!offers.isEmpty()) {
         QJsonArray offerList;
         for (const ContactOffer& offer : offers) {
@@ -535,12 +1198,19 @@ QByteArray LocalStore::save() const
             fields.insert(memberNameField, offer.memberName);
             fields.insert(nonceField, QString::fromLatin1(offer.nonce.toHex()));
             fields.insert(dateField, static_cast<double>(offer.date));
+            if (offer.waiting) {
+                fields.insert(waitingField, true);
+            }
+            if (offer.silent) {
+                fields.insert(silentField, true);
+            }
             offerList.append(fields);
         }
         root.insert(contactOffersField, offerList);
     }
     if (!memberContacts.isEmpty()) {
         QJsonArray memberList;
+        QJsonArray claimList;
         for (const MemberContact& member : memberContacts) {
             QJsonObject fields;
             fields.insert(groupKeyField, member.groupKey);
@@ -550,9 +1220,55 @@ QByteArray LocalStore::save() const
                 fields.insert(addressField, member.address);
             }
             fields.insert(memberNameField, member.memberName);
-            memberList.append(fields);
+            if (member.confirmed) {
+                fields.insert(confirmedField, true);
+            }
+            if (!member.nonce.isEmpty()) {
+                fields.insert(nonceField, QString::fromLatin1(member.nonce.toHex()));
+            }
+            if (member.acceptWaits) {
+                fields.insert(acceptWaitsField, true);
+            }
+            if (member.madeByExchange) {
+                fields.insert(madeByExchangeField, true);
+            }
+            if (member.since > 0) {
+                fields.insert(sinceField, static_cast<double>(member.since));
+            }
+            if (!member.selfKey.isEmpty()) {
+                fields.insert(selfKeyField, member.selfKey);
+            }
+            (member.confirmed ? memberList : claimList).append(fields);
         }
-        root.insert(memberContactsField, memberList);
+        if (!memberList.isEmpty()) {
+            root.insert(memberContactsField, memberList);
+        }
+        if (!claimList.isEmpty()) {
+            root.insert(memberClaimsField, claimList);
+        }
+    }
+    if (!memberDenials.isEmpty()) {
+        QJsonArray denialList;
+        for (const MemberDenial& denial : memberDenials) {
+            QJsonObject fields;
+            fields.insert(groupKeyField, denial.groupKey);
+            fields.insert(memberKeyField, denial.memberKey);
+            fields.insert(contactField, denial.contactKey);
+            fields.insert(dateField, static_cast<double>(denial.at));
+            denialList.append(fields);
+        }
+        root.insert(memberDenialsField, denialList);
+    }
+    if (!contactGroupKeys.isEmpty()) {
+        QJsonArray keyList;
+        for (const ContactGroupKey& kept : contactGroupKeys) {
+            QJsonObject fields;
+            fields.insert(groupKeyField, kept.groupKey);
+            fields.insert(contactField, kept.contactKey);
+            fields.insert(memberKeyField, kept.memberKey);
+            keyList.append(fields);
+        }
+        root.insert(contactGroupKeysField, keyList);
     }
     if (!privateEntryOrder.isEmpty()) {
         QJsonArray entryList;
@@ -567,12 +1283,144 @@ QByteArray LocalStore::save() const
         }
         root.insert(privateEntriesField, entryList);
     }
-    if (communityJoined || communityGone || communitySoundOn) {
+    if (!fileReplyOrder.isEmpty()) {
+        QJsonArray replyList;
+        for (const QString& key : fileReplyOrder) {
+            QJsonObject fields;
+            fields.insert(keyField, key);
+            fields.insert(headField, fileReplies.value(key));
+            replyList.append(fields);
+        }
+        root.insert(fileRepliesField, replyList);
+    }
+    if (!confirmedOrder.isEmpty()) {
+        QJsonArray confirmedList;
+        for (const QString& key : confirmedOrder) {
+            QJsonObject fields;
+            fields.insert(keyField, key);
+            fields.insert(membersField, QJsonArray::fromStringList(confirmed.value(key)));
+            confirmedList.append(fields);
+        }
+        root.insert(confirmersField, confirmedList);
+    }
+    if (!groupEdits.isEmpty()) {
+        QJsonObject kept;
+        for (auto it = groupEdits.constBegin(); it != groupEdits.constEnd(); ++it) {
+            kept.insert(it.key(), writeEdits(it.value()));
+        }
+        root.insert(groupEditsField, kept);
+    }
+    if (!knownGroups.isEmpty()) {
+        QJsonObject kept;
+        for (auto it = knownGroups.constBegin(); it != knownGroups.constEnd(); ++it) {
+            QJsonArray members;
+            for (const KnownMember& member : it.value()) {
+                QJsonObject fields;
+                fields.insert(keyField, member.key);
+                if (!member.name.isEmpty()) {
+                    fields.insert(nameField, member.name);
+                }
+                fields.insert(roleField, roleWord(member.role));
+                fields.insert(seenField, static_cast<double>(member.seenMs));
+                members.append(fields);
+            }
+            kept.insert(it.key(), members);
+        }
+        root.insert(knownMembersField, kept);
+    }
+    if (!leftGroups.isEmpty()) {
+        QJsonArray left;
+        for (const LeftGroup& group : leftGroups) {
+            QJsonObject fields;
+            fields.insert(keyField, group.groupKey);
+            fields.insert(nameField, group.name);
+            fields.insert(sharesKeyField, group.sharesKey);
+            left.append(fields);
+        }
+        root.insert(leftGroupsField, left);
+    }
+    if (!pins.isEmpty()) {
+        // KHANDAQ (inbox #110): the latest pin of each chat where an earlier version reads its one.
+        QJsonObject latest;
+        QJsonObject lists;
+        for (auto it = pins.constBegin(); it != pins.constEnd(); ++it) {
+            QJsonArray list;
+            for (const PinnedMessage& pin : it.value()) {
+                list.append(pinFields(pin));
+            }
+            lists.insert(it.key(), list);
+            latest.insert(it.key(), pinFields(ChatPins::oldSlotOf(it.value())));
+        }
+        root.insert(pinsField, latest);
+        root.insert(pinListsField, lists);
+    }
+    // KHANDAQ (inbox #137, 04.12.2026): only what is known: an unknown setting, no join, no
+    // attempt write nothing.
+    if (!newMemberGroups.isEmpty() || !newMemberServes.isEmpty()) {
+        QJsonObject newMemberHistory;
+        QJsonObject keptGroups;
+        for (auto it = newMemberGroups.constBegin(); it != newMemberGroups.constEnd(); ++it) {
+            QJsonObject fields;
+            if (isNewMemberSetting(it->held)) {
+                fields.insert(heldField, it->held);
+            }
+            if (isNewMemberSetting(it->own)) {
+                fields.insert(ownField, it->own);
+            }
+            if (it->joinedAt > 0) {
+                fields.insert(joinedAtField, static_cast<double>(it->joinedAt));
+            }
+            if (it->attemptSince > 0) {
+                fields.insert(attemptField, static_cast<double>(it->attemptSince));
+                if (it->attemptOver) {
+                    fields.insert(attemptOverField, true);
+                }
+            }
+            if (!it->served.isEmpty()) {
+                QJsonObject members;
+                for (auto member = it->served.constBegin(); member != it->served.constEnd();
+                     ++member) {
+                    members.insert(member.key(), static_cast<double>(member.value()));
+                }
+                fields.insert(servedField, members);
+            }
+            if (!it->previews.isEmpty()) {
+                fields.insert(previewsField, QJsonArray::fromStringList(it->previews));
+            }
+            keptGroups.insert(it.key(), fields);
+        }
+        if (!keptGroups.isEmpty()) {
+            newMemberHistory.insert(groupsField, keptGroups);
+        }
+        if (!newMemberServes.isEmpty()) {
+            QJsonArray times;
+            for (const qint64 at : newMemberServes) {
+                times.append(static_cast<double>(at));
+            }
+            newMemberHistory.insert(servesField, times);
+        }
+        root.insert(newMemberHistoryField, newMemberHistory);
+    }
+    if (!resumePlaces.isEmpty()) {
+        QJsonObject places;
+        for (auto it = resumePlaces.constBegin(); it != resumePlaces.constEnd(); ++it) {
+            QJsonObject fields;
+            fields.insert(anchorField, it.value().anchor);
+            fields.insert(resumeOffsetField, it.value().offset);
+            fields.insert(resumeTimeField, static_cast<double>(it.value().time));
+            places.insert(it.key(), fields);
+        }
+        root.insert(resumeField, places);
+    }
+    if (communityJoined || communityGone || communitySoundOn || communityHintDone) {
         QJsonObject community;
         community.insert(autoJoinDoneField, communityJoined);
         community.insert(leftField, communityGone);
         if (communitySoundOn) {
             community.insert(soundRestoredField, true);
+        }
+        if (communityHintDone) {
+            community.insert(hintSeenField, true);
         }
         root.insert(communityField, community);
     }
@@ -588,68 +1436,47 @@ void LocalStore::store(const QString& key, const Contact& contact)
     }
 }
 
-bool LocalStore::markOnline(const QString& publicKey, const QDateTime& at)
-{
-    const QString key = hashedKey(publicKey);
-    const qint64 start = hourStart(at);
-    Contact contact = contacts.value(key);
-    if (contact.hours.contains(start)) {
-        return false;
-    }
-    const qint64 oldest = at.toSecsSinceEpoch() - keepSeconds;
-    contact.hours.erase(std::remove_if(contact.hours.begin(), contact.hours.end(),
-                                       [oldest](qint64 hour) { return hour < oldest; }),
-                        contact.hours.end());
-    contact.hours.append(start);
-    store(key, contact);
-    return true;
-}
-
-QSet<qint64> LocalStore::hours(const QString& publicKey) const
-{
-    const QVector<qint64> list = contacts.value(hashedKey(publicKey)).hours;
-    // A loop rather than the range constructor, which Qt 5.12 lacks.
-    QSet<qint64> set;
-    set.reserve(list.size());
-    for (const qint64 hour : list) {
-        set.insert(hour);
-    }
-    return set;
-}
-
-bool LocalStore::noteConnected(const QString& publicKey, const QDateTime& at)
-{
-    const QString key = hashedKey(publicKey);
-    if (since.contains(key)) {
-        return false;
-    }
-    since.insert(key, at);
-    return true;
-}
-
-bool LocalStore::noteDisconnected(const QString& publicKey)
-{
-    return since.remove(hashedKey(publicKey)) > 0;
-}
-
-QDateTime LocalStore::onlineSince(const QString& publicKey) const
-{
-    return since.value(hashedKey(publicKey));
-}
-
 bool LocalStore::isMuted(const QString& publicKey) const
 {
-    return contacts.value(hashedKey(publicKey)).muted;
+    return mutedUntil(publicKey) >= Sounds::mutedForever;
 }
 
 bool LocalStore::setMuted(bool muted, const QString& publicKey)
 {
+    return setMutedUntil(muted ? Sounds::mutedForever : 0, publicKey);
+}
+
+qint64 LocalStore::mutedUntil(const QString& publicKey) const
+{
+    return contacts.value(hashedKey(publicKey)).mutedUntil;
+}
+
+QString LocalStore::chatSound(const QString& publicKey) const
+{
+    return contacts.value(hashedKey(publicKey)).sound;
+}
+
+bool LocalStore::setChatSound(const QString& sound, const QString& publicKey)
+{
     const QString key = hashedKey(publicKey);
     Contact contact = contacts.value(key);
-    if (contact.muted == muted) {
+    if (contact.sound == sound) {
         return false;
     }
-    contact.muted = muted;
+    contact.sound = sound;
+    store(key, contact);
+    return true;
+}
+
+bool LocalStore::setMutedUntil(qint64 until, const QString& publicKey)
+{
+    const QString key = hashedKey(publicKey);
+    Contact contact = contacts.value(key);
+    const qint64 kept = std::max<qint64>(0, until);
+    if (contact.mutedUntil == kept) {
+        return false;
+    }
+    contact.mutedUntil = kept;
     store(key, contact);
     return true;
 }
@@ -658,6 +1485,48 @@ QDateTime LocalStore::verifiedAt(const QString& publicKey) const
 {
     const qint64 at = contacts.value(hashedKey(publicKey)).verifiedAt;
     return at < 0 ? QDateTime() : QDateTime::fromMSecsSinceEpoch(at);
+}
+
+int LocalStore::unreadCount(const QString& publicKey) const
+{
+    return contacts.value(hashedKey(publicKey)).unread;
+}
+
+QDateTime LocalStore::unreadSince(const QString& publicKey) const
+{
+    const Contact contact = contacts.value(hashedKey(publicKey));
+    return contact.unread > 0 && contact.unreadSince >= 0
+               ? QDateTime::fromMSecsSinceEpoch(contact.unreadSince)
+               : QDateTime();
+}
+
+bool LocalStore::setUnread(const QString& publicKey, int count, const QDateTime& firstAt)
+{
+    const QString key = hashedKey(publicKey);
+    Contact contact = contacts.value(key);
+    const int unread = std::max(0, count);
+    const qint64 at = unread > 0 && firstAt.isValid() ? firstAt.toMSecsSinceEpoch() : -1;
+    if (contact.unread == unread && contact.unreadSince == at) {
+        return false;
+    }
+    contact.unread = unread;
+    contact.unreadSince = at;
+    store(key, contact);
+    return true;
+}
+
+bool LocalStore::dropUnreadAt(const QString& publicKey, qint64 messageMs, qint64 slackMs)
+{
+    const int count = unreadCount(publicKey);
+    if (count <= 0) {
+        return false;
+    }
+    // One that came before the first unread one was read already.
+    const QDateTime since = unreadSince(publicKey);
+    if (since.isValid() && messageMs < since.toMSecsSinceEpoch() - slackMs) {
+        return false;
+    }
+    return setUnread(publicKey, count - 1, since);
 }
 
 bool LocalStore::setVerified(const QDateTime& at, const QString& publicKey)
@@ -673,10 +1542,51 @@ bool LocalStore::setVerified(const QDateTime& at, const QString& publicKey)
     return true;
 }
 
+QString LocalStore::contactAddress(const QString& publicKey) const
+{
+    const QString key = normalizedKey(publicKey);
+    if (!isPublicKey(key)) {
+        return QString();
+    }
+    const QString tail = contacts.value(hashedKey(key)).idTail;
+    if (!tail.isEmpty() && isAddress(key + tail)) {
+        return key + tail;
+    }
+    // A contact made through a group before the IDs were kept: the ID of their offer or accept,
+    // once the contact confirmed the member (SEC-08): the ID of a claim is only what it says.
+    for (auto it = memberContacts.crbegin(); it != memberContacts.crend(); ++it) {
+        if (it->confirmed && it->contactKey == key && !it->address.isEmpty()) {
+            return it->address;
+        }
+    }
+    return QString();
+}
+
+bool LocalStore::keepContactAddress(const QString& address)
+{
+    const QString kept = normalizedKey(address);
+    if (!isAddress(kept)) {
+        return false;
+    }
+    const QString key = hashedKey(kept.left(toxKeyHexLength));
+    Contact contact = contacts.value(key);
+    const QString tail = kept.mid(toxKeyHexLength);
+    if (contact.idTail == tail) {
+        return false;
+    }
+    contact.idTail = tail;
+    store(key, contact);
+    return true;
+}
+
 bool LocalStore::forget(const QString& publicKey)
 {
+    return forgetKey(publicKey, false);
+}
+
+bool LocalStore::forgetKey(const QString& publicKey, bool keepLinks)
+{
     const QString key = hashedKey(publicKey);
-    since.remove(key);
     bool changed = contacts.remove(key) > 0;
     const QString inviter = normalizedKey(publicKey);
     const int before = waitingInvites.size();
@@ -695,7 +1605,10 @@ bool LocalStore::forget(const QString& publicKey)
                                        }),
                         outgoingQueue.end());
     changed = changed || outgoingQueue.size() != outgoingBefore;
-    // Our offers in a group left, and the members a removed contact or a left group stood for.
+    // Our offers in a group left, and the members a left group stood for. The members a removed
+    // contact was met as stay, as on iOS and Android: every screen shows one only while the key is
+    // a contact, so the member is a member only until the same key is a contact again. Their whole
+    // ID goes with the contact (contactAddress); the next exchange or request brings it again.
     const int offersBefore = offers.size();
     offers.erase(std::remove_if(offers.begin(), offers.end(),
                                 [&inviter](const ContactOffer& offer) {
@@ -703,19 +1616,58 @@ bool LocalStore::forget(const QString& publicKey)
                                 }),
                  offers.end());
     changed = changed || offers.size() != offersBefore;
+    // KHANDAQ (SEC-08, section 3): the claims of a removed contact go with them; a link stays.
+    // KHANDAQ (GRP-21, section 7): so do the links of a group left with its history (keepLinks).
     const int membersBefore = memberContacts.size();
     memberContacts.erase(std::remove_if(memberContacts.begin(), memberContacts.end(),
-                                        [&inviter](const MemberContact& member) {
-                                            return member.groupKey == inviter
-                                                   || member.contactKey == inviter;
+                                        [&inviter, keepLinks](const MemberContact& member) {
+                                            return (member.groupKey == inviter
+                                                    && !(keepLinks && member.confirmed))
+                                                   || (!member.confirmed
+                                                       && member.contactKey == inviter);
                                         }),
                          memberContacts.end());
     changed = changed || memberContacts.size() != membersBefore;
+    const int denialsBefore = memberDenials.size();
+    memberDenials.erase(std::remove_if(memberDenials.begin(), memberDenials.end(),
+                                       [&inviter](const MemberDenial& denial) {
+                                           return denial.groupKey == inviter
+                                                  || denial.contactKey == inviter;
+                                       }),
+                        memberDenials.end());
+    changed = changed || memberDenials.size() != denialsBefore;
+    for (MemberContact& member : memberContacts) {
+        if (member.contactKey == inviter && !member.address.isEmpty()) {
+            member.address.clear();
+            changed = true;
+        }
+    }
+    // KHANDAQ (29.11.2026, inbox #70): and the keys a removed contact or the members of a group
+    // left told us.
+    const int keysBefore = contactGroupKeys.size();
+    contactGroupKeys.erase(std::remove_if(contactGroupKeys.begin(), contactGroupKeys.end(),
+                                          [&inviter](const ContactGroupKey& kept) {
+                                              return kept.groupKey == inviter
+                                                     || kept.contactKey == inviter;
+                                          }),
+                           contactGroupKeys.end());
+    changed = changed || contactGroupKeys.size() != keysBefore;
     // The marks of the conversation go with it; dropPrefix runs for every list in any case.
     const QString conversation = entryKeyPrefix(publicKey);
     changed = dropPrefix(entries, entryOrder, conversation) || changed;
     changed = dropPrefix(wires, wireOrder, conversation) || changed;
-    changed = dropPrefix(privateEntries, privateEntryOrder, conversation) || changed;
+    // KHANDAQ (29.11.2026, P0): not the marks of private entries, which go with the history of the
+    // group (forgetPrivateEntries): a group left keeps its history unless asked to remove it, and an
+    // entry of it without its mark was shown as a message of the group after a join again.
+    changed = dropPrefix(fileReplies, fileReplyOrder, conversation) || changed;
+    changed = dropPrefix(confirmed, confirmedOrder, conversation) || changed;
+    changed = groupEdits.remove(key) > 0 || changed;
+    // KHANDAQ (wave 1, 30.11.2026): the pins of its chat, a contact's or a group's.
+    changed = pins.remove(hashedKey(QStringLiteral("f:") + publicKey)) > 0 || changed;
+    changed = pins.remove(hashedKey(QStringLiteral("c:") + publicKey)) > 0 || changed;
+    // KHANDAQ (inbox #123): and the reading place of its chat.
+    changed = resumePlaces.remove(hashedKey(QStringLiteral("f:") + publicKey)) > 0 || changed;
+    changed = resumePlaces.remove(hashedKey(QStringLiteral("c:") + publicKey)) > 0 || changed;
     for (const QString& entryKey : relayedOrder.take(key)) {
         changed = relayedKeys.remove(entryKey) || changed;
     }
@@ -727,7 +1679,7 @@ qint64 LocalStore::seenUpTo(const QString& publicKey) const
     return contacts.value(hashedKey(publicKey)).seenUpTo;
 }
 
-bool LocalStore::raiseSeenUpTo(const QString& publicKey, qint64 timeMs)
+bool LocalStore::raiseSeenUpTo(const QString& publicKey, qint64 timeMs, qint64 atMs)
 {
     const QString key = hashedKey(publicKey);
     Contact contact = contacts.value(key);
@@ -735,8 +1687,121 @@ bool LocalStore::raiseSeenUpTo(const QString& publicKey, qint64 timeMs)
         return false;
     }
     contact.seenUpTo = timeMs;
+    SeenStep step;
+    step.upTo = timeMs;
+    step.atMs = atMs < 0 ? -1 : atMs;
+    contact.seenSteps.append(step);
+    if (contact.seenSteps.size() > seenStepLimit) {
+        // What the oldest receipts covered stays read, without its time.
+        const int gone = contact.seenSteps.size() - seenStepLimit;
+        contact.seenFloor = contact.seenSteps.at(gone - 1).upTo;
+        contact.seenSteps.remove(0, gone);
+    }
+    // A message read says so: its delivery is not needed any more.
+    while (!contact.delivered.isEmpty() && contact.delivered.firstKey() <= timeMs) {
+        contact.delivered.erase(contact.delivered.begin());
+    }
     store(key, contact);
     return true;
+}
+
+qint64 LocalStore::readAt(const QString& publicKey, qint64 timeMs) const
+{
+    const auto found = contacts.constFind(hashedKey(publicKey));
+    if (found == contacts.constEnd() || timeMs > found->seenUpTo || timeMs <= found->seenFloor) {
+        return -1;
+    }
+    for (const SeenStep& step : found->seenSteps) {
+        if (timeMs <= step.upTo) {
+            return step.atMs;
+        }
+    }
+    return -1;
+}
+
+bool LocalStore::noteDelivered(const QString& publicKey, qint64 timeMs, qint64 atMs)
+{
+    const QString key = hashedKey(publicKey);
+    Contact contact = contacts.value(key);
+    if (timeMs < 0 || atMs < 0 || contact.delivered.contains(timeMs)) {
+        return false;
+    }
+    contact.delivered.insert(timeMs, atMs);
+    while (contact.delivered.size() > deliveredLimit) {
+        contact.delivered.erase(contact.delivered.begin());
+    }
+    store(key, contact);
+    return true;
+}
+
+qint64 LocalStore::deliveredAt(const QString& publicKey, qint64 timeMs) const
+{
+    return contacts.value(hashedKey(publicKey)).delivered.value(timeMs, -1);
+}
+
+bool LocalStore::pinMessage(const QString& chatId, const PinnedMessage& pin)
+{
+    ChatPins chat;
+    chat.take(pinnedMessages(chatId));
+    return !chatId.isEmpty() && chat.pin(pin) && setPinnedMessages(chatId, chat.list());
+}
+
+QVector<PinnedMessage> LocalStore::pinnedMessages(const QString& chatId) const
+{
+    return chatId.isEmpty() ? QVector<PinnedMessage>() : pins.value(hashedKey(chatId));
+}
+
+PinnedMessage LocalStore::pinnedMessage(const QString& chatId) const
+{
+    return ChatPins::oldSlotOf(pinnedMessages(chatId));
+}
+
+bool LocalStore::setPinnedMessages(const QString& chatId, const QVector<PinnedMessage>& list)
+{
+    if (chatId.isEmpty()) {
+        return false;
+    }
+    const QString key = hashedKey(chatId);
+    const QVector<PinnedMessage> kept = ChatPins::joined(list, PinnedMessage());
+    if (pins.value(key) == kept) {
+        return false;
+    }
+    if (kept.isEmpty()) {
+        pins.remove(key);
+    } else {
+        pins.insert(key, kept);
+    }
+    return true;
+}
+
+Resume::Place LocalStore::resumePlace(const QString& chatId) const
+{
+    return chatId.isEmpty() ? Resume::Place() : resumePlaces.value(hashedKey(chatId));
+}
+
+bool LocalStore::setResumePlace(const QString& chatId, const Resume::Place& place)
+{
+    if (chatId.isEmpty()) {
+        return false;
+    }
+    const QString key = hashedKey(chatId);
+    if (place.atEnd || place.anchor.isEmpty()) {
+        return resumePlaces.remove(key) > 0;
+    }
+    const auto found = resumePlaces.constFind(key);
+    if (found != resumePlaces.constEnd() && found->anchor == place.anchor && found->offset == place.offset
+        && found->time == place.time) {
+        return false;
+    }
+    resumePlaces.insert(key, place);
+    return true;
+}
+
+bool LocalStore::unpinMessage(const QString& chatId, const PinnedMessage& pin)
+{
+    ChatPins chat;
+    chat.take(pinnedMessages(chatId));
+    return chat.unpin(pin) && setPinnedMessages(chatId, chat.list());
 }
 
 SeenAnchor LocalStore::readAnchor(const QString& publicKey) const
@@ -779,24 +1844,265 @@ bool LocalStore::noteReadSent(const QString& publicKey, const SeenAnchor& anchor
     return true;
 }
 
-bool LocalStore::pruneHours(const QDateTime& now)
+QVector<LocalStore::PendingEdit> LocalStore::pendingEdits(const QString& publicKey) const
 {
-    const qint64 oldest = now.toSecsSinceEpoch() - keepSeconds;
-    bool changed = false;
-    for (auto it = contacts.begin(); it != contacts.end();) {
-        QVector<qint64>& hours = it.value().hours;
-        const int before = hours.size();
-        hours.erase(std::remove_if(hours.begin(), hours.end(),
-                                   [oldest](qint64 hour) { return hour < oldest; }),
-                    hours.end());
-        changed = changed || hours.size() != before;
-        if (it.value().isEmpty()) {
-            it = contacts.erase(it);
-        } else {
-            ++it;
+    return contacts.value(hashedKey(publicKey)).pendingEdits;
+}
+
+bool LocalStore::keepPendingEdit(const QString& publicKey, const QByteArray& packet)
+{
+    PendingEdit edit;
+    edit.wireId = friendEditTarget(packet);
+    edit.packet = packet;
+    if (edit.wireId.isEmpty()) {
+        return false;
+    }
+    const QString key = hashedKey(publicKey);
+    Contact contact = contacts.value(key);
+    if (!keepEdit(contact.pendingEdits, edit)) {
+        return false;
+    }
+    store(key, contact);
+    return true;
+}
+
+bool LocalStore::dropPendingEdit(const QString& publicKey, const QByteArray& wireId)
+{
+    const QString key = hashedKey(publicKey);
+    Contact contact = contacts.value(key);
+    if (!dropEdit(contact.pendingEdits, wireId)) {
+        return false;
+    }
+    store(key, contact);
+    return true;
+}
+
+QVector<LocalStore::PendingEdit> LocalStore::pendingGroupEdits(const QString& groupKey) const
+{
+    return groupEdits.value(hashedKey(groupKey));
+}
+
+bool LocalStore::keepPendingGroupEdit(const QString& groupKey, const QByteArray& packet)
+{
+    PendingEdit edit;
+    edit.wireId = groupEditTarget(packet);
+    edit.packet = packet;
+    return !edit.wireId.isEmpty() && keepEdit(groupEdits[hashedKey(groupKey)], edit);
+}
+
+bool LocalStore::dropPendingGroupEdit(const QString& groupKey, const QByteArray& wireId)
+{
+    const QString key = hashedKey(groupKey);
+    auto it = groupEdits.find(key);
+    if (it == groupEdits.end() || !dropEdit(it.value(), wireId)) {
+        return false;
+    }
+    if (it.value().isEmpty()) {
+        groupEdits.erase(it);
+    }
+    return true;
+}
+
+QVector<KnownMember> LocalStore::knownMembers(const QString& groupKey) const
+{
+    const QString group = hashedKey(groupKey);
+    QVector<KnownMember> members = knownGroups.value(group);
+    const QHash<QString, qint64> seen = listedGroups.value(group).seen;
+    for (KnownMember& member : members) {
+        member.seenMs = seen.value(member.key, member.seenMs);
+    }
+    return members;
+}
+
+QString LocalStore::knownMemberName(const QString& groupKey, const QString& memberKey) const
+{
+    const auto group = knownGroups.constFind(hashedKey(groupKey));
+    if (group == knownGroups.constEnd()) {
+        return QString();
+    }
+    const QString key = normalizedKey(memberKey);
+    for (const KnownMember& member : group.value()) {
+        if (member.key == key) {
+            return member.name;
         }
     }
-    return changed;
+    return QString();
+}
+
+bool LocalStore::rememberMembers(const QString& groupKey, const QVector<KnownMember>& listed,
+                                 const QString& selfKey, qint64 nowMs)
+{
+    return rememberMembers(groupKey, listed, QStringList{selfKey}, nowMs);
+}
+
+bool LocalStore::rememberMembers(const QString& groupKey, const QVector<KnownMember>& listed,
+                                 const QStringList& ownKeys, qint64 nowMs)
+{
+    const QString group = hashedKey(groupKey);
+    QSet<QString> own;
+    for (const QString& ownKey : ownKeys) {
+        own.insert(normalizedKey(ownKey));
+    }
+    const QVector<KnownMember> before = knownGroups.value(group);
+    QVector<KnownMember> kept;
+    for (const KnownMember& member : before) {
+        if (!own.contains(member.key)) {
+            kept.append(member);
+        }
+    }
+    QHash<QString, int> at;
+    for (int i = 0; i < kept.size(); ++i) {
+        at.insert(kept.at(i).key, i);
+    }
+    // Who stays first over the limit: 0 kept before and listed now, 1 listed now and new here, 2
+    // not listed now.
+    constexpr int listedBefore = 0;
+    constexpr int listedNew = 1;
+    constexpr int unlisted = 2;
+    QVector<int> rank(kept.size(), unlisted);
+    QSet<QString> listedNow;
+    for (const KnownMember& one : listed) {
+        const QString key = normalizedKey(one.key);
+        if (!isPublicKey(key) || own.contains(key)) {
+            continue;
+        }
+        listedNow.insert(key);
+        const auto found = at.constFind(key);
+        if (found == at.constEnd()) {
+            KnownMember added;
+            added.key = key;
+            added.name = one.name.trimmed().isEmpty() ? QString() : one.name;
+            added.role = one.role;
+            added.seenMs = nowMs;
+            at.insert(key, kept.size());
+            kept.append(added);
+            rank.append(listedNew);
+            continue;
+        }
+        const int index = found.value();
+        if (rank.at(index) != unlisted) {
+            // Listed twice: the first stands.
+            continue;
+        }
+        rank[index] = listedBefore;
+        KnownMember& known = kept[index];
+        if (!one.name.trimmed().isEmpty()) {
+            known.name = one.name;
+        }
+        known.role = one.role;
+    }
+    // KHANDAQ (inbox #105): those listed at the last call were in the group until now.
+    Listed& last = listedGroups[group];
+    const QSet<QString> here = listedNow + last.keys;
+    last.keys = listedNow;
+    for (KnownMember& known : kept) {
+        if (!here.contains(known.key)) {
+            continue;
+        }
+        last.seen.insert(known.key, nowMs);
+        if (nowMs - known.seenMs >= knownSeenStepMs || nowMs < known.seenMs) {
+            known.seenMs = nowMs;
+        }
+    }
+    if (kept.size() > knownMemberLimit) {
+        QVector<int> order;
+        for (int i = 0; i < kept.size(); ++i) {
+            order.append(i);
+        }
+        std::stable_sort(order.begin(), order.end(), [&kept, &rank](int left, int right) {
+            if (rank.at(left) != rank.at(right)) {
+                return rank.at(left) < rank.at(right);
+            }
+            return kept.at(left).seenMs > kept.at(right).seenMs;
+        });
+        QVector<bool> stays(kept.size(), false);
+        for (int i = 0; i < knownMemberLimit; ++i) {
+            stays[order.at(i)] = true;
+        }
+        QVector<KnownMember> limited;
+        for (int i = 0; i < kept.size(); ++i) {
+            if (stays.at(i)) {
+                limited.append(kept.at(i));
+            }
+        }
+        kept = limited;
+    }
+    if (kept == before) {
+        return false;
+    }
+    if (kept.isEmpty()) {
+        knownGroups.remove(group);
+    } else {
+        knownGroups.insert(group, kept);
+    }
+    limitKnownMembers(group);
+    return true;
+}
+
+bool LocalStore::forgetMember(const QString& groupKey, const QString& memberKey)
+{
+    const QString key = normalizedKey(memberKey);
+    const auto it = knownGroups.find(hashedKey(groupKey));
+    if (key.isEmpty() || it == knownGroups.end()) {
+        return false;
+    }
+    QVector<KnownMember>& members = it.value();
+    const int before = members.size();
+    members.erase(std::remove_if(members.begin(), members.end(),
+                                 [&key](const KnownMember& member) { return member.key == key; }),
+                  members.end());
+    if (members.size() == before) {
+        return false;
+    }
+    if (members.isEmpty()) {
+        knownGroups.erase(it);
+    }
+    return true;
+}
+
+void LocalStore::limitKnownMembers(const QString& keptGroup)
+{
+    int total = 0;
+    for (const QVector<KnownMember>& members : knownGroups) {
+        total += members.size();
+    }
+    if (total <= knownMemberTotalLimit) {
+        return;
+    }
+    struct Seen
+    {
+        qint64 ms;
+        QString group;
+        QString key;
+    };
+    QVector<Seen> others;
+    for (auto it = knownGroups.constBegin(); it != knownGroups.constEnd(); ++it) {
+        if (it.key() == keptGroup) {
+            continue;
+        }
+        for (const KnownMember& member : it.value()) {
+            others.append(Seen{member.seenMs, it.key(), member.key});
+        }
+    }
+    std::stable_sort(others.begin(), others.end(),
+                     [](const Seen& left, const Seen& right) { return left.ms < right.ms; });
+    QHash<QString, QSet<QString>> going;
+    const int excess = std::min(total - knownMemberTotalLimit, others.size());
+    for (int i = 0; i < excess; ++i) {
+        going[others.at(i).group].insert(others.at(i).key);
+    }
+    for (auto it = going.constBegin(); it != going.constEnd(); ++it) {
+        const QSet<QString>& keys = it.value();
+        QVector<KnownMember>& members = knownGroups[it.key()];
+        members.erase(std::remove_if(members.begin(), members.end(),
+                                     [&keys](const KnownMember& member) {
+                                         return keys.contains(member.key);
+                                     }),
+                      members.end());
+        if (members.isEmpty()) {
+            knownGroups.remove(it.key());
+        }
+    }
 }
 
 QString LocalStore::normalizedKey(const QString& publicKey)
@@ -880,6 +2186,11 @@ bool LocalStore::acceptRequest(const QString& publicKey)
     Contact contact = contacts.value(hashed);
     contact.askedAt = waiting->date;
     store(hashed, contact);
+    // KHANDAQ (01.12.2026): a copy of an offer accepted shows no request again, also once the
+    // contact is removed.
+    if (waiting->fromGroup()) {
+        keepAnsweredOffer(*waiting);
+    }
     return removeRequest(key);
 }
 
@@ -927,6 +2238,11 @@ bool LocalStore::addGroupRequest(const WaitingRequest& offer, const QDateTime& a
         || !isPublicKey(request.memberKey)
         || request.nonce.size() != static_cast<int>(groupContactNonceSize)
         || blocked.contains(request.publicKey)) {
+        return false;
+    }
+    // KHANDAQ (01.12.2026): an offer answered here, declined or accepted, waits for no answer
+    // again: toxcore may hand a copy of it over later, after a restart too.
+    if (answeredOffers.contains(answeredOfferKey(request))) {
         return false;
     }
     const auto same = std::find_if(waitingRequests.begin(), waitingRequests.end(),
@@ -1009,9 +2325,11 @@ LocalStore::ContactOffer LocalStore::takeContactOffer(const QByteArray& nonce,
         if (offer.nonce != nonce) {
             continue;
         }
-        // No two offers share a nonce (keepContactOffer): this one went to someone else.
+        // No two offers share a nonce (keepContactOffer): this one went to someone else. One that
+        // waits has not gone at all, so nothing answers it.
         if ((!groupKey.isEmpty() && offer.groupKey != normalizedKey(groupKey))
-            || (!memberKey.isEmpty() && offer.memberKey != normalizedKey(memberKey))) {
+            || (!memberKey.isEmpty() && offer.memberKey != normalizedKey(memberKey))
+            || offer.waiting) {
             return ContactOffer();
         }
         return offers.takeAt(i);
@@ -1029,8 +2347,51 @@ bool LocalStore::pruneContactOffers(const QDateTime& now)
     return offers.size() != before;
 }
 
+LocalStore::ContactOffer LocalStore::waitingOffer(const QString& groupKey,
+                                                 const QString& memberKey) const
+{
+    const QString group = normalizedKey(groupKey);
+    const QString member = normalizedKey(memberKey);
+    for (const ContactOffer& offer : offers) {
+        if (offer.waiting && offer.groupKey == group && offer.memberKey == member) {
+            return offer;
+        }
+    }
+    return ContactOffer();
+}
+
 LocalStore::MemberContact LocalStore::memberContact(const QString& groupKey,
                                                     const QString& memberKey) const
+{
+    const MemberContact kept = memberRecord(groupKey, memberKey);
+    return kept.confirmed ? kept : MemberContact();
+}
+
+LocalStore::MemberContact LocalStore::memberOfContact(const QString& contactKey) const
+{
+    const QString key = normalizedKey(contactKey);
+    for (auto it = memberContacts.crbegin(); it != memberContacts.crend(); ++it) {
+        if (it->confirmed && it->contactKey == key) {
+            return *it;
+        }
+    }
+    return MemberContact();
+}
+
+QVector<LocalStore::MemberContact> LocalStore::membersOfContact(const QString& contactKey) const
+{
+    const QString key = normalizedKey(contactKey);
+    QVector<MemberContact> members;
+    for (auto it = memberContacts.crbegin(); it != memberContacts.crend(); ++it) {
+        if (it->confirmed && it->contactKey == key) {
+            members.append(*it);
+        }
+    }
+    return members;
+}
+
+LocalStore::MemberContact LocalStore::memberRecord(const QString& groupKey,
+                                                   const QString& memberKey) const
 {
     const QString group = normalizedKey(groupKey);
     const QString member = normalizedKey(memberKey);
@@ -1042,7 +2403,118 @@ LocalStore::MemberContact LocalStore::memberContact(const QString& groupKey,
     return MemberContact();
 }
 
-LocalStore::MemberContact LocalStore::memberOfContact(const QString& contactKey) const
+QVector<LocalStore::MemberContact> LocalStore::claimsOfContact(const QString& contactKey) const
+{
+    const QString key = normalizedKey(contactKey);
+    QVector<MemberContact> claims;
+    for (const MemberContact& kept : memberContacts) {
+        if (!kept.confirmed && kept.contactKey == key) {
+            claims.append(kept);
+        }
+    }
+    return claims;
+}
+
+QVector<LocalStore::MemberContact> LocalStore::linksOfGroup(const QString& groupKey) const
+{
+    const QString group = normalizedKey(groupKey);
+    QVector<MemberContact> links;
+    for (const MemberContact& kept : memberContacts) {
+        if (kept.confirmed && kept.groupKey == group) {
+            links.append(kept);
+        }
+    }
+    return links;
+}
+
+bool LocalStore::confirmClaim(const QString& groupKey, const QString& memberKey,
+                              const QString& contactKey, const QString& selfKey)
+{
+    const QString group = normalizedKey(groupKey);
+    const QString member = normalizedKey(memberKey);
+    const QString contact = normalizedKey(contactKey);
+    for (MemberContact& kept : memberContacts) {
+        if (kept.groupKey == group && kept.memberKey == member && kept.contactKey == contact
+            && !kept.confirmed) {
+            kept.confirmed = true;
+            kept.selfKey = normalizedKey(selfKey);
+            kept.madeByExchange = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LocalStore::dropClaim(const QString& groupKey, const QString& memberKey)
+{
+    const QString group = normalizedKey(groupKey);
+    const QString member = normalizedKey(memberKey);
+    const int before = memberContacts.size();
+    memberContacts.erase(std::remove_if(memberContacts.begin(), memberContacts.end(),
+                                        [&group, &member](const MemberContact& kept) {
+                                            return !kept.confirmed && kept.groupKey == group
+                                                   && kept.memberKey == member;
+                                        }),
+                         memberContacts.end());
+    return memberContacts.size() != before;
+}
+
+bool LocalStore::setAcceptWaits(const QString& groupKey, const QString& memberKey, bool waits)
+{
+    const QString group = normalizedKey(groupKey);
+    const QString member = normalizedKey(memberKey);
+    for (MemberContact& kept : memberContacts) {
+        if (kept.groupKey == group && kept.memberKey == member) {
+            if (kept.acceptWaits == waits) {
+                return false;
+            }
+            kept.acceptWaits = waits;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LocalStore::setLinkSelfKey(const QString& groupKey, const QString& memberKey,
+                                const QString& selfKey)
+{
+    const QString group = normalizedKey(groupKey);
+    const QString member = normalizedKey(memberKey);
+    const QString key = normalizedKey(selfKey);
+    for (MemberContact& kept : memberContacts) {
+        if (kept.confirmed && kept.groupKey == group && kept.memberKey == member) {
+            if (kept.selfKey == key) {
+                return false;
+            }
+            kept.selfKey = key;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LocalStore::pruneClaims(qint64 nowMs)
+{
+    bool changed = false;
+    const int before = memberContacts.size();
+    memberContacts.erase(std::remove_if(memberContacts.begin(), memberContacts.end(),
+                                        [nowMs](const MemberContact& kept) {
+                                            return !kept.confirmed && kept.since > 0
+                                                   && nowMs - kept.since
+                                                          >= MemberProof::claimKeepMs;
+                                        }),
+                         memberContacts.end());
+    changed = memberContacts.size() != before;
+    for (MemberContact& kept : memberContacts) {
+        if (kept.acceptWaits && kept.since > 0 && nowMs - kept.since >= MemberProof::claimKeepMs) {
+            kept.acceptWaits = false;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+LocalStore::MemberContact LocalStore::memberRecordOfContact(const QString& contactKey) const
 {
     const QString key = normalizedKey(contactKey);
     for (auto it = memberContacts.crbegin(); it != memberContacts.crend(); ++it) {
@@ -1051,6 +2523,46 @@ LocalStore::MemberContact LocalStore::memberOfContact(const QString& contactKey)
         }
     }
     return MemberContact();
+}
+
+bool LocalStore::noteMemberDenial(const QString& groupKey, const QString& memberKey,
+                                  const QString& contactKey, qint64 nowMs)
+{
+    MemberDenial denial;
+    denial.groupKey = normalizedKey(groupKey);
+    denial.memberKey = normalizedKey(memberKey);
+    denial.contactKey = normalizedKey(contactKey);
+    denial.at = nowMs;
+    if (!isPublicKey(denial.groupKey) || !isPublicKey(denial.memberKey)
+        || !isPublicKey(denial.contactKey) || nowMs <= 0) {
+        return false;
+    }
+    memberDenials.erase(std::remove_if(memberDenials.begin(), memberDenials.end(),
+                                       [&denial](const MemberDenial& earlier) {
+                                           return earlier.groupKey == denial.groupKey
+                                                  && earlier.memberKey == denial.memberKey
+                                                  && earlier.contactKey == denial.contactKey;
+                                       }),
+                        memberDenials.end());
+    memberDenials.append(denial);
+    while (memberDenials.size() > memberDenialLimit) {
+        memberDenials.removeFirst();
+    }
+    return true;
+}
+
+qint64 LocalStore::memberDeniedMsAgo(const QString& groupKey, const QString& memberKey,
+                                     const QString& contactKey, qint64 nowMs) const
+{
+    const QString group = normalizedKey(groupKey);
+    const QString member = normalizedKey(memberKey);
+    const QString contact = normalizedKey(contactKey);
+    for (const MemberDenial& denial : memberDenials) {
+        if (denial.groupKey == group && denial.memberKey == member && denial.contactKey == contact) {
+            return std::max<qint64>(0, nowMs - denial.at);
+        }
+    }
+    return -1;
 }
 
 bool LocalStore::keepMemberContact(const MemberContact& member)
@@ -1078,6 +2590,19 @@ bool LocalStore::keepMemberContact(const MemberContact& member)
         if (kept.memberName.isEmpty()) {
             kept.memberName = same->memberName;
         }
+        // KHANDAQ (SEC-08): a claim of the contact the member is linked to already leaves the
+        // link a link.
+        if (same->confirmed && !kept.confirmed && same->contactKey == kept.contactKey) {
+            kept.confirmed = true;
+            kept.selfKey = same->selfKey;
+            kept.madeByExchange = false;
+            if (kept.nonce.isEmpty()) {
+                kept.nonce = same->nonce;
+            }
+            if (kept.since == 0) {
+                kept.since = same->since;
+            }
+        }
         if (*same == kept) {
             return false;
         }
@@ -1088,6 +2613,66 @@ bool LocalStore::keepMemberContact(const MemberContact& member)
         memberContacts.removeFirst();
     }
     return true;
+}
+
+QString LocalStore::contactGroupKey(const QString& groupKey, const QString& contactKey) const
+{
+    const QString group = normalizedKey(groupKey);
+    const QString contact = normalizedKey(contactKey);
+    for (const ContactGroupKey& kept : contactGroupKeys) {
+        if (kept.groupKey == group && kept.contactKey == contact) {
+            return kept.memberKey;
+        }
+    }
+    return QString();
+}
+
+bool LocalStore::keepContactGroupKey(const QString& groupKey, const QString& contactKey,
+                                     const QString& memberKey)
+{
+    ContactGroupKey kept;
+    kept.groupKey = normalizedKey(groupKey);
+    kept.contactKey = normalizedKey(contactKey);
+    kept.memberKey = normalizedKey(memberKey);
+    if (!isPublicKey(kept.groupKey) || !isPublicKey(kept.contactKey)
+        || !isPublicKey(kept.memberKey)) {
+        return false;
+    }
+    const auto same = std::find_if(contactGroupKeys.begin(), contactGroupKeys.end(),
+                                   [&kept](const ContactGroupKey& earlier) {
+                                       return earlier.groupKey == kept.groupKey
+                                              && earlier.contactKey == kept.contactKey;
+                                   });
+    if (same != contactGroupKeys.end()) {
+        if (*same == kept) {
+            return false;
+        }
+        contactGroupKeys.erase(same);
+    }
+    contactGroupKeys.append(kept);
+    while (contactGroupKeys.size() > contactGroupKeyLimit) {
+        contactGroupKeys.removeFirst();
+    }
+    return true;
+}
+
+bool LocalStore::declineRequest(const QString& publicKey)
+{
+    const WaitingRequest waiting = request(publicKey);
+    if (waiting.fromGroup()) {
+        keepAnsweredOffer(waiting);
+    }
+    return removeRequest(publicKey);
+}
+
+void LocalStore::keepAnsweredOffer(const WaitingRequest& offer)
+{
+    const QString key = answeredOfferKey(offer);
+    answeredOffers.removeAll(key);
+    answeredOffers.append(key);
+    while (answeredOffers.size() > answeredOfferLimit) {
+        answeredOffers.removeFirst();
+    }
 }
 
 bool LocalStore::removeRequest(const QString& publicKey)
@@ -1229,11 +2814,23 @@ QVector<LocalStore::PrivateLine> LocalStore::privateLines(const QString& groupKe
     return lines;
 }
 
+QVector<LocalStore::PrivateLine> LocalStore::privateLinesSince(qint64 sinceMs) const
+{
+    QVector<PrivateLine> lines;
+    for (const PrivateLine& line : privateMessages) {
+        if (line.date >= sinceMs) {
+            lines.append(line);
+        }
+    }
+    return lines;
+}
+
 bool LocalStore::addPrivateLine(const PrivateLine& line)
 {
     PrivateLine kept = line;
     kept.groupKey = normalizedKey(line.groupKey);
     kept.peerKey = normalizedKey(line.peerKey);
+    kept.waiting = line.ours && line.waiting;
     if (!isPublicKey(kept.groupKey) || !isPublicKey(kept.peerKey) || kept.text.isEmpty()) {
         return false;
     }
@@ -1254,7 +2851,112 @@ bool LocalStore::addPrivateLine(const PrivateLine& line)
     return true;
 }
 
-bool LocalStore::forgetGroup(const QString& groupKey)
+QVector<LocalStore::PrivateLine> LocalStore::waitingPrivateLines(const QString& groupKey) const
+{
+    const QString group = normalizedKey(groupKey);
+    QVector<PrivateLine> lines;
+    for (const PrivateLine& line : privateMessages) {
+        if (line.waiting && line.groupKey == group) {
+            lines.append(line);
+        }
+    }
+    return lines;
+}
+
+bool LocalStore::privateLineWent(const PrivateLine& line)
+{
+    PrivateLine wanted = line;
+    wanted.groupKey = normalizedKey(line.groupKey);
+    wanted.peerKey = normalizedKey(line.peerKey);
+    wanted.waiting = true;
+    for (PrivateLine& kept : privateMessages) {
+        if (kept == wanted) {
+            kept.waiting = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LocalStore::removePrivateLine(const QString& groupKey, const QString& peerKey, bool ours,
+                                   const QString& text, qint64 nearMs)
+{
+    const QString group = normalizedKey(groupKey);
+    const QString peer = normalizedKey(peerKey);
+    constexpr qint64 nearWithoutText = 5000;
+    int found = -1;
+    qint64 nearest = 0;
+    for (int i = 0; i < privateMessages.size(); ++i) {
+        const PrivateLine& line = privateMessages.at(i);
+        if (line.groupKey != group || line.peerKey != peer || line.ours != ours) {
+            continue;
+        }
+        const qint64 off = std::abs(line.date - nearMs);
+        if (text.isEmpty() ? off > nearWithoutText : line.text != text) {
+            continue;
+        }
+        if (found < 0 || off < nearest) {
+            found = i;
+            nearest = off;
+        }
+    }
+    if (found < 0) {
+        return false;
+    }
+    privateMessages.removeAt(found);
+    return true;
+}
+
+bool LocalStore::LeftGroup::operator==(const LeftGroup& other) const
+{
+    return groupKey == other.groupKey && name == other.name && sharesKey == other.sharesKey;
+}
+
+bool LocalStore::keepLeftGroup(const QString& groupKey, const QString& name, bool sharesKey)
+{
+    LeftGroup kept;
+    kept.groupKey = normalizedKey(groupKey);
+    if (!isPublicKey(kept.groupKey)) {
+        return false;
+    }
+    kept.name = name;
+    kept.sharesKey = sharesKey;
+    for (LeftGroup& group : leftGroups) {
+        if (group.groupKey == kept.groupKey) {
+            if (group == kept) {
+                return false;
+            }
+            group = kept;
+            return true;
+        }
+    }
+    leftGroups.append(kept);
+    return true;
+}
+
+bool LocalStore::forgetLeftGroup(const QString& groupKey)
+{
+    const QString key = normalizedKey(groupKey);
+    const int before = leftGroups.size();
+    leftGroups.erase(std::remove_if(leftGroups.begin(), leftGroups.end(),
+                                    [&key](const LeftGroup& group) { return group.groupKey == key; }),
+                     leftGroups.end());
+    return leftGroups.size() != before;
+}
+
+bool LocalStore::isLeftGroup(const QString& groupKey) const
+{
+    const QString key = normalizedKey(groupKey);
+    return std::any_of(leftGroups.cbegin(), leftGroups.cend(),
+                       [&key](const LeftGroup& group) { return group.groupKey == key; });
+}
+
+QVector<LocalStore::LeftGroup> LocalStore::leftGroupList() const
+{
+    return leftGroups;
+}
+
+bool LocalStore::forgetGroup(const QString& groupKey, bool keepMembers)
 {
     const QString group = normalizedKey(groupKey);
     const int before = privateMessages.size();
@@ -1264,7 +2966,15 @@ bool LocalStore::forgetGroup(const QString& groupKey)
                                          }),
                           privateMessages.end());
     const bool changed = privateMessages.size() != before;
-    return forget(group) || changed;
+    // KHANDAQ (inbox #50): and the members known in it, unless its history stays (GRP-19).
+    const bool membersGone = !keepMembers && knownGroups.remove(hashedKey(group)) > 0;
+    listedGroups.remove(hashedKey(group));
+    // KHANDAQ (inbox #137, 04.12.2026): and what History for new members kept of it: the setting
+    // heard, the choice, the join and its attempt, the members served, the previews. A join again
+    // is new again (rule 8).
+    const bool newMemberGone =
+        forgetNewMemberHistory(QByteArray::fromHex(group.toLatin1()));
+    return forgetKey(group, keepMembers) || changed || membersGone || newMemberGone;
 }
 
 EntryMarks LocalStore::entryMarks(const QString& entryKey) const
@@ -1339,6 +3049,78 @@ bool LocalStore::markRelayed(const QString& entryKey)
     return true;
 }
 
+bool LocalStore::isSendCancelled(const QString& entryKey) const
+{
+    return cancelledSendKeys.contains(entryKey);
+}
+
+bool LocalStore::markSendCancelled(const QString& entryKey)
+{
+    if (!isEntryKey(entryKey) || cancelledSendKeys.contains(entryKey)) {
+        return false;
+    }
+    QStringList& order = cancelledSendOrder[conversationOf(entryKey)];
+    order.append(entryKey);
+    cancelledSendKeys.insert(entryKey);
+    while (order.size() > cancelledSendLimit) {
+        cancelledSendKeys.remove(order.takeFirst());
+    }
+    return true;
+}
+
+bool LocalStore::hasNoticeBegin(const QString& noticeKey) const
+{
+    return noticeBeginKeys.contains(hashedKey(noticeKey));
+}
+
+bool LocalStore::markNoticeBegin(const QString& noticeKey)
+{
+    const QString hashed = hashedKey(noticeKey);
+    if (noticeBeginKeys.contains(hashed)) {
+        return false;
+    }
+    noticeBeginKeys.insert(hashed);
+    noticeBeginOrder.append(hashed);
+    while (noticeBeginOrder.size() > noticeBeginLimit) {
+        noticeBeginKeys.remove(noticeBeginOrder.takeFirst());
+    }
+    return true;
+}
+
+bool LocalStore::hasNoticeSent(const QString& fileKey) const
+{
+    return noticeSentKeys.contains(hashedKey(fileKey));
+}
+
+bool LocalStore::markNoticeSent(const QString& fileKey)
+{
+    const QString hashed = hashedKey(fileKey);
+    if (noticeSentKeys.contains(hashed)) {
+        return false;
+    }
+    noticeSentKeys.insert(hashed);
+    noticeSentOrder.append(hashed);
+    while (noticeSentOrder.size() > noticeSentLimit) {
+        noticeSentKeys.remove(noticeSentOrder.takeFirst());
+    }
+    return true;
+}
+
+bool LocalStore::clearSendCancelled(const QString& entryKey)
+{
+    if (!cancelledSendKeys.remove(entryKey)) {
+        return false;
+    }
+    const auto order = cancelledSendOrder.find(conversationOf(entryKey));
+    if (order != cancelledSendOrder.end()) {
+        order->removeAll(entryKey);
+        if (order->isEmpty()) {
+            cancelledSendOrder.erase(order);
+        }
+    }
+    return true;
+}
+
 PrivateEntry LocalStore::privateEntry(const QString& entryKey) const
 {
     return privateEntries.value(entryKey);
@@ -1357,8 +3139,115 @@ bool LocalStore::markPrivateEntry(const QString& entryKey, const PrivateEntry& e
     privateEntryOrder.removeOne(entryKey);
     privateEntryOrder.append(entryKey);
     privateEntries.insert(entryKey, kept);
-    while (privateEntryOrder.size() > privateEntryLimit) {
-        privateEntries.remove(privateEntryOrder.takeFirst());
+    // KHANDAQ (29.11.2026, P0): no limit drops a mark: the oldest went past 4096, and their entries
+    // were shown as messages of the group.
+    return true;
+}
+
+bool LocalStore::forgetPrivateEntries(const QString& groupKey)
+{
+    const QString group = normalizedKey(groupKey);
+    if (!isPublicKey(group)) {
+        return false;
+    }
+    return dropPrefix(privateEntries, privateEntryOrder, entryKeyPrefix(group));
+}
+
+bool LocalStore::forgetGroupHistory(const QString& groupKey)
+{
+    const QString group = normalizedKey(groupKey);
+    if (!isPublicKey(group)) {
+        return false;
+    }
+    const int linesBefore = privateMessages.size();
+    privateMessages.erase(std::remove_if(privateMessages.begin(), privateMessages.end(),
+                                         [&group](const PrivateLine& line) {
+                                             return line.groupKey == group;
+                                         }),
+                          privateMessages.end());
+    bool changed = privateMessages.size() != linesBefore;
+    const QString conversation = entryKeyPrefix(group);
+    changed = dropPrefix(entries, entryOrder, conversation) || changed;
+    changed = dropPrefix(wires, wireOrder, conversation) || changed;
+    changed = dropPrefix(privateEntries, privateEntryOrder, conversation) || changed;
+    changed = dropPrefix(fileReplies, fileReplyOrder, conversation) || changed;
+    changed = dropPrefix(confirmed, confirmedOrder, conversation) || changed;
+    const QString key = hashedKey(group);
+    changed = groupEdits.remove(key) > 0 || changed;
+    changed = pins.remove(hashedKey(QStringLiteral("c:") + group)) > 0 || changed;
+    changed = resumePlaces.remove(hashedKey(QStringLiteral("c:") + group)) > 0 || changed;
+    for (const QString& entryKey : relayedOrder.take(key)) {
+        changed = relayedKeys.remove(entryKey) || changed;
+    }
+    for (const QString& entryKey : cancelledSendOrder.take(key)) {
+        changed = cancelledSendKeys.remove(entryKey) || changed;
+    }
+    // KHANDAQ (inbox #137, 04.12.2026): the marks of its previews go with the rows they marked.
+    const auto newMember = newMemberGroups.find(key);
+    if (newMember != newMemberGroups.end() && !newMember->previews.isEmpty()) {
+        newMember->previews.clear();
+        changed = true;
+        if (newMember->isEmpty()) {
+            newMemberGroups.erase(newMember);
+        }
+    }
+    return changed;
+}
+
+QString LocalStore::fileReply(const QString& entryKey) const
+{
+    return fileReplies.value(entryKey);
+}
+
+bool LocalStore::setFileReply(const QString& entryKey, const QString& head)
+{
+    if (!isEntryKey(entryKey)) {
+        return false;
+    }
+    if (head.isEmpty()) {
+        fileReplyOrder.removeOne(entryKey);
+        return fileReplies.remove(entryKey) > 0;
+    }
+    if (!isFileReplyHead(head) || fileReplies.value(entryKey) == head) {
+        return false;
+    }
+    fileReplyOrder.removeOne(entryKey);
+    fileReplyOrder.append(entryKey);
+    fileReplies.insert(entryKey, head);
+    while (fileReplyOrder.size() > fileReplyLimit) {
+        fileReplies.remove(fileReplyOrder.takeFirst());
+    }
+    return true;
+}
+
+QStringList LocalStore::confirmers(const QString& entryKey) const
+{
+    return confirmed.value(entryKey);
+}
+
+bool LocalStore::setConfirmers(const QString& entryKey, const QStringList& members)
+{
+    if (!isEntryKey(entryKey)) {
+        return false;
+    }
+    QStringList kept;
+    for (const QString& member : members) {
+        if (isKeyHash(member)) {
+            countConfirmer(&kept, member);
+        }
+    }
+    if (kept.isEmpty()) {
+        confirmedOrder.removeOne(entryKey);
+        return confirmed.remove(entryKey) > 0;
+    }
+    if (confirmed.value(entryKey) == kept) {
+        return false;
+    }
+    confirmedOrder.removeOne(entryKey);
+    confirmedOrder.append(entryKey);
+    confirmed.insert(entryKey, kept);
+    while (confirmedOrder.size() > confirmedLimit) {
+        confirmed.remove(confirmedOrder.takeFirst());
     }
     return true;
 }
@@ -1366,16 +3255,31 @@ bool LocalStore::markPrivateEntry(const QString& entryKey, const PrivateEntry& e
 bool LocalStore::forgetEntries()
 {
     const bool changed = !entryOrder.isEmpty() || !wireOrder.isEmpty() || !relayedKeys.isEmpty()
-                         || !privateEntryOrder.isEmpty();
+                         || !cancelledSendKeys.isEmpty()
+                         || !privateEntryOrder.isEmpty() || !fileReplyOrder.isEmpty()
+                         || !confirmedOrder.isEmpty();
     entries.clear();
     entryOrder.clear();
     wires.clear();
     wireOrder.clear();
     relayedKeys.clear();
     relayedOrder.clear();
+    cancelledSendKeys.clear();
+    cancelledSendOrder.clear();
     privateEntries.clear();
     privateEntryOrder.clear();
-    return changed;
+    fileReplies.clear();
+    fileReplyOrder.clear();
+    confirmed.clear();
+    confirmedOrder.clear();
+    // KHANDAQ (inbox #137, 04.12.2026): and the marks of the previews.
+    bool previewsGone = false;
+    for (auto it = newMemberGroups.begin(); it != newMemberGroups.end();) {
+        previewsGone = previewsGone || !it->previews.isEmpty();
+        it->previews.clear();
+        it = it->isEmpty() ? newMemberGroups.erase(it) : std::next(it);
+    }
+    return changed || previewsGone;
 }
 
 bool LocalStore::communityAutoJoinDone() const
@@ -1412,6 +3316,243 @@ bool LocalStore::setCommunitySoundRestored()
     const bool changed = !communitySoundOn;
     communitySoundOn = true;
     return changed;
+}
+
+bool LocalStore::communityHintSeen() const
+{
+    return communityHintDone;
+}
+
+bool LocalStore::setCommunityHintSeen()
+{
+    const bool changed = !communityHintDone;
+    communityHintDone = true;
+    return changed;
+}
+
+bool LocalStore::NewMemberGroup::isEmpty() const
+{
+    return held == NewMemberHistory::settingUnknown && own == NewMemberHistory::settingUnknown
+           && joinedAt <= 0 && attemptSince <= 0 && served.isEmpty() && previews.isEmpty();
+}
+
+QString LocalStore::newMemberGroupKey(const QByteArray& chatId)
+{
+    return chatId.size() == newMemberIdBytes ? hashedKey(QString::fromLatin1(chatId.toHex()))
+                                           : QString();
+}
+
+int LocalStore::newMemberHistoryHeld(const QByteArray& chatId) const
+{
+    if (Community::isCommunity(chatId)) {
+        return NewMemberHistory::settingVisible;
+    }
+    const auto found = newMemberGroups.constFind(newMemberGroupKey(chatId));
+    return found == newMemberGroups.constEnd() ? NewMemberHistory::settingUnknown : found->held;
+}
+
+bool LocalStore::holdNewMemberHistory(const QByteArray& chatId, int value)
+{
+    const QString key = newMemberGroupKey(chatId);
+    if (key.isEmpty() || Community::isCommunity(chatId) || !isNewMemberSetting(value)
+        || newMemberGroups.value(key).held == value) {
+        return false;
+    }
+    newMemberGroups[key].held = value;
+    return true;
+}
+
+int LocalStore::newMemberHistoryOwn(const QByteArray& chatId) const
+{
+    const auto found = newMemberGroups.constFind(newMemberGroupKey(chatId));
+    return found == newMemberGroups.constEnd() ? NewMemberHistory::settingUnknown : found->own;
+}
+
+bool LocalStore::chooseNewMemberHistory(const QByteArray& chatId, bool visible)
+{
+    const QString key = newMemberGroupKey(chatId);
+    if (key.isEmpty() || Community::isCommunity(chatId)) {
+        return false;
+    }
+    const int value = visible ? NewMemberHistory::settingVisible : NewMemberHistory::settingHidden;
+    NewMemberGroup& kept = newMemberGroups[key];
+    const bool changed = kept.own != value || kept.held != value;
+    kept.own = value;
+    kept.held = value;
+    return changed;
+}
+
+bool LocalStore::newMemberHistoryJoined(const QByteArray& chatId, qint64 nowMs, bool newMember)
+{
+    const QString key = newMemberGroupKey(chatId);
+    if (key.isEmpty() || nowMs <= 0) {
+        return false;
+    }
+    NewMemberGroup& kept = newMemberGroups[key];
+    const qint64 attemptSince = newMember ? nowMs : 0;
+    const bool changed =
+        kept.joinedAt != nowMs || kept.attemptSince != attemptSince || kept.attemptOver;
+    kept.joinedAt = nowMs;
+    kept.attemptSince = attemptSince;
+    kept.attemptOver = false;
+    return changed;
+}
+
+qint64 LocalStore::newMemberHistoryJoinedAt(const QByteArray& chatId) const
+{
+    return newMemberGroups.value(newMemberGroupKey(chatId)).joinedAt;
+}
+
+qint64 LocalStore::newMemberHistoryAttemptSince(const QByteArray& chatId) const
+{
+    const NewMemberGroup kept = newMemberGroups.value(newMemberGroupKey(chatId));
+    return kept.attemptOver ? 0 : kept.attemptSince;
+}
+
+bool LocalStore::isNewMemberHistoryAttemptOver(const QByteArray& chatId) const
+{
+    return newMemberGroups.value(newMemberGroupKey(chatId)).attemptOver;
+}
+
+bool LocalStore::newMemberHistoryAttemptOver(const QByteArray& chatId)
+{
+    const auto found = newMemberGroups.find(newMemberGroupKey(chatId));
+    if (found == newMemberGroups.end() || found->attemptSince <= 0 || found->attemptOver) {
+        return false;
+    }
+    found->attemptOver = true;
+    return true;
+}
+
+bool LocalStore::newMemberHistoryServed(const QByteArray& chatId, const QString& memberKey,
+                                        qint64 nowMs)
+{
+    const QString key = newMemberGroupKey(chatId);
+    const QString member = normalizedKey(memberKey);
+    if (key.isEmpty() || !isPublicKey(member) || nowMs <= 0) {
+        return false;
+    }
+    pruneNewMemberServes(nowMs);
+    newMemberServes.append(nowMs);
+    if (newMemberServes.size() > newMemberServeLimit) {
+        newMemberServes.remove(0, newMemberServes.size() - newMemberServeLimit);
+    }
+    QHash<QString, qint64>& served = newMemberGroups[key].served;
+    served.insert(hashedKey(member), nowMs);
+    while (served.size() > newMemberServedLimit) {
+        auto oldest = served.begin();
+        for (auto it = served.begin(); it != served.end(); ++it) {
+            if (it.value() < oldest.value()) {
+                oldest = it;
+            }
+        }
+        served.erase(oldest);
+    }
+    return true;
+}
+
+int LocalStore::newMemberHistoryServesWithin(qint64 nowMs, qint64 windowMs) const
+{
+    return static_cast<int>(std::count_if(
+        newMemberServes.cbegin(), newMemberServes.cend(),
+        [nowMs, windowMs](qint64 at) { return isWithin(at, nowMs, windowMs); }));
+}
+
+bool LocalStore::newMemberHistoryServedToday(const QByteArray& chatId, const QString& memberKey,
+                                             qint64 nowMs) const
+{
+    const QString member = normalizedKey(memberKey);
+    if (!isPublicKey(member)) {
+        return false;
+    }
+    const qint64 at =
+        newMemberGroups.value(newMemberGroupKey(chatId)).served.value(hashedKey(member));
+    return isWithin(at, nowMs, newMemberDayMs);
+}
+
+void LocalStore::pruneNewMemberServes(qint64 nowMs)
+{
+    newMemberServes.erase(std::remove_if(newMemberServes.begin(), newMemberServes.end(),
+                                         [nowMs](qint64 at) {
+                                             return !isWithin(at, nowMs, newMemberDayMs);
+                                         }),
+                          newMemberServes.end());
+    for (auto it = newMemberGroups.begin(); it != newMemberGroups.end();) {
+        for (auto member = it->served.begin(); member != it->served.end();) {
+            member = isWithin(member.value(), nowMs, newMemberDayMs) ? std::next(member)
+                                                                      : it->served.erase(member);
+        }
+        it = it->isEmpty() ? newMemberGroups.erase(it) : std::next(it);
+    }
+}
+
+bool LocalStore::isNewMemberHistoryPreview(const QByteArray& chatId, const QByteArray& msgId) const
+{
+    if (msgId.size() != newMemberIdBytes) {
+        return false;
+    }
+    const auto found = newMemberGroups.constFind(newMemberGroupKey(chatId));
+    return found != newMemberGroups.constEnd()
+           && found->previews.contains(QString::fromLatin1(msgId.toHex()));
+}
+
+bool LocalStore::markNewMemberHistoryPreview(const QByteArray& chatId, const QByteArray& msgId)
+{
+    const QString key = newMemberGroupKey(chatId);
+    if (key.isEmpty() || msgId.size() != newMemberIdBytes) {
+        return false;
+    }
+    const QString id = QString::fromLatin1(msgId.toHex());
+    QStringList& previews = newMemberGroups[key].previews;
+    if (previews.contains(id)) {
+        return false;
+    }
+    previews.append(id);
+    while (previews.size() > newMemberPreviewLimit) {
+        previews.removeFirst();
+    }
+    return true;
+}
+
+bool LocalStore::unmarkNewMemberHistoryPreview(const QByteArray& chatId, const QByteArray& msgId)
+{
+    const auto found = newMemberGroups.find(newMemberGroupKey(chatId));
+    if (msgId.size() != newMemberIdBytes || found == newMemberGroups.end()
+        || !found->previews.removeOne(QString::fromLatin1(msgId.toHex()))) {
+        return false;
+    }
+    if (found->isEmpty()) {
+        newMemberGroups.erase(found);
+    }
+    return true;
+}
+
+bool LocalStore::forgetNewMemberHistory(const QByteArray& chatId)
+{
+    const QString key = newMemberGroupKey(chatId);
+    return !key.isEmpty() && newMemberGroups.remove(key) > 0;
+}
+
+bool LocalStore::isCirclePlayed(const QByteArray& fileId) const
+{
+    return fileId.size() == 32 && playedCircleSet.contains(QString::fromLatin1(fileId.toHex()));
+}
+
+bool LocalStore::markCirclePlayed(const QByteArray& fileId)
+{
+    if (fileId.size() != 32) {
+        return false;
+    }
+    const QString id = QString::fromLatin1(fileId.toHex());
+    if (playedCircleSet.contains(id)) {
+        return false;
+    }
+    playedCircles.append(id);
+    playedCircleSet.insert(id);
+    while (playedCircles.size() > playedCircleLimit) {
+        playedCircleSet.remove(playedCircles.takeFirst());
+    }
+    return true;
 }
 
 } // namespace Air

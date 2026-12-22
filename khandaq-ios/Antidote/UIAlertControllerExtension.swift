@@ -56,11 +56,21 @@ extension UIAlertController {
                                       message: String(localized: "error_details_format", details),
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "error_details_copy"), style: .default) { _ in
-            UIPasteboard.general.string = details
+            AppPasteboard.current.string = details
         })
         alert.addAction(UIAlertAction(title: String(localized: "error_ok_button"), style: .cancel, handler: nil))
 
         visibleViewController()?.present(alert, animated: true, completion: nil)
+    }
+
+    /// KHANDAQ (wave 10.12): `controller` over what is on screen, as an error is shown; false when nothing can show it.
+    @discardableResult
+    class func presentOverVisible(_ controller: UIViewController) -> Bool {
+        guard let visible = visibleViewController() else {
+            return false
+        }
+        visible.present(controller, animated: true, completion: nil)
+        return true
     }
 
     fileprivate class func visibleViewController(_ rootViewController: UIViewController? = nil) -> UIViewController? {

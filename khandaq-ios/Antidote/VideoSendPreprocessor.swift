@@ -8,18 +8,48 @@ import MobileCoreServices
 import PhotosUI
 import UIKit
 
-enum VideoSendError: LocalizedError {
-    case fileTooLarge
+enum VideoSendError: LocalizedError, Equatable {
+    /// KHANDAQ (task 14): a video over `VideoSendPreprocessor.maxInputBytes`, with its name and size for
+    /// the words ("clip.mov (612 MB) is too large: a file can be up to 500 MB."). It said "Video is too
+    /// large (max 500 MB)." without naming which one or how large it was.
+    case fileTooLarge(name: String?, bytes: Int64?)
+    /// KHANDAQ (task 14): every preset left the video over `VideoSendPreprocessor.maxOutputBytes`. The
+    /// last one's file was handed over to be sent anyway, and refused further on, or by the receiver.
+    case notSmallEnough
+    /// KHANDAQ (task 14): the library gave no file for what was chosen (most often one still in iCloud
+    /// that did not download); the names of the ones not taken. It said "Couldn't take the file", or nothing.
+    case notTaken(names: [String])
+    /// KHANDAQ (task 14): no room on the device for the copy of a chosen video, of `bytes` when known.
+    case noRoom(name: String?, bytes: Int64? = nil)
     case preparationFailed
     case busy
     case durationTooLong
     /// Cancel on the banner: nothing to say, the person asked for it.
     case cancelled
+    /// KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md section 6): the video could not be cleaned, nor written again and
+    /// cleaned: it does not go as a video. `kept` is its copy as it was prepared, which the person may send as a file.
+    case notMedia(kept: URL)
 
     var errorDescription: String? {
         switch self {
-        case .fileTooLarge:
-            return String(localized: "video_send_too_large")
+        case .fileTooLarge(let name, let bytes):
+            return AirFileLimits.tooLargeText(name: name, bytes: bytes, capBytes: VideoSendPreprocessor.maxInputBytes)
+        case .notSmallEnough:
+            return String(localized: "air_video_not_small_enough_format",
+                          AirByteSize.text(AirFileLimits.shownBytes(VideoSendPreprocessor.maxOutputBytes)))
+        case .notTaken(let names):
+            let shown = names.map { NameDisplay.fileName($0) }.filter { !$0.isEmpty }
+            guard !shown.isEmpty else {
+                return String(localized: "error_failed_pick_media")
+            }
+            return String(localized: "air_media_not_taken_format", shown.map { NameDisplay.isolate($0) }.joined(separator: ", "))
+        case .noRoom(let name, let bytes):
+            // KHANDAQ (task 14, docs/LARGE-FILES.md section 7): the room it needs, when its size is known.
+            if let bytes = bytes, let words = AirFileLimits.noRoomText(name: name, sizeBytes: bytes) {
+                return words
+            }
+            let shown = NameDisplay.fileName(name)
+            return String(localized: "air_media_no_room_format", shown.isEmpty ? "" : NameDisplay.isolate(shown))
         case .preparationFailed:
             return String(localized: "video_send_preparation_failed")
         case .busy:
@@ -28,11 +58,45 @@ enum VideoSendError: LocalizedError {
             return String(localized: "video_send_too_long")
         case .cancelled:
             return nil
+        case .notMedia:
+            return String(localized: "video_send_preparation_failed")
         }
     }
 
     static func isCancellation(_ error: Error) -> Bool {
         return (error as? VideoSendError) == .cancelled
+    }
+
+    /// KHANDAQ (task 14): a refusal that a second try would meet again: no Retry for it.
+    var isFinal: Bool {
+        switch self {
+        case .fileTooLarge, .notSmallEnough, .durationTooLong, .notMedia:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// KHANDAQ (task 14): a copy that failed for want of room says so, with the name; any other error as it is.
+    static func staging(_ error: Error, name: String?) -> Error {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteOutOfSpaceError {
+            return VideoSendError.noRoom(name: name)
+        }
+        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOSPC) {
+            return VideoSendError.noRoom(name: name)
+        }
+        return error
+    }
+
+    /// KHANDAQ (task 14): why a chosen video did not come: our own refusal as it is, no room as such, and
+    /// anything else as not taken from the library, with its name.
+    static func picked(_ error: Error, name: String?) -> Error {
+        if error is VideoSendError {
+            return error
+        }
+        let staged = staging(error, name: name)
+        return staged is VideoSendError ? staged : VideoSendError.notTaken(names: [name ?? ""])
     }
 }
 
@@ -68,7 +132,9 @@ final class VideoSendPreprocessor {
     private init() {}
 
     /// Prepares the video and returns the number of this preparation for `cancelPreparation`. One video
-    /// is prepared at a time: another one asked for meanwhile ends as `busy`.
+    /// is prepared at a time: another one asked for meanwhile ends as `busy`. KHANDAQ (wave 10.12,
+    /// docs/MEDIA-METADATA.md): the video it hands over is cleaned and named as media (cleanPrepared); a video chosen
+    /// with File is a file and never comes here (MED-26, section 1: it goes byte for byte).
     @discardableResult
     func prepareVideo(at sourceURL: URL,
                       progress: @escaping (Float) -> Void,
@@ -97,25 +163,67 @@ final class VideoSendPreprocessor {
             self.isCancelled = false
             self.activePreparation = number
             autoreleasepool {
-                self.prepareVideoOnBackground(at: sourceURL, progress: progress) { result in
-                    // An export ends on a queue of AVFoundation's; the state is kept on ours.
-                    self.processingQueue.async {
-                        let cancelled = self.isCancelled
-                        self.isProcessing = false
-                        self.isCancelled = false
-                        self.activePreparation = 0
-                        self.activeExportSession = nil
-                        if cancelled, case .success(let preparedURL) = result {
-                            try? FileManager.default.removeItem(at: preparedURL)
-                        }
-                        DispatchQueue.main.async {
-                            completion(cancelled ? .failure(VideoSendError.cancelled) : result)
+                self.prepareVideoOnBackground(at: sourceURL, progress: progress) { prepared in
+                    self.cleanPrepared(prepared) { result in
+                        // An export ends on a queue of AVFoundation's; the state is kept on ours.
+                        self.processingQueue.async {
+                            let cancelled = self.isCancelled
+                            self.isProcessing = false
+                            self.isCancelled = false
+                            self.activePreparation = 0
+                            self.activeExportSession = nil
+                            if cancelled, case .success(let preparedURL) = result {
+                                try? FileManager.default.removeItem(at: preparedURL)
+                            }
+                            if cancelled, case .failure(let error) = result,
+                               case VideoSendError.notMedia(let kept)? = error as? VideoSendError {
+                                try? FileManager.default.removeItem(at: kept)
+                            }
+                            DispatchQueue.main.async {
+                                completion(cancelled ? .failure(VideoSendError.cancelled) : result)
+                            }
                         }
                     }
                 }
             }
         }
         return number
+    }
+
+    /// KHANDAQ (wave 10.12, docs/MEDIA-METADATA.md sections 3.5, 6 and 7): the video prepared, as media leaves: cleaned
+    /// in place (its place, its device and its dates go, its picture and its sound stay byte for byte) and named `video_`
+    /// and eight hex digits, whether it was staged as it is or exported; one whose boxes cannot be walked is written
+    /// again by a passthrough export first, which Cancel stops; one that cannot be either does not go as a video: it
+    /// ends as `notMedia`, its prepared copy kept for the question of sending it as a file. A failure and a cancelled
+    /// preparation pass as they are.
+    private func cleanPrepared(_ prepared: Result<URL, Error>, completion: @escaping (Result<URL, Error>) -> Void) {
+        processingQueue.async {
+            guard !self.isCancelled, case .success(let url) = prepared else {
+                completion(prepared)
+                return
+            }
+            switch OutgoingMedia.cleanInPlace(videoAt: url) {
+                case .ready(let clean):
+                    completion(.success(clean))
+                case .notMedia:
+                    // Sound alone (section 7): no video by its bytes; it goes as a file, as it is.
+                    completion(prepared)
+                case .refused:
+                    completion(.failure(VideoSendError.notMedia(kept: url)))
+                case .rewrite:
+                    self.activeExportSession = OutgoingMedia.rewriteVideo(at: url) { rewritten in
+                        self.processingQueue.async {
+                            self.activeExportSession = nil
+                            guard let clean = rewritten else {
+                                completion(.failure(VideoSendError.notMedia(kept: url)))
+                                return
+                            }
+                            try? FileManager.default.removeItem(at: url)
+                            completion(.success(clean))
+                        }
+                    }
+            }
+        }
     }
 
     /// Stops the preparation with this number while it is under way: its completion then reports
@@ -130,6 +238,36 @@ final class VideoSendPreprocessor {
         }
     }
 
+    /// KHANDAQ (task 18, I9): another space opens: the preparation under way, whatever chat asked for it, ends as
+    /// `VideoSendError.cancelled` and hands no file over.
+    func cancelAll() {
+        processingQueue.async { [weak self] in
+            guard let self = self, self.isProcessing else {
+                return
+            }
+            self.isCancelled = true
+            self.activeExportSession?.cancelExport()
+        }
+    }
+
+    /// KHANDAQ (task 14): a picked video over `maxInputBytes`, known before the preview and so before Send
+    /// and its sound; nil when it is not over. Its length is weighed when it is prepared, as Saved Messages
+    /// keeps a video of any length.
+    /// KHANDAQ (task 14, docs/LARGE-FILES.md section 2): and one without room here for its copy, which is made smaller
+    /// from that copy, to at most its size.
+    func refusal(forPickedVideoAt url: URL, name: String?) -> VideoSendError? {
+        guard let bytes = fileByteCount(at: url) else {
+            return nil
+        }
+        if bytes > Self.maxInputBytes {
+            return .fileTooLarge(name: name ?? url.lastPathComponent, bytes: bytes)
+        }
+        if AirFileLimits.noRoomText(name: name, sizeBytes: bytes) != nil {
+            return .noRoom(name: name ?? url.lastPathComponent, bytes: bytes)
+        }
+        return nil
+    }
+
     /// Copy a picker-owned temporary URL into app-controlled storage before preview/send.
     func stagePickerVideo(at sourceURL: URL) throws -> URL {
         let accessing = sourceURL.startAccessingSecurityScopedResource()
@@ -139,17 +277,24 @@ final class VideoSendPreprocessor {
             }
         }
 
-        if let fileSize = fileByteCount(at: sourceURL), fileSize > Self.maxInputBytes {
-            throw VideoSendError.fileTooLarge
+        if let refusal = refusal(forPickedVideoAt: sourceURL, name: sourceURL.lastPathComponent) {
+            throw refusal
         }
 
         let ext = sourceURL.pathExtension.isEmpty ? "mov" : sourceURL.pathExtension
         let stagedURL = temporaryOutputURL(extension: ext)
 
-        if FileManager.default.fileExists(atPath: stagedURL.path) {
-            try FileManager.default.removeItem(at: stagedURL)
+        do {
+            if FileManager.default.fileExists(atPath: stagedURL.path) {
+                try FileManager.default.removeItem(at: stagedURL)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: stagedURL)
         }
-        try FileManager.default.copyItem(at: sourceURL, to: stagedURL)
+        catch {
+            // A copy cut short by a full storage is not left behind.
+            try? FileManager.default.removeItem(at: stagedURL)
+            throw VideoSendError.staging(error, name: sourceURL.lastPathComponent)
+        }
         return stagedURL
     }
 
@@ -169,7 +314,7 @@ final class VideoSendPreprocessor {
         }
 
         if inputBytes > Self.maxInputBytes {
-            completion(.failure(VideoSendError.fileTooLarge))
+            completion(.failure(VideoSendError.fileTooLarge(name: sourceURL.lastPathComponent, bytes: inputBytes)))
             return
         }
 
@@ -198,9 +343,18 @@ final class VideoSendPreprocessor {
                   completion: completion)
     }
 
+    /// KHANDAQ (task 14): the progress of the export number `attempt` (0 for the first) as one bar for the
+    /// whole preparation: a later preset goes on from the share the earlier ones took instead of starting
+    /// again at 0 (the second runs over the upper half, the third over the upper third, ...).
+    static func overallProgress(_ value: Float, attempt: Int) -> Float {
+        let clamped = min(max(value, 0), 1)
+        return (Float(attempt) + clamped) / Float(attempt + 1)
+    }
+
     private func tryExport(asset: AVURLAsset,
                            presets: [String],
                            sourceURL: URL,
+                           attempt: Int = 0,
                            progress: @escaping (Float) -> Void,
                            completion: @escaping (Result<URL, Error>) -> Void) {
         guard let preset = presets.first else {
@@ -220,21 +374,63 @@ final class VideoSendPreprocessor {
             tryExport(asset: asset,
                       presets: remainingPresets,
                       sourceURL: sourceURL,
+                      attempt: attempt,
                       progress: progress,
                       completion: completion)
             return
         }
+        export.outputFileType = .mp4
+
+        // KHANDAQ (task 14): a preset whose output the session expects over the cap is passed over before
+        // it runs, while another is left: a long video was exported whole once or twice for nothing, each
+        // time with its bar from 0. The last one runs whatever is expected; its file is weighed after it.
+        guard !remainingPresets.isEmpty else {
+            runExport(export, asset: asset, remainingPresets: remainingPresets, sourceURL: sourceURL,
+                      attempt: attempt, progress: progress, completion: completion)
+            return
+        }
+        export.estimateOutputFileLength { [weak self] estimate, _ in
+            self?.processingQueue.async {
+                guard let self = self else {
+                    return
+                }
+                if self.isCancelled {
+                    completion(.failure(VideoSendError.cancelled))
+                    return
+                }
+                if estimate > Self.maxOutputBytes {
+                    self.tryExport(asset: asset,
+                                   presets: remainingPresets,
+                                   sourceURL: sourceURL,
+                                   attempt: attempt,
+                                   progress: progress,
+                                   completion: completion)
+                    return
+                }
+                self.runExport(export, asset: asset, remainingPresets: remainingPresets, sourceURL: sourceURL,
+                               attempt: attempt, progress: progress, completion: completion)
+            }
+        }
+    }
+
+    /// One export with its preset, its progress shown as a share of the whole preparation.
+    private func runExport(_ export: AVAssetExportSession,
+                           asset: AVURLAsset,
+                           remainingPresets: [String],
+                           sourceURL: URL,
+                           attempt: Int,
+                           progress: @escaping (Float) -> Void,
+                           completion: @escaping (Result<URL, Error>) -> Void) {
 
         let outputURL = temporaryOutputURL(extension: "mp4")
         export.outputURL = outputURL
-        export.outputFileType = .mp4
         export.shouldOptimizeForNetworkUse = true
         activeExportSession = export
 
         let progressTimer = DispatchSource.makeTimerSource(queue: processingQueue)
         progressTimer.schedule(deadline: .now(), repeating: .milliseconds(200))
         progressTimer.setEventHandler {
-            let value = export.progress
+            let value = Self.overallProgress(export.progress, attempt: attempt)
             DispatchQueue.main.async {
                 progress(value)
             }
@@ -250,6 +446,7 @@ final class VideoSendPreprocessor {
                                      asset: asset,
                                      remainingPresets: remainingPresets,
                                      sourceURL: sourceURL,
+                                     attempt: attempt,
                                      progress: progress,
                                      completion: completion)
             }
@@ -263,6 +460,7 @@ final class VideoSendPreprocessor {
                                 asset: AVURLAsset,
                                 remainingPresets: [String],
                                 sourceURL: URL,
+                                attempt: Int,
                                 progress: @escaping (Float) -> Void,
                                 completion: @escaping (Result<URL, Error>) -> Void) {
         activeExportSession = nil
@@ -274,13 +472,18 @@ final class VideoSendPreprocessor {
         }
 
         if export.status == .completed {
-            if let outputBytes = fileByteCount(at: outputURL),
-               outputBytes > Self.maxOutputBytes,
-               !remainingPresets.isEmpty {
+            if let outputBytes = fileByteCount(at: outputURL), outputBytes > Self.maxOutputBytes {
                 try? FileManager.default.removeItem(at: outputURL)
+                guard !remainingPresets.isEmpty else {
+                    // KHANDAQ (task 14): the last preset over the cap too. Its file was handed over to be
+                    // sent, and refused further on, or by the receiver, without a word here.
+                    completion(.failure(VideoSendError.notSmallEnough))
+                    return
+                }
                 tryExport(asset: asset,
                           presets: remainingPresets,
                           sourceURL: sourceURL,
+                          attempt: attempt + 1,
                           progress: progress,
                           completion: completion)
                 return
@@ -299,6 +502,7 @@ final class VideoSendPreprocessor {
             tryExport(asset: asset,
                       presets: remainingPresets,
                       sourceURL: sourceURL,
+                      attempt: attempt + 1,
                       progress: progress,
                       completion: completion)
             return
@@ -310,6 +514,51 @@ final class VideoSendPreprocessor {
         } else {
             completion(.failure(VideoSendError.preparationFailed))
         }
+    }
+
+    /// KHANDAQ (task 24, D2, docs/LARGE-FILES.md section 3): the bytes the video at `url` is expected to go with once
+    /// prepared, for the time a group takes to get it: its own size when it goes as it is, else the estimate of the
+    /// export that would run (the first preset expected within `maxOutputBytes`, as tryExport passes them over), at
+    /// most `maxOutputBytes`; 0 for one that is refused before (too large, too long, no size). Waits for AVFoundation:
+    /// off the main queue only.
+    static func expectedBytes(ofVideoAt url: URL) -> Int64 {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+        guard let size = values?.fileSize.map(Int64.init), size > 0, size <= maxInputBytes else {
+            return 0
+        }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+        let duration = durationSeconds(for: asset)
+        if duration.isFinite, duration > maxDurationSeconds {
+            return 0
+        }
+        let needsTranscode = size > skipCompressBelowBytes || videoExceedsTargetResolution(asset)
+            || (duration.isFinite && duration > 120)
+        guard needsTranscode else {
+            return size
+        }
+        let compatible = Set(AVAssetExportSession.exportPresets(compatibleWith: asset))
+        for preset in shared.exportPresetCandidates() where compatible.contains(preset) {
+            guard let export = AVAssetExportSession(asset: asset, presetName: preset) else {
+                continue
+            }
+            export.outputFileType = .mp4
+            let estimate = estimatedLength(of: export)
+            if estimate <= maxOutputBytes {
+                return estimate > 0 ? estimate : min(size, maxOutputBytes)
+            }
+        }
+        return min(size, maxOutputBytes)
+    }
+
+    /// What `export` expects to write, waited for at most 10 s; 0 when it does not say.
+    private static func estimatedLength(of export: AVAssetExportSession) -> Int64 {
+        let done = DispatchSemaphore(value: 0)
+        var length: Int64 = 0
+        export.estimateOutputFileLength { estimate, _ in
+            length = estimate
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 10) == .success ? length : 0
     }
 
     private func exportPresetCandidates() -> [String] {
@@ -383,12 +632,201 @@ final class VideoSendPreprocessor {
     }
 
     private func fileByteCount(at url: URL) -> Int64? {
+        return VideoSendPreprocessor.byteCount(at: url)
+    }
+
+    private static func byteCount(at url: URL) -> Int64? {
         let values = try? url.resourceValues(forKeys: [.fileSizeKey])
         if let size = values?.fileSize {
             return Int64(size)
         }
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         return attributes?[.size] as? Int64
+    }
+
+    /// KHANDAQ (MED-14): the size of the video an entry stands for while it is prepared; 0 when it cannot be read.
+    static func fileBytes(at url: URL) -> Int64 {
+        return byteCount(at: url) ?? 0
+    }
+}
+
+/// KHANDAQ (MED-14, parity audit 10.12.2026): a video of ours being made smaller stands in its chat from Send on, as the
+/// entry of a file does on Android and the desktop: by its name and size, with the bar of the preparation and Cancel, at
+/// the end of the log, until the entry the core makes takes its place or it is cancelled or refused. It was a banner over
+/// the log. One video of a chat is prepared at a time, so a chat has one such entry at most.
+struct VideoPreparationEntry: Equatable {
+    let number: Int
+    let fileName: String
+    let bytes: Int64
+    var progress: Float
+}
+
+/// The videos being prepared, by chat, for their screens (main queue; `update` may come from any queue).
+final class VideoPreparationBoard {
+    static let shared = VideoPreparationBoard()
+    /// Posted on the main queue when the entry of a chat came, moved or went; userInfo["chatId"].
+    static let didChange = Notification.Name("khandaq.videoPreparation.didChange")
+
+    private var entries: [String: VideoPreparationEntry] = [:]
+    private var cancels: [Int: () -> Void] = [:]
+    private var lastNumber = 0
+
+    /// The entry of the video `chatId` prepares; nil for none. Main queue.
+    func entry(chatId: String) -> VideoPreparationEntry? {
+        return entries[chatId]
+    }
+
+    /// The video of `chatId` starts being prepared; returns the number of its entry. Main queue.
+    @discardableResult
+    func start(chatId: String, fileName: String, bytes: Int64, onCancel: @escaping () -> Void) -> Int {
+        lastNumber += 1
+        let number = lastNumber
+        if let old = entries[chatId] {
+            cancels[old.number] = nil
+        }
+        entries[chatId] = VideoPreparationEntry(number: number, fileName: fileName, bytes: max(0, bytes), progress: 0)
+        cancels[number] = onCancel
+        post(chatId)
+        return number
+    }
+
+    /// How far the preparation of the entry `number` came; from any queue.
+    func update(_ number: Int, progress: Float) {
+        DispatchQueue.main.async {
+            guard let (chatId, entry) = self.entries.first(where: { $0.value.number == number }) else {
+                return
+            }
+            let clamped = min(max(progress, 0), 1)
+            guard abs(clamped - entry.progress) >= 0.005 || clamped == 1 else {
+                return
+            }
+            self.entries[chatId]?.progress = clamped
+            self.post(chatId)
+        }
+    }
+
+    /// The entry `number` goes: its video went, failed or was cancelled. Main queue.
+    func end(_ number: Int) {
+        guard let (chatId, _) = entries.first(where: { $0.value.number == number }) else {
+            return
+        }
+        entries[chatId] = nil
+        cancels[number] = nil
+        post(chatId)
+    }
+
+    /// Cancel on the entry `number`: its preparation stops, and the entry goes. Main queue.
+    func cancel(_ number: Int) {
+        let onCancel = cancels[number]
+        end(number)
+        onCancel?()
+    }
+
+    /// KHANDAQ (task 18, I9): another space opens: every entry goes, with its Cancel. Main queue.
+    func reset() {
+        let chats = Array(entries.keys)
+        entries = [:]
+        cancels = [:]
+        chats.forEach(post)
+    }
+
+    private func post(_ chatId: String) {
+        NotificationCenter.default.post(name: VideoPreparationBoard.didChange, object: self, userInfo: ["chatId": chatId])
+    }
+}
+
+/// KHANDAQ (MED-14): the entry of a video of ours being made smaller, drawn as the entry of a file of ours under way (an
+/// outgoing file cell): "Video" with its size, "Preparing video..." with the bar of the preparation, and Cancel. It
+/// stands at the end of the log of its chat (ChatLogEnd).
+final class VideoPreparationEntryView: UIView {
+    let cell = ChatOutgoingFileCell(style: .default, reuseIdentifier: nil)
+    private(set) var entry: VideoPreparationEntry?
+    private var cellHeight: NSLayoutConstraint?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        accessibilityIdentifier = "chat.videoPreparation"
+        cell.selectionStyle = .none
+        cell.backgroundColor = .clear
+        cell.contentView.backgroundColor = .clear
+        cell.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(cell)
+        cellHeight = cell.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            cell.topAnchor.constraint(equalTo: topAnchor),
+            cell.bottomAnchor.constraint(equalTo: bottomAnchor),
+            cell.leadingAnchor.constraint(equalTo: leadingAnchor),
+            cell.trailingAnchor.constraint(equalTo: trailingAnchor),
+            cellHeight!,
+        ])
+    }
+
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Its video went, failed or was cancelled.
+    func clear() {
+        entry = nil
+    }
+
+    /// Draws `entry` at `width`; Cancel calls `onCancel`.
+    func show(_ entry: VideoPreparationEntry, theme: Theme, width: CGFloat, onCancel: @escaping () -> Void) {
+        if self.entry?.number == entry.number, self.entry?.fileName == entry.fileName, cell.bounds.width == width {
+            self.entry = entry
+            cell.updateProgress(CGFloat(entry.progress))
+            return
+        }
+        self.entry = entry
+        let model = ChatOutgoingFileCellModel()
+        model.fileName = entry.fileName
+        model.fileSizeBytes = entry.bytes
+        model.fileSize = AirByteSize.text(entry.bytes)
+        model.fileUTI = kUTTypeMovie as String
+        model.state = .loading
+        model.transferProgress = entry.progress
+        model.preparingNote = String(localized: "video_send_preparing")
+        model.cancelHandle = onCancel
+        cell.setupWithTheme(theme, model: model)
+        cell.updateProgress(CGFloat(entry.progress))
+        let size = cell.systemLayoutSizeFitting(CGSize(width: width, height: UILayoutFittingCompressedSize.height),
+                                                withHorizontalFittingPriority: .required,
+                                                verticalFittingPriority: .fittingSizeLevel)
+        cellHeight?.constant = ceil(size.height)
+        cell.frame = CGRect(x: 0, y: 0, width: width, height: ceil(size.height))
+        cell.layoutIfNeeded()
+    }
+}
+
+/// KHANDAQ (MED-14): what stands at the end of the log, under its newest entry: the entry of a video being prepared, then
+/// a note of the screen (the connection of a group). The log is flipped, so its header stands at its end, turned back.
+enum ChatLogEnd {
+    static func install(_ parts: [UIView], in tableView: UITableView) {
+        guard !parts.isEmpty else {
+            if tableView.tableHeaderView != nil {
+                tableView.tableHeaderView = nil
+            }
+            return
+        }
+        let width = tableView.bounds.width
+        let stack = UIStackView(arrangedSubviews: parts)
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let container = UIView()
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        let height = ceil(container.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+                                                            withHorizontalFittingPriority: .required,
+                                                            verticalFittingPriority: .fittingSizeLevel).height)
+        container.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        container.layoutIfNeeded()
+        container.transform = tableView.transform
+        tableView.tableHeaderView = container
     }
 }
 
@@ -441,7 +879,7 @@ final class VideoSendProgressOverlay {
             let messageLabel = UILabel()
             messageLabel.text = message
             messageLabel.textColor = .white
-            messageLabel.font = UIFont.preferredFont(forTextStyle: .subheadline)
+            messageLabel.font = KQFont.font(.label, weight: 400)
             messageLabel.numberOfLines = 2
             messageLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -453,7 +891,7 @@ final class VideoSendProgressOverlay {
             let cancelButton = UIButton(type: .system)
             cancelButton.setTitle(String(localized: "video_send_cancel"), for: .normal)
             cancelButton.setTitleColor(.white, for: .normal)
-            cancelButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .subheadline)
+            cancelButton.titleLabel?.font = KQFont.font(.label, weight: 400)
             cancelButton.translatesAutoresizingMaskIntoConstraints = false
             cancelButton.addTarget(self, action: #selector(VideoSendProgressOverlay.cancelTapped), for: .touchUpInside)
 
@@ -512,6 +950,13 @@ final class VideoSendProgressOverlay {
         }
     }
 
+    /// KHANDAQ (task 18, I9): another space opens: the banner goes now, with its Cancel, and so does one put up before
+    /// this and still on its way to the main queue. Main queue only.
+    func reset() {
+        removeBanner()
+        hide()
+    }
+
     /// Main queue only.
     private func removeBanner() {
         passthroughHost?.removeFromSuperview()
@@ -548,6 +993,31 @@ enum PickedMediaLoader {
         let items: [MediaSendPreviewItem]
         /// Why the copy of a chosen video failed (too large, no room), for the first one that did.
         let stagingError: Error?
+        /// KHANDAQ (task 14): the names of the chosen items the library gave nothing for (most often
+        /// one in iCloud that did not download). They were left out without a word.
+        var notTaken: [String] = []
+
+        /// What to say about the items left out: the copy's error first, then the ones not taken; nil
+        /// when every item came.
+        var problem: Error? {
+            if let stagingError = stagingError {
+                return stagingError
+            }
+            return notTaken.isEmpty ? nil : VideoSendError.notTaken(names: notTaken)
+        }
+    }
+
+    /// KHANDAQ (task 14): what was chosen and not taken, said over whatever is on screen: a file over the
+    /// limit as a file not sent, anything else as a file not taken. `problem` nil says it in general.
+    static func showProblem(_ problem: Error?) {
+        let words = (problem as? LocalizedError)?.errorDescription
+        var title = String(localized: "error_failed_pick_media")
+        if let videoError = problem as? VideoSendError, videoError.isFinal {
+            title = String(localized: "error_failed_send_file")
+        }
+        UIAlertController.showWithTitle(title,
+                                        message: words ?? String(localized: "error_try_again_message"),
+                                        retryBlock: nil)
     }
 
     /// How long loading goes on before the banner comes up: a photo on the phone is there before that.
@@ -577,6 +1047,11 @@ enum PickedMediaLoader {
         var configuration = PHPickerConfiguration()
         configuration.filter = .any(of: [.images, .videos])
         configuration.selectionLimit = selectionLimit
+        // KHANDAQ (task 14, DESIGN-media-albums.md 1.1): the picker numbers what is chosen, in the order the preview
+        // keeps; one pick at a time has nothing to number.
+        if selectionLimit != 1 {
+            configuration.selection = .ordered
+        }
         // KHANDAQ (large media): the file as it is in the library. With the default the system may
         // transcode a video before handing it over, a long wait for a big one, while the app
         // transcodes it anyway when it is large (VideoSendPreprocessor, to HEVC) and re-encodes
@@ -599,6 +1074,7 @@ enum PickedMediaLoader {
         let count = results.count
         var slots = [MediaSendPreviewItem?](repeating: nil, count: count)
         var stagingError: Error?
+        var notTaken = [String?](repeating: nil, count: count)
         let lock = NSLock()
         let group = DispatchGroup()
         let progress = Progress(totalUnitCount: Int64(max(count, 1)))
@@ -612,6 +1088,12 @@ enum PickedMediaLoader {
             lock.unlock()
         }
 
+        func missed(_ name: String?, at index: Int) {
+            lock.lock()
+            notTaken[index] = name ?? ""
+            lock.unlock()
+        }
+
         for (index, result) in results.enumerated() {
             let provider = result.itemProvider
             if let movieType = movieTypes.first(where: { provider.hasItemConformingToTypeIdentifier($0) }) {
@@ -619,6 +1101,7 @@ enum PickedMediaLoader {
                 let loading = provider.loadFileRepresentation(forTypeIdentifier: movieType) { url, _ in
                     defer { group.leave() }
                     guard let url = url else {
+                        missed(provider.suggestedName, at: index)
                         return
                     }
                     do {
@@ -627,7 +1110,7 @@ enum PickedMediaLoader {
                               at: index)
                     }
                     catch {
-                        store(nil, at: index, error: error)
+                        store(nil, at: index, error: VideoSendError.picked(error, name: provider.suggestedName))
                     }
                 }
                 progress.addChild(loading, withPendingUnitCount: 1)
@@ -638,6 +1121,9 @@ enum PickedMediaLoader {
                     defer { group.leave() }
                     if let image = object as? UIImage {
                         store(.image(image, fileName: nil), at: index)
+                    }
+                    else {
+                        missed(provider.suggestedName, at: index)
                     }
                 }
                 progress.addChild(loading, withPendingUnitCount: 1)
@@ -681,7 +1167,8 @@ enum PickedMediaLoader {
                 }
                 return
             }
-            completion(Loaded(items: items, stagingError: stagingError))
+            // After Cancel nothing was missed: the loads were stopped.
+            completion(Loaded(items: items, stagingError: stagingError, notTaken: notTaken.compactMap { $0 }))
         }
     }
 }
@@ -697,7 +1184,14 @@ enum ChatFileMediaLoader {
 
     struct Preview {
         let image: UIImage
-        let durationText: String?
+        /// The length of the video; nil when it is not known.
+        let seconds: TimeInterval?
+
+        /// The length in its corner, in the digits of the app's language as it is now (UX-1, CNT-10): the cache
+        /// outlives a switch of the language.
+        var durationText: String? {
+            return seconds.map { String(timeInterval: $0) }
+        }
     }
 
     /// A preview as NSCache holds it: an object.
@@ -731,6 +1225,25 @@ enum ChatFileMediaLoader {
         }
     }
 
+    /// KHANDAQ (12.12.2026, docs/LARGE-FILES.md 11.1): whether a file of this type and name is drawn as a picture
+    /// once it is here: an image by its type, but an AVIF only where the device decodes it (LargeFileRules.decodesAVIF,
+    /// iOS 16), by the rule and not by whether the system's table of types names AVIF an image on iOS 15.
+    static func isDrawnImage(uti: String?, fileName: String?) -> Bool {
+        return isDrawnImage(uti: uti, fileName: fileName, decodesAVIF: LargeFileRules.decodesAVIF)
+    }
+
+    /// As `isDrawnImage(uti:fileName:)` on a device that decodes AVIF (`decodesAVIF`) or not.
+    static func isDrawnImage(uti: String?, fileName: String?, decodesAVIF: Bool) -> Bool {
+        guard let uti = uti, UTTypeConformsTo(uti as CFString, kUTTypeImage) else {
+            return false
+        }
+        let ext = ((NameDisplay.text(fileName) ?? "") as NSString).pathExtension.lowercased()
+        if ext == LargeFileRules.avif || uti == "public.avif" {
+            return decodesAVIF
+        }
+        return true
+    }
+
     /// KHANDAQ (inbox #28, 28.11): the UTI of a file message: the one it kept, or the one of its name's extension. An
     /// outgoing file often kept none (#120), so a sent photo or video is told by its name, as both conversations and
     /// the preview of a chat tell it.
@@ -738,7 +1251,8 @@ enum ChatFileMediaLoader {
         if let uti = messageFile.fileUTI, !uti.isEmpty {
             return uti
         }
-        guard let fileName = messageFile.fileName else {
+        // KHANDAQ (names, docs/NAMES.md §8): the type of the name as it is shown, not of what a bidi control hides.
+        guard let fileName = NameDisplay.text(messageFile.fileName) else {
             return nil
         }
         let ext = (fileName as NSString).pathExtension
@@ -754,7 +1268,8 @@ enum ChatFileMediaLoader {
     /// with the phone on its side) is as tall as it is shown, not as it is stored. Reads the header only.
     static func imagePixelSize(at path: String) -> CGSize? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, options),
+        // KHANDAQ (task 18, I8): a photo of the open second space is read in memory (SpaceMedia).
+        guard let source = SpaceMedia.imageSource(path, options: options),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
@@ -772,7 +1287,7 @@ enum ChatFileMediaLoader {
     static func downsampledImage(at path: String, maxPixelSide: CGFloat) -> UIImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard maxPixelSide >= 1,
-              let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, sourceOptions) else {
+              let source = SpaceMedia.imageSource(path, options: sourceOptions) else {
             return nil
         }
         let options: [CFString: Any] = [
@@ -791,6 +1306,11 @@ enum ChatFileMediaLoader {
         return previewCache.object(forKey: path as NSString)?.preview
     }
 
+    /// KHANDAQ (task 18, I9): another space opens: the previews of its videos, kept by file, go.
+    static func forgetPreviews() {
+        previewCache.removeAllObjects()
+    }
+
     static func loadPreview(at path: String, completion: @escaping (Preview?) -> Void) {
         if let cached = cachedPreview(for: path) {
             DispatchQueue.main.async {
@@ -800,41 +1320,115 @@ enum ChatFileMediaLoader {
         }
 
         queue.async {
-            let url = URL(fileURLWithPath: path)
             guard FileManager.default.fileExists(atPath: path) else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
 
-            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+            // KHANDAQ (task 18, I8): a video of the open second space is read through its resource loader.
+            let asset = SpaceMedia.asset(path, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 360, height: 360)
-            generator.requestedTimeToleranceBefore = kCMTimePositiveInfinity
-            generator.requestedTimeToleranceAfter = kCMTimePositiveInfinity
 
-            var frame: UIImage?
-            do {
-                let cgImage = try generator.copyCGImage(at: kCMTimeZero, actualTime: nil)
-                frame = UIImage(cgImage: cgImage)
-            } catch {
-                frame = nil
-            }
-
-            guard let image = frame else {
+            let length = CMTimeGetSeconds(asset.duration)
+            let seconds: TimeInterval? = length.isFinite && length > 0 ? length : nil
+            guard let frame = picture(of: generator, seconds: seconds) else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
 
-            let seconds = CMTimeGetSeconds(asset.duration)
-            let durationText = seconds.isFinite && seconds > 0 ? String(timeInterval: seconds) : nil
-            let preview = Preview(image: image, durationText: durationText)
+            let preview = Preview(image: UIImage(cgImage: frame), seconds: seconds)
             previewCache.setObject(CachedPreview(preview), forKey: path as NSString)
 
             DispatchQueue.main.async {
                 completion(preview)
             }
         }
+    }
+
+    /// KHANDAQ (owner's screenshot of 22.12.2026, docs/LARGE-FILES.md section 11.1): where the picture of a video is
+    /// read, in this order: its first frame, the frame at 1 s, its middle (Android's VideoPreview.frameOf takes the
+    /// first frame, the sync frame nearest to 1 s, then a frame the extractor finds representative). The middle only
+    /// when the length is known and over 2 s.
+    static func frameTimes(seconds: TimeInterval?) -> [TimeInterval] {
+        var times: [TimeInterval] = [0, 1]
+        if let seconds = seconds, seconds.isFinite, seconds > 2 {
+            times.append(seconds / 2)
+        }
+        return times
+    }
+
+    /// The side of the copy of a frame `brightnessSpread` reads, in pixels.
+    static let blankSampleSide = 32
+    /// The spread of brightness under which a frame is blank, of 255.
+    static let blankSpread: Double = 6
+
+    /// The spread of the brightness of a frame: the standard deviation of 0.299 R + 0.587 G + 0.114 B (0 to 255) over
+    /// the pixels of a copy of it `blankSampleSide` pixels a side, in sRGB; nil when no copy can be drawn.
+    static func brightnessSpread(of frame: CGImage) -> Double? {
+        let side = blankSampleSide
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                          bytesPerRow: side * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+                return false
+            }
+            // Each pixel of the copy is the mean of its part of the frame, not one pixel of it picked out.
+            context.interpolationQuality = .medium
+            context.draw(frame, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else {
+            return nil
+        }
+        var sum = 0.0
+        var squares = 0.0
+        for start in stride(from: 0, to: pixels.count, by: 4) {
+            let brightness = 0.299 * Double(pixels[start]) + 0.587 * Double(pixels[start + 1])
+                + 0.114 * Double(pixels[start + 2])
+            sum += brightness
+            squares += brightness * brightness
+        }
+        let count = Double(side * side)
+        let mean = sum / count
+        return max(0, squares / count - mean * mean).squareRoot()
+    }
+
+    /// Whether a frame is nearly one colour, as the opening of a video that fades in from white or black, or a screen
+    /// recording that starts on a page still loading, is: its `brightnessSpread` is under `blankSpread`. Such a frame is
+    /// not the picture of the video (section 11.1); one no copy of which can be drawn is taken as it is.
+    static func isBlank(_ frame: CGImage) -> Bool {
+        guard let spread = brightnessSpread(of: frame) else {
+            return false
+        }
+        return spread < blankSpread
+    }
+
+    /// The picture of a video: the first frame of `frameTimes` that is read and is not blank; the first one read when
+    /// every one is blank (a video of one colour shows that colour); nil when none is read (the box then shows the plate
+    /// of a video with its play mark).
+    static func picture(of generator: AVAssetImageGenerator, seconds: TimeInterval?) -> CGImage? {
+        var firstRead: CGImage?
+        for (index, time) in frameTimes(seconds: seconds).enumerated() {
+            // The first frame as near to the start as the file has one; a later one at its time or after it, never the
+            // frame before it, which may be the first again.
+            generator.requestedTimeToleranceBefore = index == 0 ? kCMTimePositiveInfinity : kCMTimeZero
+            generator.requestedTimeToleranceAfter = kCMTimePositiveInfinity
+            guard let frame = try? generator.copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600),
+                                                         actualTime: nil) else {
+                continue
+            }
+            if !isBlank(frame) {
+                return frame
+            }
+            if firstRead == nil {
+                firstRead = frame
+            }
+        }
+        return firstRead
     }
 }
 
@@ -874,6 +1468,21 @@ final class FileTransferStallWatcher {
             self.timers.removeValue(forKey: messageId)
             self.handlers.removeValue(forKey: messageId)
         }
+    }
+
+    /// KHANDAQ (task 18, I9): another space opens: no transfer of the closed one is watched and none of its handlers
+    /// runs, also one handed to the main queue before this. Main queue only.
+    func stopAll() {
+        forgetAll()
+        DispatchQueue.main.async {
+            self.forgetAll()
+        }
+    }
+
+    private func forgetAll() {
+        timers.values.forEach { $0.invalidate() }
+        timers.removeAll()
+        handlers.removeAll()
     }
 
     private func resetTimer(for messageId: String) {

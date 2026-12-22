@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -23,7 +24,7 @@ public class PushPreviewWiringTest
     public void packet_190_is_registered_and_dispatched()
     {
         final String main = read(TRIFA + "MainActivity.java");
-        final String registrar = method(main, "private void register_khandaq_lossless_pktids()");
+        final String registrar = method(main, "static void register_khandaq_lossless_pktids(");
         assertTrue(registrar.contains("tox_callback_friend_lossless_packet_per_pktid(PushPreviewCrypto.PKT_PUSH_PREVIEW)"));
         final int branch = main.indexOf("else if (data[0] == (byte) PushPreviewCrypto.PKT_PUSH_PREVIEW)");
         assertTrue("190 has its branch in the lossless dispatch", branch >= 0);
@@ -77,22 +78,31 @@ public class PushPreviewWiringTest
     }
 
     @Test
-    public void the_wakes_of_calls_carry_no_preview()
+    public void the_wakes_of_calls_carry_the_call()
     {
-        assertTrue(read(TRIFA + "CallingWaitingActivity.java")
-                           .contains("friend_call_push_url(calling_friend_pk, System.currentTimeMillis(), false);"));
-        assertTrue(read(TRIFA + "MessageListActivity.java")
-                           .contains("friend_call_push_url(friend_pk, System.currentTimeMillis(), false);"));
+        // KHANDAQ (NOT-03, docs/WAKE.md W10): Wait and call wakes by the plan, whose wake for a call carries the call
+        // (WakeServiceTest); a call made wakes their phone once, though they are online, with a call of its own.
+        final String waiting = read(TRIFA + "CallingWaitingActivity.java");
+        assertTrue(waiting.contains("WakeService.get().startCall(waiting_for);"));
+        assertTrue(waiting.contains("WakeService.get().stopCall(waiting_for);"));
+        final String chat = read(TRIFA + "MessageListActivity.java");
+        final int started = chat.indexOf("if (call_res == 1)");
+        assertTrue(started >= 0);
+        assertTrue(chat.indexOf("WakeService.get().wakeForCall(friend_pk);", started) > started);
+        assertFalse(chat.contains("friend_call_push_url("));
     }
 
     @Test
-    public void the_wrapper_wakes_with_a_preview_of_the_text_it_sends()
+    public void a_text_s_wake_carries_a_preview_of_the_newest_text_that_waits()
     {
+        // KHANDAQ (NOT-03): the wrapper no longer wakes; it pokes the plan, whose wake for the contact shows their
+        // newest text that waits, made from its row when the wake goes.
         final String generic = read(TRIFA + "HelperGeneric.java");
-        assertTrue(generic.contains("() -> PushPreviewSender.forSentText(wake_pubkey, message, wake_hash,"));
-        final String friend = read(TRIFA + "HelperFriend.java");
-        assertTrue(friend.contains("PushPreviewSender.forDueWake(friend_pubkey, due_now)"));
-        assertTrue(friend.contains("send_wake_request(pushurl_for_friend, preview)"));
+        assertFalse(generic.contains("PushPreviewSender.forSentText("));
+        assertTrue(generic.contains("WakeService.get().poke();"));
+        final String service = read(TRIFA + "WakeService.java");
+        assertTrue(service.contains("return PushPreviewSender.forMessageWake(key, sentMs);"));
+        assertTrue(service.contains("return HelperFriend.send_wake_request(address, preview);"));
     }
 
     @Test
@@ -117,6 +127,60 @@ public class PushPreviewWiringTest
     }
 
     /** The text of the method that starts with signature, up to its closing brace at class level. */
+    @Test
+    public void a_call_preview_says_incoming_call_in_the_apps_words()
+    {
+        // KHANDAQ (task 18 R1): without the override a call's preview reads "New message", which is what the interface
+        // falls back to, and no other test would notice.
+        final String labels = method(read(TRIFA + "PushPreviewReceiver.java"),
+                                     "static PushPreviewText.Labels labels(final Context context)");
+        final int call = labels.indexOf("public String incomingCall()");
+        assertTrue(call >= 0);
+        assertTrue(labels.indexOf("context.getString(R.string.air_call_incoming)", call) > call);
+        // KHANDAQ (NOT-03): and "Missed call" for one that came late, else it would say "Incoming call".
+        final int missed = labels.indexOf("public String missedCall()");
+        assertTrue(missed >= 0);
+        assertTrue(labels.indexOf("context.getString(R.string.air_call_missed)", missed) > missed);
+    }
+
+    @Test
+    public void a_call_s_wake_shows_nothing_while_the_call_is_there()
+    {
+        // KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md, A call): the receiver asks the call's state before anything is shown.
+        final String present = method(read(TRIFA + "PushPreviewReceiver.java"),
+                                      "private static Outcome present(final Context context, final String senderHex,");
+        final int check = present.indexOf("callWith(senderKey, Callstate.state, Callstate.friend_pubkey)");
+        assertTrue(check >= 0);
+        assertTrue(present.indexOf("return Outcome.CALL_THERE;", check) > check);
+        assertTrue(present.indexOf("post(context, nm, settings, chatKey, shown,") > check);
+    }
+
+    @Test
+    public void a_route_address_is_woken_through_the_validator_and_the_body()
+    {
+        // KHANDAQ (task 18 R1): every wake to a contact passes the validator, then KhandaqPush builds the request,
+        // which for a route address puts the route id in the body.
+        final String wakeUrl = method(read(TRIFA + "HelperFriend.java"),
+                                      "static String wake_url_for_friend(final String friend_pubkey)");
+        assertTrue(wakeUrl.contains(
+                "return can_wake_address(friend_pubkey, pushurl_for_friend) ? pushurl_for_friend : null;"));
+        assertTrue(method(read(TRIFA + "HelperFriend.java"),
+                          "static boolean can_wake_address(final String friend_pubkey, final String push_url)")
+                           .contains("is_valid_pushurl_for_friend_with_whitelist(push_url)"));
+        // The plan's wakes take an address only as the validator does.
+        assertTrue(read(TRIFA + "WakeService.java").contains("if (WakeAddress.of(fact.address) != null)"));
+        assertTrue(read(TRIFA + "HelperRelay.java").contains("return PushUrlValidator.isAllowedPushUrl(push_url);"));
+        final String validator = read(TRIFA + "PushUrlValidator.java");
+        assertTrue(validator.contains("return WakeAddress.of(pushUrl) != null;"));
+        final String build = method(read(MESSENGER + "KhandaqPush.java"),
+                                    "public static WakeRequest buildWakeRequest(final String pushUrl, final String senderPubkeyHex,\n"
+                                    + "                                               "
+                                    + "final String preview, final String pid, final int ttlSeconds)");
+        assertTrue(build.contains("final WakeAddress address = WakeAddress.of(pushUrl);"));
+        assertTrue(build.contains("final boolean route = address.isRoute();"));
+        assertTrue(build.contains("id + \"\\n\" + from + \"\\n\" + ts"));
+    }
+
     private static String method(final String source, final String signature)
     {
         final int start = source.indexOf(signature);

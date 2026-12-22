@@ -9,13 +9,9 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 
-import com.luseen.autolinklibrary.AutoLinkMode;
 import com.luseen.autolinklibrary.AutoLinkOnClickListener;
 import com.luseen.autolinklibrary.EmojiTextViewLinks;
-
-import org.khandaq.messenger.R;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -209,8 +205,8 @@ final class GroupMentionHelper
                 {
                     continue;
                 }
-                final String handle = mentionHandleFromName(member.name);
-                base.put(key, handle.isEmpty() ? "u" + head(key, LONG_KEY_DIGITS) : handle);
+                final String handle = nameHandleOf(member);
+                base.put(key, handle.isEmpty() ? NameRules.mentionHandle("", key) : handle);
             }
         }
         final Map<String, String> handles = new LinkedHashMap<>(base);
@@ -244,8 +240,82 @@ final class GroupMentionHelper
         {
             return handle;
         }
-        final String fromName = member == null ? "" : mentionHandleFromName(member.name);
+        final String fromName = member == null ? "" : nameHandleOf(member);
         return fromName.isEmpty() ? "user" : fromName;
+    }
+
+    /**
+     * KHANDAQ (docs/NAMES.md §4): the handle of a member's name, without the tag of a same name (§5.5) and the
+     * "(You)" of our own row; "" for a member without a name (its label, "Member #A1B2C3", makes no handle).
+     */
+    private static String nameHandleOf(final HelperGroup.GroupMemberDisplay member)
+    {
+        String name = HelperGroup.untagged_member_name(member);
+        if (name == null)
+        {
+            return "";
+        }
+        final int paren = name.indexOf(" (");
+        if (paren > 0)
+        {
+            name = name.substring(0, paren);
+        }
+        if (HelperGroup.is_short_hex_peer_id(name, member.pubkey))
+        {
+            return "";
+        }
+        return mentionHandleFromName(name);
+    }
+
+    private static final Pattern KEY_HEX = Pattern.compile("[0-9A-Fa-f]{64}");
+
+    /**
+     * KHANDAQ (docs/NAMES.md §4): the entries of a received [KQ|m|key:handle] block this client may use: a key of 64
+     * hex, a handle incoming_handle accepts, and that handle the one this client derives for that key's member
+     * ({@code handles}, from mentionHandles). Any other entry is left out, and its "@…" stays plain text.
+     */
+    static List<MentionEntry> acceptedMentions(@Nullable final List<MentionEntry> entries,
+                                               @Nullable final Map<String, String> handles)
+    {
+        final List<MentionEntry> accepted = new ArrayList<>();
+        if (entries == null || handles == null)
+        {
+            return accepted;
+        }
+        for (final MentionEntry entry : entries)
+        {
+            if (entry == null || entry.pubkey == null || !KEY_HEX.matcher(entry.pubkey).matches())
+            {
+                continue;
+            }
+            final String handle = NameRules.incomingHandle(entry.handle);
+            final String derived = handles.get(entry.pubkey.toUpperCase(Locale.ROOT));
+            if (handle != null && handle.equals(derived))
+            {
+                accepted.add(entry);
+            }
+        }
+        return accepted;
+    }
+
+    /** Whether the block of a received text names {@code key} by an entry §4 lets us use. Reads the member list. */
+    static boolean blockNamesKey(@Nullable final ParsedGroupText parsed, @Nullable final String groupIdentifier,
+                                 @Nullable final String key)
+    {
+        if (parsed == null || parsed.mentions.isEmpty() || TextUtils.isEmpty(groupIdentifier) || key == null)
+        {
+            return false;
+        }
+        final Map<String, String> handles = mentionHandles(
+                dedupe_group_members_for_display(collect_group_members_for_display(groupIdentifier)));
+        for (final MentionEntry entry : acceptedMentions(parsed.mentions, handles))
+        {
+            if (entry.pubkey.equalsIgnoreCase(key))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The key whose handle the token is, without regard to case; of two alike, the lower key, as on iOS. */
@@ -296,41 +366,10 @@ final class GroupMentionHelper
             stripped = stripped.substring(0, paren);
         }
 
-        final StringBuilder sb = new StringBuilder();
-        boolean prevUnderscore = false;
-        for (int i = 0; i < stripped.length(); i++)
-        {
-            final char c = stripped.charAt(i);
-            if (Character.isLetterOrDigit(c))
-            {
-                sb.append(c);
-                prevUnderscore = false;
-            }
-            else if (isCombiningMark(c) && sb.length() > 0 && !prevUnderscore)
-            {
-                // KHANDAQ (26.11.2026): the mark that belongs to the letter before it stays, so an Indic
-                // name keeps its vowel signs and an Arabic one its harakat.
-                sb.append(c);
-            }
-            else if ((c == ' ' || c == '-' || c == '.') && !prevUnderscore && sb.length() > 0)
-            {
-                sb.append('_');
-                prevUnderscore = true;
-            }
-        }
-
-        while (sb.length() > 0 && sb.charAt(sb.length() - 1) == '_')
-        {
-            sb.deleteCharAt(sb.length() - 1);
-        }
-        return sb.toString();
-    }
-
-    private static boolean isCombiningMark(final char c)
-    {
-        final int type = Character.getType(c);
-        return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
-               || type == Character.ENCLOSING_MARK;
+        // KHANDAQ (docs/NAMES.md §4): as every client derives it, from the CLEANED name: its words joined with "_"
+        // (a mark stays with its letter); "" for a name that cleans to nothing.
+        final String clean = NameRules.sanitizeIncomingName(stripped);
+        return clean.isEmpty() ? "" : NameRules.mentionHandle(clean, null);
     }
 
     static String insertMentionToken(final String handle)
@@ -393,6 +432,11 @@ final class GroupMentionHelper
             }
 
             final ParsedGroupText parsed = parse(rawText);
+            final List<HelperGroup.GroupMemberDisplay> members =
+                    dedupe_group_members_for_display(collect_group_members_for_display(groupIdentifier));
+            final Map<String, String> handles = mentionHandles(members);
+            // KHANDAQ (docs/NAMES.md §4): an entry whose handle is not the one we derive for its key names nobody.
+            parsed.mentions = acceptedMentions(parsed.mentions, handles);
             for (int i = 0; i < parsed.mentions.size(); i++)
             {
                 final MentionEntry entry = parsed.mentions.get(i);
@@ -402,8 +446,6 @@ final class GroupMentionHelper
                 }
             }
 
-            final List<HelperGroup.GroupMemberDisplay> members =
-                    dedupe_group_members_for_display(collect_group_members_for_display(groupIdentifier));
             HelperGroup.GroupMemberDisplay selfMember = null;
             for (int i = 0; i < members.size(); i++)
             {
@@ -418,8 +460,7 @@ final class GroupMentionHelper
                 return false;
             }
 
-            return mentionsSelfByText(parsed, handleOf(mentionHandles(members), selfMember),
-                                      mentionHandleFromName(selfMember.name));
+            return mentionsSelfByText(parsed, handleOf(handles, selfMember), nameHandleOf(selfMember));
         }
         catch (Exception ignored)
         {
@@ -440,7 +481,6 @@ final class GroupMentionHelper
     static void bindMessageText(final EmojiTextViewLinks textView,
                                 final ParsedGroupText parsed,
                                 final String groupIdentifier,
-                                final Context context,
                                 @Nullable final String searchHighlight,
                                 final AutoLinkOnClickListener linkListener)
     {
@@ -450,15 +490,20 @@ final class GroupMentionHelper
         }
 
         // KHANDAQ (inbox #26, 27.11): the entry lays out at most the start of a long text (AirLongText); the
-        // mentions are found in what it shows.
-        final String body = AirLongText.shown(parsed.bodyText == null ? "" : parsed.bodyText, searchHighlight);
+        // mentions are found in what it shows. The header of a forwarded message is a line of its own (AirForward).
+        final String body = AirLongText.shown(parsed.bodyText == null ? "" : AirForward.words(parsed.bodyText),
+                                              searchHighlight);
         textView.setCustomRegex(TOXURL_PATTERN);
         // KHANDAQ (redesign, stage 5): a mention in ink, bold, as iOS draws it (link-text is ink there); the old
-        // dark green vanished on the dark theme, on the selected ground of a message that mentions you.
-        textView.setMentionModeColor(ContextCompat.getColor(context, R.color.kq_ink));
-        textView.addAutoLinkMode(AutoLinkMode.MODE_URL, AutoLinkMode.MODE_EMAIL, AutoLinkMode.MODE_HASHTAG,
-                AutoLinkMode.MODE_MENTION, AutoLinkMode.MODE_CUSTOM);
+        // dark green vanished on the dark theme, on the selected ground of a message that mentions you. The ink is the
+        // one of its bubble (#102), which the words have by now (AirTranscript.beforeGroupText).
+        textView.setMentionModeColor(textView.getCurrentTextColor());
+        textView.addAutoLinkMode(ChatLinkModes.groupWords());
 
+        // KHANDAQ (X-6, docs/TEXT-FORMATTING.md sections 2 and 3.6): the words of a group's message are formatted; a
+        // mention it holds is never a mark.
+        final List<MentionEntry> effectiveMentions = effectiveMentions(body, parsed.mentions, groupIdentifier);
+        textView.formatNextWords(mentionRanges(body, effectiveMentions));
         if (searchHighlight != null && !searchHighlight.isEmpty())
         {
             textView.setAutoLinkTextHighlight(body, searchHighlight);
@@ -468,7 +513,7 @@ final class GroupMentionHelper
             textView.setAutoLinkText(body);
         }
 
-        applyMentionSpans(textView, body, parsed.mentions, groupIdentifier, context);
+        applyMentionSpans(textView, effectiveMentions);
         textView.setAutoLinkOnClickListener(linkListener);
         textView.setOnClickListener(null);
         textView.setClickable(true);
@@ -506,23 +551,63 @@ final class GroupMentionHelper
         }
     }
 
-    private static void applyMentionSpans(final EmojiTextViewLinks textView,
-                                          final String body,
-                                          final List<MentionEntry> mentions,
-                                          final String groupIdentifier,
-                                          final Context context)
+    /** The mentions of {@code body} drawn as mentions: those of the block whose handle is the one we derive. */
+    @Nullable
+    private static List<MentionEntry> effectiveMentions(final String body, final List<MentionEntry> mentions,
+                                                        final String groupIdentifier)
     {
         if (body == null || body.isEmpty())
         {
-            return;
+            return null;
         }
 
-        List<MentionEntry> effectiveMentions = mentions;
-        if ((effectiveMentions == null || effectiveMentions.isEmpty()) && groupIdentifier != null)
+        List<MentionEntry> effectiveMentions;
+        if (mentions != null && !mentions.isEmpty())
         {
-            effectiveMentions = collectMentionsForOutgoing(body, groupIdentifier);
+            // KHANDAQ (docs/NAMES.md §4): an entry of the block is drawn only when its handle is the one we derive
+            // for its key; the others stay plain text.
+            effectiveMentions = groupIdentifier == null ? null : acceptedMentions(mentions, mentionHandles(
+                    dedupe_group_members_for_display(collect_group_members_for_display(groupIdentifier))));
+        }
+        else
+        {
+            effectiveMentions = groupIdentifier == null ? null : collectMentionsForOutgoing(body, groupIdentifier);
         }
 
+        return effectiveMentions;
+    }
+
+    /** Where the mentions stand in {@code body}: [start, end) of every @handle of each, in UTF-16 units. */
+    @Nullable
+    static List<int[]> mentionRanges(@Nullable final String body, @Nullable final List<MentionEntry> mentions)
+    {
+        if (body == null || mentions == null || mentions.isEmpty())
+        {
+            return null;
+        }
+        final List<int[]> ranges = new ArrayList<>();
+        for (final MentionEntry entry : mentions)
+        {
+            if (entry == null || entry.handle == null || entry.handle.isEmpty())
+            {
+                continue;
+            }
+            final String token = "@" + entry.handle;
+            for (int at = body.indexOf(token); at >= 0; at = body.indexOf(token, at + token.length()))
+            {
+                ranges.add(new int[]{at, at + token.length()});
+            }
+        }
+        return ranges;
+    }
+
+    /**
+     * Draws the mentions as DESIGN.md does, in the words as they are shown: Hide the marks may have taken marks out of
+     * them (TextFormatOnWords), never out of a mention.
+     */
+    private static void applyMentionSpans(final EmojiTextViewLinks textView,
+                                          @Nullable final List<MentionEntry> effectiveMentions)
+    {
         if (effectiveMentions == null || effectiveMentions.isEmpty())
         {
             return;
@@ -535,7 +620,8 @@ final class GroupMentionHelper
         }
 
         final Spannable spannable = (Spannable) current;
-        final int mentionColor = ContextCompat.getColor(context, R.color.kq_ink);
+        final String body = current.toString();
+        final int mentionColor = textView.getCurrentTextColor();
 
         for (int i = 0; i < effectiveMentions.size(); i++)
         {

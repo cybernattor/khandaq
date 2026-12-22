@@ -64,11 +64,28 @@ public final class WakePush
     /** Called by the FCM service for a push that is not a registration challenge. */
     public static void onWake(final Context context, final boolean dataOnly)
     {
-        final Action action = decide(dataOnly, TrifaToxService.is_tox_started, notificationsWanted(context));
+        act(context, dataOnly, decide(dataOnly, TrifaToxService.is_tox_started, notificationsWanted(context)));
+    }
+
+    /**
+     * KHANDAQ (SEC-05, R2 A6; docs/WAKE.md 2.1 P9): a wake of the second space without a preview, while it runs, goes
+     * as onWake goes, by the second space's own level (which placed it): it wakes the running core, the second space's,
+     * or shows the generic text as the second space's notification (SpaceNotifications).
+     */
+    static void secondWake(final Context context, final boolean dataOnly)
+    {
+        act(context, dataOnly, decide(dataOnly, TrifaToxService.is_tox_started,
+                                      NotificationManagerCompat.from(context).areNotificationsEnabled()));
+    }
+
+    private static void act(final Context context, final boolean dataOnly, final Action action)
+    {
         Log.i(TAG, "wake push: dataOnly=" + dataOnly + " action=" + action);
         switch (action)
         {
             case NUDGE:
+                // KHANDAQ (RU 2026-11, C5): a push came through, so restricted-network passes go at full speed.
+                TrifaToxService.on_push_wake();
                 final Intent wake = new Intent(WAKE_ACTION);
                 wake.setPackage(context.getPackageName());
                 context.sendBroadcast(wake);
@@ -90,7 +107,7 @@ public final class WakePush
                     Context.NOTIFICATION_SERVICE);
             if (nm != null)
             {
-                nm.cancel(WAITING_NOTIFICATION_TAG, WAITING_NOTIFICATION_ID);
+                NotificationGroup.cancel(nm, WAITING_NOTIFICATION_TAG, WAITING_NOTIFICATION_ID);
             }
         }
         catch (Exception e)
@@ -99,13 +116,15 @@ public final class WakePush
         }
     }
 
-    private static boolean notificationsWanted(final Context context)
+    static boolean notificationsWanted(final Context context)
     {
         try
         {
             // The key MainActivity reads PREF__notification from; this process may not have run it yet.
+            // KHANDAQ (SEC-05; DESIGN-spaces.md 9.2): and the level not Off, which shows nothing.
             return PreferenceManager.getDefaultSharedPreferences(context).getBoolean("notifications_new_message",
                                                                                      true) &&
+                   !PushOff.mainLevelOff(context) &&
                    NotificationManagerCompat.from(context).areNotificationsEnabled();
         }
         catch (Exception e)
@@ -115,7 +134,7 @@ public final class WakePush
         }
     }
 
-    private static void notifyWaiting(final Context context)
+    static void notifyWaiting(final Context context)
     {
         try
         {
@@ -131,8 +150,8 @@ public final class WakePush
                                                                 PendingIntent.FLAG_UPDATE_CURRENT |
                                                                 PendingIntent.FLAG_IMMUTABLE);
             // The channel the relay's own notification uses (MainApplication.ensureFcmNotificationChannel).
-            final NotificationCompat.Builder b = new NotificationCompat.Builder(context,
-                                                                                KhandaqPush.FCM_WAKE_CHANNEL_ID);
+            final NotificationCompat.Builder b = NotificationGroup.builder(context, nm,
+                                                                           KhandaqPush.FCM_WAKE_CHANNEL_ID);
             b.setSmallIcon(R.drawable.ic_stat_khandaq);
             b.setContentTitle(context.getString(R.string.notification_app_title));
             b.setContentText(context.getString(R.string.notification_fcm_wake_waiting));
@@ -141,8 +160,14 @@ public final class WakePush
             b.setAutoCancel(true);
             // A sender wakes again for each message and on every retry: one sound while this one is shown.
             b.setOnlyAlertOnce(true);
+            // KHANDAQ (sounds, 29.11): in a call and within the burst limit it shows without its sound, as a message's
+            // notification does (docs/SOUNDS.md, rules 4 and 6).
+            if (KhandaqSounds.messageArrived(0L, false, false, true) != SoundPolicy.Sound.NOTIFICATION)
+            {
+                b.setSilent(true);
+            }
             b.setContentIntent(tap);
-            nm.notify(WAITING_NOTIFICATION_TAG, WAITING_NOTIFICATION_ID, b.build());
+            NotificationGroup.post(context, nm, WAITING_NOTIFICATION_TAG, WAITING_NOTIFICATION_ID, b.build());
         }
         catch (Exception e)
         {

@@ -25,6 +25,12 @@ class LoginCoordinator: NSObject {
     fileprivate var importing: ImportedFile?
     /// The page the import started from: another file starts over from there.
     fileprivate weak var importOrigin: UIViewController?
+    /// The copy the app was handed for the import, and the first of the pages about it. KHANDAQ (21.12.2026): once they
+    /// are left, or the file is no profile, it goes: a profile that was not moved in stayed on the device.
+    fileprivate var handedCopy: URL?
+    fileprivate weak var firstImportPage: UIViewController?
+    /// Whether that page has come onto the screen.
+    fileprivate var importIsShown = false
 
     /// A profile save is a few kilobytes, a large one a few megabytes: anything bigger is not one.
     fileprivate static let maxImportBytes = 16 * 1024 * 1024
@@ -35,9 +41,9 @@ class LoginCoordinator: NSObject {
 
         switch InterfaceIdiom.current() {
             case .iPhone:
-                self.navigationController = PortraitNavigationController()
+                self.navigationController = PortraitNavigationController(navigationBarClass: nil, toolbarClass: nil)
             case .iPad:
-                self.navigationController = UINavigationController()
+                self.navigationController = KhandaqNavigationController(navigationBarClass: nil, toolbarClass: nil)
         }
 
         super.init()
@@ -86,7 +92,9 @@ extension LoginCoordinator: TopCoordinatorProtocol {
 
     /// A profile file opened in Khandaq from the share sheet, or chosen in Settings before logging out.
     func handleInboxURL(_ url: URL) {
-        guard url.isToxURL() else {
+        guard url.isProfileURL() else {
+            // KHANDAQ (21.12.2026): there is no chat to send another file to.
+            OpenedFileCopies.remove(url)
             return
         }
         importOrigin = navigationController.viewControllers.first
@@ -113,6 +121,11 @@ private extension LoginCoordinator {
         }
         controller.onMoveProfile = { [weak self, weak controller] in
             self?.pickProfileFile(from: controller)
+        }
+        // KHANDAQ (redesign v2, C01 `start`): an invitation pasted on the first page waits in the router while there is
+        // no profile, and opens once the profile is made and open: the path the ID page took.
+        controller.onInvitation = { link in
+            KhandaqLinkRouter.shared.receive(link)
         }
         return controller
     }
@@ -162,11 +175,12 @@ private extension LoginCoordinator {
             switch result {
                 case .opened(let manager):
                     AirFirstNameController.keep(name: name, photo: photo, in: manager.user)
+                    ThemeAppearance.startNewProfile(manager.objects)
                     // Kept at once: if the app is closed on the last step, the profile opens by itself.
                     UserDefaultsManager().lastActiveProfile = folder
                     KeychainManager().toxPasswordForActiveAccount = secret
                     self.created = (manager, secret)
-                    self.showIdStep(address: manager.user.userAddress)
+                    self.showIdStep(address: manager.user.userAddress, name: name)
                 case .failed(let failure):
                     try? ProfileManager().deleteProfileWithName(folder)
                     page?.showFailure(failure.text, details: failure.details)
@@ -174,15 +188,22 @@ private extension LoginCoordinator {
         }
     }
 
-    func showIdStep(address: String) {
-        let controller = AirIdReadyController(address: address)
+    func showIdStep(address: String, name: String) {
+        // KHANDAQ (links, task 11): the QR code and Share hold the profile's link. KHANDAQ (redesign v2, C01): the
+        // invitation is pasted on the first page now; it waits in the router and opens its card once the profile is up.
+        let controller = AirIdReadyController(address: address, link: KhandaqLink.ownLink(address: address, name: name), name: name)
         controller.onAddFirstPerson = { [weak self] in
-            self?.finishFirstLaunch()
+            // An invitation pasted on the first page opens its card: no keyboard on the command line under it.
+            self?.finishFirstLaunch(focusCommandLine: KhandaqLinkRouter.shared.store.pending == nil)
+        }
+        // KHANDAQ (redesign v2, C01): Done in the bar goes in as an invitation does, without the command line's keyboard.
+        controller.onDone = { [weak self] in
+            self?.finishFirstLaunch(focusCommandLine: false)
         }
         navigationController.setViewControllers([controller], animated: true)
     }
 
-    func finishFirstLaunch() {
+    func finishFirstLaunch(focusCommandLine: Bool = true) {
         guard let created = created else {
             return
         }
@@ -190,7 +211,7 @@ private extension LoginCoordinator {
         delegate?.loginCoordinatorDidLogin(self,
                                            manager: created.manager,
                                            password: created.password,
-                                           options: [ActiveSessionCoordinator.focusCommandLineKey: true])
+                                           options: [ActiveSessionCoordinator.focusCommandLineKey: focusCommandLine])
     }
 }
 
@@ -328,8 +349,9 @@ private extension LoginCoordinator {
         UserDefaultsManager().lastActiveProfile = profile
         // KHANDAQ (#15): profiles made without a name published "Khandaq" as their name in groups and
         // showed "(null)" in invitations. Seed it from the profile's name once.
-        if (manager.user.userName() ?? "").isEmpty {
-            _ = try? manager.user.setUserName(profile)
+        // KHANDAQ (names, docs/NAMES.md §3.4): the folder's name, cleaned, and only when that leaves a valid name.
+        if (manager.user.userName() ?? "").isEmpty, let name = OwnNameCheck.implicitName(fromProfile: profile) {
+            _ = try? manager.user.setUserName(name)
         }
         delegate?.loginCoordinatorDidLogin(self, manager: manager, password: password, options: options)
     }
@@ -374,6 +396,16 @@ private extension LoginCoordinator {
             beginImport(url)
             return
         }
+        // KHANDAQ (PRF-02): the walk of a restore in the simulator hands over its backup (-kq-backup-import <path>), as
+        // the picker hands over a copy.
+        if let path = UserDefaults.standard.string(forKey: "kq-backup-import") {
+            let copy = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent((path as NSString).lastPathComponent)
+            try? FileManager.default.removeItem(at: copy)
+            if (try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: copy)) != nil {
+                beginImport(copy)
+                return
+            }
+        }
         #endif
         // A copy: the file in Files stays as it is, the copy is the app's to remove.
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.data], asCopy: true)
@@ -382,6 +414,15 @@ private extension LoginCoordinator {
     }
 
     func beginImport(_ url: URL) {
+        if url != handedCopy {
+            dropHandedCopy()
+        }
+        handedCopy = url
+        // KHANDAQ (PRF-02): a backup is told by its first bytes, whatever its size or name.
+        if url.isBackupURL() {
+            beginRestore(url)
+            return
+        }
         let fileName = url.lastPathComponent
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         guard size <= LoginCoordinator.maxImportBytes else {
@@ -412,6 +453,9 @@ private extension LoginCoordinator {
             }
             self?.readImport(password: password, page: page)
         }
+        page.onOtherFile = { [weak self] in
+            self?.pickProfileFile(from: self?.importOrigin)
+        }
         showFirstImportPage(page)
     }
 
@@ -421,6 +465,8 @@ private extension LoginCoordinator {
         if let origin = importOrigin, let index = stack.firstIndex(of: origin) {
             stack = Array(stack.prefix(through: index))
         }
+        firstImportPage = page
+        importIsShown = false
         navigationController.setViewControllers(stack + [page], animated: true)
     }
 
@@ -468,6 +514,7 @@ private extension LoginCoordinator {
 
     func showImportProblem(_ problem: String, details: String?) {
         importing = nil
+        dropHandedCopy()
         let page = AirImportProblemController(problem: problem, details: details)
         page.onOtherFile = { [weak self] in
             self?.pickProfileFile(from: self?.importOrigin)
@@ -547,11 +594,17 @@ private extension LoginCoordinator {
             failed(.noAccess(details: ErrorAlert.details(of: error)))
             return
         }
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.9 rules 2 and 6): the profile's store is made as it opens, so
+        // the folder keeps this moment until then; objcTox sets the mark `changed` from it before toxcore starts.
+        if !OCTOnlineSeen.noteImport(in: path, at: Date()) {
+            log("Import: the time of the import could not be noted; the setting of who sees the profile online stays unmarked")
+        }
 
         open(folder, secret: secret) { [weak self] result in
             switch result {
                 case .opened(let manager):
-                    self?.removeHandedCopy(file.url)
+                    ThemeAppearance.startNewProfile(manager.objects)
+                    OpenedFileCopies.remove(file.url)
                     self?.importing = nil
                     self?.enter(manager, profile: folder, password: secret)
                 case .failed(let failure):
@@ -561,15 +614,172 @@ private extension LoginCoordinator {
     }
 }
 
+// MARK: - Restoring a backup (KHANDAQ PRF-02, docs/PROFILE-BACKUP.md sections 6 and 8)
 private extension LoginCoordinator {
-    /// The copy the app was handed (the share sheet's Inbox, the picker's copy, the walk's file) goes
-    /// once its profile is in. Nothing outside the app's own container is ever removed.
-    func removeHandedCopy(_ url: URL) {
-        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path + "/"
-        guard url.isFileURL, url.resolvingSymlinksInPath().path.hasPrefix(home) else {
+    /// A backup: refused by its first bytes when it is of version 1 or newer, else its password (W18 to W20).
+    func beginRestore(_ url: URL) {
+        importing = nil
+        if let refusal = ProfileBackupRestore.refusalOfHead(ProfileBackupRestore.firstBytes(of: url)) {
+            showImportProblem(LoginCoordinator.restoreText(of: refusal), details: refusal.code.rawValue)
             return
         }
-        try? FileManager.default.removeItem(at: url)
+        let page = AirImportPasswordController(fileName: url.lastPathComponent, backup: true)
+        page.onRead = { [weak self, weak page] password in
+            guard let page = page else {
+                return
+            }
+            self?.readBackup(url, password: password, page: page)
+        }
+        page.onOtherFile = { [weak self] in
+            self?.pickProfileFile(from: self?.importOrigin)
+        }
+        showFirstImportPage(page)
+    }
+
+    /// The password and what the backup holds, off the main thread (Argon2id), and whether its profile is here.
+    func readBackup(_ url: URL, password: String, page: AirImportPasswordController) {
+        page.setBusy(true)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak page] in
+            let outcome: Result<(ProfileBackupRestore.Summary, String?), ProfileBackup.Refusal>
+            do {
+                let summary = try ProfileBackupRestore.openBackup(url, password: password)
+                outcome = .success((summary, ProfileBackupRestore.folderOfProfile(withKey: summary.publicKey)))
+            }
+            catch let refusal as ProfileBackup.Refusal {
+                outcome = .failure(refusal)
+            }
+            catch {
+                outcome = .failure(ProfileBackup.Refusal(.notWritten, "\(error)"))
+            }
+            DispatchQueue.main.async {
+                switch outcome {
+                    case .success(let (summary, here)):
+                        page?.setBusy(false)
+                        self?.showRestoreSummary(url, password: password, summary: summary, here: here)
+                    case .failure(let refusal):
+                        if refusal.code == .wrongPassword {
+                            page?.showFailure(.wrongPassword)
+                        } else {
+                            page?.showRefusal(LoginCoordinator.restoreText(of: refusal), code: refusal.code.rawValue)
+                        }
+                }
+            }
+        }
+    }
+
+    /// What the backup holds (W21, W22), or that its profile is here already (W24, Replace).
+    func showRestoreSummary(_ url: URL, password: String, summary: ProfileBackupRestore.Summary, here: String?) {
+        var body = ProfileBackupRestore.summaryLine(summary)
+        body += " " + String(localized: here == nil ? "air_restore_beside" : "air_restore_same_id")
+        let page = AirImportPreviewController(preview: ProfileFilePreview(name: summary.selfName, address: summary.address),
+                                              mainTitle: String(localized: here == nil ? "air_restore_verb" : "air_restore_replace"),
+                                              title: String(localized: "air_restore_question"), body: body)
+        page.onConfirm = { [weak self] in
+            self?.showRestoreChoice(url, password: password, summary: summary, here: here)
+        }
+        page.onOtherFile = { [weak self] in
+            self?.pickProfileFile(from: self?.importOrigin)
+        }
+        navigationController.pushViewController(page, animated: true)
+    }
+
+    /// The restored profile's own password, or this iPhone's key; never the backup's (6.6).
+    func showRestoreChoice(_ url: URL, password: String, summary: ProfileBackupRestore.Summary, here: String?) {
+        let choice = AirPasswordChoiceController(step: nil, mainTitle: String(localized: "air_restore_verb"))
+        choice.onChoose = { [weak self, weak choice] answer in
+            guard let choice = choice else {
+                return
+            }
+            self?.runRestore(url, password: password, summary: summary, here: here, answer: answer, page: choice)
+        }
+        navigationController.pushViewController(choice, animated: true)
+    }
+
+    func runRestore(_ url: URL, password: String, summary: ProfileBackupRestore.Summary, here: String?,
+                    answer: AirPasswordChoiceController.Choice, page: AirPasswordChoiceController) {
+        let profiles = ProfileManager()
+        let folder = here ?? ProfileFolderName.make(from: summary.selfName, existing: profiles.allProfileNames,
+                                                    fallback: (url.lastPathComponent as NSString).deletingPathExtension)
+        let secret: ProfileBackupRestore.Secret
+        switch answer {
+            case .password(let typed):
+                secret = .password(typed)
+            case .deviceKey:
+                secret = .deviceKey
+        }
+        let request = ProfileBackupRestore.Request(url: url, backupPassword: password, folder: folder, secret: secret,
+                                                   replace: here != nil)
+        let screenLongest = Int(max(UIScreen.main.nativeBounds.width, UIScreen.main.nativeBounds.height))
+        page.setBusy(String(localized: "air_restore_running"))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak page] in
+            let result: Result<ProfileBackupRestore.Outcome, ProfileBackup.Refusal>
+            do {
+                result = .success(try ProfileBackupRestore.restore(request, screenLongest: screenLongest))
+            }
+            catch let refusal as ProfileBackup.Refusal {
+                result = .failure(refusal)
+            }
+            catch {
+                result = .failure(ProfileBackup.Refusal(.notWritten, "\(error)"))
+            }
+            DispatchQueue.main.async {
+                switch result {
+                    case .failure(let refusal):
+                        page?.showFailure(LoginCoordinator.restoreText(of: refusal), details: refusal.code.rawValue)
+                    case .success(let outcome):
+                        self?.openRestored(folder, url: url, outcome: outcome, page: page)
+                }
+            }
+        }
+    }
+
+    func openRestored(_ folder: String, url: URL, outcome: ProfileBackupRestore.Outcome,
+                      page: AirPasswordChoiceController?) {
+        open(folder, secret: outcome.secret) { [weak self, weak page] result in
+            switch result {
+                case .opened(let manager):
+                    OpenedFileCopies.remove(url)
+                    self?.enter(manager, profile: folder, password: outcome.secret)
+                    ProfileBackupRestore.announce(outcome)
+                case .failed(let failure):
+                    page?.showFailure(failure.text, details: failure.details)
+            }
+        }
+    }
+
+    /// The words of a refusal (section 9).
+    static func restoreText(of refusal: ProfileBackup.Refusal) -> String {
+        switch refusal.code {
+            case .notBackup:
+                return String(localized: "air_import_not_profile")
+            case .androidV1:
+                return String(localized: "air_restore_android_v1")
+            case .newer:
+                return String(localized: "air_restore_newer")
+            case .wrongPassword:
+                return String(localized: "air_signin_wrong_password")
+            case .damaged:
+                return String(localized: "air_restore_damaged")
+            case .space:
+                let parts = refusal.detail.split(separator: ":").compactMap { Int64($0) }
+                let need = parts.first ?? 0
+                let free = parts.count > 1 ? parts[1] : 0
+                return String(localized: "air_restore_no_room_format", AirByteSize.text(need),
+                              AirByteSize.text(free))
+            case .cancelled, .notWritten:
+                return String(localized: "air_import_failed_title")
+        }
+    }
+}
+
+private extension LoginCoordinator {
+    /// The copy the app was handed (the share sheet's Inbox, the picker's copy, the walk's file) goes with nothing moved
+    /// in from it.
+    func dropHandedCopy() {
+        if let copy = handedCopy {
+            OpenedFileCopies.remove(copy)
+        }
+        handedCopy = nil
     }
 }
 
@@ -585,6 +795,22 @@ extension LoginCoordinator: UIDocumentPickerDelegate {
 
 // MARK: - UINavigationControllerDelegate
 extension LoginCoordinator: UINavigationControllerDelegate {
+    /// KHANDAQ (21.12.2026): back at the page the import started from, by its button or a swipe. A page shown before the
+    /// first one of this import came is one it replaces.
+    func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController,
+                              animated: Bool) {
+        if let page = firstImportPage, navigationController.viewControllers.contains(page) {
+            importIsShown = true
+            return
+        }
+        guard importIsShown else {
+            return
+        }
+        importIsShown = false
+        importing = nil
+        dropHandedCopy()
+    }
+
     /// The pages slide in the direction of travel as every push does; with reduced motion they fade.
     func navigationController(_ navigationController: UINavigationController,
                               animationControllerFor operation: UINavigationControllerOperation,

@@ -7,6 +7,8 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import java.util.ArrayList;
@@ -14,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import androidx.annotation.Nullable;
 import androidx.documentfile.provider.DocumentFile;
 
 /**
@@ -31,6 +34,13 @@ public final class MediaSendPreviewHelper
     public static final String EXTRA_ACTIVITY_PEER = "media_send_activity_peer";
     public static final String EXTRA_URI_LIST = "media_send_uri_list";
     public static final String EXTRA_CAPTION = "media_send_caption";
+    /** KHANDAQ (owner task 4): the "Group" switch of the preview; on, 2 to 20 photos and videos go as one album. */
+    public static final String EXTRA_GROUPED = "media_send_grouped";
+    /**
+     * KHANDAQ (MED-25, docs/MEDIA-METADATA.md section 1): to the preview, that its items were picked with File; from it,
+     * the uris of those that go as files (not edited there), byte for byte.
+     */
+    static final String EXTRA_AS_FILES = "media_send_as_files";
 
     public static final String TARGET_FRIEND = "friend";
     public static final String TARGET_GROUP = "group";
@@ -56,7 +66,8 @@ public final class MediaSendPreviewHelper
      */
     public static Intent buildMediaPickerIntent(final Context context)
     {
-        return buildMediaPickerIntent(context, Integer.MAX_VALUE);
+        // KHANDAQ (owner task 4): the picker takes up to 20 photos and videos, an album's most.
+        return buildMediaPickerIntent(context, MediaAlbum.MAX_COUNT);
     }
 
     /**
@@ -107,17 +118,56 @@ public final class MediaSendPreviewHelper
      */
     static int sendItemLimit()
     {
+        int picker = 0;
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
         {
             try
             {
-                return Math.max(0, android.provider.MediaStore.getPickImagesMaxLimit());
+                picker = Math.max(0, android.provider.MediaStore.getPickImagesMaxLimit());
             }
             catch (Throwable ignored)
             {
             }
         }
-        return 0;
+        // KHANDAQ (owner task 4): and never past an album's 20 (DESIGN-media-albums.md 1.1).
+        return sendItemLimit(picker);
+    }
+
+    /**
+     * KHANDAQ (task 14, DESIGN-media-albums.md 1.1): the counter of what is chosen, "Chosen: 7 of 20", on the attach
+     * sheet and over the strip of the preview; gone with nothing chosen.
+     */
+    static void showChosen(final android.widget.TextView counter, final int chosen)
+    {
+        if (counter == null)
+        {
+            return;
+        }
+        if (chosen <= 0)
+        {
+            counter.setVisibility(android.view.View.GONE);
+            return;
+        }
+        counter.setText(counter.getContext().getString(R.string.album_chosen, chosen, MediaAlbum.MAX_COUNT));
+        counter.setVisibility(android.view.View.VISIBLE);
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C05 preview): whether a video's length fits on its plate in a thumbnail of the strip: the
+     * text ({@code text} wide), the play glyph, the gap between them, the plate's sides and its margins no wider than
+     * the tile. Where it does not (large text), the plate shows the glyph alone and TalkBack says the length; a tile
+     * not measured yet takes no text.
+     */
+    static boolean lengthPlateFits(final float text, final int glyph, final int gap, final int sides,
+                                   final int margins, final int tile)
+    {
+        return (tile > 0) && (text + glyph + gap + sides + margins <= tile);
+    }
+
+    /** One send's most: the picker's own limit (0 for none), at most an album's 20. */
+    static int sendItemLimit(final int pickerLimit)
+    {
+        return (pickerLimit > 0) ? Math.min(pickerLimit, MediaAlbum.MAX_COUNT) : MediaAlbum.MAX_COUNT;
     }
 
     /** KHANDAQ (Khandaq Testers 8265): how many more items a send of {@code selected} takes; a limit of 0 is none. */
@@ -167,17 +217,14 @@ public final class MediaSendPreviewHelper
         return out;
     }
 
-    /** KHANDAQ (Figma attachments grid): is the device media-read permission granted? */
+    /**
+     * KHANDAQ (Figma attachments grid): is the device media-read permission granted? KHANDAQ (19.12.2026): any of
+     * those of this Android (RecentMediaAccess.readPermissions): videos alone, and on 14 the photos the person chose,
+     * count too.
+     */
     public static boolean hasMediaReadPermission(final Context context)
     {
-        if (context == null)
-        {
-            return false;
-        }
-        final String perm = (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
-                ? android.Manifest.permission.READ_MEDIA_IMAGES
-                : android.Manifest.permission.READ_EXTERNAL_STORAGE;
-        return context.checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        return RecentMediaAccess.readable(context);
     }
 
     /** Recent device images + videos (newest first), as content Uris, for the in-app attach grid. */
@@ -238,6 +285,17 @@ public final class MediaSendPreviewHelper
                                                 final String target, final long friendnum,
                                                 final String groupId, final boolean activityPeer)
     {
+        return launchPreviewIfNeeded(activity, data, target, friendnum, groupId, activityPeer, false);
+    }
+
+    /**
+     * As above; KHANDAQ (MED-25) {@code asFiles}: the items were picked with File, and go as files, byte for byte,
+     * unless they are cropped or drawn on in the preview.
+     */
+    static boolean launchPreviewIfNeeded(final Activity activity, final Intent data, final String target,
+                                         final long friendnum, final String groupId, final boolean activityPeer,
+                                         final boolean asFiles)
+    {
         final List<Uri> uris = collectUris(data);
         if (uris.isEmpty())
         {
@@ -257,6 +315,10 @@ public final class MediaSendPreviewHelper
         preview.putExtra(EXTRA_FRIENDNUM, friendnum);
         preview.putExtra(EXTRA_GROUP_ID, groupId);
         preview.putExtra(EXTRA_ACTIVITY_PEER, activityPeer);
+        if (asFiles)
+        {
+            preview.putParcelableArrayListExtra(EXTRA_AS_FILES, new ArrayList<>(uris));
+        }
         grantUriReadPermissions(preview, activity, uris);
         activity.startActivityForResult(preview, REQUEST_PREVIEW);
         return true;
@@ -266,28 +328,88 @@ public final class MediaSendPreviewHelper
                                            final String target, final long friendnum,
                                            final String groupId, final boolean activityPeer)
     {
-        if (data == null)
-        {
-            return;
-        }
+        handlePreviewResult(activity, data, target, friendnum, groupId, activityPeer, null, null);
+    }
 
-        final ArrayList<Uri> uris = data.getParcelableArrayListExtra(EXTRA_URI_LIST);
+    /**
+     * As above. KHANDAQ (task 14, docs/LARGE-FILES.md section 3): a send to a group that takes more than 15 minutes
+     * asks first (GroupLongSend; task 24, D2), and may go to a person instead, with its caption, whose chat opens;
+     * {@code afterGroup} runs once it went to the group, {@code done} after any answer, Cancel too. Without a question
+     * both run at once.
+     */
+    static void handlePreviewResult(final Activity activity, final Intent data, final String target,
+                                    final long friendnum, final String groupId, final boolean activityPeer,
+                                    @Nullable final Runnable afterGroup, @Nullable final Runnable done)
+    {
+        final ArrayList<Uri> uris = (data == null) ? null : data.getParcelableArrayListExtra(EXTRA_URI_LIST);
         if (uris == null || uris.isEmpty())
         {
+            if (done != null)
+            {
+                done.run();
+            }
             return;
         }
 
         persistUriPermissions(activity, uris);
 
         final String caption = data.getStringExtra(EXTRA_CAPTION);
-        sendConfirmedMedia(activity, uris, caption, target, friendnum, groupId, activityPeer);
+        final boolean grouped = data.getBooleanExtra(EXTRA_GROUPED, true);
+        // KHANDAQ (MED-25): items picked with File and not edited go as files, whenever their send runs.
+        final ArrayList<Uri> asFiles = data.getParcelableArrayListExtra(EXTRA_AS_FILES);
+        if (!TARGET_GROUP.equals(target))
+        {
+            OutgoingMedia.sendingAsFiles(asFiles, () -> {
+                sendConfirmedMedia(activity, uris, caption, target, friendnum, groupId, activityPeer, grouped);
+            });
+            if (done != null)
+            {
+                done.run();
+            }
+            return;
+        }
+        GroupLongSend.sendOrAsk(activity, groupId, uris, new GroupLongSend.Sends()
+        {
+            @Override
+            public void toGroup()
+            {
+                OutgoingMedia.sendingAsFiles(asFiles, () -> {
+                    sendConfirmedMedia(activity, uris, caption, target, friendnum, groupId, activityPeer, grouped);
+                });
+                if (afterGroup != null)
+                {
+                    afterGroup.run();
+                }
+            }
+
+            @Override
+            public void toPerson(final String publicKey, final long friendNumber)
+            {
+                OutgoingMedia.sendingAsFiles(asFiles, () -> {
+                    sendConfirmedMedia(activity, uris, caption, TARGET_FRIEND, friendNumber, null, false, grouped);
+                });
+                MessageListActivity.show_messagelist_for_friend(activity, publicKey, null);
+            }
+
+            @Override
+            public void done()
+            {
+                if (done != null)
+                {
+                    done.run();
+                }
+            }
+        });
     }
 
     static void sendConfirmedMedia(final Context context, final List<Uri> uris, final String caption,
                                    final String target, final long friendnum, final String groupId,
-                                   final boolean activityPeer)
+                                   final boolean activityPeer, final boolean grouped)
     {
         final String captionText = (caption == null || caption.trim().isEmpty()) ? null : caption.trim();
+        // KHANDAQ (task 14): a file over the limit is refused here, named with its size and the limit, before the
+        // sound of a send: it played for it, and then a grey line under the field was all that said it did not go.
+        final List<Uri> sendable = OutgoingFileLimit.keepFitting(context, uris, TARGET_GROUP.equals(target));
 
         // KHANDAQ: GROUP captions must wait for the TRANSFER, not a fixed delay. An NGC receiver
         // only materializes the file bubble once the whole file has arrived, so a caption sent
@@ -296,27 +418,45 @@ public final class MediaSendPreviewHelper
         // batch's last transfer completes (or fails / times out).
         if (TARGET_GROUP.equals(target))
         {
-            final List<Uri> groupUris = new ArrayList<>(uris.size());
-            for (Uri uri : uris)
+            final List<Uri> groupUris = new ArrayList<>(sendable);
+            // KHANDAQ (sounds, 29.11): the batch and its caption are one send: message_out, once.
+            if (!groupUris.isEmpty())
             {
-                if (uri != null)
-                {
-                    groupUris.add(uri);
-                }
+                KhandaqSounds.messageSent();
             }
-            OutgoingAttachmentQueue.enqueueGroupUris(context, groupUris, groupId, activityPeer, captionText);
+            else if (captionText != null)
+            {
+                // Every file was refused: the caption goes as a text, as it did when the group refused them later.
+                sendGroupCaption(context, groupId, captionText);
+                return;
+            }
+            // KHANDAQ (owner task 4): two to twenty photos and videos with "Group" on go as one album.
+            OutgoingAttachmentQueue.enqueueGroupUris(context, groupUris, groupId, activityPeer, captionText,
+                                                     MediaAlbumSend.planFor(context, groupUris, captionText, grouped));
             return;
         }
 
+        // KHANDAQ (owner, 28.11; review of PR #279): the reply bar's reply is taken once, as the send starts: the first
+        // of its files that writes its row carries it, the caption composed below goes plain, in whichever order the
+        // rows and the caption come (a dispatch from another thread writes the rows later, on the main thread).
+        final String pk = friendCaptionPubkey(context, friendnum, activityPeer);
+        final HelperFileReply.SendReply reply = HelperFileReply.startDirectSend(pk);
         // KHANDAQ (0.2.56): the files picked here are one batch: the caption follows them (below).
         final OutgoingFilePreparation.Batch batch = OutgoingFilePreparation.ACTIVE.openBatch();
+        // KHANDAQ (owner task 4): 2 to 20 photos and videos with "Group" on go as one album, the caption with its tag.
+        final MediaAlbum.Plan album = MediaAlbumSend.planFor(context, sendable, captionText, grouped);
         try
         {
-            dispatchAttachments(context, uris, target, friendnum, groupId, activityPeer);
+            dispatchAttachments(context, sendable, target, friendnum, groupId, activityPeer, album);
         }
         finally
         {
             OutgoingFilePreparation.ACTIVE.closeBatch(batch);
+            if (reply != null)
+            {
+                // After the rows: a dispatch posted to the main thread runs before this.
+                new Handler(Looper.getMainLooper()).post(() -> HelperFileReply.endDirectSend(pk, reply));
+            }
         }
 
         if (captionText == null)
@@ -331,22 +471,23 @@ public final class MediaSendPreviewHelper
         // KHANDAQ (0.2.56): the caption went 1.2 s after Send, but a large video is copied for many seconds
         // before its transfer is queued, so it still went first. It now goes after the copies of its files
         // have ended and their transfers are queued (MessageListActivity.after_outgoing_file_preparations),
-        // and not when none of them was. The text is composed now, with the reply it answers; when it goes
-        // the field may hold a new text, which stays.
-        final String pk = friendCaptionPubkey(context, friendnum, activityPeer);
+        // and not when none of them was. The text is composed now, plain: the reply went with the first file
+        // (above); when it goes the field may hold a new text, which stays.
         if (pk == null)
         {
             return;
         }
         final String body = HelperGeneric.normalize_chat_input_text(captionText);
-        final String fullText = ChatReplyPreviewController.composeOutgoingText(body);
+        final String fullText = body;
+        // A caption past one message goes as an ordinary text: its parts would share the one id.
+        final String captionId = ((album != null) && MediaAlbum.captionFits(body)) ? album.captionId : null;
         MessageListActivity.after_outgoing_file_preparations(() ->
         {
             try
             {
                 if (batch.captionGoes())
                 {
-                    MessageListActivity.send_caption_text(pk, body, fullText);
+                    MessageListActivity.send_caption_text(pk, body, fullText, captionId);
                 }
                 else
                 {
@@ -360,15 +501,88 @@ public final class MediaSendPreviewHelper
         });
     }
 
-    /** Send picked URIs through the legacy attachment path (async friendnum wait, proven stable). */
-    public static void dispatchAttachments(final Context context, final List<Uri> uris,
-                                           final String target, final long friendnum,
-                                           final String groupId, final boolean activityPeer)
+    /**
+     * KHANDAQ (inbox #122): files of a forward (AirForwardSend), on this device already, to a person or a group as
+     * {@link #sendConfirmedMedia} sends what was picked: an album by its plan ({@code album}, a new id for this chat;
+     * null for files of their own) with its caption after its files, or files of their own with the caption after
+     * them. No sound: the forward plays once for all its chats. The files were held to the limit of the chat before.
+     * {@code publicKey}: the person's, for the caption. KHANDAQ (16.12.2026, docs/DESIGN-forward-multi.md 5.1):
+     * {@code released}, to a group, runs once the caption went (OutgoingAttachmentQueue.enqueueGroupUris); null to a
+     * person. Main thread.
+     */
+    static void sendForwardedMedia(final Context context, final List<Uri> uris, @Nullable final String caption,
+                                   final String target, final long friendnum, @Nullable final String groupId,
+                                   @Nullable final MediaAlbum.Plan album, @Nullable final String publicKey,
+                                   @Nullable final Runnable released)
+    {
+        if ((context == null) || (uris == null) || uris.isEmpty())
+        {
+            if (released != null)
+            {
+                released.run();
+            }
+            return;
+        }
+        if (TARGET_GROUP.equals(target))
+        {
+            // The group's queue stages them in order, and sends the caption with its last file.
+            OutgoingAttachmentQueue.enqueueGroupUris(context, uris, groupId, false, caption, album, released);
+            return;
+        }
+        final OutgoingFilePreparation.Batch batch = OutgoingFilePreparation.ACTIVE.openBatch();
+        try
+        {
+            for (int index = 0; index < uris.size(); index++)
+            {
+                final Uri uri = uris.get(index);
+                final String[] item = MediaAlbumSend.item(album, index);
+                final String name = (item != null) ? item[1] : uri.getLastPathSegment();
+                final long size = (uri.getPath() == null) ? 0L : new java.io.File(uri.getPath()).length();
+                // Its row is written now, with the album's id of the item; the copy for sending runs in the background.
+                MediaAlbumSend.writing(item, () -> MessageListActivity.add_outgoing_file(
+                        context, friendnum, uri.toString(), name, uri, size, false,
+                        MessageListActivity.is_chat_on_screen(publicKey), true));
+            }
+        }
+        finally
+        {
+            OutgoingFilePreparation.ACTIVE.closeBatch(batch);
+        }
+        if ((caption == null) || (publicKey == null))
+        {
+            return;
+        }
+        // After the copies of its files, as the caption of a send from the preview goes; not when none was queued.
+        final String captionId = ((album != null) && MediaAlbum.captionFits(caption)) ? album.captionId : null;
+        MessageListActivity.after_outgoing_file_preparations(() -> {
+            if (batch.captionGoes())
+            {
+                MessageListActivity.send_caption_text(publicKey, caption, caption, captionId);
+            }
+        });
+    }
+
+    /**
+     * Send picked URIs through the legacy attachment path (async friendnum wait, proven stable).
+     * KHANDAQ (owner task 4): {@code album}, when not null, is the plan of a send to a person, the uris its items in
+     * index order.
+     */
+    public static void dispatchAttachments(final Context context, final List<Uri> uris, final String target,
+                                           final long friendnum, final String groupId, final boolean activityPeer,
+                                           final MediaAlbum.Plan album)
     {
         if (context == null || uris == null || uris.isEmpty())
         {
             return;
         }
+        // KHANDAQ (task 14): those over the limit are refused here, before the sound, which is for those that go.
+        final List<Uri> sendable = OutgoingFileLimit.keepFitting(context, uris, TARGET_GROUP.equals(target));
+        if (sendable.isEmpty())
+        {
+            return;
+        }
+        // KHANDAQ (sounds, 29.11): the files picked together are one send: message_out, once for all of them.
+        KhandaqSounds.messageSent();
 
         // KHANDAQ (#85): for a GROUP, enqueue ALL picked URIs as ONE batch so the sequential
         // group-send worker (stageGroupBatch size>1 branch) serializes them — one file fully sent
@@ -377,31 +591,29 @@ public final class MediaSendPreviewHelper
         // in-flight sibling, so only the LAST picked photo/video survived.
         if (TARGET_GROUP.equals(target))
         {
-            final List<Uri> groupUris = new ArrayList<>(uris.size());
-            for (Uri uri : uris)
-            {
-                if (uri != null)
-                {
-                    groupUris.add(uri);
-                }
-            }
-            OutgoingAttachmentQueue.enqueueGroupUris(context, groupUris, groupId, activityPeer);
+            OutgoingAttachmentQueue.enqueueGroupUris(context, sendable, groupId, activityPeer);
             return;
         }
 
-        for (Uri uri : uris)
+        for (int index = 0; index < sendable.size(); index++)
         {
-            if (uri == null)
-            {
-                continue;
-            }
+            final Uri uri = sendable.get(index);
 
             final Intent single = new Intent();
             single.setData(uri);
             single.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            MediaAlbumSend.putItem(single, album, index);
 
             MessageListActivity.add_attachment(context, single, single, friendnum, activityPeer);
         }
+    }
+
+    /** As above, files of their own. */
+    public static void dispatchAttachments(final Context context, final List<Uri> uris,
+                                           final String target, final long friendnum,
+                                           final String groupId, final boolean activityPeer)
+    {
+        dispatchAttachments(context, uris, target, friendnum, groupId, activityPeer, null);
     }
 
     public static void persistUriPermissions(final Context context, final List<Uri> uris)
@@ -485,18 +697,33 @@ public final class MediaSendPreviewHelper
         {
             pk = MainActivity.message_list_activity.get_friend_pubkey();
         }
-        else if (friendnum >= 0 && context instanceof MessageListActivity)
+        else if (friendnum >= 0 && (context instanceof MessageListActivity || context instanceof ShareActivity))
         {
+            // KHANDAQ (task 14): a share's preview names its person by number too, and its caption goes.
             pk = HelperFriend.tox_friend_get_public_key__wrapper(friendnum);
         }
         return (pk == null || pk.isEmpty()) ? null : pk;
     }
 
-    // package-private: OutgoingAttachmentQueue delivers group captions after the transfer finishes.
-    // KHANDAQ: sends DIRECTLY into groupId — the caption may fire up to 90s after the pick (it waits
-    // for the file broadcast), and the group activity might be gone or showing a DIFFERENT group by
-    // then, so routing through the activity could drop the text or post it into the wrong chat.
-    static void sendGroupCaption(final Context context, final String groupId, final String caption)
+    /**
+     * KHANDAQ (#44): the date of the first row of a caption on this side. With the file it goes with
+     * ({@code fileSentTimestamp > 0}), just after that file's row, so the caption stands right after its photo and
+     * the photo takes it (ChatCaptionHelper: the next row, from 0 to 5 s after it), however long the caption waited
+     * to go and whatever came in meanwhile; else when it goes.
+     */
+    static long captionFirstTimestamp(final long fileSentTimestamp, final long now)
+    {
+        return (fileSentTimestamp > 0L) ? (fileSentTimestamp + 1L) : now;
+    }
+
+    // package-private: OutgoingAttachmentQueue delivers group captions once their file is offered.
+    // KHANDAQ: sends DIRECTLY into groupId — the caption may fire long after the pick (it waits for
+    // its file's offer, after the files of the batch before it), and the group activity might be gone
+    // or showing a DIFFERENT group by then, so routing through the activity could drop the text or post
+    // it into the wrong chat. fileSentTimestamp: when the row of its file was sent, 0 for a text that goes
+    // with no file (captionFirstTimestamp).
+    static void sendGroupCaption(final Context context, final String groupId, final String caption,
+                                 final long fileSentTimestamp)
     {
         if (groupId == null || groupId.isEmpty() || "-1".equals(groupId)
                 || caption == null || caption.trim().isEmpty())
@@ -516,7 +743,7 @@ public final class MediaSendPreviewHelper
             final List<int[]> parts = AirGroupModel.textParts(trimmed, trimmed);
 
             final long group_num = HelperGroup.tox_group_by_groupid__wrapper(groupId);
-            final long first_sent_timestamp = System.currentTimeMillis();
+            final long first_sent_timestamp = captionFirstTimestamp(fileSentTimestamp, System.currentTimeMillis());
             for (int i = 0; i < parts.size(); i++)
             {
                 final String msg = trimmed.substring(parts.get(i)[0], parts.get(i)[1]);
@@ -527,6 +754,13 @@ public final class MediaSendPreviewHelper
                     Log.i(TAG, "sendGroupCaption:not sent res=" + message_id + " part=" + i + "/" + parts.size());
                     break;
                 }
+                // KHANDAQ (MSG-35, docs/MESSAGE-TIME-AND-EDITS.md section 2.5 rule 2): a part that went more than 10 s
+                // after its row's time (its file's, for a caption) says that time, right after it; a part that waits
+                // says it when the queue sends it (HelperGroup).
+                GroupWrittenTime.afterText(groupId, message_id, first_sent_timestamp + i, System.currentTimeMillis());
+                // KHANDAQ (task 40, DESIGN-ngc-signed-history-sync.md section 11 rule 1): and its signature; a part
+                // that waits has none now, and its own when the queue sends it.
+                GroupLiveSignature.afterText(groupId, message_id, first_sent_timestamp + i, msg);
                 // A part that waits for the group takes the parts after it along, so they go in order.
                 final int last = queued ? parts.size() - 1 : i;
                 for (int j = i; j <= last; j++)
@@ -535,24 +769,11 @@ public final class MediaSendPreviewHelper
                     // queued. Only the queued case used to be written down, so a caption sent straight away
                     // reached the group but never appeared in the sender's own chat, not even after
                     // reopening it (the group activity's own send path has always recorded both).
-                    final com.zoffcc.applications.sorm.GroupMessage m = new com.zoffcc.applications.sorm.GroupMessage();
-                    m.is_new = false;
-                    m.tox_group_peer_pubkey = MainActivity.tox_group_self_get_public_key(group_num).toUpperCase();
-                    m.direction = 1;
-                    m.TOX_MESSAGE_TYPE = 0;
-                    m.read = true;
-                    m.tox_group_peername = null;
-                    m.private_message = 0;
-                    m.group_identifier = groupId.toLowerCase();
-                    m.TRIFA_MESSAGE_TYPE = TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_TYPE_TEXT.value;
-                    m.sent_timestamp = first_sent_timestamp + j;
-                    m.rcvd_timestamp = m.sent_timestamp;
-                    m.text = trimmed.substring(parts.get(j)[0], parts.get(j)[1]);
-                    m.was_synced = false;
-                    m.TRIFA_SYNC_TYPE = TRIFAGlobals.TRIFA_SYNC_TYPE.TRIFA_SYNC_TYPE_NONE.value;
-                    m.message_id_tox = queued ? HelperGroup.PENDING_GROUP_MESSAGE_ID_TOX
-                                              : HelperGeneric.fourbytes_of_long_to_hex(message_id);
-                    HelperGroup.insert_into_group_message_db(m, true);
+                    HelperGroup.insert_into_group_message_db(
+                            ownGroupTextRow(groupId, group_num, trimmed.substring(parts.get(j)[0], parts.get(j)[1]),
+                                            first_sent_timestamp + j,
+                                            queued ? HelperGroup.PENDING_GROUP_MESSAGE_ID_TOX
+                                                   : HelperGeneric.fourbytes_of_long_to_hex(message_id)), true);
                 }
                 if (queued)
                 {
@@ -565,6 +786,97 @@ public final class MediaSendPreviewHelper
         {
             Log.i(TAG, "sendGroupCaption:EE:" + e.getMessage());
         }
+    }
+
+    /**
+     * A text of ours to the group with no file before it (the location pin, a caption whose files were all refused):
+     * dated when it goes.
+     */
+    static void sendGroupCaption(final Context context, final String groupId, final String caption)
+    {
+        sendGroupCaption(context, groupId, caption, 0L);
+    }
+
+    /**
+     * KHANDAQ (inbox #47): writes the caption of a group batch now, waiting to go with the batch's last file, dated as
+     * {@link #sendGroupCaption} dates it after that file ({@code fileSentTimestamp}), and gives back the dates of the
+     * rows written; none when they could not be. The rows are held (GroupCaptionHold) until the file's offer releases
+     * them (OutgoingAttachmentQueue). Written only once the file was offered, the caption stood nowhere on this side
+     * while the files of the batch before it went, often for minutes, and was lost with the app closed meanwhile.
+     */
+    static List<Long> writeWaitingGroupCaption(final String groupId, final String caption,
+                                               final long fileSentTimestamp)
+    {
+        final List<Long> written = new ArrayList<>();
+        if (groupId == null || groupId.isEmpty() || "-1".equals(groupId)
+                || caption == null || caption.trim().isEmpty())
+        {
+            return written;
+        }
+        try
+        {
+            final String trimmed = caption.trim();
+            final List<int[]> parts = AirGroupModel.textParts(trimmed, trimmed);
+            final long group_num = HelperGroup.tox_group_by_groupid__wrapper(groupId);
+            final long first_sent_timestamp = captionFirstTimestamp(fileSentTimestamp, System.currentTimeMillis());
+            for (int j = 0; j < parts.size(); j++)
+            {
+                final long at = first_sent_timestamp + j;
+                final com.zoffcc.applications.sorm.GroupMessage m = ownGroupTextRow(
+                        groupId, group_num, trimmed.substring(parts.get(j)[0], parts.get(j)[1]), at,
+                        HelperGroup.PENDING_GROUP_MESSAGE_ID_TOX);
+                // Held before it is written: no flush of the group finds it written and free to go.
+                GroupCaptionHold.hold(groupId, at);
+                long row_id = -1;
+                try
+                {
+                    row_id = HelperGroup.insert_into_group_message_db(m, true);
+                }
+                finally
+                {
+                    if (row_id < 0)
+                    {
+                        GroupCaptionHold.drop(groupId, at);
+                    }
+                }
+                if (row_id < 0)
+                {
+                    Log.i(TAG, "writeWaitingGroupCaption:not written part=" + j + "/" + parts.size());
+                    break;
+                }
+                written.add(at);
+            }
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "writeWaitingGroupCaption:EE:" + e.getMessage());
+        }
+        return written;
+    }
+
+    /** Our row of a text to the group, dated {@code sentTimestamp} here, with toxcore's id or the PENDING one. */
+    private static com.zoffcc.applications.sorm.GroupMessage ownGroupTextRow(final String groupId,
+                                                                            final long groupNum, final String text,
+                                                                            final long sentTimestamp,
+                                                                            final String messageIdTox)
+    {
+        final com.zoffcc.applications.sorm.GroupMessage m = new com.zoffcc.applications.sorm.GroupMessage();
+        m.is_new = false;
+        m.tox_group_peer_pubkey = MainActivity.tox_group_self_get_public_key(groupNum).toUpperCase();
+        m.direction = 1;
+        m.TOX_MESSAGE_TYPE = 0;
+        m.read = true;
+        m.tox_group_peername = null;
+        m.private_message = 0;
+        m.group_identifier = groupId.toLowerCase();
+        m.TRIFA_MESSAGE_TYPE = TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_TYPE_TEXT.value;
+        m.sent_timestamp = sentTimestamp;
+        m.rcvd_timestamp = m.sent_timestamp;
+        m.text = text;
+        m.was_synced = false;
+        m.TRIFA_SYNC_TYPE = TRIFAGlobals.TRIFA_SYNC_TYPE.TRIFA_SYNC_TYPE_NONE.value;
+        m.message_id_tox = messageIdTox;
+        return m;
     }
 
     public static List<Uri> collectUris(final Intent data)

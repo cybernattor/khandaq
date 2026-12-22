@@ -99,6 +99,9 @@ def main() -> int:
     for field in ("token", "sender", "cap"):
         require(f'\\"{field}\\"' in raw_push,
                 f"Android: в теле запроса нет поля {field}")
+    # KHANDAQ (task 18 R1): a route address goes the same way, its route id in the body where the token was.
+    require('\\"r\\"' in raw_push and "isOwnRelayRouteUrl(pushUrl)" in android_push,
+            "Android: a route address is not woken with the route id in the body")
     require('id + "\\n" + from + "\\n" + ts' in raw_push
             or 'id + "\\n" + from + "\\n" + ts' in raw_push.replace("\\\\n", "\\n"),
             "Android: прообраз HMAC изменился — реле сочтёт клиента носителем чужого секрета")
@@ -118,6 +121,11 @@ def main() -> int:
             "iOS: эндпоинт /wake пропал")
     for field in ("token", "sender", "cap"):
         require(f'body[@"{field}"]' in raw_ios, f"iOS: в теле запроса нет поля {field}")
+    # KHANDAQ (task 18 R1): a route address goes the same way, its route id in the body where the token was, and the
+    # send loop takes it.
+    require('body[@"r"]' in raw_ios and "routeIdInPushURL:pushToken" in ios_emit
+            and "isRouteAddress" in ios_emit,
+            "iOS: a route address is not woken with the route id in the body")
     require('@"%@\\n%@\\n%@"' in raw_ios,
             "iOS: прообраз HMAC изменился — он должен остаться id\\nfrom\\nts")
     require("X-Khandaq-Ts" in raw_ios and "Authorization" in raw_ios,

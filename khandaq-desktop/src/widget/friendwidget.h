@@ -21,34 +21,46 @@
 
 #include "genericchatroomwidget.h"
 #include "src/core/toxpk.h"
+#include "src/model/air/airmessagemenu.h"
 #include "src/model/friendlist/ifriendlistitem.h"
 
+#include <functional>
 #include <memory>
+
+#include <QMap>
 
 class FriendChatroom;
 class Group;
+class QMenu;
 class QPixmap;
 class MaskablePixmapWidget;
 class CircleWidget;
 class Settings;
 class Style;
-class IMessageBoxManager;
-class Profile;
 
 class FriendWidget : public GenericChatroomWidget, public IFriendListItem
 {
     Q_OBJECT
 public:
     FriendWidget(std::shared_ptr<FriendChatroom> chatroom, bool compact_,
-        Settings& settings, Style& style, IMessageBoxManager& messageBoxManager,
-        Profile& profile);
+        Settings& settings, Style& style);
 
     void contextMenuEvent(QContextMenuEvent* event) final;
     /**
-     * The friend's menu at globalPos. leadingActions, owned by the caller, stand first: the Air
-     * list puts its favourite toggle there.
+     * The menu of the friend's row at globalPos. KHANDAQ (parity CNT-12, X-1): the items and the
+     * order of docs/MESSAGE-MENU.md 5.1 for facts (Air::rowItems). given, owned by the caller,
+     * holds what the Air list keeps (Pin, Mute notifications, the favourite, Select, Delete); an
+     * item neither given nor the row's own is left out. The desktop's own items (5.3) stand
+     * between Rename and the last items, which follow a separator.
      */
-    void showContextMenu(const QPoint& globalPos, const QList<QAction*>& leadingActions = {});
+    void showContextMenu(const QPoint& globalPos, const Air::RowFacts& facts = {},
+                         const QMap<Air::RowItem, QAction*>& given = {});
+    /**
+     * KHANDAQ (29.11.2026, inbox #70): asked as the menu opens whether the contact is in a group
+     * already (GroupChatForm::isInGroup): "Invite to group" shows that group as an item that cannot
+     * be chosen. Without it, every group can be chosen.
+     */
+    void setInGroup(std::function<bool(const Group& group, const ToxPk& friendPk)> asked);
     void setAsActiveChatroom() final;
     void setAsInactiveChatroom() final;
     void updateStatusLight() final;
@@ -78,7 +90,16 @@ signals:
     /** Rename from the menu of the list: the chat opens with its name being edited in its head. */
     void renameRequested(FriendWidget* widget);
     void contextMenuCalled(QContextMenuEvent* event);
-    void friendHistoryRemoved();
+    /**
+     * KHANDAQ (task 19A, 03.12.2026): Show details from the menu of the list: the chat opens with
+     * its dossier unfolded.
+     */
+    void detailsRequested(FriendWidget* widget);
+    /**
+     * KHANDAQ (task 16, stage 3, part 2): Wallpaper from the menu of the list: the chat opens with its
+     * Wallpaper page over it.
+     */
+    void wallpaperRequested(FriendWidget* widget);
     void updateFriendActivity(Friend& frnd);
 
 public slots:
@@ -96,17 +117,20 @@ protected:
 
 private slots:
     void removeChatWindow();
-    void moveToNewCircle();
-    void removeFromCircle();
-    void moveToCircle(int circleId);
     void changeAutoAccept(bool enable);
-    void showDetails();
+
+private:
+    /**
+     * Invite to group: To new group, then each group, one the contact is in already shown and not
+     * chosen (MESSAGE-MENU.md 5.1).
+     */
+    void addInviteMenu(QMenu& menu);
 
 public:
     std::shared_ptr<FriendChatroom> chatroom;
     bool isDefaultAvatar;
     Settings& settings;
-    Style& style;
-    IMessageBoxManager& messageBoxManager;
-    Profile& profile;
+
+private:
+    std::function<bool(const Group& group, const ToxPk& friendPk)> inGroup;
 };

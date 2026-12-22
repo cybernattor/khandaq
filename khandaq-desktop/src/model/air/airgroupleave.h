@@ -46,36 +46,63 @@ bool isGroupLeaveNotice(const uint8_t* data, size_t length);
 // QA live F11: the members of each group that said they are leaving. Such a member is gone at
 // once: over a TCP relay the QUIT that follows is often lost, and toxcore drops the member only
 // when it times out, about a minute later. The member stays hidden while its notice waits for the
-// exit (windowMs) and after that exit, until the same key joins the group again: toxcore lists a
-// member that exited once more for a while, unconfirmed and nameless. A notice that no exit
-// follows lapses, and the member shows again if toxcore still has it. Android (GroupPeerKeys) and
-// iOS (OCTSubmanagerGroupsImpl) keep the same rule.
+// exit (windowMs) and after that exit: toxcore keeps a member that exited once more for a while,
+// unconfirmed and nameless. A notice that no exit follows lapses, and the member shows again if
+// toxcore still has it. Android (GroupPeerKeys) and iOS (OCTSubmanagerGroupsImpl) keep the same
+// rule.
+// KHANDAQ (inbox #105, docs/MEMBERS.md): a member that is gone is one again when its key joins,
+// when a live text comes from it liveTextAfterMs or more after it went, or when toxcore lists it,
+// confirmed, and no exit is waited for. A join alone ended it: one this device missed left the
+// member out of the list and the numbers for as long as the app ran.
 class GroupLeaveNotices
 {
 public:
     static constexpr qint64 windowMs = 5 * 60 * 1000;
+    // KHANDAQ (inbox #105): a removal leaves a moment in which toxcore still hands over what the
+    // member sent.
+    static constexpr qint64 liveTextAfterMs = 10 * 1000;
 
     // The member with this key, peer id now, said it is leaving.
     void note(int group, const QByteArray& publicKey, uint32_t peerId, qint64 nowMs);
+    // KHANDAQ (inbox #50): we removed the member with this key. toxcore drops it at its next
+    // iteration with no exit to call back (gc_kick_peer): it is gone at once, as after the exit a
+    // notice waited for. KHANDAQ (inbox #105): for windowMs, well past that iteration, though
+    // toxcore lists it.
+    void removed(int group, const QByteArray& publicKey, qint64 nowMs);
     // The key joined the group: it is a member again.
     void joined(int group, const QByteArray& publicKey);
+    // KHANDAQ (inbox #105): a live text, public or private, came from the key. True when it is a
+    // member again.
+    bool liveText(int group, const QByteArray& publicKey, qint64 nowMs);
     // A peer exited. True when it is the exit a notice waited for.
     bool exited(int group, uint32_t peerId, qint64 nowMs);
     bool hides(int group, const QByteArray& publicKey, qint64 nowMs) const;
+    // KHANDAQ (inbox #105): toxcore lists the key, confirmed. True when it is hidden all the same;
+    // else it is a member again.
+    bool hidesListed(int group, const QByteArray& publicKey, qint64 nowMs);
     // Whether any member of the group is hidden or waited for: the peer list is filtered only then.
     bool hidesAny(int group) const;
     // We left the group, or it is gone.
     void forgetGroup(int group);
 
 private:
+    enum class State
+    {
+        // It said it is leaving: its exit is waited for.
+        Waiting,
+        Exited,
+        // By us: no exit comes for it.
+        Removed,
+    };
+
     struct Notice
     {
         uint32_t peerId = 0;
         qint64 atMs = 0;
-        bool exited = false;
+        State state = State::Waiting;
     };
 
-    static bool waits(const Notice& notice, qint64 nowMs);
+    static bool inWindow(const Notice& notice, qint64 nowMs);
 
     QHash<int, QHash<QByteArray, Notice>> groups;
 };
@@ -125,5 +152,83 @@ public:
 private:
     QVector<Leave> leaves;
 };
+
+/**
+ * KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8): what this device holds of a group as it is left,
+ * deleted and joined again: whether we are a member, whether its row is in the chat list, and how many of
+ * its messages stay here. A group left with its history stays in the list, read only (rule 2).
+ */
+struct GroupLeaveState
+{
+    bool member = true;
+    bool row = true;
+    int history = 0;
+
+    bool operator==(const GroupLeaveState& other) const;
+};
+
+/** What happens to the group: Leave the group, Delete (rule 5), or a join again (rule 4). */
+enum class GroupLeaveEvent
+{
+    Leave,
+    Delete,
+    JoinAgain,
+};
+
+/** The choice made in the question an event asks: Leave and keep the history, ... and delete it, Cancel. */
+enum class GroupLeaveChoice
+{
+    Keep,
+    Delete,
+    Cancel,
+};
+
+/**
+ * The question an event asks: "Leave %1?" with Leave and keep the history, Leave and delete the history
+ * and Cancel (rule 1); "Delete %1?" with Delete and Cancel (rule 5); none for a join again.
+ */
+enum class GroupLeaveAsk
+{
+    None,
+    Leave,
+    Delete,
+};
+
+/** One step of section 8: the question asked, what the client does, and what stays. */
+struct GroupLeaveStep
+{
+    GroupLeaveAsk ask = GroupLeaveAsk::None;
+    /** The client leaves the group in toxcore now: the leave notice, then tox_group_leave. */
+    bool leaves = false;
+    /** The chat, its history and its files go from this device, as Delete takes them (rules 3 and 5). */
+    bool deletes = false;
+    GroupLeaveState after;
+};
+
+/**
+ * The step an event takes the group through, with the choice made in its question (none is read for
+ * a join again). Leave is asked only of a group we are in; Delete of a group we are in leaves it first;
+ * a group joined again is the same chat while its row stayed, a new one with no history otherwise.
+ */
+GroupLeaveStep groupLeaveStep(const GroupLeaveState& before, GroupLeaveEvent event,
+                              GroupLeaveChoice choice);
+
+/** In place of the field: the field while we are a member, "You left this group." while the row stays. */
+enum class GroupFieldShown
+{
+    Write,
+    LeftBar,
+    None,
+};
+GroupFieldShown groupFieldShown(const GroupLeaveState& state);
+
+/** The last action of the group's dossier: Leave the group while we are a member, Delete once left. */
+enum class GroupDossierEnd
+{
+    Leave,
+    Delete,
+    None,
+};
+GroupDossierEnd groupDossierEnd(const GroupLeaveState& state);
 
 } // namespace Air

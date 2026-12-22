@@ -176,6 +176,12 @@ static const char *savedata_tmp_filename = "savedata.tox.tmp";
 static int toxav_video_thread_stop = 0;
 static int toxav_audio_thread_stop = 0;
 static int toxav_iterate_thread_stop = 0;
+// KHANDAQ (power, task 10, P5): with no call, t_v_iter and t_a_iter woke every 300 ms to find nothing
+// (toxav_iterate and toxav_audio_iterate return at once while there is no call) and t_av every 200 ms to do
+// nothing at all: about 12 wake-ups a second for the life of the process. They wait on this condition instead,
+// which set_av_call_status (the Java call state, 1 from ringing to hang-up) and tox_kill signal.
+static pthread_mutex_t av_threads_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t av_threads_cond = PTHREAD_COND_INITIALIZER;
 
 TOX_CONNECTION my_connection_status = TOX_CONNECTION_NONE;
 Tox *tox_global = NULL;
@@ -287,6 +293,7 @@ jmethodID android_tox_callback_group_join_fail_cb_method = NULL;
 jmethodID android_tox_callback_group_self_join_cb_method = NULL;
 jmethodID android_tox_callback_group_topic_cb_method = NULL;
 jmethodID android_tox_callback_group_privacy_state_cb_method = NULL;
+jmethodID android_tox_callback_group_password_cb_method = NULL;
 jmethodID android_tox_callback_group_custom_packet_cb_method = NULL;
 jmethodID android_tox_callback_group_custom_private_packet_cb_method = NULL;
 // -------- _newGroup-callbacks_ -----
@@ -402,6 +409,8 @@ void group_topic_cb(Tox *tox, uint32_t group_number, uint32_t peer_id, const uin
 
 void group_privacy_state_cb(Tox *tox, uint32_t group_number, Tox_Group_Privacy_State privacy_state,
                             void *user_data);
+
+void group_password_cb(Tox *tox, uint32_t group_number, const uint8_t *password, size_t length, void *user_data);
 // ------- new Group Callback forward defintions -------
 
 
@@ -696,32 +705,17 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
         options.proxy_type = TOX_PROXY_TYPE_NONE;
     }
 
-    if(udp_enabled == 1)
-    {
-        options.udp_enabled = true;
-    }
-    else
-    {
-        options.udp_enabled = false; // set TCP as default mode for android !!
-    }
-
-    // KHANDAQ (audit #9): NGC public groups want UDP for DHT announce, BUT UDP cannot traverse the SOCKS5
-    // proxy, so force-enabling it under Orbot leaked the user's real IP via direct DHT packets from the
-    // real interface — full deanonymization of someone who explicitly chose Tor. When Orbot is on, stay
-    // TCP-relay-only even though NGC public-group announce degrades; anonymity must win over reachability.
-    // (Native change — needs a jni-c-toxcore.so CI rebuild to take effect.)
-    if (orbot_enabled == 1)
-    {
-        options.udp_enabled = false;
-        options.local_discovery_enabled = false;
-        options.hole_punching_enabled = false;
-    }
-    else
-    {
-        options.udp_enabled = true;
-        options.local_discovery_enabled = true;
-        options.hole_punching_enabled = true;
-    }
+    // KHANDAQ (NET-03, NET-04, docs/PARITY-settings.md, batch 0.2.112): Use UDP and Find contacts on the local
+    // network of Settings > Network, read as the core starts, as the desktop reads them (toxoptions.cpp): UDP as set,
+    // and never through a proxy (Orbot or the person's own), which carries TCP alone: UDP beside it would leave from
+    // the real interface and give the real address away (audit #9); LAN discovery only with UDP, a limit of toxcore.
+    // Until this build UDP and LAN discovery were on whenever no proxy was, whatever the switches said.
+    const bool udp_on = (udp_enabled == 1) && (orbot_enabled != 1);
+    options.udp_enabled = udp_on;
+    options.local_discovery_enabled = udp_on && (local_discovery_enabled_ == 1);
+    options.hole_punching_enabled = udp_on;
+    dbg(2, "create_tox:udp=%d ipv6=%d local_discovery=%d proxy=%d", (int)options.udp_enabled,
+        (int)options.ipv6_enabled, (int)options.local_discovery_enabled, (int)(orbot_enabled == 1));
     options.dht_announcements_enabled = true;
     // options.tcp_port = tcp_port;
     options.tcp_port = 0; // TCP relay is disabled !!
@@ -1256,6 +1250,8 @@ void init_tox_callbacks()
     tox_callback_group_connection_status(tox_global, group_connection_status_cb);
     tox_callback_group_topic(tox_global, group_topic_cb);
     tox_callback_group_privacy_state(tox_global, group_privacy_state_cb);
+    // KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6): Set or None at once when the founder changes the password.
+    tox_callback_group_password(tox_global, group_password_cb);
     tox_callback_group_custom_packet(tox_global, group_custom_packet_cb);
     tox_callback_group_custom_private_packet(tox_global, group_custom_private_packet_cb);
 #endif
@@ -1922,8 +1918,9 @@ typedef struct
 } JavaUtf8Bytes;
 
 /*
- * Get standard UTF-8 bytes from a Java String.
- * GetStringUTFChars uses modified UTF-8 and corrupts emoji / supplementary characters on Android.
+ * Get standard UTF-8 bytes from a Java String, by String.getBytes("UTF-8"). GetStringUTFChars promises only modified
+ * UTF-8 by the JNI contract (a character outside the BMP as 6 bytes of CESU-8); Android 13's runtime gave the standard
+ * 4 bytes of an emoji all the same (13.12.2026), other versions were not checked.
  * Returns 0 on success, -1 on failure.
  */
 static int jni_get_java_utf8_bytes(JNIEnv *env, jstring jstr, JavaUtf8Bytes *out)
@@ -1988,6 +1985,74 @@ static void jni_release_java_utf8_bytes(JNIEnv *env, JavaUtf8Bytes *in)
     }
 
     (*env)->DeleteLocalRef(env, in->array);
+    memset(in, 0, sizeof(*in));
+}
+
+/*
+ * KHANDAQ (batch 0.2.111): the bytes of a byte[] that Java made with getBytes(UTF_8), for the text of a group
+ * (a password, a message), so that toxcore gets standard UTF-8 whatever the runtime. The bridges read a String with
+ * GetStringUTFChars, which the JNI contract makes modified UTF-8 (a character outside the BMP as 6 bytes of CESU-8);
+ * Android 13's runtime gave the standard 4 bytes of an emoji there all the same (13.12.2026), other versions were not
+ * checked. A null array gives no bytes. The copy is wiped and freed by jni_release_java_bytes.
+ * Returns 0 on success, -1 on failure.
+ */
+typedef struct
+{
+    uint8_t *bytes;
+    size_t length;
+} JavaBytes;
+
+static int jni_get_java_bytes(JNIEnv *env, jbyteArray array, JavaBytes *out)
+{
+    if (!env || !out)
+    {
+        return -1;
+    }
+
+    memset(out, 0, sizeof(*out));
+    if (array == NULL)
+    {
+        return 0;
+    }
+
+    const jsize length = (*env)->GetArrayLength(env, array);
+    if (length < 0)
+    {
+        return -1;
+    }
+
+    out->bytes = (uint8_t *)malloc((size_t)length + 1);
+    if (out->bytes == NULL)
+    {
+        return -1;
+    }
+
+    (*env)->GetByteArrayRegion(env, array, 0, length, (jbyte *)out->bytes);
+    if ((*env)->ExceptionCheck(env))
+    {
+        (*env)->ExceptionClear(env);
+        free(out->bytes);
+        memset(out, 0, sizeof(*out));
+        return -1;
+    }
+
+    out->length = (size_t)length;
+    return 0;
+}
+
+static void jni_release_java_bytes(JavaBytes *in)
+{
+    if (!in)
+    {
+        return;
+    }
+
+    if (in->bytes != NULL)
+    {
+        sodium_memzero(in->bytes, in->length);
+        free(in->bytes);
+    }
+
     memset(in, 0, sizeof(*in));
 }
 
@@ -2478,7 +2543,10 @@ JNIEXPORT void JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_set_1av_1call_1status(JNIEnv *env, jobject thiz, jint status)
 {
     TRACE_LOGGER();
+    pthread_mutex_lock(&av_threads_lock); // KHANDAQ (power, task 10, P5): seen by av_threads_wait
     global_av_call_active = (uint8_t)status;
+    pthread_cond_broadcast(&av_threads_cond);
+    pthread_mutex_unlock(&av_threads_lock);
 }
 
 JNIEXPORT void JNICALL
@@ -2854,6 +2922,25 @@ void yieldcpu(uint32_t ms)
     usleep(1000 * ms);
 }
 
+/* KHANDAQ (power, task 10, P5): wakes the toxav threads to look at the call state and their stop flags again. */
+static void av_threads_signal(void)
+{
+    pthread_mutex_lock(&av_threads_lock);
+    pthread_cond_broadcast(&av_threads_cond);
+    pthread_mutex_unlock(&av_threads_lock);
+}
+
+/* KHANDAQ (power, task 10, P5): returns once *stop is 1, or, when for_call, once a call is on. */
+static void av_threads_wait(const int *stop, bool for_call)
+{
+    pthread_mutex_lock(&av_threads_lock);
+    while ((*stop != 1) && ((!for_call) || (global_av_call_active != 1)))
+    {
+        pthread_cond_wait(&av_threads_cond, &av_threads_lock);
+    }
+    pthread_mutex_unlock(&av_threads_lock);
+}
+
 void *thread_av(void *data)
 {
     JavaVMAttachArgs args = {JNI_VERSION_1_6, 0, 0};
@@ -2874,11 +2961,8 @@ void *thread_av(void *data)
     pthread_setname_np(pthread_self(), "t_av()");
 #endif
 
-    while(toxav_iterate_thread_stop != 1)
-    {
-        // usleep(toxav_iteration_interval(av) * 1000);
-        yieldcpu(200);
-    }
+    // KHANDAQ (power, task 10, P5): this thread has nothing to do; it waited in 200 ms steps for its stop.
+    av_threads_wait(&toxav_iterate_thread_stop, false);
 
     dbg(2, "ToxVideo:Clean thread exit!\n");
     (*cachedJVM)->DetachCurrentThread(cachedJVM);
@@ -2921,7 +3005,7 @@ void *thread_video_av(void *data)
         }
         else
         {
-            usleep(300 * 1000);
+            av_threads_wait(&toxav_video_thread_stop, true); // KHANDAQ (power, task 10, P5): was 300 ms polls
         }
     }
 
@@ -2979,7 +3063,7 @@ void *thread_audio_av(void *data)
         }
         else
         {
-            usleep(300 * 1000);
+            av_threads_wait(&toxav_audio_thread_stop, true); // KHANDAQ (power, task 10, P5): was 300 ms polls
         }
     }
 
@@ -3131,6 +3215,8 @@ void Java_com_zoffcc_applications_trifa_MainActivity_init__real(JNIEnv *env, job
             "android_tox_callback_group_topic_cb_method", "(JJLjava/lang/String;J)V");
     android_tox_callback_group_privacy_state_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
             "android_tox_callback_group_privacy_state_cb_method", "(JI)V");
+    android_tox_callback_group_password_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_group_password_cb_method", "(JJ)V");
     android_tox_callback_group_custom_packet_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
             "android_tox_callback_group_custom_packet_cb_method", "(JJ[BJ)V");
     android_tox_callback_group_custom_private_packet_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
@@ -3147,10 +3233,10 @@ void Java_com_zoffcc_applications_trifa_MainActivity_init__real(JNIEnv *env, job
     // tox_set_filetransfer_resumable(false);
     // -------- resumable FTs: not working fully yet, so turn it off --------
 
-    if (force_udp_mode == 1)
-    {
-        tox_set_force_udp_only_mode(true);
-    }
+    // KHANDAQ (NET-03, batch 0.2.112): Direct connections only needs UDP, which a proxy or Use UDP off leaves out
+    // (create_tox): with neither UDP nor relays Tox would reach nothing. Set either way, so a start after it was
+    // turned off in the same process does not keep it.
+    tox_set_force_udp_only_mode((force_udp_mode == 1) && (udp_enabled == 1) && (orbot_enabled != 1));
 
     // ----------- create Tox instance -----------
     const char *proxy_host_str = (*env)->GetStringUTFChars(env, proxy_host, NULL);
@@ -3568,6 +3654,68 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1get_1all_1udp_1connections(
     return result;
 }
 
+/*
+ * KHANDAQ (wave 2, C2; docs/NETWORK.md rules 15 to 20): the two calls of the TCP relay stall count that
+ * patches/apply_khandaq_tcp_stalls.py adds to toxcore, for the passes of the tox thread (rules 16 and 19).
+ * Exported before any Java calls them, on purpose: the native library is rebuilt by a heavy 4-ABI job,
+ * so a missing symbol would cost a whole build cycle.
+ *
+ * tox_khandaq_drop_stalled_tcp_relays (rule 16): dropped_keys is a direct ByteBuffer with room for whole
+ * TOX_PUBLIC_KEY_SIZE (32) byte keys; the keys of the first capacity / 32 dropped relays are written from
+ * its start. With null, a buffer that is not direct or one with room for no key, nothing is written and
+ * the relays are dropped all the same.
+ *
+ * @return how many relays were dropped, also when that is more than the buffer holds; -1 without a Tox.
+ *         Call it only on the thread that calls tox_iterate (rule 20).
+ */
+JNIEXPORT jlong JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1khandaq_1drop_1stalled_1tcp_1relays(JNIEnv *env, jobject thiz,
+        jobject dropped_keys)
+{
+    TRACE_LOGGER();
+
+    if(tox_global == NULL)
+    {
+        return (jlong) - 1;
+    }
+
+    uint8_t *keys_c = NULL;
+    uint32_t max_keys = 0;
+
+    if(dropped_keys != NULL)
+    {
+        uint8_t *address = (uint8_t *)(*env)->GetDirectBufferAddress(env, dropped_keys);
+        const jlong capacity = (*env)->GetDirectBufferCapacity(env, dropped_keys);
+
+        if((address != NULL) && (capacity >= TOX_PUBLIC_KEY_SIZE))
+        {
+            const jlong room = capacity / TOX_PUBLIC_KEY_SIZE;
+            keys_c = address;
+            max_keys = (room > (jlong)UINT32_MAX) ? UINT32_MAX : (uint32_t)room;
+        }
+    }
+
+    return (jlong)tox_khandaq_drop_stalled_tcp_relays(tox_global, keys_c, max_keys);
+}
+
+/*
+ * KHANDAQ (wave 2, C2; docs/NETWORK.md rule 19): whenever the passes start over, every stall count of the
+ * messenger's relays goes to 0, no stall counts for the next 60 s, and every connected relay is pinged at
+ * the next tox_iterate. Without a Tox it does nothing. Call it only on the thread that calls tox_iterate.
+ */
+JNIEXPORT void JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1khandaq_1forget_1tcp_1relay_1stalls(JNIEnv *env, jobject thiz)
+{
+    TRACE_LOGGER();
+
+    if(tox_global == NULL)
+    {
+        return;
+    }
+
+    tox_khandaq_forget_tcp_relay_stalls(tox_global);
+}
+
 
 JNIEXPORT jint JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_tox_1callback_1friend_1lossless_1packet_1per_1pktid(JNIEnv *env, jobject thiz, int pktid)
@@ -3873,10 +4021,13 @@ void Java_com_zoffcc_applications_trifa_MainActivity_tox_1kill__real(JNIEnv *env
     global_toxav_valid = false;
     dbg(9, "tox_kill ... START");
     toxav_iterate_thread_stop = 1;
+    av_threads_signal(); // KHANDAQ (power, task 10, P5): they may wait for a call
     pthread_join(tid[0], NULL); // wait for toxav iterate thread to end
     toxav_video_thread_stop = 1;
+    av_threads_signal();
     pthread_join(tid[1], NULL); // wait for toxav video thread to end
     toxav_audio_thread_stop = 1;
+    av_threads_signal();
     pthread_join(tid[2], NULL); // wait for toxav audio thread to end
     toxav_ngc_video_kill(tox_av_ngc_vcoders_global);
     tox_av_ngc_vcoders_global = NULL;
@@ -4763,6 +4914,240 @@ Java_com_zoffcc_applications_trifa_MainActivity_khandaq_1ed25519_1sign(JNIEnv *e
     if(secret_key2 != NULL) { (*env)->ReleaseByteArrayElements(env, secret_key, secret_key2, JNI_ABORT); }
 
     if(message2 != NULL) { (*env)->ReleaseByteArrayElements(env, message, message2, JNI_ABORT); }
+
+    return (jint)((res == 0) ? 0 : -1);
+}
+
+/*
+ * KHANDAQ (task 18, A1; docs/DESIGN-spaces.md 5.2, 5.4, F4): the two primitives of the lock vault, from the
+ * libsodium 1.0.18 already linked into this library (deps.sh pins it), reachable from Java and nothing more: no
+ * vault, no key handling, no storage. The vault is built in Java and checked against the shared vectors
+ * (tools/spaces/spaces_vectors.json), as the desktop's is.
+ *
+ * Every bridge fails CLOSED: a malformed argument gives -1 and an output buffer of zeros, never part of a result.
+ */
+
+/** The largest Argon2id memory a caller may ask for, in KiB: 1 GiB, so that KiB * 1024 fits a 32-bit size_t. */
+#define KHANDAQ_ARGON2ID_MAX_KIB (1024 * 1024)
+
+/*
+ * libsodium is usable only after sodium_init: sodium_malloc aborts the process without it (its page size is not
+ * known yet). toxcore calls it only once a Tox starts, and the lock comes before that, so each bridge calls it first.
+ * It is safe to call again, and from any thread; it fails only when the system gives no randomness.
+ */
+static int khandaq_sodium_ready(void)
+{
+    return sodium_init() >= 0;
+}
+
+/*
+ * X = Argon2id v1.3 (password, salt, t passes, m KiB, p = 1), out.length bytes. The password is copied into memory
+ * of libsodium's own, wiped and freed once used, so no copy of it outlives the call here; the caller wipes its array.
+ * It takes as long as the parameters say (about half a second at 64 MiB and 3 passes): never on the main thread.
+ *
+ * @return 0 on success; -1 on a malformed argument, a salt that is not 16 bytes, out of 16 to 64 bytes, passes
+ *         below 1, memory below 8 KiB or above KHANDAQ_ARGON2ID_MAX_KIB, or when libsodium cannot allocate it.
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_khandaq_1argon2id(JNIEnv *env, jobject thiz,
+        jbyteArray password, jint password_length, jbyteArray salt, jint passes, jint memory_kib, jbyteArray out)
+{
+    TRACE_LOGGER();
+
+    if(!khandaq_sodium_ready())
+    {
+        return (jint) - 1;
+    }
+
+    if((password == NULL) || (salt == NULL) || (out == NULL) || (password_length < 0) || (passes < 1)
+            || (memory_kib < 8) || (memory_kib > KHANDAQ_ARGON2ID_MAX_KIB))
+    {
+        return (jint) - 1;
+    }
+
+    const jsize password_capacity = (*env)->GetArrayLength(env, password);
+    const jsize salt_length = (*env)->GetArrayLength(env, salt);
+    const jsize out_length = (*env)->GetArrayLength(env, out);
+
+    if((password_capacity < password_length) || (salt_length != (jsize)crypto_pwhash_argon2id_SALTBYTES)
+            || (out_length < 16) || (out_length > 64))
+    {
+        return (jint) - 1;
+    }
+
+    /* One byte more than the password, so that an empty password still gets a buffer of its own. */
+    unsigned char *typed = (unsigned char *)sodium_malloc((size_t)password_length + 1);
+    jbyte *salt2 = (*env)->GetByteArrayElements(env, salt, 0);
+    jbyte *out2 = (*env)->GetByteArrayElements(env, out, 0);
+    int res = -1;
+
+    if((typed != NULL) && (salt2 != NULL) && (out2 != NULL))
+    {
+        (*env)->GetByteArrayRegion(env, password, 0, password_length, (jbyte *)typed);
+        res = crypto_pwhash((unsigned char *)out2, (unsigned long long)out_length, (const char *)typed,
+                            (unsigned long long)password_length, (const unsigned char *)salt2,
+                            (unsigned long long)passes, (size_t)memory_kib * 1024u, crypto_pwhash_ALG_ARGON2ID13);
+    }
+
+    if((res != 0) && (out2 != NULL))
+    {
+        sodium_memzero(out2, (size_t)out_length);
+    }
+
+    /* sodium_free wipes the copy of the password before it gives the memory back. */
+    if(typed != NULL) { sodium_free(typed); }
+
+    if(out2 != NULL) { (*env)->ReleaseByteArrayElements(env, out, out2, 0); }
+
+    if(salt2 != NULL) { (*env)->ReleaseByteArrayElements(env, salt, salt2, JNI_ABORT); }
+
+    return (jint)((res == 0) ? 0 : -1);
+}
+
+/*
+ * XChaCha20-Poly1305 (IETF): plain, with associated data bound to it, sealed under a 32-byte key and a 24-byte nonce;
+ * sealed_out takes the ciphertext and its 16-byte tag, plain_length + 16 bytes.
+ *
+ * @return 0 on success, -1 on any malformed argument.
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_khandaq_1xchacha_1seal(JNIEnv *env, jobject thiz,
+        jbyteArray key, jbyteArray nonce, jbyteArray plain, jint plain_length, jbyteArray associated,
+        jint associated_length, jbyteArray sealed_out)
+{
+    TRACE_LOGGER();
+
+    if(!khandaq_sodium_ready())
+    {
+        return (jint) - 1;
+    }
+
+    if((key == NULL) || (nonce == NULL) || (plain == NULL) || (associated == NULL) || (sealed_out == NULL)
+            || (plain_length < 0) || (associated_length < 0))
+    {
+        return (jint) - 1;
+    }
+
+    const jsize key_length = (*env)->GetArrayLength(env, key);
+    const jsize nonce_length = (*env)->GetArrayLength(env, nonce);
+    const jsize plain_capacity = (*env)->GetArrayLength(env, plain);
+    const jsize associated_capacity = (*env)->GetArrayLength(env, associated);
+    const jsize sealed_length = (*env)->GetArrayLength(env, sealed_out);
+
+    if((key_length != (jsize)crypto_aead_xchacha20poly1305_ietf_KEYBYTES)
+            || (nonce_length != (jsize)crypto_aead_xchacha20poly1305_ietf_NPUBBYTES) || (plain_capacity < plain_length)
+            || (associated_capacity < associated_length)
+            || ((long long)sealed_length != (long long)plain_length + crypto_aead_xchacha20poly1305_ietf_ABYTES))
+    {
+        return (jint) - 1;
+    }
+
+    jbyte *key2 = (*env)->GetByteArrayElements(env, key, 0);
+    jbyte *nonce2 = (*env)->GetByteArrayElements(env, nonce, 0);
+    jbyte *plain2 = (*env)->GetByteArrayElements(env, plain, 0);
+    jbyte *associated2 = (*env)->GetByteArrayElements(env, associated, 0);
+    jbyte *sealed2 = (*env)->GetByteArrayElements(env, sealed_out, 0);
+    int res = -1;
+    unsigned long long produced_length = 0;
+
+    if((key2 != NULL) && (nonce2 != NULL) && (plain2 != NULL) && (associated2 != NULL) && (sealed2 != NULL))
+    {
+        res = crypto_aead_xchacha20poly1305_ietf_encrypt((unsigned char *)sealed2, &produced_length,
+                (const unsigned char *)plain2, (unsigned long long)plain_length,
+                (const unsigned char *)associated2, (unsigned long long)associated_length, NULL,
+                (const unsigned char *)nonce2, (const unsigned char *)key2);
+    }
+
+    if(((res != 0) || (produced_length != (unsigned long long)sealed_length)) && (sealed2 != NULL))
+    {
+        res = -1;
+        sodium_memzero(sealed2, (size_t)sealed_length);
+    }
+
+    /* sealed: copy back. key, nonce, plain, associated: inputs, nothing to write back. */
+    if(sealed2 != NULL) { (*env)->ReleaseByteArrayElements(env, sealed_out, sealed2, 0); }
+
+    if(associated2 != NULL) { (*env)->ReleaseByteArrayElements(env, associated, associated2, JNI_ABORT); }
+
+    if(plain2 != NULL) { (*env)->ReleaseByteArrayElements(env, plain, plain2, JNI_ABORT); }
+
+    if(nonce2 != NULL) { (*env)->ReleaseByteArrayElements(env, nonce, nonce2, JNI_ABORT); }
+
+    if(key2 != NULL) { (*env)->ReleaseByteArrayElements(env, key, key2, JNI_ABORT); }
+
+    return (jint)((res == 0) ? 0 : -1);
+}
+
+/*
+ * The reverse: sealed (ciphertext and tag) opened under the key, the nonce and the associated data; plain_out takes
+ * sealed_length - 16 bytes. A tag that does not hold leaves plain_out zero.
+ *
+ * @return 0 when the tag holds, -1 when it does not or an argument is malformed.
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_khandaq_1xchacha_1open(JNIEnv *env, jobject thiz,
+        jbyteArray key, jbyteArray nonce, jbyteArray sealed, jint sealed_length, jbyteArray associated,
+        jint associated_length, jbyteArray plain_out)
+{
+    TRACE_LOGGER();
+
+    if(!khandaq_sodium_ready())
+    {
+        return (jint) - 1;
+    }
+
+    if((key == NULL) || (nonce == NULL) || (sealed == NULL) || (associated == NULL) || (plain_out == NULL)
+            || (sealed_length < (jint)crypto_aead_xchacha20poly1305_ietf_ABYTES) || (associated_length < 0))
+    {
+        return (jint) - 1;
+    }
+
+    const jsize key_length = (*env)->GetArrayLength(env, key);
+    const jsize nonce_length = (*env)->GetArrayLength(env, nonce);
+    const jsize sealed_capacity = (*env)->GetArrayLength(env, sealed);
+    const jsize associated_capacity = (*env)->GetArrayLength(env, associated);
+    const jsize plain_length = (*env)->GetArrayLength(env, plain_out);
+
+    if((key_length != (jsize)crypto_aead_xchacha20poly1305_ietf_KEYBYTES)
+            || (nonce_length != (jsize)crypto_aead_xchacha20poly1305_ietf_NPUBBYTES) || (sealed_capacity < sealed_length)
+            || (associated_capacity < associated_length)
+            || ((long long)plain_length != (long long)sealed_length - crypto_aead_xchacha20poly1305_ietf_ABYTES))
+    {
+        return (jint) - 1;
+    }
+
+    jbyte *key2 = (*env)->GetByteArrayElements(env, key, 0);
+    jbyte *nonce2 = (*env)->GetByteArrayElements(env, nonce, 0);
+    jbyte *sealed2 = (*env)->GetByteArrayElements(env, sealed, 0);
+    jbyte *associated2 = (*env)->GetByteArrayElements(env, associated, 0);
+    jbyte *plain2 = (*env)->GetByteArrayElements(env, plain_out, 0);
+    int res = -1;
+    unsigned long long opened_length = 0;
+
+    if((key2 != NULL) && (nonce2 != NULL) && (sealed2 != NULL) && (associated2 != NULL) && (plain2 != NULL))
+    {
+        res = crypto_aead_xchacha20poly1305_ietf_decrypt((unsigned char *)plain2, &opened_length, NULL,
+                (const unsigned char *)sealed2, (unsigned long long)sealed_length,
+                (const unsigned char *)associated2, (unsigned long long)associated_length,
+                (const unsigned char *)nonce2, (const unsigned char *)key2);
+    }
+
+    if(((res != 0) || (opened_length != (unsigned long long)plain_length)) && (plain2 != NULL))
+    {
+        res = -1;
+        sodium_memzero(plain2, (size_t)plain_length);
+    }
+
+    /* plain: copy back (zeros when the tag did not hold). The rest: inputs. */
+    if(plain2 != NULL) { (*env)->ReleaseByteArrayElements(env, plain_out, plain2, 0); }
+
+    if(associated2 != NULL) { (*env)->ReleaseByteArrayElements(env, associated, associated2, JNI_ABORT); }
+
+    if(sealed2 != NULL) { (*env)->ReleaseByteArrayElements(env, sealed, sealed2, JNI_ABORT); }
+
+    if(nonce2 != NULL) { (*env)->ReleaseByteArrayElements(env, nonce, nonce2, JNI_ABORT); }
+
+    if(key2 != NULL) { (*env)->ReleaseByteArrayElements(env, key, key2, JNI_ABORT); }
 
     return (jint)((res == 0) ? 0 : -1);
 }
@@ -7331,65 +7716,31 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1join(JNIEnv *env, jo
     Tox_Err_Group_Join error;
     uint32_t res = 0;
 
-#ifdef JAVA_LINUX
-    const jclass stringClass = (*env)->GetObjectClass(env, (jstring)my_peer_name);
-    const jmethodID getBytes = (*env)->GetMethodID(env, stringClass, "getBytes", "(Ljava/lang/String;)[B");
-    const jstring charsetName = (*env)->NewStringUTF(env, "UTF-8");
-
-    const jbyteArray stringJbytes = (jbyteArray) (*env)->CallObjectMethod(env, (jstring)my_peer_name, getBytes, charsetName);
-    const jsize plength = (*env)->GetArrayLength(env, stringJbytes);
-    jbyte* pBytes = (*env)->GetByteArrayElements(env, stringJbytes, NULL);
-
-    jbyte* pBytes2 = NULL;
-    jbyteArray stringJbytes2 = NULL;
-    jsize plength2 = 0;
-    if (password != NULL)
+    // KHANDAQ (docs/NAMES.md §3.4): the name goes out as standard UTF-8, as tox_self_set_name sends it, and the
+    // 128-byte limit is checked on those bytes. GetStringUTFChars promises only modified UTF-8 (a character outside
+    // the BMP as 6 bytes of CESU-8, two U+FFFD to every peer); Android 13's runtime gave the standard bytes.
+    JavaUtf8Bytes my_peer_name_utf8 = {0};
+    if (jni_get_java_utf8_bytes(env, (jstring)my_peer_name, &my_peer_name_utf8) != 0)
     {
-        stringJbytes2 = (jbyteArray) (*env)->CallObjectMethod(env, (jstring)password, getBytes, charsetName);
-        plength2 = (*env)->GetArrayLength(env, stringJbytes2);
-        pBytes2 = (*env)->GetByteArrayElements(env, stringJbytes2, NULL);
+        return (jlong)-22;
+    }
+
+    // KHANDAQ (batch 0.2.111): the password as the UTF-8 bytes Java made (jni_get_java_bytes), null for none.
+    JavaBytes password_bytes;
+    if (jni_get_java_bytes(env, (jbyteArray)password, &password_bytes) != 0)
+    {
+        jni_release_java_utf8_bytes(env, &my_peer_name_utf8);
+        return (jlong)-99;
     }
 
     res = tox_group_join(tox_global,
                          chat_id_buffer_c,
-                         (uint8_t *)pBytes, (size_t)plength,
-                         (uint8_t *)pBytes2, (size_t)plength2,
+                         (uint8_t *)my_peer_name_utf8.bytes, (size_t)my_peer_name_utf8.length,
+                         password_bytes.bytes, password_bytes.length,
                          &error);
 
-    (*env)->DeleteLocalRef(env, charsetName);
-
-    (*env)->ReleaseByteArrayElements(env, stringJbytes, pBytes, JNI_ABORT);
-    (*env)->DeleteLocalRef(env, stringJbytes);
-    if (password != NULL)
-    {
-        (*env)->ReleaseByteArrayElements(env, stringJbytes2, pBytes2, JNI_ABORT);
-        (*env)->DeleteLocalRef(env, stringJbytes2);
-    }
-#else
-    const char *my_peer_name_str = NULL;
-    my_peer_name_str = (*env)->GetStringUTFChars(env, my_peer_name, NULL);
-
-    const char *password_str = NULL;
-    size_t password_str_len = 0;
-
-    if (password != NULL)
-    {
-        password_str = (*env)->GetStringUTFChars(env, password, NULL);
-        password_str_len = (size_t)strlen(password_str);
-    }
-
-    res = tox_group_join(tox_global,
-                         chat_id_buffer_c,
-                         (uint8_t *)my_peer_name_str, (size_t)strlen(my_peer_name_str),
-                         (uint8_t *)password_str, password_str_len,
-                         &error);
-
-    (*env)->ReleaseStringUTFChars(env, my_peer_name, my_peer_name_str);
-    if (password != NULL)
-    {
-        (*env)->ReleaseStringUTFChars(env, password, password_str);
-    }
-#endif
+    jni_release_java_utf8_bytes(env, &my_peer_name_utf8);
+    jni_release_java_bytes(&password_bytes);
 
 
     if(error != TOX_ERR_GROUP_JOIN_OK)
@@ -7703,8 +8054,8 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1set_1topic(JNIEnv *e
     Tox_Err_Group_Topic_Set error;
     bool res = false;
 
-    // Always use standard UTF-8 bytes. GetStringUTFChars uses modified UTF-8 and
-    // corrupts emoji / supplementary characters on Android (crash or wrong topic).
+    // Always standard UTF-8 bytes, from String.getBytes: GetStringUTFChars promises only modified UTF-8
+    // (a character outside the BMP as 6 bytes of CESU-8).
     const jclass stringClass = (*env)->GetObjectClass(env, topic);
     if (stringClass == NULL)
     {
@@ -7931,7 +8282,7 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1founder_1set_1peer_1
 
 JNIEXPORT jint JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1founder_1set_1password(JNIEnv *env, jobject thiz, jlong group_number,
-        jstring password)
+        jbyteArray password)
 {
     TRACE_LOGGER();
 #ifndef HAVE_TOX_NGC
@@ -7945,39 +8296,95 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1founder_1set_1passwo
     Tox_Err_Group_Founder_Set_Password error;
     bool res = false;
 
-    if (password == NULL)
+    // KHANDAQ (batch 0.2.111): the password as the UTF-8 bytes Java made (jni_get_java_bytes); null removes it.
+    JavaBytes password_bytes;
+    if (jni_get_java_bytes(env, password, &password_bytes) != 0)
     {
-        res = tox_group_founder_set_password(tox_global, (uint32_t)group_number, NULL, 0, &error);
+        return (jint)-99;
     }
-    else
-    {
-#ifdef JAVA_LINUX
-        const jclass stringClass = (*env)->GetObjectClass(env, password);
-        const jmethodID getBytes = (*env)->GetMethodID(env, stringClass, "getBytes", "(Ljava/lang/String;)[B");
-        const jstring charsetName = (*env)->NewStringUTF(env, "UTF-8");
-        const jbyteArray stringJbytes = (jbyteArray)(*env)->CallObjectMethod(env, password, getBytes, charsetName);
-        const jsize plength = (*env)->GetArrayLength(env, stringJbytes);
-        jbyte *pBytes = (*env)->GetByteArrayElements(env, stringJbytes, NULL);
-        res = tox_group_founder_set_password(tox_global, (uint32_t)group_number, (uint8_t *)pBytes, (size_t)plength, &error);
-        (*env)->DeleteLocalRef(env, charsetName);
-        (*env)->ReleaseByteArrayElements(env, stringJbytes, pBytes, JNI_ABORT);
-        (*env)->DeleteLocalRef(env, stringJbytes);
-#else
-        const char *password_str = (*env)->GetStringUTFChars(env, password, NULL);
-        size_t password_len = password_str ? strlen(password_str) : 0;
-        res = tox_group_founder_set_password(tox_global, (uint32_t)group_number, (uint8_t *)password_str, password_len, &error);
-        if (password_str != NULL)
-        {
-            (*env)->ReleaseStringUTFChars(env, password, password_str);
-        }
-#endif
-    }
+
+    res = tox_group_founder_set_password(tox_global, (uint32_t)group_number,
+                                         (password == NULL) ? NULL : password_bytes.bytes,
+                                         (password == NULL) ? 0 : password_bytes.length, &error);
+    jni_release_java_bytes(&password_bytes);
 
     if (error != TOX_ERR_GROUP_FOUNDER_SET_PASSWORD_OK)
     {
         return (jint)(-(error));
     }
     return (jint)res;
+#endif
+}
+
+/*
+ * KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6): Set or None, to everyone, as toxcore holds the group's password:
+ * its length in bytes (0: none); minus the Tox_Err_Group_State_Queries code when toxcore cannot say, -99 without a Tox.
+ */
+JNIEXPORT jlong JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1get_1password_1size(JNIEnv *env, jobject thiz, jlong group_number)
+{
+    TRACE_LOGGER();
+#ifndef HAVE_TOX_NGC
+    return (jlong)-99;
+#else
+    if(tox_global == NULL)
+    {
+        return (jlong)-99;
+    }
+
+    Tox_Err_Group_State_Queries error;
+    const size_t res = tox_group_get_password_size(tox_global, (uint32_t)group_number, &error);
+
+    if (error != TOX_ERR_GROUP_STATE_QUERIES_OK)
+    {
+        return (jlong)(-(error));
+    }
+    return (jlong)res;
+#endif
+}
+
+/*
+ * KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6, rules 1 and 5): the group's password, for the founder who opened
+ * its place: the bytes toxcore keeps (UTF-8), an empty array for none, null when toxcore cannot say. The copy here is
+ * wiped before the function returns; nothing keeps it.
+ */
+JNIEXPORT jbyteArray JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1get_1password(JNIEnv *env, jobject thiz, jlong group_number)
+{
+    TRACE_LOGGER();
+#ifndef HAVE_TOX_NGC
+    return NULL;
+#else
+    if(tox_global == NULL)
+    {
+        return NULL;
+    }
+
+    Tox_Err_Group_State_Queries error;
+    const size_t size = tox_group_get_password_size(tox_global, (uint32_t)group_number, &error);
+
+    if ((error != TOX_ERR_GROUP_STATE_QUERIES_OK) || (size > TOX_GROUP_MAX_PASSWORD_SIZE))
+    {
+        return NULL;
+    }
+
+    uint8_t password[TOX_GROUP_MAX_PASSWORD_SIZE];
+    jbyteArray out = NULL;
+
+    if ((size == 0) || tox_group_get_password(tox_global, (uint32_t)group_number, password, &error))
+    {
+        if (error == TOX_ERR_GROUP_STATE_QUERIES_OK)
+        {
+            out = (*env)->NewByteArray(env, (jsize)size);
+            if ((out != NULL) && (size > 0))
+            {
+                (*env)->SetByteArrayRegion(env, out, 0, (jsize)size, (const jbyte *)password);
+            }
+        }
+    }
+
+    sodium_memzero(password, sizeof(password));
+    return out;
 #endif
 }
 
@@ -8911,19 +9318,29 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1new(JNIEnv *env, job
 
     Tox_Err_Group_New error;
 
-    const char *group_name_str = NULL;
-    group_name_str = (*env)->GetStringUTFChars(env, group_name, NULL);
+    // KHANDAQ (docs/NAMES.md §3.4): the group name and the own name go out as standard UTF-8, as
+    // tox_self_set_name sends a name; GetStringUTFChars promises only modified UTF-8 (a character outside the BMP as
+    // 6 bytes of CESU-8).
+    JavaUtf8Bytes group_name_utf8 = {0};
+    if (jni_get_java_utf8_bytes(env, (jstring)group_name, &group_name_utf8) != 0)
+    {
+        return (jlong)-21;
+    }
 
-    const char *my_peer_name_str = NULL;
-    my_peer_name_str = (*env)->GetStringUTFChars(env, my_peer_name, NULL);
+    JavaUtf8Bytes my_peer_name_utf8 = {0};
+    if (jni_get_java_utf8_bytes(env, (jstring)my_peer_name, &my_peer_name_utf8) != 0)
+    {
+        jni_release_java_utf8_bytes(env, &group_name_utf8);
+        return (jlong)-22;
+    }
 
     uint32_t res = tox_group_new(tox_global, privacy_state,
-                    (uint8_t *)group_name_str, (size_t)strlen(group_name_str),
-                    (uint8_t *)my_peer_name_str, (size_t)strlen(my_peer_name_str),
+                    (uint8_t *)group_name_utf8.bytes, (size_t)group_name_utf8.length,
+                    (uint8_t *)my_peer_name_utf8.bytes, (size_t)my_peer_name_utf8.length,
                     &error);
 
-    (*env)->ReleaseStringUTFChars(env, group_name, group_name_str);
-    (*env)->ReleaseStringUTFChars(env, my_peer_name, my_peer_name_str);
+    jni_release_java_utf8_bytes(env, &group_name_utf8);
+    jni_release_java_utf8_bytes(env, &my_peer_name_utf8);
 
 #endif
 
@@ -8971,65 +9388,30 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1invite_1accept(JNIEn
     Tox_Err_Group_Invite_Accept error;
     uint32_t res = 0;
 
-#ifdef JAVA_LINUX
-    const jclass stringClass = (*env)->GetObjectClass(env, (jstring)my_peer_name);
-    const jmethodID getBytes = (*env)->GetMethodID(env, stringClass, "getBytes", "(Ljava/lang/String;)[B");
-    const jstring charsetName = (*env)->NewStringUTF(env, "UTF-8");
-
-    const jbyteArray stringJbytes = (jbyteArray) (*env)->CallObjectMethod(env, (jstring)my_peer_name, getBytes, charsetName);
-    const jsize plength = (*env)->GetArrayLength(env, stringJbytes);
-    jbyte* pBytes = (*env)->GetByteArrayElements(env, stringJbytes, NULL);
-
-    jbyte* pBytes2 = NULL;
-    jbyteArray stringJbytes2 = NULL;
-    jsize plength2 = 0;
-    if (password != NULL)
+    // KHANDAQ (docs/NAMES.md §3.4): the name goes out as standard UTF-8, as tox_self_set_name sends it,
+    // not as the modified UTF-8 of GetStringUTFChars.
+    JavaUtf8Bytes my_peer_name_utf8 = {0};
+    if (jni_get_java_utf8_bytes(env, (jstring)my_peer_name, &my_peer_name_utf8) != 0)
     {
-        stringJbytes2 = (jbyteArray) (*env)->CallObjectMethod(env, (jstring)password, getBytes, charsetName);
-        plength2 = (*env)->GetArrayLength(env, stringJbytes2);
-        pBytes2 = (*env)->GetByteArrayElements(env, stringJbytes2, NULL);
+        return (jlong)-22;
+    }
+
+    // KHANDAQ (batch 0.2.111): the password as the UTF-8 bytes Java made (jni_get_java_bytes), null for none.
+    JavaBytes password_bytes;
+    if (jni_get_java_bytes(env, (jbyteArray)password, &password_bytes) != 0)
+    {
+        jni_release_java_utf8_bytes(env, &my_peer_name_utf8);
+        return (jlong)-99;
     }
 
     res = tox_group_invite_accept(tox_global, (uint32_t)friend_number,
                                  invite_data_buffer_c, (size_t)invite_data_length,
-                                 (uint8_t *)pBytes, (size_t)plength,
-                                 (uint8_t *)pBytes2, (size_t)plength2,
+                                 (uint8_t *)my_peer_name_utf8.bytes, (size_t)my_peer_name_utf8.length,
+                                 password_bytes.bytes, password_bytes.length,
                                  &error);
 
-    (*env)->DeleteLocalRef(env, charsetName);
-
-    (*env)->ReleaseByteArrayElements(env, stringJbytes, pBytes, JNI_ABORT);
-    (*env)->DeleteLocalRef(env, stringJbytes);
-    if (password != NULL)
-    {
-        (*env)->ReleaseByteArrayElements(env, stringJbytes2, pBytes2, JNI_ABORT);
-        (*env)->DeleteLocalRef(env, stringJbytes2);
-    }
-#else
-    const char *my_peer_name_str = NULL;
-    my_peer_name_str = (*env)->GetStringUTFChars(env, my_peer_name, NULL);
-
-    const char *password_str = NULL;
-    size_t password_str_len = 0;
-
-    if (password != NULL)
-    {
-        password_str = (*env)->GetStringUTFChars(env, password, NULL);
-        password_str_len = (size_t)strlen(password_str);
-    }
-
-    res = tox_group_invite_accept(tox_global, (uint32_t)friend_number,
-                                 invite_data_buffer_c, (size_t)invite_data_length,
-                                 (uint8_t *)my_peer_name_str, (size_t)strlen(my_peer_name_str),
-                                 (uint8_t *)password_str, password_str_len,
-                                 &error);
-
-    (*env)->ReleaseStringUTFChars(env, my_peer_name, my_peer_name_str);
-    if (password != NULL)
-    {
-        (*env)->ReleaseStringUTFChars(env, password, password_str);
-    }
-#endif
+    jni_release_java_utf8_bytes(env, &my_peer_name_utf8);
+    jni_release_java_bytes(&password_bytes);
 
     if (error != TOX_ERR_GROUP_INVITE_ACCEPT_OK)
     {
@@ -9068,33 +9450,16 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1send_1message(JNIEnv
     bool res;
     Tox_Err_Group_Send_Message error;
 
-#ifdef JAVA_LINUX
-
-    const jclass stringClass = (*env)->GetObjectClass(env, (jstring)message);
-    const jmethodID getBytes = (*env)->GetMethodID(env, stringClass, "getBytes", "(Ljava/lang/String;)[B");
-
-    const jstring charsetName = (*env)->NewStringUTF(env, "UTF-8");
-    const jbyteArray stringJbytes = (jbyteArray) (*env)->CallObjectMethod(env, (jstring)message, getBytes, charsetName);
-    (*env)->DeleteLocalRef(env, charsetName);
-
-    const jsize plength = (*env)->GetArrayLength(env, stringJbytes);
-    jbyte* pBytes = (*env)->GetByteArrayElements(env, stringJbytes, NULL);
-
-    res = tox_group_send_message(tox_global, (uint32_t)group_number, (int)type, (const uint8_t *)pBytes,
-                                           (size_t)plength, &message_id, &error);
-    (*env)->ReleaseByteArrayElements(env, stringJbytes, pBytes, JNI_ABORT);
-    (*env)->DeleteLocalRef(env, stringJbytes);
-
-#else
-
-    const char *message_str = NULL;
-    // TODO: UTF-8
-    message_str = (*env)->GetStringUTFChars(env, message, NULL);
-    res = tox_group_send_message(tox_global, (uint32_t)group_number, (int)type, (const uint8_t *)message_str,
-                                           (size_t)strlen(message_str), &message_id, &error);
-    (*env)->ReleaseStringUTFChars(env, message, message_str);
-
-#endif
+    // KHANDAQ (batch 0.2.111): the message as the UTF-8 bytes Java made (jni_get_java_bytes), not a String read by
+    // GetStringUTFChars, which promises only modified UTF-8.
+    JavaBytes message_bytes;
+    if (jni_get_java_bytes(env, (jbyteArray)message, &message_bytes) != 0)
+    {
+        return (jlong)-99;
+    }
+    res = tox_group_send_message(tox_global, (uint32_t)group_number, (int)type, message_bytes.bytes,
+                                 message_bytes.length, &message_id, &error);
+    jni_release_java_bytes(&message_bytes);
 
     if(res == false)
     {
@@ -9149,36 +9514,16 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1send_1private_1messa
     bool res;
     Tox_Err_Group_Send_Private_Message error;
 
-#ifdef JAVA_LINUX
-
-    const jclass stringClass = (*env)->GetObjectClass(env, (jstring)message);
-    const jmethodID getBytes = (*env)->GetMethodID(env, stringClass, "getBytes", "(Ljava/lang/String;)[B");
-
-    const jstring charsetName = (*env)->NewStringUTF(env, "UTF-8");
-    const jbyteArray stringJbytes = (jbyteArray) (*env)->CallObjectMethod(env, (jstring)message, getBytes, charsetName);
-    (*env)->DeleteLocalRef(env, charsetName);
-
-    const jsize plength = (*env)->GetArrayLength(env, stringJbytes);
-    jbyte* pBytes = (*env)->GetByteArrayElements(env, stringJbytes, NULL);
-
+    // KHANDAQ (batch 0.2.111): the message as the UTF-8 bytes Java made (jni_get_java_bytes), not a String read by
+    // GetStringUTFChars, which promises only modified UTF-8.
+    JavaBytes message_bytes;
+    if (jni_get_java_bytes(env, (jbyteArray)message, &message_bytes) != 0)
+    {
+        return (jlong)-99;
+    }
     res = tox_group_send_private_message(tox_global, (uint32_t)group_number, (uint32_t)peer_id, (int)type,
-                                           (const uint8_t *)pBytes,
-                                           (size_t)plength, &error);
-
-    (*env)->ReleaseByteArrayElements(env, stringJbytes, pBytes, JNI_ABORT);
-    (*env)->DeleteLocalRef(env, stringJbytes);
-
-#else
-
-    const char *message_str = NULL;
-    // TODO: UTF-8
-    message_str = (*env)->GetStringUTFChars(env, message, NULL);
-    res = tox_group_send_private_message(tox_global, (uint32_t)group_number, (uint32_t)peer_id, (int)type,
-                                           (const uint8_t *)message_str,
-                                           (size_t)strlen(message_str), &error);
-    (*env)->ReleaseStringUTFChars(env, message, message_str);
-
-#endif
+                                         message_bytes.bytes, message_bytes.length, &error);
+    jni_release_java_bytes(&message_bytes);
 
     if(res == false)
     {
@@ -9254,33 +9599,6 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1send_1private_1messa
     Tox_Err_Group_Send_Private_Message error;
 
 
-#ifdef JAVA_LINUX
-
-    const jclass stringClass = (*env)->GetObjectClass(env, (jstring)peer_public_key_string);
-    const jmethodID getBytes = (*env)->GetMethodID(env, stringClass, "getBytes", "(Ljava/lang/String;)[B");
-    const jstring charsetName = (*env)->NewStringUTF(env, "UTF-8");
-
-    const jbyteArray stringJbytes1 = (jbyteArray) (*env)->CallObjectMethod(env, (jstring)peer_public_key_string, getBytes, charsetName);
-    jbyte* pBytes1 = (*env)->GetByteArrayElements(env, stringJbytes1, NULL);
-
-    const jbyteArray stringJbytes = (jbyteArray) (*env)->CallObjectMethod(env, (jstring)message, getBytes, charsetName);
-    (*env)->DeleteLocalRef(env, charsetName);
-
-    const jsize plength = (*env)->GetArrayLength(env, stringJbytes);
-    jbyte* pBytes = (*env)->GetByteArrayElements(env, stringJbytes, NULL);
-
-    res = tox_group_send_private_message_by_peerpubkey(tox_global, (uint32_t)group_number, (const uint8_t *)pBytes1, (int)type,
-                                           (const uint8_t *)pBytes,
-                                           (size_t)plength, &error);
-
-    (*env)->ReleaseByteArrayElements(env, stringJbytes, pBytes, JNI_ABORT);
-    (*env)->DeleteLocalRef(env, stringJbytes);
-
-    (*env)->ReleaseByteArrayElements(env, stringJbytes1, pBytes1, JNI_ABORT);
-    (*env)->DeleteLocalRef(env, stringJbytes1);
-
-#else
-
     unsigned char peer_public_key_bin[TOX_PUBLIC_KEY_SIZE];
     char *peer_public_key_string2 = NULL;
     const char *s = NULL;
@@ -9290,11 +9608,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1send_1private_1messa
         return (jlong)-1;
     }
 
+    // The key is hex digits, ASCII, the same in modified UTF-8.
     s = (*env)->GetStringUTFChars(env, peer_public_key_string, NULL);
 
     if(s == NULL)
     {
-        (*env)->ReleaseStringUTFChars(env, peer_public_key_string, s);
         return (jlong)-1;
     }
 
@@ -9307,15 +9625,17 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1send_1private_1messa
         free(peer_public_key_string2);
     }
 
-    const char *message_str = NULL;
-    // TODO: UTF-8
-    message_str = (*env)->GetStringUTFChars(env, message, NULL);
-    res = tox_group_send_private_message_by_peerpubkey(tox_global, (uint32_t)group_number, (const uint8_t *)peer_public_key_bin, (int)type,
-                                           (const uint8_t *)message_str,
-                                           (size_t)strlen(message_str), &error);
-    (*env)->ReleaseStringUTFChars(env, message, message_str);
-
-#endif
+    // KHANDAQ (batch 0.2.111): the message as the UTF-8 bytes Java made (jni_get_java_bytes), not a String read by
+    // GetStringUTFChars, which promises only modified UTF-8.
+    JavaBytes message_bytes;
+    if (jni_get_java_bytes(env, (jbyteArray)message, &message_bytes) != 0)
+    {
+        return (jlong)-99;
+    }
+    res = tox_group_send_private_message_by_peerpubkey(tox_global, (uint32_t)group_number,
+                                                       (const uint8_t *)peer_public_key_bin, (int)type,
+                                                       message_bytes.bytes, message_bytes.length, &error);
+    jni_release_java_bytes(&message_bytes);
 
     if(res == false)
     {
@@ -9659,6 +9979,24 @@ void group_privacy_state_cb(Tox *tox, uint32_t group_number, Tox_Group_Privacy_S
                             void *user_data)
 {
     android_tox_callback_group_privacy_state_cb(group_number, privacy_state);
+}
+
+/*
+ * KHANDAQ (GRP-05, docs/GROUP-SETTINGS.md section 6, rule 5): the group's password changed. Java is told its length
+ * alone, enough for Set or None; the password itself stays here and is read only for the founder who asks
+ * (tox_group_get_password).
+ */
+void group_password_cb(Tox *tox, uint32_t group_number, const uint8_t *password, size_t length, void *user_data)
+{
+    if (android_tox_callback_group_password_cb_method == NULL)
+    {
+        return;
+    }
+
+    JNIEnv *jnienv2;
+    jnienv2 = jni_getenv();
+    (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity, android_tox_callback_group_password_cb_method,
+                                     (jlong)group_number, (jlong)length);
 }
 
 
@@ -10118,12 +10456,15 @@ void videocall_audio_free_peer_buffer()
     global_group_audio_peerbuffers_buffer_end_pos = NULL;
 }
 
+// KHANDAQ (calls, 30.11): Pipe_getUsed() counts BYTES, two to a sample. Multiplied by two instead of
+// divided, a request counted as ready with a quarter of it buffered, and the read that followed handed on
+// the rest of a reused buffer: the end of an earlier frame, played again.
 uint32_t videocall_audio_get_samples_in_buffer()
 {
     uint32_t peernumber = 0;
     return (uint32_t)(Pipe_getUsed(
                 &global_group_audio_peerbuffers_buffer_start_pos[peernumber],
-                &global_group_audio_peerbuffers_buffer_end_pos[peernumber]) * 2);
+                &global_group_audio_peerbuffers_buffer_end_pos[peernumber]) / 2);
 }
 
 uint32_t videocall_audio_any_have_sample_count_in_buffer_count(uint32_t sample_count)
@@ -10149,9 +10490,21 @@ void videocall_audio_add_buffer(const int16_t *pcm, uint32_t num_samples)
 
     if ((size_t)(num_samples * 2) > bytes_free)
     {
-        // not enough space in the ringbuffer
-        Pipe_reset(global_group_audio_peerbuffers_buffer_start_pos + peernumber,
-                   global_group_audio_peerbuffers_buffer_end_pos + peernumber);
+        // KHANDAQ (calls, 30.11): not enough space in the ringbuffer: the oldest audio goes, as much as the
+        // new frame needs (whole stereo frames), not everything that was buffered.
+        size_t drop = (size_t)(num_samples * 2) - bytes_free;
+        drop = (drop + 3) & ~(size_t)3;
+        const size_t used = Pipe_getUsed(global_group_audio_peerbuffers_buffer_start_pos + peernumber,
+                                         global_group_audio_peerbuffers_buffer_end_pos + peernumber);
+        if (drop >= used)
+        {
+            Pipe_reset(global_group_audio_peerbuffers_buffer_start_pos + peernumber,
+                       global_group_audio_peerbuffers_buffer_end_pos + peernumber);
+        }
+        else
+        {
+            Pipe_updateIndex(global_group_audio_peerbuffers_buffer_start_pos + peernumber, drop);
+        }
     }
 
     Pipe_write((const char*)pcm, (size_t)(num_samples * 2),
@@ -10169,11 +10522,16 @@ void videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer)
         return;
     }
 
-    Pipe_read((char *)ret_buffer, (size_t)(num_samples * 2),
+    const size_t got = Pipe_read((char *)ret_buffer, (size_t)(num_samples * 2),
             global_group_audio_peerbuffers_buffer,
             global_group_audio_peerbuffers_buffer + (GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * peernumber),
             global_group_audio_peerbuffers_buffer_start_pos + peernumber,
             global_group_audio_peerbuffers_buffer_end_pos + peernumber);
+    // KHANDAQ (calls, 30.11): what the ring did not have is silence, never what the buffer held before.
+    if (got < (size_t)(num_samples * 2))
+    {
+        memset((char *)ret_buffer + got, 0, (size_t)(num_samples * 2) - got);
+    }
 }
 
 

@@ -357,6 +357,12 @@ public class FriendListFragment extends Fragment
 
     public void refresh_group_chat_list_row(final String groupIdentifier)
     {
+        // KHANDAQ (inbox #61): a message of the group came in, live or from its history, or one stored changed (its
+        // file finished, its author corrected). The group's newest message and unread count are kept for a second,
+        // so a second message within it left the row on the first one, and the count one short, until the next
+        // build (the 30 s peer sync, the 60 s tick). Both are read again for the build asked for below.
+        ChatListUiHelper.invalidate_group_last_message(groupIdentifier);
+        ChatListUiHelper.invalidate_unread_count_group(groupIdentifier);
         // KHANDAQ (redesign): the hidden lists still hear every change first; Air refreshes from them.
         AirRepository.requestRefresh();
         if (groupIdentifier == null || main_handler_s == null)
@@ -696,10 +702,28 @@ public class FriendListFragment extends Fragment
         Log.i(TAG, "onAttach(Activity)");
     }
 
+    /**
+     * KHANDAQ (power, task 10, P2): whether this list is resumed. Rows change only then: onResume reloads every row
+     * (add_all_friends_clear), so a change made meanwhile shows then, and in the background no thread is started and
+     * the main thread is not woken for a row nobody sees. Counted before that reload, as the chats and the contacts
+     * are two lists.
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger resumed_lists =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+
+    static boolean rows_resumed()
+    {
+        return resumed_lists.get() > 0;
+    }
+
     synchronized void modify_friend(final CombinedFriendsAndConferences c, int is_friend)
     {
         // KHANDAQ (redesign): the hidden lists still hear every change first; Air refreshes from them.
         AirRepository.requestRefresh();
+        if (!rows_resumed())
+        {
+            return;
+        }
         // Log.i(TAG, "modify_friend");
 
         if (is_friend == COMBINED_IS_FRIEND)
@@ -925,6 +949,7 @@ public class FriendListFragment extends Fragment
     public void onResume()
     {
         super.onResume();
+        resumed_lists.incrementAndGet(); // KHANDAQ (power, task 10, P2): before the reload below
 
         Log.i(TAG, "onResume");
 
@@ -1157,6 +1182,7 @@ public class FriendListFragment extends Fragment
     @Override
     public void onPause()
     {
+        resumed_lists.decrementAndGet(); // KHANDAQ (power, task 10, P2)
         stop_presence_refresh_timer();
         super.onPause();
     }
@@ -1219,8 +1245,10 @@ public class FriendListFragment extends Fragment
                 }
                 try
                 {
-                    int new_messages_count = orma.selectFromMessage().tox_friendpubkeyEq(
-                            n.tox_public_key_string).is_newEq(true).count();
+                    // KHANDAQ (task 31): without the unread messages past their end.
+                    int new_messages_count = AutoDeleteFriend.unread(n.tox_public_key_string,
+                            orma.selectFromMessage().tox_friendpubkeyEq(n.tox_public_key_string).is_newEq(true)
+                                .count());
                     if (new_messages_count > 0)
                     {
                         CombinedFriendsAndConferences cfac = new CombinedFriendsAndConferences();
@@ -1278,8 +1306,9 @@ public class FriendListFragment extends Fragment
                 GroupDB n = (GroupDB) GroupDB.deep_copy(groupsm.get(i));
                 try
                 {
-                    int new_messages_count = orma.selectFromGroupMessage().
-                            group_identifierEq(n.group_identifier.toLowerCase()).is_newEq(true).count();
+                    // KHANDAQ (task 31): without the unread messages past their auto-delete end.
+                    int new_messages_count = AutoDeleteGroup.unread(n.group_identifier, orma.selectFromGroupMessage().
+                            group_identifierEq(n.group_identifier.toLowerCase()).is_newEq(true).count());
                     if (new_messages_count > 0)
                     {
                         CombinedFriendsAndConferences cfac = new CombinedFriendsAndConferences();
@@ -1314,8 +1343,10 @@ public class FriendListFragment extends Fragment
                 int new_messages_count = 0;
                 try
                 {
-                    new_messages_count = orma.selectFromMessage().tox_friendpubkeyEq(
-                            n.tox_public_key_string).is_newEq(true).count();
+                    // KHANDAQ (task 31): without the unread messages past their end.
+                    new_messages_count = AutoDeleteFriend.unread(n.tox_public_key_string,
+                            orma.selectFromMessage().tox_friendpubkeyEq(n.tox_public_key_string).is_newEq(true)
+                                .count());
                 }
                 catch (Exception ignored)
                 {
@@ -1377,8 +1408,9 @@ public class FriendListFragment extends Fragment
                 int new_messages_count = 0;
                 try
                 {
-                    new_messages_count = orma.selectFromGroupMessage().
-                            group_identifierEq(n.group_identifier.toLowerCase()).is_newEq(true).count();
+                    // KHANDAQ (task 31): without the unread messages past their auto-delete end.
+                    new_messages_count = AutoDeleteGroup.unread(n.group_identifier, orma.selectFromGroupMessage().
+                            group_identifierEq(n.group_identifier.toLowerCase()).is_newEq(true).count());
                 }
                 catch (Exception ignored)
                 {
@@ -1694,10 +1726,12 @@ public class FriendListFragment extends Fragment
         {
             final View content = getLayoutInflater().inflate(R.layout.dialog_my_qr, null);
             final android.widget.ImageView qr = content.findViewById(R.id.qr_modal_image);
-            qr.setImageBitmap(ProfileContentFragment.encodeAsBitmap("tox:" + MainActivity.get_my_toxid()));
-            new androidx.appcompat.app.AlertDialog.Builder(requireContext())
+            // KHANDAQ (links, task 11): our link, as on the You screen (docs/LINKS.md §5).
+            qr.setImageBitmap(ProfileContentFragment.encodeAsBitmap(
+                    OwnLink.of(MainActivity.get_my_toxid(), TRIFAGlobals.global_my_name)));
+            new ScreenshotGuard.DialogBuilder(requireContext())
                     .setView(content)
-                    .setPositiveButton(android.R.string.ok, null)
+                    .setPositiveButton(R.string.error_ok_button, null)
                     .show();
         }
         catch (Exception ignored)

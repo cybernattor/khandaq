@@ -24,7 +24,6 @@ import org.khandaq.messenger.R;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.View;
@@ -56,14 +55,11 @@ import static com.zoffcc.applications.trifa.HelperGeneric.hash_to_bucket;
 import static com.zoffcc.applications.trifa.HelperGeneric.isColorDarkBrightness;
 import static com.zoffcc.applications.trifa.HelperGeneric.lightenColor;
 import static com.zoffcc.applications.trifa.HelperGeneric.long_date_time_format;
-import static com.zoffcc.applications.trifa.HelperGeneric.string_is_in_list;
 import static com.zoffcc.applications.trifa.Identicon.bytesToHex;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__compact_chatlist;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__global_font_size;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__toxirc_muted_peers;
 import static com.zoffcc.applications.trifa.MainActivity.VFS_ENCRYPT;
 import static com.zoffcc.applications.trifa.MainActivity.selected_conference_messages;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.MESSAGES_TIMEDELTA_NO_TIMESTAMP_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.MESSAGE_EMOJI_ONLY_EMOJI_SIZE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.MESSAGE_EMOJI_SIZE;
@@ -204,7 +200,7 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
             try
             {
                 message__tox_peername = res.tox_peername;
-                peer_name_text.setText(message__tox_peername);
+                peer_name_text.setText(NameRules.sanitizeIncomingName(message__tox_peername));
                 message__text = res.text;
                 message__tox_peerpubkey = res.tox_peerpubkey;
                 handle_special_name = true;
@@ -231,14 +227,7 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
             is_selected = selected_conference_messages.contains(m.id);
         }
 
-        if (is_selected)
-        {
-            layout_message_container.setBackgroundResource(R.drawable.bg_message_selection);
-        }
-        else
-        {
-            layout_message_container.setBackgroundColor(Color.TRANSPARENT);
-        }
+        ConferenceMessageListActivity.show_chosen(layout_message_container, is_selected);
 
         layout_message_container.setOnClickListener(onclick_listener);
         layout_message_container.setOnLongClickListener(onlongclick_listener);
@@ -266,8 +255,7 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
 
         // textView.setText("#" + m.id + ":" + message__text);
         textView.setCustomRegex(TOXURL_PATTERN);
-        textView.addAutoLinkMode(AutoLinkMode.MODE_URL, AutoLinkMode.MODE_EMAIL, AutoLinkMode.MODE_HASHTAG,
-                                 AutoLinkMode.MODE_MENTION, AutoLinkMode.MODE_CUSTOM);
+        textView.addAutoLinkMode(ChatLinkModes.words());
 
         try
         {
@@ -297,10 +285,14 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
                 }
             }
 
+            // KHANDAQ (docs/NAMES.md §5): shown cleaned; a name of nothing is the key's label.
+            peer_name = "Unknown".equals(peer_name) ? HelperFriend.member_fallback_label(message__tox_peerpubkey)
+                                                    : NameRules.displayName(peer_name, message__tox_peerpubkey,
+                                                                            NameRulesText.memberLabelFormat(context));
             layout_peer_name_container.setVisibility(View.VISIBLE);
             try
             {
-                peer_name_text.setText(peer_name + " / " +
+                peer_name_text.setText(NameRules.isolate(peer_name) + " / " +
                                        message__tox_peerpubkey.substring((message__tox_peerpubkey.length() - 6),
                                                                          message__tox_peerpubkey.length()));
             }
@@ -338,6 +330,10 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
         int peer_color_bg = context.getResources().getColor(R.color.material_drawer_background);
         int alpha_value = 160;
         // int peer_color_bg_with_alpha = (peer_color_bg & 0x00FFFFFF) | (alpha_value << 24);
+        // KHANDAQ (01.12.2026, #102): the old screen takes the fills of the bubbles and their radius, nothing else; its
+        // inks follow the fill as they followed the peer's colour, which the face keeps.
+        final int bubble_fill = AirUi.color(context, is_system_message ? R.color.kq_service_plate
+                                                                       : R.color.kq_bubble_other);
 
         final int linkcolor = lightenColor(Color.BLUE, 0.3f);
         textView.setMentionModeColor(linkcolor);
@@ -358,7 +354,7 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
             // peer_color_bg_with_alpha = (peer_color_bg & 0x00FFFFFF) | (alpha_value << 24);
             textView.setTextColor(Color.BLACK);
 
-            if (isColorDarkBrightness(peer_color_bg))
+            if (isColorDarkBrightness(bubble_fill))
             {
                 textView.setTextColor(darkenColor(Color.WHITE, 0.1f));
                 //
@@ -400,16 +396,6 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
                 else if (autoLinkMode == AutoLinkMode.MODE_EMAIL)
                 {
                     AirLinkQuestion.writeEmail(context, matchedText.replaceFirst("^\\s", ""));
-                }
-                else if (autoLinkMode == AutoLinkMode.MODE_MENTION)
-                {
-                    AirLinkQuestion.openLink(context, "https://twitter.com/" +
-                                                         matchedText.replaceFirst("^\\s", "").replaceFirst("^@", ""));
-                }
-                else if (autoLinkMode == AutoLinkMode.MODE_HASHTAG)
-                {
-                    AirLinkQuestion.openLink(context, "https://twitter.com/hashtag/" +
-                                                         matchedText.replaceFirst("^\\s", "").replaceFirst("^#", ""));
                 }
                 else if (autoLinkMode == AutoLinkMode.MODE_CUSTOM) // tox: urls
                 {
@@ -463,15 +449,8 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
             fl_temp = null;
         }
 
-        // we need to do the rounded corner background manually here, to change the color ---------------
-        GradientDrawable shape = new GradientDrawable();
-        shape.setShape(GradientDrawable.RECTANGLE);
-        shape.setCornerRadii(
-                new float[]{CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX, CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX, CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX, CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX, CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX, CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX, CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX, CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX});
-        shape.setColor(peer_color_bg);
-        // shape.setStroke(3, borderColor);
-        textView_container.setBackground(shape);
-        // we need to do the rounded corner background manually here, to change the color ---------------
+        textView_container.setBackgroundResource(is_system_message ? R.drawable.conference_service_line
+                                                                   : R.drawable.conference_bubble_other);
 
         final Drawable smiley_face = new IconicsDrawable(context).
                 icon(GoogleMaterial.Icon.gmd_sentiment_satisfied).
@@ -778,14 +757,7 @@ public class ConferenceMessageListHolder_text_incoming_not_read extends Recycler
 
                                 ret.tox_peername = peer_name_corrected;
 
-                                if (string_is_in_list(peer_name_corrected, PREF__toxirc_muted_peers))
-                                {
-                                    ret.text = context.getString(R.string.air_irc_message_hidden);
-                                }
-                                else
-                                {
-                                    ret.text = m.text.substring(end_pos + 2);
-                                }
+                                ret.text = m.text.substring(end_pos + 2);
 
                                 String new_fake_pubkey = bytesToHex(TrifaSetPatternActivity.sha256(
                                         TrifaSetPatternActivity.StringToBytes2(

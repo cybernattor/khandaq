@@ -1,21 +1,24 @@
 package com.zoffcc.applications.trifa;
 
 import android.animation.ValueAnimator;
+import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
-import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
@@ -27,13 +30,16 @@ import android.view.animation.Interpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.widget.PopupMenu;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.fragment.app.Fragment;
@@ -42,7 +48,6 @@ import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.snackbar.Snackbar;
 
 import org.khandaq.messenger.R;
@@ -65,7 +70,7 @@ import java.util.Set;
  */
 public class AirFragment extends Fragment
         implements AirRepository.Listener, AirRequestStore.Listener, AirInviteStore.Listener, AirAdapter.Listener,
-                   AirAdapter.EmptyListener, AirAdapter.CommandIdListener
+                   AirAdapter.EmptyListener, AirAdapter.CommandIdListener, AirTabPage
 {
     private static final String STATE_FILTER = "air_filter";
     private static final long TICK_MS = 60_000L;
@@ -73,14 +78,28 @@ public class AirFragment extends Fragment
     private static final int UNDO_MS = 5000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /** KHANDAQ (docs/NAMES.md §3.5): the editor of the profile name, opened by the band's Fix. */
+    private static final int NAME_FIX_REQUEST = 8106;
+    /** The check of the own names reads the database: off the main thread, one at a time. */
+    private static final java.util.concurrent.ExecutorService NAME_CHECK =
+            java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
+                final Thread thread = new Thread(runnable, "own-name-check");
+                thread.setDaemon(true);
+                return thread;
+            });
+    @Nullable
+    private View nameBand;
+    @Nullable
+    private OwnNameLegacy.Target nameTarget;
+    /** The profile name as stored when the band last asked; the header shows it cleaned, which may not change. */
+    @Nullable
+    private String checkedOwnName;
+    private final Runnable ownNameSaved = this::checkOwnName;
     private final Map<AirModel.Filter, Pill> pills = new EnumMap<>(AirModel.Filter.class);
 
     private View topRow;
     private View you;
     private AirTileView youTile;
-    private TextView youName;
-    private View netDot;
-    private TextView netText;
     private EditText command;
     private ImageButton commandClear;
     /**
@@ -89,11 +108,20 @@ public class AirFragment extends Fragment
      */
     static volatile boolean focusCommandOnResume = false;
     private TextView cancel;
-    private HorizontalScrollView pillsScroll;
     private RecyclerView list;
+    /** KHANDAQ (redesign v2, C02): the kit's still rows while the list opens (air_list_skeleton). */
+    @Nullable
+    private View skeleton;
     private AirAdapter adapter;
+    /** ProfileAppearance.generation() the rows were bound in. */
+    private int appearanceShown = ProfileAppearance.generation();
     private AirAdapter.EmptyFooter footer;
     private AirAdapter.CommandIdRow commandIdRow;
+    /** The kit's scan glyph at the end of the field, while it is empty. */
+    @Nullable
+    private ImageButton commandScan;
+    private final ActivityResultLauncher<Intent> scanner =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), this::scanned);
     /** KHANDAQ (redesign, E3): "Join the group with this key" for a group key or a group link on the line. */
     private GroupKeyRow groupKeyRow;
     /** KHANDAQ (26.11.2026): the member of one of our groups whose key there is on the command line. */
@@ -141,6 +169,11 @@ public class AirFragment extends Fragment
     private AirModel.NetworkState boundNetwork;
     private AirModel.NetworkState boundDescriptionNetwork;
     private Snackbar undoBar;
+    /** KHANDAQ (CNT-07, 12.12.2026): the chats chosen in the list, and the head over the rows that counts them. */
+    private final AirChatChoice choice = new AirChatChoice();
+    private View choiceBar;
+    private View choiceLine;
+    private TextView choiceCount;
     /** Cards declined while their toast still offers Undo: hidden, not yet removed (E12). */
     private final Set<String> declining = new HashSet<>();
 
@@ -187,16 +220,38 @@ public class AirFragment extends Fragment
         topRow = root.findViewById(R.id.air_top_row);
         you = root.findViewById(R.id.air_you);
         youTile = root.findViewById(R.id.air_you_tile);
-        youName = root.findViewById(R.id.air_you_name);
-        netDot = root.findViewById(R.id.air_net_dot);
-        netText = root.findViewById(R.id.air_net_text);
-        command = root.findViewById(R.id.air_command);
-        // At the largest font the hint does not fit on its line: it ends in an ellipsis, not after a word.
-        AirUi.fitHint(command, R.string.air_command_placeholder);
-        commandClear = root.findViewById(R.id.air_command_clear);
+        // KHANDAQ (redesign v2, C02): the kit's search field, the shared one (AirQueryField), with its X and the scan
+        // glyph while it is empty. The line takes IDs and commands as before: no suggestions, the keyboard's own
+        // full-screen field off, nothing it learns.
+        final View box = root.findViewById(R.id.air_command_box);
+        final EditText words = box.findViewById(R.id.air_query_input);
+        words.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        words.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                            | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        words.setHint(R.string.air_command_placeholder);
+        final AirQueryField field = AirQueryField.bind(box);
+        command = field.input;
+        // KHANDAQ (QA on the emulator 18.12.2026): no hint fitted to one line with an ellipsis any more: it cut the hint
+        // the bind keeps whole on two lines with the largest text (AirQueryField.wholeHint, W3).
+        commandClear = field.clear;
+        // KHANDAQ (redesign v2, C02, W1): the kit's scan glyph opens the QR scanner (scanned).
+        field.action(R.drawable.kq_ic_scan_qr_code, R.string.air_nc_scan,
+                     () -> scanner.launch(new Intent(requireContext(), QrScanActivity.class)));
+        commandScan = field.action;
         cancel = root.findViewById(R.id.air_cancel);
-        pillsScroll = root.findViewById(R.id.air_pills_scroll);
         list = root.findViewById(R.id.air_list);
+        skeleton = root.findViewById(R.id.air_list_skeleton);
+        // Shown from the start while nothing is read yet; render takes it away once the database answered.
+        skeleton.setVisibility(data.loaded ? View.GONE : View.VISIBLE);
+        choiceBar = root.findViewById(R.id.air_choice_bar);
+        choiceLine = root.findViewById(R.id.air_choice_line);
+        choiceCount = root.findViewById(R.id.air_choice_count);
+        final View choiceCancel = root.findViewById(R.id.air_choice_cancel);
+        final View choiceDelete = root.findViewById(R.id.air_choice_delete);
+        AirUi.markAsButton(choiceCancel);
+        AirUi.markAsButton(choiceDelete);
+        choiceCancel.setOnClickListener(v -> endChoice());
+        choiceDelete.setOnClickListener(v -> askDeleteChosen());
 
         AirUi.markAsButton(you);
         AirUi.markAsButton(cancel);
@@ -209,24 +264,27 @@ public class AirFragment extends Fragment
                 activity.open_profile_activity();
             }
         });
-        // KHANDAQ (redesign, E4): the line under the name opens the state of our node in words.
-        root.findViewById(R.id.air_net_row).setOnClickListener(v -> AirNetworkActivity.open(requireContext()));
+        // KHANDAQ (redesign, E4): the state of our node in words. Since the top bar of redesign v2 its line stands on
+        // the profile card of Settings; here TalkBack keeps it as an action of your photo, and the band at the top
+        // opens it while the node is not online.
         ViewCompat.addAccessibilityAction(you, getString(R.string.air_settings_network), (view, arguments) -> {
             AirNetworkActivity.open(requireContext());
             return true;
         });
-        root.findViewById(R.id.air_settings).setOnClickListener(v -> {
-            final MainActivity activity = mainActivity();
+        root.findViewById(R.id.air_create).setOnClickListener(v -> showCreateSheet());
+        // KHANDAQ (task 18, A4; docs/DESIGN-spaces.md 13.1): Lock, by hand, beside your photo.
+        root.findViewById(R.id.air_lock).setOnClickListener(v -> {
+            final Activity activity = getActivity();
             if (activity != null)
             {
-                activity.open_settings_screen();
+                AppLockHelper.lockNow(activity);
             }
         });
-        root.findViewById(R.id.air_create).setOnClickListener(v -> showCreateSheet());
 
         setUpCommandLine();
         setUpPills(inflater, root.findViewById(R.id.air_pills));
         setUpList(context);
+        setUpNameBand(root);
         bindYou();
         return root;
     }
@@ -253,18 +311,35 @@ public class AirFragment extends Fragment
             clipboard.addPrimaryClipChangedListener(clipChanged);
         }
         updatePasteButton();
+        checkOwnName();
     }
 
     @Override
     public void onResume()
     {
         super.onResume();
+        showAppearanceChosen();
+        bindLock();
         if (focusCommandOnResume && command != null && !isHidden())
         {
             focusCommandOnResume = false;
             // The window gets the focus back only after "Your ID is ready" has gone; the keyboard waits for it.
             AirStepKit.showKeyboard(command);
         }
+    }
+
+    /** Lock stands in the header while a PIN lock is on (task 18, A4). */
+    private void bindLock()
+    {
+        final View root = getView();
+        final Context context = getContext();
+        if (root == null || context == null)
+        {
+            return;
+        }
+        final View lock = root.findViewById(R.id.air_lock);
+        final boolean pinLock = AppLockHelper.isEnabled(context) && AppLockHelper.hasPin(context);
+        lock.setVisibility(pinLock ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -286,6 +361,10 @@ public class AirFragment extends Fragment
     public void onDestroyView()
     {
         super.onDestroyView();
+        OwnNameLegacy.stopListening(ownNameSaved);
+        nameBand = null;
+        nameTarget = null;
+        checkedOwnName = null;
         if (foldAnimator != null)
         {
             foldAnimator.cancel();
@@ -296,10 +375,16 @@ public class AirFragment extends Fragment
             undoBar.dismiss();
             undoBar = null;
         }
+        choice.end();
+        choiceBar = null;
+        choiceLine = null;
+        choiceCount = null;
         list = null;
+        skeleton = null;
         adapter = null;
         footer = null;
         commandIdRow = null;
+        commandScan = null;
         groupKeyRow = null;
         memberKeyRow = null;
         revealSettling = false;
@@ -318,6 +403,7 @@ public class AirFragment extends Fragment
         super.onHiddenChanged(hidden);
         if (!hidden)
         {
+            showAppearanceChosen();
             AirRepository.requestRefreshNow();
         }
         else if (command != null && command.hasFocus())
@@ -325,11 +411,68 @@ public class AirFragment extends Fragment
             command.clearFocus();
             hideKeyboard();
         }
+        if (hidden)
+        {
+            // KHANDAQ (CNT-07): another tab of the screen ends a choice of chats, as leaving iOS's list does.
+            endChoice();
+        }
+    }
+
+    /**
+     * KHANDAQ (task 16): the chat list chosen in Settings while this screen was under them or beside them, a tab of
+     * the same screen; its rows are bound again in the profile's density.
+     */
+    private void showAppearanceChosen()
+    {
+        final int appearance = ProfileAppearance.generation();
+        if (adapter != null && appearance != appearanceShown)
+        {
+            appearanceShown = appearance;
+            adapter.notifyDataSetChanged();
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2): the page of the Chats tab. What Air does when it shows and when another tab takes its
+     * place (the appearance chosen, a refresh; the end of a choice, the keyboard put away) is in onHiddenChanged.
+     */
+    @Override
+    public void onTabShown()
+    {
+    }
+
+    @Override
+    public void onTabHidden()
+    {
+    }
+
+    /** Chats tapped while the list shows: back to its top, at once with reduced motion. */
+    @Override
+    public void onTabReselected()
+    {
+        if (list == null)
+        {
+            return;
+        }
+        if (AirUi.reducedMotion())
+        {
+            list.scrollToPosition(0);
+        }
+        else
+        {
+            list.smoothScrollToPosition(0);
+        }
     }
 
     /** Back on Air: an active search or filter goes first, the way iOS's Cancel does. */
     boolean handleBackPress()
     {
+        // KHANDAQ (CNT-07): a choice of chats ends first, as its Cancel does.
+        if (choice.isActive())
+        {
+            endChoice();
+            return true;
+        }
         if (searching)
         {
             cancelSearch();
@@ -346,7 +489,7 @@ public class AirFragment extends Fragment
     /** Whether handleBackPress has something to end: the main screen takes Back only then. */
     boolean hasBackToHandle()
     {
-        return searching || filter != AirModel.Filter.ALL;
+        return choice.isActive() || searching || filter != AirModel.Filter.ALL;
     }
 
     private void updateBackCallback()
@@ -380,6 +523,90 @@ public class AirFragment extends Fragment
      * The "you" block. Data arrives often (every message, every file tick), so only what changed is
      * touched: setting the same text again would still tell TalkBack the screen changed.
      */
+    // ---- KHANDAQ (docs/NAMES.md §3.5): the band of an own name that breaks the rules ----
+
+    private void setUpNameBand(final View root)
+    {
+        nameBand = root.findViewById(R.id.air_name_legacy_band);
+        OwnNameLegacy.listen(ownNameSaved);
+        root.findViewById(R.id.air_name_legacy_fix).setOnClickListener(v -> fixOwnName());
+        root.findViewById(R.id.air_name_legacy_close).setOnClickListener(v -> {
+            OwnNameLegacy.closeForSession();
+            showNameBand(null);
+        });
+    }
+
+    /** Asks again whether an own name breaks the rules; the band shows the answer. */
+    private void checkOwnName()
+    {
+        if (nameBand == null || OwnNameLegacy.isClosedForSession())
+        {
+            showNameBand(null);
+            return;
+        }
+        NAME_CHECK.execute(() -> {
+            final OwnNameLegacy.Target found = OwnNameLegacy.findNow();
+            handler.post(() -> showNameBand(found));
+        });
+    }
+
+    private void showNameBand(@Nullable final OwnNameLegacy.Target target)
+    {
+        final View band = nameBand;
+        if (band == null || !isAdded())
+        {
+            return;
+        }
+        nameTarget = OwnNameLegacy.isClosedForSession() ? null : target;
+        band.setVisibility(nameTarget == null ? View.GONE : View.VISIBLE);
+    }
+
+    /**
+     * Fix: the editor of the name with the name cleaned in it and the old one's error under it. Nothing is kept until
+     * the person saves; the profile name then goes as the profile screen saves it.
+     */
+    private void fixOwnName()
+    {
+        final OwnNameLegacy.Target target = nameTarget;
+        if (target == null || !isAdded())
+        {
+            return;
+        }
+        if (target.groupId == null)
+        {
+            final Intent edit = new Intent(requireContext(), ProfileFieldEditActivity.class);
+            edit.putExtra(ProfileFieldEditActivity.EXTRA_IS_NAME, true);
+            edit.putExtra(ProfileFieldEditActivity.EXTRA_VALUE, target.suggestion());
+            edit.putExtra(ProfileFieldEditActivity.EXTRA_LEGACY_NAME, target.oldName);
+            startActivityForResult(edit, NAME_FIX_REQUEST);
+        }
+        else
+        {
+            final Intent settings = new Intent(requireContext(), GroupInfoActivity.class);
+            settings.putExtra(GroupInfoActivity.EXTRA_GROUP_ID, target.groupId);
+            settings.putExtra(GroupInfoActivity.EXTRA_FIX_SELF_NAME, target.oldName);
+            startActivity(settings);
+        }
+    }
+
+    @Override
+    public void onActivityResult(final int requestCode, final int resultCode, @Nullable final Intent data)
+    {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != NAME_FIX_REQUEST)
+        {
+            return;
+        }
+        if (resultCode == android.app.Activity.RESULT_OK && data != null && isAdded()
+            && ProfileContentFragment.set_own_profile_name(requireContext(),
+                                                           data.getStringExtra(ProfileFieldEditActivity.RESULT_VALUE)))
+        {
+            HelperGeneric.update_savedata_file_wrapper();
+            MainActivity.update_main_profile_bar();
+        }
+        checkOwnName();
+    }
+
     private void bindYou()
     {
         if (you == null || !isAdded())
@@ -393,7 +620,6 @@ public class AirFragment extends Fragment
         final boolean photoChanged = !Objects.equals(current.selfPhoto, boundPhoto);
         if (nameChanged || photoChanged)
         {
-            youName.setText(name);
             youTile.bind(AirTileView.Kind.ME, name, 0);
             if (current.selfPhoto != null)
             {
@@ -410,60 +636,27 @@ public class AirFragment extends Fragment
             boundName = name;
             boundPhoto = current.selfPhoto;
         }
+        final String ownName = TRIFAGlobals.global_my_name;
+        if (!Objects.equals(ownName, checkedOwnName))
+        {
+            // The profile name loaded or changed: whether it breaks the rules is asked again.
+            checkedOwnName = ownName;
+            checkOwnName();
+        }
 
         final AirModel.NetworkState network = current.network;
         if (network != boundNetwork)
         {
-            bindNetwork(context, network, boundNetwork != null);
+            // KHANDAQ (redesign v2, the kit's top bar): the dot on your photo while your node is online.
+            youTile.setPresence(network.isOnline(), AirUi.color(context, R.color.kq_surface), boundNetwork != null);
             boundNetwork = network;
         }
         if (nameChanged || network != boundDescriptionNetwork)
         {
-            you.setContentDescription(getString(R.string.air_you) + ", " + name + ", "
+            final String comma = SpokenJoin.of(context).parts;
+            you.setContentDescription(getString(R.string.air_you) + comma + name + comma
                                       + AirUi.networkText(context, network));
             boundDescriptionNetwork = network;
-        }
-    }
-
-    private void bindNetwork(final Context context, final AirModel.NetworkState network, final boolean animated)
-    {
-        final String words = AirUi.networkText(context, network);
-        final int dotColor;
-        final int textColor;
-        switch (network)
-        {
-            case DIRECT:
-            case RELAY:
-                dotColor = R.color.kq_live;
-                textColor = R.color.kq_ink_2;
-                break;
-            case OFFLINE:
-                dotColor = R.color.kq_danger;
-                textColor = R.color.kq_danger;
-                break;
-            case CONNECTING:
-            default:
-                dotColor = R.color.kq_ink_3;
-                textColor = R.color.kq_ink_2;
-                break;
-        }
-        ViewCompat.setBackgroundTintList(netDot, ColorStateList.valueOf(AirUi.color(context, dotColor)));
-        netText.animate().cancel();
-        if (animated && !AirUi.reducedMotion() && netText.isLaidOut())
-        {
-            // The words change with a cross-fade; the dot just takes its new colour.
-            final long half = AirUi.duration(context, R.integer.kq_dur_state) / 2;
-            netText.animate().alpha(0f).setDuration(half).setInterpolator(easeOut).withEndAction(() -> {
-                netText.setText(words);
-                netText.setTextColor(AirUi.color(context, textColor));
-                netText.animate().alpha(1f).setDuration(half).setInterpolator(easeOut).start();
-            }).start();
-        }
-        else
-        {
-            netText.setAlpha(1f);
-            netText.setText(words);
-            netText.setTextColor(AirUi.color(context, textColor));
         }
     }
 
@@ -471,6 +664,8 @@ public class AirFragment extends Fragment
 
     private void setUpCommandLine()
     {
+        // KHANDAQ (W3, main 17.12.2026): the hint whole on two lines with the largest text, never cut in a word
+        // (AirQueryField.bind keeps it so).
         command.addTextChangedListener(new TextWatcher()
         {
             @Override
@@ -509,7 +704,7 @@ public class AirFragment extends Fragment
                 hideCommandRefusal();
             }
         });
-        commandClear.setOnClickListener(v -> command.setText(""));
+        // The X empties the line and keeps the focus there; the scan glyph is set with the field (findViews).
         cancel.setOnClickListener(v -> cancelSearch());
         setUpPaste();
     }
@@ -638,6 +833,44 @@ public class AirFragment extends Fragment
         command.setSelection(command.length());
     }
 
+    /**
+     * KHANDAQ (redesign v2, C02, W1): what the scanner read from the glyph of the field. A link of ours, or a look's,
+     * opens what it tells of, as from Settings' scanner (LinkRouter); an ID or a group key goes on the line, as "Paste
+     * ID" puts it there; anything else opens the router's card that says it is not ours. Without the camera the line
+     * says why.
+     */
+    private void scanned(final ActivityResult result)
+    {
+        final Activity activity = getActivity();
+        if (activity == null || command == null)
+        {
+            return;
+        }
+        if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null)
+        {
+            final String text = result.getData().getStringExtra(QrScanActivity.EXTRA_RESULT);
+            final String line = AirNewContactModel.pastedCommand(text, ShareActivity::parseKhandaqGroupId);
+            if (line != null && !KhandaqLink.parseLink(text).ok)
+            {
+                command.setText(line);
+                command.setSelection(command.length());
+                return;
+            }
+            LinkRouter.open(activity, text);
+            return;
+        }
+        final String error = result.getData() == null ? null
+                                                      : result.getData().getStringExtra(QrScanActivity.EXTRA_ERROR);
+        if (QrScanActivity.ERROR_PERMISSION.equals(error))
+        {
+            showCommandRefusal(R.string.air_nc_scan_needs_camera);
+        }
+        else if (QrScanActivity.ERROR_CAMERA.equals(error))
+        {
+            showCommandRefusal(R.string.air_nc_scan_camera_failed);
+        }
+    }
+
     private void showCommandRefusal(final int words)
     {
         if (commandRefusal == null)
@@ -658,7 +891,7 @@ public class AirFragment extends Fragment
 
     private void onCommandChanged(final String raw)
     {
-        commandClear.setVisibility(raw.isEmpty() ? View.GONE : View.VISIBLE);
+        // The X and the scan glyph follow the words in the field itself (AirQueryField.action).
         hideCommandRefusal();
         updatePasteButton();
         // KHANDAQ (redesign, E3): a group link ("khandaq:group:" and the key, the QR of a group dossier) is a
@@ -722,27 +955,37 @@ public class AirFragment extends Fragment
             return;
         }
         final String own = TRIFAGlobals.global_my_toxid == null ? "" : TRIFAGlobals.global_my_toxid;
+        final AirNewContactModel.CommandNote kind =
+                AirNewContactModel.commandNote(hex, own, key -> HelperFriend.lookup_friendlist_by_pubkey(key) != null);
         final String note;
-        switch (AirNewContactModel.commandNote(hex, own, key -> HelperFriend.lookup_friendlist_by_pubkey(key) != null))
+        if (kind == AirNewContactModel.CommandNote.LEFT)
         {
-            case LEFT:
-                final int left = Math.max(0, AirNewContactModel.LENGTH - hex.length());
-                note = getResources().getQuantityString(R.plurals.air_cmd_id_left, left, left);
-                break;
-            case BAD:
-                note = getString(R.string.air_cmd_id_bad);
-                break;
-            case OWN:
-                note = getString(R.string.air_cmd_id_own);
-                break;
-            case CONTACT:
-                note = getString(R.string.air_cmd_id_contact);
-                break;
-            default:
-                note = getString(R.string.air_cmd_id_ok);
-                break;
+            final int left = Math.max(0, AirNewContactModel.LENGTH - hex.length());
+            note = getResources().getQuantityString(R.plurals.air_cmd_id_left, left, left);
+        }
+        else
+        {
+            note = getString(commandNoteWords(kind));
         }
         commandIdRow.show(hex, AirUi.localDigits(requireContext(), note));
+    }
+
+    /** The words of each note of the row but LEFT, a count (R.plurals.air_cmd_id_left). */
+    static int commandNoteWords(final AirNewContactModel.CommandNote note)
+    {
+        switch (note)
+        {
+            case BAD:
+                return R.string.air_cmd_id_bad;
+            case NOT_VALID:
+                return R.string.air_cmd_id_not_valid;
+            case OWN:
+                return R.string.air_cmd_id_own;
+            case CONTACT:
+                return R.string.air_cmd_id_contact;
+            default:
+                return R.string.air_cmd_id_ok;
+        }
     }
 
     @Override
@@ -788,9 +1031,11 @@ public class AirFragment extends Fragment
         final String note;
         boolean failed = false;
         final boolean member = HelperGroup.is_member(key);
+        // KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 34): a group we are in has the tile of its row in the list.
+        final AirModel.Entry group = member ? groupEntry(key) : null;
         if (member)
         {
-            final String name = groupTitle(key);
+            final String name = (group == null || group.title == null) ? "" : group.title;
             title = name.isEmpty() ? getString(R.string.air_cmd_group_open) : name;
             note = getString(R.string.air_cmd_group_member);
         }
@@ -810,13 +1055,14 @@ public class AirFragment extends Fragment
             {
                 // Joining by key asks the contacts online for an invitation (HelperGroup, packet 184). With
                 // nobody online it waits for one, and the row says so before the tap.
-                final int online = contactsOnline();
-                note = online > 0
-                       ? getResources().getQuantityString(R.plurals.air_cmd_group_note_online, online, online)
-                       : getString(R.string.air_cmd_group_note_nobody);
+                final int online = contactsOnline(data.entries);
+                note = online == NOT_COUNTED ? getString(R.string.air_join_how)
+                       : online > 0
+                         ? getResources().getQuantityString(R.plurals.air_cmd_group_note_online, online, online)
+                         : getString(R.string.air_cmd_group_note_nobody);
             }
         }
-        groupKeyRow.show(key, title, AirUi.localDigits(requireContext(), note), failed, member);
+        groupKeyRow.show(key, title, AirUi.localDigits(requireContext(), note), failed, member, group, data.photos);
     }
 
     /** The row "Hamza in the group G: send a contact request", or none for null. */
@@ -834,8 +1080,14 @@ public class AirFragment extends Fragment
         }
         final String title = member.groupName.isEmpty()
                              ? member.name
-                             : getString(R.string.air_cmd_member_format, member.name, member.groupName);
-        memberKeyRow.showPerson(member.memberKey, member.name, title, getString(R.string.air_nc_send_member_request));
+                             : getString(R.string.air_cmd_member_format, NameRules.isolate(member.name), NameRules.isolate(member.groupName));
+        // KHANDAQ (29.11.2026): while an offer of ours waits for them, the row says when it goes
+        // (DESIGN-contact-ids.md §3).
+        final String note = member.waiting
+                            ? getString(R.string.air_group_contact_waiting_format, NameRules.isolate(member.name),
+                                        NameRules.isolate(GroupContactExchange.groupLabel(member.groupId, member.groupName)))
+                            : getString(R.string.air_nc_send_member_request);
+        memberKeyRow.showPerson(member.memberKey, member.name, title, note);
     }
 
     /** The tap on the member row: the offer goes to them over the group, and the toast says how it went. */
@@ -848,9 +1100,11 @@ public class AirFragment extends Fragment
         {
             return;
         }
-        final boolean sent = GroupContactExchange.offer(context, member.groupId, member.memberKey, member.name,
-                                                        (text, failed) -> AirToast.show(root, text));
-        if (sent && command != null)
+        final GroupContactExchange.Offered offered =
+                GroupContactExchange.offer(context, member.groupId, member.memberKey, member.name,
+                                           (text, failed) -> AirToast.show(root, text));
+        // Sent, or waiting for them in the group (DESIGN-contact-ids.md §3): the line is done either way.
+        if (offered != GroupContactExchange.Offered.FAILED && command != null)
         {
             command.setText("");
             command.clearFocus();
@@ -870,33 +1124,44 @@ public class AirFragment extends Fragment
         return HelperFriend.lookup_friendlist_by_pubkey(key) != null;
     }
 
-    /** The contacts online now: a join by key asks them to let us in. */
-    private int contactsOnline()
+    /** {@link #contactsOnline} when no number would be true to what the rows show. */
+    static final int NOT_COUNTED = -1;
+
+    /**
+     * The contacts shown online now: a join by key asks them to let us in. KHANDAQ (PRS-02,
+     * docs/DESIGN-online-badge.md 12.6, rule 8): a contact whose presence shows approximately is not counted, though
+     * they
+     * are asked as well; when that leaves nobody, "no contact is online" would tell that they are not:
+     * {@link #NOT_COUNTED}, and the row says how a group is found, without a number.
+     */
+    static int contactsOnline(final List<AirModel.Entry> entries)
     {
         int online = 0;
-        for (final AirModel.Entry entry : data.entries)
+        boolean approximate = false;
+        for (final AirModel.Entry entry : entries)
         {
-            if ((entry.kind == AirModel.EntryKind.DIRECT || entry.kind == AirModel.EntryKind.CONTACT)
-                && entry.reach != null && entry.reach.isLive())
+            if (AirContactsPage.isPerson(entry) && entry.reach != null)
             {
-                online++;
+                online += entry.reach.showsOnline() ? 1 : 0;
+                approximate |= entry.reach.approximate;
             }
         }
-        return online;
+        return online == 0 && approximate ? NOT_COUNTED : online;
     }
 
-    /** The group's name as the list shows it, or "" while the list does not have the group. */
-    private String groupTitle(final String key)
+    /** The group's row in the list (its name, tone and photo), or null while the list does not have the group. */
+    @Nullable
+    private AirModel.Entry groupEntry(final String key)
     {
         for (final AirModel.Entry entry : data.entries)
         {
             final AirRepository.Source source = data.sources.get(entry.id);
             if (source != null && source.group != null && key.equalsIgnoreCase(source.group.group_identifier))
             {
-                return entry.title == null ? "" : entry.title;
+                return entry;
             }
         }
-        return "";
+        return null;
     }
 
     /** The tap on the group row: a group we are in opens; any other is joined by its key, off the main thread. */
@@ -1108,18 +1373,24 @@ public class AirFragment extends Fragment
 
     // ---- pills ----
 
-    private void setUpPills(final LayoutInflater inflater, final LinearLayout container)
+    /**
+     * KHANDAQ (redesign v2, the kit's Android tabs): the filters stand across the width, the first at the page's edge
+     * and the last at the other, the room between them shared (a gap of at least 8 when they fit, the scroll when they
+     * do not, as at the largest text).
+     */
+    private void setUpPills(final LayoutInflater inflater, final ViewGroup container)
     {
         container.removeAllViews();
         final Context context = container.getContext();
+        // KHANDAQ (W3): AirPillFlow sets them apart and wraps them; no spaces between them any more.
         for (final AirModel.Filter pillFilter : AirModel.Filter.PILLS)
         {
             final View view = inflater.inflate(R.layout.air_pill, container, false);
             final Pill pill = new Pill(view);
             pill.title.setText(pillTitle(pillFilter));
-            pill.count.configure(R.style.TextAppearance_KQ_Air_CaptionStrong, AirUi.color(context, R.color.kq_ink));
+            pill.count.configure(R.style.TextAppearance_KQ_Air_CaptionMedium, AirUi.color(context, R.color.kq_ink_2));
             AirUi.markAsToggle(view);
-            view.setOnClickListener(v -> applyFilter(filter == pillFilter ? AirModel.Filter.ALL : pillFilter));
+            view.setOnClickListener(v -> applyFilter(AirModel.afterTap(filter, pillFilter)));
             view.setTag(pillFilter.accessibilityName);
             container.addView(view);
             pills.put(pillFilter, pill);
@@ -1133,6 +1404,8 @@ public class AirFragment extends Fragment
         {
             case ALL:
                 return R.string.air_filter_all;
+            case ONLINE:
+                return R.string.air_filter_online;
             case REQUESTS:
                 return R.string.air_filter_requests;
             case TRANSIT:
@@ -1160,22 +1433,19 @@ public class AirFragment extends Fragment
             final boolean selected = filter == pillFilter;
             pill.root.setSelected(selected);
 
+            // The kit's counts: In transit in the colour of waiting on its soft ground; the others on the field's
+            // fill, in the colour of their words (the accent on the filter shown).
             final int badge;
             final int badgeText;
-            if (selected)
-            {
-                badge = R.color.kq_ink_badge;
-                badgeText = R.color.kq_on_ink;
-            }
-            else if (pillFilter == AirModel.Filter.TRANSIT)
+            if (pillFilter == AirModel.Filter.TRANSIT)
             {
                 badge = R.color.kq_transit_soft;
                 badgeText = R.color.kq_transit;
             }
             else
             {
-                badge = R.color.kq_sunken;
-                badgeText = R.color.kq_ink;
+                badge = R.color.kq_field_fill;
+                badgeText = selected ? R.color.kq_accent : R.color.kq_ink_2;
             }
             ViewCompat.setBackgroundTintList(pill.count, ColorStateList.valueOf(AirUi.color(context, badge)));
             pill.count.setTextColor(AirUi.color(context, badgeText));
@@ -1191,7 +1461,8 @@ public class AirFragment extends Fragment
                 pill.count.setVisibility(View.GONE);
                 pill.count.setCount(0, shown, false);
             }
-            pill.root.setContentDescription(pill.title.getText() + (count > 0 ? ", " + shown : ""));
+            pill.root.setContentDescription(pill.title.getText() + (count > 0 ? SpokenJoin.of(context).parts + shown
+                                                                               : ""));
         }
     }
 
@@ -1208,18 +1479,7 @@ public class AirFragment extends Fragment
         {
             list.scrollToPosition(0);
         }
-        final Pill pill = pills.get(next);
-        if (pill != null)
-        {
-            // The scroller brings the chosen pill fully into view.
-            pill.root.post(() -> pill.root.requestRectangleOnScreen(
-                    new Rect(0, 0, pill.root.getWidth(), pill.root.getHeight()), false));
-        }
-        else if (pillsScroll != null)
-        {
-            final boolean rtl = pillsScroll.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            pillsScroll.smoothScrollTo(rtl ? pillsScroll.getChildAt(0).getWidth() : 0, 0);
-        }
+        // Every pill is in sight (AirPillFlow wraps them), so none is scrolled to.
     }
 
     // ---- list ----
@@ -1227,6 +1487,8 @@ public class AirFragment extends Fragment
     private void setUpList(final Context context)
     {
         adapter = new AirAdapter(this);
+        adapter.setChoice(choice);
+        appearanceShown = ProfileAppearance.generation();
         footer = new AirAdapter.EmptyFooter(this);
         commandIdRow = new AirAdapter.CommandIdRow(this);
         groupKeyRow = new GroupKeyRow(this::onGroupKeyRow);
@@ -1265,6 +1527,11 @@ public class AirFragment extends Fragment
         }
         bindYou();
         final AirRepository.Data current = data;
+        // KHANDAQ (redesign v2, C02): the kit's still rows until the database has answered.
+        if (skeleton != null)
+        {
+            skeleton.setVisibility(current.loaded ? View.GONE : View.VISIBLE);
+        }
         if (!current.loaded)
         {
             // Nothing read yet: no "nobody here" before the database has answered.
@@ -1281,14 +1548,23 @@ public class AirFragment extends Fragment
                 requests.add(request);
             }
         }
+        // KHANDAQ (UX-1, NET-01): while our own node is not online the filter Online shows nobody. KHANDAQ (PRS-02):
+        // nor while nobody's presence shows, for we ask not to be shown online to anybody. KHANDAQ (PRS-03): the rows
+        // of every other filter stand in Chats whatever both.
         final AirModel.Snapshot snapshot = AirModel.ListBuilder.build(current.entries, requests, visibleHits,
-                                                                      filter, needle);
+                                                                      filter, needle, current.network,
+                                                                      current.seenBy);
         final Map<String, AirModel.Entry> byId = new HashMap<>();
         for (final AirModel.Entry entry : current.entries)
         {
             byId.put(entry.id, entry);
         }
         adapter.setContext(current.photos, byId);
+        // KHANDAQ (CNT-07): a chat chosen that the list no longer shows leaves the choice; none left ends it.
+        if (choice.keep(choosableIds(snapshot.rows)))
+        {
+            showChoice();
+        }
 
         final boolean firstLoad = !revealed && !snapshot.rows.isEmpty();
         if (firstLoad)
@@ -1300,7 +1576,7 @@ public class AirFragment extends Fragment
         {
             list.setItemAnimator(itemAnimator);
         }
-        // A list at its top stays at its top when rows move: a contact coming online moves above the rows
+        // A list at its top stays at its top when rows move: a chat with a new message moves above the rows
         // in view, and the layout would keep the old first row in place, leaving the new top and its
         // section heading above the edge.
         final boolean atTop = list != null && !list.canScrollVertically(-1);
@@ -1329,7 +1605,8 @@ public class AirFragment extends Fragment
         final boolean idRow = (commandIdRow != null && commandIdRow.shown())
                               || (groupKeyRow != null && groupKeyRow.shown())
                               || (memberKeyRow != null && memberKeyRow.shown());
-        footer.setState(idRow && snapshot.emptyState == AirModel.EmptyState.NO_MATCH ? null : snapshot.emptyState);
+        footer.setState(idRow && snapshot.emptyState == AirModel.EmptyState.NO_MATCH ? null : snapshot.emptyState,
+                        current.network);
         bindPills(snapshot.counts, true);
     }
 
@@ -1583,12 +1860,26 @@ public class AirFragment extends Fragment
     @Override
     public void onOpen(final AirModel.Entry entry)
     {
+        // KHANDAQ (CNT-07): while chats are chosen a tap takes a chat in or out; the last one taken away ends it.
+        if (choice.isActive())
+        {
+            if (AirChatChoice.isChoosable(entry))
+            {
+                choice.toggle(entry.id);
+                showChoice();
+            }
+            return;
+        }
         openChat(entry.id);
     }
 
     @Override
     public void onOpenMessage(final AirModel.MessageHit hit)
     {
+        if (choice.isActive())
+        {
+            return;
+        }
         openChat(hit.chatId);
     }
 
@@ -1626,24 +1917,189 @@ public class AirFragment extends Fragment
     @Override
     public boolean onMenu(final View anchor, final AirModel.Entry entry)
     {
+        // KHANDAQ (CNT-07): while chats are chosen the rows have no menu, as on iOS and the desktop.
+        if (choice.isActive())
+        {
+            return true;
+        }
+        if (entry.kind == AirModel.EntryKind.SAVED)
+        {
+            return showSavedMenu(anchor, entry);
+        }
         final AirRepository.Source source = data.sources.get(entry.id);
         if (source == null)
         {
             return false;
         }
+        // KHANDAQ (X-1, 12.12.2026): Select starts choosing chats with this one (MESSAGE-MENU.md 5.1).
+        final Runnable select = AirChatChoice.isChoosable(entry) ? () -> startChoice(entry.id) : null;
         if (source.friend != null)
         {
-            return FriendListHolder.show_row_menu(anchor, source.friend);
+            return FriendListHolder.show_row_menu(anchor, source.friend, entry.kind != AirModel.EntryKind.CONTACT,
+                                                  select);
         }
         if (source.group != null)
         {
-            return GroupListHolder.show_row_menu(anchor, source.group);
+            return GroupListHolder.show_row_menu(anchor, source.group, select);
         }
         if (source.conference != null)
         {
             return ConferenceListHolder.show_row_menu(anchor, source.conference);
         }
         return false;
+    }
+
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): Saved Messages stands first among the pinned until the person unpins it; then it
+     * goes back to its place at the end of the list, and Pin in the same menu brings it up again.
+     */
+    private boolean showSavedMenu(final View anchor, final AirModel.Entry entry)
+    {
+        final PopupMenu menu = new PopupMenu(anchor.getContext(), anchor);
+        menu.inflate(R.menu.menu_saved_item);
+        final MenuItem pin = menu.getMenu().findItem(R.id.item_toggle_pin);
+        pin.setTitle(entry.pinned ? R.string.air_chat_unpin : R.string.air_chat_pin);
+        // KHANDAQ (X-1, 12.12.2026): then Select and Delete, every note going (MESSAGE-MENU.md 5.1).
+        AirRowActions.show(anchor.getContext(), menu.getMenu(),
+                           AirRowActions.items(AirRowMenu.Facts.saved(entry.pinned), true));
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == R.id.item_toggle_pin)
+            {
+                ChatPins.toggleSavedFromMenu(anchor);
+                return true;
+            }
+            if (item.getItemId() == R.id.item_select)
+            {
+                startChoice(entry.id);
+                return true;
+            }
+            if (item.getItemId() == R.id.item_delete)
+            {
+                AirRowActions.askDeleteSaved(anchor.getContext());
+                return true;
+            }
+            return false;
+        });
+        menu.show();
+        return true;
+    }
+
+    // ---- KHANDAQ (CNT-07, 12.12.2026): chats chosen in the list and deleted with one question ----
+
+    /** The rows of {@code rows} that can be chosen, by id, in the list's order. */
+    private static List<String> choosableIds(final List<AirModel.Row> rows)
+    {
+        final List<String> ids = new ArrayList<>();
+        for (final AirModel.Row row : rows)
+        {
+            if (row.type == AirModel.Row.Type.ENTRY && row.item != null && row.item.entry != null
+                && AirChatChoice.isChoosable(row.item.entry))
+            {
+                ids.add(row.item.entry.id);
+            }
+        }
+        return ids;
+    }
+
+    /** Select in the menu of a row: the choice starts with it, the keyboard of a search goes down. */
+    private void startChoice(final String entryId)
+    {
+        if (command != null && command.hasFocus())
+        {
+            command.clearFocus();
+            hideKeyboard();
+        }
+        choice.start(entryId);
+        showChoice();
+    }
+
+    private void endChoice()
+    {
+        if (!choice.isActive())
+        {
+            return;
+        }
+        choice.end();
+        showChoice();
+    }
+
+    /** The head over the rows says how many are chosen, the rows their marks; Back ends a choice going on. */
+    private void showChoice()
+    {
+        final boolean active = choice.isActive();
+        if (choiceBar != null)
+        {
+            choiceBar.setVisibility(active ? View.VISIBLE : View.GONE);
+            choiceLine.setVisibility(active ? View.VISIBLE : View.GONE);
+            choiceCount.setText(active ? getString(R.string.air_chats_selected_format, choice.count()) : "");
+        }
+        if (adapter != null)
+        {
+            adapter.choiceChanged();
+        }
+        updateBackCallback();
+    }
+
+    /** Delete over the list: iOS's question with the count; Cancel of it keeps the choice. */
+    private void askDeleteChosen()
+    {
+        final Context context = getContext();
+        if (context == null || !choice.isActive())
+        {
+            return;
+        }
+        final int count = choice.count();
+        AirQuestion.ask(context, getString(R.string.air_chats_delete_title_format, count),
+                        getString(R.string.air_chats_delete_message), getString(R.string.layout___delete), true,
+                        this::deleteChosen);
+    }
+
+    /**
+     * As MESSAGE-MENU.md 5.1 says Delete: a conversation with a person goes, the contact staying as a row with no
+     * conversation (AirRowActions.deleteConversation); a group is left and its history goes, as its Delete does
+     * (GroupListHolder.delete_group_now); every note of Saved Messages goes. A chat gone while the question was open is
+     * simply not found. The choice ends.
+     */
+    private void deleteChosen()
+    {
+        final Context context = getContext();
+        if (context == null || adapter == null || !choice.isActive())
+        {
+            return;
+        }
+        final List<String> order = new ArrayList<>();
+        for (final AirModel.Row row : adapter.getCurrentList())
+        {
+            if (row.type == AirModel.Row.Type.ENTRY && row.item != null && row.item.entry != null)
+            {
+                order.add(row.item.entry.id);
+            }
+        }
+        final List<String> chosen = choice.inOrder(order);
+        final Context app = context.getApplicationContext();
+        for (final String id : chosen)
+        {
+            if (AirRepository.SAVED_ID.equals(id))
+            {
+                AirRowActions.deleteSavedNotes(app);
+                continue;
+            }
+            final AirRepository.Source source = data.sources.get(id);
+            if (source == null)
+            {
+                continue;
+            }
+            if (source.friend != null)
+            {
+                AirRowActions.deleteConversation(app, source.friend.tox_public_key_string);
+            }
+            else if (source.group != null)
+            {
+                GroupListHolder.delete_group_now(source.group);
+            }
+        }
+        endChoice();
+        AirRepository.requestRefresh();
     }
 
     @Override
@@ -1659,10 +2115,16 @@ public class AirFragment extends Fragment
             acceptGroupContact(request);
             return;
         }
+        acceptContactRequest(request.publicKey);
+    }
+
+    /** Accept on a contact request: here and on the card of a link from that person (LinkCardActivity). */
+    static void acceptContactRequest(final String publicKey)
+    {
         // KHANDAQ (QA live, F2): marked first, so the new contact never reads as our own pending request.
-        AirRequestStore.markAccepted(request.publicKey);
-        HelperFriend.add_friend_to_system(request.publicKey, false, null);
-        AirRequestStore.remove(request.publicKey);
+        AirRequestStore.markAccepted(publicKey);
+        HelperFriend.add_friend_to_system(publicKey, false, null);
+        AirRequestStore.remove(publicKey);
         AirRepository.requestRefresh();
     }
 
@@ -1712,7 +2174,7 @@ public class AirFragment extends Fragment
         }
         if (!request.inviterOnline)
         {
-            AirToast.show(root, getString(R.string.air_invite_wait_format, request.inviterName));
+            AirToast.show(root, getString(R.string.air_invite_wait_format, NameRules.isolate(request.inviterName)));
             return;
         }
         final String id = request.id;
@@ -1779,7 +2241,9 @@ public class AirFragment extends Fragment
                             }
                             else
                             {
-                                AirRequestStore.remove(publicKey);
+                                // KHANDAQ (01.12.2026): an offer of a member of a group is kept as answered, so
+                                // that a copy of it toxcore hands over again asks nothing.
+                                AirRequestStore.decline(publicKey);
                             }
                         }
                         if (undoBar == bar)
@@ -1809,6 +2273,15 @@ public class AirFragment extends Fragment
             case NO_MATCH:
                 cancelSearch();
                 break;
+            case PRESENCE_HIDDEN:
+            {
+                final MainActivity activity = mainActivity();
+                if (activity != null)
+                {
+                    activity.openPrivacySettings();
+                }
+                break;
+            }
             default:
                 applyFilter(AirModel.Filter.ALL);
                 break;
@@ -1817,6 +2290,13 @@ public class AirFragment extends Fragment
 
     // ---- create sheet ----
 
+    /**
+     * KHANDAQ (redesign v2, C02): the create sheet is the kit's sheet (AirSheet: its grip, its title, its card of rows):
+     * New contact and New group as rows with their glyph and the chevron, where they were outlined buttons. The sheet
+     * goes first, then the next screen comes in over Air. Since 17.12.2026 (main, as iOS's sheet) Join a group is the
+     * third row, with the scan glyph iOS gives it: its screen takes the key typed, pasted or scanned
+     * (AirJoinGroupActivity).
+     */
     private void showCreateSheet()
     {
         final Context context = getContext();
@@ -1825,35 +2305,28 @@ public class AirFragment extends Fragment
         {
             return;
         }
-        final BottomSheetDialog sheet = new BottomSheetDialog(context, R.style.ThemeOverlay_KQ_Air_Sheet);
-        final View content = LayoutInflater.from(sheet.getContext()).inflate(R.layout.air_create_sheet, null, false);
-        bindSheetAction(sheet, content, R.id.air_create_contact, () -> activity.open_add_friend(null));
-        // KHANDAQ (0.2.56): a new group opens as one anyone with its key can join; invitation only is a choice.
-        bindSheetAction(sheet, content, R.id.air_create_group, () -> activity.open_create_public_group());
-        sheet.setContentView(content);
-        final android.view.Window window = sheet.getWindow();
-        if (window != null)
+        final AirSheet sheet = AirSheet.create(context, getString(R.string.air_create), null);
+        if (sheet == null)
         {
-            // The sheet's own window: its navigation bar continues the sheet instead of a black band.
-            window.setNavigationBarColor(AirUi.color(context, R.color.kq_raised));
-            androidx.core.view.WindowCompat.getInsetsController(window, window.getDecorView())
-                    .setAppearanceLightNavigationBars(!HelperGeneric.is_nightmode_active(context));
+            return;
         }
-        // KHANDAQ (inbox #7, 27.11): whole on a tablet in landscape too, where it showed only "Create".
-        AirSheet.openWhole(sheet);
+        final AirSettingRow contact = new AirSettingRow(sheet.context, getString(R.string.air_new_contact), true)
+                .icon(R.drawable.kq_ic_user_plus);
+        contact.setId(R.id.air_create_contact);
+        contact.setOnClickListener(v -> sheet.dismissThen(() -> activity.open_add_friend(null)));
+        // One "New group" (E15): who can join is chosen on its screen. KHANDAQ (0.2.56): a new group opens as one anyone
+        // with its key can join; invitation only is a choice.
+        final AirSettingRow group = new AirSettingRow(sheet.context, getString(R.string.air_new_group_title), true)
+                .icon(R.drawable.kq_ic_users);
+        group.setId(R.id.air_create_group);
+        group.setOnClickListener(v -> sheet.dismissThen(() -> activity.open_create_public_group()));
+        final AirSettingRow join = new AirSettingRow(sheet.context, getString(R.string.air_join_title), true)
+                .icon(R.drawable.kq_ic_scan);
+        join.setId(R.id.air_create_join);
+        join.setOnClickListener(v -> sheet.dismissThen(() -> AirJoinGroupActivity.open(activity, null)));
+        sheet.add(AirScreenKit.plateOf(sheet.context, contact, group, join), R.dimen.kq_space_12);
+        // Whole on a tablet in landscape too (inbox #7, 27.11; AirSheet.show opens it whole).
         sheet.show();
-    }
-
-    private static void bindSheetAction(final BottomSheetDialog sheet, final View content, final int id,
-                                        final Runnable action)
-    {
-        final View row = content.findViewById(id);
-        AirUi.markAsButton(row);
-        row.setOnClickListener(v -> {
-            // The sheet goes first, then the next screen comes in over Air.
-            sheet.setOnDismissListener(dialog -> action.run());
-            sheet.dismiss();
-        });
     }
 
     // ---- the group key row (E3) ----
@@ -1864,7 +2337,7 @@ public class AirFragment extends Fragment
      * (or the group's name when we are in it) and what the join will do. The row of AirAdapter.CommandIdRow
      * with its own words.
      */
-    private static final class GroupKeyRow extends RecyclerView.Adapter<GroupKeyRow.Holder>
+    static final class GroupKeyRow extends RecyclerView.Adapter<GroupKeyRow.Holder>
     {
         interface Listener
         {
@@ -1882,6 +2355,11 @@ public class AirFragment extends Fragment
         private boolean person;
         /** The person's name, for the initials of their tile. */
         private String personName = "";
+        /** KHANDAQ (GRP-25): the row in the list of the group we are in, null while the list does not have it. */
+        @Nullable
+        private AirModel.Entry group;
+        /** The list's photos, by the key of a row's photo (AirRepository.Data.photos). */
+        private Map<String, ChatBubbleUiHelper.AvatarMeta> photos = Collections.emptyMap();
 
         GroupKeyRow(final Listener listener)
         {
@@ -1892,22 +2370,33 @@ public class AirFragment extends Fragment
         void show(@Nullable final String nextKey, final String nextTitle, final String nextNote, final boolean nextFailed,
                   final boolean nextMember)
         {
-            show(nextKey, nextTitle, nextNote, nextFailed, nextMember, false);
+            show(nextKey, nextTitle, nextNote, nextFailed, nextMember, null, Collections.emptyMap());
+        }
+
+        /** The same, for a group we are in with its row in the list ({@code nextGroup}) and the list's photos. */
+        void show(@Nullable final String nextKey, final String nextTitle, final String nextNote,
+                  final boolean nextFailed, final boolean nextMember, @Nullable final AirModel.Entry nextGroup,
+                  final Map<String, ChatBubbleUiHelper.AvatarMeta> nextPhotos)
+        {
+            show(nextKey, nextTitle, nextNote, nextFailed, nextMember, false, nextGroup, nextPhotos);
         }
 
         /** The row of a member of one of our groups: their tile, who they are and where, and what a tap does. */
         void showPerson(final String nextKey, final String name, final String nextTitle, final String nextNote)
         {
             personName = name == null ? "" : name;
-            show(nextKey, nextTitle, nextNote, false, false, true);
+            show(nextKey, nextTitle, nextNote, false, false, true, null, Collections.emptyMap());
         }
 
         private void show(@Nullable final String nextKey, final String nextTitle, final String nextNote,
-                          final boolean nextFailed, final boolean nextMember, final boolean nextPerson)
+                          final boolean nextFailed, final boolean nextMember, final boolean nextPerson,
+                          @Nullable final AirModel.Entry nextGroup,
+                          final Map<String, ChatBubbleUiHelper.AvatarMeta> nextPhotos)
         {
             final boolean was = key != null;
             if (was && nextKey != null && nextKey.equals(key) && nextTitle.equals(title) && nextNote.equals(note)
-                && nextFailed == failed && nextMember == member && nextPerson == person)
+                && nextFailed == failed && nextMember == member && nextPerson == person
+                && tileOf(nextGroup).equals(tileOf(group)))
             {
                 return;
             }
@@ -1917,6 +2406,8 @@ public class AirFragment extends Fragment
             failed = nextFailed;
             member = nextMember;
             person = nextPerson;
+            group = nextGroup;
+            photos = nextPhotos == null ? Collections.emptyMap() : nextPhotos;
             if (was && nextKey == null)
             {
                 notifyItemRemoved(0);
@@ -1959,26 +2450,47 @@ public class AirFragment extends Fragment
             }
             holder.note.setText(note);
             holder.note.setTextColor(AirUi.color(context, failed ? R.color.kq_danger : R.color.kq_ink_3));
-            // A group we are in has its own tile, as in the list; one to join is dashed with the group glyph. A
-            // member of a group has a person's tile, in the tone of their key.
+            bindTile(holder.tile);
+            holder.itemView.setContentDescription(title + SpokenJoin.of(context).parts + note);
+        }
+
+        /** What the tile of a group we are in shows of its row in the list: "" for none. */
+        private static String tileOf(@Nullable final AirModel.Entry row)
+        {
+            return row == null ? "" : row.id + "\n" + row.title + "\n" + row.tone + "\n" + row.photoKey;
+        }
+
+        /**
+         * The row's tile. A group we are in has its own tile, as in the list; one to join is dashed with the group
+         * glyph. A member of a group has a person's tile, in the tone of their key.
+         */
+        void bindTile(final AirTileView tile)
+        {
+            if (member && !person && key != null && group != null)
+            {
+                // KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 34): the tile of its row in the list, its photo over its
+                // initials or Khandaq Community's logo.
+                AirAdapter.bindTile(tile, group, photos);
+                return;
+            }
+            // No photo of a group this tile showed for another key loads into it now (rule 39 for one to join).
+            ChatBubbleUiHelper.show_member_photo(tile, null);
             if (person && key != null)
             {
-                holder.tile.bind(AirTileView.Kind.PERSON, personName.isEmpty() ? title : personName,
-                                 AirModel.Tone.index(key));
+                tile.bind(AirTileView.Kind.PERSON, personName.isEmpty() ? title : personName, AirModel.Tone.index(key));
             }
             else if (member && key != null)
             {
-                holder.tile.bind(AirTileView.Kind.GROUP, title, AirModel.Tone.index(key));
+                tile.bind(AirTileView.Kind.GROUP, title, AirModel.Tone.index(key));
                 if (KhandaqCommunity.isCommunity(key))
                 {
-                    holder.tile.showCommunityLogo(); // KHANDAQ (0.2.60)
+                    tile.showCommunityLogo(); // KHANDAQ (0.2.60)
                 }
             }
             else
             {
-                holder.tile.bind(AirTileView.Kind.PENDING_GROUP, "", 0);
+                tile.bind(AirTileView.Kind.PENDING_GROUP, "", 0);
             }
-            holder.itemView.setContentDescription(title + ", " + note);
         }
 
         final class Holder extends RecyclerView.ViewHolder

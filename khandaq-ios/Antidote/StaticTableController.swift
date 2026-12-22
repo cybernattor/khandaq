@@ -44,13 +44,6 @@ class StaticTableController: UIViewController {
         installConstraints()
     }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        // KHANDAQ design (Figma): every pushed StaticTable sub-screen (Settings/Profile details, etc.)
-        // gets the grey circle back button; the helper skips tab roots (nav stack count == 1).
-        installKhandaqCircleBackButton(theme: theme)
-    }
-
     func reloadTableView() {
         tableView?.reloadData()
     }
@@ -152,7 +145,7 @@ extension StaticTableController: UITableViewDataSource {
         textView.dataDetectorTypes = [.link]
         textView.textContainerInset = UIEdgeInsets(top: 4, left: 16, bottom: 10, right: 16)
         textView.textContainer.lineFragmentPadding = 0
-        textView.font = UIFont.systemFont(ofSize: 13)
+        textView.font = KQFont.font(.label, weight: 400)
         textView.textColor = theme.colorForType(.ChatInformationText)
         textView.linkTextAttributes = [
             NSAttributedStringKey.foregroundColor.rawValue: theme.colorForType(.LinkText),
@@ -175,7 +168,7 @@ extension StaticTableController: UITableViewDataSource {
         guard width > 0 else {
             return UITableViewAutomaticDimension
         }
-        let font = UIFont.systemFont(ofSize: 13)
+        let font = KQFont.font(.label, weight: 400)
         let rect = (text as NSString).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],

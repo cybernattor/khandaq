@@ -4,6 +4,7 @@
 
 #import "OCTSendMessageOperation.h"
 #import "OCTTox.h"
+#import "OCTTox+Private.h"
 
 @interface OCTSendMessageOperation ()
 
@@ -12,7 +13,6 @@
 @property (assign, nonatomic, readonly) OCTToxFriendNumber friendNumber;
 @property (assign, nonatomic, readonly) OCTToxMessageType messageType;
 @property (copy, nonatomic, readonly) NSString *message;
-@property (copy, nonatomic, readonly) NSString *msgv3HashHex;
 @property (assign, nonatomic, readonly) UInt32 msgv3tssec;
 @property (copy, nonatomic, readonly) OCTSendMessageOperationSuccessBlock successBlock;
 @property (copy, nonatomic, readonly) OCTSendMessageOperationFailureBlock failureBlock;
@@ -55,6 +55,10 @@
     }
 
     NSError *error;
+
+    if (self.precedingPacket.length > 0) {
+        [self.tox sendLosslessPacketWithFriendNumber:self.friendNumber bytes:self.precedingPacket error:nil];
+    }
 
     OCTToxMessageId messageId = [self.tox sendMessageWithFriendNumber:self.friendNumber
                                                                  type:self.messageType

@@ -45,6 +45,12 @@ public:
     bool isOpen() const;
     void open();
     void close();
+    /**
+     * Whether focus is inside an open panel. Such a panel keeps the focus when the window comes
+     * back to the front or takes a click on its body: Esc still folds it, and typing does not go
+     * to the composer it covers.
+     */
+    static bool holdsFocus(const QWidget* focus);
 
 signals:
     void openChanged(bool open);
@@ -53,6 +59,8 @@ protected:
     /** The page the subclass lays its sections out on, with the margins and spacing of a dossier. */
     QWidget* page() const;
     QVBoxLayout* pageLayout() const;
+    /** KHANDAQ (inbox #52, parity with iOS 29.11): the scroll area the page scrolls in. */
+    QScrollArea* pageScroller() const;
     /** Called before the page is measured for width, to arrange it (columns side by side). */
     virtual void arrange(int width);
     /** Called when the panel starts to fold away. */

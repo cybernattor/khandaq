@@ -15,6 +15,8 @@
  * KHANDAQ (0.2.56, QA 15.11): the reply goes to the message the swipe started on, held by its key
  * (see Sessions) wherever the list moves it meanwhile, and to nothing once it is gone. One touch
  * swipes one message. Lists get the swipe through attach().
+ * KHANDAQ (01.12.2026, #102): the message of the row moves, as on iOS; the plates of the conversation
+ * itself stay where they are (movedPart).
  */
 
 package com.zoffcc.applications.trifa;
@@ -27,10 +29,10 @@ import android.os.Build;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -72,6 +74,8 @@ public class ReplySwipeCallback extends ItemTouchHelper.SimpleCallback
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN)
             {
                 sessions.touchDown();
+                // KHANDAQ (29.11): a hold left on the row by a touch that never ended goes with the next touch on it
+                releaseRow(view.findChildViewUnder(event.getX(), event.getY()));
             }
             return false;
         }
@@ -97,11 +101,13 @@ public class ReplySwipeCallback extends ItemTouchHelper.SimpleCallback
         this.maxDx = density * 72f;
         this.triggerDx = density * 56f;
         this.badgeRadius = density * 16f;
-        final int badgeColor = ContextCompat.getColor(context, R.color.tg_date_separator_bg);
+        // KHANDAQ (01.12.2026, #102): the plate and the ink of the days, as before; in the palette in force (task 16,
+        // APP-01: the context is the conversation's activity).
+        final int badgeColor = AirUi.color(context, R.color.kq_service_plate);
         this.badgePaint.setColor(badgeColor);
         this.badgeAlpha = Color.alpha(badgeColor);
         this.replyIcon = new IconicsDrawable(context).icon(GoogleMaterial.Icon.gmd_reply).color(
-                ContextCompat.getColor(context, R.color.tg_date_separator_text)).sizeDp(20);
+                AirUi.color(context, R.color.kq_ink_2)).sizeDp(20);
         final int half = Math.round(density * 10f);
         this.replyIcon.setBounds(-half, -half, half, half);
     }
@@ -112,10 +118,56 @@ public class ReplySwipeCallback extends ItemTouchHelper.SimpleCallback
         return false;
     }
 
+    /**
+     * KHANDAQ (29.11): a part of a message row that takes a sideways touch itself (the knob of a voice note) holds its
+     * row while the touch lasts: the row does not swipe to reply. ItemTouchHelper takes the row at the touch slop, and
+     * a quick finger passes it with its first move, before the part can keep the list off. The next touch on the row
+     * lets go of a hold its touch left behind.
+     */
+    public static void holdRow(@NonNull final View part, final boolean held)
+    {
+        final View row = rowOf(part);
+        if (row != null)
+        {
+            row.setTag(R.id.reply_swipe_row_held, held ? Boolean.TRUE : null);
+        }
+    }
+
+    static boolean rowHeld(@Nullable final View row)
+    {
+        return (row != null) && Boolean.TRUE.equals(row.getTag(R.id.reply_swipe_row_held));
+    }
+
+    private static void releaseRow(@Nullable final View row)
+    {
+        if (row != null)
+        {
+            row.setTag(R.id.reply_swipe_row_held, null);
+        }
+    }
+
+    /** The row of a list that part is in: the list's own child on the way up from part, else null. */
+    @Nullable
+    static View rowOf(@NonNull final View part)
+    {
+        View child = part;
+        ViewParent parent = part.getParent();
+        while (parent instanceof View)
+        {
+            if (parent instanceof RecyclerView)
+            {
+                return child;
+            }
+            child = (View) parent;
+            parent = parent.getParent();
+        }
+        return null;
+    }
+
     @Override
     public int getSwipeDirs(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder)
     {
-        if (!sessions.allows(messageKeyOf(viewHolder)))
+        if (rowHeld(viewHolder.itemView) || !sessions.allows(messageKeyOf(viewHolder)))
         {
             return 0;
         }
@@ -186,8 +238,18 @@ public class ReplySwipeCallback extends ItemTouchHelper.SimpleCallback
             }
             // Drawn before the row (ItemTouchHelper draws from the list's decoration pass), so it shows
             // only in the strip the row has left at its end edge.
-            drawReplyBadge(c, viewHolder.itemView, clamped, rtl);
-            super.onChildDraw(c, recyclerView, viewHolder, clamped, dY, actionState, isCurrentlyActive);
+            final View part = movedPart(viewHolder.itemView);
+            drawReplyBadge(c, viewHolder.itemView, part, clamped, rtl);
+            if (part == viewHolder.itemView)
+            {
+                super.onChildDraw(c, recyclerView, viewHolder, clamped, dY, actionState, isCurrentlyActive);
+            }
+            else
+            {
+                // Up and down it moves with its row alone.
+                getDefaultUIUtil().onDraw(c, recyclerView, part, isPlate(part) ? 0f : clamped, 0f, actionState,
+                                          isCurrentlyActive);
+            }
         }
         else
         {
@@ -218,7 +280,23 @@ public class ReplySwipeCallback extends ItemTouchHelper.SimpleCallback
         return Math.min(1f, Math.abs(offset) / triggerDx);
     }
 
-    private void drawReplyBadge(final Canvas c, final View row, final float offset, final boolean rtl)
+    /**
+     * KHANDAQ (01.12.2026, #102): the part of a row a swipe moves: the message with its tile and its reactions, without
+     * the plate of the day over it. A row without a message of the conversation moves whole.
+     */
+    private static View movedPart(final View row)
+    {
+        final AirBubbleRow message = AirBubbleRow.of(row);
+        return message == null ? row : message;
+    }
+
+    /** A service line, which is answered as a message is and stays where it is. */
+    private static boolean isPlate(final View part)
+    {
+        return part instanceof AirBubbleRow && ((AirBubbleRow) part).side() == AirBubbleRow.Side.CENTER;
+    }
+
+    private void drawReplyBadge(final Canvas c, final View row, final View part, final float offset, final boolean rtl)
     {
         final float progress = replyBadgeProgress(offset, triggerDx);
         if (progress <= 0f)
@@ -227,7 +305,8 @@ public class ReplySwipeCallback extends ItemTouchHelper.SimpleCallback
         }
         // centred in the strip the row has left uncovered: offset is negative left to right, positive right to left
         final float cx = (rtl ? row.getLeft() : row.getRight()) + offset / 2f;
-        final float cy = row.getTop() + row.getTranslationY() + row.getHeight() / 2f;
+        final float top = row.getTop() + row.getTranslationY() + (part == row ? 0 : part.getTop());
+        final float cy = top + part.getHeight() / 2f;
         badgePaint.setAlpha(Math.round(badgeAlpha * progress));
         replyIcon.setAlpha(Math.round(255 * progress));
         final int save = c.save();
@@ -243,6 +322,11 @@ public class ReplySwipeCallback extends ItemTouchHelper.SimpleCallback
     public void clearView(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder)
     {
         super.clearView(recyclerView, viewHolder);
+        final View part = movedPart(viewHolder.itemView);
+        if (part != viewHolder.itemView)
+        {
+            getDefaultUIUtil().clearView(part);
+        }
         // The swiped message, when its row came to rest after the finger had it past the reply point. The row may
         // show another message by now (a rebuilt list hands its rows around), so the message is looked up by its
         // key; gone from the list meanwhile (remote delete-for-both) → silently no-op.

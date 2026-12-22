@@ -167,12 +167,16 @@ private slots:
     void testReceiptAfterRetryCompletes();
     void testReconnectKeepsOneRetryChain();
     void testReceiptTimeoutWhileOffline();
+    void testATextWaitsWhileOurNodeIsNotOnline();
+    void testAReceiptDueWhileOurNodeIsNotOnlineWaitsForIt();
     void testCancelledMessagesAreNotSentAgain();
+    void testATextThatNeverLeftGoesWithItsNewWords();
     void testTextsGoWithMsgV3IdsOfTheirOwn();
     void testPartsOfALongTextGoASecondApart();
     void testEverySendOfATextKeepsItsIdAndTime();
     void testResentMessageKeepsItsIdAndTime();
     void testIncomingTextKeepsItsId();
+    void testIncomingTextKeepsWhenItSaysItWasSent();
 
     void onMessageSent(DispatchedMessageId id, Message message)
     {
@@ -561,6 +565,73 @@ void TestFriendMessageDispatcher::testReceiptTimeoutWhileOffline()
 }
 
 /**
+ * @brief KHANDAQ (UX-1, 03.12.2026): toxcore counts the friend online for up to 32 s after our own
+ * node lost the network. While the node is not online a text waits on this computer, as for a
+ * friend who is offline, and goes once it is back, the friend still online for toxcore.
+ */
+void TestFriendMessageDispatcher::testATextWaitsWhileOurNodeIsNotOnline()
+{
+    QVERIFY(Status::isOnline(f->getStatus()));
+    friendMessageDispatcher->setSelfOnline(false);
+    friendMessageDispatcher->sendMessage(false, "test");
+    friendMessageDispatcher->sendMessage(true, "test2");
+    QCOMPARE(messageSender->numSentMessages, size_t(0));
+    QCOMPARE(messageSender->numSentActions, size_t(0));
+    QCOMPARE(outgoingMessages.size(), size_t(2));
+
+    // The same state again sends nothing.
+    friendMessageDispatcher->setSelfOnline(false);
+    QCOMPARE(messageSender->numSentMessages, size_t(0));
+    // Neither does the friend coming back while our node is away.
+    f->setStatus(Status::Status::Offline);
+    f->setStatus(Status::Status::Online);
+    f->onNegotiationComplete();
+    QCOMPARE(messageSender->numSentMessages, size_t(0));
+
+    friendMessageDispatcher->setSelfOnline(true);
+    QCOMPARE(messageSender->numSentMessages, size_t(1));
+    QCOMPARE(messageSender->numSentActions, size_t(1));
+    friendMessageDispatcher->setSelfOnline(true);
+    QCOMPARE(messageSender->numSentMessages, size_t(1));
+
+    for (auto i = ReceiptNum(0); i < messageSender->receiptNum; ++i.get()) {
+        friendMessageDispatcher->onReceiptReceived(i);
+    }
+    QCOMPARE(outgoingMessages.size(), size_t(0));
+
+    // Back with the friend offline: it waits for them, as before.
+    friendMessageDispatcher->setSelfOnline(false);
+    f->setStatus(Status::Status::Offline);
+    friendMessageDispatcher->sendMessage(false, "test3");
+    friendMessageDispatcher->setSelfOnline(true);
+    QCOMPARE(messageSender->numSentMessages, size_t(1));
+    f->setStatus(Status::Status::Online);
+    f->onNegotiationComplete();
+    QCOMPARE(messageSender->numSentMessages, size_t(2));
+}
+
+/**
+ * @brief KHANDAQ (UX-1, 03.12.2026): a receipt due while our own node is not online neither sends
+ * the text again nor fails it; the node's return sends it again.
+ */
+void TestFriendMessageDispatcher::testAReceiptDueWhileOurNodeIsNotOnlineWaitsForIt()
+{
+    recreateDispatcher(fastRetryPolicy(30));
+
+    friendMessageDispatcher->sendMessage(false, "test");
+    QCOMPARE(messageSender->numSentMessages, size_t(1));
+    friendMessageDispatcher->setSelfOnline(false);
+
+    QTest::qWait(200);
+    QCOMPARE(messageSender->numSentMessages, size_t(1));
+    QVERIFY(brokenMessages.empty());
+
+    friendMessageDispatcher->setSelfOnline(true);
+    QCOMPARE(messageSender->numSentMessages, size_t(2));
+    QCOMPARE(outgoingMessages.size(), size_t(1));
+}
+
+/**
  * @brief Tests that a message taken back while the friend is offline is not sent when they come
  * online, whether it never left or was sent and still waited for its receipt, and that neither
  * completion nor failure is reported for it
@@ -591,6 +662,30 @@ void TestFriendMessageDispatcher::testCancelledMessagesAreNotSentAgain()
     QVERIFY(outgoingMessages.find(sentBefore) != outgoingMessages.end());
     QVERIFY(outgoingMessages.find(waiting) != outgoingMessages.end());
     QCOMPARE(numBrokenSignals, size_t(0));
+}
+
+/**
+ * @brief KHANDAQ (parity MSG-03, X-9 3.1): a text that waits unsent while the friend is offline
+ * changes in place and goes with its new words and its own id; one that went is not changed.
+ */
+void TestFriendMessageDispatcher::testATextThatNeverLeftGoesWithItsNewWords()
+{
+    const auto went = friendMessageDispatcher->sendMessage(false, "went").first;
+    QVERIFY(!friendMessageDispatcher->isWaiting(went));
+    QVERIFY(!friendMessageDispatcher->changeWaiting(went, QStringLiteral("changed")));
+
+    f->setStatus(Status::Status::Offline);
+    const auto waits = friendMessageDispatcher->sendMessage(false, "meet at five").first;
+    QVERIFY(friendMessageDispatcher->isWaiting(waits));
+    QVERIFY(friendMessageDispatcher->changeWaiting(waits, QStringLiteral("meet at six")));
+    const QByteArray id = outgoingMessages.at(waits).wireId;
+
+    f->setStatus(Status::Status::Online);
+    f->onNegotiationComplete();
+    QCOMPARE(messageSender->attempts.last().text, QStringLiteral("meet at six"));
+    QCOMPARE(messageSender->attempts.last().msgV3Id, id);
+    QVERIFY(!friendMessageDispatcher->isWaiting(waits));
+    QVERIFY(!friendMessageDispatcher->changeWaiting(waits, QStringLiteral("meet at seven")));
 }
 
 /**
@@ -681,7 +776,7 @@ void TestFriendMessageDispatcher::testResentMessageKeepsItsIdAndTime()
     const QByteArray keptId(32, '\x5A');
     const QDateTime keptTime = QDateTime::fromMSecsSinceEpoch(1700000000000);
     const auto kept = friendMessageDispatcher->resendMessage(
-        Message{false, "kept", keptTime, ExtensionSet(), {}, keptId});
+        Message{false, "kept", keptTime, ExtensionSet(), {}, keptId, QDateTime()});
     QCOMPARE(messageSender->attempts.size(), 1);
     QCOMPARE(messageSender->attempts[0].msgV3Id, keptId);
     QCOMPARE(messageSender->attempts[0].msgV3Time, quint32{1700000000});
@@ -691,12 +786,12 @@ void TestFriendMessageDispatcher::testResentMessageKeepsItsIdAndTime()
     // Retry of a broken one: the same id, a fresh time.
     const qint64 before = QDateTime::currentSecsSinceEpoch();
     friendMessageDispatcher->resendMessage(
-        Message{false, "retried", QDateTime(), ExtensionSet(), {}, keptId});
+        Message{false, "retried", QDateTime(), ExtensionSet(), {}, keptId, QDateTime()});
     QCOMPARE(messageSender->attempts[1].msgV3Id, keptId);
     QVERIFY(static_cast<qint64>(messageSender->attempts[1].msgV3Time) >= before);
 
     friendMessageDispatcher->resendMessage(
-        Message{false, "legacy", keptTime, ExtensionSet(), {}, QByteArray()});
+        Message{false, "legacy", keptTime, ExtensionSet(), {}, QByteArray(), QDateTime()});
     QVERIFY(messageSender->attempts[2].msgV3Id.isEmpty());
     QCOMPARE(messageSender->attempts[2].text, QStringLiteral("legacy"));
 }
@@ -713,6 +808,23 @@ void TestFriendMessageDispatcher::testIncomingTextKeepsItsId()
     QCOMPARE(receivedMessages.size(), size_t(2));
     QCOMPARE(receivedMessages[0].wireId, id);
     QVERIFY(receivedMessages[1].wireId.isEmpty());
+}
+
+/**
+ * KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md 2.4): a text of a person keeps when its msgV3
+ * trailer says it was sent, which its bubble, the row of the list and the head of a reply say; a
+ * text without the trailer keeps none.
+ */
+void TestFriendMessageDispatcher::testIncomingTextKeepsWhenItSaysItWasSent()
+{
+    const quint32 written = 1797261540;
+    friendMessageDispatcher->onMessageReceived(false, "late", QByteArray(32, '\x34'), written);
+    friendMessageDispatcher->onMessageReceived(false, "plain");
+    QCOMPARE(receivedMessages.size(), size_t(2));
+    QCOMPARE(receivedMessages[0].sentAt, QDateTime::fromSecsSinceEpoch(written));
+    QCOMPARE(shownTime(receivedMessages[0]), QDateTime::fromSecsSinceEpoch(written));
+    QVERIFY(!receivedMessages[1].sentAt.isValid());
+    QCOMPARE(shownTime(receivedMessages[1]), receivedMessages[1].timestamp);
 }
 
 QTEST_GUILESS_MAIN(TestFriendMessageDispatcher)

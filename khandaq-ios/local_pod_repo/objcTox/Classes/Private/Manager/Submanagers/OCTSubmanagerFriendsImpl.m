@@ -3,6 +3,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 #import "OCTSubmanagerFriendsImpl.h"
+#import "OCTAutoDeleteBook.h"
 #import "OCTLogging.h"
 #import "OCTTox.h"
 #import "OCTTox+Private.h"
@@ -10,11 +11,16 @@
 #import "OCTFriendRequest.h"
 #import "OCTRealmManager.h"
 #import "OCTPushUrlValidator.h"
+#import "OCTWakeService.h"
 #import "OCTPushPreview.h"
+#import "OCTPushRoutes.h"
 #import "OCTSubmanagerChatsImpl.h"
 #import "OCTChat.h"
 #import "OCTGroupContactExchange.h"
 #import "OCTGroupContactStore.h"
+#import "OCTContactIdPacket.h"
+#import "OCTOnlineSeen.h"
+#import "OCTOnlineSeenSenders.h"
 #if __has_include(<Firebase/Firebase.h>)
 #import <Firebase/Firebase.h>
 #define OCTHasFirebase 1
@@ -22,9 +28,21 @@
 #define OCTHasFirebase 0
 #endif
 
+#if OCTHasFirebase
+/// KHANDAQ (task 18, I9; docs/DESIGN-spaces.md 10): our own FCM token, for the profile that registers push; the second
+/// space registers none until R2, so for it there is no token to give anyone (OCTPushPreview.ownPushRegistered).
+/// KHANDAQ (SEC-05): nor for the main space at Off (OCTPushPreview.ownPushOff).
+static inline NSString *OCTOwnFCMToken(void)
+{
+    return [OCTPushPreview ownWakeToken:[FIRMessaging messaging].FCMToken];
+}
+#endif
+
 @interface OCTSubmanagerFriendsImpl ()
 
 @property (assign, nonatomic) BOOL networkObserverRegistered;
+/// KHANDAQ (PRS-02): packet 163 to contacts, made with the first connection that needs it.
+@property (strong, nonatomic) OCTOnlineSeenContacts *onlineSeen;
 
 @end
 
@@ -52,7 +70,7 @@ static void OCTSendPushURLToFriend(OCTTox *tox, OCTToxFriendNumber friendNumber,
         return;
     }
 
-    NSString *token = [FIRMessaging messaging].FCMToken;
+    NSString *token = OCTOwnFCMToken();
 
     if (token.length == 0) {
         return;
@@ -60,17 +78,24 @@ static void OCTSendPushURLToFriend(OCTTox *tox, OCTToxFriendNumber friendNumber,
 
     // KHANDAQ (re-audit 2026-08-22, K-01): the capability this device issued to THIS contact.
     // Absent until the app target has registered one, and absent is the pre-capability behaviour.
+    // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P4): the route address to a friend that wakes one and the token address to
+    // one that does not; nothing new while a route id is on its way (Keep), though the packets 190 still go.
     NSString *friendPublicKey = [tox publicKeyFromFriendNumber:friendNumber error:nil];
-    NSString *data = [@"A" stringByAppendingString:
-                      [OCTPushUrlValidator ownWakeURLForToken:token friendPublicKey:friendPublicKey]];
-    NSError *error = nil;
-    BOOL result = [tox sendLosslessPacketWithFriendNumber:friendNumber
-                                                   pktid:181
-                                                    data:data
-                                                   error:&error];
+    OCTRouteGive give = OCTRouteGiveNone;
+    NSString *address = [OCTPushRoutes ownAddressForFriend:friendPublicKey token:token give:&give];
+    if (give == OCTRouteGiveNone || (address == nil && give == OCTRouteGiveToken)) {
+        return;
+    }
+    if (address != nil) {
+        NSError *error = nil;
+        BOOL result = [tox sendLosslessPacketWithFriendNumber:friendNumber
+                                                       pktid:181
+                                                        data:[@"A" stringByAppendingString:address]
+                                                       error:&error];
 
-    if (! result) {
-        NSLog(@"push URL send failed for friendNumber %d: %@", friendNumber, error);
+        if (! result) {
+            NSLog(@"push URL send failed for friendNumber %d: %@", friendNumber, error);
+        }
     }
 
     // KHANDAQ (0.2.64): wherever the wake URL goes, the preview key and the group presence go with it
@@ -93,6 +118,18 @@ static void OCTSendPushURLToFriend(OCTTox *tox, OCTToxFriendNumber friendNumber,
         });
     }
 #endif
+}
+
+/// KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P2, P5): a friend's link came up: our 190/04 first, then its address once it
+/// said whether it wakes a route address, or its 10 s passed.
+static void OCTFriendCameOnline(OCTTox *tox, OCTToxFriendNumber friendNumber)
+{
+    NSString *publicKey = [tox publicKeyFromFriendNumber:friendNumber error:nil];
+    if (publicKey.length == 0) {
+        return;
+    }
+    [tox sendLosslessPacketWithFriendNumber:friendNumber bytes:[OCTPushRoutes abilityPacket] error:nil];
+    [OCTPushRoutes friendOnline:publicKey];
 }
 
 static BOOL OCTIsGenericDefaultFriendName(NSString *name)
@@ -228,7 +265,7 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
 
     [self.dataSource managerSaveTox];
 
-    return [self createFriendWithFriendNumber:friendNumber error:error];
+    return [self createFriendWithFriendNumber:friendNumber addressHex:normalizedAddress error:error];
 }
 
 - (BOOL)resendFriendRequestToAddress:(NSString *)address message:(NSString *)message error:(NSError **)error
@@ -282,7 +319,7 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
 
     [self.dataSource managerSaveTox];
 
-    return [self createFriendWithFriendNumber:friendNumber error:error];
+    return [self createFriendWithFriendNumber:friendNumber addressHex:normalizedAddress error:error];
 }
 
 - (BOOL)addFriendByPublicKey:(NSString *)publicKey error:(NSError **)error
@@ -353,8 +390,10 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
     NSParameterAssert(friendRequest);
 
     // KHANDAQ (26.11.2026): declining an offer from a group sends nothing, as declining a request by ID does.
+    // KHANDAQ (#48 packet copies): it stays declined: a copy of the offer toxcore hands over again asks nothing, after a
+    // restart too.
     if (friendRequest.publicKey.length > 0) {
-        [[self groupContactStore] removeIncomingOfferFromContact:friendRequest.publicKey];
+        [[self groupContactStore] answerIncomingOfferFromContact:friendRequest.publicKey at:[[NSDate date] timeIntervalSince1970]];
     }
     [[self.dataSource managerGetRealmManager] deleteObject:friendRequest];
 }
@@ -404,10 +443,30 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
     for (OCTFriendRequest *request in answered) {
         [realmManager deleteObject:request];
     }
-    [store removeIncomingOfferFromContact:contactKey];
-    [store saveLink:[[OCTGroupContactLink alloc] initWithContactPublicKeyHex:contactKey contactAddressHex:contactAddressHex]
-          forMember:offer.memberPublicKeyHex
-            inGroup:offer.groupChatIdHex];
+    // KHANDAQ (#48 packet copies): their offer that waited is answered by this, and a copy of it asks nothing.
+    const NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    [store answerIncomingOfferFromContact:contactKey at:now];
+    // KHANDAQ (SEC-08, docs/DESIGN-group-member-proof.md section 3): who they are in the group is a claim until they
+    // confirm it over their own connection, made by the exchange when it added them: their no takes them away again.
+    const OCTGroupMemberProofClaimActions actions = [OCTGroupMemberProof actionsForEvent:OCTGroupMemberProofEventRequest
+                                                                                contact:NO
+                                                                                 linked:NO
+                                                                           offerMatches:YES
+                                                                         claimWithoutId:NO];
+    if (actions & OCTGroupMemberProofClaimActionClaim) {
+        [store saveClaim:[[OCTGroupContactClaim alloc] initWithGroupChatIdHex:offer.groupChatIdHex
+                                                           memberPublicKeyHex:offer.memberPublicKeyHex
+                                                          contactPublicKeyHex:contactKey
+                                                            contactAddressHex:contactAddressHex
+                                                                   memberName:offer.memberName
+                                                                     nonceHex:offer.nonceHex
+                                                                  acceptWaits:NO
+                                                               madeByExchange:added
+                                                                        since:now
+                                                                    confirmed:NO
+                                                                   selfKeyHex:@""]
+                      at:now];
+    }
 
     if (added) {
         [[self.dataSource managerGetNotificationCenter] postNotificationName:kOCTGroupContactAddedNotification
@@ -434,6 +493,16 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
 
     // KHANDAQ (0.2.64): the preview key and group presence that contact sent go with them.
     [OCTPushPreview forgetFriendPublicKey:friend.publicKey];
+    // KHANDAQ (SEC-05, R2): and whether they wake a route address.
+    [OCTPushRoutes forgetFriend:friend.publicKey];
+    // KHANDAQ (NOT-03, docs/WAKE.md section 2): and what the profile kept of their address.
+    [[OCTWakeAddressBook profileBook] forgetKey:friend.publicKey.uppercaseString];
+    // KHANDAQ (SEC-08, docs/DESIGN-group-member-proof.md section 3): and the claims of members to be them; a link stays,
+    // shown only while the key is a contact.
+    [[self groupContactStore] removeClaimsOfContact:friend.publicKey];
+    // KHANDAQ (GRP-23, section 13): and our records of their invitations to groups, and our offers to a contact made
+    // for them, waiting or gone. Block on this device removes the contact this way too.
+    [[self groupContactStore] forgetInvitationsOfContact:friend.publicKey];
 
     [[self.dataSource managerGetRealmManager] deleteObject:friend];
 
@@ -446,6 +515,18 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
 {
     OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
     OCTTox *tox = [self.dataSource managerGetTox];
+
+    // KHANDAQ (SEC-05, R2): who gets packet 181 when the route addresses say so (OCTPushRoutes, on the main queue).
+    __weak typeof(self) weakSelf = self;
+    OCTPushRoutes.sink = ^(NSString *friendPublicKey) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        OCTTox *currentTox = [strongSelf.dataSource managerGetTox];
+        OCTToxFriendNumber number = [currentTox friendNumberWithPublicKey:friendPublicKey error:nil];
+        if (currentTox != nil && number != kOCTToxFriendNumberFailure
+            && [currentTox friendConnectionStatusWithFriendNumber:number error:nil] != OCTToxConnectionStatusNone) {
+            OCTSendPushURLToFriend(currentTox, number, [strongSelf.dataSource managerGetChats]);
+        }
+    };
 
     [realmManager updateObjectsWithClass:[OCTFriend class] predicate:nil updateBlock:^(OCTFriend *friend) {
         // Tox may change friendNumber after relaunch, resetting them.
@@ -503,7 +584,12 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
         }];
 
         if (friendIsConnected) {
-            OCTSendPushURLToFriend(tox, number, [self.dataSource managerGetChats]);
+            OCTFriendCameOnline(tox, number);
+            [OCTContactIdPacket sendOwnAddressWithTox:tox toFriendNumber:number];
+            // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.1): whether we ask them, once per connection.
+            [[self onlineSeenContacts] linkOf:number
+                                    movedFrom:OCTToxConnectionStatusNone
+                                           to:[tox friendConnectionStatusWithFriendNumber:number error:nil]];
             [[self.dataSource managerGetNotificationCenter] postNotificationName:kOCTFriendConnectionStatusChangeNotification
                                                                         object:friend];
         }
@@ -522,8 +608,75 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
                                                              selector:@selector(networkRebootstrapCompleted:)
                                                                  name:kOCTNetworkRebootstrapCompletedNotification
                                                                object:nil];
+        // KHANDAQ (PRS-02, 12.1, rule 3): a new choice of who sees that we are online, to the contacts online now.
+        [[self.dataSource managerGetNotificationCenter] addObserver:self
+                                                             selector:@selector(onlineSeenChanged:)
+                                                                 name:kOCTOnlineSeenChangedNotification
+                                                               object:nil];
         self.networkObserverRegistered = YES;
     }
+}
+
+#pragma mark -  Who sees that we are online (PRS-02)
+
+/// The sender of packet 163: toxcore takes a packet or refuses it (its queue for that friend is full), and says whether
+/// a friend's link is up.
+- (OCTOnlineSeenContacts *)onlineSeenContacts
+{
+    if (self.onlineSeen == nil) {
+        __weak typeof(self) weakSelf = self;
+        self.onlineSeen = [[OCTOnlineSeenContacts alloc] initWithRealmManager:[self.dataSource managerGetRealmManager]
+                                                                         send:^BOOL (OCTToxFriendNumber friendNumber, NSData *packet) {
+            OCTTox *tox = [weakSelf.dataSource managerGetTox];
+            return tox != nil && [tox sendLosslessPacketWithFriendNumber:friendNumber bytes:packet error:nil];
+        } connected:^BOOL (OCTToxFriendNumber friendNumber) {
+            OCTTox *tox = [weakSelf.dataSource managerGetTox];
+            return tox != nil && [tox friendConnectionStatusWithFriendNumber:friendNumber error:nil] != OCTToxConnectionStatusNone;
+        }];
+    }
+    return self.onlineSeen;
+}
+
+- (void)onlineSeenChanged:(NSNotification *)notification
+{
+    NSString *before = notification.userInfo[kOCTOnlineSeenBeforeKey];
+    NSString *after = notification.userInfo[kOCTOnlineSeenAfterKey];
+    if (before == nil || after == nil) {
+        return;
+    }
+    // Only to contacts: a friend of toxcore that objcTox has no contact for gets nothing (12.1, rule 4).
+    OCTTox *tox = [self.dataSource managerGetTox];
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+    NSMutableArray<NSNumber *> *online = [NSMutableArray new];
+    for (NSNumber *number in [tox friendsArray]) {
+        OCTToxFriendNumber friendNumber = number.unsignedIntValue;
+        if ([tox friendConnectionStatusWithFriendNumber:friendNumber error:nil] == OCTToxConnectionStatusNone) {
+            continue;
+        }
+        NSString *publicKey = [tox publicKeyFromFriendNumber:friendNumber error:nil];
+        if (publicKey.length > 0 && [realmManager friendWithPublicKey:publicKey] != nil) {
+            [online addObject:number];
+        }
+    }
+    [[self onlineSeenContacts] settingChangedFrom:before to:after online:online];
+    OCTLogInfo(@"online seen: the setting changed with %lu contacts online", (unsigned long)online.count);
+}
+
+- (void)tox:(OCTTox *)tox friendHidesOnline:(BOOL)hidesOnline friendNumber:(OCTToxFriendNumber)friendNumber
+{
+    // KHANDAQ (PRS-02, 12.5, rule 1): kept on the contact by their key; a packet that says what is kept already writes
+    // nothing. A friend of toxcore with no contact here keeps nothing.
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+    NSString *publicKey = [[self.dataSource managerGetTox] publicKeyFromFriendNumber:friendNumber error:nil];
+    OCTFriend *friend = publicKey.length > 0 ? [realmManager friendWithPublicKey:publicKey] : nil;
+    if (friend == nil || friend.hidesOnline == hidesOnline) {
+        return;
+    }
+    [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
+        theFriend.hidesOnline = hidesOnline;
+    }];
+    // Counts only in the log, no name and no key; the screens follow the row.
+    OCTLogInfo(@"online seen: a contact %@", hidesOnline ? @"asks not to be shown online" : @"may be shown online");
 }
 
 - (void)networkRebootstrapCompleted:(NSNotification *)notification
@@ -578,6 +731,9 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
         }
 
         NSString *groupMemberName = [self groupMemberNameForContact:friend.publicKey];
+        const BOOL comingOnline = connected && ! friend.isConnected;
+        const OCTToxConnectionStatus before = friend.isConnected ? friend.connectionStatus : OCTToxConnectionStatusNone;
+        const OCTToxFriendNumber friendNumber = friend.friendNumber;
         [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
             theFriend.connectionStatus = status;
             theFriend.isConnected = connected;
@@ -587,9 +743,20 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
             }
         }];
 
-        if (connected) {
+        if (comingOnline) {
+            OCTFriendCameOnline(tox, friend.friendNumber);
+        }
+        else if (connected && ! [OCTPushRoutes deferred:friend.publicKey]) {
             OCTSendPushURLToFriend(tox, friend.friendNumber, [self.dataSource managerGetChats]);
         }
+        else if (! connected) {
+            [OCTPushRoutes friendOffline:friend.publicKey];
+        }
+        if (comingOnline) {
+            [OCTContactIdPacket sendOwnAddressWithTox:tox toFriendNumber:friend.friendNumber];
+        }
+        // KHANDAQ (PRS-02, 12.1): whether we ask them, once per connection.
+        [[self onlineSeenContacts] linkOf:friendNumber movedFrom:before to:status];
 
         [[self.dataSource managerGetNotificationCenter] postNotificationName:kOCTFriendConnectionStatusChangeNotification
                                                                     object:friend];
@@ -662,8 +829,11 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
     // app. Refusing it here means a malformed or foreign token never gets persisted at all, so the
     // dangerous value cannot outlive the packet that carried it. Android has refused the same shapes
     // since audit A33 (PushUrlValidator.java).
-    if (! [OCTPushUrlValidator isAllowedPushURL:pushToken]) {
-        OCTLogWarn(@"friendPushTokenUpdate: rejecting a push token that is not a usable wake URL");
+    // KHANDAQ (NOT-03, D7; docs/WAKE.md A1 to A8): only an address of the contract (our relay, a route or a token, its
+    // capability); a refused one leaves the one kept. The log names the rule, never the address.
+    NSString *refusal = nil;
+    if ([OCTWakeRules addressFromText:pushToken refusal:&refusal] == nil) {
+        OCTLogWarn(@"Wake: an address refused, %@", refusal);
         return;
     }
 
@@ -676,9 +846,16 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
         return;
     }
 
-    [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
-        theFriend.pushToken = pushToken;
-    }];
+    const BOOL changed = ! [friend.pushToken isEqualToString:pushToken];
+    // Written only when it changes: a contact who sends the same packet again and again writes nothing.
+    if (changed) {
+        [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
+            theFriend.pushToken = pushToken;
+        }];
+    }
+    [[OCTWakeAddressBook profileBook] addressCameForKey:publicKey.uppercaseString
+                                                changed:changed
+                                                     at:(int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0)];
 }
 
 - (void)tox:(OCTTox *)tox friendPushPreviewKey:(NSData *)key friendNumber:(OCTToxFriendNumber)friendNumber
@@ -713,6 +890,15 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
         return;
     }
     [OCTPushPreview storeGroupWake:hashes forFriendPublicKey:publicKey];
+}
+
+- (void)tox:(OCTTox *)tox friendWakesRoute:(BOOL)wakesRoute friendNumber:(OCTToxFriendNumber)friendNumber
+{
+    // KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P3): whatever previews this phone can read.
+    NSString *publicKey = [tox publicKeyFromFriendNumber:friendNumber error:nil];
+    if (publicKey.length > 0) {
+        [OCTPushRoutes ability:wakesRoute fromFriend:publicKey];
+    }
 }
 
 - (void)tox:(OCTTox *)tox friendStatusMessageUpdate:(NSString *)statusMessage friendNumber:(OCTToxFriendNumber)friendNumber
@@ -792,11 +978,14 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
     }
 
     NSString *groupMemberName = [self groupMemberNameForContact:publicKey];
+    __block BOOL comingOnline = NO;
+    const OCTToxConnectionStatus before = friend.connectionStatus;
     [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
 
         if ((status != OCTToxConnectionStatusNone)
             && (theFriend.connectionStatus == OCTToxConnectionStatusNone))
         {
+            comingOnline = YES;
             // Friend is coming online now
             OCTRefreshFriendNameFromTox(tox, theFriend, friendNumber, groupMemberName);
 
@@ -805,32 +994,72 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
             NSString* cap_string = [NSString stringWithFormat:@"%lu", f_caps];
             theFriend.capabilities2 = cap_string;
 
-            NSString *token = nil;
-#if OCTHasFirebase
-            if ([FIRApp defaultApp] != nil) {
-                token = [FIRMessaging messaging].FCMToken;
-            }
-#endif
-            if (token.length > 0)
-            {
-                OCTSendPushURLToFriend(tox, friendNumber, [self.dataSource managerGetChats]);
-            }
+            // KHANDAQ (SEC-05, R2): 190/04, then packet 181 by P5 (OCTFriendCameOnline).
+            OCTFriendCameOnline(tox, friendNumber);
         }
         theFriend.isConnected = (status != OCTToxConnectionStatusNone);
         theFriend.connectionStatus = status;
 
         if (! theFriend.isConnected) {
             // Friend is offline now
+            // KHANDAQ (task 28): and types no more. toxcore neither clears a friend's typing nor calls its callback when
+            // the link goes, so a person who went offline while typing stayed "typing" in the chat list until they came
+            // back; a new connection gives their state again.
+            theFriend.isTyping = NO;
             NSDate *dateOffline = [tox friendGetLastOnlineWithFriendNumber:friendNumber error:nil];
             NSTimeInterval timeSince = [dateOffline timeIntervalSince1970];
             theFriend.lastSeenOnlineInterval = timeSince;
         }
     }];
 
+    // KHANDAQ (29.11.2026, DESIGN-contact-ids.md §1): our whole ID, once per connection; a change between TCP and UDP is
+    // not a new connection. A packet toxcore refuses goes at the next one.
+    if (comingOnline) {
+        [OCTContactIdPacket sendOwnAddressWithTox:tox toFriendNumber:friendNumber];
+    }
+    // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.1): whether we ask them, once per connection, as packet 161; a
+    // refused one goes again about once a second while their link stays.
+    [[self onlineSeenContacts] linkOf:friendNumber movedFrom:before to:status];
+    if (status == OCTToxConnectionStatusNone) {
+        [OCTPushRoutes friendOffline:publicKey];
+    }
+
     [[self.dataSource managerGetNotificationCenter] postNotificationName:kOCTFriendConnectionStatusChangeNotification object:friend];
 }
 
+- (void)tox:(OCTTox *)tox friendContactAddress:(NSString *)addressHex friendNumber:(OCTToxFriendNumber)friendNumber
+{
+    // KHANDAQ (29.11.2026, DESIGN-contact-ids.md §1): the ID of the contact it came from, checked by OCTTox; it is kept
+    // for Copy and changes nothing else: no request, no contact, nothing in the conversation.
+    NSString *senderKey = [[self.dataSource managerGetTox] publicKeyFromFriendNumber:friendNumber error:nil];
+    if (senderKey.length != kOCTToxPublicKeyLength
+        || [[addressHex substringToIndex:MIN(addressHex.length, (NSUInteger)kOCTToxPublicKeyLength)] caseInsensitiveCompare:senderKey] != NSOrderedSame) {
+        return;
+    }
+    [self keepContactAddressHex:addressHex];
+}
+
 #pragma mark -  Private
+
+- (BOOL)keepContactAddressHex:(nullable NSString *)addressHex
+{
+    NSString *address = [addressHex stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].uppercaseString;
+    if (address.length != kOCTToxAddressLength || ! [OCTGroupContactExchange isValidAddressHex:address]) {
+        return NO;
+    }
+    OCTRealmManager *realmManager = [self.dataSource managerGetRealmManager];
+    OCTFriend *friend = [realmManager friendWithPublicKey:[address substringToIndex:kOCTToxPublicKeyLength]];
+    if (friend == nil) {
+        return NO;
+    }
+    if ([friend.address isEqualToString:address]) {
+        return YES;
+    }
+    [realmManager updateObject:friend withBlock:^(OCTFriend *theFriend) {
+        theFriend.address = address;
+    }];
+    return YES;
+}
 
 - (OCTGroupContactStore *)groupContactStore
 {
@@ -870,14 +1099,27 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
     [self.dataSource managerSaveTox];
 
     [realmManager deleteObject:friendRequest];
-    [store removeIncomingOfferFromContact:offer.contactPublicKeyHex];
-    if (! [self createFriendWithFriendNumber:friendNumber error:error]) {
+    // KHANDAQ (#48 packet copies): accepted, it asks nothing again when toxcore hands a copy over, once the contact is
+    // removed too.
+    [store answerIncomingOfferFromContact:offer.contactPublicKeyHex at:[[NSDate date] timeIntervalSince1970]];
+    if (! [self createFriendWithFriendNumber:friendNumber addressHex:offer.contactAddressHex error:error]) {
         return NO;
     }
-    [store saveLink:[[OCTGroupContactLink alloc] initWithContactPublicKeyHex:offer.contactPublicKeyHex
-                                                           contactAddressHex:offer.contactAddressHex]
-          forMember:offer.memberPublicKeyHex
-            inGroup:offer.groupChatIdHex];
+    // KHANDAQ (SEC-08, docs/DESIGN-group-member-proof.md section 3): who they are in the group is a claim until they
+    // confirm it over their own connection, made by the exchange: their no takes the contact away again.
+    const NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    [store saveClaim:[[OCTGroupContactClaim alloc] initWithGroupChatIdHex:offer.groupChatIdHex
+                                                       memberPublicKeyHex:offer.memberPublicKeyHex
+                                                      contactPublicKeyHex:offer.contactPublicKeyHex
+                                                        contactAddressHex:offer.contactAddressHex
+                                                               memberName:offer.memberName
+                                                                 nonceHex:offer.nonceHex
+                                                              acceptWaits:NO
+                                                           madeByExchange:YES
+                                                                    since:now
+                                                                confirmed:NO
+                                                               selfKeyHex:@""]
+                  at:now];
     // Both asked: the offer we sent them is answered by this as well.
     [store removePendingOfferToMember:offer.memberPublicKeyHex inGroup:offer.groupChatIdHex];
 
@@ -895,6 +1137,15 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
 }
 
 - (BOOL)createFriendWithFriendNumber:(OCTToxFriendNumber)friendNumber error:(NSError **)userError
+{
+    return [self createFriendWithFriendNumber:friendNumber addressHex:nil error:userError];
+}
+
+/// The friend of `friendNumber` in Realm, with `addressHex` as their whole ID when the caller added them by it
+/// (DESIGN-contact-ids.md §1: once tox_friend_add took it).
+- (BOOL)createFriendWithFriendNumber:(OCTToxFriendNumber)friendNumber
+                          addressHex:(nullable NSString *)addressHex
+                               error:(NSError **)userError
 {
     OCTTox *tox = [self.dataSource managerGetTox];
     OCTFriend *friend = [OCTFriend new];
@@ -973,10 +1224,17 @@ static void OCTRefreshFriendNameFromTox(OCTTox *tox, OCTFriend *friend, OCTToxFr
         friend = existingFriend;
     } else {
         [realmManager addObject:friend];
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md 10 rule 2): a contact added here begins with the default timer.
+        id<OCTSubmanagerChats> chats = [self.dataSource managerGetChats];
+        OCTAutoDeleteBook *autoDelete = [chats respondsToSelector:@selector(autoDeleteBook)] ? chats.autoDeleteBook : nil;
+        if (autoDelete.defaultPeriod > 0) {
+            [autoDelete beginWithDefaultInChat:[realmManager getOrCreateChatWithFriend:friend]];
+        }
     }
+    [self keepContactAddressHex:addressHex];
 
     if (friend.isConnected) {
-        OCTSendPushURLToFriend(tox, friendNumber, [self.dataSource managerGetChats]);
+        OCTFriendCameOnline(tox, friendNumber);
         [[self.dataSource managerGetNotificationCenter] postNotificationName:kOCTFriendConnectionStatusChangeNotification
                                                                     object:friend];
     }

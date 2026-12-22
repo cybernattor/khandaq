@@ -19,6 +19,7 @@
 
 package com.zoffcc.applications.trifa;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -31,7 +32,7 @@ import android.widget.TextView;
 import org.khandaq.messenger.R;
 import android.util.Log;
 
-import androidx.appcompat.app.AppCompatActivity;
+import androidx.annotation.Nullable;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -43,22 +44,38 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.NOTIFICATION_EDIT_ACTIO
 import static com.zoffcc.applications.trifa.TrifaToxService.vfs;
 
 
-public class StartMainActivityWrapper extends AppCompatActivity
+public class StartMainActivityWrapper extends KqActivity
 {
     private static final String TAG = "trifa.MainActivityWrpr";
-    boolean set_pattern = true;
+    /** What the restore finished at this start came to (PRF-02), until its page is left; null for none. */
+    @Nullable
+    private ProfileRestore.Result restoreResult = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState)
     {
+        // KHANDAQ (task 16, stage 2): before a profile is open, as the sign-in, whatever the last profile chose.
+        ProfileAppearance.beforeProfile(this);
+        // KHANDAQ (task 18): with the lock on, this window is the lock's ground, as the launch screen before it.
+        LaunchTheme.startWindow(this, AppLockHelper.isEnabled(this) && AppLockHelper.hasPin(this));
         super.onCreate(savedInstanceState);
 
         Log.i(TAG, "onCreate");
 
+        // KHANDAQ (inbox #100): this activity finishes as soon as it has started the next screen, so a running task
+        // never holds it, and it is singleTask: a tap on the app icon made a new one on top of the task, which started
+        // MainActivity, singleTask too, and that closed every screen above it, the chat the user had left among them.
+        // A tap on the icon while the app runs now only brings back the screen the user left.
+        if (resumesRunningTask(isTaskRoot(), MainActivity.main_activity_s != null, getIntent()))
+        {
+            Log.i(TAG, "onCreate: the app icon while the app runs, back to the screen the user left");
+            finish();
+            return;
+        }
+
         // need this for "dp2px" to work !! -------
         // need this for "dp2px" to work !! -------
-        MainActivity.resources = this.getResources();
-        MainActivity.metrics = MainActivity.resources.getDisplayMetrics();
+        ToxStart.takeMetrics(this);
         // need this for "dp2px" to work !! -------
         // need this for "dp2px" to work !! -------
 
@@ -87,6 +104,53 @@ public class StartMainActivityWrapper extends AppCompatActivity
             Log.i(TAG, "change_msg_notification:EE01:" + e.getMessage());
         }
 
+        // KHANDAQ (04.12.2026): after an app update the key material is repaired on a thread of its own
+        // (DbSecretKeyStorage.onApplicationStart). The profile, its wipe and its rekey wait for it, off the main
+        // thread, while the start window stays.
+        if (DbSecretKeyStorage.upgradeRepairPending())
+        {
+            new Thread(() -> {
+                DbSecretKeyStorage.awaitUpgradeRepair();
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed())
+                    {
+                        openProfile();
+                    }
+                });
+            }, "kq-key-repair-wait").start();
+            return;
+        }
+        openProfile();
+    }
+
+    @Override
+    protected void onResume()
+    {
+        super.onResume();
+        // KHANDAQ (09.12.2026): the next launch screen is told at the first screen of every start, not only once the
+        // chat list resumes. The system keeps a theme it was told through an update of the app, so the first start
+        // after one is drawn in the theme the build before told (a build before task 18 never told the lock's ground),
+        // and with the chat list alone telling it, every start that stopped at the lock or the sign-in page was too.
+        LaunchTheme.forLock(this, AppLockHelper.isEnabled(this) && AppLockHelper.hasPin(this));
+    }
+
+    /** The pending wipe, then a staged restore, then the staged rekey, then the way to the profile (continueStartup). */
+    private void openProfile()
+    {
+        if (Spaces.secondLive())
+        {
+            // KHANDAQ (task 18, A9): the second space has nothing of the main space's to finish first.
+            continueStartup();
+            return;
+        }
+        // KHANDAQ (task 18, A11; docs/DESIGN-spaces.md 11, 13.3): Erase everything begun (the preferences and the lock
+        // went at once) is finished here, in a fresh process, before anything of the profile is read; the marker goes
+        // last, so a start cut short finishes it again.
+        if (AppLockHelper.erasePending(this))
+        {
+            Log.i(TAG, "erase everything: finishing");
+            AppLockHelper.finishErase(this);
+        }
         // KHANDAQ (Профиль → Детали → Удалить профиль): a pending wipe deletes the encrypted DB here,
         // in this fresh process (no open file handles), before any DB/VFS resolution → onboarding.
         try
@@ -102,6 +166,36 @@ public class StartMainActivityWrapper extends AppCompatActivity
         catch (Exception e)
         {
             Log.i(TAG, "pending_profile_wipe:EE:" + e.getMessage());
+        }
+
+        // KHANDAQ (PRF-02, docs/PROFILE-BACKUP.md 6.4): a backup read, checked and staged in the last run is put in place
+        // of the profile here, in this fresh process (no open file handles, no toxcore), before anything of the profile
+        // opens; any failure puts this profile back. Renames, a few probes and the Keystore: off the main thread.
+        if (restoreResult == null && PasswordBackupHelper.restorePending(this))
+        {
+            showRestorePage();
+            new Thread(() -> {
+                ProfileRestore.Result result;
+                try
+                {
+                    result = PasswordBackupHelper.finishPendingRestore(this);
+                }
+                catch (Exception e)
+                {
+                    Log.i(TAG, "pending_restore:EE:" + e.getClass().getSimpleName());
+                    result = new ProfileRestore.Result(ProfileRestore.Outcome.FAILED, "start");
+                }
+                final ProfileRestore.Result finished = result;
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed())
+                    {
+                        // Once: the rest of the start (the rekey, the way to the profile) goes on from here.
+                        restoreResult = finished;
+                        openProfile();
+                    }
+                });
+            }, "kq-restore").start();
+            return;
         }
 
         // KHANDAQ (#10 change password): a staged rekey re-encrypts the DBs here, in this fresh
@@ -152,8 +246,96 @@ public class StartMainActivityWrapper extends AppCompatActivity
         bars.setAppearanceLightNavigationBars(!night);
     }
 
+    /** The page of a restore at the start: the rekey's page with the restore's words. */
+    private void showRestorePage()
+    {
+        showRekeyPage();
+        ((TextView) findViewById(R.id.rekey_title)).setText(R.string.restore_in_progress);
+        findViewById(R.id.rekey_note).setVisibility(View.GONE);
+    }
+
+    /** W27 and W28: what did not come back with the profile, each on a line of its own; read once. */
+    private String restoreNotes(final boolean levelOne)
+    {
+        final StringBuilder out = new StringBuilder();
+        final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+        final String kept = prefs.getString(PasswordBackupHelper.RESTORE_NOTES, null);
+        prefs.edit().remove(PasswordBackupHelper.RESTORE_NOTES).apply();
+        try
+        {
+            final org.json.JSONObject notes = kept == null ? new org.json.JSONObject() : new org.json.JSONObject(kept);
+            if (notes.optBoolean("lookNewer"))
+            {
+                out.append(getString(R.string.restore_look_newer)).append('\n');
+            }
+            if (notes.optBoolean("noFiles"))
+            {
+                out.append(getString(R.string.restore_no_files)).append('\n');
+            }
+            final int skipped = notes.optInt("skipped");
+            if (skipped > 0)
+            {
+                out.append(getResources().getQuantityString(R.plurals.restore_skipped, skipped, skipped)).append('\n');
+            }
+            // KHANDAQ (task 31, docs/AUTO-DELETE.md section 8.3): the messages a restore left out as ended.
+            final int autoDeleted = notes.optInt("autoDeleted");
+            if (autoDeleted > 0)
+            {
+                out.append(AirUi.localDigits(this, getResources().getQuantityString(R.plurals.air_autodelete_restored,
+                                                                                     autoDeleted, autoDeleted)))
+                   .append('\n');
+            }
+        }
+        catch (org.json.JSONException ignored)
+        {
+            // notes that do not read say nothing
+        }
+        if (levelOne)
+        {
+            out.append(getString(R.string.restore_lock_level_one));
+        }
+        return out.toString().trim();
+    }
+
     private void continueStartup()
     {
+        // KHANDAQ (PRF-02, docs/PROFILE-BACKUP.md 6.4, 6.7, 6.8): the restore is said to be done only once the swap
+        // finished; a failure says the profile here stayed; both wait for Continue.
+        final ProfileRestore.Result restored = restoreResult;
+        if (restored != null && restored.outcome != ProfileRestore.Outcome.NONE)
+        {
+            showRestorePage();
+            final boolean failed = restored.outcome == ProfileRestore.Outcome.FAILED;
+            final View dot = findViewById(R.id.rekey_dot);
+            ViewCompat.setBackgroundTintList(dot, ColorStateList.valueOf(
+                    AirUi.color(this, failed ? R.color.kq_danger : R.color.kq_ink)));
+            final TextView title = findViewById(R.id.rekey_title);
+            final TextView note = findViewById(R.id.rekey_note);
+            if (failed)
+            {
+                title.setText(R.string.restore_password_title);
+                note.setText(getString(R.string.restore_failed) + " " + restored.step);
+                note.setVisibility(View.VISIBLE);
+            }
+            else
+            {
+                title.setText(R.string.restore_done);
+                final String said = restoreNotes(restored.outcome == ProfileRestore.Outcome.RESTORED_LEVEL_ONE);
+                if (!said.isEmpty())
+                {
+                    note.setText(said);
+                    note.setVisibility(View.VISIBLE);
+                }
+            }
+            final View go = findViewById(R.id.rekey_continue);
+            go.setVisibility(View.VISIBLE);
+            go.setOnClickListener(v -> {
+                v.setEnabled(false);
+                restoreResult = null;
+                continueStartup();
+            });
+            return;
+        }
         // KHANDAQ (#10, redesign E21): a rolled-back password change must never be silent: the user
         // could be relying on the old password being retired. It is said on the page of the operation,
         // which waits for Continue, instead of in a toast that is gone before it is read.
@@ -185,6 +367,71 @@ public class StartMainActivityWrapper extends AppCompatActivity
 
     private void proceedStartup()
     {
+        // KHANDAQ (04.12.2026): where the start goes is worked out off the main thread: it calls the Android Keystore
+        // (resolveDbSecretKey; recoverInconsistentUnlockStateIfNeeded through loadAutoGeneratedKey), which on a busy
+        // device kept the main thread past the start of the app. The start window stays meanwhile, and the screen
+        // found starts on the main thread, if this one still stands (OffMainStart).
+        final Context app = getApplicationContext();
+        OffMainStart.run(this, "kq-start-route", () -> route(app), StartMainActivityWrapper::go);
+    }
+
+    /**
+     * The screen the start goes to, found by route. KHANDAQ (task 18; docs/DESIGN-spaces.md 7.1, 9.1): with the lock up,
+     * the lock comes first: the sign-in page, which names the profile (and says it opens), is made under the lock and
+     * only once it opened, so no frame with the profile's name or data comes before the PIN. At level 2 the sign-in
+     * page names nothing and opens the lock itself (PinActivity MODE_OPEN), so it goes first as before. KHANDAQ
+     * (SYS-03, docs/DESIGN-start-without-screen.md §4): the main screen of the open profile is made under the lock too,
+     * whenever the lock is due.
+     */
+    private void go(@Nullable final Class<?> next)
+    {
+        final Class<?> target = (next != null) ? next : CheckPasswordActivity.class;
+        final Intent screen = new Intent(this, target);
+        if (lockFirst(target, AppLockHelper.isGateUp(this), AppLockHelper.isLockDue(this),
+                      DbSecretKeyStorage.deviceCopiesForbidden(this), Spaces.secondLive()))
+        {
+            final Intent lock = new Intent(this, PinActivity.class);
+            lock.putExtra(PinActivity.EXTRA_MODE, PinActivity.MODE_UNLOCK);
+            AppLockHelper.markGateRaised();
+            // Only the last of them is made now; the screen under the lock is made when the lock finishes.
+            startActivities(new Intent[]{screen, lock});
+        }
+        else
+        {
+            startActivity(screen);
+        }
+        finish();
+    }
+
+    /**
+     * Whether the start shows the lock before the screen it goes to. The sign-in page: while the gate is up, not at
+     * level 2. It shows nothing of the profile, which is still closed, and its password is a stronger lock than the
+     * PIN, so after the interval in a process unlocked before it comes first, as before. The main screen of the open
+     * profile: whenever the lock is due (AppLockHelper.isLockDue), not in the second space, whose lock ends it
+     * (SpaceKeeper). The first launch has no profile.
+     */
+    static boolean lockFirst(final Class<?> next, final boolean gateUp, final boolean lockDue, final boolean levelTwo,
+                             final boolean secondSpace)
+    {
+        if (next == CheckPasswordActivity.class)
+        {
+            return gateUp && !levelTwo;
+        }
+        return next == MainActivity.class && lockDue && !secondSpace;
+    }
+
+    /**
+     * Where the start goes, off the main thread: the profile already open (MainActivity), the first start of the app
+     * (AirFirstLaunchActivity), or the sign-in page (CheckPasswordActivity), which asks for the password, says why it
+     * does not open, or opens the profile by itself.
+     */
+    static Class<?> route(final Context context)
+    {
+        // KHANDAQ (task 18, A9; 3.3): the second space opens straight into the app; its secret came with its PIN.
+        if (Spaces.secondLive())
+        {
+            return MainActivity.class;
+        }
         boolean already_mounted = false;
 
         Log.i(TAG, "0001");
@@ -215,78 +462,65 @@ public class StartMainActivityWrapper extends AppCompatActivity
         // disarmed — the foreground service keeps the process alive across a task swipe, so without
         // this check a relaunch walked straight past the password screen (tester video).
         if (already_mounted
-                && DbSecretKeyStorage.isSessionLoggedIn(this)
-                && !TextUtils.isEmpty(DbSecretKeyStorage.resolveDbSecretKey(this)))
+                && DbSecretKeyStorage.isSessionLoggedIn(context)
+                && !TextUtils.isEmpty(DbSecretKeyStorage.resolveDbSecretKey(context)))
         {
             Log.i(TAG, "0008");
             /* skip the password enter screen
              * jump directly to MainActivity and try to mount/use the Database
              */
-            Intent pattern = new Intent(this, MainActivity.class);
-            startActivity(pattern);
-
-            Log.i(TAG, "0009");
-
-            finish();
+            return MainActivity.class;
         }
-        else
+
+        Log.i(TAG, "0010");
+
+        /* now we need to figure out if this is the first time the user starts this app
+         */
+        if (DbSecretKeyStorage.recoverInconsistentUnlockStateIfNeeded(context))
         {
-            Log.i(TAG, "0010");
-
-            /* now we need to figure out if this is the first time the user starts this app
-             */
-            if (DbSecretKeyStorage.recoverInconsistentUnlockStateIfNeeded(this))
-            {
-                Log.i(TAG, "0011b:recovered orphaned unlock state");
-            }
-
-            SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(this);
-            boolean pw_set_screen_done = settings.getBoolean("PW_SET_SCREEN_DONE", false);
-            final boolean existingDb = DbSecretKeyStorage.hasExistingUserDatabase(this);
-            set_pattern = !pw_set_screen_done && !existingDb;
-
-            // KHANDAQ (#8 logout): a skip-password (auto-generated-key) profile must also honour an
-            // explicit logout on cold start. CheckPasswordActivity auto-unlocks a no-password profile
-            // WITHOUT checking the logged-in flag (prefersManualPasswordUnlock==false short-circuits
-            // its || gate), so after «Выйти» + process kill the next launch walked straight back into
-            // the account. Route a logged-out no-password profile to onboarding (welcome → create /
-            // import) instead. Manual-password profiles are unaffected — they still go to
-            // CheckPasswordActivity, whose own flag-gate already blocks auto-unlock after logout.
-            final boolean loggedOutNoPw = existingDb
-                    && !DbSecretKeyStorage.prefersManualPasswordUnlock(this)
-                    && !DbSecretKeyStorage.isSessionLoggedIn(this);
-
-            Log.i(TAG, "0011");
-
-            if (set_pattern)
-            {
-                /* this is the first time the user starts this app
-                 * KHANDAQ (redesign stage 4, E19): first launch in three steps (name, password, ID)
-                 */
-                Intent pattern = new Intent(this, AirFirstLaunchActivity.class);
-                startActivity(pattern);
-                finish();
-            }
-            else if (loggedOutNoPw)
-            {
-                // KHANDAQ (redesign stage 4, E20): a logged-out profile without a password shows its name
-                // and Log in on the sign-in page, which waits for the tap instead of opening by itself.
-                Intent pattern = new Intent(this, CheckPasswordActivity.class);
-                startActivity(pattern);
-                finish();
-            }
-            else
-            {
-                Log.i(TAG, "0012");
-
-                /* the user has already started the app and set a password
-                 * now prompt to enter the password
-                 */
-                Intent pattern = new Intent(this, CheckPasswordActivity.class);
-                startActivity(pattern);
-                finish();
-            }
+            Log.i(TAG, "0011b:recovered orphaned unlock state");
         }
+
+        SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);
+        boolean pw_set_screen_done = settings.getBoolean("PW_SET_SCREEN_DONE", false);
+        final boolean existingDb = DbSecretKeyStorage.hasExistingUserDatabase(context);
+        final boolean set_pattern = !pw_set_screen_done && !existingDb;
+
+        Log.i(TAG, "0011");
+
+        if (set_pattern)
+        {
+            /* this is the first time the user starts this app
+             * KHANDAQ (redesign stage 4, E19): first launch in three steps (name, password, ID)
+             */
+            return AirFirstLaunchActivity.class;
+        }
+        // KHANDAQ (#8 logout, redesign stage 4, E20): a logged-out profile without a password shows its name and
+        // Log in on the sign-in page, which waits for the tap instead of opening by itself; a profile with a password
+        // is asked for it there, and its own flag-gate already blocks the auto-unlock after a logout.
+        Log.i(TAG, "0012");
+        return CheckPasswordActivity.class;
+    }
+
+    /**
+     * KHANDAQ (inbox #100): whether this start only has to bring back the task: the app icon was tapped (a plain
+     * launcher intent, which opens no chat and clears no notification), the task holds other screens, and the app
+     * has started in this process. After the process died the task still lists its screens, but nothing behind them
+     * runs, so that start goes the whole way, as does one from a notification, a link or a restart.
+     */
+    static boolean resumesRunningTask(final boolean taskRoot, final boolean appStarted, final Intent intent)
+    {
+        return !taskRoot && appStarted && isPlainLauncherIntent(intent);
+    }
+
+    static boolean isPlainLauncherIntent(final Intent intent)
+    {
+        return intent != null
+               && Intent.ACTION_MAIN.equals(intent.getAction())
+               && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+               && intent.getData() == null
+               && extract_open_chat_key_from_intent(intent) == null
+               && intent.getStringExtra("CLEAR_NEW_MESSAGE_NOTIFICATION") == null;
     }
 
     @Override

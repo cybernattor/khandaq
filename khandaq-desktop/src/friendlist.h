@@ -39,8 +39,19 @@ public:
     const ToxPk& id2Key(uint32_t friendId);
     QList<Friend*> getAllFriends();
     void removeFriend(const ToxPk& friendPk, Settings& settings, bool fake = false);
+    /**
+     * KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md): takes a whole packet 190 into what the profile keeps of its sender's
+     * phone, and saves it, only when the sender is one of the friends here. Of anyone else, a member of one of our
+     * groups who is no friend or a friend removed before the packet came, nothing is written. True when it was.
+     */
+    bool takePushPreviewPacket(const ToxPk& sender, const QByteArray& packet, Settings& settings);
     void clear();
     QString decideNickname(const ToxPk& friendPk, const QString& origName);
+    /**
+     * KHANDAQ (names, 30.11.2026): gives each contact who shows the same name as another the key
+     * suffix (Friend::setNameShared); after any contact is added or removed or shows a new name.
+     */
+    void markSharedNames();
 
 private:
     QHash<ToxPk, Friend*> friendList;

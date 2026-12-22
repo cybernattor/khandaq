@@ -23,28 +23,51 @@ import org.khandaq.messenger.R;
 
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.MotionEvent;
 
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.request.RequestOptions;
 import com.bumptech.glide.signature.ObjectKey;
 import com.github.chrisbanes.photoview.PhotoView;
 
-import androidx.appcompat.app.AppCompatActivity;
+import java.util.function.Supplier;
 
 import static com.zoffcc.applications.trifa.MainActivity.VFS_ENCRYPT;
 
-public class ImageviewerActivity_SD extends AppCompatActivity
+public class ImageviewerActivity_SD extends KqActivity
 {
     private static final String TAG = "trifa.ImageviewerActySD";
+
+    /** KHANDAQ (redesign v2, design/DESIGN.md "Media screens"): drawn in the dark side of the theme in force. */
+    @Override
+    protected boolean drawnDark()
+    {
+        return true;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(final MotionEvent event)
+    {
+        MediaAlbumViewer.onTouch(this, event);
+        return super.dispatchTouchEvent(event);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState)
     {
         super.onCreate(savedInstanceState);
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 7 rule 6): it closes when its message goes at its end.
+        AutoDeleteOpen.viewerShows(this, getIntent());
         setContentView(R.layout.activity_imageviewer);
         ViewUtil.fitRootToSystemBars(this); // KHANDAQ (inbox #3, 27.11): Android 16 draws this screen edge to edge.
 
         ChatMediaHelper.bindMediaOverlay(this);
+        // KHANDAQ (inbox #92): a drag up or down closes the viewer, not while the photo is zoomed in.
+        MediaSwipeDismissLayout.attach(this, findViewById(R.id.media_swipe_dismiss), findViewById(R.id.media_overlay_bar),
+                                       findViewById(R.id.big_image), null);
+        // KHANDAQ (owner task 4): a photo of an album pages through the album.
+        MediaAlbumViewer.attach(this, MediaAlbumViewer.idOfCacheKey(getIntent().getStringExtra("image_cache_key")),
+                                findViewById(R.id.big_image));
 
         String image_filename = getIntent().getStringExtra("image_filename");
         String storage_frame_work = getIntent().getStringExtra("storage_frame_work");
@@ -71,8 +94,13 @@ public class ImageviewerActivity_SD extends AppCompatActivity
         // KHANDAQ (Khandaq Testers 8263): Share and Open in another app, in the More button of the top bar.
         final String shared_filename = image_filename;
         final boolean shared_storage_frame_work = storage_frame_work.equals("1");
-        ChatFileShare.bindMoreButton(this, () -> new ChatFileShare.Source(shared_filename, shared_storage_frame_work,
-                                                                          null, null), null);
+        final Supplier<ChatFileShare.Source> shared = () -> new ChatFileShare.Source(shared_filename,
+                                                                                    shared_storage_frame_work,
+                                                                                    null, null);
+        ChatFileShare.bindMoreButton(this, shared, null, () -> MediaAlbumViewer.saveOf(this));
+        // KHANDAQ (redesign v2, C05 viewer): Share and Save in the bottom bar too.
+        ChatFileShare.bindBottomBar(this, shared, null, MediaAlbumViewer.maySave(this),
+                                    () -> MediaAlbumViewer.saveOf(this));
 
         final PhotoView photoView = (PhotoView) findViewById(R.id.big_image);
         photoView.setImageResource(R.drawable.round_loading_animation);
@@ -253,5 +281,12 @@ public class ImageviewerActivity_SD extends AppCompatActivity
                 return false;
             }
         };
+    }
+
+    @Override
+    protected void onDestroy()
+    {
+        AutoDeleteOpen.viewerCloses(this);
+        super.onDestroy();
     }
 }

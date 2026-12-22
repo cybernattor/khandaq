@@ -22,15 +22,20 @@
 #include "core.h"
 #include "toxfile.h"
 #include "toxstring.h"
+#include "src/model/names/namerules.h"
 #include "src/persistence/settings.h"
+#include "src/model/air/airlargefiles.h"
 #include "src/model/air/airmedia.h"
+#include "src/model/air/airmessagemarks.h"
 #include "src/model/status.h"
 #include "src/model/toxclientstandards.h"
 #include "util/compatiblerecursivemutex.h"
 #include "util/toxcoreerrorparser.h"
 
 #include <QBuffer>
+#include <QDateTime>
 #include <QDebug>
+#include <QRandomGenerator>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -41,6 +46,7 @@
 #include <tox/tox.h>
 
 #include <cassert>
+#include <limits>
 #include <memory>
 
 namespace {
@@ -134,12 +140,24 @@ unsigned CoreFile::corefileIterationInterval()
     */
     constexpr unsigned fileInterval = 10, idleInterval = 1000;
 
-    for (ToxFile& file : fileMap) {
+    unsigned interval = idleInterval;
+    bool moving = false;
+    for (const ToxFile& file : fileMap) {
         if (file.status == ToxFile::TRANSMITTING && !file.connectionLost) {
-            return fileInterval;
+            interval = fileInterval;
+            if (file.fileKind != TOX_FILE_KIND_AVATAR) {
+                moving = true;
+                break;
+            }
         }
     }
-    return idleInterval;
+    movingFiles.store(moving, std::memory_order_relaxed);
+    return interval;
+}
+
+bool CoreFile::transferring() const
+{
+    return movingFiles.load(std::memory_order_relaxed);
 }
 
 void CoreFile::connectCallbacks(Tox &tox)
@@ -189,7 +207,7 @@ void CoreFile::sendAvatarFile(uint32_t friendId, const QByteArray& data)
 }
 
 void CoreFile::sendFile(uint32_t friendId, QString filename, QString filePath,
-                        long long filesize, const QByteArray& fileId)
+                        long long filesize, const QByteArray& fileId, const QString& replyHeader)
 {
     QMutexLocker locker{coreLoopLock};
 
@@ -204,10 +222,21 @@ void CoreFile::sendFile(uint32_t friendId, QString filename, QString filePath,
         return;
     }
     file.stamp = Air::fileStampAt(filePath);
+    file.replyHeader = replyHeader;
     Tox_Err_File_Send sendErr;
+    // KHANDAQ (task 31): a new file named here, so that its end goes before its offer.
+    QByteArray offeredId = fileId;
+    if (beforeOffer && offeredId.size() != TOX_FILE_ID_LENGTH) {
+        offeredId.resize(TOX_FILE_ID_LENGTH);
+        QRandomGenerator::system()->fillRange(reinterpret_cast<quint32*>(offeredId.data()),
+                                              TOX_FILE_ID_LENGTH / 4);
+    }
+    // Its offer's time is the time of its end (ChatHistory::onFileUpdated).
+    const qint64 offeredMs = QDateTime::currentMSecsSinceEpoch();
+    sendBeforeOffer(friendId, offeredId, offeredMs);
     const uint8_t* const sameId = toxFileId(fileId);
     uint32_t fileNum = tox_file_send(tox, friendId, TOX_FILE_KIND_DATA, filesize,
-                                     sameId, fileName.data(), fileName.size(), &sendErr);
+                                     toxFileId(offeredId), fileName.data(), fileName.size(), &sendErr);
 
     if (!PARSE_ERR(sendErr)) {
         emit fileSendFailed(friendId, fileName.getQString());
@@ -225,9 +254,63 @@ void CoreFile::sendFile(uint32_t friendId, QString filename, QString filePath,
         return;
     }
 
+    file.offeredAtMs = offeredMs;
     addFile(friendId, fileNum, file);
+    sendFileReply(friendId, file);
 
     emit fileSendStarted(file);
+}
+
+void CoreFile::setBeforeOffer(BeforeOffer before)
+{
+    QMutexLocker locker{coreLoopLock};
+    beforeOffer = std::move(before);
+}
+
+void CoreFile::sendBeforeOffer(uint32_t friendId, const QByteArray& fileId, qint64 offeredMs)
+{
+    if (!beforeOffer || fileId.size() != TOX_FILE_ID_LENGTH) {
+        return;
+    }
+    // The friend by their key, read here under the lock: the hook touches nothing of the window's.
+    uint8_t key[TOX_PUBLIC_KEY_SIZE];
+    Tox_Err_Friend_Get_Public_Key keyError;
+    if (!tox_friend_get_public_key(tox, friendId, key, &keyError)) {
+        return;
+    }
+    const QByteArray packet = beforeOffer(ToxPk(key), fileId, offeredMs);
+    if (packet.isEmpty()) {
+        return;
+    }
+    Tox_Err_Friend_Custom_Packet error;
+    if (!tox_friend_send_lossless_packet(tox, friendId,
+                                         reinterpret_cast<const uint8_t*>(packet.constData()),
+                                         static_cast<size_t>(packet.size()), &error)) {
+        qDebug() << "sendBeforeOffer: the packet before the offer did not go, error" << error;
+    }
+}
+
+void CoreFile::sendFileReply(uint32_t friendId, const ToxFile& file)
+{
+    if (file.replyHeader.isEmpty()) {
+        return;
+    }
+    Air::FileReply reply;
+    reply.fileId = file.resumeFileId;
+    reply.time = static_cast<quint32>(QDateTime::currentSecsSinceEpoch());
+    reply.head = file.replyHeader;
+    const QByteArray packet = Air::friendFileReplyPacket(reply);
+    if (packet.isEmpty()) {
+        qWarning() << "sendFileReply: the reply of a file is no head of a reply alone";
+        return;
+    }
+    Tox_Err_Friend_Custom_Packet error;
+    if (!tox_friend_send_lossless_packet(tox, friendId,
+                                         reinterpret_cast<const uint8_t*>(packet.constData()),
+                                         static_cast<size_t>(packet.size()), &error)) {
+        qDebug() << "sendFileReply: the reply of a file did not go to friend" << friendId
+                 << "error" << error;
+    }
 }
 
 void CoreFile::pauseResumeFile(uint32_t friendId, uint32_t fileId)
@@ -290,6 +373,9 @@ void CoreFile::cancelFileSend(uint32_t friendId, uint32_t fileId)
         }
     }
     file->status = ToxFile::CANCELED;
+    // KHANDAQ (inbox #106, task 14): the person here called it off: an ask for it again is not
+    // answered.
+    file->cancelledHere = true;
     // KHANDAQ (0.2.57): it waits no more: its entry says it was not sent (endWaitingFile).
     file->connectionLost = false;
     emit fileTransferCancelled(*file);
@@ -346,13 +432,19 @@ void CoreFile::rejectFileRecvRequest(uint32_t friendId, uint32_t fileId)
     removeFile(friendId, fileId);
 }
 
-void CoreFile::acceptFileRecvRequest(uint32_t friendId, uint32_t fileId, QString path)
+void CoreFile::acceptFileRecvRequest(uint32_t friendId, uint32_t fileId, QString path,
+                                     const QByteArray& offerId, bool placeChosen)
 {
     QMutexLocker locker{coreLoopLock};
 
     ToxFile* file = findFile(friendId, fileId);
     if (!file) {
         qWarning("acceptFileRecvRequest: No such file in queue");
+        return;
+    }
+    if (!offerId.isEmpty()
+        && (file->resumeFileId != offerId || file->status != ToxFile::INITIALIZING)) {
+        qWarning("acceptFileRecvRequest: The offer is answered already, or gone");
         return;
     }
     if (file->connectionLost) {
@@ -371,7 +463,12 @@ void CoreFile::acceptFileRecvRequest(uint32_t friendId, uint32_t fileId, QString
     if (taken(part)) {
         part = Air::freePartPath(path, taken);
     }
+    // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): it waits for Accept while there is no room.
+    if (!hasRoomFor(*file, part, 0)) {
+        return;
+    }
     file->setFilePath(part);
+    file->placeChosen = placeChosen;
     if (!file->open(true)) {
         qWarning() << "acceptFileRecvRequest: Unable to open file" << part
                    << file->file->errorString();
@@ -396,16 +493,23 @@ void CoreFile::acceptFileRecvRequest(uint32_t friendId, uint32_t fileId, QString
     emit fileTransferAccepted(*file);
 }
 
-void CoreFile::resumeFileRecv(uint32_t friendId, uint32_t fileId, QString path, uint64_t offset)
+void CoreFile::resumeFileRecv(uint32_t friendId, uint32_t fileId, QString path, uint64_t offset,
+                              const QByteArray& offerId, bool placeChosen)
 {
     QMutexLocker locker{coreLoopLock};
 
     ToxFile* file = findFile(friendId, fileId);
-    if (!file || file->connectionLost || file->status != ToxFile::INITIALIZING) {
+    if (!file || file->connectionLost || file->status != ToxFile::INITIALIZING
+        || (!offerId.isEmpty() && file->resumeFileId != offerId)) {
         qWarning("resumeFileRecv: No such offer");
         return;
     }
+    // KHANDAQ (task 14): it waits for Accept while there is no room for what is left of it.
+    if (!hasRoomFor(*file, path, offset)) {
+        return;
+    }
     file->setFilePath(path);
+    file->placeChosen = placeChosen;
     file->continued = true;
     switch (startReceiving(*file, offset)) {
     case Receiving::Started:
@@ -420,12 +524,14 @@ void CoreFile::resumeFileRecv(uint32_t friendId, uint32_t fileId, QString path, 
     }
 }
 
-void CoreFile::finishFileRecvQuietly(uint32_t friendId, uint32_t fileId, uint64_t offset)
+void CoreFile::finishFileRecvQuietly(uint32_t friendId, uint32_t fileId, uint64_t offset,
+                                     const QByteArray& offerId)
 {
     QMutexLocker locker{coreLoopLock};
 
     ToxFile* file = findFile(friendId, fileId);
-    if (!file || file->connectionLost || file->status != ToxFile::INITIALIZING) {
+    if (!file || file->connectionLost || file->status != ToxFile::INITIALIZING
+        || (!offerId.isEmpty() && file->resumeFileId != offerId)) {
         qWarning("finishFileRecvQuietly: No such offer");
         return;
     }
@@ -449,6 +555,39 @@ void CoreFile::finishFileRecvQuietly(uint32_t friendId, uint32_t fileId, uint64_
     qDebug() << "finishFileRecvQuietly: a file that is here already ends from byte" << offset;
     file->status = ToxFile::TRANSMITTING;
     quietFiles.insert(getFriendKey(friendId, fileId));
+}
+
+void CoreFile::askFileAgain(uint32_t friendId, const QByteArray& fileId)
+{
+    QMutexLocker locker{coreLoopLock};
+    if (fileId.size() == TOX_FILE_ID_LENGTH) {
+        askedAgain[friendId].ask(fileId);
+    }
+}
+
+bool CoreFile::takeAskedAgain(uint32_t friendId, const QByteArray& fileId)
+{
+    QMutexLocker locker{coreLoopLock};
+    const auto asks = askedAgain.find(friendId);
+    if (asks == askedAgain.end() || !asks->take(fileId)) {
+        return false;
+    }
+    if (asks->isEmpty()) {
+        askedAgain.erase(asks);
+    }
+    return true;
+}
+
+bool CoreFile::sendsFile(uint32_t friendId, const QByteArray& fileId) const
+{
+    QMutexLocker locker{coreLoopLock};
+    for (auto it = fileMap.cbegin(); it != fileMap.cend(); ++it) {
+        if ((it.key() >> 32) == friendId && it.value().direction == ToxFile::SENDING
+            && it.value().resumeFileId == fileId) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void CoreFile::markFileRecvRefused(uint32_t friendId, const QByteArray& resumeFileId)
@@ -511,6 +650,19 @@ QString CoreFile::getCleanFileName(QString filename)
     return filename;
 }
 
+QString CoreFile::incomingFileName(const QByteArray& raw)
+{
+    // KHANDAQ (names, 30.11.2026, audit X-1, NAMES.md §8): the name as it shows, on every system:
+    // no bidi controls or invisible characters, one line. "invoice\u202Efdp.exe" was drawn
+    // "invoiceexe.pdf" in its entry, in its notification and in the warning before it opened; its
+    // type, its icon, that warning and the name on disk all come from this name now.
+    QString name = Names::sanitizeDisplayText(raw);
+#ifdef Q_OS_WIN
+    name = getCleanFileName(name);
+#endif
+    return name;
+}
+
 void CoreFile::onFileReceiveCallback(Tox* tox, uint32_t friendId, uint32_t fileId, uint32_t kind,
                                      uint64_t filesize, const uint8_t* fname, size_t fnameLen,
                                      void* vCore)
@@ -552,15 +704,24 @@ void CoreFile::onFileReceiveCallback(Tox* tox, uint32_t friendId, uint32_t fileI
         emit core->fileAvatarOfferReceived(friendId, fileId, avatarBytes, filesize);
         return;
     }
-    #ifdef Q_OS_WIN
-    const auto cleanFileName = CoreFile::getCleanFileName(filename.getQString());
+    const QString cleanFileName = CoreFile::incomingFileName(filename.getBytes());
     if (cleanFileName != filename.getQString()) {
-        qDebug() << QStringLiteral("Sanitized incoming filename for Windows:")
-                 << filename.getQString() << "->" << cleanFileName;
+        qDebug() << "Sanitized the name of an incoming file";
         filename = ToxString(cleanFileName);
     }
-    #endif
     qDebug() << QString("Received file request %1:%2 kind %3").arg(friendId).arg(fileId).arg(kind);
+    // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): a file over the cap is refused at its
+    // offer, as on the phones; a file of exactly the cap comes.
+    if (filesize > KHANDAQ_MAX_FILE_TRANSFER_BYTES) {
+        qWarning() << "Refused a file of" << filesize << "bytes from friend" << friendId
+                   << ": over the cap";
+        Tox_Err_File_Control err;
+        tox_file_control(tox, friendId, fileId, TOX_FILE_CONTROL_CANCEL, &err);
+        PARSE_ERR(err);
+        const uint64_t most = static_cast<uint64_t>(std::numeric_limits<qint64>::max());
+        emit coreFile->fileOverLimit(friendId, static_cast<qint64>(qMin(filesize, most)));
+        return;
+    }
 
     ToxFile file{fileId, friendId, filename.getQString(), "", filesize, ToxFile::RECEIVING};
     file.fileKind = kind;
@@ -632,7 +793,21 @@ void CoreFile::onFileControlCallback(Tox* tox, uint32_t friendId, uint32_t fileI
     if (control == TOX_FILE_CONTROL_CANCEL) {
         if (file->fileKind != TOX_FILE_KIND_AVATAR)
             qDebug() << "File transfer" << friendId << ":" << fileId << "cancelled by friend";
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 8): an earlier Android refuses a file of
+        // 200 MiB or more at once, before it is accepted.
+        if (file->direction == ToxFile::SENDING && file->fileKind == TOX_FILE_KIND_DATA
+            && Air::LargeFiles::cancelledByTheirLimit(
+                static_cast<qint64>(file->progress.getFileSize()),
+                file->status != ToxFile::INITIALIZING,
+                static_cast<qint64>(file->progress.getBytesSent()), file->offeredAtMs,
+                QDateTime::currentMSecsSinceEpoch())) {
+            qDebug() << "onFileControlCallback: their Khandaq refused" << friendId << ':' << fileId
+                     << "for its size";
+            emit coreFile->fileOverTheirLimit(friendId);
+        }
         file->status = ToxFile::CANCELED;
+        // KHANDAQ (inbox #36): a file of theirs that its sender cancelled says so in its entry.
+        file->cancelledThere = file->direction == ToxFile::RECEIVING;
         // The last byte of a file that is here already: nothing shows it.
         if (!coreFile->quietFiles.contains(getFriendKey(friendId, fileId))) {
             coreFile->dropPart(*file);
@@ -804,6 +979,10 @@ void CoreFile::onFileRecvChunkCallback(Tox* tox, uint32_t friendId, uint32_t fil
                 emit core->friendAvatarChanged(core->getFriendPublicKey(friendId), file->avatarData);
             }
         } else {
+            // KHANDAQ (task 14): what the buffer still held reaches the disk before it is whole.
+            if (!coreFile->writeReceived(*file, nullptr, 0)) {
+                return;
+            }
             // KHANDAQ (0.2.57): all of it is here: it takes the name it came for.
             coreFile->giveWholeName(*file);
             emit coreFile->fileTransferFinished(*file);
@@ -831,13 +1010,18 @@ void CoreFile::onFileRecvChunkCallback(Tox* tox, uint32_t friendId, uint32_t fil
         }
         const size_t payloadLen = length - TOX_FILE_ID_LENGTH;
         const char* payload = reinterpret_cast<const char*>(data) + TOX_FILE_ID_LENGTH;
-        file->file->write(payload, static_cast<qint64>(payloadLen));
+        if (!coreFile->writeReceived(*file, payload, static_cast<qint64>(payloadLen))) {
+            return;
+        }
         file->progress.addSample(file->progress.getBytesSent() + payloadLen);
         if (file->hashGenerator) {
             file->hashGenerator->addData(payload, static_cast<qint64>(payloadLen));
         }
     } else {
-        file->file->write(reinterpret_cast<const char*>(data), length);
+        if (!coreFile->writeReceived(*file, reinterpret_cast<const char*>(data),
+                                     static_cast<qint64>(length))) {
+            return;
+        }
         file->progress.addSample(file->progress.getBytesSent() + length);
         // A transfer that went on from the middle of the file knows no hash of it.
         if (file->hashGenerator) {
@@ -866,6 +1050,7 @@ void CoreFile::onFriendLinkChanged(uint32_t friendId, int toxConnection)
 void CoreFile::forgetFriend(uint32_t friendId)
 {
     QMutexLocker locker{coreLoopLock};
+    askedAgain.remove(friendId);
     // Their files close with them; nothing says so, as their chat goes too.
     for (const uint64_t key : fileMap.keys()) {
         if (key >> 32 == friendId) {
@@ -892,6 +1077,32 @@ void CoreFile::process(qint64 nowMs)
     }
     for (const auto& back : due) {
         offerAgain(back.first, back.second);
+    }
+    // KHANDAQ (inbox #106, task 14): the asks for files again go while their person is online; one
+    // no offer answered in time is said once, and still waits for an offer.
+    QVector<uint32_t> unanswered;
+    for (auto it = askedAgain.begin(); it != askedAgain.end(); ++it) {
+        const uint32_t friendId = it.key();
+        Tox_Err_Friend_Query queryError;
+        const bool online = tox_friend_get_connection_status(tox, friendId, &queryError)
+                                != TOX_CONNECTION_NONE
+                            && queryError == TOX_ERR_FRIEND_QUERY_OK;
+        for (const QByteArray& fileId : online ? it->due() : QVector<QByteArray>()) {
+            const QByteArray packet = Air::LargeFiles::reofferPacket(fileId);
+            Tox_Err_Friend_Custom_Packet error;
+            const auto* const bytes = reinterpret_cast<const uint8_t*>(packet.constData());
+            if (tox_friend_send_lossless_packet(tox, friendId, bytes,
+                                                static_cast<size_t>(packet.size()), &error)) {
+                it->went(fileId, nowMs);
+                qDebug() << "process: asked friend" << friendId << "for a file again";
+            }
+        }
+        if (!it->unanswered(nowMs).isEmpty()) {
+            unanswered.append(friendId);
+        }
+    }
+    for (const uint32_t friendId : unanswered) {
+        emit fileNotOfferedAgain(friendId);
     }
     QVector<uint64_t> ended;
     for (auto it = waitingSince.cbegin(); it != waitingSince.cend(); ++it) {
@@ -950,6 +1161,8 @@ void CoreFile::keepForFriend(uint32_t friendId)
         fileMap.insert(waitingKey, file);
         if (file.direction == ToxFile::RECEIVING) {
             waitingSince.insert(waitingKey, -1);
+        } else {
+            emit fileSendCut(file);
         }
         qDebug() << "keepForFriend: file" << friendId << ':' << key << "waits for the friend at"
                  << file.progress.getBytesSent() << "of" << file.progress.getFileSize();
@@ -988,6 +1201,8 @@ void CoreFile::offerAgain(uint32_t friendId, qint64 backMs)
         }
         ToxString fileName(file.fileName);
         Tox_Err_File_Send sendErr;
+        // KHANDAQ (task 31): its end goes again before each new offer (docs/LARGE-FILES.md 10).
+        sendBeforeOffer(friendId, file.resumeFileId, QDateTime::currentMSecsSinceEpoch());
         const uint32_t fileNum =
             tox_file_send(tox, friendId, TOX_FILE_KIND_DATA, file.progress.getFileSize(),
                           toxFileId(file.resumeFileId), fileName.data(), fileName.size(), &sendErr);
@@ -1001,10 +1216,13 @@ void CoreFile::offerAgain(uint32_t friendId, qint64 backMs)
         file.connectionLost = false;
         file.continued = true;
         file.status = ToxFile::INITIALIZING;
+        file.offeredAtMs = QDateTime::currentMSecsSinceEpoch();
         file.pauseStatus.remoteResume();
         // It goes on from where the receiver asks (onFileDataCallback); its progress and hash stay
         // until then, and both go on if that is where it stopped.
         addFile(friendId, fileNum, file);
+        // KHANDAQ (28.11.2026): and its reply again, behind the new offer.
+        sendFileReply(friendId, file);
         qDebug() << "offerAgain: file" << friendId << ':' << fileNum
                  << "offered again with its own id";
         emit fileSendStarted(file);
@@ -1228,6 +1446,51 @@ void CoreFile::dropPart(ToxFile& file)
     if (!QFile::remove(file.filePath)) {
         qWarning() << "dropPart: cannot remove" << file.filePath;
     }
+}
+
+bool CoreFile::hasRoomFor(const ToxFile& file, const QString& path, uint64_t offset)
+{
+    const qint64 size = static_cast<qint64>(file.progress.getFileSize());
+    const qint64 left = qMax(qint64{0}, size - static_cast<qint64>(offset));
+    const qint64 free = Air::LargeFiles::freeBytesAt(path);
+    if (Air::LargeFiles::hasRoom(left, free)) {
+        return true;
+    }
+    const qint64 needed = Air::LargeFiles::freeSpaceNeeded(left);
+    qWarning() << "No room for file" << file.friendId << ':' << file.fileNum << "needs" << needed
+               << "free" << free;
+    emit fileNoRoom(file.friendId, file.fileName, needed, free);
+    return false;
+}
+
+bool CoreFile::writeReceived(ToxFile& file, const char* data, qint64 length)
+{
+    // A part not open holds nothing to flush; a write to it fails.
+    const bool written = data ? file.file->write(data, length) == length
+                              : !file.file->isOpen() || file.file->flush();
+    if (written) {
+        return true;
+    }
+    qWarning() << "Writing file" << file.friendId << ':' << file.fileNum << "failed:"
+               << file.file->errorString();
+    const uint32_t friendId = file.friendId;
+    const uint32_t fileNum = file.fileNum;
+    file.status = ToxFile::CANCELED;
+    dropPart(file);
+    emit fileTransferCancelled(file);
+    Tox_Err_File_Control err;
+    tox_file_control(tox, friendId, fileNum, TOX_FILE_CONTROL_CANCEL, &err);
+    PARSE_ERR(err);
+    // The part went, so it would start again from the start.
+    const qint64 size = static_cast<qint64>(file.progress.getFileSize());
+    const qint64 free = Air::LargeFiles::freeBytesAt(file.filePath);
+    if (!Air::LargeFiles::hasRoom(size, free)) {
+        emit fileNoRoom(friendId, file.fileName, Air::LargeFiles::freeSpaceNeeded(size), free);
+    } else {
+        emit fileWriteFailed(friendId);
+    }
+    removeFile(friendId, fileNum);
+    return false;
 }
 
 void CoreFile::endWaitingFile(uint64_t key)

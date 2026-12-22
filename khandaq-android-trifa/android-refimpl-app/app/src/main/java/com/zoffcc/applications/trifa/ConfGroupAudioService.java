@@ -62,6 +62,13 @@ import static com.zoffcc.applications.trifa.TrifaToxService.wakeup_tox_thread;
 
 public class ConfGroupAudioService extends Service
 {
+    /** KHANDAQ (task 18, A8): the second space's preferences and folders, while this process runs it (Spaces.wrap). */
+    @Override
+    protected void attachBaseContext(final android.content.Context base)
+    {
+        super.attachBaseContext(Spaces.wrap(base));
+    }
+
     static final String TAG = "trifa.GAService";
     static String conf_id = "-1";
     static int ONGOING_GROUP_AUDIO_NOTIFICATION_ID = 886613;
@@ -103,7 +110,9 @@ public class ConfGroupAudioService extends Service
 
         try
         {
-            final String f_name = HelperConference.get_conference_title_from_confid(conf_id);
+            // KHANDAQ (docs/NAMES.md §6.2, §8): display-safe and isolated.
+            final String f_name = NameRules.isolate(
+                    NameRules.sanitizeDisplayText(HelperConference.get_conference_title_from_confid(conf_id)));
             final long conference_num = tox_conference_by_confid__wrapper(conf_id);
 
             // update the notification text
@@ -136,7 +145,7 @@ public class ConfGroupAudioService extends Service
         nm3 = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         noti_and_builder = buildNotification(global_gas_status);
         int type = 0;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         {
             type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
         }
@@ -720,7 +729,9 @@ public class ConfGroupAudioService extends Service
 
             try
             {
-                final String f_name = HelperConference.get_conference_title_from_confid(conf_id);
+                // KHANDAQ (docs/NAMES.md §6.2, §8): display-safe and isolated.
+                final String f_name = NameRules.isolate(
+                        NameRules.sanitizeDisplayText(HelperConference.get_conference_title_from_confid(conf_id)));
                 final long conference_num = tox_conference_by_confid__wrapper(conf_id);
 
                 // update the notification text

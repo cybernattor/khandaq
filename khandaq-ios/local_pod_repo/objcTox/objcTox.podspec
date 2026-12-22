@@ -31,6 +31,10 @@ Pod::Spec.new do |s|
   s.dependency 'CocoaLumberjack', '1.9.2'
   s.dependency 'Realm', '10.36.0'
 
+  # KHANDAQ (inbox #137, #713, 5 December 2026): every build serves the history for new members (a 02 60 answered),
+  # Release and TestFlight too, since the checks with two clients (docs/PARITY.md, GRP-18); no setting of the pod
+  # switches it by configuration any more.
+
   s.resource_bundle = {
       'objcTox' => 'Classes/Public/Manager/nodes.json'
   }

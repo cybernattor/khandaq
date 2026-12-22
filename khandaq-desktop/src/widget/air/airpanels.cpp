@@ -217,6 +217,11 @@ QVBoxLayout* AirFoldPanel::pageLayout() const
     return static_cast<QVBoxLayout*>(content->layout());
 }
 
+QScrollArea* AirFoldPanel::pageScroller() const
+{
+    return scroller;
+}
+
 void AirFoldPanel::arrange(int width)
 {
     std::ignore = width;
@@ -237,6 +242,17 @@ void AirFoldPanel::restyle()
 bool AirFoldPanel::isOpen() const
 {
     return opened;
+}
+
+bool AirFoldPanel::holdsFocus(const QWidget* focus)
+{
+    for (const QWidget* widget = focus; widget; widget = widget->parentWidget()) {
+        const auto* const panel = qobject_cast<const AirFoldPanel*>(widget);
+        if (panel && panel->isOpen()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void AirFoldPanel::open()

@@ -89,7 +89,9 @@ public class HelperConference
                     }
                 }
 
-                MainActivity.clipboard.setPrimaryClip(ClipData.newPlainText("", copy_text.toString()));
+                // KHANDAQ (task 27, docs/DESIGN-emoji.md): without the removed emoji.
+                MainActivity.clipboard.setPrimaryClip(ClipData.newPlainText("",
+                        KhandaqEmojiShown.typed(copy_text.toString())));
                 Toast.makeText(c, R.string.text_copied_to_clipboard, Toast.LENGTH_SHORT).show();
                 MainActivity.selected_conference_messages.clear();
 
@@ -132,16 +134,17 @@ public class HelperConference
                 {
                     try
                     {
+                        // KHANDAQ (owner, 30.11.2026): a service line is copied as it is shown, not as it is stored.
                         if (first)
                         {
                             first = false;
-                            copy_text = new StringBuilder(GroupMentionHelper.cleanForClipboard(
-                                    orma.selectFromGroupMessage().idEq((Long) i.next()).get(0).text));
+                            copy_text = new StringBuilder(GroupMessageLayoutHelper.plainTextForMessage(c,
+                                    orma.selectFromGroupMessage().idEq((Long) i.next()).get(0)));
                         }
                         else
                         {
-                            copy_text.append("\n").append(GroupMentionHelper.cleanForClipboard(
-                                    orma.selectFromGroupMessage().idEq((Long) i.next()).get(0).text));
+                            copy_text.append("\n").append(GroupMessageLayoutHelper.plainTextForMessage(c,
+                                    orma.selectFromGroupMessage().idEq((Long) i.next()).get(0)));
                         }
                     }
                     catch (Exception e)
@@ -150,7 +153,9 @@ public class HelperConference
                     }
                 }
 
-                MainActivity.clipboard.setPrimaryClip(ClipData.newPlainText("", copy_text.toString()));
+                // KHANDAQ (task 27, docs/DESIGN-emoji.md): without the removed emoji.
+                MainActivity.clipboard.setPrimaryClip(ClipData.newPlainText("",
+                        KhandaqEmojiShown.typed(copy_text.toString())));
                 Toast.makeText(c, R.string.text_copied_to_clipboard, Toast.LENGTH_SHORT).show();
                 MainActivity.selected_group_messages.clear();
 
@@ -190,12 +195,22 @@ public class HelperConference
 
     static void delete_selected_group_messages(Context c, final boolean update_group_message_list, final String dialog_text)
     {
+        delete_selected_group_messages(c, update_group_message_list, dialog_text, true);
+    }
+
+    /**
+     * KHANDAQ (docs/MESSAGE-MENU.md 2.2, 14.12.2026): {@code for_everyone} is the answer of the group's question: our
+     * own messages go for everyone (0x42) where they can, or are deleted here alone (Delete for me).
+     */
+    static void delete_selected_group_messages(Context c, final boolean update_group_message_list,
+                                               final String dialog_text, final boolean for_everyone)
+    {
         ProgressDialog progressDialog2 = null;
 
         try
         {
             new MainActivity.delete_selected_group_messages_asynchtask(c, progressDialog2, update_group_message_list,
-                                                                       dialog_text).execute();
+                                                                       dialog_text, for_everyone).execute();
         }
         catch (Exception e)
         {
@@ -402,6 +417,8 @@ public class HelperConference
         {
             Log.i(TAG, "delete_conference:del");
             orma.deleteFromConferenceDB().conference_identifierEq(conference_id).execute();
+            // KHANDAQ (sounds v2, 30.11): the chat's own channels go with its row (docs/SOUNDS.md, rule 13).
+            ChatMuteStore.chatDeleted(conference_id);
         }
         catch (Exception e)
         {

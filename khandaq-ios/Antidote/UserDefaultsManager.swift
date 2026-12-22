@@ -35,6 +35,12 @@ struct ChatFavoritesStore {
         return (chat.isGroup ? "group:" : "chat:") + chat.uniqueIdentifier
     }
 
+    /// KHANDAQ (wave 1, 30.11.2026): the keys `favoriteKey` gives a chat with this unique identifier, a group or not,
+    /// for a chat that is gone and can no longer say which it was.
+    static func possibleKeys(forChatIdentifier identifier: String) -> [String] {
+        return ["chat:" + identifier, "group:" + identifier]
+    }
+
     static func isFavorite(chat: OCTChat) -> Bool {
         return userDefaults.favoriteChatKeys.contains(favoriteKey(for: chat))
     }
@@ -57,12 +63,116 @@ struct ChatFavoritesStore {
     }
 }
 
+/// KHANDAQ (wave 1, 30.11.2026): the chats pinned at the top of the list, as in Telegram (owner: "Saved Messages can be
+/// pinned at the very top too, rather than at the end"). Saved Messages is pinned unless the person unpinned it
+/// (`savedUnpinned`); every other chat the person pins stands under it, the one pinned last first (`pinnedChatKeys`, the
+/// keys of the stars, ChatFavoritesStore), up to `limit` of them; Khandaq Community, pinned by the app, stands last of
+/// them and is neither pinned nor unpinned here. Kept on this device, as the stars are.
+struct ChatPinsStore {
+    /// How many chats the person may pin, Saved Messages and Khandaq Community not counted.
+    static let limit = 5
+
+    /// What the toast says when a chat over the limit is not pinned.
+    static var limitText: String {
+        return String(localized: "air_pin_limit", limit)
+    }
+
+    /// The pins as stored at one moment, read once for a whole list.
+    struct Pins: Equatable {
+        /// The keys of the chats the person pinned, the one pinned last first.
+        var keys: [String]
+        var savedUnpinned: Bool
+
+        /// The place of `chat` among the pinned, from the top: 0 for Saved Messages, then the chats the person
+        /// pinned; nil for a chat that is not pinned, and for Khandaq Community, which the app pins below them.
+        func order(of chat: OCTChat) -> Int? {
+            if chat.isSavedMessages {
+                return savedUnpinned ? nil : 0
+            }
+            guard !KhandaqCommunity.isCommunity(chat) else {
+                return nil
+            }
+            return keys.firstIndex(of: ChatFavoritesStore.favoriteKey(for: chat)).map { $0 + 1 }
+        }
+    }
+
+    enum Change: Equatable {
+        case pinned
+        case unpinned
+        /// Not pinned: `limit` chats are pinned already.
+        case limitReached
+    }
+
+    private static let userDefaults = UserDefaultsManager()
+
+    static var current: Pins {
+        return Pins(keys: userDefaults.pinnedChatKeys, savedUnpinned: userDefaults.savedUnpinned)
+    }
+
+    static func isPinned(chat: OCTChat) -> Bool {
+        return current.order(of: chat) != nil
+    }
+
+    /// Khandaq Community is pinned by the app: its row offers neither Pin nor Unpin.
+    static func canToggle(chat: OCTChat) -> Bool {
+        return !KhandaqCommunity.isCommunity(chat)
+    }
+
+    /// Pins `chat` above the chats pinned before it, or unpins it. Only the pinned chats among `liveChatKeys` (the
+    /// keys of the chats of this profile; those of another profile stay stored) count against the limit.
+    @discardableResult
+    static func toggle(chat: OCTChat, liveChatKeys: Set<String>) -> Change {
+        if chat.isSavedMessages {
+            let pinning = userDefaults.savedUnpinned
+            userDefaults.savedUnpinned = !pinning
+            return pinning ? .pinned : .unpinned
+        }
+        guard canToggle(chat: chat) else {
+            return .unpinned
+        }
+        let key = ChatFavoritesStore.favoriteKey(for: chat)
+        var keys = userDefaults.pinnedChatKeys
+        if let index = keys.firstIndex(of: key) {
+            keys.remove(at: index)
+            userDefaults.pinnedChatKeys = keys
+            return .unpinned
+        }
+        guard keys.filter({ liveChatKeys.contains($0) }).count < limit else {
+            return .limitReached
+        }
+        keys.insert(key, at: 0)
+        userDefaults.pinnedChatKeys = keys
+        return .pinned
+    }
+
+    /// Forgets the pins of the chats with these unique identifiers: they were deleted.
+    static func forgetChats(withIdentifiers identifiers: Set<String>) {
+        guard !identifiers.isEmpty else {
+            return
+        }
+        let gone = Set(identifiers.flatMap { ChatFavoritesStore.possibleKeys(forChatIdentifier: $0) })
+        let keys = userDefaults.pinnedChatKeys
+        let kept = keys.filter { !gone.contains($0) }
+        if kept.count != keys.count {
+            userDefaults.pinnedChatKeys = kept
+        }
+    }
+}
+
 class UserDefaultsManager {
     var lastActiveProfile: String? {
         get {
+            // KHANDAQ (task 18, I9; DESIGN-spaces.md 3.1): the main space's profile, which the second space never names
+            // (as a group name, a file name, on My profile) and never changes.
+            guard !SpaceDefaults.inSecondSpace else {
+                return nil
+            }
             return stringForKey(Keys.LastActiveProfile)
         }
         set {
+            guard !SpaceDefaults.inSecondSpace else {
+                return
+            }
             setObject(newValue as AnyObject?, forKey: Keys.LastActiveProfile)
         }
     }
@@ -72,10 +182,33 @@ class UserDefaultsManager {
             // KHANDAQ (#5 slow-connect fix): default UDP ON to match Android and get fast DHT connect.
             // With UDP off, tox_bootstrap (UDP DHT) is a no-op and first connect is slow. The Advanced
             // toggle still lets privacy-conscious users turn it back off (setBool persists their choice).
-            return boolForKey(Keys.UDPEnabled, defaultValue: true)
+            return boolForKey(Keys.UDPEnabled, defaultValue: NetworkSwitches.newProfile.udp)
         }
         set {
             setBool(newValue, forKey: Keys.UDPEnabled)
+        }
+    }
+
+    /// KHANDAQ (NET-04, docs/PARITY-settings.md "Network"): Use IPv6, on by default as on the desktop and Android: an
+    /// IPv6 socket, which takes IPv4 too; off, an IPv4 socket alone. Read as the core starts (NetworkSwitches).
+    var IPv6Enabled: Bool {
+        get {
+            return boolForKey(Keys.IPv6Enabled, defaultValue: NetworkSwitches.newProfile.ipv6)
+        }
+        set {
+            setBool(newValue, forKey: Keys.IPv6Enabled)
+        }
+    }
+
+    /// KHANDAQ (NET-04): Find contacts on the local network (toxcore's LAN discovery), on by default as on the desktop
+    /// and Android, off by default in a run of the tests (NetworkSwitches.isTestRun); it works only with UDP
+    /// (NetworkSwitches). Read as the core starts.
+    var localDiscoveryEnabled: Bool {
+        get {
+            return boolForKey(Keys.LocalDiscoveryEnabled, defaultValue: NetworkSwitches.newProfile.localNetwork)
+        }
+        set {
+            setBool(newValue, forKey: Keys.LocalDiscoveryEnabled)
         }
     }
 
@@ -125,14 +258,65 @@ class UserDefaultsManager {
         }
     }
 
+    /// "Show message preview" of the builds before the levels: what a profile without a level starts from.
     var showNotificationPreview: Bool {
         get {
             return boolForKey(Keys.ShowNotificationsPreview, defaultValue: true)
         }
         set {
             setBool(newValue, forKey: Keys.ShowNotificationsPreview)
+            // KHANDAQ (task 18, I8): the extension's items are the main space's.
+            guard !SpaceDefaults.inSecondSpace else {
+                return
+            }
             // KHANDAQ (0.2.64): the push extension words previews by it too, and reads it from the Keychain.
             PushPreviewStore.mirror(showContent: newValue, language: AppLanguage.current)
+        }
+    }
+
+    /**
+     KHANDAQ (task 18, I6; docs/DESIGN-spaces.md 9.2, F9): what a notification shows, the four levels, in place of "show
+     message preview". Without one kept, the level that setting maps to: on, Normal; off, No text, which shows the name
+     as the setting did. The push extension reads it from the Keychain, and keeps the names of contacts and groups only
+     at No text and Normal (9.6).
+     */
+    var notificationLevel: NotifyLevel {
+        get {
+            guard SpaceDefaults.object(forKey: Keys.NotificationLevel) != nil else {
+                // KHANDAQ (task 18, I8; DESIGN-spaces.md 9.2, F9): the second space starts at Off.
+                return SpaceDefaults.inSecondSpace ? .off : NotifyLevel.ofShowText(showNotificationPreview)
+            }
+            return NotifyLevel.of(intForKey(Keys.NotificationLevel, defaultValue: NotifyLevel.normal.rawValue))
+        }
+        set {
+            setInt(newValue.rawValue, forKey: Keys.NotificationLevel)
+            // KHANDAQ (task 18, I8): the extension's items are the main space's; the second space's level stays in it.
+            guard !SpaceDefaults.inSecondSpace else {
+                // KHANDAQ (SEC-05, R2 I4): Off revokes its route id, and leaving Off registers it again.
+                KhandaqPushRoutes.shared.secondLevelChanged(newValue)
+                return
+            }
+            PushPreviewStore.mirror(level: newValue)
+            PushNameMirror.levelChanged(newValue)
+            // KHANDAQ (SEC-05): Off registers no push, and leaving it registers again.
+            KhandaqPushManager.shared.levelChanged(newValue)
+        }
+    }
+
+    /// KHANDAQ (task 19C, SET-03): Settings > Chats > Hide emoji of living beings, off at first, as on Android and the
+    /// desktop. KHANDAQ (task 27, docs/DESIGN-emoji.md): what it hides is the rules' (EmojiShown): in the emoji panel,
+    /// the quick reactions, the reactions and every text the app draws; the push extension reads it from the Keychain.
+    var hideLivingEmoji: Bool {
+        get {
+            return boolForKey(Keys.HideLivingEmoji, defaultValue: false)
+        }
+        set {
+            setBool(newValue, forKey: Keys.HideLivingEmoji)
+            // KHANDAQ (task 18, I8): the extension's items are the main space's.
+            guard !SpaceDefaults.inSecondSpace else {
+                return
+            }
+            PushPreviewStore.mirror(hidesLivingBeings: newValue)
         }
     }
 
@@ -142,6 +326,38 @@ class UserDefaultsManager {
         }
         set {
             setBool(newValue, forKey: Keys.GroupShowSystemMessages)
+        }
+    }
+
+    /// KHANDAQ (task 43, SET-16; docs/VIDEO-MESSAGES.md section 2 "Mirror video messages"): Settings > Chats > Mirror
+    /// video messages, off at first, as on Android. On, a circle of the front camera is written as its live circle shows
+    /// it, mirrored (VideoMessageRecorder reads it as a recording starts). A setting of this device: each space keeps its
+    /// own, and no backup carries it.
+    var mirrorVideoMessages: Bool {
+        get {
+            return boolForKey(Keys.MirrorVideoMessages, defaultValue: false)
+        }
+        set {
+            setBool(newValue, forKey: Keys.MirrorVideoMessages)
+        }
+    }
+
+    /// KHANDAQ (GRP-08): Settings > Notifications > Groups > Only when someone mentions you, off until the person turns
+    /// it on, as on the desktop. On, a group's message that does not mention us counts on the group's row without a
+    /// sound, a band or a notification (GroupMentionsOnly). The push extension reads it from the Keychain.
+    var groupMentionsOnly: Bool {
+        get {
+            return boolForKey(Keys.GroupMentionsOnly, defaultValue: false)
+        }
+        set {
+            setBool(newValue, forKey: Keys.GroupMentionsOnly)
+            // The groups it holds back count on the app icon's badge no more, or again.
+            NotificationCenter.default.post(name: .chatNotificationsDidChange, object: nil)
+            // The extension's items are the main space's.
+            guard !SpaceDefaults.inSecondSpace else {
+                return
+            }
+            PushPreviewStore.mirror(groupMentionsOnly: newValue)
         }
     }
 
@@ -168,14 +384,60 @@ class UserDefaultsManager {
         }
     }
 
-    /// KHANDAQ (ideas 1): how fast voice notes play, 1, 1.5 or 2 times (VoicePlaybackSpeed); one choice for
+    /// KHANDAQ (sounds, 29.11.2026): Settings > Notifications > Sounds in chat, on until the person turns it
+    /// off: message_in and message_out (docs/SOUNDS.md, rule 7). The notification sound stays with the system.
+    var chatSoundsEnabled: Bool {
+        get {
+            return boolForKey(Keys.ChatSounds, defaultValue: true)
+        }
+        set {
+            setBool(newValue, forKey: Keys.ChatSounds)
+        }
+    }
+
+    /// KHANDAQ (task 19C, NOT-09): Settings > Notifications > Sound while Busy, off until the person turns it on, as on
+    /// the desktop: while our status is Busy messages come without a sound (AirOwnStatus).
+    var busySound: Bool {
+        get {
+            return boolForKey(Keys.BusySound, defaultValue: false)
+        }
+        set {
+            setBool(newValue, forKey: Keys.BusySound)
+        }
+    }
+
+    /// KHANDAQ (sound sets, 30.11.2026): Settings > Notifications > Sound set (docs/SOUNDS.md, rule 9), Drops until the
+    /// person picks another. Stored as the set's id, so an id a newer version wrote reads as Drops here.
+    var soundSet: SoundSet {
+        get {
+            return SoundSet(id: stringForKey(Keys.SoundSet))
+        }
+        set {
+            setObject(newValue.rawValue as AnyObject, forKey: Keys.SoundSet)
+            // KHANDAQ (push sounds, 30.11.2026): and into the push extension's record (ChatNotifications.PushMirror).
+            NotificationCenter.default.post(name: .soundSetDidChange, object: nil)
+        }
+    }
+
+    /// KHANDAQ (ideas 1): how fast voice notes play, 1, 1.25, 1.5 or 2 times (VoicePlaybackSpeed); one choice for
     /// the whole app, changed with a tap on the speed of the note that plays.
     var voicePlaybackSpeed: Float {
         get {
-            return (UserDefaults.standard.object(forKey: Keys.VoicePlaybackSpeed) as? NSNumber)?.floatValue ?? 1
+            return (SpaceDefaults.object(forKey: Keys.VoicePlaybackSpeed) as? NSNumber)?.floatValue ?? 1
         }
         set {
             setObject(NSNumber(value: newValue), forKey: Keys.VoicePlaybackSpeed)
+        }
+    }
+
+    /// KHANDAQ (task 7): how fast audio files play, as voice notes do (VoicePlaybackSpeed); one choice for every audio
+    /// file of the app, apart from that of the voice notes.
+    var audioFilePlaybackSpeed: Float {
+        get {
+            return (SpaceDefaults.object(forKey: Keys.AudioFilePlaybackSpeed) as? NSNumber)?.floatValue ?? 1
+        }
+        set {
+            setObject(NSNumber(value: newValue), forKey: Keys.AudioFilePlaybackSpeed)
         }
     }
 
@@ -188,9 +450,11 @@ class UserDefaultsManager {
         }
     }
 
-    /// The person's theme choice. Until they make one, the app follows the system. The old dark
-    /// switch is carried over once: a profile that had it on stays dark, everything else follows the
-    /// system (an "off" switch cannot be told apart from a switch nobody ever touched).
+    /// The theme this phone showed before the appearance moved into each profile (task 16): a profile
+    /// that opens without an appearance of its own takes it, and nothing writes it any more. Until a
+    /// choice was made, the app followed the system. The old dark switch is carried over: on stays
+    /// dark, everything else follows the system (an "off" switch cannot be told apart from a switch
+    /// nobody ever touched).
     var themePreference: ThemePreference {
         get {
             if let raw = stringForKey(Keys.ThemePreference), let value = ThemePreference(rawValue: raw) {
@@ -201,6 +465,13 @@ class UserDefaultsManager {
         set {
             setObject(newValue.rawValue as AnyObject, forKey: Keys.ThemePreference)
         }
+    }
+
+    /// A theme named at launch (`-user-info/theme-preference dark`, the store screenshots): it holds
+    /// for that run over the profile's own, which it does not change.
+    var launchThemePreference: ThemePreference? {
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        return (arguments[Keys.ThemePreference] as? String).flatMap(ThemePreference.init(rawValue:))
     }
 
     var chatListFilterTab: ChatListFilterTab {
@@ -225,10 +496,36 @@ class UserDefaultsManager {
         }
     }
 
+    /// KHANDAQ (wave 1, 30.11.2026): the keys of the chats the person pinned, the one pinned last first (ChatPinsStore).
+    var pinnedChatKeys: [String] {
+        get {
+            return stringArrayForKey(Keys.PinnedChatKeys) ?? []
+        }
+        set {
+            setObject(newValue as AnyObject?, forKey: Keys.PinnedChatKeys)
+        }
+    }
+
+    /// KHANDAQ (wave 1, 30.11.2026): the person unpinned Saved Messages, which stands at the bottom of the list then
+    /// (ChatPinsStore); pinned while it was never set.
+    var savedUnpinned: Bool {
+        get {
+            return boolForKey(Keys.SavedUnpinned, defaultValue: false)
+        }
+        set {
+            setBool(newValue, forKey: Keys.SavedUnpinned)
+        }
+    }
+
     enum AutodownloadImages: String {
         case Never
         case UsingWiFi
         case Always
+
+        /// KHANDAQ (SET-10, docs/LARGE-FILES.md section 2, vectors downloadChoice): a phone's choices from least to
+        /// most, and its default.
+        static let inOrder: [AutodownloadImages] = [.Never, .UsingWiFi, .Always]
+        static let byDefault = AutodownloadImages.Always
     }
 
     var autodownloadImages: AutodownloadImages {
@@ -238,7 +535,7 @@ class UserDefaultsManager {
             // contacts the person accepted: Tox carries a file between friends alone, and AutomationCoordinator
             // looks at nothing else (group files have no sender there). The public Community group gets its
             // own rule in a separate task. Up to 200 MB (AutomationCoordinator); a bigger file waits for a tap.
-            let defaultValue = AutodownloadImages.Always
+            let defaultValue = AutodownloadImages.byDefault
 
             guard let string = stringForKey(Keys.AutodownloadImages) else {
                 return defaultValue
@@ -260,8 +557,60 @@ class UserDefaultsManager {
         }
     }
 
-    func resetUDPEnabled() {
+    /// KHANDAQ (NET-03, NET-04, NET-06): Use UDP, Use IPv6 and Find contacts on the local network as a new profile has
+    /// them.
+    func resetNetworkSwitches() {
         removeObjectForKey(Keys.UDPEnabled)
+        removeObjectForKey(Keys.IPv6Enabled)
+        removeObjectForKey(Keys.LocalDiscoveryEnabled)
+    }
+
+    /// KHANDAQ (task 19C, NET-02): the person's own SOCKS5 proxy, as on Android and the desktop. Off by default; the
+    /// address and the port are kept as typed, and OwnProxy reads them.
+    var ownProxyEnabled: Bool {
+        get {
+            return boolForKey(Keys.OwnProxyEnabled, defaultValue: false)
+        }
+        set {
+            setBool(newValue, forKey: Keys.OwnProxyEnabled)
+        }
+    }
+
+    var ownProxyHost: String {
+        get {
+            return stringForKey(Keys.OwnProxyHost) ?? ""
+        }
+        set {
+            setObject(newValue as AnyObject?, forKey: Keys.OwnProxyHost)
+        }
+    }
+
+    var ownProxyPort: String {
+        get {
+            return stringForKey(Keys.OwnProxyPort) ?? OwnProxy.defaultPort
+        }
+        set {
+            setObject(newValue as AnyObject?, forKey: Keys.OwnProxyPort)
+        }
+    }
+
+    /// KHANDAQ (X-2, docs/PARITY-settings.md "Network"): Proxy type, SOCKS5 or HTTP; SOCKS5 until one is chosen, as every
+    /// proxy kept before was.
+    var ownProxyKind: OwnProxy.Kind {
+        get {
+            return OwnProxy.Kind(rawValue: stringForKey(Keys.OwnProxyType) ?? "") ?? .socks5
+        }
+        set {
+            setObject(newValue.rawValue as AnyObject?, forKey: Keys.OwnProxyType)
+        }
+    }
+
+    /// The proxy of a new profile: off, no address, the usual port, SOCKS5.
+    func resetOwnProxy() {
+        removeObjectForKey(Keys.OwnProxyEnabled)
+        removeObjectForKey(Keys.OwnProxyHost)
+        removeObjectForKey(Keys.OwnProxyPort)
+        removeObjectForKey(Keys.OwnProxyType)
     }
 
     /// KHANDAQ (0.2.57): the first start of 0.2.57 turns automatic downloads on for everyone, once, whatever
@@ -286,42 +635,53 @@ private extension UserDefaultsManager {
         static let DebugMode = "user-info/debug-mode"
         static let DateonmessageMode = "user-info/dateonmessage-mode"
         static let UDPEnabled = "user-info/udp-enabled"
+        static let IPv6Enabled = "user-info/ipv6-enabled"
+        static let LocalDiscoveryEnabled = "user-info/local-discovery-enabled"
+        static let OwnProxyEnabled = "user-info/own-proxy-enabled"
+        static let OwnProxyHost = "user-info/own-proxy-host"
+        static let OwnProxyPort = "user-info/own-proxy-port"
+        static let OwnProxyType = "user-info/own-proxy-type"
         static let ShowNotificationsPreview = "user-info/snow-notification-preview"
+        static let NotificationLevel = "user-info/notification-level"
         static let LongerbgMode = "user-info/longerbg-mode"
         static let AutodownloadImages = "user-info/autodownload-images"
         static let AutoDownloadDefaultApplied = "user-info/auto_download_default_v0257_applied"
         static let GroupShowSystemMessages = "user-info/group-show-system-messages"
+        static let GroupMentionsOnly = "user-info/group-mentions-only"
         static let SendReadReceipts = "user-info/send-read-receipts"
         static let SendTypingIndicator = "user-info/send-typing-indicator"
+        static let ChatSounds = "user-info/chat-sounds"
+        static let BusySound = "user-info/busy-sound"
+        static let HideLivingEmoji = "user-info/hide-living-emoji"
+        static let MirrorVideoMessages = "user-info/mirror-video-messages"
+        static let SoundSet = "user-info/sound-set"
         static let VoicePlaybackSpeed = "user-info/voice-playback-speed"
+        static let AudioFilePlaybackSpeed = "user-info/audio-file-playback-speed"
         static let DarkModeEnabled = "user-info/dark-mode-enabled"
         static let ThemePreference = "user-info/theme-preference"
         static let ChatListFilterTab = "user-info/chat-list-filter-tab"
         static let FavoriteChatKeys = "user-info/favorite-chat-keys"
+        static let PinnedChatKeys = "user-info/pinned-chat-keys"
+        static let SavedUnpinned = "user-info/saved-unpinned"
         static let LoggedOutByUser = "user-info/logged-out-by-user"
     }
 
+    // KHANDAQ (task 18, I8; docs/DESIGN-spaces.md 3.1): every key through SpaceDefaults, which keeps those of the open
+    // second space in its own store and the rest in UserDefaults, as before.
     func setObject(_ object: AnyObject?, forKey key: String) {
-        let defaults = UserDefaults.standard
-        defaults.set(object, forKey:key)
-        defaults.synchronize()
+        SpaceDefaults.set(object, forKey: key)
     }
 
     func stringForKey(_ key: String) -> String? {
-        let defaults = UserDefaults.standard
-        return defaults.string(forKey: key)
+        return SpaceDefaults.string(forKey: key)
     }
 
     func setBool(_ value: Bool, forKey key: String) {
-        let defaults = UserDefaults.standard
-        defaults.set(value, forKey: key)
-        defaults.synchronize()
+        SpaceDefaults.set(value, forKey: key)
     }
 
     func boolForKey(_ key: String, defaultValue: Bool) -> Bool {
-        let defaults = UserDefaults.standard
-
-        if let result = defaults.object(forKey: key) {
+        if let result = SpaceDefaults.object(forKey: key) {
             return (result as AnyObject).boolValue
         }
         else {
@@ -330,27 +690,21 @@ private extension UserDefaultsManager {
     }
 
     func removeObjectForKey(_ key: String) {
-        let defaults = UserDefaults.standard
-        defaults.removeObject(forKey: key)
-        defaults.synchronize()
+        SpaceDefaults.removeObject(forKey: key)
     }
 
     func intForKey(_ key: String, defaultValue: Int) -> Int {
-        let defaults = UserDefaults.standard
-        if defaults.object(forKey: key) != nil {
-            return defaults.integer(forKey: key)
+        if let value = SpaceDefaults.object(forKey: key) {
+            return (value as AnyObject).integerValue ?? defaultValue
         }
         return defaultValue
     }
 
     func setInt(_ value: Int, forKey key: String) {
-        let defaults = UserDefaults.standard
-        defaults.set(value, forKey: key)
-        defaults.synchronize()
+        SpaceDefaults.set(value, forKey: key)
     }
 
     func stringArrayForKey(_ key: String) -> [String]? {
-        let defaults = UserDefaults.standard
-        return defaults.stringArray(forKey: key)
+        return SpaceDefaults.stringArray(forKey: key)
     }
 }

@@ -27,6 +27,7 @@
 #include <QRegularExpression>
 #include <QString>
 
+#include <functional>
 #include <vector>
 
 class Friend;
@@ -65,7 +66,52 @@ struct Message
      * other message, and for a text that came, or was queued, without one.
      */
     QByteArray wireId;
+    /**
+     * KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md section 2.4): when a text of a person says
+     * it was sent, the time of its msgV3 trailer, which the history keeps (text_messages.sent_at);
+     * invalid for any other message, ours too.
+     */
+    QDateTime sentAt;
 };
+
+namespace Air {
+/**
+ * KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md section 2.4): the one moment a message is
+ * dated by: ours when we sent it (sentMs); another's when it says it was sent (sentMs), never later
+ * than it came here (arrivedMs); when it came, for one that says no such time. 0 or less for a
+ * time not known.
+ */
+qint64 shownTimeMs(bool ours, qint64 sentMs, qint64 arrivedMs);
+
+/**
+ * KHANDAQ (20.12.2026, the Linux check of 0.2.115): the times the new entries of one chat are dated
+ * by, each a millisecond of its own. ChatWidget::replyLocalId names an entry by its sender and its
+ * time, so two texts dated within one millisecond had one id, and the end of the one took the reply
+ * to the other. next gives nowMs, or the millisecond after the last stamp while that one is not
+ * earlier than nowMs; a last stamp a second or more ahead of nowMs (a clock set back) is let go, as
+ * MsgV3::sentMsAfter lets one go. Not for use from two threads at once.
+ */
+class EntryStamps
+{
+public:
+    qint64 next(qint64 nowMs);
+    /** next of the clock setClock gave, else of the system's, as a date. */
+    QDateTime nextNow();
+    /** The clock nextNow reads, for the tests; an empty one is the system's. */
+    void setClock(std::function<qint64()> now);
+
+private:
+    qint64 last = 0;
+    std::function<qint64()> clock;
+};
+} // namespace Air
+
+/**
+ * KHANDAQ (inbox #198): the moment of message wherever it is shown (its bubble, the row of the
+ * list of chats) and in the head of a reply to it: when a text of a person says it was sent
+ * (sentAt), never later than its timestamp, when it came; its timestamp for every other message.
+ */
+QDateTime shownTime(const Message& message);
 
 
 class MessageProcessor
@@ -143,4 +189,6 @@ public:
 private:
     bool detectingMentions = false;
     const SharedParams& sharedParams;
+    /** KHANDAQ (20.12.2026): the dates of the texts of this chat, ours and those that came. */
+    Air::EntryStamps stamps;
 };

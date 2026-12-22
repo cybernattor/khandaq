@@ -103,10 +103,10 @@ private extension FriendCardController {
         }
         else {
             avatarModel.avatar = avatarManager.avatarFromString(
-                    friend.nickname,
+                    friend.displayName,
                     diameter: StaticTableAvatarCellModel.Constants.AvatarImageSize)
         }
-        avatarModel.name = friend.nickname
+        avatarModel.name = friend.displayName
         avatarModel.userInteractionEnabled = false
 
         chatButtonsModel.chatButtonHandler = { [unowned self] in
@@ -119,18 +119,21 @@ private extension FriendCardController {
             self.delegate?.friendCardControllerVideoCall(self, toFriend: self.friend)
         }
         chatButtonsModel.chatButtonEnabled = true
-        chatButtonsModel.callButtonEnabled = friend.isConnected
-        chatButtonsModel.videoButtonEnabled = friend.isConnected
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 8): both on for somebody whose presence shows
+        // approximately; a call that cannot go says so after the tap.
+        let callable = OnlineSeenRules.offeredAsOnline(online: friend.isConnected, approximate: OnlineSeenNow.contact(friend))
+        chatButtonsModel.callButtonEnabled = callable
+        chatButtonsModel.videoButtonEnabled = callable
 
         nicknameModel.title = String(localized: "nickname")
-        nicknameModel.value = friend.nickname
+        nicknameModel.value = friend.displayName
         nicknameModel.rightImageType = .arrow
         nicknameModel.didSelectHandler = { [unowned self] _ -> Void in
             self.delegate?.friendCardControllerChangeNickname(self, forFriend: self.friend)
         }
 
         nameModel.title = String(localized: "name")
-        nameModel.value = friend.name
+        nameModel.value = NameDisplay.clean(friend.name)
         nameModel.userInteractionEnabled = false
 
         statusMessageModel.title = String(localized: "status_message")
@@ -141,6 +144,11 @@ private extension FriendCardController {
         publicKeyModel.value = sanitizeAddressInput(friend.publicKey)
         publicKeyModel.userInteractionEnabled = false
         publicKeyModel.canCopyValue = true
+        // KHANDAQ (29.11.2026, DESIGN-contact-ids.md §2): Copy puts what it puts on the contact's screen on an iPhone (the
+        // dossier): their whole ID once it is known, else their key. It put the key the row shows.
+        let copy = AirContactCopy.of(address: friend.address, publicKey: friend.publicKey)
+        publicKeyModel.copyText = copy.text
+        publicKeyModel.copyDone = copy.done
         // KHANDAQ (#iOS): "Tox Capabilities" row removed — internal debug info, not shown to users.
     }
 

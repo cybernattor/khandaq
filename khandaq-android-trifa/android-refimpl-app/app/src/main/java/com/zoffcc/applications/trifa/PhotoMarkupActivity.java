@@ -3,6 +3,7 @@ package com.zoffcc.applications.trifa;
 import org.khandaq.messenger.R;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -24,7 +25,6 @@ import com.bumptech.glide.request.FutureTarget;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -40,9 +40,16 @@ import java.util.concurrent.Executors;
  * what is drawn on it is saved as a new JPEG at the path the send screen gives, in its cache: the photo in the
  * gallery, or wherever it was picked from, is never written. The result has that copy's file URI.
  */
-public class PhotoMarkupActivity extends AppCompatActivity
+public class PhotoMarkupActivity extends KqActivity
 {
     private static final String TAG = "trifa.PhotoMarkupActy";
+
+    /** KHANDAQ (redesign v2, design/DESIGN.md "Media screens"): drawn in the dark side of the theme in force. */
+    @Override
+    protected boolean drawnDark()
+    {
+        return true;
+    }
 
     /** Where the copy goes: a file path of the send screen's cache. The photo is the intent's data. */
     static final String EXTRA_OUTPUT_PATH = "markup_output_path";
@@ -222,26 +229,28 @@ public class PhotoMarkupActivity extends AppCompatActivity
         {
             return;
         }
-        final EditText field = new EditText(this);
+        // A dialog over a media screen is in the app's theme, its field too (design/DESIGN.md).
+        final Context themed = AirUi.appThemed(this);
+        final EditText field = new EditText(themed);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         field.setSingleLine(true);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(MAX_TEXT_CHARS)});
         field.setHint(R.string.photo_markup_text_hint);
         final int pad = Math.round(getResources().getDisplayMetrics().density * 20f);
-        final android.widget.FrameLayout holder = new android.widget.FrameLayout(this);
+        final android.widget.FrameLayout holder = new android.widget.FrameLayout(themed);
         holder.setPadding(pad, pad / 2, pad, 0);
         holder.addView(field);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = new ScreenshotGuard.DialogBuilder(themed)
                 .setTitle(R.string.photo_markup_add_text)
                 .setView(holder)
-                .setPositiveButton(android.R.string.ok, (d, which) -> canvas.addLabel(field.getText().toString()))
+                .setPositiveButton(R.string.error_ok_button, (d, which) -> canvas.addLabel(field.getText().toString()))
                 .setNegativeButton(R.string.cancel, null)
                 .create();
         if (dialog.getWindow() != null)
         {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
         }
-        dialog.show();
+        AirUi.showDialog(themed, dialog, false);
         field.requestFocus();
     }
 

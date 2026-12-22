@@ -17,15 +17,20 @@ class AirGroupModelTests: XCTestCase {
     private let now: TimeInterval = 1_800_000_000
     /// The profiles of the dossier tests, removed after each test.
     private var directories: [URL] = []
+    private var ownNode: AirNetworkState = .connecting
 
     override func setUp() {
         super.setUp()
         savedLanguage = UserDefaults.standard.object(forKey: AppLanguage.storageKey)
         savedAppleLanguages = UserDefaults.standard.object(forKey: "AppleLanguages")
         use("en")
+        // The dossiers count who is online only while our own node is (UX-1, NET-01); the test host has no session.
+        ownNode = AirSelfNetwork.state
+        AirSelfNetwork.update(.direct)
     }
 
     override func tearDown() {
+        AirSelfNetwork.update(ownNode)
         UserDefaults.standard.set(savedLanguage, forKey: AppLanguage.storageKey)
         UserDefaults.standard.set(savedAppleLanguages, forKey: "AppleLanguages")
         AppLanguage.applyAtLaunch()
@@ -50,13 +55,28 @@ class AirGroupModelTests: XCTestCase {
         XCTAssertEqual(AirGroupRoster.sorted(members).map { $0.name },
                        ["Samir", "Amina", "Aisha", "Bilal", "Yusuf", "Zaynab", "Hamza", "Ibrahim"])
 
-        XCTAssertEqual(AirGroupRoster.reachableNow(members).map { $0.name }, ["Aisha", "Bilal", "Ibrahim"],
-                       "everyone online but you, in the order of the dossier")
         XCTAssertEqual(AirGroupRoster.moderators(members).map { $0.name }, ["Amina"], "you are never offered to yourself")
 
         let founderElsewhere = members + [member(9, "Imam Khalid", .founder, online: false, lastSeen: now - 100)]
         XCTAssertEqual(AirGroupRoster.moderators(founderElsewhere).map { $0.name }, ["Imam Khalid", "Amina"],
                        "the founder is among the ones in charge")
+    }
+
+    /// KHANDAQ (inbox #105, docs/MEMBERS.md "The list"): when this device saw a member online says nothing of the ones
+    /// online now, who go by name; two of one name, role and presence go by key, whatever their peer ids.
+    func testMembersOnlineGoByNameAndTheSameNameByKey() {
+        let now = Date().timeIntervalSince1970
+        let online = [
+            member(1, "Zaid", .user, online: true, lastSeen: now - 10),
+            member(2, "Adam", .user, online: true, lastSeen: now - 5_000),
+        ]
+        XCTAssertEqual(AirGroupRoster.sorted(online).map { $0.name }, ["Adam", "Zaid"])
+
+        let twins = [
+            member(3, "Isa", .user, lastSeen: now - 60, key: key(2)),
+            member(4, "Isa", .user, lastSeen: now - 60, key: key(1)),
+        ]
+        XCTAssertEqual(AirGroupRoster.sorted(twins).map { $0.peerId }, [4, 3])
     }
 
     func testSearchByNameIgnoresCaseAndDiacritics() {
@@ -79,6 +99,150 @@ class AirGroupModelTests: XCTestCase {
         XCTAssertEqual(AirGroupRoster.statusLine(for: member(2, "Хамза", .user, online: false, lastSeen: 0), now: now), "участник, не в сети")
     }
 
+    /// KHANDAQ (redesign v2, C06): the kit's member row: the tile of a row 14 in, the name, the presence alone under it
+    /// (online in the live colour) and the role at the end; VoiceOver hears the whole status line as before.
+    func testTheMemberRowHasTheRoleAtItsEnd() throws {
+        let amina = member(1, "Amina", .moderator, online: true)
+        let row = AirGroupMemberRow(member: amina, status: AirGroupRoster.statusLine(for: amina, now: now),
+                                    presence: AirGroupRoster.presenceLine(for: amina, now: now), opens: true)
+        row.frame = CGRect(x: 0, y: 0, width: 358, height: 66)
+        row.layoutIfNeeded()
+        let labels = subviews(of: row).compactMap { $0 as? UILabel }.filter { !$0.isHidden }
+        let role = try XCTUnwrap(labels.first { $0.accessibilityIdentifier == "air.group.member.role" })
+        XCTAssertEqual(role.text, "Moderator")
+        let presence = try XCTUnwrap(labels.first { $0.text == "online" })
+        XCTAssertEqual(presence.textColor, KQColor.live)
+        let name = try XCTUnwrap(labels.first { $0.text == "Amina" })
+        XCTAssertGreaterThan(role.convert(role.bounds, to: row).minX, name.convert(name.bounds, to: row).maxX,
+                             "the role stands after the name")
+        let tile = try XCTUnwrap(subviews(of: row).first { $0 is AirTileView })
+        XCTAssertEqual(tile.bounds.size, CGSize(width: KQSize.tileRow, height: KQSize.tileRow))
+        XCTAssertEqual(tile.convert(tile.bounds, to: row).minX, KQSpacing.rowInline, accuracy: 0.5)
+        XCTAssertEqual(row.accessibilityLabel, "Amina")
+        XCTAssertEqual(row.accessibilityValue, "moderator, online")
+
+        let hamza = member(2, "Hamza", .user, online: false, lastSeen: now - 25 * 60)
+        row.update(member: hamza, status: AirGroupRoster.statusLine(for: hamza, now: now),
+                   presence: AirGroupRoster.presenceLine(for: hamza, now: now))
+        XCTAssertEqual(role.text, "Member")
+        XCTAssertEqual(presence.text, "offline for 25 minutes")
+        XCTAssertEqual(presence.textColor, KQColor.ink2)
+    }
+
+    /// KHANDAQ (redesign v2, C06): the round mark of an invitation row is a circle in any frame (the square of its shorter
+    /// side in the middle), never an ellipse; the row gives it a square of the icon's side.
+    func testTheRoundMarkIsACircleInAnyFrame() {
+        XCTAssertEqual(AirRoundMark.circle(in: CGRect(x: 0, y: 0, width: 20, height: 20)), CGRect(x: 0, y: 0, width: 20, height: 20))
+        XCTAssertEqual(AirRoundMark.circle(in: CGRect(x: 0, y: 0, width: 30, height: 20)), CGRect(x: 5, y: 0, width: 20, height: 20))
+        XCTAssertEqual(AirRoundMark.circle(in: CGRect(x: 0, y: 0, width: 20, height: 26)), CGRect(x: 0, y: 3, width: 20, height: 20))
+
+        let candidate = AirInviteCandidate(friendNumber: 1, publicKey: key(1), name: "Amina", isOnline: true, isMember: false)
+        let row = AirInviteRow(candidate: candidate)
+        row.frame = CGRect(x: 0, y: 0, width: 358, height: 66)
+        row.layoutIfNeeded()
+        let mark = subviews(of: row).compactMap { $0 as? AirRoundMark }.first
+        XCTAssertEqual(mark?.bounds.size, CGSize(width: KQSize.icon, height: KQSize.icon))
+        row.isSelected = true
+        XCTAssertEqual(mark?.isOn, true)
+    }
+
+    /// KHANDAQ (20.12.2026, main): the round mark on (a chat marked in the forward picker, a group a file goes to, a
+    /// contact to invite) is the check of a choice of the list and of Select: a disc of switch-on under a white check
+    /// (fixed-white, 4.5:1 on switch-on in every palette), in the light theme and the dark one. In the dark one it was
+    /// the accent, pale, under its dark label colour (on-accent).
+    func testTheRoundMarkOnIsSwitchOnUnderAWhiteCheck() throws {
+        /// The colour, 8 bits a channel in sRGB.
+        func channels(_ color: UIColor) -> [Int] {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            return [red, green, blue, alpha].map { Int(($0 * 255).rounded()) }
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let side = KQSize.icon
+            let mark = AirRoundMark(frame: CGRect(x: 0, y: 0, width: side, height: side))
+            mark.isOn = true
+            mark.layoutIfNeeded()
+            let check = try XCTUnwrap(subviews(of: mark).compactMap { $0 as? UIImageView }.first,
+                                      "the mark has no check")
+            XCTAssertFalse(check.isHidden, "style \(style.rawValue): the mark on shows no check")
+            XCTAssertEqual(channels(check.tintColor.resolvedColor(with: traits)),
+                           channels(KQColor.fixedWhite.resolvedColor(with: traits)),
+                           "style \(style.rawValue): the check is not white")
+
+            // The disc as the mark draws it in these traits (its check, a view of its own, is not in it), read in the
+            // middle: one pixel drawn at one pixel a point.
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.preferredRange = .standard
+            let drawn = UIGraphicsImageRenderer(bounds: mark.bounds, format: format).image { _ in
+                traits.performAsCurrent {
+                    mark.draw(mark.bounds)
+                }
+            }
+            let picture = try XCTUnwrap(drawn.cgImage, "the disc was not drawn")
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let read = pixel.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                              bytesPerRow: 4, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                    return false
+                }
+                let middle = CGFloat(picture.width / 2)
+                context.draw(picture, in: CGRect(x: -middle, y: -CGFloat(picture.height / 2),
+                                                 width: CGFloat(picture.width), height: CGFloat(picture.height)))
+                return true
+            }
+            XCTAssertTrue(read, "the disc was not read")
+            let wanted = channels(KQColor.switchOn.resolvedColor(with: traits))
+            let found = pixel.map { Int($0) }
+            for (index, (got, want)) in zip(found, wanted).enumerated() {
+                XCTAssertEqual(Double(got), Double(want), accuracy: 1,
+                               "style \(style.rawValue): the disc is \(pixel), not \(wanted), channel \(index)")
+            }
+        }
+    }
+
+    /// The sheet of a member's row in the dossier offers each item of rule 2 once, then Cancel; the UI walks found two
+    /// "Write privately" and two "Make moderator" in it (17.12), the words of one action the system showed twice: the
+    /// sheet adds every action once, by its own identifier. An observer gets no Write privately (toxcore refuses an
+    /// observer's private message).
+    func testTheSheetOfAMemberOffersEachItemOnce() throws {
+        for role in [OCTToxGroupRole.founder, .observer] {
+            let groups = OCTSubmanagerGroupsMock()
+            let world = try dossierWorld(privacy: .public, role: role, groups: groups)
+            try addMember(1, to: world)
+            // A member, not the founder a new peer row holds (role 0). The row is of the classes `appClass` gives: `as?
+            // OCTGroupPeer` asks the test bundle's copy of objcTox alone, and while the runtime names the app's copy the
+            // role stayed the founder's.
+            let realm: RLMRealm = world.realmManager.realm
+            let peers = try appClass("OCTGroupPeer", as: OCTGroupPeer.Type.self).objects(in: realm, with: NSPredicate(format: "peerId == 1"))
+            let peer = unsafeBitCast(try XCTUnwrap(peers.firstObject(), "no row of peer 1"), to: OCTGroupPeer.self)
+            realm.beginWriteTransaction()
+            peer.peerRole = Int32(OCTToxGroupRole.user.rawValue)
+            try realm.commitWriteTransaction()
+            let host = try KeyWindowHost(world.members)
+            defer {
+                world.members.presentedViewController?.dismiss(animated: false, completion: nil)
+                host.close()
+            }
+            world.members.viewWillAppear(false)
+            world.members.view.layoutIfNeeded()
+            let row = try XCTUnwrap(memberRowsByName(world.members)[memberName(1)], "no row of \(memberName(1))")
+            row.sendActions(for: .touchUpInside)
+            runMainQueue()
+            let sheet = try XCTUnwrap(world.members.presentedViewController as? UIAlertController, "the row opened no sheet")
+            let titles = sheet.actions.map { $0.title ?? "" }
+            XCTAssertEqual(titles.count, Set(titles).count, "an item twice in the sheet: \(titles), role \(role.rawValue)")
+            let identifiers = sheet.actions.compactMap { $0.accessibilityIdentifier }
+            XCTAssertEqual(identifiers.count, Set(identifiers).count, "\(identifiers)")
+            XCTAssertEqual(titles.last, String(localized: "alert_cancel"))
+            let write = String(localized: "air_group_write_privately")
+            XCTAssertEqual(titles.filter { $0 == write }.count, role == .observer ? 0 : 1, "role \(role.rawValue)")
+        }
+    }
+
     func testToneFollowsTheGroupKeyWhenKnown() {
         XCTAssertEqual(member(1, "Amina", .user, key: "ABC").toneKey, "ABC")
         XCTAssertEqual(member(1, "Amina", .user).toneKey, "Amina")
@@ -86,52 +250,96 @@ class AirGroupModelTests: XCTestCase {
 
     // MARK: - Who gets it now
 
-    /// In a real group toxcore gives you peer id 0, and the strip "Get it now" named you instead of the
-    /// others (found on the App Review path, stage 5); the demo world gives you 900.
+    /// In a real group toxcore gives you peer id 0, and the strip of who got a message, since removed (task 17),
+    /// named you instead of the others (found on the App Review path, stage 5); the demo world gives you 900.
     func testYouAreTheFirstPeerOfARealGroup() {
         XCTAssertTrue(AirGroupMembers.isSelfPeer(0, selfPeerId: 0, groupNumber: 0))
         XCTAssertFalse(AirGroupMembers.isSelfPeer(1, selfPeerId: 0, groupNumber: 0))
         XCTAssertTrue(AirGroupMembers.isSelfPeer(900, selfPeerId: 900, groupNumber: 3))
         XCTAssertFalse(AirGroupMembers.isSelfPeer(0, selfPeerId: 0, groupNumber: -1), "a chat without a group number has no you")
-
-        let members = [member(0, "Samir", .user, online: true, isSelf: AirGroupMembers.isSelfPeer(0, selfPeerId: 0, groupNumber: 0)),
-                       member(1, "Khandaq Demo", .founder, online: true,
-                              isSelf: AirGroupMembers.isSelfPeer(1, selfPeerId: 0, groupNumber: 0))]
-        XCTAssertEqual(AirGroupRoster.reachableNow(members).map { $0.name }, ["Khandaq Demo"])
     }
 
+    /// Task 19A: "9 members, 4 online", no "now"; while someone gets a message nothing is said under the field (the
+    /// dossier says who gets it now).
     func testHeaderAndHintCountTheMembersAndTheOnesOnline() {
         // The plan's group: 9 members with you, 4 others online. A message is for the 8 others.
         let reach = AirGroupReach(peerCount: 9, knownMembers: 9, online: 4, connected: true)
         XCTAssertEqual(reach.total, 9)
         XCTAssertEqual(reach.recipients, 8)
-        XCTAssertEqual(reach.headerText, "9 members, 4 online now")
-        XCTAssertEqual(reach.hint, AirComposeHint(text: "4 of 8 get it now, the rest when they come online", dot: .live))
-        XCTAssertEqual(AirGroupReach(peerCount: 9, knownMembers: 9, online: 1, connected: true).hint.text,
-                       "1 of 8 gets it now, the rest when they come online")
+        XCTAssertEqual(reach.headerText, "9 members, 4 online")
+        XCTAssertEqual(reach.hintKind, .some(4, of: 8))
+        XCTAssertEqual(reach.hint, AirComposeHint.none)
+        XCTAssertEqual(AirGroupReach(peerCount: 9, knownMembers: 9, online: 1, connected: true).hint.text, "")
 
         use("ru")
-        XCTAssertEqual(reach.headerText, "9 участников, 4 в сети сейчас")
-        XCTAssertEqual(reach.hint.text, "Сразу получат 4 из 8, остальные, когда появятся в сети")
+        XCTAssertEqual(reach.headerText, "9 участников, 4 в сети")
         let large = AirGroupReach(peerCount: 31, knownMembers: 31, online: 21, connected: true)
-        XCTAssertEqual(large.headerText, "31 участник, 21 в сети сейчас")
-        XCTAssertEqual(large.hint.text, "Сразу получит 21 из 30, остальные, когда появятся в сети")
-        XCTAssertEqual(AirGroupReach(peerCount: 3, knownMembers: 3, online: 1, connected: true).headerText, "3 участника, 1 в сети сейчас")
+        XCTAssertEqual(large.headerText, "31 участник, 21 в сети")
+        XCTAssertEqual(AirGroupReach(peerCount: 3, knownMembers: 3, online: 1, connected: true).headerText, "3 участника, 1 в сети")
+    }
+
+    /// KHANDAQ (UX-1, NET-01): while our own node is not online nothing of the members' presence is known, though toxcore
+    /// still counts the group connected and four of them online: the line under the header says the state of our node in
+    /// the words of the Network screen, with no count; nobody is online, the group counts as not connected, and the hint
+    /// and the note over the members speak of our node. Online again, the numbers are back at once.
+    func testOurOwnNodeNotOnlineTakesTheNumbersOfTheHeader() {
+        let titles: [(AirNetworkState, String)] = [(.offline, "No network"),
+                                                   (.connecting, "Connecting"),
+                                                   (.restricted, "No connection through this internet")]
+        for (own, title) in titles {
+            for isPublic in [false, true] {
+                let reach = AirGroupReach(peerCount: 9, knownMembers: 9, online: 4, connected: true, isPublic: isPublic, ownNode: own)
+                XCTAssertEqual(reach.header, .ownNode(own))
+                XCTAssertEqual(reach.headerText, title, "\(own), public \(isPublic)")
+                XCTAssertEqual(reach.online, 0)
+                XCTAssertFalse(reach.connected)
+                XCTAssertEqual(reach.hint, AirComposeHint.ownNode(own))
+                XCTAssertEqual(reach.noteText, AirComposeHint.ownNode(own)?.text)
+            }
+        }
+        for own in [AirNetworkState.direct, .relay] {
+            let reach = AirGroupReach(peerCount: 9, knownMembers: 9, online: 4, connected: true, ownNode: own)
+            XCTAssertEqual(reach.headerText, "9 members, 4 online")
+            XCTAssertEqual(reach.hint.text, "")
+        }
+
+        use("ru")
+        XCTAssertEqual(AirGroupReach(peerCount: 9, knownMembers: 9, online: 4, connected: true, ownNode: .offline).headerText, "Нет сети")
+    }
+
+    /// KHANDAQ (UX-1, NET-01): the members while our own node is not online: nobody is online, you neither, and nobody gets
+    /// a message now; who they are and when this device last saw them stay.
+    func testOurOwnNodeNotOnlineLeavesNoMemberOnline() {
+        let you = member(0, "AZ iOS", .founder, online: true, isSelf: true, key: key(1))
+        let live = [member(1, "Amina", .user, online: true, lastSeen: 1_800_000_000, key: key(2)),
+                    member(2, "Bilal", .moderator, online: true, key: key(3))]
+        let off = AirGroupMemberCounts.make(isPublic: false, connected: true, now: 1_800_000_100, you: you, live: live, known: [],
+                                            peerCount: 3, ownNode: .connecting)
+        XCTAssertEqual(off.members.map { $0.name }.sorted(), ["AZ iOS", "Amina", "Bilal"])
+        XCTAssertEqual(off.members.filter { $0.isOnline }.map { $0.name }, [])
+        XCTAssertEqual(off.reach.headerText, "Connecting")
+        XCTAssertEqual(off.members.first { $0.name == "Amina" }?.lastSeen, 1_800_000_000)
+
+        let on = AirGroupMemberCounts.make(isPublic: false, connected: true, now: 1_800_000_100, you: you, live: live, known: [],
+                                           peerCount: 3, ownNode: .direct)
+        XCTAssertEqual(on.members.filter { $0.isOnline }.map { $0.name }.sorted(), ["AZ iOS", "Amina", "Bilal"])
+        XCTAssertEqual(on.reach.headerText, "3 members, 2 online")
     }
 
     func testEveryoneOnlineNobodyOnlineAloneAndNotConnected() {
-        XCTAssertEqual(AirGroupReach(peerCount: 5, knownMembers: 5, online: 4, connected: true).hint,
-                       AirComposeHint(text: "All 4 get it now: everyone is online", dot: .live))
-        XCTAssertEqual(AirGroupReach(peerCount: 2, knownMembers: 2, online: 1, connected: true).hint,
-                       AirComposeHint(text: "The other member is online and gets it now", dot: .live))
+        // Everyone gets it now: nothing to say under the field (task 19A); the kinds stay for the dossier.
+        XCTAssertEqual(AirGroupReach(peerCount: 5, knownMembers: 5, online: 4, connected: true).hintKind, .all(4))
+        XCTAssertEqual(AirGroupReach(peerCount: 5, knownMembers: 5, online: 4, connected: true).hint, AirComposeHint.none)
+        XCTAssertEqual(AirGroupReach(peerCount: 2, knownMembers: 2, online: 1, connected: true).hintKind, .oneOther)
+        XCTAssertEqual(AirGroupReach(peerCount: 2, knownMembers: 2, online: 1, connected: true).hint, AirComposeHint.none)
 
         let nobody = AirGroupReach(peerCount: 9, knownMembers: 9, online: 0, connected: true)
-        XCTAssertEqual(nobody.headerText, "9 members, only you online now")
+        XCTAssertEqual(nobody.headerText, "9 members, only you online")
         XCTAssertEqual(nobody.hint.dot, .transit)
         XCTAssertEqual(nobody.hint.text, "Nobody is online: members get it when they come online")
 
         let alone = AirGroupReach(peerCount: 1, knownMembers: 1, online: 0, connected: true)
-        XCTAssertEqual(alone.headerText, "1 member, only you online now")
+        XCTAssertEqual(alone.headerText, "1 member, only you online")
         XCTAssertEqual(alone.hint, AirComposeHint(text: "Only you are in the group so far: invite people from the group dossier", dot: .none))
 
         let offline = AirGroupReach(peerCount: 9, knownMembers: 9, online: 4, connected: false)
@@ -140,13 +348,9 @@ class AirGroupModelTests: XCTestCase {
         XCTAssertEqual(offline.hint.dot, .transit)
 
         use("ru")
-        XCTAssertEqual(alone.headerText, "1 участник, сейчас в сети только вы",
+        XCTAssertEqual(alone.headerText, "1 участник, в сети только вы",
                        "you are online in a group you are alone in, so the header must not say nobody is")
-        XCTAssertEqual(nobody.headerText, "9 участников, сейчас в сети только вы")
-        XCTAssertEqual(AirGroupReach(peerCount: 22, knownMembers: 22, online: 21, connected: true).hint.text,
-                       "Сразу получат все 21: все в сети", "21 is a plural form of one in Russian, not one other member")
-        XCTAssertEqual(AirGroupReach(peerCount: 2, knownMembers: 2, online: 1, connected: true).hint.text,
-                       "Второй участник в сети и получит сразу")
+        XCTAssertEqual(nobody.headerText, "9 участников, в сети только вы")
     }
 
     func testCountsNeverContradictEachOther() {
@@ -157,7 +361,7 @@ class AirGroupModelTests: XCTestCase {
         // More online than there are others: capped, so "5 of 3" cannot happen.
         let capped = AirGroupReach(peerCount: 4, knownMembers: 4, online: 9, connected: true)
         XCTAssertEqual(capped.online, 3)
-        XCTAssertEqual(capped.hint.text, "All 3 get it now: everyone is online")
+        XCTAssertEqual(capped.hintKind, .all(3))
         XCTAssertEqual(AirGroupReach(peerCount: 4, knownMembers: 4, online: -2, connected: true).online, 0)
     }
 
@@ -183,6 +387,127 @@ class AirGroupModelTests: XCTestCase {
         use("ru")
         XCTAssertEqual(AirGroupComposeRight.observer.readOnlyText, "Только чтение. Вы наблюдатель: право писать может дать модератор.")
         XCTAssertEqual(AirGroupComposeRight.moderatorsOnly.askTitle, "Написать модератору")
+    }
+
+    /// GRP-05 (02.12.2026): "Your role" of a member where only the moderators and the founder write, or only the
+    /// founder, is the bar in place of the field, never "You write in the group"; a member where everyone writes, the
+    /// founder, a moderator and an observer keep their sentences whoever writes. In every language of the app.
+    func testYourRoleSaysWhoWritesInTheWordsOfTheBar() {
+        let voices: [OCTToxGroupVoiceState] = [.all, .moderator, .founder]
+        XCTAssertEqual(AirGroupRoles.explanation(.user, voiceState: .moderator),
+                       "Read only. Here only the moderators and the founder write.")
+        XCTAssertEqual(AirGroupRoles.explanation(.user, voiceState: .founder),
+                       "Read only. Here only the founder writes.")
+        XCTAssertEqual(AirGroupRoles.explanation(.user, voiceState: .all),
+                       "You are a member. You write in the group; the founder and the moderators manage it.")
+        for voice in voices {
+            XCTAssertEqual(AirGroupRoles.explanation(.founder, voiceState: voice),
+                           "You founded the group. You manage its members, moderators and settings.")
+            XCTAssertEqual(AirGroupRoles.explanation(.observer, voiceState: voice),
+                           "You are an observer. You read the group but cannot write; "
+                               + "a moderator can give you the right to write.")
+        }
+
+        for language in ["en", "ru", "ar", "zh"] {
+            use(language)
+            let member = String(localized: "air_group_you_user")
+            XCTAssertEqual(AirGroupRoles.explanation(.user, voiceState: .moderator),
+                           String(localized: "air_group_read_only_moderators"), language)
+            XCTAssertEqual(AirGroupRoles.explanation(.user, voiceState: .moderator),
+                           AirGroupComposeRight.moderatorsOnly.readOnlyText, language)
+            XCTAssertEqual(AirGroupRoles.explanation(.user, voiceState: .founder),
+                           AirGroupComposeRight.founderOnly.readOnlyText, language)
+            XCTAssertNotEqual(AirGroupRoles.explanation(.user, voiceState: .founder), member, language)
+            XCTAssertEqual(AirGroupRoles.explanation(.user, voiceState: .all), member, language)
+            for voice in voices {
+                XCTAssertEqual(AirGroupRoles.explanation(.founder, voiceState: voice),
+                               String(localized: "air_group_you_founder"), "\(language) \(voice.rawValue)")
+                // Where only the founder writes, the bar of a moderator reads only; their role does not.
+                XCTAssertEqual(AirGroupRoles.explanation(.moderator, voiceState: voice),
+                               String(localized: "air_group_you_moderator"), "\(language) \(voice.rawValue)")
+                XCTAssertEqual(AirGroupRoles.explanation(.observer, voiceState: voice),
+                               String(localized: "air_group_you_observer"), "\(language) \(voice.rawValue)")
+            }
+        }
+    }
+
+    /// The dossier asks who writes in the group for the line of your role, as the bar of the chat does.
+    func testTheDossierSaysYourRoleByWhoWritesInTheGroup() throws {
+        let cases: [(OCTToxGroupRole, OCTToxGroupVoiceState, String)] = [
+            (.user, .all, "You are a member. You write in the group; the founder and the moderators manage it."),
+            (.user, .moderator, "Read only. Here only the moderators and the founder write."),
+            (.user, .founder, "Read only. Here only the founder writes."),
+            (.founder, .founder, "You founded the group. You manage its members, moderators and settings."),
+            (.moderator, .founder, String(localized: "air_group_you_moderator")),
+            (.observer, .moderator,
+             "You are an observer. You read the group but cannot write; a moderator can give you the right to write."),
+        ]
+        for (role, voice, line) in cases {
+            let world = try dossierWorld(privacy: .public, role: role)
+            let realm: RLMRealm = world.realmManager.realm
+            realm.beginWriteTransaction()
+            world.chat.groupVoiceState = Int32(voice.rawValue)
+            try realm.commitWriteTransaction()
+            world.dossier.loadViewIfNeeded()
+            XCTAssertEqual((view(in: world.dossier, "air.group.dossier.role") as? UILabel)?.text, line,
+                           "role \(role.rawValue), voice \(voice.rawValue)")
+        }
+    }
+
+    /// Who writes may change while the dossier is open: the founder switches it in the group settings or on another
+    /// device, and objcTox stores it from toxcore. The line of your role and the heading of the members follow the
+    /// store within three seconds, without the dossier being opened again, as on Android. A group open by invitation:
+    /// the heading of a public group names the members this device has seen whoever writes (docs/MEMBERS.md, #105).
+    func testTheDossierFollowsWhoWritesAsTheProfileStoresIt() throws {
+        let world = try dossierWorld(privacy: .private, role: .user)
+        world.dossier.loadViewIfNeeded()
+        world.members.loadViewIfNeeded()
+        let role = { (self.view(in: world.dossier, "air.group.dossier.role") as? UILabel)?.text }
+        let heading = { (self.view(in: world.members, "air.group.dossier.membersHeading") as? UILabel)?.text }
+        let writes = "You are a member. You write in the group; the founder and the moderators manage it."
+        XCTAssertEqual(role(), writes)
+        XCTAssertEqual(heading(), "Who gets a message now")
+
+        let steps: [(OCTToxGroupVoiceState, String, String)] = [
+            (.founder, "Read only. Here only the founder writes.", "Members"),
+            (.moderator, "Read only. Here only the moderators and the founder write.", "Members"),
+            (.all, writes, "Who gets a message now"),
+        ]
+        let realm: RLMRealm = world.realmManager.realm
+        for (voice, line, title) in steps {
+            // As objcTox stores it from the voice state callback of toxcore.
+            realm.beginWriteTransaction()
+            world.chat.groupVoiceState = Int32(voice.rawValue)
+            try realm.commitWriteTransaction()
+
+            let followed = expectation(description: "the line of your role says who writes: \(voice.rawValue)")
+            pollUntil({ role() == line }) {
+                followed.fulfill()
+            }
+            wait(for: [followed], timeout: 3)
+            XCTAssertEqual(role(), line, "voice \(voice.rawValue)")
+            XCTAssertEqual(heading(), title, "voice \(voice.rawValue)")
+        }
+    }
+
+    /// KHANDAQ (UX-1, NET-01): while our own node is not online nobody gets a message now, and the list of an invite-only
+    /// group is headed as the members, to whoever may write too, as on every client (docs/MEMBERS.md). The open dossier
+    /// follows our node.
+    func testWithOurNodeNotOnlineTheDossierHeadsItsListAsTheMembers() throws {
+        let world = try dossierWorld(privacy: .private, role: .user)
+        world.members.loadViewIfNeeded()
+        let heading = { (self.view(in: world.members, "air.group.dossier.membersHeading") as? UILabel)?.text }
+        XCTAssertEqual(heading(), "Who gets a message now")
+        for state in [AirNetworkState.offline, .connecting, .restricted, .relay] {
+            AirSelfNetwork.update(state)
+            let title = state.isOnline ? "Who gets a message now" : "Members"
+            // A wait of its own, which ends: what does not come leaves nothing polling after the test.
+            let deadline = Date(timeIntervalSinceNow: 3)
+            while heading() != title, Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+            XCTAssertEqual(heading(), title, "our node \(state)")
+        }
     }
 
     /// toxcore refuses an observer's private messages (gc_send_private_message returns -5 while your role
@@ -263,6 +588,17 @@ class AirGroupModelTests: XCTestCase {
         }
     }
 
+    /// KHANDAQ (redesign v2, C06): the bar stands on the composer's surface with no rule over it, as the kit draws no
+    /// rule over the composer (Android 900a682da).
+    func testTheReadOnlyBarStandsOnTheComposersSurfaceWithoutARule() {
+        let bar = AirGroupReadOnlyBar(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
+        bar.configure(text: "Only moderators write here.", askTitle: "Write to a moderator", canAsk: true)
+        bar.layoutIfNeeded()
+        XCTAssertEqual(bar.backgroundColor, KQColor.surface)
+        let rules = subviews(of: bar).filter { $0.backgroundColor == KQColor.line }
+        XCTAssertEqual(rules, [], "a rule over the bar")
+    }
+
     // MARK: - Roles
 
     func testFounderAndModeratorsChangeRolesWithinTheirRights() {
@@ -292,19 +628,20 @@ class AirGroupModelTests: XCTestCase {
 
     func testEveryChangeIsAskedInOneSentenceAndToldOnceDone() {
         let ask = AirGroupMemberAction.makeModerator.confirmation(name: "Amina")
-        XCTAssertEqual(ask.title, "Make Amina a moderator?")
+        XCTAssertEqual(ask.title, "Make \u{2068}Amina\u{2069} a moderator?")
         XCTAssertEqual(ask.message, "A moderator makes members observers and back and can remove them.")
-        XCTAssertEqual(AirGroupMemberAction.makeModerator.doneText(name: "Amina"), "Amina is a moderator now")
-        XCTAssertEqual(AirGroupMemberAction.kick.confirmation(name: "Omar").title, "Remove Omar from the group?")
-        XCTAssertEqual(AirGroupMemberAction.kick.doneText(name: "Omar"), "Omar is no longer in the group")
+        XCTAssertEqual(AirGroupMemberAction.makeModerator.doneText(name: "Amina"), "\u{2068}Amina\u{2069} is a moderator now")
+        XCTAssertEqual(AirGroupMemberAction.kick.confirmation(name: "Omar").title, "Remove \u{2068}Omar\u{2069} from the group?")
+        XCTAssertEqual(AirGroupMemberAction.kick.doneText(name: "Omar"), "\u{2068}Omar\u{2069} is no longer in the group")
         XCTAssertEqual(AirGroupMemberAction.makeObserver.role, .observer)
         XCTAssertNil(AirGroupMemberAction.kick.role)
 
         use("ru")
-        // The name stays as it is written, so it opens the question instead of taking a case ending.
-        XCTAssertEqual(AirGroupMemberAction.makeObserver.confirmation(name: "Амина").title, "Амина: сделать наблюдателем?")
-        XCTAssertEqual(AirGroupMemberAction.makeUser.doneText(name: "Омар"), "Омар теперь участник")
-        XCTAssertEqual(AirGroupRoles.explanation(.observer), "Вы наблюдатель: читаете группу, но писать не можете. Право писать может дать модератор.")
+        // The name stays as it is written, so it opens the question instead of taking a case ending. KHANDAQ (names,
+        // docs/NAMES.md §6.2): isolated (FSI ... PDI), so a name in another direction cannot turn the sentence.
+        XCTAssertEqual(AirGroupMemberAction.makeObserver.confirmation(name: "Амина").title, "\u{2068}Амина\u{2069}: сделать наблюдателем?")
+        XCTAssertEqual(AirGroupMemberAction.makeUser.doneText(name: "Омар"), "\u{2068}Омар\u{2069} теперь участник")
+        XCTAssertEqual(AirGroupRoles.explanation(.observer, voiceState: .all), "Вы наблюдатель: читаете группу, но писать не можете. Право писать может дать модератор.")
     }
 
     // MARK: - Invitations
@@ -466,6 +803,189 @@ class AirGroupModelTests: XCTestCase {
         XCTAssertTrue(store.outgoingInvites.isEmpty)
     }
 
+    // MARK: - Who is in the group already (29.11.2026, inbox #70)
+
+    /// DESIGN-group-invite-members.md §3: a contact's own key is never a member's, so it marks nobody. A contact is in the
+    /// group when the key they said is theirs there (packet 162) is the key of a member the dossier lists, online or kept
+    /// by key, or when the group exchange links a listed member to them; such a row is shown with its note and cannot be
+    /// chosen. Once that member is not listed (they left), the contact can be invited again.
+    func testAContactWhoseKeptKeyIsListedIsInTheGroupAndCannotBeChosen() throws {
+        let groups = ExchangeGroups()
+        let world = try dossierWorld(privacy: .private, role: .founder, groups: groups)
+        try addMember(1, name: "Amina in the group", to: world)
+        try addMember(2, name: "Bilal in the group", to: world)
+        try addMember(4, name: "Dana in the group", to: world)
+        try addContact(key(1), number: 11, name: "Amina", online: true, to: world)
+        try addContact(key(2), number: 12, name: "Bilal", online: false, to: world)
+        try addContact(key(3), number: 13, name: "Chen", online: true, to: world)
+        // A contact whose own key is the key of member 04: before, the only way to be marked.
+        try addContact(memberKey(4), number: 14, name: "Dana", online: true, to: world)
+        let store = AirLocalStore()
+        XCTAssertTrue(store.keepInviteMember(friendKey: key(1), groupKey: DossierWorld.key, memberKey: memberKey(1)))
+
+        var list = inviteCandidates(world, groups: groups, store: store)
+        XCTAssertEqual(list["Amina"]?.isMember, true)
+        XCTAssertEqual(list["Amina"]?.canInvite, false, "a member can be chosen")
+        XCTAssertEqual(list["Amina"].flatMap { AirInviteList.note(for: $0) }, String(localized: "air_invite_already_member"))
+        XCTAssertEqual(list["Bilal"]?.canInvite, true, "nothing said which member Bilal is")
+        XCTAssertEqual(list["Chen"]?.canInvite, true)
+        XCTAssertEqual(list["Dana"]?.canInvite, true, "a contact was taken for the member with their own key")
+        XCTAssertEqual(AirInviteList.arranged(Array(list.values), query: "").map { $0.name }, ["Chen", "Dana", "Bilal", "Amina"],
+                       "the rows that can be chosen come first")
+
+        // The group exchange links member 02 to Bilal: he is in it too.
+        groups.links[memberKey(2).uppercased()] = key(2)
+        list = inviteCandidates(world, groups: groups, store: store)
+        XCTAssertEqual(list["Bilal"]?.canInvite, false)
+
+        // Amina is offline, and toxcore lists her no more: this device keeps her by key (inbox #50), she is still in.
+        try unlistMember(1, in: world)
+        XCTAssertEqual(inviteCandidates(world, groups: groups, store: store)["Amina"]?.canInvite, false)
+
+        // She left: not listed any more, she can be invited again.
+        try unlistMember(1, in: world, leaving: true)
+        list = inviteCandidates(world, groups: groups, store: store)
+        XCTAssertEqual(list["Amina"]?.isMember, false)
+        XCTAssertEqual(list["Amina"]?.canInvite, true)
+        XCTAssertNil(list["Amina"].flatMap { AirInviteList.note(for: $0) })
+
+        // Nobody is in a group not made yet ("New group").
+        let realm: RLMRealm = world.realmManager.realm
+        XCTAssertTrue(AirInviteCandidates.load(from: OCTSubmanagerObjectsMock(realm: realm), memberKeys: []).allSatisfy { $0.canInvite })
+    }
+
+    /// An open list shows at once a contact who said they are in the group, and a member who left: a contact chosen who
+    /// is in the group now is chosen no more.
+    func testAnOpenInviteListShowsAtOnceWhoIsInTheGroup() throws {
+        let groups = ExchangeGroups()
+        let world = try dossierWorld(privacy: .private, role: .founder, groups: groups)
+        try addMember(1, name: "Amina in the group", to: world)
+        try addContact(key(1), number: 11, name: "Amina", online: true, to: world)
+        let store = AirLocalStore()
+        let realm: RLMRealm = world.realmManager.realm
+        let invite = AirGroupInviteController(chat: world.chat, submanagerGroups: groups,
+                                              submanagerObjects: OCTSubmanagerObjectsMock(realm: realm), store: store)
+        invite.loadViewIfNeeded()
+        let send = try XCTUnwrap(view(in: invite, "air.group.invite.send") as? UIControl)
+        var row = try XCTUnwrap(inviteRow("Amina", in: invite))
+        XCTAssertTrue(row.isEnabled)
+        row.sendActions(for: .touchUpInside)
+        XCTAssertTrue(send.isEnabled, "Amina was not chosen")
+
+        // Her packet comes while the list is open.
+        AirInviteMembers.receive(reason: OCTGroupInviteMemberReason.joined.rawValue, groupKey: DossierWorld.key,
+                                 friendKey: key(1), memberKey: memberKey(1), store: store)
+        runMainQueue()
+        row = try XCTUnwrap(inviteRow("Amina", in: invite))
+        XCTAssertFalse(row.isEnabled, "a member can be chosen")
+        XCTAssertFalse(send.isEnabled, "a member stays chosen")
+
+        // She left the group.
+        try unlistMember(1, in: world, leaving: true)
+        postPeersUpdated(world)
+        XCTAssertEqual(inviteRow("Amina", in: invite)?.isEnabled, true)
+    }
+
+    /// The inviter's side of DESIGN-group-invite-members.md §2: the key is kept, our invitation that waits for that
+    /// contact and group goes, and "«name» is already in the group" is due for why 02 within two minutes of toxcore
+    /// taking our invitation (at once, or once it waited for the contact to be online), once.
+    /// KHANDAQ (inbox #161, docs/DESIGN-group-member-proof.md section 8): the member's own page says that their link to
+    /// one of your contacts, kept before the proof, waits for that contact, naming nobody, and shows their key as for
+    /// anyone who is not a contact; a contact's page and another member's say nothing of it.
+    func testAMembersPageSaysALinkKeptBeforeTheProofWaitsForItsContact() throws {
+        let groups = ExchangeGroups()
+        let world = try dossierWorld(privacy: .public, role: .user, groups: groups)
+        try addMember(1, name: "Amina in the group", to: world)
+        try addMember(2, name: "Bilal in the group", to: world)
+        try addContact(key(2), number: 12, name: "Bilal", online: true, to: world)
+        groups.links[memberKey(2).uppercased()] = key(2)
+        let realm: RLMRealm = world.realmManager.realm
+        func page(_ number: Int) throws -> UIViewController {
+            let member = try XCTUnwrap(AirGroupMembers.load(chat: world.chat, submanagerGroups: groups)
+                .first { $0.publicKey.lowercased() == memberKey(number) })
+            let page = AirGroupMemberPageController(theme: ThemeAppearance.resolvedTheme(),
+                                                    chat: world.chat,
+                                                    member: member,
+                                                    submanagerGroups: groups,
+                                                    submanagerObjects: OCTSubmanagerObjectsMock(realm: realm),
+                                                    submanagerFriends: OCTSubmanagerFriendsMock())
+            page.loadViewIfNeeded()
+            return page
+        }
+        func shown(_ identifier: String, on page: UIViewController) -> UIView? {
+            return subviews(of: page.view).first { $0.accessibilityIdentifier == identifier }
+        }
+
+        XCTAssertNil(shown("air.group.memberPage.keptLink", on: try page(1)), "a member of no such link")
+        groups.kept = [memberKey(1).uppercased(), memberKey(2).uppercased()]
+        let amina = try page(1)
+        let line = try XCTUnwrap(shown("air.group.memberPage.keptLink", on: amina) as? UILabel)
+        XCTAssertEqual(line.text, String(localized: "air_group_member_kept_link"))
+        XCTAssertNotNil(shown("air.group.memberPage.key", on: amina), "the key as for anyone who is not a contact")
+        XCTAssertNotNil(shown("air.group.memberPage.copyKey", on: amina))
+        // KHANDAQ (redesign v2, C06): the key, its sentence and Copy key on one card of the kit under their heading.
+        let keyCard = try XCTUnwrap(shown("air.group.memberPage.key", on: amina)?.superview?.superview)
+        XCTAssertEqual(keyCard.layer.cornerRadius, KQRadius.cardPhone)
+        XCTAssertEqual(keyCard.backgroundColor, KQColor.surface)
+        XCTAssertTrue(try XCTUnwrap(shown("air.group.memberPage.copyKey", on: amina)).isDescendant(of: keyCard))
+        let texts = subviews(of: amina.view).compactMap { ($0 as? UILabel)?.text }
+        XCTAssertFalse(texts.contains { $0.contains("Bilal") }, "the page names a contact")
+        // A contact's page: no key and no line.
+        let bilal = try page(2)
+        XCTAssertNil(shown("air.group.memberPage.keptLink", on: bilal))
+        XCTAssertNil(shown("air.group.memberPage.key", on: bilal))
+    }
+
+    func testAContactInTheGroupAlreadyIsToldOnlyRightAfterOurInvitationWent() {
+        let store = AirLocalStore()
+        let date = Date(timeIntervalSince1970: now)
+        let alreadyMember = OCTGroupInviteMemberReason.alreadyMember.rawValue
+        let joined = OCTGroupInviteMemberReason.joined.rawValue
+        func told(_ reason: UInt8, by friend: Int, about group: String, at seconds: TimeInterval) -> Bool {
+            return AirInviteMembers.receive(reason: reason, groupKey: group, friendKey: key(friend), memberKey: memberKey(friend),
+                                            store: store, now: date.addingTimeInterval(seconds))
+        }
+
+        // toxcore takes it at once: Amina was in the group already and says so within two minutes; it is told once.
+        _ = AirOutgoingInvites.invite(friends: [(1, key(1))], groupNumber: 7, groupKey: groupKey(1), store: store, now: date) { _, _ in }
+        XCTAssertTrue(told(alreadyMember, by: 1, about: groupKey(1), at: 90))
+        XCTAssertEqual(store.inviteMemberKey(friendKey: key(1), groupKey: groupKey(1)), memberKey(1).uppercased())
+        XCTAssertFalse(told(alreadyMember, by: 1, about: groupKey(1), at: 95), "told twice for one invitation")
+
+        // Bilal is offline: the invitation waits, and the two minutes start when it goes, once he is online.
+        let later = AirOutgoingInvites.invite(friends: [(2, key(2))], groupNumber: 7, groupKey: groupKey(1), store: store, now: date) { _, _ in
+            throw toxError(.failSend)
+        }
+        XCTAssertEqual(later.later, 1)
+        let went = AirOutgoingInvites.sendWaiting(store: store, now: date.addingTimeInterval(600), contact: { _ in .online(2) },
+                                                  group: { _ in .ready(7) }) { _, _ in }
+        XCTAssertEqual(went, 1)
+        XCTAssertTrue(told(alreadyMember, by: 2, about: groupKey(1), at: 630))
+
+        // Chen's invitation waits: his packet (about one of ours that went before) drops it, and tells nothing.
+        _ = AirOutgoingInvites.invite(friends: [(3, key(3))], groupNumber: 7, groupKey: groupKey(1), store: store, now: date) { _, _ in
+            throw toxError(.failSend)
+        }
+        XCTAssertTrue(store.hasOutgoingInvite(friendKey: key(3), groupKey: groupKey(1)))
+        XCTAssertFalse(told(alreadyMember, by: 3, about: groupKey(1), at: 10), "no invitation of ours went to him now")
+        XCTAssertFalse(store.hasOutgoingInvite(friendKey: key(3), groupKey: groupKey(1)), "the invitation still waits")
+
+        // Two minutes after the invitation went, or for why 01, nothing is told.
+        _ = AirOutgoingInvites.invite(friends: [(4, key(4))], groupNumber: 7, groupKey: groupKey(1), store: store, now: date) { _, _ in }
+        XCTAssertFalse(told(alreadyMember, by: 4, about: groupKey(1), at: 120))
+        _ = AirOutgoingInvites.invite(friends: [(5, key(5))], groupNumber: 7, groupKey: groupKey(1), store: store, now: date) { _, _ in }
+        XCTAssertFalse(told(joined, by: 5, about: groupKey(1), at: 10))
+        // Nor without an invitation of ours, nor for our invitation to another group.
+        XCTAssertFalse(told(alreadyMember, by: 6, about: groupKey(1), at: 0))
+        _ = AirOutgoingInvites.invite(friends: [(7, key(7))], groupNumber: 8, groupKey: groupKey(2), store: store, now: date) { _, _ in }
+        XCTAssertFalse(told(alreadyMember, by: 7, about: groupKey(1), at: 10))
+        XCTAssertEqual(store.inviteMemberKeys(groupKey: groupKey(1)).count, 7, "each of them said which member they are")
+
+        XCTAssertEqual(String(localized: "air_invite_already_member_format", "Amina"), "«Amina» is already in the group")
+        use("ru")
+        XCTAssertEqual(String(localized: "air_invite_already_member_format", "Амина"), "«Амина» уже в группе")
+    }
+
     // MARK: - New group
 
     func testPrivacyIsSaidWithItsConsequence() {
@@ -493,13 +1013,17 @@ class AirGroupModelTests: XCTestCase {
         }
         sheet.loadViewIfNeeded()
 
-        let rows = subviews(of: sheet.view).compactMap { $0 as? AirChoiceRow }
-        XCTAssertEqual(rows.map { $0.accessibilityIdentifier ?? "" }, ["air.newGroup.privacy.open", "air.newGroup.privacy.inviteOnly"],
+        // KHANDAQ (redesign v2, C06): Who can join is the kit's option row; its menu offers the open answer first.
+        let row = try XCTUnwrap(subviews(of: sheet.view).first { $0.accessibilityIdentifier == "air.newGroup.privacy" } as? AirOptionRow)
+        XCTAssertEqual(row.choices.map { $0.identifier }, ["air.newGroup.privacy.open", "air.newGroup.privacy.inviteOnly"],
                        "the open answer comes first")
-        let open = try XCTUnwrap(rows.first)
-        let closed = try XCTUnwrap(rows.last)
-        XCTAssertTrue(open.isSelected)
-        XCTAssertFalse(closed.isSelected)
+        XCTAssertEqual(row.chosen, 0)
+        XCTAssertEqual(row.valueLabel.text, AirGroupPrivacy.openById.title)
+        let note = try XCTUnwrap(subviews(of: sheet.view).first { $0.accessibilityIdentifier == "air.newGroup.privacy.note" } as? UILabel)
+        XCTAssertEqual(note.text, AirGroupPrivacy.openById.consequence)
+        XCTAssertFalse(subviews(of: sheet.view).compactMap { $0 as? UILabel }
+                           .contains { $0.text == "Who can join" && $0.accessibilityTraits & UIAccessibilityTraitHeader != 0 },
+                       "a heading over Who can join")
 
         let name = try XCTUnwrap(subviews(of: sheet.view).first { $0.accessibilityIdentifier == "air.newGroup.name" } as? UITextView)
         name.text = "Book club"
@@ -507,9 +1031,9 @@ class AirGroupModelTests: XCTestCase {
         let create = try XCTUnwrap(subviews(of: sheet.view).first { $0.accessibilityIdentifier == "air.newGroup.create" } as? UIControl)
         create.sendActions(for: .touchUpInside)
 
-        closed.sendActions(for: .touchUpInside)
-        XCTAssertTrue(closed.isSelected)
-        XCTAssertFalse(open.isSelected)
+        row.pick(1)
+        XCTAssertEqual(row.chosen, 1)
+        XCTAssertEqual(note.text, AirGroupPrivacy.inviteOnly.consequence)
         create.sendActions(for: .touchUpInside)
         XCTAssertEqual(created, [false, true])
     }
@@ -590,7 +1114,7 @@ class AirGroupModelTests: XCTestCase {
             XCTAssertEqual(groups.callsInsideAWrite, [], "role \(role.rawValue)")
             XCTAssertEqual(groups.refreshes, 1, "an unchanged state rebuilt the screen, role \(role.rawValue)")
             if role == .founder {
-                XCTAssertEqual((view(in: settings, "air.group.settings.open") as? UIControl)?.isSelected, true)
+                XCTAssertEqual((view(in: settings, "air.group.settings.join") as? AirOptionRow)?.chosen, 1, "open by its key")
             }
 
             // The founder closes the group elsewhere: the screen follows, once.
@@ -604,7 +1128,7 @@ class AirGroupModelTests: XCTestCase {
             XCTAssertEqual(groups.refreshes, 2, "role \(role.rawValue)")
             XCTAssertEqual(groups.callsInsideAWrite, [], "role \(role.rawValue)")
             if role == .founder {
-                XCTAssertEqual((view(in: settings, "air.group.settings.inviteOnly") as? UIControl)?.isSelected, true)
+                XCTAssertEqual((view(in: settings, "air.group.settings.join") as? AirOptionRow)?.chosen, 0, "by invitation only")
             }
         }
     }
@@ -631,6 +1155,53 @@ class AirGroupModelTests: XCTestCase {
         XCTAssertEqual(groups.callsInsideAWrite, [])
     }
 
+    /// The questions of the dossier come up from below with their verb and Cancel, not over its title. Inbox #51: iOS 27
+    /// shows the iOS 26 design whatever the app asks, and an action sheet is a popover there, by its source: anchored to
+    /// the whole screen, the question of Clear history stood squeezed in the bar, its red verb cut in half. Anchored to
+    /// its row then (TF 143033), it stood as a narrow see-through popover over the rows, its title wrapped and no Cancel.
+    /// On a phone a question has no source now, and only an iPad points it at its row (AirConfirm.place). The dossier is
+    /// shown as the app shows it, scrolled to its end as the tester had it.
+    func testTheQuestionsOfTheDossierComeFromBelowWithTheirCancel() throws {
+        let world = try dossierWorld(privacy: .public, role: .user, groups: SystemLineGroups())
+        let navigation = UINavigationController(rootViewController: UIViewController())
+        ThemeChrome.apply(to: navigation, theme: ThemeAppearance.resolvedTheme())
+        navigation.pushViewController(world.dossier, animated: false)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = navigation
+        window.isHidden = false
+        defer {
+            navigation.presentedViewController?.dismiss(animated: false, completion: nil)
+            window.isHidden = true
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let scroll = world.dossier.scroll
+        let end = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        scroll.setContentOffset(CGPoint(x: 0, y: max(-scroll.adjustedContentInset.top, end)), animated: false)
+        window.layoutIfNeeded()
+
+        for identifier in ["air.group.dossier.system", "air.group.dossier.clear", "air.group.dossier.leave"] {
+            let control = try XCTUnwrap(view(in: world.dossier, identifier) as? UIControl, identifier)
+            control.sendActions(for: .touchUpInside)
+            let sheet = try XCTUnwrap(presentation(of: navigation) as? UIAlertController, "\(identifier) asked nothing")
+            XCTAssertEqual(sheet.preferredStyle, .actionSheet, identifier)
+            // KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8, rule 1): Leave asks whether the history stays, two red verbs.
+            let red = identifier == "air.group.dossier.leave" ? 2 : 1
+            XCTAssertEqual(sheet.actions.filter { $0.style == .destructive }.count, red, "\(identifier): its red verbs")
+            XCTAssertEqual(sheet.actions.filter { $0.style == .cancel }.map { $0.title }, [String(localized: "alert_cancel")],
+                           "\(identifier): and Cancel")
+            XCTAssertNil(sheet.popoverPresentationController?.sourceView, "\(identifier): a popover at its row on a phone")
+            XCTAssertNil(sheet.popoverPresentationController?.barButtonItem, identifier)
+            let frame = sheet.view.convert(sheet.view.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(frame.minY, navigation.navigationBar.frame.maxY - 0.5, "\(identifier): over the title")
+            let gone = expectation(description: "\(identifier): the question went away")
+            sheet.dismiss(animated: false) {
+                gone.fulfill()
+            }
+            wait(for: [gone], timeout: 5)
+        }
+    }
+
     func testNameIsOneLineAndFitsInFortyEightBytes() {
         XCTAssertEqual(AirGroupName.clean("  Book\nclub \r\n2026 "), "Book club 2026")
         XCTAssertNil(AirGroupName.overflow(String(repeating: "a", count: 48)))
@@ -639,6 +1210,264 @@ class AirGroupModelTests: XCTestCase {
         XCTAssertEqual(AirGroupName.overflow(String(repeating: "ж", count: 25)), 2)
         XCTAssertNil(AirGroupName.overflow(String(repeating: "ж", count: 24)))
         XCTAssertNil(AirGroupName.overflow("  " + String(repeating: "a", count: 48) + "  "), "trimmed before it is counted")
+    }
+
+    // MARK: - The search among the members
+
+    /// From 20 members on the dossier offers a search by name, and the members are every member the group has (inbox
+    /// #55): counted by the ones toxcore listed, the field went away at 20 members, 19 online, when one went offline.
+    /// Once offered it stays while the screen is open, with a member who leaves; a dossier opened then has none.
+    func testTheSearchAmongTheMembersStaysWhenOneGoesOfflineAndWhileTheScreenIsOpen() throws {
+        let groups = OCTSubmanagerGroupsMock()
+        // Open by invitation, whose header says the total (docs/MEMBERS.md, #105).
+        let world = try dossierWorld(privacy: .private, role: .user, groups: groups)
+        for number in 1...19 {
+            try addMember(number, to: world)
+        }
+        groups.onlinePeers[DossierWorld.groupNumber] = Set((1...19).map { Int32($0) })
+        world.dossier.loadViewIfNeeded()
+        world.members.loadViewIfNeeded()
+        let search = try XCTUnwrap(view(in: world.members, "air.group.dossier.search"))
+        let counts = try XCTUnwrap(view(in: world.dossier, "air.group.dossier.counts") as? UILabel)
+        XCTAssertFalse(search.isHidden)
+        XCTAssertEqual(counts.text, "20 members, 19 online")
+
+        // Member 19 goes offline: toxcore lists them no more, this device keeps them.
+        try unlistMember(19, in: world)
+        groups.onlinePeers[DossierWorld.groupNumber]?.remove(19)
+        postPeersUpdated(world)
+        XCTAssertFalse(search.isHidden, "the search went away with a member who went offline")
+        XCTAssertEqual(counts.text, "20 members, 18 online")
+
+        // Member 18 leaves: 19 members, and the open dossier keeps its search.
+        try unlistMember(18, in: world, leaving: true)
+        groups.onlinePeers[DossierWorld.groupNumber]?.remove(18)
+        postPeersUpdated(world)
+        XCTAssertFalse(search.isHidden)
+        XCTAssertEqual(counts.text, "19 members, 17 online")
+
+        let opened = dossier(of: world, groups: groups, membersOnly: true)
+        opened.loadViewIfNeeded()
+        XCTAssertEqual(view(in: opened, "air.group.dossier.search")?.isHidden, true, "19 members have no search")
+    }
+
+    /// Inbox #105 (docs/MEMBERS.md): a public group says how many are online and no total, which nobody knows there,
+    /// and heads its list with the members this device has seen; one not seen for 30 days stands apart, at the end.
+    func testAPublicGroupsDossierSaysWhoIsOnlineAndSetsApartWhoWasNotSeenFor30Days() throws {
+        let groups = OCTSubmanagerGroupsMock()
+        let world = try dossierWorld(privacy: .public, role: .user, groups: groups)
+        for number in 1...4 {
+            try addMember(number, seenDaysAgo: number == 4 ? 45 : 0, to: world)
+        }
+        groups.onlinePeers[DossierWorld.groupNumber] = [1, 2]
+        try unlistMember(3, in: world)
+        try unlistMember(4, in: world)
+        world.dossier.loadViewIfNeeded()
+        XCTAssertEqual((view(in: world.dossier, "air.group.dossier.counts") as? UILabel)?.text, "2 online")
+        // Laid out at the size of a phone, so the rows have their places.
+        world.members.loadViewIfNeeded()
+        world.members.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        world.members.view.layoutIfNeeded()
+        XCTAssertEqual((view(in: world.members, "air.group.dossier.membersHeading") as? UILabel)?.text,
+                       "Members this device has seen: 5")
+        let old = try XCTUnwrap(view(in: world.members, "air.group.dossier.membersOld") as? UILabel)
+        XCTAssertFalse(old.isHidden)
+        XCTAssertEqual(old.text, String(localized: "air_group_members_old"))
+        let rows = memberRowsByName(world.members)
+        let apart = try XCTUnwrap(rows[memberName(4)], "the member not seen for 45 days is listed")
+        let recent = try XCTUnwrap(rows[memberName(3)])
+        XCTAssertGreaterThan(screenTop(apart, of: world.members), screenTop(old, of: world.members),
+                             "under the heading of the members not seen for a long time")
+        XCTAssertLessThan(screenTop(recent, of: world.members), screenTop(old, of: world.members),
+                          "a member seen today stands with the others")
+    }
+
+    /// KHANDAQ (redesign v2, C06 `members`; a tester of TestFlight 1.4.43, 19.12.2026, and inbox #184): the dossier lists
+    /// no member: its row Members says how many there are and opens their screen, under the bar's Members and the line of
+    /// the counts, with Invite and Group settings in the bar, the search and every member; a member's row there opens the
+    /// actions on them as it did in the dossier.
+    func testTheDossiersRowMembersOpensTheMembersOnAScreenOfTheirOwn() throws {
+        let groups = OCTSubmanagerGroupsMock()
+        let world = try dossierWorld(privacy: .private, role: .founder, groups: groups)
+        for number in 1...30 {
+            try addMember(number, to: world)
+        }
+        groups.onlinePeers[DossierWorld.groupNumber] = Set((1...12).map { Int32($0) })
+        let host = try KeyWindowHost(world.dossier)
+        defer {
+            host.close()
+        }
+        world.dossier.view.layoutIfNeeded()
+        XCTAssertTrue(memberRowsByName(world.dossier).isEmpty, "the dossier still lists the members")
+        XCTAssertNil(view(in: world.dossier, "air.group.dossier.search"), "the dossier still searches the members")
+        let row = try XCTUnwrap(view(in: world.dossier, "air.group.dossier.members") as? AirSettingRow)
+        XCTAssertEqual(row.titleLabel.text, String(localized: "air_group_members"))
+        XCTAssertEqual(row.valueLabel.text, "31")
+        XCTAssertNotNil(view(in: world.dossier, "air.group.dossier.files"), "Attachments left the dossier")
+
+        row.sendActions(for: .touchUpInside)
+        spin(1)
+        let navigation = try XCTUnwrap(world.dossier.navigationController)
+        let members = try XCTUnwrap(navigation.topViewController as? AirGroupDossierController, "Members did not open")
+        XCTAssertTrue(members.membersOnly)
+        XCTAssertEqual(members.view.accessibilityIdentifier, "air.group.members")
+        let title = try XCTUnwrap(members.navigationItem.titleView as? ChatGalleryTitleView)
+        XCTAssertEqual(title.title.text, String(localized: "air_group_members"))
+        XCTAssertEqual(title.subtitle.text, "31 members, 12 online")
+        XCTAssertTrue(title.isAccessibilityElement, "VoiceOver does not hear the title with its counts")
+        XCTAssertEqual(title.accessibilityLabel, String(localized: "air_group_members") + ", 31 members, 12 online")
+        XCTAssertTrue(title.accessibilityTraits & UIAccessibilityTraitHeader != 0)
+        XCTAssertEqual(members.navigationItem.rightBarButtonItems?.map { $0.accessibilityIdentifier ?? "" },
+                       ["air.group.members.settings", "air.group.members.invite"])
+        XCTAssertNotNil(view(in: members, "air.group.dossier.search"))
+        XCTAssertEqual(memberRowsByName(members).count, 31, "a member is missing from their screen")
+        XCTAssertNil(view(in: members, "air.group.dossier.files"), "the members' screen shows the dossier's sections")
+        XCTAssertNil(view(in: members, "air.group.dossier.leave"))
+
+        // A member's row opens the actions on them, as in the dossier before.
+        let first = try XCTUnwrap(memberRowsByName(members)[memberName(1)])
+        first.sendActions(for: .touchUpInside)
+        runMainQueue()
+        let sheet = try XCTUnwrap(members.presentedViewController as? UIAlertController, "the row opened no sheet")
+        XCTAssertTrue(sheet.actions.contains { $0.title == String(localized: "air_group_write_privately") })
+        sheet.dismiss(animated: false, completion: nil)
+    }
+
+    /// KHANDAQ (inbox #184, 21.12.2026; design/DESIGN.md, "The dossier"): one plate right under Your role holds
+    /// Attachments, Group settings and Members, in that order, each with its glyph, before the key, Notifications and the
+    /// history (Attachments and the settings stood under all three); the history keeps its service messages and Clear
+    /// history. The rows only the founder or a moderator sees keep their places and their order: the photo's under the
+    /// head, the founder's Open to anyone with the group key with who can join. A group left with its history has its
+    /// Attachments and its members on that plate, with no settings.
+    func testTheDossierPutsAttachmentsAndTheGroupSettingsAboveTheMembers() throws {
+        let groups = SystemLineGroups()
+        let world = try dossierWorld(privacy: .private, role: .founder, groups: groups)
+        let host = try KeyWindowHost(world.dossier)
+        defer {
+            host.close()
+        }
+        world.dossier.view.layoutIfNeeded()
+        let order = ["air.group.dossier.photo.choose", "air.group.dossier.role", "air.group.dossier.files",
+                     "air.group.dossier.settings", "air.group.dossier.members", "air.group.dossier.openByKey",
+                     "air.group.dossier.notify", "air.group.dossier.system", "air.group.dossier.clear",
+                     "air.group.dossier.leave"]
+        let tops = try order.map { identifier -> CGFloat in
+            screenTop(try XCTUnwrap(view(in: world.dossier, identifier), "no \(identifier)"), of: world.dossier)
+        }
+        for index in order.indices.dropFirst() {
+            XCTAssertGreaterThan(tops[index], tops[index - 1], "\(order[index]) is not under \(order[index - 1])")
+        }
+        let plate = try ["air.group.dossier.files", "air.group.dossier.settings", "air.group.dossier.members"].map {
+            try XCTUnwrap(view(in: world.dossier, $0) as? AirSettingRow, $0)
+        }
+        XCTAssertEqual(plate.map { $0.superview }.compactMap { $0 }.count, 3)
+        XCTAssertTrue(plate.allSatisfy { $0.superview === plate[0].superview }, "the three rows stand on more than one plate")
+        XCTAssertTrue(plate.allSatisfy { $0.iconView?.image != nil }, "a row of the plate has no glyph")
+        let clear = try XCTUnwrap(view(in: world.dossier, "air.group.dossier.clear"))
+        XCTAssertFalse(plate[0].superview === clear.superview, "Attachments stayed in the history")
+
+        // A group left with its history: its Attachments, its members, then Delete.
+        try groups.leaveGroupKeepingHistory(in: world.chat)
+        world.dossier.viewWillAppear(false)
+        world.dossier.view.layoutIfNeeded()
+        let leftOrder = ["air.group.dossier.files", "air.group.dossier.members", "air.group.dossier.delete"]
+        let leftTops = try leftOrder.map { identifier -> CGFloat in
+            screenTop(try XCTUnwrap(view(in: world.dossier, identifier), "no \(identifier) in a group we left"),
+                      of: world.dossier)
+        }
+        for index in leftOrder.indices.dropFirst() {
+            XCTAssertGreaterThan(leftTops[index], leftTops[index - 1],
+                                 "a group we left: \(leftOrder[index]) is not under \(leftOrder[index - 1])")
+        }
+        XCTAssertNil(view(in: world.dossier, "air.group.dossier.settings"), "the settings of a group we left")
+        XCTAssertTrue(view(in: world.dossier, "air.group.dossier.files")?.superview
+                          === view(in: world.dossier, "air.group.dossier.members")?.superview,
+                      "a group we left: Attachments and the members on two plates")
+    }
+
+    // MARK: - The list of the members while you search
+
+    /// Inbox #52: you search the members with the keyboard open and scroll down the list; a member comes online and
+    /// another goes offline, a third joins above the rows on the screen, the group's connection is told again. The rows
+    /// stay the same rows, the search field keeps the keyboard, and the rows on the screen stay where they were: the
+    /// list was made again on every update, and the screen went back up to the field.
+    func testAnUpdateOfTheMembersKeepsTheListWhereYouScrolledIt() throws {
+        let groups = OCTSubmanagerGroupsMock()
+        let world = try dossierWorld(privacy: .public, role: .user, groups: groups)
+        for number in 1...30 {
+            try addMember(number, to: world)
+        }
+        var online = Set((1...30).filter { $0 % 2 == 0 }.map { Int32($0) })
+        groups.onlinePeers[DossierWorld.groupNumber] = online
+        let host = try KeyWindowHost(world.members)
+        defer {
+            host.close()
+        }
+        let dossier = world.members
+        let field = try XCTUnwrap(view(in: dossier, "air.group.dossier.search") as? AirSearchField)
+        scrollDownTheList(of: dossier, searchingWith: field, in: host.window)
+
+        let before = memberRowsByName(dossier)
+        let watched = try XCTUnwrap(before.values
+            .filter { onScreen($0, of: dossier) && ![memberName(1), memberName(30)].contains($0.member.name) }
+            .min { screenTop($0, of: dossier) < screenTop($1, of: dossier) }, "no row on the screen")
+        let top = screenTop(watched, of: dossier)
+
+        online.insert(1)
+        online.remove(30)
+        groups.onlinePeers[DossierWorld.groupNumber] = online
+        postPeersUpdated(world)
+        spin(1)
+        XCTAssertEqual(screenTop(watched, of: dossier), top, accuracy: 0.5, "a change of presence moved the rows on the screen")
+
+        try addMember(31, name: "Aaron", to: world)
+        online.insert(31)
+        groups.onlinePeers[DossierWorld.groupNumber] = online
+        postPeersUpdated(world)
+        spin(1)
+        XCTAssertEqual(screenTop(watched, of: dossier), top, accuracy: 0.5, "a member who joined moved the rows on the screen")
+
+        let chatKey: String = world.chat.uniqueIdentifier
+        NotificationCenter.default.post(name: .octGroupConnectionStatusChange, object: nil,
+                                        userInfo: [kOCTGroupConnectionStatusChangeChatUniqueIdentifierKey: chatKey])
+        spin(0.5)
+        XCTAssertEqual(screenTop(watched, of: dossier), top, accuracy: 0.5)
+
+        let after = memberRowsByName(dossier)
+        XCTAssertEqual(after.count, before.count + 1)
+        for (name, row) in before {
+            XCTAssertTrue(after[name] === row, "the row of \(name) was made again")
+        }
+        XCTAssertEqual(after[memberName(1)]?.member.isOnline, true)
+        XCTAssertEqual(after[memberName(30)]?.member.isOnline, false)
+        XCTAssertTrue(field.textField.isFirstResponder, "the search field lost the keyboard")
+        XCTAssertFalse(onScreen(field, of: dossier), "the screen went back up to the search field")
+    }
+
+    /// Inbox #52: UIKit tells of the same keyboard again while you have scrolled the list away from the search field;
+    /// the screen stays where you scrolled it. A keyboard that grows over the field still brings the field out.
+    func testTheSameKeyboardToldAgainLeavesTheListWhereYouScrolledIt() throws {
+        let groups = OCTSubmanagerGroupsMock()
+        let world = try dossierWorld(privacy: .public, role: .user, groups: groups)
+        for number in 1...30 {
+            try addMember(number, to: world)
+        }
+        let host = try KeyWindowHost(world.members)
+        defer {
+            host.close()
+        }
+        let dossier = world.members
+        let field = try XCTUnwrap(view(in: dossier, "air.group.dossier.search") as? AirSearchField)
+        scrollDownTheList(of: dossier, searchingWith: field, in: host.window)
+        let offset = dossier.scroll.contentOffset.y
+
+        postKeyboard(height: KeyWindowHost.keyboardHeight, in: host.window)
+        spin(1)
+        XCTAssertEqual(dossier.scroll.contentOffset.y, offset, accuracy: 0.5, "the same keyboard took the screen back to the field")
+
+        postKeyboard(height: KeyWindowHost.keyboardHeight + 60, in: host.window)
+        spin(1)
+        XCTAssertTrue(onScreen(field, of: dossier), "a keyboard that grew left the field under it")
     }
 
     // MARK: - Field and transcript
@@ -652,13 +1481,14 @@ class AirGroupModelTests: XCTestCase {
     }
 
     func testAuthorsAreNamedWithTheRoleOfTheOnesInCharge() {
-        XCTAssertEqual(AirGroupTranscript.authorLabel(name: "Amina", role: .moderator), "Amina, moderator")
-        XCTAssertEqual(AirGroupTranscript.authorLabel(name: "Imam Khalid", role: .founder), "Imam Khalid, founder")
+        // KHANDAQ (names, docs/NAMES.md §6.2): a name with a role after it is isolated; one alone is not.
+        XCTAssertEqual(AirGroupTranscript.authorLabel(name: "Amina", role: .moderator), "\u{2068}Amina\u{2069}, moderator")
+        XCTAssertEqual(AirGroupTranscript.authorLabel(name: "Imam Khalid", role: .founder), "\u{2068}Imam Khalid\u{2069}, founder")
         XCTAssertEqual(AirGroupTranscript.authorLabel(name: "Bilal", role: .user), "Bilal")
         XCTAssertEqual(AirGroupTranscript.authorLabel(name: "Ibrahim", role: .observer), "Ibrahim")
         XCTAssertEqual(AirGroupTranscript.authorLabel(name: "Omar", role: nil), "Omar")
         use("ar")
-        XCTAssertEqual(AirGroupTranscript.authorLabel(name: "أمينة", role: .moderator), "أمينة، مشرف")
+        XCTAssertEqual(AirGroupTranscript.authorLabel(name: "أمينة", role: .moderator), "\u{2068}أمينة\u{2069}، مشرف")
     }
 
     func testMentionOfYouGoesByKeyAndByNameOnlyWithoutOne() {
@@ -677,10 +1507,9 @@ class AirGroupModelTests: XCTestCase {
     }
 
     func testOwnMessageWaitsLeavesAndIsConfirmed() {
-        XCTAssertEqual(AirGroupTranscript.status(pending: true, delivered: true, confirmations: 2), .transit)
-        XCTAssertEqual(AirGroupTranscript.status(pending: false, delivered: false, confirmations: 0), .sent)
-        XCTAssertEqual(AirGroupTranscript.status(pending: false, delivered: false, confirmations: 1), .delivered)
-        XCTAssertEqual(AirGroupTranscript.status(pending: false, delivered: true, confirmations: 0), .delivered)
+        XCTAssertEqual(AirGroupTranscript.status(pending: true, confirmations: 2), .transit)
+        XCTAssertEqual(AirGroupTranscript.status(pending: false, confirmations: 0), .sent)
+        XCTAssertEqual(AirGroupTranscript.status(pending: false, confirmations: 1), .delivered)
     }
 
     /// KHANDAQ (0.2.58): the name over an entry opens the member who wrote it. Amina wrote with number 5,
@@ -927,6 +1756,28 @@ class AirGroupModelTests: XCTestCase {
         }
     }
 
+    /// KHANDAQ (task 46): a group's link of today pasted whole into the field reads as its key (docs/LINKS.md section 6):
+    /// its web form with or without the name, its app form, the sentence it was shared in; a person's link says it is a
+    /// person's; a damaged one is not a key. The links are build-g and build-g-name of tools/links.
+    func testJoinKeyFieldReadsAGroupsLinkOfTodayAsItsKey() {
+        let group = "C28CE59C13D3BCD9F8A398F570803A46F74901571C7F832AA3CF31101CFE6604"
+        let web = "https://khandaq.org/g#1." + group + ".0KHQtdC80YzRjw.D9A2F0"
+        let stranger: (String) -> Bool = { _ in false }
+
+        XCTAssertEqual(AirGroupKeyVerdict.of(web, isMember: stranger), .ok(group))
+        XCTAssertEqual(AirGroupKeyVerdict.of("https://khandaq.org/g#1." + group + ".6ABFC3", isMember: stranger), .ok(group))
+        XCTAssertEqual(AirGroupKeyVerdict.of("khandaq://g/1." + group + ".0KHQtdC80YzRjw.D9A2F0", isMember: stranger), .ok(group))
+        XCTAssertEqual(AirGroupKeyVerdict.of("Join «Семья» on Khandaq: " + web + "\n", isMember: stranger), .ok(group))
+        XCTAssertEqual(AirGroupKeyVerdict.of(web, isMember: { $0 == group }), .member(group))
+        let person = "https://khandaq.org/u#1.112C80E4A4C4B233B013958343C1D6068127EF7D1ED4D1B5AA60E6A3035293080BADF00DB16A.AE7226"
+        XCTAssertEqual(AirGroupKeyVerdict.of(person, isMember: stranger), .personId)
+        XCTAssertEqual(AirGroupKeyVerdict.of("https://khandaq.org/g#1." + group + ".6ABFC4", isMember: stranger), .notKey)
+        XCTAssertEqual(AirGroupKeyVerdict.of("https://example.org/g#1." + group + ".6ABFC3", isMember: stranger), .notKey)
+        // The legacy forms are read as they always were; the reader of links of today leaves them to that.
+        XCTAssertNil(AirGroupKey.linked("khandaq:group:" + group))
+        XCTAssertEqual(AirGroupKey.linked(web), group)
+    }
+
     func testJoinRefusalsAreWords() {
         let badKey = NSError(domain: "OCTToxErrorDomain", code: OCTToxErrorGroupJoin.badChatId.rawValue)
         let longPassword = NSError(domain: "OCTToxErrorDomain", code: OCTToxErrorGroupJoin.password.rawValue)
@@ -951,11 +1802,12 @@ class AirGroupModelTests: XCTestCase {
         XCTAssertNil(AirGroupSettingsText.peerLimit(from: "12a"))
         XCTAssertNil(AirGroupSettingsText.peerLimit(from: "1.5"))
         XCTAssertNil(AirGroupSettingsText.peerLimit(from: "99999999999999999999"))
-        // A count as the region writes it, with its grouping (the separator is the region's).
+        // A count as the region writes it, with its grouping (the separator is the region's), in the digits of the
+        // language (UX-1, CNT-10): Arabic-Indic in Arabic.
         for language in ["en", "ru", "ar"] {
             use(language)
             let written = AirGroupSettingsText.number(65535)
-            XCTAssertEqual(written.filter { $0.isNumber }, "65535", language)
+            XCTAssertEqual(written.filter { $0.isNumber }, AppDigits.local("65535", language: language), language)
             XCTAssertNotEqual(written, "65535", "no grouping in \(language)")
         }
     }
@@ -1035,7 +1887,8 @@ class AirGroupModelTests: XCTestCase {
     func testTheWordsOfAGroupsNameAreInEveryLanguageAndNoneSaysTopic() throws {
         let renamed = try groupChat(name: "Book club", topic: "Reading circle")
         let topicWords = ["en": ["topic"], "ru": ["тем"], "ar": ["موضوع"], "zh": ["主题", "话题"]]
-        XCTAssertEqual(Set(topicWords.keys), Set(AppLanguage.supportedCodes))
+        // The words of "topic" this test knows; every other language offered is held to having all its texts.
+        XCTAssertTrue(Set(topicWords.keys).isSubset(of: Set(AppLanguage.supportedCodes)))
         let tooLong = NSError(domain: kOCTToxErrorDomain, code: OCTToxErrorGroupTopicSet.tooLong.rawValue, userInfo: nil)
         let refused = NSError(domain: kOCTToxErrorDomain, code: OCTToxErrorGroupFounderSetTopicLock.permissions.rawValue, userInfo: nil)
         for language in AppLanguage.supportedCodes {
@@ -1068,7 +1921,7 @@ class AirGroupModelTests: XCTestCase {
 
         use("ru")
         XCTAssertEqual(AirGroupTopicWords.groupName.title, "Название группы")
-        XCTAssertEqual(AirGroupTopicWords.originalNameLine(for: renamed), "Изначально «Book club»")
+        XCTAssertEqual(AirGroupTopicWords.originalNameLine(for: renamed), "Изначально «\u{2068}Book club\u{2069}»")
         XCTAssertEqual(errorAlert(for: .renameGroup, error: tooLong)?.title, "Не удалось сменить название")
         XCTAssertEqual(errorAlert(for: .renameGroup, error: tooLong)?.message, "Название слишком длинное.")
     }
@@ -1096,7 +1949,7 @@ class AirGroupModelTests: XCTestCase {
     /// Khandaq Community has one name.
     func testTheDossierTellsTheNameAGroupWasMadeWithOnlyWhileItGoesByAnother() throws {
         XCTAssertEqual(AirGroupTopicWords.originalNameLine(for: try groupChat(name: "Book club", topic: "Reading circle")),
-                       "Originally “Book club”")
+                       "Originally “\u{2068}Book club\u{2069}”")
         XCTAssertNil(AirGroupTopicWords.originalNameLine(for: try groupChat(name: "Book club", topic: nil)))
         XCTAssertNil(AirGroupTopicWords.originalNameLine(for: try groupChat(name: "Book club", topic: "")))
         XCTAssertNil(AirGroupTopicWords.originalNameLine(for: try groupChat(name: "Book club", topic: "Book club")), "renamed back")
@@ -1116,7 +1969,7 @@ class AirGroupModelTests: XCTestCase {
             world.dossier.loadViewIfNeeded()
         }
         XCTAssertEqual((view(in: group.dossier, "air.group.dossier.name") as? UILabel)?.text, "Reading circle")
-        XCTAssertEqual((view(in: group.dossier, "air.group.dossier.originalName") as? UILabel)?.text, "Originally “Book club”")
+        XCTAssertEqual((view(in: group.dossier, "air.group.dossier.originalName") as? UILabel)?.text, "Originally “\u{2068}Book club\u{2069}”")
         XCTAssertEqual((view(in: group.dossier, "air.group.dossier.settings") as? AirSettingRow)?.detailLabel.text,
                        "Your name in the group, the group's name, who joins and who writes")
         XCTAssertEqual((view(in: community.dossier, "air.group.dossier.name") as? UILabel)?.text, "Khandaq Community")
@@ -1263,6 +2116,34 @@ private extension AirGroupModelTests {
         return AirInviteCandidate(friendNumber: number, publicKey: name.uppercased(), name: name, isOnline: online, isMember: member)
     }
 
+    /// The key of member `number` in the world's group, as addMember gives it.
+    func memberKey(_ number: Int) -> String {
+        return String(repeating: String(format: "%02x", number), count: 32)
+    }
+
+    /// A contact of the world's profile, as objcTox keeps one.
+    func addContact(_ publicKey: String, number: OCTToxFriendNumber, name: String, online: Bool, to world: DossierWorld) throws {
+        let friend = try appClass("OCTFriend", as: OCTFriend.Type.self).init()
+        friend.publicKey = publicKey
+        friend.name = name
+        friend.nickname = name
+        friend.friendNumber = number
+        friend.connectionStatus = online ? .UDP : OCTToxConnectionStatus.none
+        world.realmManager.add(friend)
+    }
+
+    /// The invite list of the world's group, by name.
+    func inviteCandidates(_ world: DossierWorld, groups: OCTSubmanagerGroupsMock, store: AirLocalStore) -> [String: AirInviteCandidate] {
+        let realm: RLMRealm = world.realmManager.realm
+        let list = AirInviteCandidates.load(for: world.chat, submanagerGroups: groups,
+                                            submanagerObjects: OCTSubmanagerObjectsMock(realm: realm), store: store)
+        return Dictionary(list.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func inviteRow(_ name: String, in controller: UIViewController) -> AirInviteRow? {
+        return subviews(of: controller.view).compactMap { $0 as? AirInviteRow }.first { $0.candidate.name == name }
+    }
+
     func subviews(of view: UIView) -> [UIView] {
         return view.subviews + view.subviews.flatMap { subviews(of: $0) }
     }
@@ -1329,14 +2210,153 @@ private extension AirGroupModelTests {
 
         groups.realm = realm
         groups.selfRoles[DossierWorld.groupNumber] = role
-        let dossier = AirGroupDossierController(theme: ThemeAppearance.resolvedTheme(),
-                                                chat: chat,
-                                                submanagerGroups: groups,
-                                                submanagerObjects: OCTSubmanagerObjectsMock(realm: realm),
-                                                submanagerChats: OCTSubmanagerChatsMock(realm: realm),
-                                                submanagerFiles: OCTSubmanagerFilesMock(),
-                                                submanagerFriends: OCTSubmanagerFriendsMock())
-        return DossierWorld(realmManager: realmManager, chat: chat, dossier: dossier)
+        let screens = [false, true].map { membersOnly in
+            AirGroupDossierController(theme: ThemeAppearance.resolvedTheme(),
+                                      chat: chat,
+                                      submanagerGroups: groups,
+                                      submanagerObjects: OCTSubmanagerObjectsMock(realm: realm),
+                                      submanagerChats: OCTSubmanagerChatsMock(realm: realm),
+                                      submanagerFiles: OCTSubmanagerFilesMock(),
+                                      submanagerFriends: OCTSubmanagerFriendsMock(),
+                                      membersOnly: membersOnly)
+        }
+        return DossierWorld(realmManager: realmManager, chat: chat, dossier: screens[0], members: screens[1])
+    }
+
+    /// Another dossier of the world's group, or its Members (`membersOnly`), as one opened now.
+    func dossier(of world: DossierWorld, groups: OCTSubmanagerGroupsMock, membersOnly: Bool = false) -> AirGroupDossierController {
+        let realm: RLMRealm = world.realmManager.realm
+        return AirGroupDossierController(theme: ThemeAppearance.resolvedTheme(),
+                                         chat: world.chat,
+                                         submanagerGroups: groups,
+                                         submanagerObjects: OCTSubmanagerObjectsMock(realm: realm),
+                                         submanagerChats: OCTSubmanagerChatsMock(realm: realm),
+                                         submanagerFiles: OCTSubmanagerFilesMock(),
+                                         submanagerFriends: OCTSubmanagerFriendsMock(),
+                                         membersOnly: membersOnly)
+    }
+
+    /// The name of member `number`, in letters only, in the order of the numbers: "Member Ab" for 1, "Member An" for 13.
+    func memberName(_ number: Int) -> String {
+        let letters = [UnicodeScalar(65 + number / 26), UnicodeScalar(97 + number % 26)].compactMap { $0 }
+        return "Member " + String(String.UnicodeScalarView(letters))
+    }
+
+    /// Member `number` of the world's group (memberName(1) on) as objcTox has them once toxcore listed them: the peer
+    /// row, and the row that keeps them by key (inbox #50), seen `seenDaysAgo` days ago (#105: one not seen for 30 days
+    /// is not counted).
+    func addMember(_ number: Int, name: String? = nil, online: Bool = true, seenDaysAgo: Double = 0,
+                   to world: DossierWorld) throws {
+        let chatKey: String = world.chat.uniqueIdentifier
+        let key = String(repeating: String(format: "%02x", number), count: 32)
+        let peer = try appClass("OCTGroupPeer", as: OCTGroupPeer.Type.self).init()
+        peer.chatUniqueIdentifier = chatKey
+        peer.peerId = Int32(number)
+        peer.peerName = name ?? memberName(number)
+        peer.peerPublicKeyHex = key
+        world.realmManager.add(peer)
+        let member = try appClass("OCTGroupMember", as: OCTGroupMember.Type.self).init()
+        member.uniqueIdentifier = chatKey + ":" + key
+        member.chatUniqueIdentifier = chatKey
+        member.publicKeyHex = key
+        member.name = peer.peerName
+        member.lastSeenDateInterval = Date().timeIntervalSince1970 - seenDaysAgo * 86_400
+        world.realmManager.add(member)
+    }
+
+    /// toxcore lists member `number` no more: they went offline, and this device keeps them by key, or they left.
+    func unlistMember(_ number: Int, in world: DossierWorld, leaving: Bool = false) throws {
+        let chatKey: String = world.chat.uniqueIdentifier
+        let realm: RLMRealm = world.realmManager.realm
+        let peers = try appClass("OCTGroupPeer", as: OCTGroupPeer.Type.self)
+            .objects(in: realm, with: NSPredicate(format: "chatUniqueIdentifier == %@ AND peerId == %d", chatKey, Int32(number)))
+        let kept = try appClass("OCTGroupMember", as: OCTGroupMember.Type.self)
+            .objects(in: realm, with: NSPredicate(format: "chatUniqueIdentifier == %@ AND publicKeyHex == %@",
+                                                  chatKey, String(repeating: String(format: "%02x", number), count: 32)))
+        realm.beginWriteTransaction()
+        realm.deleteObjects(peers)
+        if leaving {
+            realm.deleteObjects(kept)
+        }
+        try realm.commitWriteTransaction()
+    }
+
+    /// As objcTox tells of a refresh of the members of the world's group.
+    func postPeersUpdated(_ world: DossierWorld) {
+        let chatKey: String = world.chat.uniqueIdentifier
+        NotificationCenter.default.post(name: .octGroupPeersUpdated, object: nil,
+                                        userInfo: [kOCTGroupPeersUpdatedChatUniqueIdentifierKey: chatKey])
+        runMainQueue()
+    }
+
+    /// The search field takes the keyboard and the list is scrolled down, well past the field, as you look through it:
+    /// Member 13 at the top of the screen.
+    func scrollDownTheList(of dossier: AirGroupDossierController, searchingWith field: AirSearchField, in window: UIWindow) {
+        var told = Date()
+        let observer = NotificationCenter.default.addObserver(forName: .UIKeyboardWillChangeFrame, object: nil, queue: .main) { _ in
+            told = Date()
+        }
+        defer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        XCTAssertTrue(field.textField.becomeFirstResponder())
+        // The simulator's own keyboard, should it have one, is up once nothing is told of it for a second; then one
+        // taller than it, as UIKit tells of a keyboard.
+        let settled = expectation(description: "the keyboard settled")
+        pollUntil({ Date().timeIntervalSince(told) > 1 }) {
+            settled.fulfill()
+        }
+        wait(for: [settled], timeout: 15)
+        postKeyboard(height: KeyWindowHost.keyboardHeight, in: window)
+        spin(1)
+        let scroll = dossier.scroll
+        dossier.view.layoutIfNeeded()
+        guard let row = memberRowsByName(dossier)[memberName(13)] else {
+            XCTFail("no row of Member 13")
+            return
+        }
+        let top = row.convert(row.bounds, to: scroll).minY
+        scroll.setContentOffset(CGPoint(x: 0, y: top - scroll.adjustedContentInset.top), animated: false)
+        dossier.view.layoutIfNeeded()
+        XCTAssertFalse(onScreen(field, of: dossier), "the list is too short to scroll past the field")
+        XCTAssertTrue(onScreen(row, of: dossier))
+    }
+
+    /// As UIKit tells of a keyboard `height` points tall at the foot of the window.
+    func postKeyboard(height: CGFloat, in window: UIWindow) {
+        let frame = CGRect(x: 0, y: window.bounds.maxY - height, width: window.bounds.width, height: height)
+        NotificationCenter.default.post(name: .UIKeyboardWillChangeFrame, object: nil,
+                                        userInfo: [UIKeyboardFrameEndUserInfoKey: NSValue(cgRect: frame)])
+    }
+
+    /// Lets the main loop run for `seconds`: the keyboard, the animations.
+    func spin(_ seconds: TimeInterval) {
+        let done = expectation(description: "\(seconds) seconds passed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            done.fulfill()
+        }
+        wait(for: [done], timeout: seconds + 10)
+    }
+
+    /// The rows of the members on the dossier, by name.
+    func memberRowsByName(_ dossier: AirGroupDossierController) -> [String: AirGroupMemberRow] {
+        var rows: [String: AirGroupMemberRow] = [:]
+        for row in subviews(of: dossier.view).compactMap({ $0 as? AirGroupMemberRow }) {
+            rows[row.member.name] = row
+        }
+        return rows
+    }
+
+    /// Where a view stands on the screen of the dossier.
+    func screenTop(_ view: UIView, of dossier: AirGroupDossierController) -> CGFloat {
+        return view.convert(view.bounds, to: dossier.view).minY
+    }
+
+    /// Whether any of a view is on the screen of the dossier, between the bar and the keyboard.
+    func onScreen(_ view: UIView, of dossier: AirGroupDossierController) -> Bool {
+        let frame = view.convert(view.bounds, to: dossier.view)
+        let inset = dossier.scroll.adjustedContentInset
+        return frame.maxY > inset.top && frame.minY < dossier.scroll.bounds.height - inset.bottom
     }
 
     func appClass<T>(_ name: String, as type: T.Type) throws -> T {
@@ -1383,6 +2403,16 @@ private extension AirGroupModelTests {
         wait(for: [ran], timeout: 2)
     }
 
+    /// What `controller` presents, once its presentation is over.
+    func presentation(of controller: UIViewController) -> UIViewController? {
+        let deadline = Date().addingTimeInterval(5)
+        while (controller.presentedViewController == nil || controller.presentedViewController?.isBeingPresented == true)
+                  && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        return controller.presentedViewController
+    }
+
     func pollUntil(_ condition: @escaping () -> Bool, then done: @escaping () -> Void) {
         if condition() {
             done()
@@ -1391,6 +2421,22 @@ private extension AirGroupModelTests {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             self?.pollUntil(condition, then: done)
         }
+    }
+}
+
+/// The groups of the dossier with the links of the group exchange the test gives (a member's key in upper case to the
+/// key of their contact), in place of the demo's rule that a member who is a contact has their ID for their key, and
+/// the members whose link kept before the proof waits for its contact (inbox #161), by their key in upper case.
+private final class ExchangeGroups: OCTSubmanagerGroupsMock {
+    var links: [String: String] = [:]
+    var kept: Set<String> = []
+
+    override func contactPublicKey(forMemberPublicKeyHex memberPublicKeyHex: String, in chat: OCTChat) -> String? {
+        return links[memberPublicKeyHex.uppercased()]
+    }
+
+    override func keptLinkWaits(forMemberPublicKeyHex memberPublicKeyHex: String, in chat: OCTChat) -> Bool {
+        return kept.contains(memberPublicKeyHex.uppercased())
     }
 }
 
@@ -1445,6 +2491,13 @@ private final class StoringGroups: OCTSubmanagerGroupsMock {
     }
 }
 
+/// objcTox's groups of a group with system lines in it: the dossier offers to remove them.
+private final class SystemLineGroups: OCTSubmanagerGroupsMock {
+    override func groupSystemMessageCount(for chat: OCTChat!) -> UInt {
+        return 3
+    }
+}
+
 /// objcTox's groups for the settings of a group outside any Realm: the topics set are kept here, in order.
 private final class TopicRecordingGroups: OCTSubmanagerGroupsMock {
     private(set) var topicsSet: [String] = []
@@ -1462,6 +2515,35 @@ private struct DossierWorld {
     let realmManager: OCTRealmManager
     let chat: OCTChat
     let dossier: AirGroupDossierController
+    /// The group's Members, the screen the dossier's row Members opens (redesign v2, C06 `members`).
+    let members: AirGroupDossierController
+}
+
+/// A screen in a navigation stack in a key window of the app's scene, as the app shows it; the keyboard it brings up
+/// goes with it, and the window that was key before is key again.
+private final class KeyWindowHost {
+    /// A keyboard taller than the simulator's own.
+    static let keyboardHeight: CGFloat = 420
+
+    let window: UIWindow
+    private let previousKey: UIWindow?
+
+    init(_ controller: UIViewController) throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+                                  "the app has no scene")
+        previousKey = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = UINavigationController(rootViewController: controller)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+    }
+
+    func close() {
+        window.endEditing(true)
+        window.isHidden = true
+        previousKey?.makeKey()
+    }
 }
 
 /// Rows of plain cells, for what a table does with its rows whatever they hold.

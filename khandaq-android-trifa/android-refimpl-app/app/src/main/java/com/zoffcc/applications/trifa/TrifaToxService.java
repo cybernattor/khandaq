@@ -36,6 +36,7 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.util.Log;
 import android.widget.Toast;
@@ -47,25 +48,22 @@ import com.zoffcc.applications.sorm.OrmaDatabase;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import androidx.core.app.ServiceCompat;
 import info.guardianproject.iocipher.VirtualFileSystem;
 
 import static com.zoffcc.applications.nativeaudio.NativeAudio.set_aec_active;
-import static com.zoffcc.applications.trifa.BootstrapNodeEntryDB.get_tcprelay_nodelist_from_db;
-import static com.zoffcc.applications.trifa.BootstrapNodeEntryDB.get_udp_nodelist_from_db;
 import static com.zoffcc.applications.trifa.CombinedFriendsAndConferences.COMBINED_IS_FRIEND;
 import static com.zoffcc.applications.trifa.HelperConference.new_or_updated_conference;
 import static com.zoffcc.applications.trifa.HelperConference.set_all_conferences_inactive;
@@ -73,8 +71,6 @@ import static com.zoffcc.applications.trifa.HelperFiletransfer.set_all_filetrans
 import static com.zoffcc.applications.trifa.HelperFiletransfer.start_outgoing_ft;
 import static com.zoffcc.applications.trifa.HelperFriend.add_friend_real_norequest;
 import static com.zoffcc.applications.trifa.HelperFriend.remove_legacy_echobot_contact_if_present;
-import static com.zoffcc.applications.trifa.HelperFriend.friend_call_push_url;
-import static com.zoffcc.applications.trifa.HelperFriend.friend_call_push_url_for_due_messages;
 import static com.zoffcc.applications.trifa.HelperFriend.get_friend_msgv3_capability;
 import static com.zoffcc.applications.trifa.HelperFriend.is_friend_online;
 import static com.zoffcc.applications.trifa.HelperFriend.is_friend_online_real;
@@ -83,7 +79,6 @@ import static com.zoffcc.applications.trifa.HelperFriend.set_all_friends_offline
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_get_public_key__wrapper;
 import static com.zoffcc.applications.trifa.HelperFriend.update_friend_in_db_connection_status;
-import static com.zoffcc.applications.trifa.HelperGeneric.IPisValid;
 import static com.zoffcc.applications.trifa.HelperGeneric.append_logger_msg;
 import static com.zoffcc.applications.trifa.HelperGeneric.battery_saving_can_sleep;
 import static com.zoffcc.applications.trifa.HelperGeneric.bootstrap_single_wrapper;
@@ -107,7 +102,6 @@ import static com.zoffcc.applications.trifa.HelperGroup.is_valid_group_title_str
 import static com.zoffcc.applications.trifa.HelperGroup.prune_stale_tox_groups;
 import static com.zoffcc.applications.trifa.HelperGroup.remove_legacy_public_community_group;
 import static com.zoffcc.applications.trifa.HelperGroup.new_or_updated_group;
-import static com.zoffcc.applications.trifa.HelperGroup.needs_fast_group_iterate;
 import static com.zoffcc.applications.trifa.HelperGroup.update_group_in_db_name;
 import static com.zoffcc.applications.trifa.HelperGroup.update_group_in_db_privacy_state;
 import static com.zoffcc.applications.trifa.HelperGroup.update_group_in_db_topic;
@@ -127,6 +121,8 @@ import static com.zoffcc.applications.trifa.MainActivity.DEBUG_USE_LOGFRIEND;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__X_battery_saving_mode;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__X_battery_saving_timeout;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__force_udp_only;
+import static com.zoffcc.applications.trifa.MainActivity.PREF__ipv6_enabled;
+import static com.zoffcc.applications.trifa.MainActivity.PREF__orbot_enabled;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__use_push_service;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_FILES_DEBUG_DIR;
 import static com.zoffcc.applications.trifa.MainActivity.VFS_ENCRYPT;
@@ -155,7 +151,6 @@ import static com.zoffcc.applications.trifa.MainActivity.tox_group_get_topic;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_get_number_groups;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_get_privacy_state;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_is_connected;
-import static com.zoffcc.applications.trifa.MainActivity.tox_iterate;
 import static com.zoffcc.applications.trifa.MainActivity.tox_iteration_interval;
 import static com.zoffcc.applications.trifa.MainActivity.tox_self_capabilites;
 import static com.zoffcc.applications.trifa.MainActivity.tox_self_get_capabilities;
@@ -186,17 +181,11 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.PREF_KEY_CUSTOM_BOOTSTR
 import static com.zoffcc.applications.trifa.TRIFAGlobals.PREF_KEY_CUSTOM_BOOTSTRAP_UDP_PORT;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TOX_BOOTSTRAP_AGAIN_AFTER_OFFLINE_MILLIS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TOX_BOOTSTRAP_MIN_INTERVAL_SECS;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.TOX_MIN_NORMAL_ITERATE_DELTA_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_FILE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_TYPE_TEXT;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.USE_MAX_NUMBER_OF_BOOTSTRAP_NODES;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.USE_MAX_NUMBER_OF_BOOTSTRAP_TCP_RELAYS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.bootstrapListsLock;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.bootstrap_node_list;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.bootstrapping;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_last_activity_for_battery_savings_ts;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.global_last_activity_incoming_ft_ts;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.global_last_activity_outgoung_ft_ts;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_last_bootstrap_ts;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_my_name;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_my_status_message;
@@ -205,7 +194,6 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.global_self_connection_
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_self_last_went_offline_timestamp;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_showing_anygroupview;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_showing_messageview;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.tcprelay_node_list;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_CONNECTION.TOX_CONNECTION_NONE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_CONTROL.TOX_FILE_CONTROL_CANCEL;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_CONTROL.TOX_FILE_CONTROL_PAUSE;
@@ -213,6 +201,13 @@ import static com.zoffcc.applications.trifa.ToxVars.TOX_HASH_LENGTH;
 
 public class TrifaToxService extends Service
 {
+    /** KHANDAQ (task 18, A8): the second space's preferences and folders, while this process runs it (Spaces.wrap). */
+    @Override
+    protected void attachBaseContext(final android.content.Context base)
+    {
+        super.attachBaseContext(Spaces.wrap(base));
+    }
+
     static final String TAG = "trifa.ToxService";
     Notification notification2 = null;
     NotificationManager nmn2 = null;
@@ -231,13 +226,11 @@ public class TrifaToxService extends Service
     static final AtomicInteger tox_session_number = new AtomicInteger(0);
     static boolean manually_logged_out = false;
     static boolean global_toxid_text_set = false;
-    static volatile boolean TOX_SERVICE_STARTED = false;
     static Thread trifa_service_thread = null;
     static long last_resend_pending_messages0_ms = -1;
     static long last_resend_pending_messages1_ms = -1;
     static long last_resend_pending_messages2_ms = -1;
     static long last_resend_pending_messages3_ms = -1;
-    static long last_resend_pending_messages4_ms = -1;
     static long last_start_queued_fts_ms = -1;
     static long last_resend_unsent_text_messages_ms = -1;
     static long last_delivery_watchdog_ms = -1;
@@ -250,11 +243,9 @@ public class TrifaToxService extends Service
         HelperGeneric.logI(TAG, "onStartCommand");
         // this gets called all the time!
         tox_service_fg = this;
-        // KHANDAQ (logout→login): re-login issues startService() but not onCreate() (Service stays
-        // alive across logout), so mark the service started here. This is race-free now because
-        // performLogout() only re-arms TOX_SERVICE_STARTED=false + navigates AFTER tox is fully dead,
-        // so the onCreate tox bring-up can no longer collide with the in-flight tox_kill.
-        TOX_SERVICE_STARTED = true;
+        // KHANDAQ (SYS-03, docs/DESIGN-start-without-screen.md, section 6, commit 6): the service does not count as the
+        // start of Tox (ToxStart.claim), and a second command to it does nothing twice: the notification is made in
+        // onCreate, the thread of Tox by the start that took it, the worker by the application.
         return START_NOT_STICKY; // START_STICKY;
     }
 
@@ -265,7 +256,6 @@ public class TrifaToxService extends Service
         // serivce is created ---
         super.onCreate();
 
-        TOX_SERVICE_STARTED = true;
         start_me();
     }
 
@@ -609,6 +599,19 @@ public class TrifaToxService extends Service
             {
                 // HelperGeneric.logI(TAG, "loading_friend:found friend in DB " + f.tox_public_key_string + " f=" + f);
                 exists_in_db = true;
+                // KHANDAQ (PRF-02): a row restored from a version 2 backup has no name yet; the save has it.
+                if (HelperFriend.is_placeholder_friend_name(f.name, f.tox_public_key_string))
+                {
+                    String live_name = null;
+                    try
+                    {
+                        live_name = MainActivity.tox_friend_get_name(friends[fc]);
+                    }
+                    catch (Exception ignored)
+                    {
+                    }
+                    f.name = HelperFriend.stored_friend_name_at_start(f.name, f.tox_public_key_string, live_name);
+                }
             }
 
             try
@@ -882,21 +885,6 @@ public class TrifaToxService extends Service
 
                 final int new_privacy_state = tox_group_get_privacy_state(group_numbers[conf_]);
                 update_group_in_db_privacy_state(group_identifier, new_privacy_state);
-
-                try
-                {
-                    if (group_message_list_activity != null)
-                    {
-                        if (group_message_list_activity.get_current_group_id().equals(group_identifier))
-                        {
-                            group_message_list_activity.set_group_connection_status_icon();
-                        }
-                    }
-                }
-                catch (Exception e)
-                {
-                    e.printStackTrace();
-                }
             }
         }
 
@@ -1043,12 +1031,39 @@ public class TrifaToxService extends Service
                 HelperMessageDelete.forgetGroupDeletesRead();
                 // KHANDAQ (inbox #10, 27.11): and what was deleted in its chats that replies quote.
                 HelperReply.REPLY_TARGETS.forgetRead();
+                // KHANDAQ (inbox #74): and the keys it had in its groups and the ledger of the texts it sent there; once
+                // per profile, the history it keeps gives what was sent before the ledger was (OwnSentLedger).
+                OwnSentLedger.forgetRead();
+                OwnSentLedger.backfillLater();
+                // KHANDAQ (ANR, 16.12.2026): and its chats' drafts, read on their writer before a chat opens.
+                ChatDraftHelper.read_all_later();
+                // KHANDAQ (PRS-02): and who sees whom online (OnlineAsks), before the first contact connects.
+                OnlineAsks.readLater();
+                // KHANDAQ (ANR, 16.12.2026): the dates of old messages, once, here and not at each open of a chat.
+                MessageListActivity.migrate_old_dates_once();
+                // KHANDAQ (ANR, 16.12.2026): and its stored push token, so that no screen has to read it.
+                HelperRelay.read_own_push_token();
+                // KHANDAQ (ANR, 16.12.2026): and the photos found for its rows (PeerPhotos).
+                PeerPhotos.forgetAll();
+                // KHANDAQ (inbox #81): and the contacts behind the members of its groups, with their photos.
+                AirMemberContacts.forgetAll();
                 tox_session_number.incrementAndGet();
+                // KHANDAQ (wave 2, docs/NETWORK.md rule 20): from now on a pass asked for on another thread waits for
+                // this one (tox_thread_tasks.drain in the loop below) instead of running beside its tox_iterate. Others
+                // ask for passes once is_tox_started is true, and this thread iterates and adds relays before its loop.
+                tox_thread_tasks.open();
                 is_tox_started = true;
+                // KHANDAQ (SYS-03): this profile is in use on this phone.
+                StartGate.toxRuns(getApplicationContext());
+                // KHANDAQ (NOT-03, docs/WAKE.md W9): the schedule of the wakes lives in memory: it starts again, and
+                // a contact whose texts still wait gets one wake for the last slot their newest reached.
+                WakeService.get().restart();
                 // KHANDAQ (logout crash fix): tox is up again, so we are no longer "logged out". Clearing
                 // here (cold start AND same-process re-login) re-enables the reloadProfileFromTox guard
                 // that manually_log_out() armed, without leaving it stuck true forever.
                 manually_logged_out = false;
+                // KHANDAQ (task 19C, CNT-11): the status picked on My profile goes to Tox again.
+                OwnStatus.toxStarted(getApplicationContext());
 
                 // KHANDAQ (#245): the ID only exists once Tox is up. If the user is already sitting on the
                 // profile screen it is showing the "loading" placeholder, so refresh it now instead of
@@ -1081,6 +1096,8 @@ public class TrifaToxService extends Service
                     set_all_filetransfers_inactive();
                     // KHANDAQ (0.2.56): copies for sending that the end of the last run cut short.
                     HelperFiletransfer.discard_unfinished_outgoing_copies();
+                    // KHANDAQ (task 14): and those of files to a group, with their rows.
+                    GroupOutgoingCopy.discardUnfinished();
                     MainActivity.init_tox_callbacks();
                     HelperGeneric.update_savedata_file_wrapper();
                 }
@@ -1140,114 +1157,34 @@ public class TrifaToxService extends Service
                 }
                 // ----- convert old conference messages which did not contain a sent timestamp -----
 
-                // ----- convert old NULL's into false -----
+                // ----- convert old NULL's into 0 or false -----
+                // KHANDAQ (ANR, 16.12.2026): once for each version of the schema and a slice of rows at a time; each
+                // fill went over its whole table at every start under the database's lock (StartupBackfill).
                 try
                 {
-                    orma.run_multi_sql(
-                            "update ConferenceMessage set was_synced=false" + " where " + " was_synced is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:migrate_was_synced");
+                    final int fills = StartupBackfill.runOnce(StartupBackfill.ORMA,
+                                                              MainActivity.ORMA_CURRENT_DB_SCHEMA_VERSION);
+                    HelperGeneric.logI(TAG, "onCreate:null_backfill:" + fills);
                 }
                 catch (Exception e)
                 {
-                    HelperGeneric.logI(TAG, "onCreate:migrate_was_synced:EE01");
+                    HelperGeneric.logI(TAG, "onCreate:null_backfill:EE01");
                 }
-                // ----- convert old NULL's into false -----
+                // ----- convert old NULL's into 0 or false -----
 
-                // ----- convert old NULL's into false -----
+                // KHANDAQ (PRF-02, 14.12.2026): the texts of theirs a restore of 0.2.109 or 0.2.110 kept as read show
+                // their words again, once per profile.
                 try
                 {
-                    orma.run_multi_sql(
-                            "update GroupDB set group_we_left=false" + " where " + " group_we_left is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:migrate_group_we_left");
+                    if (AndroidBackupImport.repairRestoredTextsOnce())
+                    {
+                        HelperGeneric.logI(TAG, "onCreate:restored_texts_read_repaired");
+                    }
                 }
                 catch (Exception e)
                 {
-                    e.printStackTrace();
-                    HelperGeneric.logI(TAG, "onCreate:migrate_group_we_left:EE01");
+                    HelperGeneric.logI(TAG, "onCreate:restored_texts_read_repaired:EE01");
                 }
-                // ----- convert old NULL's into false -----
-
-
-                // ----- convert old NULL's into 0 -----
-                try
-                {
-                    orma.run_multi_sql("update Message set sent_push='0' where sent_push is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:sent_push");
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "onCreate:sent_push:EE01");
-                }
-                // ----- convert old NULL's into 0 -----
-
-                // ----- convert old NULL's into 0 -----
-                try
-                {
-                    orma.run_multi_sql(
-                            "update FriendList set msgv3_capability='0' where msgv3_capability is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:msgv3_capability");
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "onCreate:msgv3_capability:EE01");
-                }
-                // ----- convert old NULL's into 0 -----
-
-                // ----- convert old NULL's into 0 -----
-                try
-                {
-                    orma.run_multi_sql(
-                            "update Message set filetransfer_kind='0' where filetransfer_kind is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:filetransfer_kind");
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "onCreate:filetransfer_kind:EE01");
-                }
-                // ----- convert old NULL's into 0 -----
-
-                // ----- convert old NULL's into 0 -----
-                try
-                {
-                    orma.run_multi_sql(
-                            "update GroupMessage set TRIFA_SYNC_TYPE='0' where TRIFA_SYNC_TYPE is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:TRIFA_SYNC_TYPE");
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "onCreate:TRIFA_SYNC_TYPE:EE01");
-                }
-                // ----- convert old NULL's into 0 -----
-
-                // ----- convert old NULL's into 0 -----
-                try
-                {
-                    orma.run_multi_sql("update GroupMessage set tox_group_peer_pubkey_syncer_01_sent_timestamp='0' where tox_group_peer_pubkey_syncer_01_sent_timestamp is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:tox_group_peer_pubkey_syncer_01_sent_timestamp");
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "onCreate:tox_group_peer_pubkey_syncer_01_sent_timestamp:EE01");
-                }
-                try
-                {
-                    orma.run_multi_sql("update GroupMessage set tox_group_peer_pubkey_syncer_02_sent_timestamp='0' where tox_group_peer_pubkey_syncer_02_sent_timestamp is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:tox_group_peer_pubkey_syncer_02_sent_timestamp");
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "onCreate:tox_group_peer_pubkey_syncer_02_sent_timestamp:EE01");
-                }
-                try
-                {
-                    orma.run_multi_sql("update GroupMessage set tox_group_peer_pubkey_syncer_03_sent_timestamp='0' where tox_group_peer_pubkey_syncer_03_sent_timestamp is NULL");
-                    HelperGeneric.logI(TAG, "onCreate:tox_group_peer_pubkey_syncer_03_sent_timestamp");
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "onCreate:tox_group_peer_pubkey_syncer_03_sent_timestamp:EE01");
-                }
-                // ----- convert old NULL's into 0 -----
 
 
                 // TODO --------
@@ -1282,9 +1219,10 @@ public class TrifaToxService extends Service
                             android.preference.PreferenceManager.getDefaultSharedPreferences(context_s);
                     final String onboarding_name = onb_prefs.getString(
                             CreateProfileActivity.PREF_ONBOARDING_DISPLAY_NAME, "");
-                    final String new_name = (onboarding_name != null && onboarding_name.trim().length() > 0)
-                            ? onboarding_name.trim()
-                            : default_self_display_name(my_tox_id_local);
+                    // KHANDAQ (docs/NAMES.md §3.3): the typed name only when validate_own_name accepts it, normalized.
+                    final String typed_name = HelperGroup.own_name_to_set(onboarding_name);
+                    final String new_name = (typed_name != null) ? typed_name
+                                                                 : default_self_display_name(my_tox_id_local);
                     tox_self_set_name(new_name);
                     global_my_name = new_name;
                     onb_prefs.edit().remove(CreateProfileActivity.PREF_ONBOARDING_DISPLAY_NAME).apply();
@@ -1324,6 +1262,12 @@ public class TrifaToxService extends Service
                 HelperGeneric.update_savedata_file_wrapper();
 
                 load_and_add_all_friends();
+                // KHANDAQ (inbox #185): the versions of edited messages go with their message (EditHistoryBook), from
+                // before the first deletion of this start.
+                EditHistoryBook.start();
+                // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 8): what ended while the app was not running
+                // goes now, and the next end is planned.
+                AutoDeleteFriend.start();
                 HelperFriend.sync_db_contacts_to_tox_core();
                 HelperFriend.repair_corrupt_friend_display_names();
                 remove_legacy_echobot_contact_if_present();
@@ -1373,7 +1317,7 @@ public class TrifaToxService extends Service
                 // KHANDAQ (audit #20): guard the startup iterate like the main-loop one (#202) — a native
                 // Error or a Throwable from a friend/group callback fired here would otherwise kill the tox
                 // thread and hit the global crash screen instead of surviving (tox offline until relaunch).
-                try { MainActivity.tox_iterate(); } catch (Throwable t) { t.printStackTrace(); }
+                try { tox_iterate_unless_held(); } catch (Throwable t) { t.printStackTrace(); }
 
                 // -------- add log friend --------
                 // -------- add log friend --------
@@ -1576,12 +1520,14 @@ public class TrifaToxService extends Service
                                 bootstrap_me(true);
                                 // KHANDAQ (audit #20): the battery-wake iterate sits in a try that only
                                 // catches Interrupted/Exception — a native Error escapes and kills the thread.
-                                try { tox_iterate(); } catch (Throwable t) { t.printStackTrace(); }
+                                try { tox_iterate_unless_held(); } catch (Throwable t) { t.printStackTrace(); }
                                 check_if_still_bootstrapping();
                             }
                             else
                             {
-                                Thread.sleep(tox_iteration_interval_ms);
+                                // KHANDAQ (power, task 10, P1): a push, a call, a network change, the screen or the
+                                // app coming on cut it short (PowerSignals).
+                                PowerSignals.sleeper.sleep(tox_iteration_interval_ms);
                             }
                         }
 
@@ -1603,7 +1549,7 @@ public class TrifaToxService extends Service
                     // screen. Catch it so the import survives and the real cause is logged, not fatal.
                     try
                     {
-                        MainActivity.tox_iterate();
+                        tox_iterate_unless_held();
                         HelperGroup.run_pending_group_leaves();
                         HelperGroup.maintain_all_groups();
                     }
@@ -1611,54 +1557,15 @@ public class TrifaToxService extends Service
                     {
                         t.printStackTrace();
                     }
+                    // KHANDAQ (wave 2, docs/NETWORK.md rule 20): the passes other threads asked for, between two
+                    // tox_iterate calls of this thread.
+                    tox_thread_tasks.drain();
                     ConnectionHealthMonitor.tick();
 
-                    if ((Callstate.state != 0) || (Callstate.audio_group_active) || (Callstate.audio_ngc_group_active))
-                    {
-                        if ((Callstate.audio_group_active) || (Callstate.audio_ngc_group_active))
-                        {
-                            tox_iteration_interval_ms = 5; // if we are in a group audio call iterate more often
-                        }
-                        else
-                        {
-                            tox_iteration_interval_ms = 10; // if we are in a video/audio call iterate more often
-                        }
-                    }
-                    else
-                    {
-                        if (needs_fast_group_iterate())
-                        {
-                            tox_iteration_interval_ms = 20;
-                        }
-                        else if (global_last_activity_outgoung_ft_ts > -1)
-                        {
-                            if ((global_last_activity_outgoung_ft_ts + 200) > System.currentTimeMillis())
-                            {
-                                // iterate faster if outgoing filetransfers are active
-                                tox_iteration_interval_ms = 5;
-                            }
-                            else
-                            {
-                                tox_iteration_interval_ms = Math.max(TOX_MIN_NORMAL_ITERATE_DELTA_MS, MainActivity.tox_iteration_interval());
-                            }
-                        }
-                        else if (global_last_activity_incoming_ft_ts > -1)
-                        {
-                            if ((global_last_activity_incoming_ft_ts + 200) > System.currentTimeMillis())
-                            {
-                                // iterate faster if incoming filetransfers are active
-                                tox_iteration_interval_ms = 5;
-                            }
-                            else
-                            {
-                                tox_iteration_interval_ms = Math.max(TOX_MIN_NORMAL_ITERATE_DELTA_MS, MainActivity.tox_iteration_interval());
-                            }
-                        }
-                        else
-                        {
-                            tox_iteration_interval_ms = Math.max(TOX_MIN_NORMAL_ITERATE_DELTA_MS, MainActivity.tox_iteration_interval());
-                        }
-                    }
+                    // KHANDAQ (power, task 10, P1): the cadence as it was (5 ms in group audio, 10 ms in a call, 20 ms
+                    // while a group connects, 5 ms right after file data, else toxcore's), and 250 ms in the
+                    // background or with the screen off while nothing needs more (IteratePacer).
+                    tox_iteration_interval_ms = PowerSignals.iterate_sleep_ms();
 
                     if (global_self_connection_status != TOX_CONNECTION_NONE.value)
                     {
@@ -1700,6 +1607,11 @@ public class TrifaToxService extends Service
                 {
                     e.printStackTrace();
                 }
+
+                // KHANDAQ (wave 2, docs/NETWORK.md rule 20): the queue stayed open through the tox_iterate of the
+                // flush above, so no pass ran beside it. What is queued runs now, right before the tox instance goes;
+                // a pass asked for later runs on its caller's thread, as before a session starts.
+                tox_thread_tasks.close();
 
                 try
                 {
@@ -1855,51 +1767,68 @@ public class TrifaToxService extends Service
 
     private void send_or_resend_pending_messages()
     {
-        if ((last_resend_pending_messages4_ms + (5 * 1000)) < System.currentTimeMillis())
-        {
-            last_resend_pending_messages4_ms = System.currentTimeMillis();
-            resend_push_for_v3_messages();
-        }
+        // KHANDAQ (power, task 10, P3): the passes read the database only while one of them can act
+        // (OutboxPollGate). Their times move on either way, so each comes back at its usual distance.
+        final boolean poll = outbox_gate.shouldPoll(System.currentTimeMillis(), outbox_sequence());
 
         if ((last_resend_pending_messages0_ms + (30 * 1000)) < System.currentTimeMillis())
         {
             last_resend_pending_messages0_ms = System.currentTimeMillis();
-            resend_old_messages(null);
+            if (poll)
+            {
+                resend_old_messages(null);
+            }
         }
 
         if ((last_resend_pending_messages1_ms + (30 * 1000)) < System.currentTimeMillis())
         {
             last_resend_pending_messages1_ms = System.currentTimeMillis();
-            resend_v3_messages(null);
+            if (poll)
+            {
+                resend_v3_messages(null);
+            }
         }
 
         if ((last_resend_pending_messages2_ms + (30 * 1000)) < System.currentTimeMillis())
         {
             last_resend_pending_messages2_ms = System.currentTimeMillis();
-            resend_v2_messages(false);
+            if (poll)
+            {
+                resend_v2_messages(false);
+            }
         }
 
         if ((last_resend_pending_messages3_ms + (120 * 1000)) < System.currentTimeMillis())
         {
             last_resend_pending_messages3_ms = System.currentTimeMillis();
-            resend_v2_messages(true);
+            if (poll)
+            {
+                resend_v2_messages(true);
+            }
         }
 
         if ((last_resend_unsent_text_messages_ms + (15 * 1000)) < System.currentTimeMillis())
         {
             last_resend_unsent_text_messages_ms = System.currentTimeMillis();
-            resend_unsent_text_messages();
+            if (poll)
+            {
+                resend_unsent_text_messages();
+            }
         }
 
         if ((last_delivery_watchdog_ms + MessageDeliveryWatchdog.WATCH_INTERVAL_MS) < System.currentTimeMillis())
         {
             last_delivery_watchdog_ms = System.currentTimeMillis();
-            MessageDeliveryWatchdog.tick();
+            if (poll)
+            {
+                MessageDeliveryWatchdog.tick();
+            }
         }
 
-        // KHANDAQ (redesign, stage 2): the hours each contact is online, for the chat's day strip. Throttled
-        // inside to one pass every five minutes.
-        AirContactMarks.tick();
+        if (poll && outbox_gate.shouldCheck(System.currentTimeMillis(), outbox_sequence()))
+        {
+            check_outbox();
+        }
     }
 
     private void start_queued_filetransfers()
@@ -1907,13 +1836,15 @@ public class TrifaToxService extends Service
         if ((last_start_queued_fts_ms + (4 * 1000)) < System.currentTimeMillis())
         {
             last_start_queued_fts_ms = System.currentTimeMillis();
+            // KHANDAQ (power, task 10, P3): no SELECT while no outbox pass can act (OutboxPollGate).
+            final boolean poll = outbox_gate.shouldPoll(System.currentTimeMillis(), outbox_sequence());
             // HelperGeneric.logI(TAG, "start_queued_outgoing_FTs ============================================");
 
             try
             {
                 // KHANDAQ (0.2.56): a file whose copy for sending is still being written is no transfer yet, however
                 // long ago it was sent: its copy queues it once complete (OutgoingFilePreparation).
-                List<com.zoffcc.applications.sorm.Message> pending_ft = orma.selectFromMessage().
+                List<com.zoffcc.applications.sorm.Message> pending_ft = !poll ? null : orma.selectFromMessage().
                         directionEq(1).
                         TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).
                         ft_outgoing_startedEq(false).
@@ -1934,7 +1865,7 @@ public class TrifaToxService extends Service
                     }
                 }
 
-                List<com.zoffcc.applications.sorm.Message> m_v1 = orma.selectFromMessage().
+                List<com.zoffcc.applications.sorm.Message> m_v1 = !poll ? null : orma.selectFromMessage().
                         directionEq(1).
                         TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).
                         ft_outgoing_queuedEq(true).
@@ -1969,7 +1900,8 @@ public class TrifaToxService extends Service
 
                         if (m_resend_ft.sent_push < 1)
                         {
-                            friend_call_push_url(m_resend_ft.tox_friendpubkey, m_resend_ft.sent_timestamp);
+                            HelperFriend.wake_for_outgoing_file(m_resend_ft.tox_friendpubkey, m_resend_ft.id,
+                                                                m_resend_ft.sent_timestamp);
                         }
                         HelperGeneric.logI(TAG, "start_ft:sent ping to push url");
                         if (is_friend_online_real(tox_friend_by_public_key__wrapper(m_resend_ft.tox_friendpubkey)) != 0)
@@ -1996,19 +1928,124 @@ public class TrifaToxService extends Service
         }
     }
 
+    // KHANDAQ (power, task 10, P3): whether the outbox passes read the database (OutboxPollGate).
+    static final OutboxPollGate outbox_gate = new OutboxPollGate();
+
+    static long outbox_sequence()
+    {
+        return outbox_gate.sequence(com.zoffcc.applications.sorm.OrmaDatabase.message_writes.get());
+    }
+
+    /**
+     * KHANDAQ (power, task 10, P3): whether any outbox pass can act, read with the conditions of the passes
+     * (OutboxPollGate.judge). On the tox thread, after the passes; a failure keeps them on.
+     */
+    private static void check_outbox()
+    {
+        final long now = System.currentTimeMillis();
+        final long before = outbox_sequence();
+        try
+        {
+            final Map<String, Boolean> online = new java.util.HashMap<>();
+            final List<OutboxPollGate.TextRow> texts = new ArrayList<>();
+            // KHANDAQ (ANR, 16.12.2026): our texts without a receipt, by index_transit_on_Message (schema 10256), not
+            // by the index of TRIFA_MESSAGE_TYPE, which holds nearly every row of Message.
+            for (final com.zoffcc.applications.sorm.Message m : orma.selectFromMessage().
+                    directionInTransitEq(1).
+                    TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_TYPE_TEXT.value).
+                    readEq(false).
+                    toList())
+            {
+                texts.add(new OutboxPollGate.TextRow(outbox_friend_online(online, m.tox_friendpubkey),
+                                                     m.sent_timestamp));
+            }
+            final List<OutboxPollGate.FileRow> files = new ArrayList<>();
+            for (final com.zoffcc.applications.sorm.Message m : orma.selectFromMessage().
+                    directionEq(1).
+                    TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).
+                    ft_outgoing_startedEq(false).
+                    ft_outgoing_queuedEq(false).
+                    ft_outgoing_preparingEq(false).
+                    stateEq(TOX_FILE_CONTROL_PAUSE.value).
+                    toList())
+            {
+                files.add(new OutboxPollGate.FileRow(outbox_friend_online(online, m.tox_friendpubkey), false,
+                                                     m.sent_push, m.sent_timestamp));
+            }
+            for (final com.zoffcc.applications.sorm.Message m : orma.selectFromMessage().
+                    directionEq(1).
+                    TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_FILE.value).
+                    ft_outgoing_queuedEq(true).
+                    ft_outgoing_preparingEq(false).
+                    stateNotEq(TOX_FILE_CONTROL_CANCEL.value).
+                    toList())
+            {
+                files.add(new OutboxPollGate.FileRow(outbox_friend_online(online, m.tox_friendpubkey), true,
+                                                     m.sent_push, m.sent_timestamp));
+            }
+            // KHANDAQ (NOT-03): the wakes of texts are WakeService's, on its own clock; no pass here waits for one.
+            final OutboxPollGate.Verdict verdict = OutboxPollGate.judge(now, texts, files,
+                                                                        HelperGroup.outbox_group_work_pending());
+            outbox_gate.checked(now, before, outbox_sequence(), verdict);
+        }
+        catch (Exception e)
+        {
+            outbox_gate.checkFailed();
+            HelperGeneric.logI(TAG, "check_outbox:EE:" + e.getMessage());
+        }
+    }
+
+    /** As the passes ask: online directly, or (msgV2) through a relay. Once per friend and check. */
+    private static boolean outbox_friend_online(final Map<String, Boolean> online, final String friend_pubkey)
+    {
+        Boolean known = online.get(friend_pubkey);
+        if (known == null)
+        {
+            final long fn = tox_friend_by_public_key__wrapper(friend_pubkey);
+            known = (is_friend_online_real(fn) != 0) || (is_friend_online(fn) != 0);
+            online.put(friend_pubkey, known);
+        }
+        return known;
+    }
+
+    // KHANDAQ (RU 2026-11, docs/NETWORK.md rule 4): the offline interval with ±30 % jitter, drawn again each time.
+    private static long offline_bootstrap_interval_ms = TOX_BOOTSTRAP_AGAIN_AFTER_OFFLINE_MILLIS;
+
     private void check_if_need_bootstrap_again()
     {
+        // KHANDAQ (RU 2026-11, C5): whether this internet still lets the node through (RestrictedNetworkMode). Not
+        // through a proxy: then the proxy is what lets it through or not, and the Network screen says how it answers.
+        final long now_ms = SystemClock.elapsedRealtime();
+        final boolean network = HAVE_INTERNET_CONNECTIVITY && !NetworkConnectivityMonitor.defaultNetworkLost()
+                                && !bootstrap_through_proxy();
+        if (RestrictedNetworkMode.MODE.update(network, global_self_connection_status != TOX_CONNECTION_NONE.value,
+                                              now_ms))
+        {
+            NetworkDiagnosticsLog.log("restricted", RestrictedNetworkMode.MODE.summary(now_ms));
+            AirRepository.requestRefresh();
+        }
+        if (RestrictedNetworkMode.MODE.slow(now_ms))
+        {
+            // A pass every 2 to 5 minutes, the fast set only, instead of the offline timer's 15 s below.
+            if (RestrictedNetworkMode.MODE.slowPassDue(now_ms))
+            {
+                bootstrap_me(true);
+            }
+            return;
+        }
         if (global_self_connection_status == TOX_CONNECTION_NONE.value)
         {
             if (HAVE_INTERNET_CONNECTIVITY)
             {
                 if (global_self_last_went_offline_timestamp != -1)
                 {
-                    if (global_self_last_went_offline_timestamp + TOX_BOOTSTRAP_AGAIN_AFTER_OFFLINE_MILLIS <
+                    if (global_self_last_went_offline_timestamp + offline_bootstrap_interval_ms <
                         System.currentTimeMillis())
                     {
                         HelperGeneric.logI(TAG, "offline and we have internet connectivity --> bootstrap again ...");
                         global_self_last_went_offline_timestamp = System.currentTimeMillis();
+                        offline_bootstrap_interval_ms = BootstrapPlanner.jitter(TOX_BOOTSTRAP_AGAIN_AFTER_OFFLINE_MILLIS,
+                                                                                Math.random());
 
                         bootstrapping = true;
                         HelperGeneric.logI(TAG, "bootrapping:set to true[2]");
@@ -2036,7 +2073,7 @@ public class TrifaToxService extends Service
         HelperGeneric.logI(TAG, "start_me");
         notification2 = tox_notification_setup(this, nmn2);
         int type = 0;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         {
             type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
         }
@@ -2046,42 +2083,33 @@ public class TrifaToxService extends Service
                                       type);
     }
 
-    static void bootstap_from_custom_nodes()
+    /** KHANDAQ (RU 2026-11, C5): the app came to the front; restricted-network passes go at full speed again. */
+    static void on_app_foreground()
     {
-        try
-        {
-            final SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context_s);
-            final String bs_udp_ip = settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_UDP_IP, "");
-            final String bs_udp_port = settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_UDP_PORT, "");
-            final String bs_udp_keyhex = settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_UDP_KEYHEX, "");
-            final String bs_tcp_ip = settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_TCP_IP, "");
-            final String bs_tcp_port = settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_TCP_PORT, "");
-            final String bs_tcp_keyhex = settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_TCP_KEYHEX, "");
+        resume_full_speed(RestrictedNetworkMode.Resume.FOREGROUND);
+        HelperGroup.reset_group_dht_nudge_backoff(); // KHANDAQ (power, task 10, P4)
+    }
 
-            if ((bs_udp_ip.length() > 0) && (bs_udp_port.length() > 0) && (IPisValid(bs_udp_ip)) &&
-                (isIPPortValid(bs_udp_port)) && (is_valid_tox_public_key(bs_udp_keyhex)))
-            {
-                HelperGeneric.logI(TAG, "bootstap_from_custom_nodes:bootstrap_single:ip=" + bs_udp_ip + " port=" +
-                           Integer.parseInt(bs_udp_port) + " key=" + bs_udp_keyhex.toUpperCase());
-                int bootstrap_result = bootstrap_single_wrapper(bs_udp_ip, Integer.parseInt(bs_udp_port),
-                                                                bs_udp_keyhex.toUpperCase());
-                HelperGeneric.logI(TAG, "bootstap_from_custom_nodes:bootstrap_single:res=" + bootstrap_result);
-            }
+    /** KHANDAQ (RU 2026-11, C5): a push woke the app; restricted-network passes go at full speed again. */
+    static void on_push_wake()
+    {
+        PowerSignals.wake(IteratePacer.Wake.PUSH); // KHANDAQ (power, task 10, P1)
+        resume_full_speed(RestrictedNetworkMode.Resume.PUSH_WAKE);
+    }
 
-            if ((bs_tcp_ip.length() > 0) && (bs_tcp_port.length() > 0) && (IPisValid(bs_tcp_ip)) &&
-                (isIPPortValid(bs_tcp_port)) && (is_valid_tox_public_key(bs_tcp_keyhex)))
-            {
-                HelperGeneric.logI(TAG, "bootstap_from_custom_nodes:add_tcp_relay_single:ip=" + bs_tcp_ip + " port=" +
-                           Integer.parseInt(bs_tcp_port) + " key=" + bs_tcp_keyhex.toUpperCase());
-                int bootstrap_result = HelperGeneric.add_tcp_relay_single_wrapper(bs_tcp_ip,
-                                                                                  Integer.parseInt(bs_tcp_port),
-                                                                                  bs_tcp_keyhex.toUpperCase());
-                HelperGeneric.logI(TAG, "bootstap_from_custom_nodes:add_tcp_relay_single:res=" + bootstrap_result);
-            }
-        }
-        catch (Exception e)
+    private static void resume_full_speed(final RestrictedNetworkMode.Resume why)
+    {
+        final long now_ms = SystemClock.elapsedRealtime();
+        final boolean was_slow = RestrictedNetworkMode.MODE.resume(why, now_ms);
+        // docs/NETWORK.md rule 13: while the node is offline, whatever the pace was, a pass now with the backoff from
+        // its first step. The rests and failed passes are cleared at most once per 5 minutes (BootstrapPlanner.wake):
+        // while a message waits, wakes come every 15 to 25 s.
+        if (is_tox_started && global_self_connection_status == TOX_CONNECTION_NONE.value)
         {
-            HelperGeneric.logI(TAG, "bootstap_from_custom_nodes:EE01:" + e.getMessage());
+            final boolean started_over = bootstrap_planner.wake(now_ms);
+            NetworkDiagnosticsLog.log("resume", why.name() + " was_slow=" + was_slow + " started_over=" + started_over);
+            ReconnectBackoffCoordinator.get().scheduleReconnect(ReconnectBackoffCoordinator.Reason.BACKGROUND_WAKE,
+                                                                true);
         }
     }
 
@@ -2094,6 +2122,7 @@ public class TrifaToxService extends Service
     static void requestManualReconnect()
     {
         NetworkDiagnosticsLog.log("reconnect_manual", "requested");
+        PowerSignals.wake(IteratePacer.Wake.USER); // KHANDAQ (power, task 10, P1)
         ReconnectBackoffCoordinator.get().scheduleReconnect(ReconnectBackoffCoordinator.Reason.MANUAL, true);
     }
 
@@ -2107,88 +2136,343 @@ public class TrifaToxService extends Service
         append_logger_msg(TAG + "::on_network_reconnect_attempt reason=" + reason + " attempt=" + attempt);
         NetworkDiagnosticsLog.log("reconnect_attempt", reason + " attempt=" + attempt);
         ConnectionQualityMonitor.get().onBootstrapStarted();
-        global_self_last_went_offline_timestamp =
-                System.currentTimeMillis() - TOX_BOOTSTRAP_AGAIN_AFTER_OFFLINE_MILLIS;
+        // KHANDAQ (RU 2026-11): the offline timer starts again from this attempt. It was set 15 s back, so
+        // check_if_need_bootstrap_again() asked for one more attempt right after every attempt.
+        global_self_last_went_offline_timestamp = System.currentTimeMillis();
+        if (attempt == 0 && (reason == ReconnectBackoffCoordinator.Reason.NETWORK_CHANGE
+                             || reason == ReconnectBackoffCoordinator.Reason.MANUAL))
+        {
+            // Another network, or the user asked: relays that failed before get their chance again at once (rule 13).
+            // On another network the handshakes begun on the old one leave the budget to it, and every name is looked
+            // up again (rule 8).
+            final long now_ms = SystemClock.elapsedRealtime();
+            bootstrap_planner.startOver(now_ms, reason == ReconnectBackoffCoordinator.Reason.NETWORK_CHANGE);
+            if (reason == ReconnectBackoffCoordinator.Reason.NETWORK_CHANGE)
+            {
+                bootstrap_hosts.forget();
+            }
+            // C5: and restricted-network passes go at full speed; another network gets its own 3 minutes.
+            RestrictedNetworkMode.MODE.resume(reason == ReconnectBackoffCoordinator.Reason.NETWORK_CHANGE
+                                              ? RestrictedNetworkMode.Resume.NETWORK_CHANGE
+                                              : RestrictedNetworkMode.Resume.MANUAL, now_ms);
+            // KHANDAQ (power, task 10, P4): and the DHT nudges of public groups start over at 20 s.
+            HelperGroup.reset_group_dht_nudge_backoff();
+        }
         bootstrap_me(reason == ReconnectBackoffCoordinator.Reason.NETWORK_CHANGE || attempt == 0);
         wakeup_tox_thread();
     }
 
-    // KHANDAQ: known-good public Tox anchors, verified reachable. Tried on EVERY bootstrap so a
-    // cold start is never at the mercy of the random subset (see below). Keys mirror the seed list.
-    private static final String[][] KHANDAQ_BURST_UDP = {
-        {"tox.initramfs.io",   "33445", "3F0A45A268367C1BEA652F258C85F4A66DA76BCAA667A49E770BCC4917AB6A25"},
-        {"172.104.215.182",    "33445", "DA2BD927E01CD05EBCC2574EBE5BEBB10FF59AE0B2105A7D1E2B40E49BB20239"},
-        {"188.245.84.166",     "33445", "96B66D300BA2B59B98FC42DB1325E7092388F0379593E680ABDBEA03B9C9CE03"},
-    };
-    // TCP relays: port 443 first — it punches through firewalls / UDP-blocked mobile & Wi-Fi networks.
-    private static final String[][] KHANDAQ_BURST_TCP = {
-        {"172.104.215.182",    "443",   "DA2BD927E01CD05EBCC2574EBE5BEBB10FF59AE0B2105A7D1E2B40E49BB20239"},
-        {"188.245.84.166",     "443",   "96B66D300BA2B59B98FC42DB1325E7092388F0379593E680ABDBEA03B9C9CE03"},
-        {"tox.initramfs.io",   "33445", "3F0A45A268367C1BEA652F258C85F4A66DA76BCAA667A49E770BCC4917AB6A25"},
-    };
+    // KHANDAQ (RU 2026-11): bootstrap by the contract in docs/NETWORK.md, "Bootstrap list, tiers and the fast set".
+    // BootstrapPlanner decides what each pass hands to toxcore; bootstrap_pass() feeds it and makes the calls. Each
+    // time it starts over, toxcore forgets the stalls of the relays (wave 2, C2, rule 19).
+    static final BootstrapPlanner bootstrap_planner = new BootstrapPlanner(TrifaToxService::forget_tcp_relay_stalls);
+    // C10: the nodes of the last pass, for the tiers of the relays in "Copy diagnostics" (NetworkDiagnosticsReport).
+    static volatile List<BootstrapPlanner.Node> last_bootstrap_nodes = Collections.emptyList();
+    // Rule 8: a node given by name is looked up on this thread, never on the tox thread.
+    private static final BootstrapHostResolver bootstrap_hosts = new BootstrapHostResolver(
+            Executors.newSingleThreadExecutor(r -> {
+                final Thread t = new Thread(r, "bootstrap-dns");
+                t.setDaemon(true);
+                return t;
+            }));
 
-    static void perform_khandaq_bootstrap_burst()
+    /**
+     * KHANDAQ (RU 2026-11, rule 9): the fast set alone, for a caller that wants the network now without a pass of
+     * its own (a group join). It replaces the fixed bursts KHANDAQ_BURST_UDP and KHANDAQ_BURST_TCP; the caps and
+     * rests of BootstrapPlanner apply to it as to any pass.
+     */
+    static void bootstrap_fast_set()
     {
-        // Our own bootstrap*.khandaq.org nodes are gone, so the app depends entirely on the public
-        // Tox DHT. bootstrap_me__real_locked() shuffles the seed list and only tries a random subset
-        // (USE_MAX_NUMBER_OF_BOOTSTRAP_NODES), so a cold start can miss the few reliable,
-        // firewall-friendly relays and stay stuck "connecting" — worst on UDP-throttled networks.
-        // This burst ADDITIVELY pins a small set of verified public anchors that are tried on every
-        // bootstrap, on top of the broad random seeding (so DHT presence is not narrowed).
-        for (final String[] n : KHANDAQ_BURST_UDP)
+        tox_thread_tasks.run("bootstrap_fast_set:bg", () -> {
+            synchronized (bootstrapListsLock)
+            {
+                bootstrap_pass(true);
+            }
+        });
+    }
+
+    /**
+     * One pass: UDP bootstrap, then the relays to add, as BootstrapPlanner says. The caller holds bootstrapListsLock.
+     * Every address here is an IP literal, so no call waits for DNS, on whichever thread it runs. On a restricted
+     * network (C5) a pass runs every 2 to 5 minutes only, with the fast set.
+     */
+    private static void bootstrap_pass(final boolean fast_only_asked)
+    {
+        // KHANDAQ (NET-02, docs/NETWORK.md rule 48): held, no pass, whoever asks: the start, a network change, a
+        // wake, a group join, the offline re-bootstrap.
+        if (NetworkHold.held())
+        {
+            return;
+        }
+        final long started_ms = SystemClock.elapsedRealtime();
+        final RestrictedNetworkMode.Pace pace = RestrictedNetworkMode.MODE.pace(started_ms, Math.random());
+        if (pace == RestrictedNetworkMode.Pace.WAIT)
+        {
+            NetworkDiagnosticsLog.log("bootstrap_pass", "restricted: waits for the slow pace");
+            return;
+        }
+        final boolean fast_only = fast_only_asked || pace == RestrictedNetworkMode.Pace.SLOW;
+        final long started_wall_ms = System.currentTimeMillis();
+        final List<BootstrapPlanner.Node> nodes = bootstrap_nodes(started_ms);
+        last_bootstrap_nodes = nodes;
+        // Rules 10 and 11 ask whether the node itself is online; a connected relay alone proves nothing, and the
+        // restricted-network clock restarts only when the node connects (rule 14, check_if_need_bootstrap_again).
+        final boolean online = global_self_connection_status != TOX_CONNECTION_NONE.value;
+        // KHANDAQ (wave 2, C2, docs/NETWORK.md rules 16 and 17): offline, every pass, a slow one of the restricted mode
+        // too, first has toxcore drop the relays that keep stalling, and only then reads the report: what toxcore
+        // dropped is gone from it, and the pass is planned with those of the list resting.
+        final TcpRelayStalls.Dropped dropped = tcp_relay_stalls.drop(online, nodes, started_ms);
+        String report = null;
+        try
+        {
+            report = MainActivity.tox_get_all_tcp_relays();
+        }
+        catch (Throwable t)
+        {
+            HelperGeneric.logI(TAG, "bootstrap_pass:relays:EE:" + t.getMessage());
+        }
+        final BootstrapPlanner.Pass pass = bootstrap_planner.plan(nodes, report, started_ms, fast_only,
+                                                                  !direct_connections_only(), online);
+        int udp_ok = 0;
+        for (final BootstrapPlanner.Endpoint e : pass.udp)
         {
             try
             {
-                bootstrap_single_wrapper(n[0], Integer.parseInt(n[1]), n[2]);
+                if (bootstrap_single_wrapper(e.host, e.port, e.key) == 0)
+                {
+                    udp_ok++;
+                }
             }
-            catch (Exception e)
+            catch (Exception ex)
             {
-                HelperGeneric.logI(TAG, "khandaq_burst:udp:EE:" + e.getMessage());
+                HelperGeneric.logI(TAG, "bootstrap_pass:udp:EE:" + ex.getMessage());
             }
         }
-
-        if (!PREF__force_udp_only)
+        for (final BootstrapPlanner.Endpoint e : pass.relays)
         {
-            for (final String[] n : KHANDAQ_BURST_TCP)
+            try
             {
-                try
+                HelperGeneric.add_tcp_relay_single_wrapper(e.host, e.port, e.key);
+            }
+            catch (Exception ex)
+            {
+                HelperGeneric.logI(TAG, "bootstrap_pass:tcp:EE:" + ex.getMessage());
+            }
+        }
+        final long took_ms = SystemClock.elapsedRealtime() - started_ms;
+        final NetworkDiagnosticsReport.Pass record =
+                new NetworkDiagnosticsReport.Pass(started_wall_ms, fast_only, took_ms, udp_ok, pass.udp.size(),
+                                                  pass.relays.size(), pass.connected, pass.settling, pass.resting,
+                                                  dropped.count, dropped.keys);
+        // A dropped relay goes by the first 8 digits of its key, as the logs name keys, and no address.
+        NetworkDiagnosticsLog.log("bootstrap_pass",
+                                  (fast_only ? "fast" : "full") + " udp=" + udp_ok + "/" + pass.udp.size() + " relays=" +
+                                  BootstrapPlanner.describe(pass.relays, nodes) + " connected=" + pass.connected +
+                                  " settling=" + pass.settling + " resting=" + pass.resting + " ms=" + took_ms +
+                                  NetworkDiagnosticsReport.droppedOf(record));
+        NetworkDiagnosticsReport.recordPass(record);
+    }
+
+    /** The nodes of a pass: the user's own, then the two tables; a name stands for its addresses once looked up. */
+    private static List<BootstrapPlanner.Node> bootstrap_nodes(final long now_ms)
+    {
+        final BootstrapHostResolver.Lookup lookup = bootstrap_lookup();
+        final List<BootstrapPlanner.Row> udp = bootstrap_rows(BootstrapNodeEntryDB.rows_from_db(true), lookup, now_ms);
+        final List<BootstrapPlanner.Row> tcp = bootstrap_rows(BootstrapNodeEntryDB.rows_from_db(false), lookup, now_ms);
+        final List<BootstrapPlanner.Row> custom_udp = new ArrayList<>();
+        final List<BootstrapPlanner.Row> custom_tcp = new ArrayList<>();
+        try
+        {
+            final SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context_s);
+            custom_bootstrap_row(custom_udp, settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_UDP_IP, ""),
+                                 settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_UDP_PORT, ""),
+                                 settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_UDP_KEYHEX, ""), lookup, now_ms);
+            custom_bootstrap_row(custom_tcp, settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_TCP_IP, ""),
+                                 settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_TCP_PORT, ""),
+                                 settings.getString(PREF_KEY_CUSTOM_BOOTSTRAP_TCP_KEYHEX, ""), lookup, now_ms);
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "bootstrap_nodes:custom:EE:" + e.getMessage());
+        }
+        return BootstrapPlanner.nodes(BootstrapNodeEntryDB.DEFAULT_NODE_INFO, BootstrapNodeEntryDB.FAST_NODES, udp, tcp,
+                                      custom_udp, custom_tcp, bootstrap_ip());
+    }
+
+    private static List<BootstrapPlanner.Row> bootstrap_rows(
+            final List<com.zoffcc.applications.sorm.BootstrapNodeEntryDB> db_rows,
+            final BootstrapHostResolver.Lookup lookup, final long now_ms)
+    {
+        final List<BootstrapPlanner.Row> out = new ArrayList<>();
+        for (final com.zoffcc.applications.sorm.BootstrapNodeEntryDB r : db_rows)
+        {
+            if (r != null && r.key_hex != null)
+            {
+                for (final String ip : bootstrap_hosts.addresses(r.ip, lookup, now_ms))
                 {
-                    HelperGeneric.add_tcp_relay_single_wrapper(n[0], Integer.parseInt(n[1]), n[2]);
-                }
-                catch (Exception e)
-                {
-                    HelperGeneric.logI(TAG, "khandaq_burst:tcp:EE:" + e.getMessage());
+                    out.add(new BootstrapPlanner.Row(ip, r.port, r.key_hex));
                 }
             }
+        }
+        return out;
+    }
+
+    /** The user's own node (PREF_KEY_CUSTOM_BOOTSTRAP_*): an address or a name, a port and a key. */
+    private static void custom_bootstrap_row(final List<BootstrapPlanner.Row> out, final String host, final String port,
+                                             final String key_hex, final BootstrapHostResolver.Lookup lookup,
+                                             final long now_ms)
+    {
+        if (host == null || port == null || !isIPPortValid(port.trim()) || !is_valid_tox_public_key(key_hex))
+        {
+            return;
+        }
+        for (final String ip : bootstrap_hosts.addresses(host, lookup, now_ms))
+        {
+            out.add(new BootstrapPlanner.Row(ip, Long.parseLong(port.trim()), key_hex.toUpperCase(Locale.ROOT)));
         }
     }
 
-    // KHANDAQ: bootstrap resolves node hostnames with BLOCKING getaddrinfo and runs the native
-    // bootstrap — it must NEVER run on the UI thread. Several callers reach here from a main-thread
+    /**
+     * How a node given by name is looked up now: by the system resolver, or through Tor when Orbot is on, so that the
+     * name does not leave by plain DNS. Through the user's own proxy not at all (C7): toxcore cannot have that proxy
+     * look a name up, and plain DNS would go past it.
+     */
+    private static BootstrapHostResolver.Lookup bootstrap_lookup()
+    {
+        if (MainActivity.PREF__own_proxy != null)
+        {
+            return null;
+        }
+        if (PREF__orbot_enabled)
+        {
+            return host -> {
+                final String ip = TorHelper.TorResolve(host);
+                return ip == null ? Collections.<String>emptyList() : Collections.singletonList(ip);
+            };
+        }
+        return host -> {
+            final List<String> out = new ArrayList<>();
+            for (final InetAddress a : InetAddress.getAllByName(host))
+            {
+                out.add(a.getHostAddress());
+            }
+            return out;
+        };
+    }
+
+    /**
+     * The address families a pass hands toxcore (rule 7); no IPv6 while PREF__ipv6_enabled is off. Through a proxy,
+     * whatever the network (an IPv6-only one too), IPv4 for every node that has it and IPv6 only for one without: the
+     * proxy reaches the nodes, and may well have no IPv6. Without one, IPv6 when the network has it: an address
+     * toxcore cannot even connect to would cost its relay a pass; and IPv6 first for every node when the network has
+     * no IPv4 route.
+     */
+    private static BootstrapPlanner.Ip bootstrap_ip()
+    {
+        if (!PREF__ipv6_enabled)
+        {
+            return BootstrapPlanner.Ip.V4;
+        }
+        if (bootstrap_through_proxy())
+        {
+            return BootstrapPlanner.Ip.PROXY;
+        }
+        if (!NetworkConnectivityMonitor.globalIpv6())
+        {
+            return BootstrapPlanner.Ip.V4;
+        }
+        return NetworkConnectivityMonitor.ipv6Only() ? BootstrapPlanner.Ip.V6_ONLY : BootstrapPlanner.Ip.DUAL;
+    }
+
+    /**
+     * Tox talks through a proxy: Orbot's, or the user's own (C7); or holds its network for an own proxy that cannot be
+     * used (NET-02), which counts as one: no UDP.
+     */
+    static boolean bootstrap_through_proxy()
+    {
+        return PREF__orbot_enabled || (MainActivity.PREF__own_proxy != null) || NetworkHold.held();
+    }
+
+    /**
+     * KHANDAQ (NET-02, docs/NETWORK.md rule 48): toxcore's loop, unless this run of Tox holds its network: its first
+     * turn would connect to the relays the profile saved, past the proxy that cannot be used, and a group's turn to
+     * the relays of its saved members. Every tox_iterate of the app goes through here.
+     */
+    static void tox_iterate_unless_held()
+    {
+        if (NetworkHold.held())
+        {
+            return;
+        }
+        MainActivity.tox_iterate();
+    }
+
+    /**
+     * KHANDAQ (NET-03, batch 0.2.112): UDP as the core takes it (create_tox in jni-c-toxcore.c): Use UDP on, and no
+     * proxy, which carries TCP alone.
+     */
+    static boolean udp_in_effect()
+    {
+        return NetworkDefaults.udp(MainActivity.PREF__udp_enabled == 1, bootstrap_through_proxy());
+    }
+
+    /**
+     * "Direct connections only" in effect: on, and UDP in effect, so no proxy. A proxy carries relay connections only
+     * (toxcore sends no UDP through it), so with both Tox could reach nothing; Settings lets only one of them on, and a
+     * pair saved before that keeps the proxy. With Use UDP off the same: no direct path is left (NET-03).
+     */
+    static boolean direct_connections_only()
+    {
+        return NetworkDefaults.directOnly(PREF__force_udp_only, udp_in_effect());
+    }
+
+    // KHANDAQ: bootstrap runs the native bootstrap (and once resolved node hostnames with BLOCKING
+    // getaddrinfo) — it must NEVER run on the UI thread. Several callers reach here from a main-thread
     // Handler (ReconnectBackoffCoordinator, group-foreground nudge, network-change), which froze the
     // app >5s and ANR'd it, especially on flaky networks where reconnect fires often. Centralize the
-    // guard here so EVERY caller is protected: on the main thread, run the work on a dedicated
-    // single-thread executor; off the main thread (tox-service startup), keep the synchronous path.
+    // guard here so EVERY caller is protected: on the main thread, hand the work to a dedicated
+    // single-thread executor.
     private static final java.util.concurrent.ExecutorService bootstrap_executor =
             java.util.concurrent.Executors.newSingleThreadExecutor();
 
+    // KHANDAQ (wave 2, docs/NETWORK.md rule 20): and a pass runs on the tox thread while that thread owns a live tox
+    // instance. Run on bootstrap_executor or on a group thread, a pass called tox_get_all_tcp_relays, tox_bootstrap and
+    // tox_add_tcp_relay beside the tox_iterate of the tox thread, and toxcore reallocated the relay array that
+    // tox_iterate was walking. From another thread a pass now waits in this queue for the next tox_iterate of the tox
+    // thread, and on the tox thread it runs at once. Before a session starts and once it has ended, a pass runs as
+    // before: at once on the caller's thread, on bootstrap_executor from the main thread. The rate limits (the
+    // minimum interval, the planner's caps, the restricted-network pace) are applied when the pass runs, as before.
+    static final ToxThreadTasks tox_thread_tasks = new ToxThreadTasks(
+            () -> Looper.myLooper() == Looper.getMainLooper(), bootstrap_executor, TrifaToxService::wakeup_tox_thread,
+            (what, t) -> HelperGeneric.logI(TAG, what + ":EE:" + t.getMessage()));
+
+    // KHANDAQ (wave 2, C2, docs/NETWORK.md rules 16 to 20): toxcore's calls on the relays that stall, the natives of
+    // MainActivity behind the load check of TcpRelayStalls. An offline pass makes the drop, on the tox thread as every
+    // pass; a start over of bootstrap_planner has the forget made there too, through tox_thread_tasks.
+    static final TcpRelayStalls tcp_relay_stalls = new TcpRelayStalls(bootstrap_planner, new TcpRelayStalls.Natives()
+    {
+        @Override
+        public long drop(final ByteBuffer droppedKeys)
+        {
+            return MainActivity.tox_khandaq_drop_stalled_tcp_relays(droppedKeys);
+        }
+
+        @Override
+        public void forget()
+        {
+            MainActivity.tox_khandaq_forget_tcp_relay_stalls();
+        }
+    }, tox_thread_tasks, what -> NetworkDiagnosticsLog.log("tcp_relay_stalls", what));
+
+    /** KHANDAQ (wave 2, C2, docs/NETWORK.md rule 19): bootstrap_planner started over. */
+    private static void forget_tcp_relay_stalls()
+    {
+        tcp_relay_stalls.forgetSoon();
+    }
+
     static void bootstrap_me(boolean force)
     {
-        if (Looper.myLooper() == Looper.getMainLooper())
-        {
-            bootstrap_executor.execute(() -> {
-                try
-                {
-                    bootstrap_me__run(force);
-                }
-                catch (Throwable t)
-                {
-                    HelperGeneric.logI(TAG, "bootstrap_me:bg:EE:" + t.getMessage());
-                }
-            });
-            return;
-        }
-        bootstrap_me__run(force);
+        tox_thread_tasks.run("bootstrap_me:bg", () -> bootstrap_me__run(force));
     }
 
     private static void bootstrap_me__run(boolean force)
@@ -2231,245 +2515,22 @@ public class TrifaToxService extends Service
     static void bootstrap_me__real_locked()
     {
         HelperGeneric.logI(TAG, "bootstrap_me");
-
-        bootstap_from_custom_nodes();
-        perform_khandaq_bootstrap_burst();
-
-        final ArrayList<com.zoffcc.applications.sorm.BootstrapNodeEntryDB> nodesSnapshot;
-        synchronized (bootstrap_node_list)
-        {
-            get_udp_nodelist_from_db();
-            nodesSnapshot = new ArrayList<>(bootstrap_node_list);
-        }
-
-        HelperGeneric.logI(TAG, "bootstrap_node_list[sort]=" + nodesSnapshot.size());
-        try
-        {
-            Collections.shuffle(nodesSnapshot);
-            Collections.shuffle(nodesSnapshot);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-        }
-        HelperGeneric.logI(TAG, "bootstrap_node_list[rand]=" + nodesSnapshot.size());
-
-        bootstrap_udp_nodes_parallel(nodesSnapshot);
-
-        // ----- TCP ------
-        final ArrayList<com.zoffcc.applications.sorm.BootstrapNodeEntryDB> tcpSnapshot;
-        synchronized (tcprelay_node_list)
-        {
-            get_tcprelay_nodelist_from_db();
-            tcpSnapshot = new ArrayList<>(tcprelay_node_list);
-        }
-        HelperGeneric.logI(TAG, "tcprelay_node_list[sort]=" + tcpSnapshot.size());
-        try
-        {
-            Collections.shuffle(tcpSnapshot);
-            Collections.shuffle(tcpSnapshot);
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-        }
-        HelperGeneric.logI(TAG, "tcprelay_node_list[rand]=" + tcpSnapshot.size());
-
-        try
-        {
-            if (USE_MAX_NUMBER_OF_BOOTSTRAP_TCP_RELAYS > 0)
-            {
-                if (!PREF__force_udp_only)
-                {
-                    bootstrap_tcp_relays_parallel(tcpSnapshot);
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-        }
-        // ----- TCP ------
-
-        // ----- TCP mobile ------
-        // HelperGeneric.logI(TAG, "add_tcp_relay_single:res=" + MainActivity.add_tcp_relay_single_wrapper("127.0.0.1", 33447, "252E6D7F8168682363BC473C3951357FB2E28BC9A7B7E1F4CB3B302DC331BDAA".substring(0, (TOX_PUBLIC_KEY_SIZE * 2) - 0)));
-        // ----- TCP mobile ------
+        bootstrap_pass(false);
     }
 
-    private static final int BOOTSTRAP_PARALLEL_WORKERS = 4;
-
-    private static void bootstrap_udp_nodes_parallel(final List<com.zoffcc.applications.sorm.BootstrapNodeEntryDB> nodes)
-    {
-        if (nodes == null || nodes.isEmpty())
-        {
-            return;
-        }
-
-        final int limit = Math.min(nodes.size(), USE_MAX_NUMBER_OF_BOOTSTRAP_NODES);
-        final AtomicInteger successCount = new AtomicInteger(0);
-        final ExecutorService pool = Executors.newFixedThreadPool(BOOTSTRAP_PARALLEL_WORKERS);
-        final CountDownLatch latch = new CountDownLatch(limit);
-
-        for (int i = 0; i < limit; i++)
-        {
-            final com.zoffcc.applications.sorm.BootstrapNodeEntryDB ee = nodes.get(i);
-            pool.execute(() ->
-            {
-                try
-                {
-                    final int res = bootstrap_single_wrapper(ee.ip, ee.port, ee.key_hex);
-                    if (res == 0)
-                    {
-                        successCount.incrementAndGet();
-                    }
-                }
-                catch (Exception ignored)
-                {
-                }
-                finally
-                {
-                    latch.countDown();
-                }
-            });
-        }
-
-        try
-        {
-            latch.await(8, TimeUnit.SECONDS);
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-        }
-
-        pool.shutdownNow();
-        HelperGeneric.logI(TAG, "bootstrap_udp_parallel:ok=" + successCount.get() + " tried=" + limit);
-    }
-
-    private static void bootstrap_tcp_relays_parallel(final List<com.zoffcc.applications.sorm.BootstrapNodeEntryDB> nodes)
-    {
-        if (nodes == null || nodes.isEmpty())
-        {
-            return;
-        }
-
-        final int limit = Math.min(nodes.size(), USE_MAX_NUMBER_OF_BOOTSTRAP_TCP_RELAYS);
-        final AtomicInteger successCount = new AtomicInteger(0);
-        final ExecutorService pool = Executors.newFixedThreadPool(BOOTSTRAP_PARALLEL_WORKERS);
-        final CountDownLatch latch = new CountDownLatch(limit);
-
-        for (int i = 0; i < limit; i++)
-        {
-            final com.zoffcc.applications.sorm.BootstrapNodeEntryDB ee = nodes.get(i);
-            pool.execute(() ->
-            {
-                try
-                {
-                    if (ee.ip != null && ee.key_hex != null)
-                    {
-                        final int res = HelperGeneric.add_tcp_relay_single_wrapper(ee.ip, ee.port, ee.key_hex);
-                        if (res == 0)
-                        {
-                            successCount.incrementAndGet();
-                        }
-                    }
-                }
-                catch (Exception ignored)
-                {
-                }
-                finally
-                {
-                    latch.countDown();
-                }
-            });
-        }
-
-        try
-        {
-            latch.await(8, TimeUnit.SECONDS);
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-        }
-
-        pool.shutdownNow();
-        HelperGeneric.logI(TAG, "bootstrap_tcp_parallel:ok=" + successCount.get() + " tried=" + limit);
-    }
-
-    // KHANDAQ: re-push undelivered wake pings with backoff instead of ONCE. Previously a message got a
-    // single push ~10s after sending; if that wake was missed (peer app killed by the OEM, FCM delayed,
-    // no network for a moment) the message stayed stuck until the peer manually opened the app. Now the
-    // `sent_push` int doubles as an attempt counter and we re-wake on a backoff schedule, capped, and only
-    // while the message is still undelivered (read==false → we stop the moment a read/delivery receipt
-    // arrives). The push relay coalesces duplicates, and a duplicate wake is harmless (it only wakes the
-    // peer, it does not resend the message), so this is safe to retry.
-    // KHANDAQ: attempt N is due at sent_timestamp + PUSH_WAKE_BACKOFF_MS[N]. Extended past the old 12-min
-    // cliff with an hourly tail up to ~6h, so an unread message to a peer that stays offline for a long
-    // time keeps getting occasional FCM wakes instead of giving up after 12 min. Stops immediately on the
-    // read/delivery receipt (readEq(false) filter). Duplicate wakes are harmless (relay coalesces; a wake
-    // only wakes, never resends the message).
-    // KHANDAQ (0.2.56): the schedule and the rule that picks a slot live in PushBackoffPolicy (slotToSend): a
-    // message goes for the last slot that has passed, never for the ones it missed, and a friend gets one wake a
-    // pass for all of their due messages.
-    static final long[] PUSH_WAKE_BACKOFF_MS = PushBackoffPolicy.WAKE_SLOTS_MS;
-    static final int PUSH_WAKE_MAX_ATTEMPTS = PUSH_WAKE_BACKOFF_MS.length; // 10
-
-    static void resend_push_for_v3_messages()
-    {
-        try
-        {
-            if (!PREF__use_push_service)
-            {
-                return;
-            }
-
-            final long now = System.currentTimeMillis();
-
-            List<com.zoffcc.applications.sorm.Message> m_push = orma.selectFromMessage().
-                    directionEq(1).
-                    msg_versionEq(0).
-                    TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_TYPE_TEXT.value).
-                    sent_pushLt(PUSH_WAKE_MAX_ATTEMPTS).
-                    readEq(false).
-                    orderBySent_timestampAsc().
-                    sent_timestampLt(now - PUSH_WAKE_BACKOFF_MS[0]).
-                    toList();
-
-            if ((m_push != null) && (m_push.size() > 0))
-            {
-                // KHANDAQ (0.2.56): push was off from 0.2.7 on, and with it back every old undelivered message had
-                // all its slots overdue. Each pass then used one slot per message, so every such message sent all
-                // ten wakes within a minute, and a friend with thirty of them was called thirty times a pass. Now a
-                // message is due for the last slot it has reached, and a friend gets one wake for all of theirs.
-                final PushBackoffPolicy.DueWakes due = new PushBackoffPolicy.DueWakes();
-                Iterator<com.zoffcc.applications.sorm.Message> ii = m_push.iterator();
-                while (ii.hasNext())
-                {
-                    Message m_resend_push = (Message) ii.next();
-                    if ((m_resend_push.msg_idv3_hash != null) && (m_resend_push.msg_idv3_hash.length() > 3))
-                    {
-                        due.add(m_resend_push.tox_friendpubkey, m_resend_push.id, m_resend_push.sent_timestamp,
-                                m_resend_push.sent_push, now);
-                    }
-                }
-                for (Map.Entry<String, List<PushBackoffPolicy.DueWake>> friend_due : due.byFriend().entrySet())
-                {
-                    friend_call_push_url_for_due_messages(friend_due.getKey(), friend_due.getValue());
-                }
-            }
-
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            HelperGeneric.logI(TAG, "resend_push_for_v3_messages:EE:" + e.getMessage());
-        }
-    }
+    // KHANDAQ (NOT-03, docs/WAKE.md section 3, 15.12.2026): the wakes of a text that waits go by WakeService (WakePlan's
+    // slots per contact, kept in memory, W9), not by a pass here with a schedule per message in sent_push. A file row
+    // written with this sent_push is kept out of the file pass's one wake (an album's items after its first). Text
+    // rows still get it (a caption, a part but the last), but nothing reads sent_push of a text any more.
+    static final int PUSH_WAKE_MAX_ATTEMPTS = 10;
 
     static void resend_v3_messages(final String friend_pubkey)
     {
         // loop through "old msg version" msgV3 1-on-1 text messages that have "resend_count < MAX_TEXTMSG_RESEND_COUNT_OLDMSG_VERSION" --------------
+        // KHANDAQ (fix/android-refused-resend, 20.12.2026): only texts toxcore has not taken (message_id < 0). Those it
+        // took are the delivery watchdog's: it sends them again each tick once their receipt is due, and gives a
+        // person who comes back one pass with a new budget. This pass sent them too, every 30 s and from their
+        // first second, and spent one of their attempts between two ticks (two a tick in the logs of 20.12).
         try
         {
             int max_resend_count_per_iteration = 20;
@@ -2490,6 +2551,7 @@ public class TrifaToxService extends Service
                         tox_friendpubkeyEq(friend_pubkey).
                         TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_TYPE_TEXT.value).
                         resend_countLt(MAX_TEXTMSG_RESEND_COUNT_OLDMSG_VERSION).
+                        message_idLt(0L).
                         readEq(false).
                         orderBySent_timestampAsc().
                         toList();
@@ -2501,6 +2563,7 @@ public class TrifaToxService extends Service
                         msg_versionEq(0).
                         TRIFA_MESSAGE_TYPEEq(TRIFA_MSG_TYPE_TEXT.value).
                         resend_countLt(MAX_TEXTMSG_RESEND_COUNT_OLDMSG_VERSION).
+                        message_idLt(0L).
                         readEq(false).
                         orderBySent_timestampAsc().
                         toList();
@@ -2544,6 +2607,7 @@ public class TrifaToxService extends Service
 
     static void resend_old_messages(final String friend_pubkey)
     {
+        // KHANDAQ (fix/android-refused-resend): as resend_v3_messages, only texts toxcore has not taken.
         try
         {
             int max_resend_count_per_iteration = 10;
@@ -2571,6 +2635,7 @@ public class TrifaToxService extends Service
                         tox_friendpubkeyEq(friend_pubkey).
                         readEq(false).
                         resend_countLt(2).
+                        message_idLt(0L).
                         orderBySent_timestampAsc().
                         sent_timestampLt(cutoff_sent_time).
                         toList();
@@ -2584,6 +2649,7 @@ public class TrifaToxService extends Service
                         msg_versionEq(0).
                         readEq(false).
                         resend_countLt(2).
+                        message_idLt(0L).
                         orderBySent_timestampAsc().
                         toList();
             }
@@ -2634,6 +2700,11 @@ public class TrifaToxService extends Service
 
     static void resend_v2_messages(boolean at_relay)
     {
+        // KHANDAQ (UX-1, NET-01): nothing goes while our own node is not online; the resend comes once it is back.
+        if (!HelperGroup.own_node_online_now())
+        {
+            return;
+        }
         // loop through all pending outgoing 1-on-1 text messages V2 (resend) --------------
         try
         {
@@ -2667,8 +2738,10 @@ public class TrifaToxService extends Service
                     {
                         // HelperGeneric.logI(TAG, "resend_msgV2_WITHOUT_hash:f=" +
                         //           get_friend_name_from_pubkey(m_resend_v2.tox_friendpubkey) + " m=" + m_resend_v2);
+                        // KHANDAQ (task 31): with its row, whose end goes before it (the audit of MSG-34, 2f).
                         MainActivity.send_message_result result = tox_friend_send_message_wrapper(
-                                m_resend_v2.tox_friendpubkey, 0, m_resend_v2.text, (m_resend_v2.sent_timestamp / 1000));
+                                m_resend_v2.tox_friendpubkey, 0, m_resend_v2.text, (m_resend_v2.sent_timestamp / 1000),
+                                true, null, m_resend_v2.id);
 
                         if (result != null)
                         {
@@ -2798,28 +2871,21 @@ public class TrifaToxService extends Service
 
             int sent_this_round = 0;
             final int max_per_round = 10;
-            // KHANDAQ (0.2.56): the friends woken in this round. The relay counts every wake (120 a minute
-            // from one address), and the parts of a long text that waits here would each ask at once.
-            final java.util.Set<String> woken_this_round = new java.util.HashSet<>();
+            // KHANDAQ (UX-1, NET-01): while our own node is not online every friend counts as offline here: nothing
+            // goes (head-and-field, "Our own node is off or connecting"), and a friend is woken as then.
+            final boolean own_node_online = HelperGroup.own_node_online_now();
             Iterator<com.zoffcc.applications.sorm.Message> ii = unsent.iterator();
 
             while (ii.hasNext())
             {
                 Message m_unsent = (Message) ii.next();
 
-                if (is_friend_online_real(tox_friend_by_public_key__wrapper(m_unsent.tox_friendpubkey)) == 0)
+                if (!own_node_online
+                    || is_friend_online_real(tox_friend_by_public_key__wrapper(m_unsent.tox_friendpubkey)) == 0)
                 {
                     // KHANDAQ (redesign, stage 2): messages now queue while our own node is offline too.
-                    // The one push per message waits until we are online, or it is spent on a dead link.
-                    // KHANDAQ (0.2.56): one wake a round wakes the friend for every row that waits for them.
-                    if ((m_unsent.sent_push < 1) && HelperFriend.is_self_tox_connected_to_dht())
-                    {
-                        if (woken_this_round.add(m_unsent.tox_friendpubkey))
-                        {
-                            friend_call_push_url(m_unsent.tox_friendpubkey, m_unsent.sent_timestamp);
-                        }
-                        orma.updateMessage().idEq(m_unsent.id).sent_push(1).execute();
-                    }
+                    // KHANDAQ (NOT-03, docs/WAKE.md section 3): their friend is woken by WakeService, by the slots of
+                    // the newest text that waits.
                     continue;
                 }
 
@@ -2839,8 +2905,25 @@ public class TrifaToxService extends Service
                     }
                     m_unsent = fresh.get(0);
 
-                    MainActivity.send_message_result result = tox_friend_send_message_wrapper(
-                            m_unsent.tox_friendpubkey, 0, m_unsent.text, (m_unsent.sent_timestamp / 1000));
+                    // KHANDAQ (owner task 4): an album's caption goes with the tag its row keeps, and wakes nobody.
+                    // KHANDAQ (15.12.2026, inbox #171): so does the line of a forwarded file.
+                    final String caption_id = ForwardLine.isChosenTextId(m_unsent.msg_idv3_hash)
+                                              ? m_unsent.msg_idv3_hash : null;
+                    MainActivity.send_message_result result;
+                    // KHANDAQ (task 31): with its row, whose end goes before it, never the timer held now: a text that
+                    // waited while the timer changed keeps the end it was written with (the audit of MSG-34, 2f).
+                    if (caption_id == null)
+                    {
+                        result = tox_friend_send_message_wrapper(
+                                m_unsent.tox_friendpubkey, 0, m_unsent.text, (m_unsent.sent_timestamp / 1000), true,
+                                null, m_unsent.id);
+                    }
+                    else
+                    {
+                        result = tox_friend_send_message_wrapper(m_unsent.tox_friendpubkey, 0, m_unsent.text,
+                                                                 (m_unsent.sent_timestamp / 1000), false, caption_id,
+                                                                 m_unsent.id);
+                    }
 
                     if (result == null)
                     {

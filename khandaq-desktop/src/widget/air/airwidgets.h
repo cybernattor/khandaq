@@ -19,15 +19,21 @@
 
 #pragma once
 
+#include "src/widget/air/airtokens.h"
+
 #include <QAbstractButton>
 #include <QFrame>
 #include <QPixmap>
 #include <QList>
 #include <QPointer>
 #include <QStringList>
+#include <QTextOption>
+#include <QVector>
 
+#include <functional>
 #include <vector>
 
+class QBoxLayout;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -78,14 +84,40 @@ void scrollWhenLong(QMenu& menu);
 void rollingText(QPainter& painter, const QRect& rect, int flags, const QString& previous,
                  const QString& current, qreal progress);
 
+/**
+ * The mark of a video as the phones draw it over its picture (Android ChatMediaHelper
+ * composeVideoThumb): a dark disc in the middle of area and a white triangle in it, a little past
+ * the centre so that it looks centred. The same in both themes, as it lies on the picture, and
+ * never mirrored, as media controls are not. KHANDAQ (task 14): the box of a video, a cell of an
+ * album and the viewer of an album draw it.
+ */
+void playMark(QPainter& painter, const QRectF& area);
+/**
+ * KHANDAQ (task 14, DESIGN-media-albums.md 1.2): the same mark filling disc, a square: a cell of an
+ * album draws it at the side and the place the plates over its grid leave it.
+ */
+void playDisc(QPainter& painter, const QRectF& disc);
+
+/**
+ * KHANDAQ (#102): the length of a video on the plate of the meta over a picture, at the top start
+ * corner of area as direction reads; nothing in an area too small for it. The box of a video, a
+ * cell of an album and the viewer of an album (task 14) draw it.
+ */
+void mediaLength(QPainter& painter, const QRectF& area, const QString& length,
+                 Qt::LayoutDirection direction);
+/** KHANDAQ (task 14): where mediaLength draws the plate of length in area; empty for nowhere. */
+QRectF mediaLengthPlate(const QRectF& area, const QString& length, Qt::LayoutDirection direction);
+
 /** The counter text: "99+" above 99. */
 QString countText(int count);
 
 /**
  * The words in lines no wider than width, at most maxLines, with line breaks read as spaces; the
- * last line is cut short when the words go on.
+ * last line is cut short when the words go on. KHANDAQ (#102): wrapMode says where a line may end;
+ * a word wider than the line stays whole in it unless it may be broken.
  */
-QStringList linesOf(const QString& text, const QFont& font, int width, int maxLines);
+QStringList linesOf(const QString& text, const QFont& font, int width, int maxLines,
+                    QTextOption::WrapMode wrapMode = QTextOption::WordWrap);
 
 /** The direction of a person's own words, set by their first letter whatever the interface is. */
 Qt::LayoutDirection ownDirection(const QString& text);
@@ -121,6 +153,11 @@ void chain(const QList<QWidget*>& order);
  * afresh would come after everything else in the window; a list calls this after each rebuild.
  */
 void inPlace(QWidget* holder);
+/**
+ * KHANDAQ (task 19A, 03.12.2026): the same with the stops in order, for a list that keeps its rows
+ * and moves them: the order they were made in is not the order they stand in then.
+ */
+void inPlace(QWidget* holder, const QList<QWidget*>& order);
 
 /**
  * Scrolls area so that child stands in view with margin around it, as
@@ -218,6 +255,11 @@ public:
 
     void setPlaying(bool playing);
     bool isPlaying() const;
+    /**
+     * KHANDAQ (01.12.2026, #102): in a bubble of the conversation: its disc in plate, the glyph on
+     * it in ink, in meta while there is nothing to play.
+     */
+    void setInks(AirTokens::Color plate, AirTokens::Color ink, AirTokens::Color meta);
 
     QSize sizeHint() const override;
 
@@ -229,6 +271,11 @@ protected:
 private:
     bool playing = false;
     bool hovered = false;
+    /** The inks of setInks, taken from it on. */
+    bool inBubble = false;
+    AirTokens::Color plateColor = AirTokens::Color::BubbleOtherPlate;
+    AirTokens::Color inkColor = AirTokens::Color::BubbleOtherInk;
+    AirTokens::Color metaColor = AirTokens::Color::BubbleOtherMeta;
 };
 
 /** kq-btn: a text button. Ink for the one main action, plain otherwise. */
@@ -252,12 +299,29 @@ public:
     };
 
     explicit AirButton(Kind kind, QWidget* parent = nullptr);
+    /**
+     * KHANDAQ (PRF-02): another kind for the same button, as the main button of the start window
+     * that restores a backup, in danger when it replaces the profile of the same ID.
+     */
+    void setKind(Kind kind);
+    /** KHANDAQ (GRP-19): the kind it is drawn as now. */
+    Kind currentKind() const;
 
     /** The text is someone's own words, such as a file name: it keeps its own direction in either
      * interface, as the names in the list do. */
     void setOwnWords(bool ownWords);
     /** A quiet button that is the action its row waits for (Accept, Send again): in ink, not ink-2. */
     void setEmphasis(bool emphasis);
+    /**
+     * KHANDAQ (01.12.2026, #102): a quiet button in a bubble of the conversation: ink and meta
+     * take the place of ink and ink-2.
+     */
+    void setInks(AirTokens::Color ink, AirTokens::Color meta);
+    /**
+     * KHANDAQ (#102): a quiet button on a plate of a bubble (the speed of a voice note): its words
+     * in ink, not underlined.
+     */
+    void setPlate(AirTokens::Color plate, AirTokens::Color ink);
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -274,6 +338,11 @@ private:
     bool ownWords = false;
     bool emphasis = false;
     bool hovered = false;
+    AirTokens::Color inkColor = AirTokens::Color::Ink;
+    AirTokens::Color quietColor = AirTokens::Color::Ink2;
+    AirTokens::Color disabledColor = AirTokens::Color::Ink3;
+    bool plated = false;
+    AirTokens::Color plateColor = AirTokens::Color::BubbleOtherPlate;
 };
 
 /**
@@ -394,6 +463,46 @@ private:
     QPixmap avatar;
     AirNetworkLine* line = nullptr;
     bool hovered = false;
+};
+
+/**
+ * kq-seg: the choices on a sunken track, the chosen one raised and drawn round by a hairline. When
+ * they do not fit on one line (a long translation) they stand one under another at full width.
+ * KHANDAQ (parity MSG-14, 02.12.2026): Settings and Attachments share it; an arrow key takes the
+ * choice beside the one with the focus, as in a group of radio buttons, in the interface's direction.
+ */
+class AirSegment : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit AirSegment(QWidget* parent = nullptr);
+
+    /** Makes count choices; chosen is told the index of one taken by a click or an arrow key. */
+    void setChoices(int count, const std::function<void(int)>& chosen);
+    void setTexts(const QStringList& texts);
+    void setCurrent(int index);
+    /** The index of the chosen one; -1 while none is. */
+    int current() const;
+    /** The button of the choice at index; null outside the choices. */
+    QAbstractButton* choice(int index) const;
+
+    /** The width the choices take side by side. */
+    int lineWidth() const;
+    /** Puts the choices side by side when room takes them, else one under another. */
+    void fitInto(int room);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    void restack();
+    void take(int index);
+
+    QBoxLayout* track = nullptr;
+    QVector<QAbstractButton*> choices;
+    std::function<void(int)> chosen;
+    bool stacked = false;
 };
 
 /**

@@ -21,17 +21,14 @@ package com.zoffcc.applications.trifa;
 
 import org.khandaq.messenger.R;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ContentResolver;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.drawable.Drawable;
 import android.hardware.camera2.CameraAccessException;
@@ -41,27 +38,22 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.media.AudioManager;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.Process;
 import android.provider.DocumentsContract;
-import android.renderscript.Allocation;
-import android.renderscript.Element;
-import android.renderscript.RenderScript;
-import android.renderscript.ScriptIntrinsicYuvToRGB;
-import android.renderscript.Type;
 import android.util.Log;
 import android.util.Size;
 import android.view.KeyEvent;
 import android.view.MenuItem;
-import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
@@ -72,7 +64,6 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.google.speech.levelmeter.BarLevelDrawable;
-import com.mikepenz.fontawesome_typeface_library.FontAwesome;
 import com.mikepenz.google_material_typeface_library.GoogleMaterial;
 import com.mikepenz.iconics.IconicsDrawable;
 import com.mikepenz.materialdrawer.AccountHeader;
@@ -90,7 +81,6 @@ import com.vanniktech.emoji.listeners.OnSoftKeyboardCloseListener;
 import com.vanniktech.emoji.listeners.OnSoftKeyboardOpenListener;
 import com.zoffcc.applications.nativeaudio.NativeAudio;
 import com.zoffcc.applications.sorm.GroupMessage;
-import com.zoffcc.applications.sorm.GroupPeerDB;
 
 import java.io.File;
 import java.nio.ByteBuffer;
@@ -98,7 +88,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -106,17 +95,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.Px;
-import androidx.annotation.RequiresApi;
-import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.view.ActionMode;
-import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.content.ContextCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.documentfile.provider.DocumentFile;
 
 import static com.zoffcc.applications.nativeaudio.NativeAudio.get_vu_in;
@@ -125,10 +111,8 @@ import static com.zoffcc.applications.nativeaudio.NativeAudio.na_set_audio_play_
 import static com.zoffcc.applications.trifa.AudioReceiver.channels_;
 import static com.zoffcc.applications.trifa.AudioReceiver.sampling_rate_;
 import static com.zoffcc.applications.trifa.CallingActivity.audio_thread;
-import static com.zoffcc.applications.trifa.CallingActivity.initializeScreenshotSecurity;
 import static com.zoffcc.applications.trifa.CameraWrapper.YUV420rotate90;
 import static com.zoffcc.applications.trifa.GroupMessageListFragment.group_search_messages_text;
-import static com.zoffcc.applications.trifa.HelperFiletransfer.copy_outgoing_file_to_sdcard_dir;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.resolve_uri_file_size;
 import static com.zoffcc.applications.trifa.HelperFriend.format_group_peer_list_display_name;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
@@ -141,12 +125,9 @@ import static com.zoffcc.applications.trifa.HelperGeneric.set_calling_audio_mode
 import static com.zoffcc.applications.trifa.HelperGeneric.update_savedata_file_wrapper;
 import static com.zoffcc.applications.trifa.HelperGroup.get_group_peernum_from_peer_pubkey;
 import static com.zoffcc.applications.trifa.HelperGroup.insert_into_group_message_db;
-import static com.zoffcc.applications.trifa.HelperGroup.is_group_active;
-import static com.zoffcc.applications.trifa.HelperGroup.is_group_we_left;
 import static com.zoffcc.applications.trifa.HelperGroup.ngc_get_index_video_incoming_peer_list;
 import static com.zoffcc.applications.trifa.HelperGroup.ngc_purge_video_incoming_peer_list;
 import static com.zoffcc.applications.trifa.HelperGroup.ngc_set_video_call_icon;
-import static com.zoffcc.applications.trifa.HelperGroup.ngc_set_video_info_text;
 import static com.zoffcc.applications.trifa.HelperGroup.ngc_update_video_incoming_peer_list;
 import static com.zoffcc.applications.trifa.HelperGroup.ngc_update_video_incoming_peer_list_ts;
 import static com.zoffcc.applications.trifa.HelperGroup.send_group_file;
@@ -156,14 +137,11 @@ import static com.zoffcc.applications.trifa.HelperGroup.tox_group_peer_get_publi
 import static com.zoffcc.applications.trifa.HelperMsgNotification.change_msg_notification;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__X_battery_saving_mode;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__audio_play_volume_percent;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__messageview_paging;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__ngc_video_bitrate;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__ngc_video_frame_delta_ms;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__ngc_video_max_quantizer;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__use_incognito_keyboard;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__window_security;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_TMP_DIR;
-import static com.zoffcc.applications.trifa.MainActivity.SelectFriendSingleActivity_ID;
 import static com.zoffcc.applications.trifa.MainActivity.audio_out_buffer_mult;
 import static com.zoffcc.applications.trifa.MainActivity.context_s;
 import static com.zoffcc.applications.trifa.MainActivity.lookup_peer_listnum_pubkey;
@@ -180,21 +158,12 @@ import static com.zoffcc.applications.trifa.HelperGroup.GROUP_SEND_QUEUE_WHEN_UN
 import static com.zoffcc.applications.trifa.HelperGroup.PENDING_GROUP_MESSAGE_ID_TOX;
 import static com.zoffcc.applications.trifa.HelperGroup.schedule_pending_group_message_flush;
 import static com.zoffcc.applications.trifa.HelperGroup.should_refresh_group_connect_header;
-import static com.zoffcc.applications.trifa.HelperGroup.GroupMemberDisplay;
-import static com.zoffcc.applications.trifa.HelperGroup.collect_group_members_for_display;
 import static com.zoffcc.applications.trifa.HelperGroup.format_group_list_status_subtitle;
-import static com.zoffcc.applications.trifa.HelperGroup.is_group_mesh_degraded;
-import static com.zoffcc.applications.trifa.HelperGroup.lookup_group_peer_by_pubkey;
-import static com.zoffcc.applications.trifa.HelperGroup.format_group_member_status_line;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_get_name;
-import static com.zoffcc.applications.trifa.MainActivity.tox_group_get_peerlist;
-import static com.zoffcc.applications.trifa.HelperGroup.invite_friend_to_group;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_is_connected;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_offline_peer_count;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_peer_count;
-import static com.zoffcc.applications.trifa.MainActivity.tox_group_peer_get_connection_status;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_peer_get_name;
-import static com.zoffcc.applications.trifa.MainActivity.tox_group_peer_get_public_key;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_peer_get_role;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_savedpeer_get_public_key;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_self_get_peer_id;
@@ -228,11 +197,10 @@ import static com.zoffcc.applications.trifa.ToxVars.MAX_GC_PACKET_CHUNK_SIZE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_HASH_LENGTH;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_MAX_NGC_FILESIZE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_MAX_NGC_VIDEO_AND_HEADER_SIZE;
-import static com.zoffcc.applications.trifa.ToxVars.TOX_PUBLIC_KEY_SIZE;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
 import static com.zoffcc.applications.trifa.TrifaToxService.wakeup_tox_thread;
 
-public class GroupMessageListActivity extends AppCompatActivity
+public class GroupMessageListActivity extends KqActivity implements AirSelectBar.Host
 {
     private static final String TAG = "trifa.GrpMsgLstActivity";
     static String group_id = "-1";
@@ -243,8 +211,10 @@ public class GroupMessageListActivity extends AppCompatActivity
     EmojiPopup emojiPopup = null;
     ImageView insert_emoji = null;
     TextView ml_maintext = null;
-    /** KHANDAQ (redesign, E13): the header, the band, the line under the field and the read-only bar. */
+    /** KHANDAQ (redesign, E13): the header, the line under the field and the read-only bar. */
     AirGroupPanel airPanel = null;
+    /** KHANDAQ (inbox #81): the photos of the contacts behind members came in or changed (AirMemberContacts). */
+    private final Runnable member_photos_changed = this::redraw_member_photos;
     ViewGroup rootView = null;
     //
     private static Thread NGC_Group_video_check_incoming_thread = null;
@@ -270,8 +240,6 @@ public class GroupMessageListActivity extends AppCompatActivity
     static BlockingQueue<byte[]> ngc_audio_in_queue = new LinkedBlockingQueue<byte[]>(3 * 5);
     static BlockingQueue<byte[]> ngc_audio_out_queue = new LinkedBlockingQueue<byte[]>(3 * 5);
     //
-    ImageView ml_icon = null;
-    ImageView ml_status_icon = null;
     static View ngc_video_view_container = null;
     static CustomVideoImageView ngc_video_view = null;
     static CustomVideoImageView ngc_video_own_view = null;
@@ -281,6 +249,24 @@ public class GroupMessageListActivity extends AppCompatActivity
     ImageButton ngc_mute_button = null;
     ImageButton ngc_video_off_button = null;
     static TextView ngc_camera_info_text = null;
+    /** KHANDAQ (redesign v2, C07): Stop (your group video), and the faces of the two tiles (AirGroupVideoPanel). */
+    ImageButton ngc_stop_video_button = null;
+    /** KHANDAQ (redesign v2, C07; W6): Speaker of the group call, the group's sound from the loudspeaker or not. */
+    ImageButton ngc_speaker_button = null;
+    /** KHANDAQ (redesign v2, C07; W6): the group's live video on the whole screen, the kit's group call. */
+    AirGroupCallScreen ngc_call_screen = null;
+    /** Back while the call's screen shows gives the chat back, the video going on (as Minimise). */
+    private final androidx.activity.OnBackPressedCallback ngc_call_screen_back =
+            new androidx.activity.OnBackPressedCallback(false)
+            {
+                @Override
+                public void handleOnBackPressed()
+                {
+                    minimize_ngc_call_screen();
+                }
+            };
+    AirTileView ngc_video_their_face = null;
+    AirTileView ngc_video_own_face = null;
     static final int NGC_FRONT_CAMERA_USED = 1;
     static final int NGC_BACK_CAMERA_USED = 2;
     static int ngc_active_camera_type = NGC_BACK_CAMERA_USED;
@@ -289,20 +275,23 @@ public class GroupMessageListActivity extends AppCompatActivity
     static final int NGC_VIDEO_ICON_STATE_INACTIVE = 0;
     static final int NGC_VIDEO_ICON_STATE_INCOMING = 1;
     static final int NGC_VIDEO_ICON_STATE_ACTIVE = 2;
-    ImageButton ml_phone_icon = null;
-    ImageButton ml_search_icon = null;
-    // KHANDAQ (redesign, stage 3b): Search (slot 0) and the chevron step aside for a long name (AirHeaderFit).
-    private AirHeaderFit headerFit = null;
     ImageButton ml_button_01 = null;
     ImageButton ml_button_recaudio = null;
+    /** KHANDAQ (redesign v2, C04): the gesture of the microphone, for the recording bar's Lock. */
+    private AirVoiceHold voice_hold = null;
     static ChatVoiceRecordingUiHelper voiceRecordingUiHelper = null;
     static boolean ml_is_recording = false;
     static boolean ml_is_rec_ok = false;
+    // KHANDAQ (UX-1, 02.12.2026): set when the recording ends before its (async) thread has even started: the thread
+    // then self-aborts, so a recording ended at once cannot be left running.
+    static volatile boolean voice_rec_abort = false;
     // KHANDAQ (Khandaq Testers 8249): the note being recorded, which the bar's pause button pauses and resumes.
     static final java.util.concurrent.atomic.AtomicReference<VoiceNoteRecorder> voice_note_recorder =
             new java.util.concurrent.atomic.AtomicReference<>(null);
     static volatile String ml_voice_recording_temp_path = null;
     static ImageButton ml_video_icon = null;
+    /** KHANDAQ (redesign v2, W4): Search, an icon of the header where the kit's has it (searchInHeader). */
+    private ImageButton ml_search_icon = null;
     static boolean sending_video_to_group = false;
     static String ngc_video_showing_video_from_peer_pubkey = "-1";
     static long ngc_video_frame_last_incoming_ts = -1L;
@@ -313,13 +302,12 @@ public class GroupMessageListActivity extends AppCompatActivity
     static long ngc_video_packet_last_incoming_ts = -1L;
     static long ngc_audio_packet_last_incoming_ts = -1L;
     static Bitmap ngc_video_frame_image = null;
-    static Bitmap ngc_own_video_frame_image = null;
-    static Allocation ngc_alloc_in = null;
-    static Allocation ngc_own_alloc_in = null;
-    static Allocation ngc_alloc_out = null;
-    static Allocation ngc_own_alloc_out = null;
-    static ScriptIntrinsicYuvToRGB ngc_yuvToRgb = null;
-    static ScriptIntrinsicYuvToRGB ngc_own_yuvToRgb = null;
+    /**
+     * KHANDAQ (group video frames, 17.12.2026): the pictures of the sender's video and of your camera, drawn on the
+     * group video's thread (NgcVideoDrawer); made once, their converters only while the video goes.
+     */
+    static NgcVideoDrawer ngc_their_drawer = null;
+    static NgcVideoDrawer ngc_own_drawer = null;
     static boolean attachemnt_instead_of_send = true;
     static final int MEDIAPICK_ID_001 = 8004;
     // KHANDAQ: group attach now mirrors the 1:1 sheet (camera + media grid).
@@ -334,12 +322,16 @@ public class GroupMessageListActivity extends AppCompatActivity
     static MenuItem amode_save_menu_item = null;
     static MenuItem amode_info_menu_item = null;
     static boolean oncreate_finished = false;
-    SearchView messageSearchView = null;
+    /** KHANDAQ (redesign v2, C03): the kit's search field in the header (ChatSearchField, in place of SearchView). */
+    ChatSearchField messageSearchView = null;
+    /** KHANDAQ (MSG-13): the search of the group, its steps on the bar where the field of the message stands. */
+    ChatSearchSession<GroupMessage> chatSearch = null;
+    /** KHANDAQ (MSG-13): Back closes the search while it is open (ChatSearchBack). */
+    androidx.activity.OnBackPressedCallback searchBack = null;
+    /** KHANDAQ (MSG-13, C03 Select): what holds the place of the field: a search's steps, Select's bar, neither. */
+    @Nullable
+    private AirFieldHold fieldHold = null;
     private static long update_group_all_users_last_trigger_ts = 0;
-    // KHANDAQ (inbox #5, 27.11): volatile, the member reader (GROUP_MEMBER_READER) compares and sets them while the
-    // main thread clears them (onResume, remove_group_user) to have the next read rebuild the side panel.
-    private volatile String last_drawer_peers_fingerprint = "";
-    private volatile String last_drawer_status_fingerprint = "";
     //
     static long last_processed_camera_frame = -1;
 
@@ -354,8 +346,6 @@ public class GroupMessageListActivity extends AppCompatActivity
     static byte[] u_buf__ = new byte[(480 / 2) * (640 / 2)];
     static byte[] v_buf__ = new byte[(480 / 2) * (640 / 2)];
 
-    private static final int CAMERAX_NGC_IMAGE_WIDTH = 640;
-    private static final int CAMERAX_NGC_IMAGE_HEIGHT = 480;
     private static final int CAMERAX_NGC_CAPTURE_MAX_IMAGES = 2;
     //
 
@@ -386,41 +376,14 @@ public class GroupMessageListActivity extends AppCompatActivity
         ngc_video_frame_image = Bitmap.createBitmap(ngc_frame_width_px, ngc_frame_height_px, Bitmap.Config.ARGB_8888);
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
 
-        if (1 == 2 + 2)
+        if (ngc_their_drawer == null)
         {
-            RenderScript rs = RenderScript.create(this);
-            ngc_yuvToRgb = ScriptIntrinsicYuvToRGB.create(rs, Element.U8_4(rs));
-            Type.Builder yuvType = new Type.Builder(rs, Element.U8(rs)).setX(ngc_frame_width_px).setY(
-                    ngc_frame_height_px);
-            yuvType.setYuvFormat(ImageFormat.YV12);
-            ngc_alloc_in = Allocation.createTyped(rs, yuvType.create(), Allocation.USAGE_SCRIPT);
-            Type.Builder rgbaType = new Type.Builder(rs, Element.RGBA_8888(rs)).setX(ngc_frame_width_px).setY(
-                    ngc_frame_height_px);
-            ngc_alloc_out = Allocation.createTyped(rs, rgbaType.create(), Allocation.USAGE_SCRIPT);
+            ngc_their_drawer = new NgcVideoDrawer(this, ngc_frame_width_px, ngc_frame_height_px);
         }
-        //
-        //
-        final int ngc_own_frame_width_px = 480;
-        final int ngc_own_frame_height_px = 640;
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        ngc_own_video_frame_image = Bitmap.createBitmap(ngc_own_frame_width_px, ngc_own_frame_height_px,
-                                                        Bitmap.Config.ARGB_8888);
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-
-        if (1 == 2 + 2)
+        if (ngc_own_drawer == null)
         {
-            RenderScript own_rs = RenderScript.create(this);
-            ngc_own_yuvToRgb = ScriptIntrinsicYuvToRGB.create(own_rs, Element.U8_4(own_rs));
-            Type.Builder own_yuvType = new Type.Builder(own_rs, Element.U8(own_rs)).setX(ngc_own_frame_width_px).setY(
-                    ngc_own_frame_height_px);
-            own_yuvType.setYuvFormat(ImageFormat.YV12);
-            ngc_own_alloc_in = Allocation.createTyped(own_rs, own_yuvType.create(), Allocation.USAGE_SCRIPT);
-            Type.Builder own_rgbaType = new Type.Builder(own_rs, Element.RGBA_8888(own_rs)).setX(
-                    ngc_own_frame_width_px).setY(ngc_own_frame_height_px);
-            ngc_own_alloc_out = Allocation.createTyped(own_rs, own_rgbaType.create(), Allocation.USAGE_SCRIPT);
+            ngc_own_drawer = new NgcVideoDrawer(this, ngc_frame_width_px, ngc_frame_height_px);
         }
-        //
-        //
         sending_video_to_group = false;
         // ---------- video stuff ----------
 
@@ -467,6 +430,10 @@ public class GroupMessageListActivity extends AppCompatActivity
 
         Toolbar toolbar = (Toolbar) findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
+        // KHANDAQ (MSG-13): Back closes an open search, after the screen of a group call that stands over it, whose
+        // callback comes later (ChatSearchBack).
+        searchBack = ChatSearchBack.attach(this, () -> (chatSearch != null) && chatSearch.hideList(),
+                                           this::closeSearchForTheField);
         // KHANDAQ (redesign, E13): before the reply bar and the microphone are bound, both take the design's
         // colours from it.
         airPanel = new AirGroupPanel(this);
@@ -523,6 +490,10 @@ public class GroupMessageListActivity extends AppCompatActivity
             }
         }).build();
         DrawerBackHelper.attach(this, group_message_drawer);
+        // KHANDAQ (task 19A, APP-09): the old member list of this drawer is no longer filled (the group dossier lists
+        // the members and opens their profiles); the drawer stays only as the frame the screen hangs in, closed for
+        // good, so no swipe from the edge opens it empty.
+        group_message_drawer.getDrawerLayout().setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
 
         HelperToolbar.enableUpNavigation(this, toolbar);
 
@@ -548,16 +519,119 @@ public class GroupMessageListActivity extends AppCompatActivity
         groupMentionInputController = new GroupMentionInputController();
         groupMentionInputController.bind(this, ml_new_group_message, findViewById(R.id.emoji_bar),
                 () -> group_id);
+        if (airPanel != null)
+        {
+            airPanel.onShown = groupMentionInputController::showGroup;
+        }
 
-        messageSearchView = (SearchView) findViewById(R.id.group_search_view_messages);
+        messageSearchView = ChatSearchField.bind(findViewById(R.id.group_search_view_messages));
         messageSearchView.setQueryHint(getString(R.string.messages_search_default_text));
-        // KHANDAQ: search lives in the ⋮ overflow now; it is hidden until revealed (enterGroupSearchMode).
-        messageSearchView.setIconifiedByDefault(false);
+        // KHANDAQ: hidden until the header's Search icon opens it (enterGroupSearchMode; redesign v2, W4).
+        // KHANDAQ (MSG-13): folded by default, as a chat with a person's: its X on an empty query folds it, and the
+        // close listener gives the field of the message back (exitGroupSearchMode). Unfolded by default, that X did
+        // nothing, and the bar of the steps held the place of the field until the group was left.
+        messageSearchView.setIconifiedByDefault(true);
         messageSearchView.setOnCloseListener(() ->
         {
             exitGroupSearchMode();
             return false;
         });
+        // KHANDAQ (MSG-13; redesign v2, C03 Select): what holds the place of the field, the steps of a search or the bar
+        // of the messages picked. With a panel, the panel gives the field, its line and the bar of a group read only
+        // back, as the group's state says then (left, read only or writing): it draws them again whenever that state
+        // changes (its network, its members, our rights).
+        fieldHold = new AirFieldHold(findViewById(R.id.emoji_bar), findViewById(R.id.air_compose_hint_row),
+                                     findViewById(R.id.chat_search_steps),
+                                     AirSelectBar.in(findViewById(android.R.id.content), this::selectBarActs),
+                                     airPanel == null, airPanel == null, new FieldPlace());
+        // KHANDAQ (MSG-13, inbox #114, docs/CHAT-SEARCH.md): the search leaves the log whole, brings what it finds to
+        // the middle and steps through it on the bar where the field of the message stands (ChatSearchSession).
+        chatSearch = new ChatSearchSession<>(new ChatSearchSession.Host<GroupMessage>()
+        {
+            @Override
+            public List<GroupMessage> messages()
+            {
+                final GroupMessageListFragment log = MainActivity.group_message_list_fragment;
+                return (log == null) ? new ArrayList<>() : log.search_messages();
+            }
+
+            @Override
+            public long idOf(final GroupMessage m)
+            {
+                return m.id;
+            }
+
+            @Override
+            public String sourceOf(final GroupMessage m)
+            {
+                return m.TRIFA_MESSAGE_TYPE + "\n" + m.tox_group_peer_pubkey + "\n" + m.text + "\n" + m.file_name + "\n"
+                       + m.filename_fullpath;
+            }
+
+            @Override
+            public String wordsOf(final GroupMessage m)
+            {
+                return ChatSearchWords.ofGroup(m);
+            }
+
+            // KHANDAQ (inbox #181): who wrote a message found and when, for its row in the list (ChatSearchList).
+            @Override
+            public String authorOf(final GroupMessage m)
+            {
+                return AirTranscript.ours(m) ? "" : String.valueOf(m.tox_group_peer_pubkey);
+            }
+
+            @Override
+            public ChatSearchSession.Who whoOf(final GroupMessage m)
+            {
+                if (AirTranscript.ours(m))
+                {
+                    return new ChatSearchSession.Who(true, getString(R.string.air_you), AirReactionWho.ownName(), 0,
+                                                     null);
+                }
+                final String key = m.tox_group_peer_pubkey;
+                final String name = AirReactionWho.memberName(m.group_identifier, key);
+                return new ChatSearchSession.Who(false, name, name, AirModel.Tone.index(key),
+                                                 AirMemberContacts.photoOf(m.group_identifier, key));
+            }
+
+            /** The moment its bubble shows (MessageClock.shownMs). */
+            @Override
+            public long timeOf(final GroupMessage m)
+            {
+                return AirRepository.shownMs(m);
+            }
+
+            @Override
+            public void bringUp(final long id)
+            {
+                final GroupMessageListFragment log = MainActivity.group_message_list_fragment;
+                if (log != null)
+                {
+                    log.bring_up_search_match(id);
+                }
+            }
+
+            @Override
+            public void highlight(@Nullable final String query)
+            {
+                final GroupMessageListFragment log = MainActivity.group_message_list_fragment;
+                if (log != null)
+                {
+                    log.search_highlight(query);
+                }
+                else
+                {
+                    group_search_messages_text = query;
+                }
+            }
+        }, new Handler(Looper.getMainLooper()), ChatSearchSession.Bar.in(findViewById(android.R.id.content)),
+                ChatSearchList.in(findViewById(android.R.id.content), id -> {
+                    if (chatSearch != null)
+                    {
+                        chatSearch.goTo(id);
+                    }
+                }));
 
         try
         {
@@ -590,17 +664,35 @@ public class GroupMessageListActivity extends AppCompatActivity
         catch (Exception ignored)
         {
         }
+        // KHANDAQ (inbox #99): the message the draft answers comes back with its words, the bar over the field.
+        // Shared text takes the draft's place and its reply's; a reply begun over another chat never stays pending.
+        MessageReplyHelper.ReplyMeta draft_reply = null;
         try
         {
             if (!restored_shared_text && (group_id != null) && (!group_id.equals("-1")))
             {
-                final String draft = ChatDraftHelper.load_group_draft(group_id);
-                if ((draft != null) && (!draft.isEmpty()))
+                // KHANDAQ (ANR, 16.12.2026): from memory, or read on the drafts' writer while the main thread waits a
+                // moment at most; one read later comes in once it is (take_late_draft).
+                final ChatDraftHelper.Draft kept = ChatDraftHelper.open_group(group_id, this::take_late_draft);
+                if (kept != null)
                 {
-                    ml_new_group_message.setText(draft);
-                    ml_new_group_message.setSelection(draft.length());
+                    final String draft = kept.text;
+                    if ((draft != null) && (!draft.isEmpty()))
+                    {
+                        ml_new_group_message.setText(draft);
+                        // KHANDAQ (task 27): the field may keep less of a draft than it held (KhandaqEmojiShown).
+                        ml_new_group_message.setSelection(Math.min(draft.length(), ml_new_group_message.length()));
+                    }
+                    draft_reply = kept.reply;
                 }
             }
+        }
+        catch (Exception ignored)
+        {
+        }
+        try
+        {
+            ChatReplyPreviewController.restoreReply(this, draft_reply);
         }
         catch (Exception ignored)
         {
@@ -619,9 +711,6 @@ public class GroupMessageListActivity extends AppCompatActivity
         insert_emoji = (ImageView) findViewById(R.id.insert_emoji);
         ml_maintext = (TextView) findViewById(R.id.ml_maintext);
         ChatBubbleUiHelper.apply_chat_input_bar_theme(findViewById(R.id.emoji_bar));
-        ml_icon = (ImageView) findViewById(R.id.ml_icon);
-        ml_status_icon = (ImageView) findViewById(R.id.ml_status_icon);
-        ml_phone_icon = (ImageButton) findViewById(R.id.ml_phone_icon);
         ml_video_icon = (ImageButton) findViewById(R.id.ml_video_icon);
         ml_search_icon = (ImageButton) findViewById(R.id.ml_search_icon);
         if (ml_search_icon != null)
@@ -629,7 +718,6 @@ public class GroupMessageListActivity extends AppCompatActivity
             ml_search_icon.setOnClickListener(v -> enterGroupSearchMode());
         }
         apply_chat_header();
-        watchHeaderFit();
         ngc_video_view_container = findViewById(R.id.ngc_video_view_container);
         ngc_video_view = findViewById(R.id.ngc_video_view);
         ngc_video_own_view = findViewById(R.id.ngc_video_own_view);
@@ -639,6 +727,10 @@ public class GroupMessageListActivity extends AppCompatActivity
         ngc_mute_button = (ImageButton) findViewById(R.id.ngc_mute_button);
         ngc_video_off_button = (ImageButton) findViewById(R.id.ngc_video_off_button);
         ngc_camera_info_text = findViewById(R.id.ngc_camera_info_text);
+        ngc_stop_video_button = findViewById(R.id.ngc_stop_video_button);
+        ngc_speaker_button = findViewById(R.id.ngc_speaker_button);
+        ngc_video_their_face = findViewById(R.id.ngc_video_their_face);
+        ngc_video_own_face = findViewById(R.id.ngc_video_own_face);
         ml_button_01 = (ImageButton) findViewById(R.id.ml_button_01);
         ml_button_recaudio = (ImageButton) findViewById(R.id.ml_button_recaudio);
         ngc_audio_bar_in_v = (BarLevelDrawable) findViewById(R.id.ngc_audio_bar_in_v);
@@ -664,12 +756,17 @@ public class GroupMessageListActivity extends AppCompatActivity
                         final VoiceNoteRecorder recorder = voice_note_recorder.get();
                         return (recorder != null) && ml_is_recording && recorder.togglePause();
                     }
+
+                    @Override
+                    public void onLock()
+                    {
+                        // KHANDAQ (redesign v2, C04): the bar's Lock, the slide up as a button.
+                        if (voice_hold != null)
+                        {
+                            voice_hold.lock(ml_button_recaudio);
+                        }
+                    }
                 });
-        if (voiceRecordingUiHelper != null)
-        {
-            // KHANDAQ (Khandaq Testers 8249): a group records by a tap, hands-free, so it can pause from the start.
-            voiceRecordingUiHelper.setPauseWhileRecording(true);
-        }
 
         ml_is_recording = false;
         ml_is_rec_ok = false;
@@ -697,540 +794,104 @@ public class GroupMessageListActivity extends AppCompatActivity
         }
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        final Drawable d9 = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_rotate_right).backgroundColor(
-                Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(50);
-        ngc_camera_next_button.setImageDrawable(d9);
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
+        // KHANDAQ (redesign v2, C07): the panel's look, the kit's group call (AirGroupVideoPanel): the tiles clipped
+        // to their corners, a shade under their names, the faces while nobody sends and while your camera is off,
+        // the controls' glyphs and states from the kit's icons (the Iconics glyphs and their green press went).
+        AirGroupVideoPanel.styleTiles(findViewById(R.id.ngc_video_their_tile), findViewById(R.id.ngc_video_own_tile),
+                                      ngc_camera_info_text, findViewById(R.id.ngc_video_own_name));
+        bind_ngc_faces();
+        show_ngc_senders_now(0, "");
 
         // on startup always use back camera
         ngc_active_camera_type = NGC_BACK_CAMERA_USED;
-
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        if (ngc_active_camera_type == NGC_FRONT_CAMERA_USED)
-        {
-            final Drawable d5 = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_camera_front).backgroundColor(
-                    Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(50);
-            ngc_camera_toggle_button.setImageDrawable(d5);
-            HelperGeneric.logI(TAG, "ngc_active_camera_type(5)=" + ngc_active_camera_type);
-        }
-        else
-        {
-            final Drawable d6 = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_camera_rear).backgroundColor(
-                    Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(50);
-            ngc_camera_toggle_button.setImageDrawable(d6);
-            HelperGeneric.logI(TAG, "ngc_active_camera_type(6)=" + ngc_active_camera_type);
-        }
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
+        HelperGeneric.logI(TAG, "ngc_active_camera_type(6)=" + ngc_active_camera_type);
 
         PREF__ngc_video_bitrate = LOWER_NGC_VIDEO_BITRATE;
-        if (PREF__ngc_video_bitrate == LOWER_NGC_VIDEO_BITRATE)
-        {
-            Drawable d2a = new IconicsDrawable(this).icon(
-                    GoogleMaterial.Icon.gmd_photo_size_select_small).backgroundColor(Color.TRANSPARENT).color(
-                    getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-            ngc_video_quality_toggle_button.setImageDrawable(d2a);
-        }
-        else
-        {
-            Drawable d2a = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_hd).backgroundColor(
-                    Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-            ngc_video_quality_toggle_button.setImageDrawable(d2a);
-        }
+        AirGroupVideoPanel.showQuality(ngc_video_quality_toggle_button,
+                                       PREF__ngc_video_bitrate != LOWER_NGC_VIDEO_BITRATE);
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        ngc_camera_toggle_button.setOnTouchListener(new View.OnTouchListener()
-        {
-            @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                if (event.getAction() != MotionEvent.ACTION_UP)
-                {
-                    HelperGeneric.logI(TAG, "active_camera_type(7)=" + ngc_active_camera_type);
-
-                    if (ngc_active_camera_type == NGC_FRONT_CAMERA_USED)
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_camera_front).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                        ngc_camera_toggle_button.setImageDrawable(d2a);
-                    }
-                    else
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_camera_rear).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                        ngc_camera_toggle_button.setImageDrawable(d2a);
-                    }
-                }
-                else
-                {
-                    HelperGeneric.logI(TAG, "ngc_active_camera_type(8)=" + ngc_active_camera_type);
-
-                    if (ngc_active_camera_type == NGC_FRONT_CAMERA_USED)
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_camera_rear).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                        ngc_camera_toggle_button.setImageDrawable(d2a);
-                    }
-                    else
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_camera_front).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                        ngc_camera_toggle_button.setImageDrawable(d2a);
-                    }
-
-                    try
-                    {
-                        if (ngc_active_camera_type == NGC_FRONT_CAMERA_USED)
-                        {
-                            ngc_active_camera_type = NGC_BACK_CAMERA_USED;
-                            HelperGeneric.logI(TAG, "ngc_active_camera_type(8a)=" + ngc_active_camera_type);
-                        }
-                        else
-                        {
-                            ngc_active_camera_type = NGC_FRONT_CAMERA_USED;
-                            HelperGeneric.logI(TAG, "ngc_active_camera_type(8b)=" + ngc_active_camera_type);
-                        }
-                        closeCamera();
-
-                        if (ngc_video_off == false)
-                        {
-                            openCamera();
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        e.printStackTrace();
-                    }
-                }
-                return true;
-            }
-        });
-
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        ngc_camera_next_button.setOnTouchListener(new View.OnTouchListener()
-        {
-            @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                if (event.getAction() != MotionEvent.ACTION_UP)
-                {
-                    Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                            GoogleMaterial.Icon.gmd_rotate_right).backgroundColor(Color.TRANSPARENT).color(
-                            getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                    ngc_camera_next_button.setImageDrawable(d2a);
-                }
-                else
-                {
-                    Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                            GoogleMaterial.Icon.gmd_rotate_right).backgroundColor(Color.TRANSPARENT).color(
-                            getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                    ngc_camera_next_button.setImageDrawable(d2a);
-
-                    try
-                    {
-                        // toggle to next ngc peer with incoming video
-                        if (ngc_incoming_video_peer_toggle_current_index < 1000)
-                        {
-                            ngc_incoming_video_peer_toggle_current_index++;
-                        }
-                        else
-                        {
-                            ngc_incoming_video_peer_toggle_current_index = 0;
-                        }
-                        flush_decoder = 1;
-                        ngc_video_showing_video_from_peer_pubkey = ngc_get_index_video_incoming_peer_list(
-                                ngc_incoming_video_peer_toggle_current_index);
-                        ngc_video_frame_last_incoming_ts = System.currentTimeMillis();
-                    }
-                    catch (Exception e)
-                    {
-                        e.printStackTrace();
-                    }
-                }
-                return true;
-            }
-        });
+        // KHANDAQ (redesign v2, C07): the controls act on a click (a tap, TalkBack's double tap, a keyboard's
+        // Enter), no longer on a raw touch that TalkBack and a keyboard could not reach.
+        ngc_camera_toggle_button.setOnClickListener(v -> ngc_flip_camera());
+        ngc_camera_next_button.setOnClickListener(v -> ngc_next_sender());
 
         // on startup always mute mic
         ngc_audio_mute = true;
         ngc_audio_bar_in_v.setLevel(0);
-
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-
-        if (ngc_audio_mute == true)
-        {
-            final Drawable d5 = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_mic_off).backgroundColor(
-                    Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(50);
-            ngc_mute_button.setImageDrawable(d5);
-        }
-        else
-        {
-            final Drawable d6 = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_mic).backgroundColor(
-                    Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(50);
-            ngc_mute_button.setImageDrawable(d6);
-        }
-
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        ngc_mute_button.setOnTouchListener(new View.OnTouchListener()
-        {
-            @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                if (event.getAction() != MotionEvent.ACTION_UP)
-                {
-                    if (ngc_audio_mute == true)
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_mic_off).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                        ngc_mute_button.setImageDrawable(d2a);
-                    }
-                    else
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_mic).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                        ngc_mute_button.setImageDrawable(d2a);
-                    }
-                }
-                else
-                {
-                    if (ngc_audio_mute == true)
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_mic).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                        ngc_mute_button.setImageDrawable(d2a);
-                    }
-                    else
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_mic_off).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                        ngc_mute_button.setImageDrawable(d2a);
-                    }
-
-                    try
-                    {
-                        if (ngc_audio_mute == true)
-                        {
-                            ngc_audio_mute = false;
-                            try
-                            {
-                                if (AudioRecording.stopped)
-                                {
-                                    audio_thread = new AudioRecording();
-                                }
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                            }
-                        }
-                        else
-                        {
-                            ngc_audio_mute = true;
-                            ngc_audio_bar_in_v.setLevel(0);
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        e.printStackTrace();
-                    }
-                }
-                return true;
-            }
-        });
+        AirGroupVideoPanel.showMic(ngc_mute_button, ngc_audio_mute);
+        ngc_mute_button.setOnClickListener(v -> ngc_toggle_mic());
 
         ngc_video_off = true;
-        if (ngc_video_off == true)
-        {
-            final Drawable d5 = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_videocam_off).backgroundColor(
-                    Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(50);
-            ngc_video_off_button.setImageDrawable(d5);
-        }
-        else
-        {
-            final Drawable d6 = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_videocam).backgroundColor(
-                    Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(50);
-            ngc_video_off_button.setImageDrawable(d6);
-        }
+        show_ngc_camera();
+        ngc_video_off_button.setOnClickListener(v -> ngc_toggle_camera());
 
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        ngc_video_off_button.setOnTouchListener(new View.OnTouchListener()
+        ngc_video_quality_toggle_button.setOnClickListener(v -> ngc_toggle_quality());
+        // KHANDAQ (redesign v2, C07; W6): Speaker as on a call (the same routes of the sound); Minimise and Back give
+        // the chat back while the video goes on, the chat's video item brings the call again.
+        show_ngc_speaker();
+        ngc_speaker_button.setOnClickListener(v -> ngc_toggle_speaker());
+        // The call is a layer over the whole chat, which stays as it is under it; as the layer goes the chat styles
+        // its bars its own way again (AirChatPanel.styleWindow, as AirGroupPanel.start does).
+        ngc_call_screen = new AirGroupCallScreen(this, ngc_video_view_container,
+                                                 root -> AirChatPanel.styleWindow(this, root));
+        findViewById(R.id.ngc_video_minimize_button).setOnClickListener(v -> minimize_ngc_call_screen());
+        getOnBackPressedDispatcher().addCallback(this, ngc_call_screen_back);
+        // KHANDAQ (redesign v2, C07; W7): the kit's `minimized`: the strip under the header brings the call back; the
+        // kit's `ended`: Back to chat gives the chat.
+        findViewById(R.id.ngc_call_strip).setOnClickListener(v -> show_ngc_call_screen());
+        findViewById(R.id.ngc_call_ended_back).setOnClickListener(v -> hide_ngc_call_screen());
+        final View endedOwnFace = findViewById(R.id.ngc_call_ended_own_face);
+        if (endedOwnFace.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)
         {
-            @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
+            // The two faces overlap a little, as the kit draws them.
+            ((ViewGroup.MarginLayoutParams) endedOwnFace.getLayoutParams()).setMarginStart(
+                    -getResources().getDimensionPixelSize(R.dimen.kq_space_8));
+        }
+        // End: your group video stops, as from its icon in the header, and the call's end shows its length (W7); you
+        // stay in the group. Only a stop: it never asks to start.
+        ngc_stop_video_button.setOnClickListener(v -> {
+            if (sending_video_to_group)
             {
-                if (event.getAction() != MotionEvent.ACTION_UP)
-                {
-                    if (ngc_video_off == true)
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_videocam_off).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                        ngc_video_off_button.setImageDrawable(d2a);
-                    }
-                    else
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_videocam).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                        ngc_video_off_button.setImageDrawable(d2a);
-                    }
-                }
-                else
-                {
-                    if (ngc_video_off == true)
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_videocam).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                        ngc_video_off_button.setImageDrawable(d2a);
-                    }
-                    else
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_videocam_off).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                        ngc_video_off_button.setImageDrawable(d2a);
-                    }
-
-                    try
-                    {
-                        if (ngc_video_off == true)
-                        {
-                            ngc_video_off = false;
-                            try
-                            {
-                                openCamera();
-                            }
-                            catch (Exception e)
-                            {
-                            }
-                        }
-                        else
-                        {
-                            ngc_video_off = true;
-                            try
-                            {
-                                closeCamera();
-                                // clear preview View
-                                final Bitmap empty_bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888);
-                                ngc_video_own_view.setBitmap(empty_bitmap);
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                            }
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        e.printStackTrace();
-                    }
-                }
-                return true;
+                end_ngc_call(v.getContext());
             }
         });
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        ngc_video_quality_toggle_button.setOnTouchListener(new View.OnTouchListener()
-        {
-            @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                if (event.getAction() != MotionEvent.ACTION_UP)
-                {
-                    if (PREF__ngc_video_bitrate == LOWER_NGC_VIDEO_BITRATE)
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_photo_size_select_small).backgroundColor(
-                                Color.TRANSPARENT).color(getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                        ngc_video_quality_toggle_button.setImageDrawable(d2a);
-                    }
-                    else
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_hd).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.md_green_600)).sizeDp(7);
-                        ngc_video_quality_toggle_button.setImageDrawable(d2a);
-                    }
-                }
-                else
-                {
-                    if (PREF__ngc_video_bitrate == LOWER_NGC_VIDEO_BITRATE)
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_hd).backgroundColor(Color.TRANSPARENT).color(
-                                getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                        ngc_video_quality_toggle_button.setImageDrawable(d2a);
-                    }
-                    else
-                    {
-                        Drawable d2a = new IconicsDrawable(v.getContext()).icon(
-                                GoogleMaterial.Icon.gmd_photo_size_select_small).backgroundColor(
-                                Color.TRANSPARENT).color(getResources().getColor(R.color.colorPrimaryDark)).sizeDp(7);
-                        ngc_video_quality_toggle_button.setImageDrawable(d2a);
-                    }
-
-                    try
-                    {
-                        if (PREF__ngc_video_bitrate == LOWER_NGC_VIDEO_BITRATE)
-                        {
-                            PREF__ngc_video_bitrate = HIGHER_NGC_VIDEO_BITRATE;
-                            PREF__ngc_video_max_quantizer = HIGHER_NGC_VIDEO_QUANTIZER;
-                            HelperGeneric.logI(TAG, "PREF__ngc_video_bitrate(8a)=" + PREF__ngc_video_bitrate);
-                        }
-                        else
-                        {
-                            PREF__ngc_video_bitrate = LOWER_NGC_VIDEO_BITRATE;
-                            PREF__ngc_video_max_quantizer = LOWER_NGC_VIDEO_QUANTIZER;
-                            HelperGeneric.logI(TAG, "PREF__ngc_video_bitrate(8b)=" + PREF__ngc_video_bitrate);
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        e.printStackTrace();
-                    }
-                }
-                return true;
-            }
-        });
-
-        ml_phone_icon.setVisibility(View.GONE);
-        ml_status_icon.setVisibility(View.INVISIBLE);
-
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
+        applyGroupSearchIcon();
         applyGroupVideoIcon();
         ngc_video_view_container.setVisibility(View.GONE);
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        ml_icon.setImageResource(R.drawable.circle_red);
-        set_group_connection_status_icon();
-
         final View groupHeaderTap = findViewById(R.id.ml_header_group_info_tap);
         if (groupHeaderTap != null)
         {
             groupHeaderTap.setOnClickListener(v -> open_group_info_activity());
         }
 
-        // KHANDAQ (Figma single-row header): group avatar = teal circle + white group glyph.
-        final de.hdodenhof.circleimageview.CircleImageView groupAvatar = findViewById(R.id.ml_group_avatar);
-        if (groupAvatar != null)
-        {
-            groupAvatar.setImageDrawable(new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_group)
-                                                 .color(android.graphics.Color.WHITE).sizeDp(22));
-        }
-
-        final ImageButton membersIcon = (ImageButton) findViewById(R.id.ml_members_icon);
-        if (membersIcon != null)
-        {
-            final Drawable membersDrawable = new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_group).color(
-                    getResources().getColor(R.color.icon_colors)).sizeDp(ChatInputBarHelper.CHAT_INPUT_ICON_DP);
-            membersIcon.setImageDrawable(membersDrawable);
-            membersIcon.setOnClickListener(v ->
-            {
-                try
-                {
-                    if (group_message_drawer != null)
-                    {
-                        if (group_message_drawer.isDrawerOpen())
-                        {
-                            group_message_drawer.closeDrawer();
-                        }
-                        else
-                        {
-                            group_message_drawer.openDrawer();
-                        }
-                    }
-                }
-                catch (Exception e)
-                {
-                    e.printStackTrace();
-                }
-            });
-        }
-
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        messageSearchView.setOnQueryTextListener(new SearchView.OnQueryTextListener()
+        messageSearchView.setOnQueryTextListener(new ChatSearchField.QueryListener()
         {
-
             @Override
             public boolean onQueryTextSubmit(String query)
             {
-                // HelperGeneric.logI(TAG, "search:1:" + query);
-
-                if ((query == null) || (query.length() == 0))
+                // KHANDAQ (MSG-13): the search looks as it does for a change of the query; the log stays whole.
+                if (chatSearch != null)
                 {
-                    try
-                    {
-                        // all messages
-                        group_search_messages_text = null;
-                        MainActivity.group_message_list_fragment.update_all_messages(true, PREF__messageview_paging);
-                    }
-                    catch (Exception e2)
-                    {
-                        e2.printStackTrace();
-                    }
+                    chatSearch.ask(query);
                 }
-                else
-                {
-                    try
-                    {
-                        // all messages and search string
-                        group_search_messages_text = query;
-                        MainActivity.group_message_list_fragment.update_all_messages(true, PREF__messageview_paging);
-                    }
-                    catch (Exception e2)
-                    {
-                        e2.printStackTrace();
-                    }
-                }
-
                 return false;
             }
 
             @Override
             public boolean onQueryTextChange(String query)
             {
-                // HelperGeneric.logI(TAG, "search:2:" + query);
-
-                if ((query == null) || (query.length() == 0))
+                // KHANDAQ (MSG-13, docs/CHAT-SEARCH.md section 4): looked for 250 ms after the last change, off the main
+                // thread; the log is never cut down to what is found.
+                if (chatSearch != null)
                 {
-                    try
-                    {
-                        // all messages
-                        group_search_messages_text = null;
-                        MainActivity.group_message_list_fragment.update_all_messages(true, PREF__messageview_paging);
-                    }
-                    catch (Exception e2)
-                    {
-                        e2.printStackTrace();
-                    }
+                    chatSearch.ask(query);
                 }
-                else
-                {
-                    try
-                    {
-                        // all messages and search string
-                        group_search_messages_text = query;
-                        MainActivity.group_message_list_fragment.update_all_messages(true, PREF__messageview_paging);
-                    }
-                    catch (Exception e2)
-                    {
-                        e2.printStackTrace();
-                    }
-                }
-
                 return true;
             }
         });
@@ -1239,9 +900,8 @@ public class GroupMessageListActivity extends AppCompatActivity
         setUpEmojiPopup();
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        final Drawable d1 = new IconicsDrawable(getBaseContext()).icon(
-                GoogleMaterial.Icon.gmd_sentiment_satisfied).color(ContextCompat.getColor(this, R.color.kq_ink_2)).sizeDp(
-                ChatInputBarHelper.CHAT_INPUT_ICON_DP);
+        // KHANDAQ (redesign v2, C04): the kit's smile inside the field, in the button's tint.
+        final Drawable d1 = AirChatPanel.emojiGlyph(this, false);
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
         insert_emoji.setImageDrawable(d1);
@@ -1257,12 +917,11 @@ public class GroupMessageListActivity extends AppCompatActivity
         });
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        // KHANDAQ (18.08): one design across platforms — iOS opens the attachment menu from a "+" on the
-        // LEFT of the input bar (Figma), so Android uses the same glyph in the same slot. The emoji
-        // button moved to the right of the field; nothing was removed.
-        // KHANDAQ (redesign, E13): the design system's plus, tinted by the button; the send button is the ink
-        // plate with an arrow, as tall as the field, and the microphone is the design system's.
-        final Drawable add_attachement_icon = ContextCompat.getDrawable(this, R.drawable.kq_ic_plus);
+        // KHANDAQ (18.08): one design across platforms: the attachment menu opens from the button at the start
+        // of the input bar, on iOS as here; nothing was removed.
+        // KHANDAQ (redesign v2, C04): the kit's paperclip, tinted by the button; the send button is the arrow on the
+        // round plate of the action colour (AirChatPanel.MIC_SEND_PLATE), and the microphone is the design system's.
+        final Drawable add_attachement_icon = ContextCompat.getDrawable(this, R.drawable.kq_ic_paperclip);
         final Drawable send_message_icon = AirChatPanel.sendIcon(this);
         final Drawable mic_icon = AirChatPanel.micIcon(this);
 
@@ -1280,13 +939,9 @@ public class GroupMessageListActivity extends AppCompatActivity
             ml_new_group_message.setImeOptions(EditorInfo.IME_ACTION_SEND);
         }
 
-        if (PREF__window_security)
-        {
-            // prevent screenshots and also dont show the window content in recent activity screen
-            initializeScreenshotSecurity(this);
-        }
-
         ChatInputBarHelper.bindMicSendTextWatcher(ml_new_group_message, ml_button_recaudio, mic_icon, send_message_icon);
+        // KHANDAQ (task 26): the button shows what it records, the microphone or the camera, from the start.
+        CircleButton.show(ml_button_recaudio, mic_icon);
         if (airPanel != null)
         {
             airPanel.start();
@@ -1296,8 +951,6 @@ public class GroupMessageListActivity extends AppCompatActivity
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
         set_peer_count_header();
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        set_peer_names_and_avatars();
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
 
         ml_button_recaudio.setOnLongClickListener(new View.OnLongClickListener()
@@ -1332,215 +985,222 @@ public class GroupMessageListActivity extends AppCompatActivity
                     return;
                 }
 
-                start_group_voice_message_recording(v);
+                // KHANDAQ (task 26): with the camera on the button, that click starts a circle, locked.
+                if (CircleChat.clicked(GroupMessageListActivity.this, circle_host))
+                {
+                    return;
+                }
+
+                // KHANDAQ (UX-1): a click that is no touch, the double tap of TalkBack or the Enter key, is a
+                // tap: the recording goes on hands-free and the button of the bar sends it.
+                if (start_group_voice_message_recording(v))
+                {
+                    lock_group_voice_recording();
+                }
             }
         });
+
+        // KHANDAQ (UX-1, 02.12.2026): the gesture of a person's chat: hold to record and lift to send, a tap to record
+        // hands-free as before, slide toward the start edge to cancel and up to lock, in dp and mirrored in a
+        // right-to-left interface. A group recorded by a tap only.
+        // KHANDAQ (task 26): a tap switches the button between the microphone and the camera, and a hold records what
+        // it shows: the voice note below, or a circle (CircleChat).
+        voice_hold = AirVoiceHold.attach(ml_button_recaudio, CircleChat.recorder(this, ml_button_recaudio, mic_icon, new AirVoiceHold.Recorder()
+        {
+            @Override
+            public boolean sendsWords()
+            {
+                return ChatInputBarHelper.isSendMode(ml_button_recaudio);
+            }
+
+            @Override
+            public boolean busy()
+            {
+                return ml_is_recording || ml_is_rec_ok;
+            }
+
+            @Override
+            public boolean start()
+            {
+                // Through the long click, as in a person's chat: the same haptic as the finger goes down.
+                return ml_button_recaudio.performLongClick();
+            }
+
+            @Override
+            public void lock()
+            {
+                lock_group_voice_recording();
+            }
+
+            @Override
+            public void send()
+            {
+                end_group_voice_recording(true);
+            }
+
+            @Override
+            public void drop()
+            {
+                end_group_voice_recording(false);
+            }
+        }, circle_host));
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
 
         HelperGeneric.logI(TAG, "onCreate:099");
+        // KHANDAQ (task 19A, APP-09): Information of the group's row in the list.
+        open_dossier_if_asked(getIntent());
         oncreate_finished = true;
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
     }
 
-    synchronized void set_peer_count_header()
-    {
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        Thread t = new Thread()
-        {
-            @Override
-            public void run()
-            {
-                if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-                final AirGroupPanel panel = airPanel;
-                if (panel != null)
-                {
-                    // KHANDAQ (redesign, E13): the name, "N members, M online now", who gets a message now
-                    // and whether this phone may write, read here and drawn in one go.
-                    final AirGroupPanel.Snapshot snapshot = AirGroupPanel.read(group_id);
-                    if (main_handler_s != null)
-                    {
-                        main_handler_s.post(() -> panel.show(snapshot));
-                    }
-                    return;
-                }
-                final long conference_num = tox_group_by_groupid__wrapper(group_id);
-                final String f_name = get_effective_group_title(conference_num, group_id);
-
-                Runnable myRunnable = new Runnable()
-                {
-                    @Override
-                    public void run()
-                    {
-                        try
-                        {
-                            final String members_subtitle = format_group_list_status_subtitle(
-                                    GroupMessageListActivity.this, group_id);
-                            if (members_subtitle != null && !members_subtitle.isEmpty())
-                            {
-                                ml_maintext.setText(f_name + "\n" + members_subtitle);
-                            }
-                            else if (tox_group_peer_count(conference_num) > -1)
-                            {
-                                ml_maintext.setText(f_name + "\n" + format_group_list_status_subtitle(
-                                        GroupMessageListActivity.this, group_id));
-                            }
-                            else
-                            {
-                                ml_maintext.setText(f_name);
-                            }
-                        }
-                        catch (Exception e)
-                        {
-                            e.printStackTrace();
-                        }
-                    }
-                };
-
-                if (main_handler_s != null)
-                {
-                    main_handler_s.post(myRunnable);
-                }
-                if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-            }
-        };
-        t.start();
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-    }
-
-    static class group_list_peer
-    {
-        String peer_name;
-        String raw_name;
-        long peer_num;
-        String peer_pubkey;
-        int peer_connection_status;
-        boolean notification_silent;
-        boolean self;
-        boolean online;
-        long last_seen_ms;
-    }
-
     /**
-     * KHANDAQ (inbox #5, 27.11): one thread reads the members of the side panel, so its callers never wait for
-     * it. The group's opening (onCreate, then onResume) and every member event called this on the main thread,
-     * which asked the database for the group's members and once more for every member, and then built the
-     * panel's rows with two more lookups each (create_group_drawer_peer_item): in a big group the screen stood
-     * still for half a second to a second each time it opened. Only the finished list goes to the main thread
-     * (sync_group_drawer_peers). A call while a read waits to start is answered by that read, which takes the
-     * state of the moment it starts.
+     * KHANDAQ (ANR, 16.12.2026): the group's draft read after its open drew (ChatDraftHelper.open_group). It comes in
+     * as at the open while the field is still empty; its reply only while the bar is this screen's with none begun.
      */
-    private static final ExecutorService GROUP_MEMBER_READER = Executors.newSingleThreadExecutor(runnable ->
+    private void take_late_draft(final ChatDraftHelper.Draft kept)
     {
-        final Thread thread = new Thread(runnable, "grp-members-read");
-        thread.setDaemon(true);
-        return thread;
-    });
-    private final AtomicBoolean member_read_queued = new AtomicBoolean(false);
-
-    void set_peer_names_and_avatars()
-    {
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        if (!member_read_queued.compareAndSet(false, true))
+        if (isDestroyed() || (ml_new_group_message == null) || (ml_new_group_message.length() > 0))
         {
             return;
         }
-        GROUP_MEMBER_READER.execute(() ->
+        final String draft = kept.text;
+        if ((draft != null) && (!draft.isEmpty()))
         {
-            member_read_queued.set(false);
-            // "-1" while the screen is paused: nothing to read, onResume reads again.
-            final String read_group_id = group_id;
-            if ((read_group_id == null) || "-1".equals(read_group_id))
+            ml_new_group_message.setText(draft);
+            ml_new_group_message.setSelection(Math.min(draft.length(), ml_new_group_message.length()));
+        }
+        if ((kept.reply != null) && ChatReplyPreviewController.waitsEmptyFor(ml_new_group_message))
+        {
+            ChatReplyPreviewController.restoreReply(this, kept.reply);
+        }
+    }
+
+    /**
+     * KHANDAQ (task 19A, APP-09): Information of a group's row opens its conversation with the group dossier over it,
+     * as a contact's row opens theirs. Once: a screen built again (a turn of the phone) keeps this intent.
+     */
+    private void open_dossier_if_asked(@Nullable final Intent intent)
+    {
+        if ((intent == null) || !intent.getBooleanExtra(MessageListActivity.EXTRA_OPEN_DOSSIER, false))
+        {
+            return;
+        }
+        intent.removeExtra(MessageListActivity.EXTRA_OPEN_DOSSIER);
+        open_group_info_activity();
+    }
+
+    /**
+     * KHANDAQ (inbox #81): every member tile this screen shows, with the photo of the contact behind the member now:
+     * the authors in the feed and the header. Main thread.
+     */
+    private void redraw_member_photos()
+    {
+        redraw_feed_member_photos();
+        set_peer_count_header();
+    }
+
+    private static void redraw_feed_member_photos()
+    {
+        final GroupMessageListFragment fragment = MainActivity.group_message_list_fragment;
+        if (fragment != null && fragment.adapter != null)
+        {
+            fragment.adapter.redraw_member_photos();
+        }
+    }
+
+    /**
+     * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 6): what shows of the presence of members changed
+     * (AirMemberPresence): the header with the list of "@", and the members' files, say it at once. Any thread.
+     */
+    void member_presence_changed()
+    {
+        set_peer_count_header();
+        runOnUiThread(() -> {
+            final GroupMessageListFragment fragment = MainActivity.group_message_list_fragment;
+            if (fragment != null && fragment.adapter != null)
             {
-                return;
-            }
-            try
-            {
-                final List<group_list_peer> all_peers = read_group_drawer_peers(read_group_id);
-                // Paused or showing another group by now: the panel is not this read's any more.
-                if (read_group_id.equalsIgnoreCase(group_id))
-                {
-                    sync_group_drawer_peers(all_peers);
-                }
-            }
-            catch (Exception e)
-            {
-                HelperGeneric.logI(TAG, "set_peer_names_and_avatars:EE:" + e.getMessage());
+                fragment.adapter.redraw_member_files();
             }
         });
     }
 
-    /** The members of the side panel, from the database and toxcore: on GROUP_MEMBER_READER only. */
-    private static List<group_list_peer> read_group_drawer_peers(final String read_group_id)
-    {
-        final List<GroupMemberDisplay> members = collect_group_members_for_display(read_group_id);
-        final long conference_num = tox_group_by_groupid__wrapper(read_group_id);
-        final java.util.HashMap<String, Long> online_peer_nums = new java.util.HashMap<>();
-        final java.util.HashMap<String, Integer> online_connection_status = new java.util.HashMap<>();
+    /**
+     * KHANDAQ (task 19A, PWR-02): the header's reads, one at a time and at most one more waiting. Every member who
+     * came or went started a read of its own on a new thread, so a group coming online read itself once per member,
+     * each read O(members).
+     */
+    private final CoalescedRead header_reads = new CoalescedRead(this::read_peer_count_header);
+    /** KHANDAQ (task 19A, PWR-02): what the header's tick saw, so an unchanged group is not read whole. */
+    private final AirGroupPanel.Look header_look = new AirGroupPanel.Look();
 
-        if (conference_num >= 0)
+    /** Reads the header whole, off the main thread, and draws it. */
+    void set_peer_count_header()
+    {
+        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
+        header_reads.request(true);
+    }
+
+    /** The tick of the open conversation: the header is read whole only when a cheap look sees a change. */
+    private void tick_peer_count_header()
+    {
+        header_reads.request(false);
+    }
+
+    private void read_peer_count_header(final boolean whole)
+    {
+        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
+        final AirGroupPanel panel = airPanel;
+        if (panel != null)
         {
-            final long num_peers = tox_group_peer_count(conference_num);
-            if (num_peers > 0)
+            // KHANDAQ (redesign, E13): the name, "N members, M online", what keeps a message from going
+            // and whether this phone may write, read here and drawn in one go.
+            final AirGroupPanel.Snapshot snapshot = AirGroupPanel.readIfChanged(
+                    header_look, group_id, whole, System.currentTimeMillis());
+            if (snapshot != null && main_handler_s != null)
             {
-                final long[] peers = tox_group_get_peerlist(conference_num);
-                if (peers != null)
+                main_handler_s.post(() -> panel.show(snapshot));
+            }
+            return;
+        }
+        final long conference_num = tox_group_by_groupid__wrapper(group_id);
+        final String f_name = get_effective_group_title(conference_num, group_id);
+
+        Runnable myRunnable = new Runnable()
+        {
+            @Override
+            public void run()
+            {
+                try
                 {
-                    for (long peer : peers)
+                    final String members_subtitle = format_group_list_status_subtitle(
+                            GroupMessageListActivity.this, group_id);
+                    if (members_subtitle != null && !members_subtitle.isEmpty())
                     {
-                        try
-                        {
-                            final String pubkey = tox_group_peer_get_public_key(conference_num, peer);
-                            if (pubkey == null)
-                            {
-                                continue;
-                            }
-                            final String key = pubkey.toLowerCase();
-                            online_peer_nums.put(key, peer);
-                            online_connection_status.put(key,
-                                    tox_group_peer_get_connection_status(conference_num, peer));
-                        }
-                        catch (Exception ignored)
-                        {
-                        }
+                        ml_maintext.setText(f_name + "\n" + members_subtitle);
+                    }
+                    else if (tox_group_peer_count(conference_num) > -1)
+                    {
+                        ml_maintext.setText(f_name + "\n" + format_group_list_status_subtitle(
+                                GroupMessageListActivity.this, group_id));
+                    }
+                    else
+                    {
+                        ml_maintext.setText(f_name);
                     }
                 }
-            }
-        }
-
-        final List<group_list_peer> all_peers = new ArrayList<>();
-        for (final GroupMemberDisplay member : members)
-        {
-            final group_list_peer glp = new group_list_peer();
-            glp.peer_pubkey = member.pubkey;
-            glp.peer_name = member.name;
-            glp.raw_name = member.name;
-            glp.self = member.self;
-            glp.online = member.online;
-            glp.last_seen_ms = member.last_seen_ms;
-            glp.peer_connection_status = member.connection_status;
-
-            if (member.pubkey != null)
-            {
-                final Long peer_num = online_peer_nums.get(member.pubkey.toLowerCase());
-                glp.peer_num = peer_num != null ? peer_num : Math.abs((long) member.pubkey.hashCode());
-                final Integer conn = online_connection_status.get(member.pubkey.toLowerCase());
-                if (conn != null)
+                catch (Exception e)
                 {
-                    glp.peer_connection_status = conn;
+                    e.printStackTrace();
                 }
             }
-            else
-            {
-                glp.peer_num = 0L;
-            }
+        };
 
-            final GroupPeerDB peer_from_db = lookup_group_peer_by_pubkey(read_group_id, member.pubkey);
-            glp.notification_silent = peer_from_db != null && peer_from_db.notification_silent;
-            all_peers.add(glp);
+        if (main_handler_s != null)
+        {
+            main_handler_s.post(myRunnable);
         }
-
-        return all_peers;
+        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
     }
 
     private void start_group_connect_header_refresh()
@@ -1555,8 +1215,7 @@ public class GroupMessageListActivity extends AppCompatActivity
             @Override
             public void run()
             {
-                set_peer_count_header();
-                set_group_connection_status_icon();
+                tick_peer_count_header();
                 // KHANDAQ (#246): keep refreshing for as long as this chat is on screen, not only
                 // while the group is joining or its mesh is degraded.
                 //
@@ -1569,8 +1228,9 @@ public class GroupMessageListActivity extends AppCompatActivity
                 // broken mesh.
                 //
                 // Cheap: stop_group_connect_header_refresh runs in onPause, so nothing ticks when
-                // the chat is not visible, and the counts come from a 1.5s cache. The faster
-                // cadence is kept for the states that actually change quickly.
+                // the chat is not visible, and a tick reads the group whole only when a few calls into
+                // toxcore see a change, or every 30 s (task 19A, AirGroupPanel.Look). The faster cadence
+                // is kept for the states that actually change quickly.
                 final long delay_ms = should_refresh_group_connect_header(group_id) ? 2000L : 5000L;
                 if (group_handler != null)
                 {
@@ -1595,11 +1255,17 @@ public class GroupMessageListActivity extends AppCompatActivity
     {
         HelperGeneric.logI(TAG, "onPause");
         super.onPause();
+        // KHANDAQ (wave 1, 30.11.2026): the menu of a message goes with its screen.
+        AirMessagePopup.dismissShown();
+        // KHANDAQ (task 26): a circle that records or waits in its preview goes with the conversation.
+        CircleRecorder.leave();
+        CirclePlayback.stopAll();
         if (groupMentionInputController != null)
         {
             groupMentionInputController.dismiss();
         }
         stop_group_connect_header_refresh();
+        AirMemberContacts.removeListener(member_photos_changed);
 
         ChatInputBarHelper.resetMicSendIcon(ml_button_recaudio, AirChatPanel.micIcon(this));
         stop_group_voice_recording_ui();
@@ -1630,6 +1296,9 @@ public class GroupMessageListActivity extends AppCompatActivity
             if ((group_id != null) && (!group_id.equals("-1")))
             {
                 ChatDraftHelper.save_group_draft(group_id, ml_new_group_message.getText().toString());
+                // KHANDAQ (inbox #99): and the message the draft answers.
+                ChatDraftHelper.save_group_reply(group_id,
+                                                 ChatReplyPreviewController.pendingReplyFor(ml_new_group_message));
             }
         }
         catch (Exception ignored)
@@ -1641,10 +1310,32 @@ public class GroupMessageListActivity extends AppCompatActivity
     }
 
     @Override
+    public void onUserInteraction()
+    {
+        super.onUserInteraction();
+        // KHANDAQ (01.12.2026, inbox #104): the person is at work in the group that is back (AirAbsence).
+        AirUnreadMark.personAtWork();
+    }
+
+    @Override
     protected void onDestroy()
     {
+        // KHANDAQ (MSG-13): nothing the search asked for runs after the group.
+        if (chatSearch != null)
+        {
+            chatSearch.close();
+        }
         // KHANDAQ (leak): release the static reply-bar view refs if they still point at this Activity.
         ChatReplyPreviewController.unbind(ml_new_group_message);
+        if (group_handler != null)
+        {
+            group_handler.removeCallbacks(update_group_all_users_later);
+        }
+        // KHANDAQ (docs/GROUP-PHOTO.md, redesign v2): no change of a group's photo reaches the closed screen.
+        if (airPanel != null)
+        {
+            airPanel.stop();
+        }
         super.onDestroy();
     }
 
@@ -1684,7 +1375,7 @@ public class GroupMessageListActivity extends AppCompatActivity
                 (android.view.View) null,
                 findViewById(R.id.ml_header_group_info_tap),
                 ml_maintext,
-                ml_phone_icon,
+                null,
                 ml_video_icon,
                 this);
     }
@@ -1700,8 +1391,6 @@ public class GroupMessageListActivity extends AppCompatActivity
 
         // reset update trigger timestamp
         update_group_all_users_last_trigger_ts = 0;
-        last_drawer_peers_fingerprint = "";
-        last_drawer_status_fingerprint = "";
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
         stop_group_video(this, true);
@@ -1755,11 +1444,9 @@ public class GroupMessageListActivity extends AppCompatActivity
                 HelperGroup.on_group_chat_foreground(fg_group_id);
                 // KHANDAQ (ANR): ensure_group_in_tox runs a native tox_group_join + a PBKDF2 savedata
                 // persist (HelperGroup.ensure_group_in_tox) that froze onResume on every group
-                // foreground. Its return is unused here, and set_group_connection_status_icon() self-
-                // posts to the main handler, so fold both into this existing background thread rather
-                // than blocking the UI thread.
+                // foreground. Its return is unused here, so it runs on this existing background thread
+                // rather than blocking the UI thread.
                 ensure_group_in_tox(fg_group_id);
-                set_group_connection_status_icon();
             }
             catch (Exception e)
             {
@@ -1775,6 +1462,9 @@ public class GroupMessageListActivity extends AppCompatActivity
         catch (Exception e)
         {
         }
+        // KHANDAQ (inbox #81): photos that came in while another screen was in front.
+        AirMemberContacts.addListener(member_photos_changed);
+        redraw_feed_member_photos();
 
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
         NGC_Group_video_check_incoming_thread = new Thread()
@@ -1813,26 +1503,23 @@ public class GroupMessageListActivity extends AppCompatActivity
 
                         if (sending_video_to_group)
                         {
+                            // KHANDAQ (redesign v2, C07; W6): the name of a member's key, never of "-1" (no one
+                            // shown yet, or a key toxcore could not give), which read "Member #-1"; with no key
+                            // known there is no name yet. The members with a key count; Next with two.
+                            final String shown_key = AirGroupVideoPanel.shownSenderKey(
+                                    ngc_video_showing_video_from_peer_pubkey, lookup_ngc_incoming_video_peer_list);
                             String peer_name_txt = "";
-                            if (!lookup_ngc_incoming_video_peer_list.isEmpty())
+                            if (shown_key != null)
                             {
-                                peer_name_txt = tox_group_peer_get_name__wrapper(group_id,
-                                                                                 ngc_video_showing_video_from_peer_pubkey);
+                                peer_name_txt = tox_group_peer_get_name__wrapper(group_id, shown_key);
                                 if ((peer_name_txt == null) || (peer_name_txt.equals("")) ||
                                     (peer_name_txt.equals("-1")))
                                 {
                                     peer_name_txt = getString(R.string.group_peer_unknown);
                                 }
                             }
-                            if (lookup_ngc_incoming_video_peer_list.isEmpty())
-                            {
-                                ngc_set_video_info_text("streams:0");
-                            }
-                            else
-                            {
-                                ngc_set_video_info_text(
-                                        "streams:" + lookup_ngc_incoming_video_peer_list.size() + "\n" + peer_name_txt);
-                            }
+                            show_ngc_senders(AirGroupVideoPanel.knownSenders(lookup_ngc_incoming_video_peer_list),
+                                             peer_name_txt);
                         }
 
                         try
@@ -1866,6 +1553,35 @@ public class GroupMessageListActivity extends AppCompatActivity
         if ((id_to_save != null) && (!id_to_save.equals("-1")))
         {
             outState.putString("saved_group_id", id_to_save);
+        }
+    }
+
+    /** KHANDAQ (UX-1): the recording goes on hands-free: the bar shows its pause, and its button sends. */
+    static void lock_group_voice_recording()
+    {
+        if (voiceRecordingUiHelper != null)
+        {
+            voiceRecordingUiHelper.setLockedUi(true);
+        }
+    }
+
+    /**
+     * KHANDAQ (UX-1): ends the recording, sent or dropped; one whose thread has not begun yet does not begin, as
+     * nothing of it was recorded.
+     */
+    static void end_group_voice_recording(final boolean send)
+    {
+        if (!ml_is_recording)
+        {
+            voice_rec_abort = true;
+        }
+        else if (send)
+        {
+            signal_group_voice_recording_send();
+        }
+        else
+        {
+            signal_group_voice_recording_cancel();
         }
     }
 
@@ -1921,6 +1637,43 @@ public class GroupMessageListActivity extends AppCompatActivity
         return "-1";
     }
 
+    /**
+     * KHANDAQ (task 26): a circle goes into the group as a voice note goes (docs/VIDEO-MESSAGES.md sections 3 and 4): a
+     * v1 group file under its name, its tag the file's id, answering what the bar quotes.
+     */
+    final CircleRecorder.Host circle_host = new CircleRecorder.Host()
+    {
+        @Override
+        public void send(final File file, final String name, final String tagHex)
+        {
+            final String groupid = resolve_group_id_for_voice_send();
+            if ("-1".equals(groupid))
+            {
+                return;
+            }
+            final HelperFileReply.SendReply reply =
+                    new HelperFileReply.SendReply(HelperFileReply.takeForGroupFile(groupid));
+            final GroupOutgoingFileHandle handle = MediaAlbumSend.writing(new String[]{tagHex, name},
+                    () -> add_outgoing_file(GroupMessageListActivity.this, groupid, file.getParent(), file.getName(),
+                                            null, file.length(), false, true, true, true, reply));
+            if (handle != null)
+            {
+                KhandaqSounds.messageSent();
+            }
+        }
+
+        @Override
+        public void say(final int text)
+        {
+            runOnUiThread(() -> {
+                if (airPanel != null)
+                {
+                    airPanel.sayAtComposer(getString(text), false);
+                }
+            });
+        }
+    };
+
     static void send_group_voice_recording_file(final Context context, final String audio_rec_filename_final)
     {
         if ((audio_rec_filename_final == null) || (audio_rec_filename_final.length() < 10))
@@ -1947,11 +1700,19 @@ public class GroupMessageListActivity extends AppCompatActivity
 
             HelperGeneric.logI(TAG, "send_group_voice_recording_file:add to FT queue");
             HelperGeneric.logI(TAG, "send_group_voice_recording_file:file_size_in_bytes=" + f2.length());
+            // KHANDAQ (owner, 28.11): the note answers what the bar quotes; taken now, before its copy is made.
+            final HelperFileReply.SendReply reply =
+                    new HelperFileReply.SendReply(HelperFileReply.takeForGroupFile(groupid));
             final GroupOutgoingFileHandle handle = add_outgoing_file(context, groupid, f2.getParent(), f2.getName(),
-                    null, f2.length(), false, true, true);
+                    null, f2.length(), false, true, true, true, reply);
             if (handle == null)
             {
                 HelperGeneric.logI(TAG, "send_group_voice_recording_file:add_outgoing_file failed");
+            }
+            else
+            {
+                // KHANDAQ (sounds, 29.11): a voice message queued: message_out.
+                KhandaqSounds.messageSent();
             }
         }
         catch (Exception e)
@@ -2018,6 +1779,8 @@ public class GroupMessageListActivity extends AppCompatActivity
         }
 
         ChatVoiceSessionHelper.onVoiceRecordingStarting();
+        // KHANDAQ (UX-1): an end before the thread begins is this recording's own, not one left over.
+        voice_rec_abort = false;
 
         final Thread ml_rec_audio_thread = new Thread()
         {
@@ -2120,7 +1883,7 @@ public class GroupMessageListActivity extends AppCompatActivity
                     }
                     voice_note_recorder.set(mAudioRecorder);
 
-                    while (ml_is_recording)
+                    while (ml_is_recording && !voice_rec_abort)
                     {
                         try
                         {
@@ -2139,6 +1902,13 @@ public class GroupMessageListActivity extends AppCompatActivity
 
                         // A paused note's clock holds still, and so does the timer.
                         set_recording_pop_text_s(seconds_time_format_or_empty(mAudioRecorder.elapsedSeconds()));
+                        set_recording_pop_level_s(mAudioRecorder.level());
+                    }
+                    // KHANDAQ (UX-1): ended before the thread began, it is dropped: no send.
+                    if (voice_rec_abort)
+                    {
+                        ml_is_recording = false;
+                        ml_is_rec_ok = false;
                     }
 
                     stop_group_voice_recording_ui();
@@ -2224,6 +1994,24 @@ public class GroupMessageListActivity extends AppCompatActivity
         }
     }
 
+    /**
+     * KHANDAQ (redesign v2, C04; the owner, 16.12.2026): a level of the recorder, read on the timer's tick, for the
+     * live wave of the recording bar; NONE (paused, stopped) adds no bar.
+     */
+    static void set_recording_pop_level_s(final float level)
+    {
+        final Handler handler = group_handler_s;
+        if (handler != null)
+        {
+            handler.post(() -> {
+                if (voiceRecordingUiHelper != null)
+                {
+                    voiceRecordingUiHelper.addLevel(level);
+                }
+            });
+        }
+    }
+
     static void set_recording_pop_visibilty_s(final boolean visible)
     {
         Runnable myRunnable = new Runnable()
@@ -2277,9 +2065,7 @@ public class GroupMessageListActivity extends AppCompatActivity
             @Override
             public void onEmojiPopupShown()
             {
-                final Drawable d1 = new IconicsDrawable(getBaseContext()).icon(FontAwesome.Icon.faw_keyboard).color(
-                        ContextCompat.getColor(GroupMessageListActivity.this, R.color.kq_ink_2)).sizeDp(
-                        ChatInputBarHelper.CHAT_INPUT_ICON_DP);
+                final Drawable d1 = AirChatPanel.emojiGlyph(GroupMessageListActivity.this, true);
 
                 insert_emoji.setImageDrawable(d1);
                 // insert_emoji.setImageResource(R.drawable.about_icon_email);
@@ -2296,10 +2082,7 @@ public class GroupMessageListActivity extends AppCompatActivity
             @Override
             public void onEmojiPopupDismiss()
             {
-                final Drawable d1 = new IconicsDrawable(getBaseContext()).icon(
-                        GoogleMaterial.Icon.gmd_sentiment_satisfied).color(
-                        ContextCompat.getColor(GroupMessageListActivity.this, R.color.kq_ink_2)).sizeDp(
-                        ChatInputBarHelper.CHAT_INPUT_ICON_DP);
+                final Drawable d1 = AirChatPanel.emojiGlyph(GroupMessageListActivity.this, false);
 
                 insert_emoji.setImageDrawable(d1);
                 // insert_emoji.setImageResource(R.drawable.emoji_ios_category_people);
@@ -2364,67 +2147,13 @@ public class GroupMessageListActivity extends AppCompatActivity
         return null;
     }
 
-    public void set_group_connection_status_icon()
-    {
-        Runnable myRunnable = new Runnable()
-        {
-            @Override
-            public void run()
-            {
-                try
-                {
-                    if (is_group_we_left(group_id_prev))
-                    {
-                        ml_icon.setImageResource(R.drawable.circle_pink);
-                    }
-                    else
-                    {
-                        if (is_group_active(group_id_prev))
-                        {
-                            final long group_num = tox_group_by_groupid__wrapper(group_id_prev);
-                            final int conn = tox_group_is_connected(group_num);
-                            if (conn ==
-                                TRIFAGlobals.TOX_GROUP_CONNECTION_STATUS.TOX_GROUP_CONNECTION_STATUS_CONNECTED.value)
-                            {
-                                if (is_group_mesh_degraded(group_id_prev))
-                                {
-                                    ml_icon.setImageResource(R.drawable.circle_orange);
-                                }
-                                else
-                                {
-                                    ml_icon.setImageResource(R.drawable.circle_green);
-                                }
-                            }
-                            else
-                            {
-                                ml_icon.setImageResource(R.drawable.circle_orange);
-                            }
-                        }
-                        else
-                        {
-                            ml_icon.setImageResource(R.drawable.circle_red);
-                        }
-                    }
-                }
-                catch (Exception e)
-                {
-                    e.printStackTrace();
-                }
-            }
-        };
-
-        if (main_handler_s != null)
-        {
-            main_handler_s.post(myRunnable);
-        }
-    }
-
     @Override
     public boolean dispatchKeyEvent(KeyEvent event)
     {
-        // Only a physical keyboard's Enter (or the IME's explicit send action) sends; the soft
-        // keyboard's Enter falls through to the multi-line field as a line break.
-        if (ChatInputBarHelper.isSendKeyEvent(event))
+        // Only a physical keyboard's Enter (or the IME's explicit send action) sends, and only from the field; the
+        // soft keyboard's Enter falls through to the multi-line field as a line break. On any other view of the chat
+        // Enter presses that view (accessibility A-09).
+        if (ChatInputBarHelper.sendsFromField(event, getCurrentFocus(), ml_new_group_message))
         {
             send_message_onclick(null);
             return true;
@@ -2495,6 +2224,8 @@ public class GroupMessageListActivity extends AppCompatActivity
                         // Off the main thread: a send to a group still connecting waits for it a little.
                         final String pin = HelperLocationMessage.encode(latitude, longitude);
                         final android.content.Context app = getApplicationContext();
+                        // KHANDAQ (sounds, 29.11): a location sent: message_out.
+                        KhandaqSounds.messageSent();
                         final Thread send = new Thread(() -> MediaSendPreviewHelper.sendGroupCaption(app, gid, pin),
                                                        "grp-location-send");
                         send.setDaemon(true);
@@ -2521,18 +2252,14 @@ public class GroupMessageListActivity extends AppCompatActivity
         // chips + a grid of recent device media — but route everything to the GROUP send flow.
         final com.google.android.material.bottomsheet.BottomSheetDialog sheet = AttachSheet.create(this);
         final View content = getLayoutInflater().inflate(R.layout.bottomsheet_attach, null);
+        // KHANDAQ (X-1): Camera and Video only where the device has a camera.
+        AttachSheet.showCameraWhereThereIsOne(this, content);
+        // KHANDAQ (redesign v2, C04): the kit's glyphs in the action colour on the tint, and the close of the title.
+        AttachSheet.styleOptions(this, content, sheet);
         // KHANDAQ (redesign, E8): the limit stands next to the choice, the same figure as the refusal.
         final TextView attachLimit = content.findViewById(R.id.attach_sheet_limit);
         attachLimit.setText(AirByteSize.groupLimitHint(this));
         attachLimit.setVisibility(View.VISIBLE);
-        ((ImageView) content.findViewById(R.id.attach_chip_camera_icon)).setImageDrawable(
-                new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_photo_camera).color(Color.WHITE).sizeDp(26));
-        ((ImageView) content.findViewById(R.id.attach_chip_video_icon)).setImageDrawable(
-                new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_videocam).color(Color.WHITE).sizeDp(26));
-        ((ImageView) content.findViewById(R.id.attach_chip_gallery_icon)).setImageDrawable(
-                new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_photo_library).color(Color.WHITE).sizeDp(26));
-        ((ImageView) content.findViewById(R.id.attach_chip_file_icon)).setImageDrawable(
-                new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_insert_drive_file).color(Color.WHITE).sizeDp(26));
         content.findViewById(R.id.attach_chip_camera).setOnClickListener(v -> {
             sheet.dismiss();
             open_group_camera_capture(false);
@@ -2550,69 +2277,16 @@ public class GroupMessageListActivity extends AppCompatActivity
             open_group_file_picker();
         });
         // KHANDAQ (#T2): share current location into the group as a map bubble.
-        ((ImageView) content.findViewById(R.id.attach_chip_location_icon)).setImageDrawable(
-                new IconicsDrawable(this).icon(GoogleMaterial.Icon.gmd_place).color(Color.WHITE).sizeDp(26));
         content.findViewById(R.id.attach_chip_location).setOnClickListener(v -> {
             sheet.dismiss();
             share_current_location_group();
         });
 
-        final androidx.recyclerview.widget.RecyclerView grid = content.findViewById(R.id.attach_media_grid);
-        final android.widget.Button sendSelected = content.findViewById(R.id.attach_send_selected);
-        final java.util.ArrayList<Uri> recentMedia = MediaSendPreviewHelper.queryRecentMedia(this, 60);
-        if (!recentMedia.isEmpty())
-        {
-            grid.setLayoutManager(new androidx.recyclerview.widget.GridLayoutManager(this, 4));
-            grid.setAdapter(new MediaGridAdapter(recentMedia,
-                    uri ->
-                    {
-                        sheet.dismiss();
-                        sendPickedMediaToGroup(java.util.Collections.singletonList(uri));
-                    },
-                    selectedList ->
-                    {
-                        if (selectedList.isEmpty())
-                        {
-                            sendSelected.setVisibility(View.GONE);
-                            sendSelected.setTag(null);
-                        }
-                        else
-                        {
-                            sendSelected.setText(getString(R.string.attach_send_selected, selectedList.size()));
-                            sendSelected.setTag(new java.util.ArrayList<>(selectedList));
-                            sendSelected.setVisibility(View.VISIBLE);
-                        }
-                    }));
-            sendSelected.setOnClickListener(v ->
-            {
-                final Object tag = sendSelected.getTag();
-                if (tag instanceof java.util.List)
-                {
-                    @SuppressWarnings("unchecked")
-                    final java.util.List<Uri> sel = (java.util.List<Uri>) tag;
-                    if (!sel.isEmpty())
-                    {
-                        sheet.dismiss();
-                        sendPickedMediaToGroup(sel);
-                    }
-                }
-            });
-            grid.setVisibility(View.VISIBLE);
-        }
-        else if (!MediaSendPreviewHelper.hasMediaReadPermission(this))
-        {
-            try
-            {
-                final String[] perms = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-                        ? new String[]{android.Manifest.permission.READ_MEDIA_IMAGES,
-                        android.Manifest.permission.READ_MEDIA_VIDEO}
-                        : new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE};
-                requestPermissions(perms, 9100);
-            }
-            catch (Exception ignored)
-            {
-            }
-        }
+        // KHANDAQ (redesign v2, C04, W1 and W2): the row of recent device media above the options; nothing asks for the
+        // photos as the sheet opens, Gallery's own picker needs no permission. KHANDAQ (19.12.2026): read off the main
+        // thread as in a chat with one person, and without the permission the tile "Show recent photos" stands at the
+        // start of the row and asks when tapped (AttachSheet.offerRecent, RecentMediaAccess).
+        AttachSheet.offerRecent(this, sheet, content, this::sendPickedMediaToGroup);
 
         sheet.setContentView(content);
         // KHANDAQ (tester 23.11): whole, not at the peek height, so nothing of it waits below the screen.
@@ -2707,8 +2381,10 @@ public class GroupMessageListActivity extends AppCompatActivity
         if (!MediaSendPreviewHelper.launchPreviewIfNeeded(this, picked,
                 MediaSendPreviewHelper.TARGET_GROUP, -1, group_id, true))
         {
-            MediaSendPreviewHelper.dispatchAttachments(this, uris,
-                    MediaSendPreviewHelper.TARGET_GROUP, -1, group_id, true);
+            // KHANDAQ (task 14, docs/LARGE-FILES.md section 3): a send that takes over 15 minutes asks first.
+            GroupLongSend.sendOrAsk(this, group_id, uris, GroupLongSend.files(this, uris,
+                    () -> MediaSendPreviewHelper.dispatchAttachments(this, uris,
+                            MediaSendPreviewHelper.TARGET_GROUP, -1, group_id, true), null));
         }
     }
 
@@ -2744,9 +2420,47 @@ public class GroupMessageListActivity extends AppCompatActivity
         }
         else if (AirGroupDossierActivity.ACTION_FILES.equals(action))
         {
-            // onActivityResult comes before onResume, which reloads the history with the filter set here.
-            apply_group_message_filter(MessageListFragment.ATTACH_FILES);
+            // KHANDAQ (MED-29, docs/CHAT-GALLERY.md section 10): the group's gallery, opened for a result.
+            ChatGalleryReturn.open(this, group_id, true);
         }
+    }
+
+    /**
+     * KHANDAQ (MED-29, docs/CHAT-GALLERY.md section 6 item 7): the gallery of this group went to one of its messages. A
+     * log a filter cut down shows the whole group again; the log onResume loads brings the message up (or says it is
+     * not on this device). A result of another chat, or none, leaves the conversation as it was.
+     */
+    private void on_gallery_result(final int resultCode, @Nullable final Intent data)
+    {
+        final long id = ChatGalleryReturn.messageFor(resultCode, data, group_id, true);
+        if (id == ChatGalleryReturn.NONE)
+        {
+            return;
+        }
+        if (GroupMessageListFragment.group_show_only_files)
+        {
+            // onActivityResult comes before onResume, which reloads the history without the filter.
+            GroupMessageListFragment.group_show_only_files = false;
+            GroupMessageListFragment.group_attachment_filter_kind = MessageListFragment.ATTACH_ALL;
+            GroupMessageListFragment.group_search_messages_text = null;
+        }
+        final GroupMessageListFragment log = MainActivity.group_message_list_fragment;
+        if (log != null)
+        {
+            log.land_gallery_message(id);
+        }
+    }
+
+    /**
+     * Whether a member's name, tile or mention opens their own page: a member's key, never a service line's; and, by
+     * KHANDAQ (GRP-02, docs/GROUP-SETTINGS.md section 7, rule 1), nothing of a group we left, from its chat as from its
+     * dossier (it opened the page with Add to contacts, Mute and Hide).
+     */
+    static boolean opens_group_peer_info(@Nullable final String peer_pubkey, @Nullable final String group_identifier,
+                                         final boolean group_left)
+    {
+        return peer_pubkey != null && group_identifier != null && !group_left
+               && !peer_pubkey.equals(TRIFA_SYSTEM_MESSAGE_PEER_PUBKEY) && !peer_pubkey.equals("-1");
     }
 
     public static void open_group_peer_info_activity(final Context context, final String peer_pubkey,
@@ -2754,12 +2468,9 @@ public class GroupMessageListActivity extends AppCompatActivity
     {
         try
         {
-            if ((context == null) || (peer_pubkey == null) || (group_identifier == null))
-            {
-                return;
-            }
-
-            if (peer_pubkey.equals(TRIFA_SYSTEM_MESSAGE_PEER_PUBKEY) || peer_pubkey.equals("-1"))
+            if ((context == null) || !opens_group_peer_info(peer_pubkey, group_identifier,
+                                                            (group_identifier != null)
+                                                            && HelperGroup.is_group_we_left(group_identifier)))
             {
                 return;
             }
@@ -2901,7 +2612,7 @@ public class GroupMessageListActivity extends AppCompatActivity
                 // the input field AND the persisted draft.
                 final String restored = GroupMentionHelper.cleanForClipboard(wire.substring(unsent_start));
                 ml_new_group_message.setText(restored);
-                ml_new_group_message.setSelection(restored.length());
+                ml_new_group_message.setSelection(Math.min(restored.length(), ml_new_group_message.length()));
                 ChatDraftHelper.save_group_draft(send_group_id, restored);
             }
             catch (Exception ignored)
@@ -2921,28 +2632,62 @@ public class GroupMessageListActivity extends AppCompatActivity
                     HelperGeneric.normalize_chat_input_text(ml_new_group_message.getText().toString());
             if (newBody == null || newBody.trim().isEmpty())
             {
+                // KHANDAQ (task 24): a caption saved empty goes for everyone, as Delete takes a text of ours.
+                if (ChatReplyPreviewController.isCaptionEditActive())
+                {
+                    final com.zoffcc.applications.sorm.GroupMessage caption =
+                            ChatReplyPreviewController.consumeEditGroup();
+                    // KHANDAQ (task 27): one of removed emoji alone came into the field empty: saved so, it is
+                    // unchanged, never deleted for everyone (HelperMessageEdit.emptySaveRemoves).
+                    if (caption != null && HelperMessageEdit.emptySaveRemoves(HelperMessageEdit.groupEditBody(caption.text)))
+                    {
+                        HelperMessageEdit.removeGroupCaption(this, caption);
+                    }
+                    // KHANDAQ (19.12.2026, as iOS): the draft the field held before the edit comes back.
+                    ChatReplyPreviewController.giveBackDraft(ml_new_group_message);
+                }
                 return;
             }
-            if (newBody.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                > HelperMessageEdit.MAX_EDIT_TEXT_BYTES)
+            // KHANDAQ (owner, 28.11): replies and messages with mentions are corrected too. The words change, the reply
+            // header and the mention block before them stay byte for byte, and the limit counts the whole text.
+            final com.zoffcc.applications.sorm.GroupMessage edited = ChatReplyPreviewController.peekEditGroup();
+            final String newText = HelperMessageEdit.editedGroupText(edited, newBody);
+            if ((edited != null) && (newText != null)
+                && HelperMessageEdit.isUnchangedBody(HelperMessageEdit.groupEditBody(edited.text), newBody))
             {
-                AirComposerNotice.say(getString(R.string.chat_edit_too_long), false);
-                return; // edit mode stays active so the user can shorten the text
-            }
-            final com.zoffcc.applications.sorm.GroupMessage egm = ChatReplyPreviewController.consumeEditGroup();
-            if (egm == null)
-            {
+                // The same words: the edit closes as after a save, and nothing is saved or sent; the draft the field
+                // held before the edit comes back (clear).
+                ChatReplyPreviewController.clear();
                 return;
             }
-            final long gnum = tox_group_by_groupid__wrapper(egm.group_identifier);
-            if (HelperMessageEdit.sendOwnGroupEdit(gnum, egm, newBody))
-            {
-                HelperGeneric.clear_chat_input_field(ml_new_group_message);
-            }
-            else
-            {
-                AirComposerNotice.say(getString(R.string.chat_edit_failed), true);
-            }
+            // KHANDAQ (X-9, docs/MESSAGE-TIME-AND-EDITS.md 3.2): Save asks the rule again and takes its way: a text
+            // still waiting for the group changes between two passes of its queue, one that went goes as the packet.
+            // KHANDAQ (ANR, 16.12.2026): the Save runs on its own thread (HelperMessageEdit.SAVE_THREAD), and its
+            // outcome comes here while this edit is open; it waited on the main thread for the passes of the group's
+            // queue.
+            HelperMessageEdit.saveGroupEditLater(this, edited, newText, outcome -> {
+                if (outcome == HelperMessageEdit.SaveOutcome.TOO_LONG)
+                {
+                    AirComposerNotice.say(getString(R.string.chat_edit_too_long), false);
+                    return; // edit mode stays active so the user can shorten the text
+                }
+                final com.zoffcc.applications.sorm.GroupMessage egm = ChatReplyPreviewController.consumeEditGroup();
+                if (outcome == HelperMessageEdit.SaveOutcome.SAVED)
+                {
+                    // KHANDAQ (19.12.2026, as iOS): the draft the field held before the edit comes back.
+                    ChatReplyPreviewController.giveBackDraft(ml_new_group_message);
+                }
+                else if ((outcome == HelperMessageEdit.SaveOutcome.NO_WAY) && (egm != null))
+                {
+                    // Nothing went, the edit ended: the field keeps the words, to send as a new message.
+                    AirComposerNotice.say(getString(HelperMessageEdit.noWayReason(
+                            HelperMessageEdit.groupEditFacts(egm, System.currentTimeMillis()))), false);
+                }
+                else
+                {
+                    AirComposerNotice.say(getString(R.string.chat_edit_failed), true);
+                }
+            });
             return;
         }
 
@@ -3031,6 +2776,8 @@ public class GroupMessageListActivity extends AppCompatActivity
 
                     final String wire = msg;
                     final String send_group_id = group_id;
+                    // KHANDAQ (sounds, 29.11): the text goes: message_out, once for all its parts.
+                    KhandaqSounds.messageSent();
                     HelperGeneric.clear_chat_input_field(ml_new_group_message);
                     ChatDraftHelper.clear_group_draft(group_id);
                     if (emojiPopup != null)
@@ -3046,6 +2793,14 @@ public class GroupMessageListActivity extends AppCompatActivity
                             final int index = i;
                             final long message_id = send_group_text_message_resilient(send_group_id, group_num,
                                                                                       parts.get(i).text);
+                            // KHANDAQ (MSG-35, docs/MESSAGE-TIME-AND-EDITS.md section 2.5 rule 2): a part that went
+                            // more than 10 s after it was written says when, right after it.
+                            GroupWrittenTime.afterText(send_group_id, message_id, parts.get(i).sent_timestamp,
+                                                       System.currentTimeMillis());
+                            // KHANDAQ (task 40, DESIGN-ngc-signed-history-sync.md section 11 rule 1): and each part's
+                            // signature, which a member that serves it later sends as ours.
+                            GroupLiveSignature.afterText(send_group_id, message_id, parts.get(i).sent_timestamp,
+                                                         parts.get(i).text);
                             runOnUiThread(() -> finish_group_text_send(send_group_id, parts, index, wire,
                                                                        ranges.get(index)[0], message_id));
                             if (!HelperFriend.is_group_text_send_success(message_id))
@@ -3085,13 +2840,15 @@ public class GroupMessageListActivity extends AppCompatActivity
                                                                  final String groupid_local,
                                                                  final boolean activity_group_num)
     {
-        return add_attachment_and_get_handle(c, data, groupid_local, activity_group_num, true);
+        return add_attachment_and_get_handle(c, data, groupid_local, activity_group_num, true, null);
     }
 
+    /** {@code reply}: the reply the send took as it was confirmed, for its first file that writes a row; may be null. */
     static GroupOutgoingFileHandle add_attachment_and_get_handle(final Context c, final Intent data,
                                                                  final String groupid_local,
                                                                  final boolean activity_group_num,
-                                                                 final boolean startTransferImmediately)
+                                                                 final boolean startTransferImmediately,
+                                                                 @Nullable final HelperFileReply.SendReply reply)
     {
         try
         {
@@ -3145,7 +2902,8 @@ public class GroupMessageListActivity extends AppCompatActivity
                 e.printStackTrace();
             }
 
-            final String fileName_ = HelperFiletransfer.resolve_attachment_display_name(c, data.getData(), fileName);
+            final String fileName_ = MediaAlbumSend.nameFor(
+                    data, HelperFiletransfer.resolve_attachment_display_name(c, data.getData(), fileName));
             if (fileName_ == null)
             {
                 return null;
@@ -3160,7 +2918,7 @@ public class GroupMessageListActivity extends AppCompatActivity
             }
 
             return add_outgoing_file(c, groupid, data.getData().toString(), fileName_, data.getData(), 0, false,
-                                     activity_group_num, false, startTransferImmediately);
+                                     activity_group_num, false, startTransferImmediately, reply);
         }
         catch (Exception e)
         {
@@ -3172,7 +2930,8 @@ public class GroupMessageListActivity extends AppCompatActivity
 
     static GroupOutgoingFileHandle add_attachment_from_uri(final Context c, final Uri uri, final String groupid_local,
                                                            final boolean activity_group_num,
-                                                           final boolean startTransferImmediately)
+                                                           final boolean startTransferImmediately,
+                                                           @Nullable final HelperFileReply.SendReply reply)
     {
         if (uri == null)
         {
@@ -3181,7 +2940,8 @@ public class GroupMessageListActivity extends AppCompatActivity
         final Intent single = new Intent();
         single.setData(uri);
         single.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        return add_attachment_and_get_handle(c, single, groupid_local, activity_group_num, startTransferImmediately);
+        return add_attachment_and_get_handle(c, single, groupid_local, activity_group_num, startTransferImmediately,
+                                             reply);
     }
 
     static void add_attachment_ngc(Context c, Intent data, Intent orig_intent, String groupid_local, boolean activity_group_num)
@@ -3245,12 +3005,18 @@ public class GroupMessageListActivity extends AppCompatActivity
             }
 
             final String fileName_ = HelperFiletransfer.resolve_attachment_display_name(c, data.getData(), fileName);
+            // KHANDAQ (MED-25): a file the person chose goes as a file on the threads below too (OutgoingMedia).
+            final java.util.Set<String> as_files = OutgoingMedia.asFilesNow();
 
             if (fileName_ != null)
             {
                 if (activity_group_num)
                 {
                     HelperGeneric.logI(TAG, "add_outgoing_file:activity_group_num:true");
+                    // KHANDAQ (owner, 28.11): the reply is taken as the send is confirmed, on the UI thread, not
+                    // after the copy the thread below makes.
+                    final HelperFileReply.SendReply reply =
+                            new HelperFileReply.SendReply(HelperFileReply.takeForGroupFile(groupid_local));
                     final Thread t = new Thread()
                     {
                         @Override
@@ -3324,10 +3090,13 @@ public class GroupMessageListActivity extends AppCompatActivity
                                 return;
                             }
                             HelperGeneric.logI(TAG, "add_outgoing_file:add_outgoing_file:thread_01");
-                            final GroupOutgoingFileHandle handle = add_outgoing_file(c,
-                                    MainActivity.group_message_list_activity.get_current_group_id(),
-                                    data.getData().toString(), fileName_, data.getData(), 0, false,
-                                    activity_group_num, false);
+                            final String send_group_id =
+                                    MainActivity.group_message_list_activity.get_current_group_id();
+                            final GroupOutgoingFileHandle handle = OutgoingMedia.sendingAsFiles(as_files, () -> {
+                                return add_outgoing_file(c, send_group_id, data.getData().toString(), fileName_,
+                                                         data.getData(), 0, false, activity_group_num, false, true,
+                                                         reply);
+                            });
                             if (handle != null)
                             {
                                 HelperGroup.start_group_file_send_by_hash(handle.groupId, handle.msgIdHash);
@@ -3389,9 +3158,10 @@ public class GroupMessageListActivity extends AppCompatActivity
                                     break;
                                 }
                             }
-                            final GroupOutgoingFileHandle handle = add_outgoing_file(c, groupid_local,
-                                    data.getData().toString(), fileName_, data.getData(), 0,
-                                    false, activity_group_num, false);
+                            final GroupOutgoingFileHandle handle = OutgoingMedia.sendingAsFiles(as_files, () -> {
+                                return add_outgoing_file(c, groupid_local, data.getData().toString(), fileName_,
+                                                         data.getData(), 0, false, activity_group_num, false);
+                            });
                             if (handle != null)
                             {
                                 HelperGroup.start_group_file_send_by_hash(handle.groupId, handle.msgIdHash);
@@ -3409,29 +3179,43 @@ public class GroupMessageListActivity extends AppCompatActivity
         }
     }
 
+    /**
+     * KHANDAQ (redesign v2, C03 Select, 20.12.2026): a row the log draws as a service line, a text of the app's own key
+     * (AirTranscript, entry.system), which nobody wrote. It takes no part in Select, as its row has no mark.
+     */
+    static boolean isServiceLine(@Nullable final GroupMessage m)
+    {
+        return m != null && m.TRIFA_MESSAGE_TYPE == TRIFA_MSG_TYPE_TEXT.value
+               && TRIFA_SYSTEM_MESSAGE_PEER_PUBKEY.equals(m.tox_group_peer_pubkey);
+    }
+
     static boolean onClick_message_helper(final View v, boolean is_selected, final GroupMessage message_)
     {
+        // KHANDAQ (wave 1, 30.11.2026): whether the row is chosen is the selection's to say, not the row's: the menu of a
+        // message (AirMessagePopup) lets its message go without the row being told.
+        is_selected = selected_group_messages.contains(message_.id);
+        // KHANDAQ (redesign v2, C03 Select, 20.12.2026): as with a person, Select never picks a service line nor counts
+        // it (its row has no mark).
+        if (!is_selected && isServiceLine(message_))
+        {
+            return false;
+        }
         try
         {
             if (is_selected)
             {
-                v.setBackgroundColor(Color.TRANSPARENT);
+                AirBubbles.setChosen(v, false);
                 is_selected = false;
                 selected_group_messages.remove(message_.id);
                 selected_group_messages_text_only.remove(message_.id);
                 selected_group_messages_incoming_file.remove(message_.id);
-                if (selected_group_messages_incoming_file.size() == selected_group_messages.size())
-                {
-                    amode_save_menu_item.setVisible(true);
-                }
-                else
-                {
-                    amode_save_menu_item.setVisible(false);
-                }
+                // KHANDAQ (wave 1, 30.11.2026): no Export in a group: each file has its own on its row, and this one did
+                // nothing there (ToolbarActionMode, action_save).
+                amode_save_menu_item.setVisible(false);
 
                 if (selected_group_messages.size() == 1)
                 {
-                    amode_info_menu_item.setVisible(true);
+                    amode_info_menu_item.setVisible(ToolbarActionMode.MESSAGE_INFO);
                 }
                 else
                 {
@@ -3443,19 +3227,15 @@ public class GroupMessageListActivity extends AppCompatActivity
                     // last item was de-selected
                     amode.finish();
                 }
-                else
-                {
-                    if (amode != null)
-                    {
-                        amode.setTitle(String.valueOf(selected_group_messages.size()));
-                    }
-                }
+                // KHANDAQ (redesign v2, C03 Select): the bar in the place of the field counts them, as this
+                // mode is prepared again below; the bar at the top has no count of its own.
             }
             else
             {
                 if (!selected_group_messages.isEmpty())
                 {
-                    v.setBackgroundResource(R.drawable.bg_message_selection); // KHANDAQ (#4): translucent teal selection (was opaque gray)
+                    // KHANDAQ (01.12.2026, #102): its bubble takes the selected fill, its row the check mark.
+                    AirBubbles.setChosen(v, true);
                     is_selected = true;
                     selected_group_messages.add(message_.id);
 
@@ -3472,29 +3252,21 @@ public class GroupMessageListActivity extends AppCompatActivity
                         }
                     }
 
-                    if (selected_group_messages_incoming_file.size() == selected_group_messages.size())
-                    {
-                        amode_save_menu_item.setVisible(true);
-                    }
-                    else
-                    {
-                        amode_save_menu_item.setVisible(false);
-                    }
+                    // KHANDAQ (wave 1, 30.11.2026): no Export in a group (see above).
+                    amode_save_menu_item.setVisible(false);
 
 
                     if (selected_group_messages.size() == 1)
                     {
-                        amode_info_menu_item.setVisible(true);
+                        amode_info_menu_item.setVisible(ToolbarActionMode.MESSAGE_INFO);
                     }
                     else
                     {
                         amode_info_menu_item.setVisible(false);
                     }
 
-                    if (amode != null)
-                    {
-                        amode.setTitle(String.valueOf(selected_group_messages.size()));
-                    }
+                    // KHANDAQ (redesign v2, C03 Select): the bar in the place of the field counts them, as this
+                    // mode is prepared again below; the bar at the top has no count of its own.
                 }
             }
         }
@@ -3516,6 +3288,43 @@ public class GroupMessageListActivity extends AppCompatActivity
         return is_selected;
     }
 
+    /**
+     * KHANDAQ (task 31, docs/AUTO-DELETE.md section 7 rule 6): the message of this row went at its end: the choice of
+     * Select lets it go as a tap lets it go, and its bar counts the rest; the last one gone ends it. On the main thread.
+     */
+    static void choiceLetsGo(final long rowId)
+    {
+        if (!selected_group_messages.remove(rowId))
+        {
+            return;
+        }
+        selected_group_messages_text_only.remove(rowId);
+        selected_group_messages_incoming_file.remove(rowId);
+        try
+        {
+            if (amode == null)
+            {
+                return;
+            }
+            if (selected_group_messages.isEmpty())
+            {
+                amode.finish();
+                return;
+            }
+            if (amode_info_menu_item != null)
+            {
+                amode_info_menu_item.setVisible(selected_group_messages.size() == 1 && ToolbarActionMode.MESSAGE_INFO);
+            }
+            // KHANDAQ (redesign v2, C03 Select): prepared again, this mode has the bar in the place of the field count
+            // the rest.
+            amode.invalidate();
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "choiceLetsGo:EE:" + e.getMessage());
+        }
+    }
+
     static class long_click_message_return
     {
         boolean is_selected;
@@ -3528,6 +3337,8 @@ public class GroupMessageListActivity extends AppCompatActivity
 
         try
         {
+            // KHANDAQ (wave 1, 30.11.2026): as for a tap, the selection says whether the row is chosen.
+            is_selected = selected_group_messages.contains(message_.id);
             if (is_selected)
             {
                 ret.is_selected = true;
@@ -3538,53 +3349,24 @@ public class GroupMessageListActivity extends AppCompatActivity
                 {
                     try
                     {
-                        amode = MainActivity.group_message_list_activity.startSupportActionMode(
-                                new ToolbarActionMode(context));
-                        amode_save_menu_item = amode.getMenu().findItem(R.id.action_save);
-                        amode_info_menu_item = amode.getMenu().findItem(R.id.action_info);
-                        v.setBackgroundResource(R.drawable.bg_message_selection); // KHANDAQ (#4): translucent teal selection (was opaque gray)
+                        add_to_selection(message_);
                         ret.is_selected = true;
-                        selected_group_messages.add(message_.id);
-
-                        if (message_.TRIFA_MESSAGE_TYPE == TRIFA_MSG_TYPE_TEXT.value)
+                        // KHANDAQ (wave 1, 30.11.2026): the message held down opens its menu beside it, as in
+                        // Telegram (AirMessagePopup); its Select starts the selection bar. Without a window for the
+                        // menu the bar comes at once, as before.
+                        if (!AirMessagePopup.openGroup(context, v, message_))
                         {
-                            selected_group_messages_text_only.add(message_.id);
-                        }
-                        else if (message_.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
-                        {
-                            // KHANDAQ (#13): voice messages are listen-only — never offer "save" for them.
-                            if (message_.direction == 0 && !HelperFiletransfer.isVoiceMessagePath(message_.filename_fullpath))
+                            if (isServiceLine(message_))
                             {
-                                selected_group_messages_incoming_file.add(message_.id);
+                                // KHANDAQ (C03 Select, 20.12.2026): a service line has no Select: it lets go of the
+                                // choice it joined for its menu, and no bar comes.
+                                choiceLetsGo(message_.id);
+                                ret.is_selected = false;
                             }
-                        }
-
-                        if (selected_group_messages_incoming_file.size() == selected_group_messages.size())
-                        {
-                            amode_save_menu_item.setVisible(true);
-                        }
-                        else
-                        {
-                            amode_save_menu_item.setVisible(false);
-                        }
-
-
-                        if (selected_group_messages.size() == 1)
-                        {
-                            amode_info_menu_item.setVisible(true);
-                        }
-                        else
-                        {
-                            amode_info_menu_item.setVisible(false);
-                        }
-
-                        if (amode != null)
-                        {
-                            amode.setTitle(String.valueOf(selected_group_messages.size()));
-                            // KHANDAQ (tester): action mode was started BEFORE the message was added to
-                            // the selection, so onPrepareActionMode hid "Reply" (empty selection) until
-                            // the overflow re-prepared it. Re-prepare now that the selection is set.
-                            amode.invalidate();
+                            else
+                            {
+                                start_selection(context);
+                            }
                         }
                         ret.ret_value = true;
                         return ret;
@@ -3605,41 +3387,88 @@ public class GroupMessageListActivity extends AppCompatActivity
         return ret;
     }
 
-    synchronized void update_group_all_users()
+    /** The message joins the selection; its row shows it once the bar of the selection is up ({@link #start_selection}). */
+    static void add_to_selection(final GroupMessage message_)
     {
-        // HelperGeneric.logI(TAG, "update_group_all_users:** CALL");
-        long currentTime = System.currentTimeMillis();
+        selected_group_messages.add(message_.id);
 
-        if (currentTime - update_group_all_users_last_trigger_ts >= INTERVAL_UPDATE_NGC_GROUP_ALL_USERS_MS)
+        if (message_.TRIFA_MESSAGE_TYPE == TRIFA_MSG_TYPE_TEXT.value)
         {
-            update_group_all_users_last_trigger_ts = currentTime;
-            // HelperGeneric.logI(TAG, "update_group_all_users:-> REAL");
-            update_group_all_users_real();
+            selected_group_messages_text_only.add(message_.id);
+        }
+        else if (message_.TRIFA_MESSAGE_TYPE == TRIFA_MSG_FILE.value)
+        {
+            // KHANDAQ (#13): voice messages are listen-only: never offer "save" for them.
+            if (message_.direction == 0 && !HelperFiletransfer.isVoiceMessagePath(message_.filename_fullpath))
+            {
+                selected_group_messages_incoming_file.add(message_.id);
+            }
+        }
+    }
+
+    /**
+     * The selection bar over what is selected: the Select of a message's menu, or a long press with no window for the
+     * menu. KHANDAQ (wave 1, 30.11.2026): split from the long press.
+     */
+    static void start_selection(final Context context)
+    {
+        amode = MainActivity.group_message_list_activity.startSupportActionMode(new ToolbarActionMode(context));
+        amode_save_menu_item = amode.getMenu().findItem(R.id.action_save);
+        amode_info_menu_item = amode.getMenu().findItem(R.id.action_info);
+        // KHANDAQ (wave 1, 30.11.2026): no Export in a group (onClick_message_helper).
+        amode_save_menu_item.setVisible(false);
+
+        if (selected_group_messages.size() == 1)
+        {
+            amode_info_menu_item.setVisible(ToolbarActionMode.MESSAGE_INFO);
         }
         else
         {
-            long delta_t_ms = currentTime - update_group_all_users_last_trigger_ts;
-            // HelperGeneric.logI(TAG, "update_group_all_users:  TRIG delta ms=" + delta_t_ms);
-            long trigger_in_ms_again = INTERVAL_UPDATE_NGC_GROUP_ALL_USERS_MS - delta_t_ms;
-            if ((trigger_in_ms_again < 1) || (trigger_in_ms_again > (INTERVAL_UPDATE_NGC_GROUP_ALL_USERS_MS + 1)))
-            {
-                trigger_in_ms_again = INTERVAL_UPDATE_NGC_GROUP_ALL_USERS_MS;
-            }
-            final long trigger_in_ms_again_ = trigger_in_ms_again + 2;
-            final Thread thread = new Thread(() -> {
-                try
-                {
-                    Thread.sleep(trigger_in_ms_again_);
-                    // HelperGeneric.logI(TAG, "update_group_all_users:__ CALL from Trigger");
-                    update_group_all_users();
-                }
-                catch (InterruptedException e)
-                {
-                    e.printStackTrace();
-                }
-            });
-            thread.start();
+            amode_info_menu_item.setVisible(false);
         }
+
+        if (amode != null)
+        {
+            // KHANDAQ (redesign v2, C03 Select): the bar in the place of the field counts the messages picked.
+            // KHANDAQ (tester): action mode was started BEFORE the message was added to
+            // the selection, so onPrepareActionMode hid "Reply" (empty selection) until
+            // the overflow re-prepared it. Re-prepare now that the selection is set.
+            amode.invalidate();
+            if (MainActivity.group_message_list_fragment != null
+                && MainActivity.group_message_list_fragment.adapter != null)
+            {
+                // KHANDAQ (01.12.2026, #102): the chosen message is drawn so while the bar is up.
+                MainActivity.group_message_list_fragment.adapter.redraw_selection_only();
+            }
+        }
+    }
+
+    /** The call that waits for the end of the interval, one for all the calls inside it. */
+    private final Runnable update_group_all_users_later = () -> {
+        synchronized (GroupMessageListActivity.this)
+        {
+            update_group_all_users_last_trigger_ts = System.currentTimeMillis();
+        }
+        update_group_all_users_real();
+    };
+
+    /**
+     * At most one update per INTERVAL_UPDATE_NGC_GROUP_ALL_USERS_MS; a call inside the interval is answered at its
+     * end. KHANDAQ (task 19A, PWR-02): by one waiting call on the main thread's queue; each such call started a
+     * sleeping thread of its own, which called this again when it woke, so a burst of names became as many threads.
+     */
+    synchronized void update_group_all_users()
+    {
+        final long currentTime = System.currentTimeMillis();
+        final long wait_ms = INTERVAL_UPDATE_NGC_GROUP_ALL_USERS_MS - (currentTime - update_group_all_users_last_trigger_ts);
+        if ((wait_ms <= 0) || (wait_ms > INTERVAL_UPDATE_NGC_GROUP_ALL_USERS_MS) || (group_handler == null))
+        {
+            update_group_all_users_last_trigger_ts = currentTime;
+            update_group_all_users_real();
+            return;
+        }
+        group_handler.removeCallbacks(update_group_all_users_later);
+        group_handler.postDelayed(update_group_all_users_later, wait_ms + 2);
     }
 
     void update_group_all_users_real()
@@ -3652,368 +3481,91 @@ public class GroupMessageListActivity extends AppCompatActivity
         {
             e.printStackTrace();
         }
-
-        try
-        {
-            set_peer_names_and_avatars();
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-        }
     }
 
-    synchronized void remove_group_all_users()
-    {
-        try
-        {
-            Thread t = new Thread()
-            {
-                @Override
-                public void run()
-                {
-                    try
-                    {
-                        Runnable myRunnable = new Runnable()
-                        {
-                            @Override
-                            public void run()
-                            {
-                                try
-                                {
-                                    lookup_peer_listnum_pubkey.clear();
-                                    group_message_drawer.removeAllItems();
-                                }
-                                catch (Exception e2)
-                                {
-                                    e2.printStackTrace();
-                                }
-                            }
-                        };
-
-                        if (group_handler_s != null)
-                        {
-                            group_handler_s.post(myRunnable);
-                        }
-
-                        // TODO: hack to be synced with additions later
-                        Thread.sleep(120);
-                    }
-                    catch (Exception e)
-                    {
-                        e.printStackTrace();
-                    }
-                }
-            };
-            t.start();
-            t.join();
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-            HelperGeneric.logI(TAG, "remove_group_user:EE:" + e.getMessage());
-        }
-    }
-
-    synchronized void remove_group_user(String peer_pubkey)
-    {
-        if ((peer_pubkey == null) || peer_pubkey.isEmpty() || group_handler_s == null)
-        {
-            return;
-        }
-
-        final String key = peer_pubkey.toLowerCase();
-        group_handler_s.post(new Runnable()
-        {
-            @Override
-            public void run()
-            {
-                try
-                {
-                    if (group_message_drawer == null || group_message_drawer.getAdapter() == null)
-                    {
-                        return;
-                    }
-
-                    Long peer_num = lookup_peer_listnum_pubkey.get(key);
-                    if (peer_num == null)
-                    {
-                        final int item_count = group_message_drawer.getAdapter().getItemCount();
-                        for (int i = 0; i < item_count; i++)
-                        {
-                            final IDrawerItem drawer_item = group_message_drawer.getAdapter().getItem(i);
-                            if (!(drawer_item instanceof ConferenceCustomDrawerPeerItem))
-                            {
-                                continue;
-                            }
-                            final ConferenceCustomDrawerPeerItem peer_item =
-                                    (ConferenceCustomDrawerPeerItem) drawer_item;
-                            if (peer_item.peer_pubkey != null
-                                && peer_item.peer_pubkey.equalsIgnoreCase(key))
-                            {
-                                peer_num = peer_item.getIdentifier();
-                                break;
-                            }
-                        }
-                    }
-
-                    if (peer_num != null)
-                    {
-                        lookup_peer_listnum_pubkey.remove(key);
-                        group_message_drawer.removeItem(peer_num);
-                        last_drawer_peers_fingerprint = "";
-                        last_drawer_status_fingerprint = "";
-                    }
-                }
-                catch (Exception e2)
-                {
-                    Log.w(TAG, "remove_group_user:EE:" + e2.getMessage());
-                }
-            }
-        });
-    }
-
-    private String build_drawer_peers_fingerprint(final List<group_list_peer> peers)
-    {
-        final StringBuilder sb = new StringBuilder();
-        for (final group_list_peer peer : peers)
-        {
-            sb.append(peer.peer_pubkey).append('|').append(peer.online ? '1' : '0').append('|').
-                    append(peer.peer_name).append('|').append(peer.notification_silent).append('|').
-                    append(peer.self).append(';');
-        }
-        return sb.toString();
-    }
-
-    private String build_drawer_status_fingerprint(final List<group_list_peer> peers)
-    {
-        final StringBuilder sb = new StringBuilder();
-        for (final group_list_peer peer : peers)
-        {
-            sb.append(peer.peer_pubkey).append(':');
-            if (peer.online)
-            {
-                sb.append('O');
-            }
-            else
-            {
-                sb.append(peer.last_seen_ms / 60_000L);
-            }
-            sb.append(';');
-        }
-        return sb.toString();
-    }
-
-    synchronized void sync_group_drawer_peers(final List<group_list_peer> peers)
-    {
-        if ((peers == null) || (group_handler_s == null))
-        {
-            return;
-        }
-
-        final String structural_fp = build_drawer_peers_fingerprint(peers);
-        final String status_fp = build_drawer_status_fingerprint(peers);
-        if (structural_fp.equals(last_drawer_peers_fingerprint)
-            && status_fp.equals(last_drawer_status_fingerprint))
-        {
-            return;
-        }
-
-        final boolean structural_changed = !structural_fp.equals(last_drawer_peers_fingerprint);
-        last_drawer_peers_fingerprint = structural_fp;
-        last_drawer_status_fingerprint = status_fp;
-        final List<group_list_peer> peers_copy = new ArrayList<>(peers);
-
-        group_handler_s.post(new Runnable()
-        {
-            @Override
-            public void run()
-            {
-                try
-                {
-                    if (structural_changed)
-                    {
-                        rebuild_group_drawer_peers(peers_copy);
-                    }
-                    else
-                    {
-                        update_group_drawer_peer_descriptions(peers_copy);
-                    }
-                }
-                catch (Exception e2)
-                {
-                    e2.printStackTrace();
-                    HelperGeneric.logI(TAG, "sync_group_drawer_peers:EE:" + e2.getMessage());
-                }
-            }
-        });
-    }
-
-    private void rebuild_group_drawer_peers(final List<group_list_peer> peers_copy)
-    {
-        lookup_peer_listnum_pubkey.clear();
-        group_message_drawer.removeAllItems();
-        for (final group_list_peer peer : peers_copy)
-        {
-            group_message_drawer.addItem(create_group_drawer_peer_item(peer));
-        }
-    }
-
-    private void update_group_drawer_peer_descriptions(final List<group_list_peer> peers_copy)
-    {
-        final HashMap<String, group_list_peer> by_pubkey = new HashMap<>();
-        for (final group_list_peer peer : peers_copy)
-        {
-            if (peer.peer_pubkey != null)
-            {
-                by_pubkey.put(peer.peer_pubkey.toLowerCase(), peer);
-            }
-        }
-
-        final int item_count = group_message_drawer.getAdapter().getItemCount();
-        for (int i = 0; i < item_count; i++)
-        {
-            final IDrawerItem drawer_item = group_message_drawer.getAdapter().getItem(i);
-            if (!(drawer_item instanceof ConferenceCustomDrawerPeerItem))
-            {
-                continue;
-            }
-            final ConferenceCustomDrawerPeerItem peer_item = (ConferenceCustomDrawerPeerItem) drawer_item;
-            if (peer_item.peer_pubkey == null)
-            {
-                continue;
-            }
-            final group_list_peer peer = by_pubkey.get(peer_item.peer_pubkey.toLowerCase());
-            if (peer == null)
-            {
-                continue;
-            }
-            final String status_line = format_group_member_status_line(GroupMessageListActivity.this,
-                                                                       peer.online, peer.last_seen_ms);
-            peer_item.withDescription(status_line);
-            peer_item.setPeerOnline(peer.online);
-        }
-        group_message_drawer.getAdapter().notifyDataSetChanged();
-    }
-
-    private ConferenceCustomDrawerPeerItem create_group_drawer_peer_item(final group_list_peer peer)
-    {
-        final String status_line = format_group_member_status_line(GroupMessageListActivity.this, peer.online,
-                                                                   peer.last_seen_ms);
-
-        // KHANDAQ (inbox #5, 27.11): false, not friendlist_has_avatar_for_pubkey. The row draws its picture
-        // itself when it is shown (ChatBubbleUiHelper.fill_drawer_peer_icon) and nothing reads the flag, so
-        // asking the database and the encrypted files for it, for every member on the main thread, only held
-        // up the group's opening.
-        ConferenceCustomDrawerPeerItem new_item = new ConferenceCustomDrawerPeerItem(
-                false, peer.peer_pubkey, group_id, peer.peer_name).
-                withIdentifier(peer.peer_num).
-                withName(peer.peer_name).
-                withDescription(status_line).
-                setPeerOnline(peer.online).
-                setSelfPeer(peer.self).
-                withOnDrawerItemClickListener(new Drawer.OnDrawerItemClickListener()
-                {
-                    @Override
-                    public boolean onItemClick(View view, int position, IDrawerItem drawerItem)
-                    {
-                        open_group_peer_info_activity(view.getContext(), peer.peer_pubkey, group_id);
-                        return true;
-                    }
-                });
-
-        if (peer.self)
-        {
-            new_item.withTextColor(Color.parseColor("#FF5733"));
-        }
-        else if (peer.notification_silent)
-        {
-            new_item.withTextColor(Color.parseColor("#d7b442"));
-        }
-        return new_item;
-    }
-
-    public void show_add_friend_group(View view)
-    {
-        HelperGeneric.logI(TAG, "show_add_friend_group");
-        Intent intent = new Intent(this, FriendSelectSingleActivity.class);
-        intent.putExtra("group_id", group_id);
-        intent.putExtra("offline", 1);
-        startActivityForResult(intent, SelectFriendSingleActivity_ID);
-    }
-
-    // KHANDAQ (redesign, stage 3): search and the live video are header icons; the members, the invitation,
-    // the log filters and, below 400dp, the video are in the overflow.
+    // KHANDAQ (redesign v2, W4): the live video is the header's icon at every width, Search where the kit's header has
+    // it (searchInHeader), else in the overflow with the log filters, Wallpaper and Mute notifications.
     @Override
     public boolean onCreateOptionsMenu(android.view.Menu menu)
     {
         getMenuInflater().inflate(R.menu.menu_group_chat_header, menu);
-        final android.view.MenuItem searchItem = menu.findItem(R.id.action_group_search);
-        if (searchItem != null)
-        {
-            searchItem.setVisible((headerFit != null) && headerFit.isOut(0));
-        }
-        final android.view.MenuItem videoItem = menu.findItem(R.id.action_group_video);
-        if (videoItem != null)
-        {
-            videoItem.setVisible(!getResources().getBoolean(R.bool.air_chat_video_in_header));
-        }
+        GroupChatOverflow.prepare(menu, !searchInHeader(), true, !HelperGroup.is_group_we_left(group_id));
         return super.onCreateOptionsMenu(menu);
+    }
+
+    /** KHANDAQ (sounds v2, 30.11): Mute notifications, with the group's mute of the moment it opens (rule 11). */
+    @Override
+    public boolean onPrepareOptionsMenu(android.view.Menu menu)
+    {
+        // KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rules 2 and 7): a group left has no notifications any more,
+        // its mute went with it, as its row's menu and its dossier offer none.
+        if (HelperGroup.is_group_we_left(group_id))
+        {
+            menu.removeGroup(ChatMuteMenu.GROUP);
+        }
+        else
+        {
+            ChatMuteMenu.refresh(this, menu, ChatMuteStore.Kind.GROUP, group_id);
+        }
+        // KHANDAQ (task 16, stage 3, part 2): a group this device left has no wallpaper of its own any more.
+        final android.view.MenuItem wallpaper = menu.findItem(R.id.action_group_wallpaper);
+        if (wallpaper != null)
+        {
+            wallpaper.setVisible(AirWallpapers.groupChat(group_id) != null && !HelperGroup.is_group_we_left(group_id));
+        }
+        return super.onPrepareOptionsMenu(menu);
     }
 
     @Override
     public boolean onOptionsItemSelected(android.view.MenuItem item)
     {
-        final int id = item.getItemId();
-        if (id == R.id.action_group_search)
+        if (GroupChatOverflow.select(item.getItemId(), overflowHost))
         {
-            enterGroupSearchMode();
-            return true;
-        }
-        else if (id == R.id.action_group_members)
-        {
-            toggleMembersDrawer();
-            return true;
-        }
-        else if (id == R.id.action_group_add)
-        {
-            show_add_friend_group(findViewById(R.id.toolbar));
-            return true;
-        }
-        else if (id == R.id.action_group_video)
-        {
-            toggle_group_video(findViewById(R.id.toolbar));
-            return true;
-        }
-        else if (id == R.id.action_group_filter_all)
-        {
-            apply_group_message_filter(MessageListFragment.ATTACH_ALL);
-            return true;
-        }
-        else if (id == R.id.action_group_filter_files)
-        {
-            apply_group_message_filter(MessageListFragment.ATTACH_FILES);
-            return true;
-        }
-        else if (id == R.id.action_group_filter_audio)
-        {
-            apply_group_message_filter(MessageListFragment.ATTACH_AUDIO);
-            return true;
-        }
-        else if (id == R.id.action_group_filter_voice)
-        {
-            apply_group_message_filter(MessageListFragment.ATTACH_VOICE);
             return true;
         }
         return super.onOptionsItemSelected(item);
     }
+
+    /** What the items of the overflow do here (GroupChatOverflow). */
+    private final GroupChatOverflow.Host overflowHost = new GroupChatOverflow.Host()
+    {
+        @Override
+        public void search()
+        {
+            enterGroupSearchMode();
+        }
+
+        @Override
+        public void toggleVideo()
+        {
+            toggle_group_video(findViewById(R.id.toolbar));
+        }
+
+        @Override
+        public void filter(final int kind)
+        {
+            apply_group_message_filter(kind);
+        }
+
+        @Override
+        public void wallpaper()
+        {
+            // KHANDAQ (task 16, stage 3, part 2): the screen of the group's own wallpaper, titled with its name.
+            final String key = AirWallpapers.groupChat(group_id);
+            if (key != null)
+            {
+                startActivity(AirWallpaperActivity.forChat(GroupMessageListActivity.this, key,
+                                                           (airPanel != null) ? airPanel.shownTitle() : null));
+            }
+        }
+    };
 
     /**
      * KHANDAQ (user request 17.08): the group chat gets the same attachment folders as a 1:1 chat —
      * documents, audio and voice notes listed separately.
      *
      * Search is closed first: in a group the search field is shown by visibility, not just by the
-     * SearchView's own iconified state, so leaving it open would keep an empty bar over the list.
+     * field's own folded state, so leaving it open would keep an empty bar over the list.
      */
     private void apply_group_message_filter(final int kind)
     {
@@ -4031,30 +3583,9 @@ public class GroupMessageListActivity extends AppCompatActivity
 
             if (MainActivity.group_message_list_fragment != null)
             {
-                // always=true: with data_values still null the reload would otherwise be skipped.
-                MainActivity.group_message_list_fragment.update_all_messages(true, PREF__messageview_paging);
-            }
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-        }
-    }
-
-    private void toggleMembersDrawer()
-    {
-        try
-        {
-            if (group_message_drawer != null)
-            {
-                if (group_message_drawer.isDrawerOpen())
-                {
-                    group_message_drawer.closeDrawer();
-                }
-                else
-                {
-                    group_message_drawer.openDrawer();
-                }
+                // KHANDAQ (ANR, 16.12.2026): the log and its "new" flags on the load's worker (read_log), not on the
+                // main thread, where a long write of another thread holds the database.
+                MainActivity.group_message_list_fragment.update_all_messages_async(false);
             }
         }
         catch (Exception e)
@@ -4084,10 +3615,30 @@ public class GroupMessageListActivity extends AppCompatActivity
             messageSearchView.setIconified(false);
             messageSearchView.requestFocus();
         }
+        // KHANDAQ (MSG-13, docs/CHAT-SEARCH.md section 4): the bar of the steps takes the place of the field.
+        searchTakesComposer(true);
+        if (chatSearch != null)
+        {
+            chatSearch.open();
+        }
+        // KHANDAQ (MSG-13): from now Back closes it (ChatSearchBack).
+        if (searchBack != null)
+        {
+            searchBack.setEnabled(true);
+        }
     }
 
     private void exitGroupSearchMode()
     {
+        if (searchBack != null)
+        {
+            searchBack.setEnabled(false);
+        }
+        if (chatSearch != null)
+        {
+            chatSearch.close();
+        }
+        searchTakesComposer(false);
         if (messageSearchView != null)
         {
             messageSearchView.setVisibility(View.GONE);
@@ -4097,72 +3648,186 @@ public class GroupMessageListActivity extends AppCompatActivity
         {
             infoTap.setVisibility(View.VISIBLE);
         }
-        if (ml_search_icon != null)
-        {
-            ml_search_icon.setVisibility(((headerFit != null) && headerFit.isOut(0)) ? View.GONE : View.VISIBLE);
-        }
+        applyGroupSearchIcon();
         applyGroupVideoIcon();
-        if (headerFit != null)
+    }
+
+    /**
+     * KHANDAQ (MSG-13): the field of the message and the line under it give their place to the bar of the steps while
+     * the search is open, and come back once it closes, as the chat's state is then (AirFieldHold).
+     */
+    private void searchTakesComposer(final boolean takes)
+    {
+        if (fieldHold != null)
         {
-            // The search field had the row: the name may have room again, or less.
-            headerFit.post();
+            fieldHold.search(takes);
         }
     }
 
-    /** KHANDAQ (redesign, stage 3b): Search, then the chevron, step aside when the name gets too little room. */
-    private void watchHeaderFit()
+    /**
+     * KHANDAQ (redesign v2, C03 Select; design/DESIGN.md Select): Select starts or ends (ToolbarActionMode). While it
+     * is on, the bar of the messages picked stands in the place of the field, over the steps of an open search, and
+     * counts them; the keyboard and the emoji panel go down with the field. Once it ends, the field comes back with
+     * its words and the plate of a reply or an edit as they were, the keyboard staying down (AirFieldHold).
+     */
+    @Override
+    public void selectTakesComposer(final boolean takes)
     {
-        final View chevron = findViewById(R.id.air_group_chevron);
-        if ((ml_maintext == null) || (ml_search_icon == null) || (chevron == null))
+        if (fieldHold != null)
         {
-            return;
+            fieldHold.select(takes);
         }
-        headerFit = new AirHeaderFit(ml_maintext,
-                                     () -> isFinishing() || ((messageSearchView != null)
-                                                             && (messageSearchView.getVisibility() == View.VISIBLE)),
-                                     new AirHeaderFit.Slot()
-                                     {
-                                         @Override
-                                         public int width()
-                                         {
-                                             return getResources().getDimensionPixelSize(R.dimen.kq_size_target_android);
-                                         }
+    }
 
-                                         @Override
-                                         public void setOut(final boolean out)
-                                         {
-                                             ml_search_icon.setVisibility(out ? View.GONE : View.VISIBLE);
-                                             invalidateOptionsMenu();
-                                         }
-                                     },
-                                     new AirHeaderFit.Slot()
-                                     {
-                                         @Override
-                                         public int width()
-                                         {
-                                             final ViewGroup.MarginLayoutParams lp =
-                                                     (ViewGroup.MarginLayoutParams) chevron.getLayoutParams();
-                                             return lp.width + lp.getMarginStart() + lp.getMarginEnd();
-                                         }
+    /** KHANDAQ (redesign v2, C03 Select): the bar counts the messages picked, as the title of the selection did. */
+    @Override
+    public void selectionChanged()
+    {
+        if (fieldHold != null)
+        {
+            fieldHold.selectionChanged();
+        }
+    }
 
-                                         @Override
-                                         public void setOut(final boolean out)
-                                         {
-                                             chevron.setVisibility(out ? View.GONE : View.VISIBLE);
-                                         }
-                                     });
+    /** KHANDAQ (MSG-13; redesign v2, C03 Select): what this chat does for the place of its field (AirFieldHold). */
+    private final class FieldPlace implements AirFieldHold.Chat
+    {
+        @Override
+        public void panelHolds(final boolean held)
+        {
+            if (airPanel != null)
+            {
+                airPanel.searchHoldsTheField(held);
+            }
+        }
+
+        @Override
+        public void keyboardDown()
+        {
+            keyboardDownForSelect();
+        }
+
+        @Override
+        public int picked()
+        {
+            return selected_group_messages.size();
+        }
+
+        @Override
+        public void endSelect()
+        {
+            end_selection();
+        }
+
+        @Override
+        public void closeSearch()
+        {
+            closeSearchForTheField();
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C03 Select): Forward, Copy or Delete of the bar in the place of the field, as the same item
+     * of the selection bar did: on the selection as it is, Select ending once it is done; a question of Delete let go
+     * keeps Select as it is.
+     */
+    private void selectBarActs(final int itemId)
+    {
+        ToolbarActionMode.perform(this, itemId, GroupMessageListActivity::end_selection, () -> {
+        });
+    }
+
+    /** KHANDAQ (redesign v2, C03 Select): Select ends: its bar at the top goes, and the field comes back. */
+    static void end_selection()
+    {
+        final ActionMode mode = amode;
+        if (mode != null)
+        {
+            mode.finish();
+        }
+    }
+
+    /** KHANDAQ (redesign v2, C03 Select): the keyboard and the emoji panel go down with the field Select takes. */
+    private void keyboardDownForSelect()
+    {
+        if ((emojiPopup != null) && emojiPopup.isShowing())
+        {
+            emojiPopup.dismiss();
+        }
+        if (ml_new_group_message != null)
+        {
+            AirChatPanel.hideKeyboardFrom(this, ml_new_group_message);
+        }
+    }
+
+    /**
+     * KHANDAQ (MSG-13, the owner's word of 15.12.2026, as Telegram): Reply or Edit chosen while the search is open
+     * closes it as its X on an empty query does, and the field comes back at once with the bar
+     * (ChatReplyPreviewController.closeTheSearch).
+     */
+    private void closeSearchForTheField()
+    {
+        if (messageSearchView != null)
+        {
+            messageSearchView.setQuery("", false);
+            // Folded, its close listener leaves the search (exitGroupSearchMode).
+            messageSearchView.setIconified(true);
+        }
+        if ((fieldHold != null) && fieldHold.searchHolds())
+        {
+            exitGroupSearchMode();
+        }
+    }
+
+    /** KHANDAQ (MSG-13): the log changed and settled: an open search looks again (GroupMessageListFragment). */
+    void chatSearchLogChanged()
+    {
+        if (chatSearch != null)
+        {
+            chatSearch.logChanged();
+        }
     }
 
     /**
      * KHANDAQ (redesign, stage 3): the live video is a header icon from 400dp up (values-w400dp), below that
      * it is in the overflow, as the video call of a conversation with one person.
      */
+    /** KHANDAQ (redesign v2, W4): whether Search stands in the header here, as the kit's (GroupChatOverflow). */
+    private boolean searchInHeader()
+    {
+        return GroupChatOverflow.searchInHeader(getResources().getBoolean(R.bool.air_group_search_in_header),
+                                                getResources().getConfiguration().fontScale);
+    }
+
+    private void applyGroupSearchIcon()
+    {
+        if (ml_search_icon != null)
+        {
+            ml_search_icon.setVisibility(searchInHeader() ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2, W4): a turn of the phone keeps this screen (configChanges) and may change its width: Search
+     * takes the header or the menu again, unless the search is open and holds the row.
+     */
+    @Override
+    public void onConfigurationChanged(@NonNull final android.content.res.Configuration newConfig)
+    {
+        super.onConfigurationChanged(newConfig);
+        if ((messageSearchView == null) || (messageSearchView.getVisibility() != View.VISIBLE))
+        {
+            applyGroupSearchIcon();
+        }
+        invalidateOptionsMenu();
+    }
+
     private void applyGroupVideoIcon()
     {
         if (ml_video_icon != null)
         {
-            ml_video_icon.setVisibility(getResources().getBoolean(R.bool.air_chat_video_in_header) ? View.VISIBLE
-                                                                                                 : View.GONE);
+            ml_video_icon.setVisibility(GroupChatOverflow.videoInHeader(HelperGroup.is_group_we_left(group_id))
+                                        ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -4221,10 +3886,18 @@ public class GroupMessageListActivity extends AppCompatActivity
             CameraCharacteristics characteristics = manager.getCameraCharacteristics(cameraId);
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             Size[] outputSizes = map.getOutputSizes(ImageFormat.YUV_420_888);
-            Size selectedSize = chooseOptimalSize(outputSizes, CAMERAX_NGC_IMAGE_WIDTH, CAMERAX_NGC_IMAGE_HEIGHT);
+            Size selectedSize = chooseOptimalSize(outputSizes);
+            if (selectedSize == null)
+            {
+                // KHANDAQ (group video frames): no size holds the group's 640x480; nothing would be a picture.
+                HelperGeneric.logI(TAG, "openCameraInternal:no camera size holds 640x480");
+                return;
+            }
             mImageReader = ImageReader.newInstance(selectedSize.getWidth(), selectedSize.getHeight(),
                                                    ImageFormat.YUV_420_888, CAMERAX_NGC_CAPTURE_MAX_IMAGES);
-            mImageReader.setOnImageAvailableListener(mOnImageAvailableListener, mBackgroundHandler);
+            // KHANDAQ (group video frames, 17.12.2026): the frames are copied, turned and drawn on the group video's
+            // thread, not on the main one.
+            mImageReader.setOnImageAvailableListener(mOnImageAvailableListener, NgcVideoDrawer.handler());
             manager.openCamera(cameraId, mStateCallback, mBackgroundHandler);
             if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
         }
@@ -4326,140 +3999,91 @@ public class GroupMessageListActivity extends AppCompatActivity
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
     }
 
+    /**
+     * KHANDAQ (group video frames, 17.12.2026): on the group video's thread. Each frame, at the pace of
+     * PREF__ngc_video_frame_delta_ms, is copied by its strides into a tight 640x480 frame (NgcVideoFrames), turned
+     * upright, handed to the encoder and drawn as your tile's picture; the main thread only shows the picture. The
+     * image is always given back, so the camera never runs out of them.
+     */
     private final ImageReader.OnImageAvailableListener mOnImageAvailableListener = new ImageReader.OnImageAvailableListener()
     {
         @Override
         public void onImageAvailable(ImageReader reader)
         {
+            Image image = null;
             try
             {
-                if (ngc_video_off)
+                image = reader.acquireLatestImage();
+                if ((image == null) || ngc_video_off)
                 {
                     return;
                 }
-
-                Image image = reader.acquireLatestImage();
-                if (image == null)
+                if ((last_processed_camera_frame != -1) &&
+                    ((last_processed_camera_frame + PREF__ngc_video_frame_delta_ms) >= System.currentTimeMillis()))
                 {
                     return;
                 }
+                last_processed_camera_frame = System.currentTimeMillis();
 
-                if ((last_processed_camera_frame == -1) ||
-                    ((last_processed_camera_frame + PREF__ngc_video_frame_delta_ms) < System.currentTimeMillis()))
+                final Image.Plane[] planes = image.getPlanes();
+                final byte[] captured = new byte[NgcVideoFrames.frameBytes(NgcVideoFrames.CAPTURE_WIDTH,
+                                                                           NgcVideoFrames.CAPTURE_HEIGHT)];
+                if (!NgcVideoFrames.packCamera(planes[0].getBuffer(), planes[0].getRowStride(),
+                                               planes[0].getPixelStride(), planes[1].getBuffer(),
+                                               planes[1].getRowStride(), planes[1].getPixelStride(),
+                                               planes[2].getBuffer(), planes[2].getRowStride(),
+                                               planes[2].getPixelStride(), image.getWidth(), image.getHeight(),
+                                               captured))
                 {
-                    last_processed_camera_frame = System.currentTimeMillis();
-
-                    int yRowStride = image.getPlanes()[0].getRowStride();
-                    int uRowStride = image.getPlanes()[1].getRowStride();
-                    int vRowStride = image.getPlanes()[2].getRowStride();
-                    int ypixelStride = image.getPlanes()[0].getPixelStride();
-                    int upixelStride = image.getPlanes()[1].getPixelStride();
-                    int vpixelStride = image.getPlanes()[2].getPixelStride();
-                    //HelperGeneric.logI(TAG, "yRowStride="+ yRowStride +  " uRowStride=" + uRowStride + " vRowStride=" + vRowStride +
-                    //           " ypixelStride=" + ypixelStride + " upixelStride=" + upixelStride + " vpixelStride=" + vpixelStride);
-
-                    ByteBuffer y_buffer = image.getPlanes()[0].getBuffer();
-                    final int y_size_in_bytes = y_buffer.remaining();
-                    byte[] y_data = new byte[y_size_in_bytes];
-                    y_buffer.get(y_data);
-
-                    ByteBuffer u_buffer = image.getPlanes()[1].getBuffer();
-                    final int u_size_in_bytes = u_buffer.remaining();
-                    byte[] u_data = new byte[u_size_in_bytes];
-                    u_buffer.get(u_data);
-
-                    ByteBuffer v_buffer = image.getPlanes()[2].getBuffer();
-                    final int v_size_in_bytes = v_buffer.remaining();
-                    byte[] v_data = new byte[v_size_in_bytes];
-                    v_buffer.get(v_data);
-
-                    if ((upixelStride == 2) && (vpixelStride == upixelStride))
-                    {
-                        for (int b = 1; b < (u_size_in_bytes / upixelStride); b++)
-                        {
-                            u_data[b] = u_data[b * upixelStride];
-                            v_data[b] = v_data[b * vpixelStride];
-                        }
-                    }
-
-                    // Process the captured YUV frame data
-                    //HelperGeneric.logI(TAG, "IIIIIIIIII:camera_image:bytes=" + y_size_in_bytes + " " + u_size_in_bytes + " " +
-                    //           v_size_in_bytes);
-
-                    //ByteBuffer yuv_frame_data_buf = ByteBuffer.allocateDirect(y_size_in_bytes + u_size_in_bytes + v_size_in_bytes);
-                    //yuv_frame_data_buf.rewind();
-                    //
-                    //yuv_frame_data_buf.put(y_data);
-                    //yuv_frame_data_buf.put(u_data);
-                    //yuv_frame_data_buf.put(v_data);
-
-                    //y_buffer.rewind();
-                    //u_buffer.rewind();
-                    //v_buffer.rewind();
-
-                    final byte[][] buf3 = {null};
-                    byte[] buf2 = new byte[((640 * 480) * 3 / 2)];
-                    buf3[0] = new byte[((640 * 480) * 3 / 2)];
-
-                    final int off_u = 640 * 480;
-                    final int off_v = (640 * 480) + (640 * 480) / 4;
-                    //y_buffer.get(buf2, 0, 640 * 480);
-                    //u_buffer.get(buf2, off_u, (640 * 480) / 4);
-                    //v_buffer.get(buf2, off_v, (640 * 480) / 4);
-
-                    System.arraycopy(y_data, 0, buf2, 0, off_u);
-                    System.arraycopy(u_data, 0, buf2, off_u, (off_u / 4));
-                    System.arraycopy(v_data, 0, buf2, off_v, (off_u / 4));
-
-                    byte[] finalBuf = buf2;
-                    Runnable myRunnable = new Runnable()
-                    {
-                        @Override
-                        public void run()
-                        {
-                            try
-                            {
-                                buf3[0] = YUV420rotate90(finalBuf, buf3[0], 640, 480);
-                                if (ngc_active_camera_type == NGC_FRONT_CAMERA_USED)
-                                {
-                                    // rotate 180 degrees more
-                                    byte[] buf4 = new byte[((640 * 480) * 3 / 2)];
-                                    buf4 = YUV420rotate90(buf3[0], buf4, 480, 640);
-                                    buf3[0] = YUV420rotate90(buf4, buf3[0], 640, 480);
-                                }
-                                //
-                                ngc_own_alloc_in.copyFrom(buf3[0]);
-                                ngc_own_yuvToRgb.setInput(ngc_own_alloc_in);
-                                ngc_own_yuvToRgb.forEach(ngc_own_alloc_out);
-                                ngc_own_alloc_out.copyTo(ngc_own_video_frame_image);
-                                ngc_video_own_view.setBitmap(ngc_own_video_frame_image);
-                                final int y_bytes_ = 640 * 480;
-                                final int uv_bytes_ = (640 / 2) * (480 / 2);
-                                System.arraycopy(buf3[0], 0, y_buf__, 0, y_bytes_);
-                                System.arraycopy(buf3[0], y_bytes_, u_buf__, 0, uv_bytes_);
-                                System.arraycopy(buf3[0], y_bytes_ + uv_bytes_, v_buf__, 0, uv_bytes_);
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                            }
-                        }
-                    };
-
-                    if (main_handler_s != null)
-                    {
-                        main_handler_s.post(myRunnable);
-                    }
-                }
-                else
-                {
-                    // HelperGeneric.logI(TAG, "IIIIIIIIII:camera_image:skip_frame");
+                    return;
                 }
                 image.close();
+                image = null;
+
+                byte[] upright = new byte[captured.length];
+                upright = YUV420rotate90(captured, upright, 640, 480);
+                if (ngc_active_camera_type == NGC_FRONT_CAMERA_USED)
+                {
+                    // rotate 180 degrees more
+                    byte[] turned = new byte[captured.length];
+                    turned = YUV420rotate90(upright, turned, 480, 640);
+                    upright = YUV420rotate90(turned, upright, 640, 480);
+                }
+                final int y_bytes_ = 640 * 480;
+                final int uv_bytes_ = (640 / 2) * (480 / 2);
+                System.arraycopy(upright, 0, y_buf__, 0, y_bytes_);
+                System.arraycopy(upright, y_bytes_, u_buf__, 0, uv_bytes_);
+                System.arraycopy(upright, y_bytes_ + uv_bytes_, v_buf__, 0, uv_bytes_);
+
+                final NgcVideoDrawer drawer = ngc_own_drawer;
+                final Bitmap picture = (drawer == null) ? null : drawer.draw(upright);
+                if ((picture != null) && (main_handler_s != null))
+                {
+                    main_handler_s.post(() -> {
+                        // The camera may have gone off meanwhile: your tile shows your face then.
+                        if (!ngc_video_off && (ngc_video_own_view != null))
+                        {
+                            ngc_video_own_view.setBitmap(picture);
+                        }
+                    });
+                }
             }
             catch (Exception e)
             {
                 e.printStackTrace();
+            }
+            finally
+            {
+                if (image != null)
+                {
+                    try
+                    {
+                        image.close();
+                    }
+                    catch (Exception ignored)
+                    {
+                    }
+                }
             }
         }
     };
@@ -4531,36 +4155,27 @@ public class GroupMessageListActivity extends AppCompatActivity
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
     }
 
-    @SuppressLint("RestrictedApi")
-    private Size chooseOptimalSize(Size[] choices, int width, int height)
+    /**
+     * KHANDAQ (group video frames, 17.12.2026): the camera's 640x480, or the smallest size that holds it (its middle
+     * is taken); null where none does. It used to take the camera's first size, mostly its largest, of which only
+     * the first 640x480 bytes were read: no picture, only stripes.
+     */
+    @Nullable
+    private static Size chooseOptimalSize(@Nullable final Size[] choices)
     {
-        if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-        try
+        if (choices == null)
         {
-            List<Size> bigEnough = new ArrayList<>();
-            for (Size option : choices)
-            {
-                if (option.getWidth() >= width && option.getHeight() >= height)
-                {
-                    bigEnough.add(option);
-                }
-            }
-            if (bigEnough.size() > 0)
-            {
-                if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-                return choices[0]; // Collections.min(bigEnough, new CompareSizesByArea());
-            }
-            else
-            {
-                if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-                return choices[0];
-            }
+            return null;
         }
-        catch (Exception e)
+        final int[] widths = new int[choices.length];
+        final int[] heights = new int[choices.length];
+        for (int i = 0; i < choices.length; i++)
         {
-            if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
-            return new Size(640, 480);
+            widths[i] = choices[i].getWidth();
+            heights[i] = choices[i].getHeight();
         }
+        final int chosen = NgcVideoFrames.captureSizeIndex(widths, heights);
+        return (chosen < 0) ? null : choices[chosen];
     }
 
     synchronized public static void stop_group_video(final Context c, boolean reset_call_values)
@@ -4572,6 +4187,16 @@ public class GroupMessageListActivity extends AppCompatActivity
         HelperGeneric.logI(TAG, "NGC_Group_video_play_thread_running:false:001");
         ngc_video_view_container.setVisibility(View.GONE);
         sending_video_to_group = false;
+        // KHANDAQ (group video frames, 17.12.2026): the pictures' converters go with the video.
+        NgcVideoDrawer.releaseLater(ngc_their_drawer);
+        NgcVideoDrawer.releaseLater(ngc_own_drawer);
+        // KHANDAQ (redesign v2, C07; W6): the chat again, its header, log and composer.
+        final GroupMessageListActivity on_screen = MainActivity.group_message_list_activity;
+        if ((on_screen != null) && (on_screen.ngc_call_screen != null))
+        {
+            on_screen.ngc_call_screen.stopped();
+            on_screen.hide_ngc_call_screen();
+        }
 
         // ---- stop audio stuff
         try
@@ -4600,6 +4225,12 @@ public class GroupMessageListActivity extends AppCompatActivity
         if (conference_num != group_number)
         {
             // wrong NGC group
+            return;
+        }
+        // KHANDAQ (parity GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 6): a member hidden here is not heard
+        // or seen in the group's call.
+        if (GroupHiddenMembers.isHidden(group_id, tox_group_peer_get_public_key__wrapper(group_number, peer_id)))
+        {
             return;
         }
 
@@ -4733,68 +4364,8 @@ public class GroupMessageListActivity extends AppCompatActivity
                         e.printStackTrace();
                         return;
                     }
-                    final int ystride_ = ystride;
-                    //
-                    Runnable myRunnable = new Runnable()
-                    {
-                        @Override
-                        public void run()
-                        {
-                            try
-                            {
-                                if (ystride_ == -1)
-                                {
-                                    ngc_video_view.setImageResource(R.drawable.round_loading_animation);
-                                }
-                                else
-                                {
-                                    int w2_decoder = ystride_; // encoder stride
-                                    int w2_decoder_uv = ystride_ / 2; // encoder stride
-                                    int h2_decoder = 640; // 320;
-                                    int h2_decoder_uv = h2_decoder / 2;
-                                    final int y_bytes2_decoder = h2_decoder * w2_decoder;
-                                    final int u_bytes2_decoder = (h2_decoder_uv * w2_decoder_uv);
-                                    final int v_bytes2_decoder = (h2_decoder_uv * w2_decoder_uv);
-
-                                    // KHANDAQ (security D-4): w2_decoder is the stride the (untrusted) remote
-                                    // frame made the decoder report. If it overflows the fixed y/u/v buffers,
-                                    // the put() below throws IndexOutOfBounds → DoS. Drop the bad frame.
-                                    if (w2_decoder < 2 || y_bytes2_decoder > y_buf2.length
-                                            || u_bytes2_decoder > u_buf2.length
-                                            || v_bytes2_decoder > v_buf2.length)
-                                    {
-                                        ngc_video_view.setImageResource(R.drawable.round_loading_animation);
-                                        return;
-                                    }
-
-                                    ByteBuffer yuv_frame_data_buf = ByteBuffer.allocateDirect(
-                                            y_bytes2_decoder + u_bytes2_decoder + v_bytes2_decoder);
-                                    yuv_frame_data_buf.rewind();
-                                    //
-                                    yuv_frame_data_buf.put(y_buf2, 0, y_bytes2_decoder);
-                                    yuv_frame_data_buf.put(u_buf2, 0, u_bytes2_decoder);
-                                    yuv_frame_data_buf.put(v_buf2, 0, v_bytes2_decoder);
-                                    //
-                                    yuv_frame_data_buf.rewind();
-                                    ngc_alloc_in.copyFrom(yuv_frame_data_buf.array());
-                                    ngc_yuvToRgb.setInput(ngc_alloc_in);
-                                    ngc_yuvToRgb.forEach(ngc_alloc_out);
-                                    ngc_alloc_out.copyTo(ngc_video_frame_image);
-                                    ngc_video_view.setBitmap(ngc_video_frame_image);
-                                }
-                                ngc_video_frame_last_incoming_ts = System.currentTimeMillis();
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                            }
-                        }
-                    };
-
-                    if (main_handler_s != null)
-                    {
-                        main_handler_s.post(myRunnable);
-                    }
+                    // KHANDAQ (group video frames, 17.12.2026): drawn on the group video's thread, shown on the main one.
+                    show_ngc_decoded_frame(ystride, y_buf2, u_buf2, v_buf2);
                 }
             }
         }
@@ -4812,6 +4383,12 @@ public class GroupMessageListActivity extends AppCompatActivity
         if (conference_num != group_number)
         {
             // wrong NGC group
+            return;
+        }
+        // KHANDAQ (parity GRP-09, docs/DESIGN-group-mentions-hidden.md 3.3 rule 6): a member hidden here is not heard
+        // or seen in the group's call.
+        if (GroupHiddenMembers.isHidden(group_id, tox_group_peer_get_public_key__wrapper(group_number, peer_id)))
+        {
             return;
         }
 
@@ -4896,71 +4473,65 @@ public class GroupMessageListActivity extends AppCompatActivity
                         e.printStackTrace();
                         return;
                     }
-                    final int ystride_ = ystride;
-                    //
-                    Runnable myRunnable = new Runnable()
-                    {
-                        @Override
-                        public void run()
-                        {
-                            try
-                            {
-                                if (ystride_ == -1)
-                                {
-                                    ngc_video_view.setImageResource(R.drawable.round_loading_animation);
-                                }
-                                else
-                                {
-                                    int w2_decoder = ystride_; // encoder stride
-                                    int w2_decoder_uv = ystride_ / 2; // encoder stride
-                                    int h2_decoder = 640; // 320;
-                                    int h2_decoder_uv = h2_decoder / 2;
-                                    final int y_bytes2_decoder = h2_decoder * w2_decoder;
-                                    final int u_bytes2_decoder = (h2_decoder_uv * w2_decoder_uv);
-                                    final int v_bytes2_decoder = (h2_decoder_uv * w2_decoder_uv);
-
-                                    // KHANDAQ (security D-4): w2_decoder is the stride the (untrusted) remote
-                                    // frame made the decoder report. If it overflows the fixed y/u/v buffers,
-                                    // the put() below throws IndexOutOfBounds → DoS. Drop the bad frame.
-                                    if (w2_decoder < 2 || y_bytes2_decoder > y_buf2.length
-                                            || u_bytes2_decoder > u_buf2.length
-                                            || v_bytes2_decoder > v_buf2.length)
-                                    {
-                                        ngc_video_view.setImageResource(R.drawable.round_loading_animation);
-                                        return;
-                                    }
-
-                                    ByteBuffer yuv_frame_data_buf = ByteBuffer.allocateDirect(
-                                            y_bytes2_decoder + u_bytes2_decoder + v_bytes2_decoder);
-                                    yuv_frame_data_buf.rewind();
-                                    //
-                                    yuv_frame_data_buf.put(y_buf2, 0, y_bytes2_decoder);
-                                    yuv_frame_data_buf.put(u_buf2, 0, u_bytes2_decoder);
-                                    yuv_frame_data_buf.put(v_buf2, 0, v_bytes2_decoder);
-                                    //
-                                    yuv_frame_data_buf.rewind();
-                                    ngc_alloc_in.copyFrom(yuv_frame_data_buf.array());
-                                    ngc_yuvToRgb.setInput(ngc_alloc_in);
-                                    ngc_yuvToRgb.forEach(ngc_alloc_out);
-                                    ngc_alloc_out.copyTo(ngc_video_frame_image);
-                                    ngc_video_view.setBitmap(ngc_video_frame_image);
-                                }
-                                ngc_video_frame_last_incoming_ts = System.currentTimeMillis();
-                            }
-                            catch (Exception e)
-                            {
-                                e.printStackTrace();
-                            }
-                        }
-                    };
-
-                    if (main_handler_s != null)
-                    {
-                        main_handler_s.post(myRunnable);
-                    }
+                    // KHANDAQ (group video frames, 17.12.2026): drawn on the group video's thread, shown on the main one.
+                    show_ngc_decoded_frame(ystride, y_buf2, u_buf2, v_buf2);
                 }
             }
         }
+    }
+
+    /**
+     * KHANDAQ (group video frames, 17.12.2026): a frame the decoder gave (`ystride` -1: none yet) as the sender's
+     * picture. Its planes, rows `ystride` and `ystride / 2` apart (the decoder's, so from the network), are copied
+     * into a tight 480x640 frame and drawn on the group video's thread; the main thread only shows the picture, or
+     * the spinner while there is none. A stride that does not fit is a frame dropped (security D-4).
+     */
+    private static void show_ngc_decoded_frame(final int ystride, final byte[] y_buf2, final byte[] u_buf2,
+                                               final byte[] v_buf2)
+    {
+        final Handler main = main_handler_s;
+        if (main == null)
+        {
+            return;
+        }
+        final byte[] frame = new byte[NgcVideoFrames.frameBytes(480, 640)];
+        if ((ystride == -1) || !NgcVideoFrames.packDecoded(y_buf2, u_buf2, v_buf2, ystride, ystride / 2, 480, 640,
+                                                           frame))
+        {
+            main.post(() -> {
+                try
+                {
+                    ngc_video_view.setImageResource(R.drawable.round_loading_animation);
+                    if (ystride == -1)
+                    {
+                        ngc_video_frame_last_incoming_ts = System.currentTimeMillis();
+                    }
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                }
+            });
+            return;
+        }
+        NgcVideoDrawer.handler().post(() -> {
+            final NgcVideoDrawer drawer = ngc_their_drawer;
+            final Bitmap picture = (drawer == null) ? null : drawer.draw(frame);
+            main.post(() -> {
+                try
+                {
+                    if (picture != null)
+                    {
+                        ngc_video_view.setBitmap(picture);
+                        ngc_video_frame_last_incoming_ts = System.currentTimeMillis();
+                    }
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                }
+            });
+        });
     }
 
     private static int calc_crc_8(byte[] yuv_frame_encoded_buf)
@@ -4995,6 +4566,18 @@ public class GroupMessageListActivity extends AppCompatActivity
         NGC_Group_audio_record_thread_running = false;
         HelperGeneric.logI(TAG, "NGC_Group_video_play_thread_running:false:002");
         ngc_video_view_container.setVisibility(View.VISIBLE);
+        // KHANDAQ (redesign v2, C07): the tiles' faces with the names the chat list has now.
+        final GroupMessageListActivity shown = MainActivity.group_message_list_activity;
+        if (shown != null)
+        {
+            shown.bind_ngc_faces();
+            // KHANDAQ (redesign v2, C07; W6): the kit's group call on the whole screen, its clock from now.
+            if (shown.ngc_call_screen != null)
+            {
+                shown.ngc_call_screen.started();
+                shown.show_ngc_call_screen();
+            }
+        }
         sending_video_to_group = true;
         ngc_set_video_call_icon(NGC_VIDEO_ICON_STATE_ACTIVE);
 
@@ -5360,24 +4943,244 @@ public class GroupMessageListActivity extends AppCompatActivity
         if (com.zoffcc.applications.trifa.MainActivity.INSANE_TRACE_LOGGING) { com.zoffcc.applications.trifa.HelperGeneric.log_source_line(); }
     }
 
+    /** Flip: the other camera, opened again unless yours is off. */
+    private void ngc_flip_camera()
+    {
+        try
+        {
+            if (ngc_active_camera_type == NGC_FRONT_CAMERA_USED)
+            {
+                ngc_active_camera_type = NGC_BACK_CAMERA_USED;
+                HelperGeneric.logI(TAG, "ngc_active_camera_type(8a)=" + ngc_active_camera_type);
+            }
+            else
+            {
+                ngc_active_camera_type = NGC_FRONT_CAMERA_USED;
+                HelperGeneric.logI(TAG, "ngc_active_camera_type(8b)=" + ngc_active_camera_type);
+            }
+            closeCamera();
+
+            if (ngc_video_off == false)
+            {
+                openCamera();
+            }
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
+    /** Next: the next member sending video. */
+    private void ngc_next_sender()
+    {
+        try
+        {
+            // toggle to next ngc peer with incoming video
+            if (ngc_incoming_video_peer_toggle_current_index < 1000)
+            {
+                ngc_incoming_video_peer_toggle_current_index++;
+            }
+            else
+            {
+                ngc_incoming_video_peer_toggle_current_index = 0;
+            }
+            flush_decoder = 1;
+            ngc_video_showing_video_from_peer_pubkey = ngc_get_index_video_incoming_peer_list(
+                    ngc_incoming_video_peer_toggle_current_index);
+            ngc_video_frame_last_incoming_ts = System.currentTimeMillis();
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
+    /** Microphone: on or off; its recording starts again when it comes on. */
+    private void ngc_toggle_mic()
+    {
+        try
+        {
+            if (ngc_audio_mute == true)
+            {
+                ngc_audio_mute = false;
+                try
+                {
+                    if (AudioRecording.stopped)
+                    {
+                        audio_thread = new AudioRecording();
+                    }
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                }
+            }
+            else
+            {
+                ngc_audio_mute = true;
+                ngc_audio_bar_in_v.setLevel(0);
+            }
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+        AirGroupVideoPanel.showMic(ngc_mute_button, ngc_audio_mute);
+    }
+
+    /** Camera: on or off; off, the camera closes and your tile shows your face. */
+    private void ngc_toggle_camera()
+    {
+        try
+        {
+            if (ngc_video_off == true)
+            {
+                ngc_video_off = false;
+                try
+                {
+                    openCamera();
+                }
+                catch (Exception e)
+                {
+                }
+            }
+            else
+            {
+                ngc_video_off = true;
+                try
+                {
+                    closeCamera();
+                    // clear preview View
+                    final Bitmap empty_bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888);
+                    ngc_video_own_view.setBitmap(empty_bitmap);
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+        show_ngc_camera();
+    }
+
+    /** Quality: the higher or the lower bitrate of your video. */
+    private void ngc_toggle_quality()
+    {
+        try
+        {
+            if (PREF__ngc_video_bitrate == LOWER_NGC_VIDEO_BITRATE)
+            {
+                PREF__ngc_video_bitrate = HIGHER_NGC_VIDEO_BITRATE;
+                PREF__ngc_video_max_quantizer = HIGHER_NGC_VIDEO_QUANTIZER;
+                HelperGeneric.logI(TAG, "PREF__ngc_video_bitrate(8a)=" + PREF__ngc_video_bitrate);
+            }
+            else
+            {
+                PREF__ngc_video_bitrate = LOWER_NGC_VIDEO_BITRATE;
+                PREF__ngc_video_max_quantizer = LOWER_NGC_VIDEO_QUANTIZER;
+                HelperGeneric.logI(TAG, "PREF__ngc_video_bitrate(8b)=" + PREF__ngc_video_bitrate);
+            }
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+        AirGroupVideoPanel.showQuality(ngc_video_quality_toggle_button,
+                                       PREF__ngc_video_bitrate != LOWER_NGC_VIDEO_BITRATE);
+    }
+
+    /** KHANDAQ (redesign v2, C07): the Camera control and your tile: your picture while it is on, your face off. */
+    private void show_ngc_camera()
+    {
+        AirGroupVideoPanel.showCamera(ngc_video_off_button, !ngc_video_off);
+        if (ngc_video_own_face != null)
+        {
+            ngc_video_own_face.setVisibility(ngc_video_off ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C07): the faces of the tiles, the group's on the sender's tile while nobody sends and
+     * yours on your tile while your camera is off, from the chat list's snapshot (no read of the database).
+     */
+    void bind_ngc_faces()
+    {
+        if ((ngc_video_their_face == null) || (ngc_video_own_face == null))
+        {
+            return;
+        }
+        final AirRepository.Data data = AirRepository.snapshot();
+        final AirModel.Entry group = data.entry(AirRepository.GROUP_PREFIX + group_id);
+        AirGroupVideoPanel.showGroupFace(ngc_video_their_face, group, group_id, data.photos);
+        ngc_video_own_face.bind(AirTileView.Kind.ME,
+                                data.selfName.isEmpty() ? getString(R.string.air_you) : data.selfName, 0);
+        // KHANDAQ (redesign v2, C07; W7): the call's end shows the same two faces.
+        final AirTileView endedGroupFace = findViewById(R.id.ngc_call_ended_group_face);
+        final AirTileView endedOwnFace = findViewById(R.id.ngc_call_ended_own_face);
+        if ((endedGroupFace != null) && (endedOwnFace != null))
+        {
+            AirGroupVideoPanel.showGroupFace(endedGroupFace, group, group_id, data.photos);
+            endedOwnFace.bind(AirTileView.Kind.ME,
+                              data.selfName.isEmpty() ? getString(R.string.air_you) : data.selfName, 0);
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C07): who sends video, from the panel's thread: the name of the one shown under their
+     * tile (no longer "streams:N" and the name), Next with two senders or more, the group's face while nobody sends.
+     */
+    private void show_ngc_senders(final int senders, final String name)
+    {
+        runOnUiThread(() -> show_ngc_senders_now(senders, name));
+    }
+
+    private void show_ngc_senders_now(final int senders, final String name)
+    {
+        try
+        {
+            final String shown = AirGroupVideoPanel.senderName(senders, name);
+            ngc_camera_info_text.setText(shown);
+            ngc_camera_info_text.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
+            ngc_camera_next_button.setVisibility(AirGroupVideoPanel.nextShown(senders) ? View.VISIBLE : View.GONE);
+            ngc_video_their_face.setVisibility((senders == 0) ? View.VISIBLE : View.GONE);
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
     public void toggle_group_video(final View view)
     {
-        if (sending_video_to_group)
+        if (sending_video_to_group && (ngc_call_screen != null) && !ngc_call_screen.isShown())
         {
-            stop_group_video(view.getContext(), true);
-            closeCamera();
+            // KHANDAQ (redesign v2, C07; W6): the video goes on behind the chat; its item brings the call back.
+            show_ngc_call_screen();
+        }
+        else if (sending_video_to_group)
+        {
+            end_ngc_call(view.getContext());
+        }
+        else if (HelperGroup.is_group_we_left(group_id))
+        {
+            // KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rule 2): nothing goes from a group we left.
+            return;
         }
         else
         {
-            AlertDialog.Builder builder = new AlertDialog.Builder(view.getContext());
-            builder.setTitle(R.string.group_video_join_title);
-            builder.setMessage(R.string.group_video_join_message);
-
-            builder.setNegativeButton(R.string.group_video_join_decline, null);
-            builder.setPositiveButton(R.string.group_video_join_confirm, new DialogInterface.OnClickListener()
+            // KHANDAQ (redesign v2, C07; W6): the question from below, the kit's sheet (AirQuestion), in place of the
+            // system's dialog: the same words, the same start; Cancel, Back or a swipe leave everything as it was.
+            AirQuestion.ask(view.getContext(), getString(R.string.group_video_join_title),
+                            getString(R.string.group_video_join_message), getString(R.string.group_video_join_confirm),
+                            false, new Runnable()
             {
                 @Override
-                public void onClick(DialogInterface dialog, int which)
+                public void run()
                 {
                     // KHANDAQ: this used to be a bare `view.getContext() instanceof ...` test and
                     // returned silently when it failed. The menu path calls us with the toolbar, whose
@@ -5403,10 +5206,82 @@ public class GroupMessageListActivity extends AppCompatActivity
                     });
                 }
             });
-
-            AlertDialog dialog = builder.create();
-            dialog.show();
         }
+    }
+
+    /** KHANDAQ (redesign v2, C07; W6): the call's screen over the chat, the group's name over its tiles. */
+    void show_ngc_call_screen()
+    {
+        if (ngc_call_screen == null)
+        {
+            return;
+        }
+        ngc_call_screen.show(ngc_group_title());
+        ngc_call_screen_back.setEnabled(true);
+    }
+
+    /** The chat again; the video, if it goes on, goes on behind it. */
+    void hide_ngc_call_screen()
+    {
+        if (ngc_call_screen == null)
+        {
+            return;
+        }
+        ngc_call_screen.hide();
+        ngc_call_screen_back.setEnabled(false);
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C07; W7): your End of the group's video: it stops, the camera closes, and the call's end
+     * (the kit's `ended`) shows over the chat with the call's length until Back to chat or Back.
+     */
+    private void end_ngc_call(final Context context)
+    {
+        final long length = (ngc_call_screen == null) ? 0L : ngc_call_screen.seconds();
+        stop_group_video(context, true);
+        closeCamera();
+        if (ngc_call_screen != null)
+        {
+            ngc_call_screen.showEnded(ngc_group_title(), length);
+            ngc_call_screen_back.setEnabled(ngc_call_screen.isShown());
+        }
+    }
+
+    /** Minimise (the kit's chevron down) and Back: the chat, the video going on; its item in the header brings it. */
+    void minimize_ngc_call_screen()
+    {
+        hide_ngc_call_screen();
+    }
+
+    /** The group's name as the chat list has it, for the call's screen. */
+    private String ngc_group_title()
+    {
+        final AirModel.Entry group = AirRepository.snapshot().entry(AirRepository.GROUP_PREFIX + group_id);
+        return (group == null) ? "" : group.title;
+    }
+
+    /** KHANDAQ (redesign v2, C07; W6): Speaker, as on a call (CallingActivity): the loudspeaker, or the earpiece. */
+    private void ngc_toggle_speaker()
+    {
+        final AudioManager manager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (manager == null)
+        {
+            return;
+        }
+        if (Callstate.audio_speaker)
+        {
+            HelperGeneric.set_audio_to_ear(manager);
+        }
+        else
+        {
+            HelperGeneric.set_audio_to_loudspeaker(manager);
+        }
+        show_ngc_speaker();
+    }
+
+    private void show_ngc_speaker()
+    {
+        AirGroupVideoPanel.showSpeaker(ngc_speaker_button, Callstate.audio_speaker);
     }
 
     /**
@@ -5454,6 +5329,12 @@ public class GroupMessageListActivity extends AppCompatActivity
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults)
     {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        // KHANDAQ (task 26): the camera and the microphone of a circle; refused, the words with Open Settings.
+        if (CircleChat.onPermissionsResult(this, requestCode))
+        {
+            return;
+        }
 
         // KHANDAQ (#T2): location permission just granted from the "Геолокация" chip → send it now.
         if (requestCode == ShareLocationHelper.PERMISSION_REQUEST_CODE)
@@ -5522,30 +5403,13 @@ public class GroupMessageListActivity extends AppCompatActivity
             on_group_dossier_result(resultCode, data);
             return;
         }
-
-        if (requestCode == SelectFriendSingleActivity_ID && resultCode == RESULT_OK && data != null &&
-            data.getData() != null)
+        if (requestCode == ChatGalleryReturn.REQUEST_CODE)
         {
-            try
-            {
-                final String result_data = data.getData().toString();
-                final String result_friend_pubkey = result_data.substring(2);
-                if (result_friend_pubkey.length() == TOX_PUBLIC_KEY_SIZE * 2)
-                {
-                    if (group_id.equals("-1"))
-                    {
-                        group_id = group_id_prev;
-                    }
-                    // E21: a failed invitation is said at the composer, not in a toast.
-                    invite_friend_to_group(group_id, result_friend_pubkey, text -> AirComposerNotice.say(text, true));
-                }
-            }
-            catch (Exception e)
-            {
-                Log.w(TAG, "onActivityResult:invite_friend_to_group:EE:" + e.getMessage());
-            }
+            on_gallery_result(resultCode, data);
+            return;
         }
-        else if ((requestCode == CAMERA_PHOTO_ID || requestCode == CAMERA_VIDEO_ID)
+
+        if ((requestCode == CAMERA_PHOTO_ID || requestCode == CAMERA_VIDEO_ID)
                 && resultCode == Activity.RESULT_OK)
         {
             final Uri captured = pending_camera_capture_uri;
@@ -5576,11 +5440,15 @@ public class GroupMessageListActivity extends AppCompatActivity
                 if (pickedUris.isEmpty())
                 {
                     add_attachment_ngc(this, data, data, group_id, true);
+                    // KHANDAQ (sounds, 29.11): one file sent: message_out (dispatchAttachments plays it for a batch).
+                    KhandaqSounds.messageSent();
                 }
                 else
                 {
-                    MediaSendPreviewHelper.dispatchAttachments(this, pickedUris,
-                            MediaSendPreviewHelper.TARGET_GROUP, -1, group_id, true);
+                    // KHANDAQ (task 14, docs/LARGE-FILES.md section 3): a send that takes over 15 minutes asks first.
+                    GroupLongSend.sendOrAsk(this, group_id, pickedUris, GroupLongSend.files(this, pickedUris,
+                            () -> MediaSendPreviewHelper.dispatchAttachments(this, pickedUris,
+                                    MediaSendPreviewHelper.TARGET_GROUP, -1, group_id, true), null));
                 }
             }
         }
@@ -5595,16 +5463,22 @@ public class GroupMessageListActivity extends AppCompatActivity
                 // KHANDAQ (#171): an image/video picked via «Файл» goes through the same caption
                 // preview as a gallery pick (tester feedback: no way to caption a photo sent as a
                 // file). Non-media documents still send as-is — launchPreviewIfNeeded declines them.
+                // KHANDAQ (MED-25, docs/MEDIA-METADATA.md section 1): what File picks is a file, sent byte for byte, a
+                // photo or a video through the preview too, unless it is edited there.
                 if (MediaSendPreviewHelper.launchPreviewIfNeeded(this, data,
-                        MediaSendPreviewHelper.TARGET_GROUP, -1, group_id, true))
+                        MediaSendPreviewHelper.TARGET_GROUP, -1, group_id, true, true))
                 {
                     return;
                 }
 
                 // KHANDAQ (testers' ideas, 0.2.67): a document is asked about first, with its name and size.
-                AirFileSendQuestion.ask(this, data.getData(), () -> {
+                AirFileSendQuestion.ask(this, data.getData(), group_id, () -> {
                     prepareGroupMediaSendContext();
-                    add_attachment_ngc(this, data, data, group_id, true);
+                    // KHANDAQ (MED-25): a document chosen with File goes byte for byte, whatever it holds.
+                    OutgoingMedia.sendingAsFiles(java.util.Collections.singleton(data.getData()), () -> {
+                        add_attachment_ngc(this, data, data, group_id, true);
+                    });
+                    KhandaqSounds.messageSent();
                 });
             }
         }
@@ -5624,10 +5498,15 @@ public class GroupMessageListActivity extends AppCompatActivity
     static GroupOutgoingFileHandle add_outgoing_file(Context c, String groupid, String filepath, String filename, Uri uri, long file_size_manual, boolean real_file_path, boolean update_message_view, boolean use_file_size_manual)
     {
         return add_outgoing_file(c, groupid, filepath, filename, uri, file_size_manual, real_file_path,
-                update_message_view, use_file_size_manual, true);
+                update_message_view, use_file_size_manual, true, null);
     }
 
-    static GroupOutgoingFileHandle add_outgoing_file(Context c, String groupid, String filepath, String filename, Uri uri, long file_size_manual, boolean real_file_path, boolean update_message_view, boolean use_file_size_manual, final boolean startTransferImmediately)
+    /**
+     * {@code reply}: the reply its send took from the bar as it was confirmed (HelperFileReply.SendReply), null for a
+     * send with none; the first file of the send that writes its row takes it.
+     */
+    static GroupOutgoingFileHandle add_outgoing_file(Context c, String groupid, String filepath, String filename, Uri uri, long file_size_manual, boolean real_file_path, boolean update_message_view, boolean use_file_size_manual, final boolean startTransferImmediately,
+                                                     @Nullable final HelperFileReply.SendReply reply)
     {
         long file_size_hint = -1;
         try
@@ -5649,51 +5528,43 @@ public class GroupMessageListActivity extends AppCompatActivity
 
         if (file_size_hint > FT_OUTGOING_FILESIZE_NGC_MAX_TOTAL)
         {
-            AirComposerNotice.say(c.getString(R.string.group_file_too_large, AirByteSize.groupLimitText(c)), false);
+            // KHANDAQ (task 14): the name, the size and the limit on a sheet (OutgoingFileLimit), not a grey line.
+            OutgoingFileLimit.tellOne(c, filename, file_size_hint, true);
             HelperGeneric.logI(TAG, "add_outgoing_file:documentFile:file_size=File too large");
             return null;
         }
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): no room for the copy is said before anything is written.
+        if (OutgoingFileLimit.tellIfNoSpace(c, filename, file_size_hint, MainActivity.SD_CARD_FILES_OUTGOING_WRAPPER_DIR,
+                                            true))
+        {
+            return null;
+        }
 
-        MessageListActivity.outgoing_file_wrapped ofw = copy_outgoing_file_to_sdcard_dir(filepath, filename,
-                file_size_hint > 0 ? file_size_hint : 1);
-
-        if (ofw == null)
+        // KHANDAQ (task 14): the row stands from Send on, as a file to a person does since 0.2.56, and the copy for
+        // sending follows it on this thread with a bar and a Cancel (GroupOutgoingCopy). The row was written only
+        // once the copy was complete: a video of 150 MB showed nothing in the chat for tens of seconds.
+        java.io.File copy = null;
+        try
+        {
+            copy = HelperFiletransfer.claim_outgoing_copy(MainActivity.SD_CARD_FILES_OUTGOING_WRAPPER_DIR,
+                                                          HelperFiletransfer.outgoing_copy_prefix(filepath), filename);
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "add_outgoing_file:claim:EE:" + e.getMessage());
+        }
+        if (copy == null)
         {
             AirComposerNotice.say(c.getString(R.string.group_file_prepare_failed), true);
             return null;
         }
-
-        long file_size = ofw.file_size_wrapped;
-        if (file_size < 1)
-        {
-            HelperGeneric.logI(TAG, "file length 0 ?");
-            AirComposerNotice.say(c.getString(R.string.group_file_prepare_failed), true);
-            return null;
-        }
-
-        if (file_size > FT_OUTGOING_FILESIZE_NGC_MAX_TOTAL)
-        {
-            AirComposerNotice.say(c.getString(R.string.group_file_too_large, AirByteSize.groupLimitText(c)), false);
-            return null;
-        }
-
-        if (file_size > 50L * 1024L * 1024L && startTransferImmediately)
-        {
-            // It goes all the same: a note on the line under the field, not a question nobody can answer.
-            AirComposerNotice.say(c.getString(R.string.air_group_file_slow_format, AirByteSize.text(c, file_size)),
-                                  false);
-        }
-
-        if (file_size > TOX_MAX_NGC_FILESIZE)
-        {
-            HelperGeneric.logI(TAG, "add_outgoing_file:chunked:bytes=" + file_size);
-        }
-
-        if ((file_size < 1) || (file_size > TRIFAGlobals.KHANDAQ_MAX_FILE_TRANSFER_BYTES))
-        {
-            AirComposerNotice.say(c.getString(R.string.group_file_prepare_failed), true);
-            return null;
-        }
+        // The provider's size until the copy says what it is; unknown is 0.
+        final long size_at_send = Math.max(0L, file_size_hint);
+        // KHANDAQ (MED-25, docs/MEDIA-METADATA.md): taken now, on the thread of the send: whether it goes as a file the
+        // person chose (OutgoingMedia.sendingAsFiles), and whether it is a circle, whose name stays.
+        final OutgoingFilePreparation.Finish finish = OutgoingMedia.finish(
+                c.getApplicationContext(), filepath, filename, OutgoingMedia.goesAsFile(filepath),
+                VideoMessages.readTag(MediaAlbumSend.writingItemId()) != null);
 
         HelperGeneric.logI(TAG, "add_outgoing_file:001");
 
@@ -5711,28 +5582,91 @@ public class GroupMessageListActivity extends AppCompatActivity
         m.TRIFA_MESSAGE_TYPE = TRIFA_MSG_FILE.value;
         m.sent_timestamp = System.currentTimeMillis();
         m.rcvd_timestamp = System.currentTimeMillis(); // since we do not have anything better assume "now"
-        m.text = HelperFiletransfer.buildOutgoingFileMessageText(c, ofw.filename_wrapped, ofw.file_size_wrapped);
+        m.text = HelperFiletransfer.buildOutgoingFileMessageText(c, copy.getName(), size_at_send);
         m.was_synced = false;
         m.TRIFA_SYNC_TYPE = TRIFAGlobals.TRIFA_SYNC_TYPE.TRIFA_SYNC_TYPE_NONE.value;
-        m.path_name = ofw.filepath_wrapped;
-        m.file_name = ofw.filename_wrapped;
-        m.filename_fullpath = new java.io.File(ofw.filepath_wrapped + "/" + ofw.filename_wrapped).getAbsolutePath();
+        // The copy's reserved place, empty until the copy is complete. The name as made safe for the copy
+        // (outgoing_copy_file_name): the copy lies under it and goes out with it.
+        m.path_name = copy.getParentFile().getAbsolutePath();
+        m.file_name = copy.getName();
+        m.filename_fullpath = copy.getAbsolutePath();
         m.storage_frame_work = false;
-        try
+        m.filesize = size_at_send;
+
+        // KHANDAQ (owner task 4): an album's item takes its tagged id (MediaAlbumSend), any other file a new one.
+        final String album_item_id = MediaAlbumSend.writingItemId();
+        if (album_item_id != null)
         {
-            m.filesize = new java.io.File(ofw.filepath_wrapped + "/" + ofw.filename_wrapped).length();
+            m.msg_id_hash = album_item_id.toUpperCase(java.util.Locale.ROOT);
         }
-        catch (Exception ee)
+        else
         {
-            m.filesize = 0;
+            ByteBuffer hash_bytes = ByteBuffer.allocateDirect(TOX_HASH_LENGTH);
+            MainActivity.tox_messagev3_get_new_message_id(hash_bytes);
+            m.msg_id_hash = bytebuffer_to_hexstring(hash_bytes, true);
+        }
+        m.message_id_tox = "";
+        // KHANDAQ (owner, 28.11): the first file sent with the reply bar open answers what the bar quotes. Its send took
+        // the reply as it was confirmed: by now the chat may be left or the bar given to a text.
+        m.reply_header = (reply == null) ? null : reply.take();
+        final long row_id = insert_into_group_message_db(m, true);
+        if (row_id <= 0L)
+        {
+            HelperGeneric.logI(TAG, "add_outgoing_file:no row");
+            HelperFiletransfer.delete_outgoing_copy(copy.getAbsolutePath());
+            AirComposerNotice.say(c.getString(R.string.group_file_prepare_failed), true);
+            return null;
+        }
+        m.id = row_id;
+        HelperGeneric.logI(TAG, "add_outgoing_file:090");
+
+        final GroupOutgoingCopy.Ended ended = GroupOutgoingCopy.copy(m, filepath, filename, copy, size_at_send,
+                                                                     finish);
+        final OutgoingFilePreparation.Result copied = ended.result;
+        final boolean row_stands = GroupOutgoingCopy.rowStands(m.id);
+        if ((copied.outcome != OutgoingFilePreparation.Outcome.DONE) || !row_stands)
+        {
+            // Cancelled, deleted meanwhile, or the copy failed (the picked file gone, the storage full, over the cap
+            // for a file whose size the provider did not give): its row goes with what there is of the copy.
+            GroupOutgoingCopy.drop(m, copy.getAbsolutePath());
+            if ((copied.file != null) && !copied.file.equals(copy))
+            {
+                // KHANDAQ (MED-25): the copy under a media item's name goes too.
+                HelperFiletransfer.delete_outgoing_copy(copied.file.getAbsolutePath());
+            }
+            if (row_stands && (copied.outcome == OutgoingFilePreparation.Outcome.REFUSED))
+            {
+                // KHANDAQ (MED-25, docs/MEDIA-METADATA.md section 6): not to be sent as media: said, offered as a file.
+                final String group_id = m.group_identifier;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(
+                        () -> OutgoingMedia.offerAsFile(c.getApplicationContext(), filepath, null, group_id));
+            }
+            else if (row_stands && (ended.tooLargeBytes > 0L))
+            {
+                OutgoingFileLimit.tellOne(c, filename, ended.tooLargeBytes, true);
+            }
+            else if (row_stands && (copied.outcome == OutgoingFilePreparation.Outcome.FAILED))
+            {
+                AirComposerNotice.say(c.getString(R.string.group_file_prepare_failed), true);
+            }
+            return null;
         }
 
-        ByteBuffer hash_bytes = ByteBuffer.allocateDirect(TOX_HASH_LENGTH);
-        MainActivity.tox_messagev3_get_new_message_id(hash_bytes);
-        m.msg_id_hash = bytebuffer_to_hexstring(hash_bytes, true);
-        m.message_id_tox = "";
-        insert_into_group_message_db(m, true);
-        HelperGeneric.logI(TAG, "add_outgoing_file:090");
+        final long file_size = copied.bytes;
+        if ((copied.file != null) && !copied.file.equals(copy))
+        {
+            // KHANDAQ (MED-25, docs/MEDIA-METADATA.md section 7): a photo or a video goes under a media item's name.
+            GroupOutgoingCopy.renamed(m, copied.file,
+                                      HelperFiletransfer.buildOutgoingFileMessageText(c, copied.file.getName(),
+                                                                                      file_size));
+        }
+        GroupOutgoingCopy.complete(m, file_size,
+                                   HelperFiletransfer.buildOutgoingFileMessageText(c, m.file_name, file_size));
+
+        if (file_size > TOX_MAX_NGC_FILESIZE)
+        {
+            HelperGeneric.logI(TAG, "add_outgoing_file:chunked:bytes=" + file_size);
+        }
 
         if (startTransferImmediately)
         {
@@ -5766,6 +5700,9 @@ public class GroupMessageListActivity extends AppCompatActivity
         final String new_group_id = intent.getStringExtra("group_id");
         if ((new_group_id == null) || new_group_id.equalsIgnoreCase(group_id))
         {
+            // KHANDAQ (task 19A, APP-09): Information of this group's row while its conversation is open. Another
+            // group's is answered by the screen built again for it (onCreate).
+            open_dossier_if_asked(intent);
             return;
         }
         try
@@ -5773,6 +5710,9 @@ public class GroupMessageListActivity extends AppCompatActivity
             if ((group_id != null) && (ml_new_group_message != null))
             {
                 ChatDraftHelper.save_group_draft(group_id, ml_new_group_message.getText().toString());
+                // KHANDAQ (inbox #99): and the message the draft answers.
+                ChatDraftHelper.save_group_reply(group_id,
+                                                 ChatReplyPreviewController.pendingReplyFor(ml_new_group_message));
             }
         }
         catch (Exception ignored)
@@ -5783,6 +5723,13 @@ public class GroupMessageListActivity extends AppCompatActivity
 
     public void scroll_to_bottom(View v)
     {
+        // KHANDAQ (owner, 29.11): back to the latest reply a tap on a quote left first, as in Telegram; with none
+        // left, to the end of the group.
+        final GroupMessageListFragment shown = MainActivity.group_message_list_fragment;
+        if ((shown != null) && shown.back_to_reply())
+        {
+            return;
+        }
         try
         {
             MainActivity.group_message_list_fragment.listingsView.scrollToPosition(

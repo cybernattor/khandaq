@@ -6,16 +6,22 @@
 package com.zoffcc.applications.sorm;
 
 import android.os.Build;
+import android.os.Looper;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Callable;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.zoffcc.applications.sorm.Log;
 
@@ -29,6 +35,23 @@ public class OrmaDatabase
     final static long ORMA_LONG_RUNNING_MS = 180;
 
     public static Connection sqldb = null;
+    /**
+     * KHANDAQ (power, task 10): bumped after every write of GroupDB (insert, update, delete) and of any raw SQL, so a
+     * cache of its rows can tell it is still current without reading the table (HelperGroup's GroupStateCache).
+     */
+    public static final java.util.concurrent.atomic.AtomicLong group_db_writes = new java.util.concurrent.atomic.AtomicLong();
+    /**
+     * KHANDAQ (power, task 10): bumped after every write of Message and GroupMessage and of any raw SQL, so the tox
+     * thread's outbox passes can tell nothing was written since they last found nothing to do (OutboxPollGate).
+     */
+    public static final java.util.concurrent.atomic.AtomicLong message_writes = new java.util.concurrent.atomic.AtomicLong();
+    /**
+     * KHANDAQ (power, task 10, P1): bumped after every write of Message (texts, files and receipts with friends) and of
+     * any raw SQL: such a write holds the tox loop's full mode for a while (IteratePacer). GroupMessage writes do not;
+     * an incoming group message holds it only by the rule of IteratePacer.groupMessageHolds.
+     */
+    public static final java.util.concurrent.atomic.AtomicLong direct_message_writes =
+            new java.util.concurrent.atomic.AtomicLong();
     static int THIS_DB_SCHEMA_VERSION = 1; // HINT: this is the version the database schema should be upgraded to
     static int current_db_schema_version = 0; // HINT: this is current database schema version,
                                               // if its lower than THIS_DB_SCHEMA_VERSION some upgrade steps have to be made
@@ -55,6 +78,31 @@ public class OrmaDatabase
     private static String secrect_key = null;
     private static boolean wal_mode = false; // default mode is WAL off!
 
+    /*
+     * KHANDAQ (ANR, 16.12.2026; Play: "Input dispatching timed out"): sqldb is the database's one connection, and the
+     * JDBC driver runs one statement of it at a time (its DB is synchronized), so a read of the main thread waited for
+     * any long write of another thread: on an emulator at a chat's open, a group's open and its menu, and the step
+     * back to the chat list, one place after another. The database is in WAL, where a second connection reads the
+     * last committed state while a write runs. The reader is such a connection, read only, opened off the main thread
+     * after init and its migrations, and only in WAL: toList(), count() and a SELECT of run_query_for_single_result()
+     * on the main thread take it. Writes stay on sqldb; with no reader, or with it closed, a read takes sqldb as
+     * before.
+     */
+    private static final Object READER_LOCK = new Object();
+    /** The reader, or null; changed under READER_LOCK. */
+    private static volatile Connection reader = null;
+    /** Bumped by each open of the reader and each close: an open begun before closes what it opened. */
+    private static long reader_generation = 0;
+    /** The thread whose reads take the reader, the main thread, known once a reader is open. */
+    private static volatile Thread reader_thread = null;
+    /** Statements of the main thread on the reader, which a failed read may have left open (main thread only). */
+    private static final List<Statement> reader_reads = new ArrayList<>();
+    /** How long a read on the reader waits at most when SQLite answers busy, which WAL does to a reader rarely. */
+    static final int READER_BUSY_MS = 200;
+    /** Opens the reader's connection (a test gives its own). */
+    static Callable<Connection> reader_connector = () -> DriverManager.getConnection(
+            "jdbc:sqlite:" + OrmaDatabase.db_file_path, null, OrmaDatabase.secrect_key);
+
     public static String getVersion()
     {
         return OrmaDatabase.OrmaDatabaseVersion;
@@ -76,6 +124,34 @@ public class OrmaDatabase
     {
         schema_upgrade_callback_function = callback;
     }
+
+    /*
+     * KHANDAQ (Q9, 22.12.2026): while run_schema_steps runs a step, these tell run_multi_sql and run_update_with_args
+     * so, on its thread: a statement is made repeatable, a failure fails the step, and nothing of it runs after one.
+     */
+    /** The thread that runs the schema steps while they run, else null. */
+    private static volatile Thread step_thread = null;
+    /** What failed first in the step under way, or null. */
+    private static Exception step_failure = null;
+    /** How many times the step under way asked for SQL: a version with no step writes no version. */
+    private static int step_runs = 0;
+    /** The version of the step under way, for the log. */
+    private static int step_version = 0;
+    /** Whether the step under way runs the old way, a statement that fails passed over (STEP_FAILED_STARTS). */
+    private static boolean step_old_way = false;
+    /**
+     * After this many starts in a row that failed the same step, the next start runs it the old way: each statement
+     * by itself, one that fails logged (ERR:STEP:005) and passed over, and the step counted. A step that fails at every
+     * start, through a mistake in it or rows it did not expect, would otherwise hold the steps after it for good, and
+     * the code of the new version would read tables and columns that are not there.
+     */
+    private static final int STEP_FAILED_STARTS = 2;
+    /**
+     * The step the last starts failed and how many in a row: a table of its own, written after the rollback of the
+     * step, which would take the count with it. The start that runs the step through drops it, in the step's own
+     * transaction. A kill counts nothing: it leaves no failure seen, and SQLite rolls the step back.
+     */
+    private static final String STEP_FAILED_TABLE = "orma_schema_failed_step";
 
     public static Connection getSqldb()
     {
@@ -479,6 +555,11 @@ public class OrmaDatabase
         {
             final String update_001 = "update orma_schema set db_version='" + new_version + "';";
             run_multi_sql(update_001);
+            // KHANDAQ (Q9, 22.12.2026): an orma_schema with no row, as a kill between the two statements that make it
+            // leaves it (get_current_db_version), gets one; an update alone would keep no version there, ever.
+            final String update_002 = "insert into orma_schema select '" + new_version
+                                      + "' where not exists (select 1 from orma_schema);";
+            run_multi_sql(update_002);
         }
         catch (Exception e2)
         {
@@ -493,9 +574,132 @@ public class OrmaDatabase
 
     public static int update_db(final int current_db_version)
     {
+        if (current_db_version < THIS_DB_SCHEMA_VERSION)
+        {
+            // KHANDAQ (Q9, 22.12.2026): a step failed; the version stays at the last step that went through
+            return current_db_version;
+        }
         set_new_db_version(THIS_DB_SCHEMA_VERSION);
         // return the updated DB VERSION
         return THIS_DB_SCHEMA_VERSION;
+    }
+
+    /**
+     * KHANDAQ (Q9, 22.12.2026): the schema steps after {@code from_version} up to {@code to_version}, each in a
+     * transaction of its own that writes its version too. Returns the version the database is at then: {@code
+     * to_version}, or the last one before a step that failed.
+     *
+     * <p>A step that fails is rolled back and not counted: its version is not written, the steps after it wait, the
+     * open goes on, and the next start runs that step again. Before, each statement went by itself and the version was
+     * written once, at the end: a step that failed was only logged and never run again, and a kill in the middle ran
+     * every step again at the next start. A version with no step writes nothing; update_db writes the last one.
+     *
+     * <p>Nothing of a step has to run outside a transaction: the steps make, copy and drop tables, add columns, make
+     * indexes and triggers and update rows, and SQLite does all of it inside one. What cannot, the PRAGMAs of the
+     * journal, runs before the steps in init() and sets the same values at every start. What the old way left after a
+     * kill, steps done with an older version written, the steps meet again: a rebuild of a table cut short is dealt
+     * with first (finish_cut_rebuilds), and while a step runs, its statements are made repeatable
+     * (repeatable_step_sql).
+     *
+     * <p>A step that failed STEP_FAILED_STARTS starts in a row runs the old way at the next (STEP_FAILED_TABLE); the
+     * steps after it run in transactions again.
+     */
+    public static int run_schema_steps(final int from_version, final int to_version)
+    {
+        int done = from_version;
+        // The connection the steps begin on, should another open take sqldb meanwhile.
+        final Connection steps_db = sqldb;
+        orma_global_sqlfreehand_lock.lock();
+        try
+        {
+            steps_db.setAutoCommit(false);
+            step_thread = Thread.currentThread();
+            if (finish_cut_rebuilds() > 0)
+            {
+                steps_db.commit();
+            }
+            // {version, starts}: the step the last starts failed, and how many in a row
+            final int[] failed = failed_step();
+            for (int next = from_version + 1; next <= to_version; next++)
+            {
+                Log.i(TAG, "trifa:calling schema upgrade callback function for " + (next - 1) + " -> " + next);
+                step_failure = null;
+                step_runs = 0;
+                step_version = next;
+                step_old_way = next == failed[0] && failed[1] >= STEP_FAILED_STARTS;
+                if (step_old_way)
+                {
+                    Log.i(TAG, "STEP:" + next + " failed " + failed[1] + " starts in a row, runs the old way now");
+                }
+                try
+                {
+                    if (schema_upgrade_callback_function != null)
+                    {
+                        schema_upgrade_callback_function.upgrade(next - 1, next);
+                    }
+                }
+                catch (Exception e)
+                {
+                    if (step_failure == null)
+                    {
+                        step_failure = e;
+                    }
+                }
+                // The old way is for the step's own statements; its version and its count fail it as before.
+                step_old_way = false;
+                if (step_runs > 0 && step_failure == null)
+                {
+                    set_new_db_version(next);
+                }
+                if (next == failed[0] && step_failure == null)
+                {
+                    forget_failed_step();
+                }
+                if (step_failure != null)
+                {
+                    Log.i(TAG, "ERR:STEP:001:" + next + ":" + step_failure.getMessage());
+                    steps_db.rollback();
+                    count_failed_step(next, next == failed[0] ? failed[1] + 1 : 1);
+                    steps_db.commit();
+                    break;
+                }
+                if (step_runs > 0 || next == failed[0])
+                {
+                    steps_db.commit();
+                }
+                done = next;
+            }
+        }
+        catch (Exception e)
+        {
+            // A step that threw, or a transaction the driver could not begin or end: that step is not counted.
+            Log.i(TAG, "ERR:STEP:002:" + e.getMessage());
+        }
+        finally
+        {
+            step_thread = null;
+            step_failure = null;
+            step_old_way = false;
+            try
+            {
+                // What a step that did not end left goes; after a commit there is nothing to undo.
+                steps_db.rollback();
+            }
+            catch (Exception e)
+            {
+                Log.i(TAG, "ERR:STEP:003:" + e.getMessage());
+            }
+            try
+            {
+                steps_db.setAutoCommit(true);
+            }
+            catch (Exception e)
+            {
+                Log.i(TAG, "ERR:STEP:004:" + e.getMessage());
+            }
+            orma_global_sqlfreehand_lock.unlock();
+        }
+        return done;
     }
 
     private static boolean check_db_open()
@@ -832,6 +1036,8 @@ public class OrmaDatabase
     public static void shutdown()
     {
         Log.i(TAG, "SHUTDOWN:start");
+        // KHANDAQ (ANR, 16.12.2026): the reader first, and one still being opened is dropped.
+        close_reader();
         try
         {
             sqldb.close();
@@ -929,14 +1135,8 @@ public class OrmaDatabase
         }
         if (current_db_schema_version < THIS_DB_SCHEMA_VERSION)
         {
-            for (int cur=current_db_schema_version;cur<THIS_DB_SCHEMA_VERSION;cur++)
-            {
-                Log.i(TAG, "trifa:calling schema upgrade callback function for " + cur + " -> " + (cur + 1));
-                if (schema_upgrade_callback_function != null)
-                {
-                    schema_upgrade_callback_function.upgrade(cur, (cur + 1));
-                }
-            }
+            // KHANDAQ (Q9, 22.12.2026): each step in a transaction of its own, counted only when it went through
+            current_db_schema_version = run_schema_steps(current_db_schema_version, THIS_DB_SCHEMA_VERSION);
         }
         current_db_schema_version = update_db(current_db_schema_version);
         Log.i(TAG, "trifa:new_db_version=" + current_db_schema_version);
@@ -944,7 +1144,178 @@ public class OrmaDatabase
         // --------------- CREATE THE DATABASE ---------------
         // --------------- CREATE THE DATABASE ---------------
         // --------------- CREATE THE DATABASE ---------------
+        // KHANDAQ (ANR, 16.12.2026): the schema is final here; the main thread's reader opens on a thread of its own.
+        open_reader_later();
         Log.i(TAG, "INIT:finished");
+    }
+
+    /**
+     * The reader of the database init opened, opened on a thread of its own, in WAL only; the one before is closed.
+     * Returns that thread (for tests).
+     */
+    static Thread open_reader_later()
+    {
+        final long generation;
+        synchronized (READER_LOCK)
+        {
+            generation = ++reader_generation;
+            close_reader_locked();
+        }
+        final Thread opener = new Thread(() -> open_reader(generation), "kq-db-reader");
+        opener.setDaemon(true);
+        opener.start();
+        return opener;
+    }
+
+    static void open_reader(final long generation)
+    {
+        Connection opened = null;
+        try
+        {
+            final String journal = run_query_for_single_result("PRAGMA journal_mode;");
+            if (!wal_mode || !"wal".equalsIgnoreCase(journal))
+            {
+                Log.i(TAG, "READER:none, the journal is " + journal);
+                return;
+            }
+            opened = reader_connector.call();
+            try (Statement statement = opened.createStatement())
+            {
+                statement.execute("PRAGMA query_only = 1;");
+                statement.execute("PRAGMA busy_timeout = " + READER_BUSY_MS + ";");
+                // The key opens it and the schema reads, before a read of the main thread takes it.
+                try (ResultSet rs = statement.executeQuery("SELECT count(*) FROM sqlite_master"))
+                {
+                    rs.next();
+                }
+            }
+            final Thread main = Looper.getMainLooper().getThread();
+            synchronized (READER_LOCK)
+            {
+                if (generation == reader_generation)
+                {
+                    reader_thread = main;
+                    reader = opened;
+                    opened = null;
+                    Log.i(TAG, "READER:open");
+                }
+            }
+        }
+        catch (Throwable e)
+        {
+            Log.i(TAG, "READER:none:" + e.getClass().getSimpleName() + ":" + e.getMessage());
+        }
+        finally
+        {
+            close_quietly(opened);
+        }
+    }
+
+    /** The reader closed, and one being opened dropped: at shutdown, and before a database file is replaced. */
+    public static void close_reader()
+    {
+        synchronized (READER_LOCK)
+        {
+            reader_generation++;
+            close_reader_locked();
+        }
+    }
+
+    private static void close_reader_locked()
+    {
+        final Connection was = reader;
+        reader = null;
+        close_quietly(was);
+    }
+
+    private static void close_quietly(final Connection connection)
+    {
+        if (connection != null)
+        {
+            try
+            {
+                connection.close();
+            }
+            catch (Exception e)
+            {
+                Log.i(TAG, "READER:close:" + e.getMessage());
+            }
+        }
+    }
+
+    /** Whether the reader is open (for tests). */
+    public static boolean reader_open()
+    {
+        return reader != null;
+    }
+
+    /** The reader when this is the main thread and it is open, or null. */
+    private static Connection reader_of_this_thread()
+    {
+        return (Thread.currentThread() == reader_thread) ? reader : null;
+    }
+
+    /**
+     * The statement of a read (toList(), count()): on the reader for the main thread while it is open, else on sqldb
+     * as before. The main thread's statements a failed read left open on the reader are closed first: the snapshot
+     * of one would keep the WAL from being checkpointed.
+     */
+    static PreparedStatement prepare_read(final String sql) throws SQLException
+    {
+        final Connection on = reader_of_this_thread();
+        if (on != null)
+        {
+            close_left_reads();
+            try
+            {
+                final PreparedStatement statement = on.prepareStatement(sql);
+                reader_reads.add(statement);
+                return statement;
+            }
+            catch (SQLException e)
+            {
+                if (!on.isClosed())
+                {
+                    throw e;
+                }
+                // Closed as this read began: sqldb, as with no reader.
+            }
+        }
+        return sqldb.prepareStatement(sql);
+    }
+
+    /**
+     * Takes {@code lock}, one of orma_global_readwritelock's that a read of sqldb takes (Filetransfer's), unless this
+     * read is on the reader: a connection of its own, which no raw statement of sqldb holds up. True: taken.
+     * KHANDAQ (ANR, 16.12.2026): on an emulator, Filetransfer.toList of the main thread (MainActivity's resume of
+     * stalled transfers) stood 3.9 s on the lock while one raw statement wrote.
+     */
+    static boolean lock_unless_on_reader(final Lock lock)
+    {
+        if (reader_of_this_thread() != null)
+        {
+            return false;
+        }
+        lock.lock();
+        return true;
+    }
+
+    private static void close_left_reads()
+    {
+        for (final Statement statement : reader_reads)
+        {
+            try
+            {
+                if (!statement.isClosed())
+                {
+                    statement.close();
+                }
+            }
+            catch (Exception ignored)
+            {
+            }
+        }
+        reader_reads.clear();
     }
 
     /*
@@ -956,10 +1327,24 @@ public class OrmaDatabase
         try
         {
             Statement statement = null;
+            // KHANDAQ (Q9, 22.12.2026): a statement of a schema step is made repeatable, and its failure fails the step
+            final boolean in_step = step_thread == Thread.currentThread();
+            if (in_step)
+            {
+                step_runs++;
+            }
 
             String[] queries = sql_multi.split(";");
             for (String query : queries)
             {
+                if (in_step)
+                {
+                    query = step_statement(query);
+                    if (query == null)
+                    {
+                        continue;
+                    }
+                }
                 try
                 {
                     statement = sqldb.createStatement();
@@ -977,10 +1362,17 @@ public class OrmaDatabase
                         Log.i(TAG, "sql=" + query);
                     }
                     statement.executeUpdate(query);
+                    group_db_writes.incrementAndGet(); // KHANDAQ (power, task 10): raw SQL may touch any table
+                    message_writes.incrementAndGet();
+                    direct_message_writes.incrementAndGet();
                 }
                 catch (Exception e)
                 {
                     Log.i(TAG, "ERR:MS:002:" + e.getMessage());
+                    if (in_step)
+                    {
+                        step_failed(query, e);
+                    }
                 }
 
                 try
@@ -1003,9 +1395,207 @@ public class OrmaDatabase
         }
     }
 
+    /*
+     * KHANDAQ (Q9, 22.12.2026): what makes a statement of a schema step repeatable (repeatable_step_sql).
+     */
+    private static final Pattern STEP_ADD_COLUMN = Pattern.compile(
+            "^\\s*ALTER\\s+TABLE\\s+[`\"]?(\\w+)[`\"]?\\s+ADD\\s+(?:COLUMN\\s+)?[`\"]?(\\w+)[`\"]?",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern STEP_CREATE = Pattern.compile(
+            "^(\\s*CREATE\\s+(?:UNIQUE\\s+)?(?:INDEX|TABLE)\\s+)(?!\\s*IF\\s+NOT\\s+EXISTS\\b)",
+            Pattern.CASE_INSENSITIVE);
+    private static final String STEP_TABLE_SQL =
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE";
+    private static final String STEP_COLUMN_SQL = "SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE";
+    /** How the name of a table's copy begins while a step rebuilds the table. */
+    private static final String STEP_COPY_PREFIX = "__temp_";
+
+    /** A statement of the step under way as it is to run, or null: blank, after a failure, or nothing left to do. */
+    private static String step_statement(final String query)
+    {
+        if (step_failure != null || query.trim().isEmpty())
+        {
+            return null;
+        }
+        try
+        {
+            return repeatable_step_sql(query);
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "ERR:MS:005:" + e.getMessage());
+            if (step_old_way)
+            {
+                return query; // as the old way ran it
+            }
+            step_failure = e;
+            return null;
+        }
+    }
+
+    /**
+     * A statement of the step under way failed. In the step's transaction it fails the step: nothing of the step runs
+     * after it, and the step is rolled back. Run the old way, it is passed over, and the log says which.
+     */
+    private static void step_failed(final String query, final Exception e)
+    {
+        if (step_old_way)
+        {
+            Log.i(TAG, "ERR:STEP:005:" + step_version + ":" + query.trim());
+        }
+        else if (step_failure == null)
+        {
+            step_failure = e;
+        }
+    }
+
+    /** {version, starts}: the step the last starts failed and how many in a row, or {0, 0} (STEP_FAILED_TABLE). */
+    private static int[] failed_step()
+    {
+        try
+        {
+            if (step_finds(STEP_TABLE_SQL, STEP_FAILED_TABLE))
+            {
+                try (PreparedStatement statement = sqldb.prepareStatement(
+                        "SELECT db_version, starts FROM " + STEP_FAILED_TABLE); ResultSet rs = statement.executeQuery())
+                {
+                    if (rs.next())
+                    {
+                        return new int[]{rs.getInt(1), rs.getInt(2)};
+                    }
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            // Not read, not counted: the steps run as they would with no count.
+            Log.i(TAG, "ERR:STEP:006:" + e.getMessage());
+        }
+        return new int[]{0, 0};
+    }
+
+    /** The step {@code version} failed, the {@code starts}th start in a row: after its rollback, before the commit. */
+    private static void count_failed_step(final int version, final int starts) throws SQLException
+    {
+        try (Statement statement = sqldb.createStatement())
+        {
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + STEP_FAILED_TABLE
+                                    + " (db_version INTEGER NOT NULL, starts INTEGER NOT NULL)");
+            statement.executeUpdate("DELETE FROM " + STEP_FAILED_TABLE);
+            statement.executeUpdate("INSERT INTO " + STEP_FAILED_TABLE + " (db_version, starts) VALUES (" + version
+                                    + ", " + starts + ")");
+        }
+    }
+
+    /** The step that failed went through: its count goes, in the step's transaction. */
+    private static void forget_failed_step()
+    {
+        try (Statement statement = sqldb.createStatement())
+        {
+            statement.executeUpdate("DROP TABLE IF EXISTS " + STEP_FAILED_TABLE);
+        }
+        catch (Exception e)
+        {
+            // The count stays, of a version that is done: no start runs that step again.
+            Log.i(TAG, "ERR:STEP:007:" + e.getMessage());
+        }
+    }
+
+    /**
+     * A statement of a schema step, made repeatable: null for a column that is there already, and an index or a table
+     * made only if it is not there. Any other statement repeats as it is: an UPDATE; a rebuild's copy, drop, rename.
+     */
+    private static String repeatable_step_sql(final String query) throws SQLException
+    {
+        final Matcher add = STEP_ADD_COLUMN.matcher(query);
+        if (add.find())
+        {
+            return step_finds(STEP_COLUMN_SQL, add.group(1), add.group(2)) ? null : query;
+        }
+        return STEP_CREATE.matcher(query).replaceFirst("$1IF NOT EXISTS ");
+    }
+
+    /**
+     * Before the steps, the copies that a rebuild of the old way left when a kill cut it short: a step that rebuilt a
+     * table X made __temp_X, copied X into it, dropped X and renamed the copy X, each statement by itself. A copy goes
+     * while its table is there; once the drop went through but not the rename, it becomes the table. Returns how many
+     * there were.
+     */
+    private static int finish_cut_rebuilds() throws SQLException
+    {
+        final List<String> copies = new ArrayList<>();
+        try (PreparedStatement statement = sqldb.prepareStatement(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"); ResultSet rs = statement.executeQuery())
+        {
+            while (rs.next())
+            {
+                final String name = rs.getString(1);
+                if (name != null && name.regionMatches(true, 0, STEP_COPY_PREFIX, 0, STEP_COPY_PREFIX.length()))
+                {
+                    copies.add(name);
+                }
+            }
+        }
+        for (final String copy : copies)
+        {
+            final String table = copy.substring(STEP_COPY_PREFIX.length());
+            try (Statement statement = sqldb.createStatement())
+            {
+                statement.executeUpdate(step_finds(STEP_TABLE_SQL, table)
+                                        ? "DROP TABLE `" + copy + "`"
+                                        : "ALTER TABLE `" + copy + "` RENAME TO `" + table + "`");
+            }
+            Log.i(TAG, "STEP:a rebuild cut short, of " + table);
+        }
+        return copies.size();
+    }
+
+    /** Whether the query finds a row, on sqldb: inside the transaction of the step. */
+    private static boolean step_finds(final String sql, final Object... args) throws SQLException
+    {
+        try (PreparedStatement statement = sqldb.prepareStatement(sql))
+        {
+            bind_args(statement, args);
+            try (ResultSet rs = statement.executeQuery())
+            {
+                return rs.next();
+            }
+        }
+    }
+
     public static String run_query_for_single_result(String sql_query)
     {
         String text_result = null;
+
+        // KHANDAQ (ANR, 16.12.2026): a SELECT of the main thread on the reader, with no wait for sqldb's lock. A PRAGMA
+        // or any other statement stays on sqldb: the reader is read only.
+        final Connection on = reader_of_this_thread();
+        if ((on != null) && (sql_query != null) && sql_query.trim().toLowerCase(Locale.ROOT).startsWith("select"))
+        {
+            close_left_reads();
+            try (Statement statement = on.createStatement())
+            {
+                reader_reads.add(statement);
+                try (ResultSet rs = statement.executeQuery(sql_query))
+                {
+                    if (rs.next())
+                    {
+                        final Object value = rs.getObject(1);
+                        text_result = (value == null) ? null : value.toString();
+                    }
+                }
+                return text_result;
+            }
+            catch (Exception e)
+            {
+                if (!closed(on))
+                {
+                    Log.i(TAG, "ERR:QSL:R01:" + e.getMessage());
+                    return null;
+                }
+                // Closed as this read began: sqldb, as with no reader.
+            }
+        }
 
         orma_global_sqlfreehand_lock.lock();
         try
@@ -1058,6 +1648,18 @@ public class OrmaDatabase
         }
 
         return text_result;
+    }
+
+    private static boolean closed(final Connection connection)
+    {
+        try
+        {
+            return connection.isClosed();
+        }
+        catch (Exception e)
+        {
+            return true;
+        }
     }
 
     public static long run_query_for_single_result_l(String sql_query)
@@ -1115,6 +1717,103 @@ public class OrmaDatabase
         }
 
         return long_result;
+    }
+
+    /**
+     * KHANDAQ (task 19 B, 03.12.2026): one statement with its values bound, not spliced into the text (a table of the
+     * app's own, such as the marks of the chat list, ChatBadgeBook). It counts as no write of messages or groups: the
+     * counters above stay as they are. Returns the rows changed, -1 when it failed.
+     */
+    public static int run_update_with_args(final String sql, final Object... args)
+    {
+        orma_global_sqlfreehand_lock.lock();
+        // KHANDAQ (Q9, 22.12.2026): in a schema step (the triggers of 10258) as in run_multi_sql
+        final boolean in_step = step_thread == Thread.currentThread();
+        if (in_step)
+        {
+            step_runs++;
+        }
+        try (PreparedStatement statement = sqldb.prepareStatement(sql))
+        {
+            if (in_step && step_failure != null)
+            {
+                return -1;
+            }
+            statement.setQueryTimeout(10);
+            bind_args(statement, args);
+            return statement.executeUpdate();
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "ERR:UWA:001:" + e.getMessage());
+            if (in_step)
+            {
+                step_failed(sql, e);
+            }
+            return -1;
+        }
+        finally
+        {
+            orma_global_sqlfreehand_lock.unlock();
+        }
+    }
+
+    /**
+     * KHANDAQ (task 19 B, 03.12.2026): the rows of one query with its values bound, each as its {@code columns} first
+     * columns (Long, String or null). Empty when it failed.
+     */
+    public static java.util.List<Object[]> run_query_rows_with_args(final String sql, final int columns,
+                                                                  final Object... args)
+    {
+        final java.util.List<Object[]> rows = new java.util.ArrayList<>();
+        orma_global_sqlfreehand_lock.lock();
+        try (PreparedStatement statement = sqldb.prepareStatement(sql))
+        {
+            statement.setQueryTimeout(10);
+            bind_args(statement, args);
+            try (ResultSet rs = statement.executeQuery())
+            {
+                while (rs.next())
+                {
+                    final Object[] row = new Object[columns];
+                    for (int i = 0; i < columns; i++)
+                    {
+                        row[i] = rs.getObject(i + 1);
+                    }
+                    rows.add(row);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "ERR:QRA:001:" + e.getMessage());
+            rows.clear();
+        }
+        finally
+        {
+            orma_global_sqlfreehand_lock.unlock();
+        }
+        return rows;
+    }
+
+    private static void bind_args(final PreparedStatement statement, final Object... args) throws SQLException
+    {
+        for (int i = 0; i < args.length; i++)
+        {
+            final Object value = args[i];
+            if (value == null)
+            {
+                statement.setNull(i + 1, Types.NULL);
+            }
+            else if (value instanceof Long || value instanceof Integer)
+            {
+                statement.setLong(i + 1, ((Number) value).longValue());
+            }
+            else
+            {
+                statement.setString(i + 1, value.toString());
+            }
+        }
     }
 
     public static String now_datetime_utc()

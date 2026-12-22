@@ -30,6 +30,36 @@ int ChatLineContent::getColumn() const
     return col;
 }
 
+ChatLineContent::Measure ChatLineContent::measureWithin(qreal most)
+{
+    setWidth(static_cast<float>(most));
+    Measure measure;
+    measure.width = qMin(most, boundingRect().width());
+    measure.lastLine = measure.width;
+    return measure;
+}
+
+ChatLineContent::Picture ChatLineContent::picture() const
+{
+    return Picture();
+}
+
+void ChatLineContent::setBubbleOutline(const QRectF& box, const AirBubble::Corners& corners)
+{
+    std::ignore = box;
+    std::ignore = corners;
+}
+
+void ChatLineContent::setMetaPlate(const QRectF& plate)
+{
+    std::ignore = plate;
+}
+
+qreal ChatLineContent::lastBaseline() const
+{
+    return -1.0;
+}
+
 int ChatLineContent::type() const
 {
     return GraphicsItemType::ChatLineContentType;
@@ -75,6 +105,11 @@ QString ChatLineContent::getSelectedText() const
     return QString();
 }
 
+bool ChatLineContent::menuTintHidesSelection() const
+{
+    return !getSelectedText().isEmpty();
+}
+
 void ChatLineContent::fontChanged(const QFont& font)
 {
     std::ignore = font;
@@ -92,6 +127,11 @@ void ChatLineContent::visibilityChanged(bool visible)
 
 void ChatLineContent::reloadTheme()
 {
+}
+
+void ChatLineContent::setBubbleInks(const AirBubble::Inks& inks)
+{
+    std::ignore = inks;
 }
 
 QString ChatLineContent::getText() const

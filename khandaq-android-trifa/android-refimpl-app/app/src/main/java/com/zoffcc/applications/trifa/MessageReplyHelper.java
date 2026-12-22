@@ -38,6 +38,46 @@ final class MessageReplyHelper
          * its words. It never goes on the wire; set where the reply is shown (HelperReply.markDeletedTarget).
          */
         boolean targetDeleted;
+        /**
+         * KHANDAQ (01.12.2026, #102): whose message the quote is, as far as this device knows: ours, or of the person or
+         * the member with this key, whose tone their name has; neither for an author unknown here. Never on the wire;
+         * set where the reply is shown (HelperReply.nameQuotedAuthor).
+         */
+        boolean authorIsSelf;
+        @Nullable
+        String authorKey;
+        /** KHANDAQ (inbox #115): the header names nobody, and no author confirmed here is known for what it quotes. */
+        boolean authorUnconfirmed;
+        /**
+         * KHANDAQ (inbox #115): the name over the quote, when it is one, as this device shows its author; "" for none,
+         * null while nobody has asked (shownAuthor). senderName is what the header carries.
+         */
+        @Nullable
+        String shownName;
+        /**
+         * KHANDAQ (B1, docs/MESSAGE-TIME-AND-EDITS.md section 6): what the quote says in place of previewText: the
+         * words now of the message it quotes, edited since; null for the words it carries. Never on the wire; set where
+         * the reply is shown (HelperReply.markDeletedTarget, ReplyHeads.sayWordsNow).
+         */
+        @Nullable
+        String wordsNow;
+        /** KHANDAQ (B1): the picture whose caption it quotes was saved empty: its label in place of the words. */
+        @Nullable
+        ReplyHeads.Picture pictureNow;
+    }
+
+    /**
+     * KHANDAQ (B1, docs/MESSAGE-TIME-AND-EDITS.md section 6): the words the quote of a reply shows before they are
+     * written for the screen (quoteForDisplay): those of the message now, the label of a picture whose caption was
+     * saved empty, or those it carries.
+     */
+    static String shownWords(final Context context, final ReplyMeta reply)
+    {
+        if (reply.wordsNow != null)
+        {
+            return reply.wordsNow;
+        }
+        return (reply.pictureNow != null) ? reply.pictureNow.label(context) : reply.previewText;
     }
 
     static final class ParsedMessage
@@ -203,7 +243,8 @@ final class MessageReplyHelper
             return bodyText == null ? "" : bodyText;
         }
 
-        final String preview = truncatePreview(meta.previewText);
+        // KHANDAQ (task 27, docs/DESIGN-emoji.md): the quoted words travel without the removed emoji.
+        final String preview = truncatePreview(KhandaqEmojiRules.typed(meta.previewText == null ? "" : meta.previewText));
         final String safeName = sanitizeField(meta.senderName);
         final String tail = meta.senderPubkeyTail == null ? "" : meta.senderPubkeyTail.toUpperCase();
         final String header = HEADER_PREFIX + meta.localMessageId + "|" + tail + "|" + meta.sortTimestampMs + "|"
@@ -226,10 +267,111 @@ final class MessageReplyHelper
      * KHANDAQ (owner, 28.11): the quoted words as the screen shows them (the quote over a reply, the bar over the field,
      * TalkBack): a quoted place is named with its coordinates (HelperLocationMessage.quoteText), not its wire text
      * "khandaq-location:…". Only the screen: encode() keeps the wire text, so each reader names it in its language.
+     * KHANDAQ (inbox #84): iOS and the desktop up to 0.2.93 quote a voice note by the name of its file
+     * ("voice_E4954286.file.m4a"); it reads "Voice message", as a reply from here quotes one.
      */
     static String quoteForDisplay(final Context context, final String text, final int maxLen)
     {
-        return HelperLocationMessage.quoteText(context, previewForDisplay(context, text, maxLen));
+        if (context != null && isVoiceNoteName(text))
+        {
+            return previewForDisplay(context, context.getString(R.string.voice_message_label), maxLen);
+        }
+        // KHANDAQ (task 27, docs/DESIGN-emoji.md): the words as drawn, without the emoji the rules hide.
+        final String drawn = context == null ? KhandaqEmojiShown.drawn(text) : KhandaqEmojiShown.line(context, text);
+        return HelperLocationMessage.quoteText(context, previewForDisplay(context, drawn, maxLen));
+    }
+
+    /**
+     * KHANDAQ (inbox #84): the words are the name of a voice note's file (PushPreviewPayload.fileKind), one word as
+     * every client names one; words that only end like one are not.
+     */
+    static boolean isVoiceNoteName(@Nullable final String text)
+    {
+        final String name = text == null ? "" : text.trim();
+        if (name.length() <= ".file.m4a".length())
+        {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++)
+        {
+            if (Character.isWhitespace(name.charAt(i)))
+            {
+                return false;
+            }
+        }
+        return PushPreviewPayload.KIND_VOICE.equals(PushPreviewPayload.fileKind(name, null));
+    }
+
+    /** KHANDAQ (inbox #115, docs/NAMES.md §9): what the line over a quote says of its author (ReplyHeads). */
+    static String shownAuthor(final Context context, final ReplyMeta reply)
+    {
+        if (reply.authorIsSelf)
+        {
+            return context.getString(R.string.chat_reply_self_name);
+        }
+        if (reply.authorUnconfirmed)
+        {
+            return context.getString(R.string.air_group_author_unconfirmed);
+        }
+        final String name = shownName(reply);
+        return name.isEmpty() ? context.getString(R.string.chat_reply_unknown_sender) : name;
+    }
+
+    /** The name over a quote, "" when it says no name (shownAuthor); before anybody asked whose it is, the header's. */
+    static String shownName(final ReplyMeta reply)
+    {
+        if (reply.authorIsSelf || reply.authorUnconfirmed)
+        {
+            return "";
+        }
+        return (reply.shownName != null) ? reply.shownName : ReplyHeads.carried(reply.senderName);
+    }
+
+    /**
+     * KHANDAQ (inbox #115): the end of the key of the author a head names; "" when it names nobody by a key, and next
+     * to a word that an older version wrote in place of a name: it may be of an author nobody confirmed, and only finds
+     * the message (ReplyTargetMatcher).
+     */
+    static String authorTail(final ReplyMeta reply)
+    {
+        return (reply.legacyQuote || (reply.senderPubkeyTail == null) || ReplyHeads.isUnknownWord(reply.senderName))
+               ? "" : reply.senderPubkeyTail.trim();
+    }
+
+    /** The time in the head a text opens with, without the rest of the head; 0 for a text that opens with none. */
+    static long headTimeMs(@Nullable final String rawText)
+    {
+        if ((rawText == null) || !rawText.startsWith(HEADER_PREFIX))
+        {
+            return 0L;
+        }
+        final int tail = rawText.indexOf('|', HEADER_PREFIX.length());
+        final int time = (tail < 0) ? -1 : rawText.indexOf('|', tail + 1);
+        final int name = (time < 0) ? -1 : rawText.indexOf('|', time + 1);
+        if (name < 0)
+        {
+            return 0L;
+        }
+        try
+        {
+            return Long.parseLong(rawText.substring(time + 1, name).trim());
+        }
+        catch (NumberFormatException ignored)
+        {
+            // Markup of another kind.
+            return 0L;
+        }
+    }
+
+    /**
+     * KHANDAQ (inbox #46): our own Tox public key (the first 64 hex digits of our Tox ID), "" before it is known. A
+     * reply to our own message names us by it as its author, as iOS and the desktop do.
+     */
+    static String ownPublicKey()
+    {
+        final String toxId = TRIFAGlobals.global_my_toxid;
+        final int length = ToxVars.TOX_PUBLIC_KEY_SIZE * 2;
+        return (toxId != null) && (toxId.length() >= length) ? toxId.substring(0, length) : "";
     }
 
     static String pubkeyTail(@Nullable final String pubkey)
@@ -239,6 +381,21 @@ final class MessageReplyHelper
             return pubkey == null ? "" : pubkey.toUpperCase();
         }
         return pubkey.substring(pubkey.length() - 8).toUpperCase();
+    }
+
+    /**
+     * KHANDAQ (power, task 10, P1): whether a text is a reply to a message written with the given key (our key in a
+     * group): its header names the author by the last 8 characters of the key. A legacy quote names nobody.
+     */
+    static boolean repliesTo(@Nullable final String rawText, @Nullable final String pubkey)
+    {
+        if (rawText == null || pubkey == null)
+        {
+            return false;
+        }
+        final ReplyMeta reply = parse(rawText).reply;
+        final String tail = (reply == null) ? "" : authorTail(reply);
+        return !tail.isEmpty() && tail.equalsIgnoreCase(pubkeyTail(pubkey.trim()));
     }
 
     @Nullable

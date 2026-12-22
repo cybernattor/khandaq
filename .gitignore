@@ -123,9 +123,124 @@ docs/**
 # retirement date, and the evidence file is the measured relay state a release actually shipped
 # against. Both are the answer to a finding, so both have to leave this machine.
 !docs/PUSH-COMPATIBILITY.md
+# KHANDAQ (feature parity, 01.12.2026): the rule and the matrix of features are part of every pull request.
+!docs/PARITY.md
+# KHANDAQ (parity GRP-05, 2026-12-01): the contract of the group settings every client implements, with
+# tools/groups/ (vectors and the reference); it travels with the code, like the link contract.
+!docs/GROUP-SETTINGS.md
+# KHANDAQ (task 19C, 2026-12-03): the settings of every client side by side, the gaps and the one order
+# proposed for them; it extends the matrix of PARITY.md.
+!docs/PARITY-settings.md
 # KHANDAQ (0.2.64): the push preview format is the contract iOS, Android and the relay all implement,
 # with the test vectors each of them checks; it has to travel with the code.
 !docs/PUSH_PREVIEWS.md
+# KHANDAQ (NOT-03, 2026-12-14): waking a contact's phone, the senders' contract with tools/wake/ and the security
+# review of the desktop's wakes; it travels with the code, like the push preview format.
+!docs/WAKE.md
+# KHANDAQ (sounds, 2026-11-29): the sound contract that Android, iOS and the desktop implement;
+# it travels with the code, like the push preview format.
+!docs/SOUNDS.md
+# KHANDAQ (names, 2026-11-30): the name contract every client implements, with tools/names/
+# (vectors and the reference); it travels with the code, like the sound contract.
+!docs/NAMES.md
+# KHANDAQ (links, 2026-12-01): the link contract every client and the invitation page implement,
+# with tools/links/ (vectors and the reference); it travels with the code, like the name contract.
+!docs/LINKS.md
+# KHANDAQ (members, 2026-12-01): how every client counts the members of a group, with tools/members/
+# (vectors and the reference); it travels with the code, like the link contract.
+!docs/MEMBERS.md
+# KHANDAQ (updates, task 15): how every client checks for a new version and what Update does, with
+# tools/updates/ (vectors and the reference) and the release scripts; it travels with the code.
+!docs/UPDATES.md
+# KHANDAQ (inbox #122, #123, #126, #127): forwarding to several chats, the place a chat opens at, topics inside a
+# group and the online dot with who sees it, the contracts every client implements; they travel with the code.
+!docs/DESIGN-forward-multi.md
+!docs/DESIGN-resume-position.md
+!docs/DESIGN-group-topics.md
+!docs/DESIGN-online-badge.md
+# KHANDAQ (large files, task 14): files up to 2 GB in every client, the v2 offer of a group file and what an old
+# client shows instead, with tools/large-files/ (vectors and the reference); it travels with the code.
+!docs/LARGE-FILES.md
+# KHANDAQ (lock and spaces, task 18): the app lock, the lock vault and the second space every client implements,
+# with tools/spaces/ (vectors and the reference); it travels with the code, like the update contract.
+!docs/DESIGN-spaces.md
+# KHANDAQ (my profile, task 20): the order, the QR sizes and the decode test of the page about yourself that every
+# client implements; it travels with the code, like the lock contract.
+!docs/DESIGN-my-profile.md
+# KHANDAQ (inbox #137): the history a new member of a group gets when its founder allows it, with tools/history/
+# (vectors and the reference); it travels with the code, like the other contracts.
+!docs/DESIGN-history-new-members.md
+# KHANDAQ (chat list badges, task 19 B): new reactions and unread mentions on the chat list in every client, with
+# tools/chatlist-badges/ (vectors and the reference); it travels with the code, like the spaces contract.
+!docs/DESIGN-chatlist-badges.md
+# KHANDAQ (the quality of calls, CALL-05): what a call sends, how it is cleaned up and the call settings of every
+# client; it travels with the code, like the other contracts.
+!docs/DESIGN-call-quality.md
+# KHANDAQ (video messages, task 26): the round video messages every client records or plays, with
+# tools/video-messages/ (vectors and the reference); it travels with the code, like the other contracts.
+!docs/VIDEO-MESSAGES.md
+# KHANDAQ (emoji, task 27): what no client offers or draws and what Hide emoji of living beings takes away, with
+# tools/emoji/ (the rules, the reference and the vectors); it travels with the code, like the other contracts.
+!docs/DESIGN-emoji.md
+# KHANDAQ (app languages, task 25): every language of the site in every client, with tools/app-languages/ (the
+# checker, the glossary and the exceptions); it travels with the code, like the other contracts.
+!docs/APP-LANGUAGES.md
+# KHANDAQ (parity GRP-08, GRP-09): Only when someone mentions you and Hide their messages in every client, with
+# tools/groups/ (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/DESIGN-group-mentions-hidden.md
+# KHANDAQ (parity X-1, 10.12.2026): the menu of a message, the line under it, the attach menu and the menu of a chat's
+# row in every client, with tools/message-menu/ (the reference and the vectors); it travels with the code.
+!docs/MESSAGE-MENU.md
+# KHANDAQ (parity X-9, 10.12.2026): the clock of a message's time and the one rule of an edit, with
+# tools/message-time-edit/ (the reference and the vectors); it travels with the code.
+!docs/MESSAGE-TIME-AND-EDITS.md
+# KHANDAQ (parity X-6, MSG-32): text formatting and Colored names in groups in every client, with
+# tools/text-formatting/ (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/TEXT-FORMATTING.md
+# KHANDAQ (task 29, 10.12.2026): voice notes and circles that play one after another in every client, with
+# tools/play-next/ (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/PLAY-NEXT.md
+# KHANDAQ (photo metadata, 10.12.2026): what a photo or a video sent as media keeps and loses in every client, with
+# tools/media-metadata/ (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/MEDIA-METADATA.md
+# KHANDAQ (PRF-02, 12.12.2026): the encrypted backup of a whole profile, one file for every client, with
+# tools/profile-backup/ (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/PROFILE-BACKUP.md
+# KHANDAQ (PWR-01, 13.12.2026): the power contract of task 10, what each client measures before and after and when
+# a platform is done; it travels with the code, like the other contracts.
+!docs/POWER.md
+# KHANDAQ (task 31, 13.12.2026): auto-delete of messages, one timer for every client, with tools/auto-delete/ (the
+# reference and the vectors); it travels with the code, like the other contracts.
+!docs/AUTO-DELETE.md
+# KHANDAQ (CALL-04, 13.12.2026): the small window of a call that stays over other programs on the desktop, and what
+# each system allows; it travels with the code, like the other contracts.
+!docs/CALL-ON-TOP.md
+# KHANDAQ (GRP-20, 14.12.2026): Khandaq Community explains itself, a card and a section on every client, with
+# tools/community-hint/ (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/COMMUNITY-HINT.md
+# KHANDAQ (SEC-08, GRP-21, 14.12.2026): a member of a group is a contact only once the contact confirms it, with
+# tools/group-contacts/ (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/DESIGN-group-member-proof.md
+# KHANDAQ (inbox #170 and #177, 15.12.2026): the box of a photo or a video alone in its bubble, the same on every
+# client, with tools/media-box/ (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/MEDIA-BOX.md
+# KHANDAQ (inbox #114, MSG-13, 15.12.2026): the search in a conversation, the same on every client, with
+# tools/chat-search/ (the folding, the reference and the vectors); it travels with the code, like the other
+# contracts.
+!docs/CHAT-SEARCH.md
+# KHANDAQ (redesign v2, owner 16.12.2026): the Online filter of the chat list and the order of the filters, the
+# same on every client, with tools/chatlist-filter/ (the reference and the vectors); it travels with the code.
+!docs/DESIGN-chatlist-online-filter.md
+# KHANDAQ (GRP-25, 16.12.2026): the photo of a group, packets 02 6A to 02 6C, the same on every client, with
+# tools/groups/build_group_photo_vectors.py (the reference and the vectors); it travels with the code, like the other
+# contracts.
+!docs/GROUP-PHOTO.md
+# KHANDAQ (redesign v2, MED-29, 17.12.2026): the gallery of a chat, the same on both phones, with tools/chat-gallery/
+# (the reference and the vectors); it travels with the code, like the other contracts.
+!docs/CHAT-GALLERY.md
+# KHANDAQ (SYS-03, 21.12.2026): how Khandaq on Android starts without a screen, after an update and a restart of the
+# phone, decided and built commit by commit; it travels with the code.
+!docs/DESIGN-start-without-screen.md
 !docs/release-evidence/
 !docs/release-evidence/*.json
 

@@ -15,10 +15,34 @@ namespace AirTokens {
 // The palette, one value per theme. Colours are #AARRGGBB.
 enum class Color : int
 {
+    Accent,
     Bg,
+    BubbleOther,
+    BubbleOtherInk,
+    BubbleOtherLink,
+    BubbleOtherMeta,
+    BubbleOtherPlate,
+    BubbleOtherSelected,
+    BubbleOwn,
+    BubbleOwnInk,
+    BubbleOwnLink,
+    BubbleOwnMeta,
+    BubbleOwnPlate,
+    BubbleOwnSelected,
+    CallControl,
+    CallControlOn,
+    CallGround,
+    CallInk,
+    CallInk2,
+    CallLink,
+    CallMark,
+    CallSpeaking,
+    CallTile,
+    ChatGround,
     Danger,
     DangerFill,
     DangerSoft,
+    FieldFill,
     FixedBlack,
     FixedWhite,
     Focus,
@@ -32,18 +56,26 @@ enum class Color : int
     LineStrong,
     Live,
     LiveCell,
+    LiveDot,
     LiveFill,
     LiveSoft,
     LockBottom,
     LockTop,
+    MarkSeen,
     MediaControl,
+    MediaDanger,
+    MediaInk2,
+    MediaSeen,
     MediaShade,
+    MediaTransit,
+    OnAccent,
     OnInk,
     Private,
     PrivateSoft,
     Raised,
     Scrim,
     Selected,
+    ServicePlate,
     Shadow,
     Sunken,
     Surface,
@@ -59,97 +91,2322 @@ enum class Color : int
     TransitTray,
 };
 
-constexpr int colorCount = 42;
+constexpr int colorCount = 74;
+
+// The names of the colours in tokens.json, in the order of Color.
+constexpr const char* colorNames[colorCount] = {
+    "accent",
+    "bg",
+    "bubble-other",
+    "bubble-other-ink",
+    "bubble-other-link",
+    "bubble-other-meta",
+    "bubble-other-plate",
+    "bubble-other-selected",
+    "bubble-own",
+    "bubble-own-ink",
+    "bubble-own-link",
+    "bubble-own-meta",
+    "bubble-own-plate",
+    "bubble-own-selected",
+    "call-control",
+    "call-control-on",
+    "call-ground",
+    "call-ink",
+    "call-ink-2",
+    "call-link",
+    "call-mark",
+    "call-speaking",
+    "call-tile",
+    "chat-ground",
+    "danger",
+    "danger-fill",
+    "danger-soft",
+    "field-fill",
+    "fixed-black",
+    "fixed-white",
+    "focus",
+    "ink",
+    "ink-2",
+    "ink-3",
+    "ink-badge",
+    "ink-hover",
+    "ink-pressed",
+    "line",
+    "line-strong",
+    "live",
+    "live-cell",
+    "live-dot",
+    "live-fill",
+    "live-soft",
+    "lock-bottom",
+    "lock-top",
+    "mark-seen",
+    "media-control",
+    "media-danger",
+    "media-ink-2",
+    "media-seen",
+    "media-shade",
+    "media-transit",
+    "on-accent",
+    "on-ink",
+    "private",
+    "private-soft",
+    "raised",
+    "scrim",
+    "selected",
+    "service-plate",
+    "shadow",
+    "sunken",
+    "surface",
+    "switch-on",
+    "tone-1",
+    "tone-2",
+    "tone-3",
+    "tone-4",
+    "tone-5",
+    "tone-6",
+    "transit",
+    "transit-soft",
+    "transit-tray",
+};
 
 constexpr QRgb lightColors[colorCount] = {
-    0xfff3f4f6, // bg
-    0xffbf3329, // danger
+    0xff00675a, // accent
+    0xffedf3f1, // bg
+    0xffffffff, // bubble-other
+    0xff142321, // bubble-other-ink
+    0xff142321, // bubble-other-link
+    0xff49605d, // bubble-other-meta
+    0xffeaf0ee, // bubble-other-plate
+    0xffdde3e1, // bubble-other-selected
+    0xffd4eee5, // bubble-own
+    0xff142321, // bubble-own-ink
+    0xff142321, // bubble-own-link
+    0xff49605d, // bubble-own-meta
+    0xffe4f6ef, // bubble-own-plate
+    0xffbdded3, // bubble-own-selected
+    0xff293846, // call-control
+    0xffeaf6fc, // call-control-on
+    0xff101820, // call-ground
+    0xfff6f9fd, // call-ink
+    0xffd6e2f1, // call-ink-2
+    0xffa5ecd2, // call-link
+    0xff9cdbcc, // call-mark
+    0xff99cdf7, // call-speaking
+    0xff23313d, // call-tile
+    0xffedf3f1, // chat-ground
+    0xffa62426, // danger
     0xffbf3329, // danger-fill
-    0xfffbe4e1, // danger-soft
+    0xfffdebeb, // danger-soft
+    0xfff1f5f4, // field-fill
     0xff000000, // fixed-black
     0xffffffff, // fixed-white
     0xff2456d6, // focus
-    0xff0f1218, // ink
-    0xff4a5160, // ink-2
-    0xff5f6676, // ink-3
+    0xff142321, // ink
+    0xff49605d, // ink-2
+    0xff4b605d, // ink-3
     0xff44464b, // ink-badge
     0xff35383d, // ink-hover
     0xff525459, // ink-pressed
-    0xffe0e3e8, // line
-    0xffc3c8d1, // line-strong
-    0xff11804b, // live
+    0xffdce7e4, // line
+    0xff738481, // line-strong
+    0xff18743d, // live
     0xff89bca7, // live-cell
+    0xff0c9569, // live-dot
     0xff11804b, // live-fill
     0xffe9f7ee, // live-soft
     0xff1c222a, // lock-bottom
     0xff0f1218, // lock-top
+    0xff006c69, // mark-seen
     0x33ffffff, // media-control
+    0xffff8b7e, // media-danger
+    0xffc9d6db, // media-ink-2
+    0xff10b98f, // media-seen
     0xeb0f1218, // media-shade
+    0xfff0aa40, // media-transit
+    0xffffffff, // on-accent
     0xffffffff, // on-ink
     0xff5a3fb4, // private
     0xfff0ecfb, // private-soft
     0xffffffff, // raised
-    0x420a0c10, // scrim
-    0xffe8ebf0, // selected
+    0x880c181d, // scrim
+    0xffdff1eb, // selected
+    0xffe0e6e4, // service-plate
     0x470f1218, // shadow
-    0xffeceef2, // sunken
+    0xfff1f5f4, // sunken
     0xffffffff, // surface
-    0xff0f1218, // switch-on
+    0xff00675a, // switch-on
     0xff0b6e4f, // tone-1
     0xff3446a8, // tone-2
     0xff8b3a7f, // tone-3
     0xff7f530e, // tone-4
     0xff0e6b78, // tone-5
     0xff9b3b2b, // tone-6
-    0xff9c5a06, // transit
-    0xfffbedd6, // transit-soft
-    0xfffdf5e8, // transit-tray
+    0xff884100, // transit
+    0xfffff0d4, // transit-soft
+    0xfffff0d4, // transit-tray
 };
 
 constexpr QRgb darkColors[colorCount] = {
-    0xff0c0f13, // bg
-    0xffff8b7e, // danger
+    0xff94cbf7, // accent
+    0xff151d26, // bg
+    0xff26333f, // bubble-other
+    0xfff3f6fa, // bubble-other-ink
+    0xfff3f6fa, // bubble-other-link
+    0xffbbcbd7, // bubble-other-meta
+    0xff1a2632, // bubble-other-plate
+    0xff2f4050, // bubble-other-selected
+    0xff244963, // bubble-own
+    0xfff3f6fa, // bubble-own-ink
+    0xfff3f6fa, // bubble-own-link
+    0xffbbcbd7, // bubble-own-meta
+    0xff223a4b, // bubble-own-plate
+    0xff265779, // bubble-own-selected
+    0xff293846, // call-control
+    0xffeaf6fc, // call-control-on
+    0xff101820, // call-ground
+    0xfff6f9fd, // call-ink
+    0xffd6e2f1, // call-ink-2
+    0xffa5ecd2, // call-link
+    0xff9cdbcc, // call-mark
+    0xff99cdf7, // call-speaking
+    0xff23313d, // call-tile
+    0xff151d26, // chat-ground
+    0xffffadaa, // danger
     0xffb8352b, // danger-fill
-    0xff3a1714, // danger-soft
+    0xff492b35, // danger-soft
+    0xff283541, // field-fill
     0xff000000, // fixed-black
     0xffffffff, // fixed-white
     0xff86a8ff, // focus
-    0xffe7eaef, // ink
-    0xffa3aab6, // ink-2
-    0xff8a92a0, // ink-3
+    0xfff3f6fa, // ink
+    0xffbbcbd7, // ink-2
+    0xffb5c8d6, // ink-3
     0xffb8bbc0, // ink-badge
     0xffc5c8cd, // ink-hover
     0xffabafb4, // ink-pressed
-    0xff232a33, // line
-    0xff353e4a, // line-strong
-    0xff3fcf82, // live
+    0xff344452, // line
+    0xff8096aa, // line-strong
+    0xff71e499, // live
     0xff2c7052, // live-cell
+    0xff65cfad, // live-dot
     0xff15784a, // live-fill
     0xff10301f, // live-soft
     0xff171c22, // lock-bottom
     0xff0c0f13, // lock-top
+    0xff79ece0, // mark-seen
     0x33ffffff, // media-control
+    0xffff8b7e, // media-danger
+    0xffc9d6db, // media-ink-2
+    0xff10b98f, // media-seen
     0xeb05070a, // media-shade
+    0xfff0aa40, // media-transit
+    0xff12212b, // on-accent
     0xff12161b, // on-ink
     0xffb9a6ff, // private
     0xff211b38, // private-soft
-    0xff171c22, // raised
-    0x73000000, // scrim
-    0xff222a34, // selected
+    0xff1c252f, // raised
+    0x9903080e, // scrim
+    0xff293f52, // selected
+    0xff222b34, // service-plate
     0x99000000, // shadow
     0xff1c222a, // sunken
-    0xff12161b, // surface
-    0xff6b7686, // switch-on
+    0xff1c252f, // surface
+    0xff42769e, // switch-on
     0xff5ccf9e, // tone-1
     0xff9aa7f5, // tone-2
     0xffdf98d3, // tone-3
     0xffe0b36a, // tone-4
     0xff6dccd8, // tone-5
     0xffef9a86, // tone-6
-    0xfff0aa40, // transit
-    0xff36270e, // transit-soft
-    0xff261f14, // transit-tray
+    0xffffca80, // transit
+    0xff46341f, // transit-soft
+    0xff46341f, // transit-tray
 };
+
+// The authored themes (task 16, stage 2b): every colour of each theme on each side, derived from tokens.json by
+// tools/appearance/derive.py. Air is lightColors and darkColors, with its black side.
+enum class Theme : int
+{
+    Air,
+    Sand,
+    Emerald,
+    Ink,
+    Rose,
+    Contrast,
+};
+
+constexpr int themeCount = 6;
+constexpr const char* themeIds[themeCount] = {
+    "air",
+    "sand",
+    "emerald",
+    "ink",
+    "rose",
+    "contrast",
+};
+
+constexpr int themeNameLanguageCount = 37;
+constexpr const char* themeNameLanguages[themeNameLanguageCount] = {
+    "en",
+    "ru",
+    "ar",
+    "tr",
+    "id",
+    "ms",
+    "ur",
+    "fa",
+    "hi",
+    "bn",
+    "uz",
+    "kk",
+    "ky",
+    "tg",
+    "az",
+    "tk",
+    "uk",
+    "bs",
+    "sq",
+    "fr",
+    "de",
+    "es",
+    "pt",
+    "it",
+    "nl",
+    "sw",
+    "am",
+    "so",
+    "ha",
+    "ps",
+    "zh",
+    "ja",
+    "ku",
+    "pa",
+    "sd",
+    "ug",
+    "yo",
+};
+
+constexpr const char* themeNames[themeCount][themeNameLanguageCount] = {
+    {"Air", "Воздух", "هواء", "Hava", "Udara", "Udara", "ہوا", "هوا", "हवा", "হাওয়া", "Havo", "Ауа", "Аба", "Ҳаво", "Hava", "Howa", "Повітря", "Zrak", "Ajri", "Air", "Luft", "Aire", "Ar", "Aria", "Lucht", "Hewa", "አየር", "Hawo", "Iska", "هوا", "空气", "エア", "Hewa", "ہوا", "هوا", "ھاۋا", "Afẹ́fẹ́"}, // air
+    {"Sand", "Песок", "رمل", "Kum", "Pasir", "Pasir", "ریت", "شن", "रेत", "বালি", "Qum", "Құм", "Кум", "Рег", "Qum", "Gum", "Пісок", "Pijesak", "Rëra", "Sable", "Sand", "Arena", "Areia", "Sabbia", "Zand", "Mchanga", "አሸዋ", "Ciid", "Yashi", "شګه", "沙", "サンド", "Xîz", "ریت", "واري", "قۇم", "Iyanrìn"}, // sand
+    {"Emerald", "Изумруд", "زمرد", "Zümrüt", "Zamrud", "Zamrud", "زمرد", "زمرد", "पन्ना", "পান্না", "Zumrad", "Зүмірет", "Зымырыт", "Зумуррад", "Zümrüd", "Zümerret", "Смарагд", "Smaragd", "Smeraldi", "Émeraude", "Smaragd", "Esmeralda", "Esmeralda", "Smeraldo", "Smaragd", "Zumaridi", "መረግድ", "Zumurud", "Zumurrudu", "زمرد", "祖母绿", "エメラルド", "Zimrûd", "زمرد", "زمرد", "زۇمرەت", "Emerádì"}, // emerald
+    {"Ink", "Чернила", "حبر", "Mürekkep", "Tinta", "Dakwat", "روشنائی", "جوهر", "स्याही", "কালি", "Siyoh", "Сия", "Сыя", "Сиёҳӣ", "Mürəkkəb", "Syýa", "Чорнило", "Mastilo", "Boja", "Encre", "Tinte", "Tinta", "Tinta", "Inchiostro", "Inkt", "Wino", "የብዕር ቀለም", "Khad", "Tawada", "سیاهي", "墨", "インク", "Hibir", "سیاہی", "مس", "سىياھ", "Tàdáwà"}, // ink
+    {"Rose", "Роза", "وردي", "Gül", "Mawar", "Mawar", "گلاب", "رز", "गुलाब", "গোলাপ", "Atirgul", "Раушан", "Роза", "Садбарг", "Qızılgül", "Bägül", "Троянда", "Ruža", "Trëndafili", "Rose", "Rose", "Rosa", "Rosa", "Rosa", "Roos", "Waridi", "ጽጌረዳ", "Warda", "Wardi", "ګلاب", "玫瑰", "ローズ", "Gul", "گلاب", "گلاب", "ئەتىرگۈل", "Rósì"}, // rose
+    {"High contrast", "Контрастная", "تباين عالٍ", "Yüksek kontrast", "Kontras tinggi", "Kontras tinggi", "زیادہ کنٹراسٹ", "کنتراست بالا", "हाई कॉन्ट्रास्ट", "উচ্চ কনট্রাস্ট", "Yuqori kontrast", "Жоғары контраст", "Жогорку контраст", "Тазоди баланд", "Yüksək kontrast", "Ýokary kontrast", "Висококонтрастна", "Visoki kontrast", "Kontrast i lartë", "Contraste élevé", "Hoher Kontrast", "Alto contraste", "Alto contraste", "Contrasto elevato", "Hoog contrast", "Utofautishaji wa juu", "ከፍተኛ ንፅፅር", "Kala-duwanaan sare", "Bambanci mai ƙarfi", "لوړ تضاد", "高对比度", "ハイコントラスト", "Kontrasta bilind", "اُچا کنٹراسٹ", "تيز ڪنٽراسٽ", "كونتراستلىق", "Ìyàtọ̀ gíga"}, // contrast
+};
+
+enum class Side : int
+{
+    Light,
+    Dark,
+    Black,
+};
+
+constexpr int sideCount = 3;
+constexpr const char* sideIds[sideCount] = {
+    "light",
+    "dark",
+    "black",
+};
+
+constexpr QRgb palettes[themeCount][sideCount][colorCount] = {
+    { // air
+        { // light
+            0xff00675a, // accent
+            0xffedf3f1, // bg
+            0xffffffff, // bubble-other
+            0xff142321, // bubble-other-ink
+            0xff142321, // bubble-other-link
+            0xff49605d, // bubble-other-meta
+            0xffeaf0ee, // bubble-other-plate
+            0xffdde3e1, // bubble-other-selected
+            0xffd4eee5, // bubble-own
+            0xff142321, // bubble-own-ink
+            0xff142321, // bubble-own-link
+            0xff49605d, // bubble-own-meta
+            0xffe4f6ef, // bubble-own-plate
+            0xffbdded3, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xffedf3f1, // chat-ground
+            0xffa62426, // danger
+            0xffbf3329, // danger-fill
+            0xfffdebeb, // danger-soft
+            0xfff1f5f4, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff2456d6, // focus
+            0xff142321, // ink
+            0xff49605d, // ink-2
+            0xff4b605d, // ink-3
+            0xff44464b, // ink-badge
+            0xff35383d, // ink-hover
+            0xff525459, // ink-pressed
+            0xffdce7e4, // line
+            0xff738481, // line-strong
+            0xff18743d, // live
+            0xff89bca7, // live-cell
+            0xff0c9569, // live-dot
+            0xff11804b, // live-fill
+            0xffe9f7ee, // live-soft
+            0xff1c222a, // lock-bottom
+            0xff0f1218, // lock-top
+            0xff006c69, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb0f1218, // media-shade
+            0xfff0aa40, // media-transit
+            0xffffffff, // on-accent
+            0xffffffff, // on-ink
+            0xff5a3fb4, // private
+            0xfff0ecfb, // private-soft
+            0xffffffff, // raised
+            0x880c181d, // scrim
+            0xffdff1eb, // selected
+            0xffe0e6e4, // service-plate
+            0x470f1218, // shadow
+            0xfff1f5f4, // sunken
+            0xffffffff, // surface
+            0xff00675a, // switch-on
+            0xff0b6e4f, // tone-1
+            0xff3446a8, // tone-2
+            0xff8b3a7f, // tone-3
+            0xff7f530e, // tone-4
+            0xff0e6b78, // tone-5
+            0xff9b3b2b, // tone-6
+            0xff884100, // transit
+            0xfffff0d4, // transit-soft
+            0xfffff0d4, // transit-tray
+        },
+        { // dark
+            0xff94cbf7, // accent
+            0xff151d26, // bg
+            0xff26333f, // bubble-other
+            0xfff3f6fa, // bubble-other-ink
+            0xfff3f6fa, // bubble-other-link
+            0xffbbcbd7, // bubble-other-meta
+            0xff1a2632, // bubble-other-plate
+            0xff2f4050, // bubble-other-selected
+            0xff244963, // bubble-own
+            0xfff3f6fa, // bubble-own-ink
+            0xfff3f6fa, // bubble-own-link
+            0xffbbcbd7, // bubble-own-meta
+            0xff223a4b, // bubble-own-plate
+            0xff265779, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff151d26, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff492b35, // danger-soft
+            0xff283541, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff3f6fa, // ink
+            0xffbbcbd7, // ink-2
+            0xffb5c8d6, // ink-3
+            0xffb8bbc0, // ink-badge
+            0xffc5c8cd, // ink-hover
+            0xffabafb4, // ink-pressed
+            0xff344452, // line
+            0xff8096aa, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff10301f, // live-soft
+            0xff171c22, // lock-bottom
+            0xff0c0f13, // lock-top
+            0xff79ece0, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff12161b, // on-ink
+            0xffb9a6ff, // private
+            0xff211b38, // private-soft
+            0xff1c252f, // raised
+            0x9903080e, // scrim
+            0xff293f52, // selected
+            0xff222b34, // service-plate
+            0x99000000, // shadow
+            0xff1c222a, // sunken
+            0xff1c252f, // surface
+            0xff42769e, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff46341f, // transit-soft
+            0xff46341f, // transit-tray
+        },
+        { // black
+            0xff94cbf7, // accent
+            0xff000000, // bg
+            0xff0b1722, // bubble-other
+            0xfff3f6fa, // bubble-other-ink
+            0xfff3f6fa, // bubble-other-link
+            0xff7592ad, // bubble-other-meta
+            0xff03080f, // bubble-other-plate
+            0xff182837, // bubble-other-selected
+            0xff244963, // bubble-own
+            0xfff7fafe, // bubble-own-ink
+            0xfff7fafe, // bubble-own-link
+            0xffaad2f0, // bubble-own-meta
+            0xff223a4b, // bubble-own-plate
+            0xff295a7c, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff000000, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff240913, // danger-soft
+            0xff14212c, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff3f6fa, // ink
+            0xffbbcbd7, // ink-2
+            0xffb5c8d6, // ink-3
+            0xffb8bbc0, // ink-badge
+            0xffc5c8cd, // ink-hover
+            0xffabafb4, // ink-pressed
+            0xff0b1a26, // line
+            0xff5a6e81, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff001a0c, // live-soft
+            0xff090e13, // lock-bottom
+            0xff000000, // lock-top
+            0xff79ece0, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff12161b, // on-ink
+            0xffb9a6ff, // private
+            0xff150e2a, // private-soft
+            0xff040a12, // raised
+            0x9903080e, // scrim
+            0xff071c2d, // selected
+            0xff060e16, // service-plate
+            0x99000000, // shadow
+            0xff0c1219, // sunken
+            0xff000000, // surface
+            0xff42769e, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff221201, // transit-soft
+            0xff190c00, // transit-tray
+        },
+    },
+    { // sand
+        { // light
+            0xff4f7356, // accent
+            0xfff7f1e6, // bg
+            0xffffffff, // bubble-other
+            0xff211f1e, // bubble-other-ink
+            0xff2d5035, // bubble-other-link
+            0xff636363, // bubble-other-meta
+            0xffefefef, // bubble-other-plate
+            0xffe2e2e2, // bubble-other-selected
+            0xffe0e9e1, // bubble-own
+            0xff211f1e, // bubble-own-ink
+            0xff24472d, // bubble-own-link
+            0xff4f5f51, // bubble-own-meta
+            0xffecf2ec, // bubble-own-plate
+            0xffcdd8ce, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xfff7f1e6, // chat-ground
+            0xffa62426, // danger
+            0xffbf3329, // danger-fill
+            0xfffdebeb, // danger-soft
+            0xfffaf3e8, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff2456d6, // focus
+            0xff211f1e, // ink
+            0xff5d5a56, // ink-2
+            0xff5d5b57, // ink-3
+            0xff474644, // ink-badge
+            0xff393836, // ink-hover
+            0xff555452, // ink-pressed
+            0xffe9e3db, // line
+            0xff837f78, // line-strong
+            0xff18743d, // live
+            0xff89bca7, // live-cell
+            0xff0c9569, // live-dot
+            0xff11804b, // live-fill
+            0xffe9f7ee, // live-soft
+            0xff24211d, // lock-bottom
+            0xff14120e, // lock-top
+            0xff40704a, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb0f1218, // media-shade
+            0xfff0aa40, // media-transit
+            0xffffffff, // on-accent
+            0xffffffff, // on-ink
+            0xff5a3fb4, // private
+            0xfff0ecfb, // private-soft
+            0xffffffff, // raised
+            0x880c181d, // scrim
+            0xfff2ebe1, // selected
+            0xffeae4d9, // service-plate
+            0x470f1218, // shadow
+            0xfffaf3e8, // sunken
+            0xffffffff, // surface
+            0xff5a7f61, // switch-on
+            0xff0b6e4f, // tone-1
+            0xff3446a8, // tone-2
+            0xff8b3a7f, // tone-3
+            0xff7f530e, // tone-4
+            0xff0e6b78, // tone-5
+            0xff9b3b2b, // tone-6
+            0xff884100, // transit
+            0xfffff0d4, // transit-soft
+            0xfffff0d4, // transit-tray
+        },
+        { // dark
+            0xff86b48c, // accent
+            0xff221b12, // bg
+            0xff36312b, // bubble-other
+            0xfff8f5f2, // bubble-other-ink
+            0xffaeddb4, // bubble-other-link
+            0xffb5a897, // bubble-other-meta
+            0xff272420, // bubble-other-plate
+            0xff433d35, // bubble-other-selected
+            0xff39463b, // bubble-own
+            0xfff8f5f2, // bubble-own-ink
+            0xffd7ffdb, // bubble-own-link
+            0xffafd2b5, // bubble-own-meta
+            0xff2e362f, // bubble-own-plate
+            0xff465749, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff221b12, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff492b35, // danger-soft
+            0xff3a3228, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff8f5f2, // ink
+            0xffccc8c2, // ink-2
+            0xffc9c4bf, // ink-3
+            0xffbdbab7, // ink-badge
+            0xffcac7c4, // ink-hover
+            0xffb1aeab, // ink-pressed
+            0xff484139, // line
+            0xff99928a, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff10301f, // live-soft
+            0xff1f1b17, // lock-bottom
+            0xff120e0a, // lock-top
+            0xff88b98f, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff171513, // on-ink
+            0xffb9a6ff, // private
+            0xff211b38, // private-soft
+            0xff28231e, // raised
+            0x9903080e, // scrim
+            0xff443b31, // selected
+            0xff31281f, // service-plate
+            0x99000000, // shadow
+            0xff282017, // sunken
+            0xff28231e, // surface
+            0xff54805b, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff46341f, // transit-soft
+            0xff46341f, // transit-tray
+        },
+        { // black
+            0xff86b48c, // accent
+            0xff000000, // bg
+            0xff1a1510, // bubble-other
+            0xfff8f5f2, // bubble-other-ink
+            0xff8dbc93, // bubble-other-link
+            0xff9b8c7e, // bubble-other-meta
+            0xff090704, // bubble-other-plate
+            0xff2c251e, // bubble-other-selected
+            0xff1e2a1f, // bubble-own
+            0xfff8f5f2, // bubble-own-ink
+            0xffa2d2a8, // bubble-own-link
+            0xff88aa8b, // bubble-own-meta
+            0xff141c15, // bubble-own-plate
+            0xff2a3a2c, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff000000, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff240913, // danger-soft
+            0xff251e14, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff8f5f2, // ink
+            0xffccc8c2, // ink-2
+            0xffc9c4bf, // ink-3
+            0xffbdbab7, // ink-badge
+            0xffcac7c4, // ink-hover
+            0xffb1aeab, // ink-pressed
+            0xff1d1710, // line
+            0xff716b63, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff001a0c, // live-soft
+            0xff100d09, // lock-bottom
+            0xff000000, // lock-top
+            0xff88b98f, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff171513, // on-ink
+            0xffb9a6ff, // private
+            0xff150e2a, // private-soft
+            0xff0c0805, // raised
+            0x9903080e, // scrim
+            0xff211910, // selected
+            0xff130b05, // service-plate
+            0x99000000, // shadow
+            0xff171008, // sunken
+            0xff000000, // surface
+            0xff54805b, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff221201, // transit-soft
+            0xff190c00, // transit-tray
+        },
+    },
+    { // emerald
+        { // light
+            0xff007961, // accent
+            0xffecf4f0, // bg
+            0xffffffff, // bubble-other
+            0xff1f201f, // bubble-other-ink
+            0xff005241, // bubble-other-link
+            0xff636363, // bubble-other-meta
+            0xffefefef, // bubble-other-plate
+            0xffe2e2e2, // bubble-other-selected
+            0xffd7ece4, // bubble-own
+            0xff1f201f, // bubble-own-ink
+            0xff004a3b, // bubble-own-link
+            0xff376354, // bubble-own-meta
+            0xffe6f4ef, // bubble-own-plate
+            0xffc1dbd2, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xffecf4f0, // chat-ground
+            0xffa62426, // danger
+            0xffbf3329, // danger-fill
+            0xfffdebeb, // danger-soft
+            0xffeef6f2, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff2456d6, // focus
+            0xff1f201f, // ink
+            0xff585b5a, // ink-2
+            0xff595c5a, // ink-3
+            0xff454646, // ink-badge
+            0xff373837, // ink-hover
+            0xff535454, // ink-pressed
+            0xffe0e6e3, // line
+            0xff7c817f, // line-strong
+            0xff18743d, // live
+            0xff89bca7, // live-cell
+            0xff0c9569, // live-dot
+            0xff11804b, // live-fill
+            0xffe9f7ee, // live-soft
+            0xff1f2221, // lock-bottom
+            0xff101311, // lock-top
+            0xff00755d, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb0f1218, // media-shade
+            0xfff0aa40, // media-transit
+            0xffffffff, // on-accent
+            0xffffffff, // on-ink
+            0xff5a3fb4, // private
+            0xfff0ecfb, // private-soft
+            0xffffffff, // raised
+            0x880c181d, // scrim
+            0xffe6eeea, // selected
+            0xffdfe7e3, // service-plate
+            0x470f1218, // shadow
+            0xffeef6f2, // sunken
+            0xffffffff, // surface
+            0xff007961, // switch-on
+            0xff0b6e4f, // tone-1
+            0xff3446a8, // tone-2
+            0xff8b3a7f, // tone-3
+            0xff7f530e, // tone-4
+            0xff0e6b78, // tone-5
+            0xff9b3b2b, // tone-6
+            0xff884100, // transit
+            0xfffff0d4, // transit-soft
+            0xfffff0d4, // transit-tray
+        },
+        { // dark
+            0xff33bd9b, // accent
+            0xff0f201a, // bg
+            0xff2a3430, // bubble-other
+            0xfff2f7f5, // bubble-other-ink
+            0xff69e9c5, // bubble-other-link
+            0xff96b2a6, // bubble-other-meta
+            0xff202724, // bubble-other-plate
+            0xff35423d, // bubble-other-selected
+            0xff284a40, // bubble-own
+            0xfff2f7f5, // bubble-own-ink
+            0xffd8fff1, // bubble-own-link
+            0xffa0d6c4, // bubble-own-meta
+            0xff233932, // bubble-own-plate
+            0xff2f5c4f, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff0f201a, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff492b35, // danger-soft
+            0xff263831, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff2f7f5, // ink
+            0xffc2cbc7, // ink-2
+            0xffbec7c3, // ink-3
+            0xffb7bcba, // ink-badge
+            0xffc4c9c7, // ink-hover
+            0xffabb0ae, // ink-pressed
+            0xff384640, // line
+            0xff899791, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff10301f, // live-soft
+            0xff161e1a, // lock-bottom
+            0xff09110e, // lock-top
+            0xff3ec4a2, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff131715, // on-ink
+            0xffb9a6ff, // private
+            0xff211b38, // private-soft
+            0xff1d2723, // raised
+            0x9903080e, // scrim
+            0xff2f413a, // selected
+            0xff1d2e27, // service-plate
+            0x99000000, // shadow
+            0xff15261f, // sunken
+            0xff1d2723, // surface
+            0xff00866b, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff46341f, // transit-soft
+            0xff46341f, // transit-tray
+        },
+        { // black
+            0xff00a786, // accent
+            0xff000000, // bg
+            0xff0f1815, // bubble-other
+            0xfff2f7f5, // bubble-other-ink
+            0xff41c7a4, // bubble-other-link
+            0xff7c968d, // bubble-other-meta
+            0xff040807, // bubble-other-plate
+            0xff1d2a25, // bubble-other-selected
+            0xff0a2d24, // bubble-own
+            0xfff2f7f5, // bubble-own-ink
+            0xff5bdcb9, // bubble-own-link
+            0xff7fab9d, // bubble-own-meta
+            0xff081e18, // bubble-own-plate
+            0xff0f3e32, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff000000, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff240913, // danger-soft
+            0xff12231d, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff2f7f5, // ink
+            0xffc2cbc7, // ink-2
+            0xffbec7c3, // ink-3
+            0xffb7bcba, // ink-badge
+            0xffc4c9c7, // ink-hover
+            0xffabb0ae, // ink-pressed
+            0xff0f1b16, // line
+            0xff626f6a, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff001a0c, // live-soft
+            0xff080f0c, // lock-bottom
+            0xff000000, // lock-top
+            0xff3ec4a2, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff131715, // on-ink
+            0xffb9a6ff, // private
+            0xff150e2a, // private-soft
+            0xff040b08, // raised
+            0x9903080e, // scrim
+            0xff0e1f18, // selected
+            0xff03110b, // service-plate
+            0x99000000, // shadow
+            0xff05150f, // sunken
+            0xff000000, // surface
+            0xff00866b, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff221201, // transit-soft
+            0xff190c00, // transit-tray
+        },
+    },
+    { // ink
+        { // light
+            0xff17699a, // accent
+            0xffecf2f8, // bg
+            0xffffffff, // bubble-other
+            0xff1f2021, // bubble-other-ink
+            0xff004c74, // bubble-other-link
+            0xff626262, // bubble-other-meta
+            0xffeeeeee, // bubble-other-plate
+            0xffe1e1e1, // bubble-other-selected
+            0xffcfe2f3, // bubble-own
+            0xff1f2021, // bubble-own-ink
+            0xff003f61, // bubble-own-link
+            0xff3e5970, // bubble-own-meta
+            0xffdeebf7, // bubble-own-plate
+            0xffb9d1e6, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xffecf2f8, // chat-ground
+            0xffa62426, // danger
+            0xffbf3329, // danger-fill
+            0xfffdebeb, // danger-soft
+            0xffeff5fb, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff2456d6, // focus
+            0xff1f2021, // ink
+            0xff595b5d, // ink-2
+            0xff595b5d, // ink-3
+            0xff454647, // ink-badge
+            0xff373839, // ink-hover
+            0xff535455, // ink-pressed
+            0xffe0e5e9, // line
+            0xff7c8084, // line-strong
+            0xff18743d, // live
+            0xff89bca7, // live-cell
+            0xff0c9569, // live-dot
+            0xff11804b, // live-fill
+            0xffe9f7ee, // live-soft
+            0xff202224, // lock-bottom
+            0xff101214, // lock-top
+            0xff18699a, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb0f1218, // media-shade
+            0xfff0aa40, // media-transit
+            0xffffffff, // on-accent
+            0xffffffff, // on-ink
+            0xff5a3fb4, // private
+            0xfff0ecfb, // private-soft
+            0xffffffff, // raised
+            0x880c181d, // scrim
+            0xffe7edf3, // selected
+            0xffdfe5eb, // service-plate
+            0x470f1218, // shadow
+            0xffeff5fb, // sunken
+            0xffffffff, // surface
+            0xff17699a, // switch-on
+            0xff0b6e4f, // tone-1
+            0xff3446a8, // tone-2
+            0xff8b3a7f, // tone-3
+            0xff7f530e, // tone-4
+            0xff0e6b78, // tone-5
+            0xff9b3b2b, // tone-6
+            0xff884100, // transit
+            0xfffff0d4, // transit-soft
+            0xfffff0d4, // transit-tray
+        },
+        { // dark
+            0xff5dacf7, // accent
+            0xff111d2d, // bg
+            0xff2b323d, // bubble-other
+            0xfff2f6fc, // bubble-other-ink
+            0xffaed6ff, // bubble-other-link
+            0xff99acc9, // bubble-other-meta
+            0xff20252c, // bubble-other-plate
+            0xff363f4d, // bubble-other-selected
+            0xff2e445b, // bubble-own
+            0xfff2f6fc, // bubble-own-ink
+            0xffecf5ff, // bubble-own-link
+            0xffabcbee, // bubble-own-meta
+            0xff273545, // bubble-own-plate
+            0xff385572, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff111d2d, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff492b35, // danger-soft
+            0xff283446, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff2f6fc, // ink
+            0xffc2c9d3, // ink-2
+            0xffbfc6d0, // ink-3
+            0xffb7bbc1, // ink-badge
+            0xffc4c8ce, // ink-hover
+            0xffabafb4, // ink-pressed
+            0xff394352, // line
+            0xff8a94a3, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff10301f, // live-soft
+            0xff161c24, // lock-bottom
+            0xff0a0f17, // lock-top
+            0xff65b0f9, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff13161a, // on-ink
+            0xffb9a6ff, // private
+            0xff211b38, // private-soft
+            0xff1e252f, // raised
+            0x9903080e, // scrim
+            0xff313d50, // selected
+            0xff1f2a3c, // service-plate
+            0x99000000, // shadow
+            0xff172233, // sunken
+            0xff1e252f, // surface
+            0xff287ac1, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff46341f, // transit-soft
+            0xff46341f, // transit-tray
+        },
+        { // black
+            0xff4594dd, // accent
+            0xff000000, // bg
+            0xff101620, // bubble-other
+            0xfff2f6fc, // bubble-other-ink
+            0xff6eb8ff, // bubble-other-link
+            0xff7e90ae, // bubble-other-meta
+            0xff05070e, // bubble-other-plate
+            0xff1f2734, // bubble-other-selected
+            0xff13283c, // bubble-own
+            0xfff2f6fc, // bubble-own-ink
+            0xff93c9ff, // bubble-own-link
+            0xff82a3c3, // bubble-own-meta
+            0xff0d1b28, // bubble-own-plate
+            0xff1c3752, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff000000, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff240913, // danger-soft
+            0xff142030, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff2f6fc, // ink
+            0xffc2c9d3, // ink-2
+            0xffbfc6d0, // ink-3
+            0xffb7bbc1, // ink-badge
+            0xffc4c8ce, // ink-hover
+            0xffabafb4, // ink-pressed
+            0xff101926, // line
+            0xff636c7b, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff001a0c, // live-soft
+            0xff080e15, // lock-bottom
+            0xff000000, // lock-top
+            0xff65b0f9, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff13161a, // on-ink
+            0xffb9a6ff, // private
+            0xff150e2a, // private-soft
+            0xff050912, // raised
+            0x9903080e, // scrim
+            0xff101b2c, // selected
+            0xff050d1d, // service-plate
+            0x99000000, // shadow
+            0xff081221, // sunken
+            0xff000000, // surface
+            0xff287ac1, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff221201, // transit-soft
+            0xff190c00, // transit-tray
+        },
+    },
+    { // rose
+        { // light
+            0xffa94a71, // accent
+            0xfff6eff3, // bg
+            0xffffffff, // bubble-other
+            0xff201f20, // bubble-other-ink
+            0xff7f244d, // bubble-other-link
+            0xff626262, // bubble-other-meta
+            0xffeeeeee, // bubble-other-plate
+            0xffe1e1e1, // bubble-other-selected
+            0xfff1d6e5, // bubble-own
+            0xff201f20, // bubble-own-ink
+            0xff6f123f, // bubble-own-link
+            0xff6f495f, // bubble-own-meta
+            0xfff6e2ed, // bubble-own-plate
+            0xffe3c2d5, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xfff6eff3, // chat-ground
+            0xffa62426, // danger
+            0xffbf3329, // danger-fill
+            0xfffdebeb, // danger-soft
+            0xfff8f2f5, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff2456d6, // focus
+            0xff201f20, // ink
+            0xff5c5a5b, // ink-2
+            0xff5d5a5b, // ink-3
+            0xff474646, // ink-badge
+            0xff393738, // ink-hover
+            0xff555454, // ink-pressed
+            0xffe7e2e5, // line
+            0xff827e80, // line-strong
+            0xff18743d, // live
+            0xff89bca7, // live-cell
+            0xff0c9569, // live-dot
+            0xff11804b, // live-fill
+            0xffe9f7ee, // live-soft
+            0xff232122, // lock-bottom
+            0xff131112, // lock-top
+            0xff9a3e64, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb0f1218, // media-shade
+            0xfff0aa40, // media-transit
+            0xffffffff, // on-accent
+            0xffffffff, // on-ink
+            0xff5a3fb4, // private
+            0xfff0ecfb, // private-soft
+            0xffffffff, // raised
+            0x880c181d, // scrim
+            0xfff0eaed, // selected
+            0xffe9e2e6, // service-plate
+            0x470f1218, // shadow
+            0xfff8f2f5, // sunken
+            0xffffffff, // surface
+            0xffb4547a, // switch-on
+            0xff0b6e4f, // tone-1
+            0xff3446a8, // tone-2
+            0xff8b3a7f, // tone-3
+            0xff7f530e, // tone-4
+            0xff0e6b78, // tone-5
+            0xff9b3b2b, // tone-6
+            0xff884100, // transit
+            0xfffff0d4, // transit-soft
+            0xfffff0d4, // transit-tray
+        },
+        { // dark
+            0xffe58bad, // accent
+            0xff23191d, // bg
+            0xff362f32, // bubble-other
+            0xfff8f5f6, // bubble-other-ink
+            0xffffbfd5, // bubble-other-link
+            0xffb8a5ad, // bubble-other-meta
+            0xff282325, // bubble-other-plate
+            0xff443b3f, // bubble-other-selected
+            0xff543943, // bubble-own
+            0xfff8f5f6, // bubble-own-ink
+            0xffffeaf1, // bubble-own-link
+            0xffe7b7c7, // bubble-own-meta
+            0xff402e34, // bubble-own-plate
+            0xff694653, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff23191d, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff492b35, // danger-soft
+            0xff3b3035, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff8f5f6, // ink
+            0xffcdc6c9, // ink-2
+            0xffc9c3c6, // ink-3
+            0xffbdbabb, // ink-badge
+            0xffcac7c8, // ink-hover
+            0xffb1adaf, // ink-pressed
+            0xff483f43, // line
+            0xff9a9094, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff10301f, // live-soft
+            0xff1f1a1c, // lock-bottom
+            0xff120d0f, // lock-top
+            0xffe58bad, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff171516, // on-ink
+            0xffb9a6ff, // private
+            0xff211b38, // private-soft
+            0xff282225, // raised
+            0x9903080e, // scrim
+            0xff44393e, // selected
+            0xff31262b, // service-plate
+            0x99000000, // shadow
+            0xff281e23, // sunken
+            0xff282225, // surface
+            0xffaf5b7d, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff46341f, // transit-soft
+            0xff46341f, // transit-tray
+        },
+        { // black
+            0xffd27a9c, // accent
+            0xff000000, // bg
+            0xff1a1417, // bubble-other
+            0xfff8f5f6, // bubble-other-ink
+            0xfff196b9, // bubble-other-link
+            0xff9d8b94, // bubble-other-meta
+            0xff0a0608, // bubble-other-plate
+            0xff2c2428, // bubble-other-selected
+            0xff361e27, // bubble-own
+            0xfff8f5f6, // bubble-own-ink
+            0xffffaac9, // bubble-own-link
+            0xffbf91a0, // bubble-own-meta
+            0xff24141a, // bubble-own-plate
+            0xff4a2a36, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff000000, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff240913, // danger-soft
+            0xff261c21, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff8f5f6, // ink
+            0xffcdc6c9, // ink-2
+            0xffc9c3c6, // ink-3
+            0xffbdbabb, // ink-badge
+            0xffcac7c8, // ink-hover
+            0xffb1adaf, // ink-pressed
+            0xff1d1619, // line
+            0xff72696d, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff001a0c, // live-soft
+            0xff100c0e, // lock-bottom
+            0xff000000, // lock-top
+            0xffe58bad, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff171516, // on-ink
+            0xffb9a6ff, // private
+            0xff150e2a, // private-soft
+            0xff0c080a, // raised
+            0x9903080e, // scrim
+            0xff21171c, // selected
+            0xff130a0e, // service-plate
+            0x99000000, // shadow
+            0xff180e13, // sunken
+            0xff000000, // surface
+            0xffaf5b7d, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff221201, // transit-soft
+            0xff190c00, // transit-tray
+        },
+    },
+    { // contrast
+        { // light
+            0xff0b5c8a, // accent
+            0xfff1f1f1, // bg
+            0xffffffff, // bubble-other
+            0xff202020, // bubble-other-ink
+            0xff00527d, // bubble-other-link
+            0xff696969, // bubble-other-meta
+            0xffffffff, // bubble-other-plate
+            0xffededed, // bubble-other-selected
+            0xffcde2f2, // bubble-own
+            0xff202020, // bubble-own-ink
+            0xff003f61, // bubble-own-link
+            0xff3a5a71, // bubble-own-meta
+            0xffdcebf6, // bubble-own-plate
+            0xffb7d1e5, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xffe6e8ec, // chat-ground
+            0xffa62426, // danger
+            0xffbf3329, // danger-fill
+            0xfffdebeb, // danger-soft
+            0xfff4f4f4, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff2456d6, // focus
+            0xff202020, // ink
+            0xff5a5a5a, // ink-2
+            0xff5b5b5b, // ink-3
+            0xff464646, // ink-badge
+            0xff383838, // ink-hover
+            0xff545454, // ink-pressed
+            0xffe4e4e4, // line
+            0xff808080, // line-strong
+            0xff18743d, // live
+            0xff89bca7, // live-cell
+            0xff0c9569, // live-dot
+            0xff11804b, // live-fill
+            0xffe9f7ee, // live-soft
+            0xff212121, // lock-bottom
+            0xff121212, // lock-top
+            0xff1f6998, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb0f1218, // media-shade
+            0xfff0aa40, // media-transit
+            0xffffffff, // on-accent
+            0xffffffff, // on-ink
+            0xff5a3fb4, // private
+            0xfff0ecfb, // private-soft
+            0xffffffff, // raised
+            0x880c181d, // scrim
+            0xffececec, // selected
+            0xffe4e4e4, // service-plate
+            0x470f1218, // shadow
+            0xfff4f4f4, // sunken
+            0xffffffff, // surface
+            0xff0b5c8a, // switch-on
+            0xff0b6e4f, // tone-1
+            0xff3446a8, // tone-2
+            0xff8b3a7f, // tone-3
+            0xff7f530e, // tone-4
+            0xff0e6b78, // tone-5
+            0xff9b3b2b, // tone-6
+            0xff884100, // transit
+            0xfffff0d4, // transit-soft
+            0xfffff0d4, // transit-tray
+        },
+        { // dark
+            0xff6fb7e8, // accent
+            0xff1c1c1c, // bg
+            0xff20242a, // bubble-other
+            0xfff6f6f6, // bubble-other-ink
+            0xff9cd6ff, // bubble-other-link
+            0xff9da9ba, // bubble-other-meta
+            0xff14171b, // bubble-other-plate
+            0xff2e333b, // bubble-other-selected
+            0xff123a55, // bubble-own
+            0xfff6f6f6, // bubble-own-ink
+            0xffc0e5ff, // bubble-own-link
+            0xff96bcdb, // bubble-own-meta
+            0xff122b3d, // bubble-own-plate
+            0xff144b6e, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff000000, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff492b35, // danger-soft
+            0xff333333, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff6f6f6, // ink
+            0xffc8c8c8, // ink-2
+            0xffc5c5c5, // ink-3
+            0xffbbbbbb, // ink-badge
+            0xffc8c8c8, // ink-hover
+            0xffaeaeae, // ink-pressed
+            0xff424242, // line
+            0xff939393, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff10301f, // live-soft
+            0xff1b1b1b, // lock-bottom
+            0xff0f0f0f, // lock-top
+            0xff6bb3e4, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff161616, // on-ink
+            0xffb9a6ff, // private
+            0xff211b38, // private-soft
+            0xff242424, // raised
+            0x9903080e, // scrim
+            0xff3c3c3c, // selected
+            0xff2a2a2a, // service-plate
+            0x99000000, // shadow
+            0xff212121, // sunken
+            0xff242424, // surface
+            0xff337dab, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff46341f, // transit-soft
+            0xff46341f, // transit-tray
+        },
+        { // black
+            0xff6fb7e8, // accent
+            0xff000000, // bg
+            0xff20242a, // bubble-other
+            0xfff6f6f6, // bubble-other-ink
+            0xff81c9fb, // bubble-other-link
+            0xff929dae, // bubble-other-meta
+            0xff14171b, // bubble-other-plate
+            0xff2e333b, // bubble-other-selected
+            0xff123a55, // bubble-own
+            0xfff6f6f6, // bubble-own-ink
+            0xffc0e5ff, // bubble-own-link
+            0xff96bcdb, // bubble-own-meta
+            0xff122b3d, // bubble-own-plate
+            0xff144b6e, // bubble-own-selected
+            0xff293846, // call-control
+            0xffeaf6fc, // call-control-on
+            0xff101820, // call-ground
+            0xfff6f9fd, // call-ink
+            0xffd6e2f1, // call-ink-2
+            0xffa5ecd2, // call-link
+            0xff9cdbcc, // call-mark
+            0xff99cdf7, // call-speaking
+            0xff23313d, // call-tile
+            0xff000000, // chat-ground
+            0xffffadaa, // danger
+            0xffb8352b, // danger-fill
+            0xff240913, // danger-soft
+            0xff1f1f1f, // field-fill
+            0xff000000, // fixed-black
+            0xffffffff, // fixed-white
+            0xff86a8ff, // focus
+            0xfff6f6f6, // ink
+            0xffc8c8c8, // ink-2
+            0xffc5c5c5, // ink-3
+            0xffbbbbbb, // ink-badge
+            0xffc8c8c8, // ink-hover
+            0xffaeaeae, // ink-pressed
+            0xff181818, // line
+            0xff6c6c6c, // line-strong
+            0xff71e499, // live
+            0xff2c7052, // live-cell
+            0xff65cfad, // live-dot
+            0xff15784a, // live-fill
+            0xff001a0c, // live-soft
+            0xff0d0d0d, // lock-bottom
+            0xff000000, // lock-top
+            0xff6bb3e4, // mark-seen
+            0x33ffffff, // media-control
+            0xffff8b7e, // media-danger
+            0xffc9d6db, // media-ink-2
+            0xff10b98f, // media-seen
+            0xeb05070a, // media-shade
+            0xfff0aa40, // media-transit
+            0xff12212b, // on-accent
+            0xff161616, // on-ink
+            0xffb9a6ff, // private
+            0xff150e2a, // private-soft
+            0xff090909, // raised
+            0x9903080e, // scrim
+            0xff1b1b1b, // selected
+            0xff0d0d0d, // service-plate
+            0x99000000, // shadow
+            0xff121212, // sunken
+            0xff000000, // surface
+            0xff337dab, // switch-on
+            0xff5ccf9e, // tone-1
+            0xff9aa7f5, // tone-2
+            0xffdf98d3, // tone-3
+            0xffe0b36a, // tone-4
+            0xff6dccd8, // tone-5
+            0xffef9a86, // tone-6
+            0xffffca80, // transit
+            0xff221201, // transit-soft
+            0xff190c00, // transit-tray
+        },
+    },
+};
+
+struct LegacyColor
+{
+    const char* name;
+    Color color;
+};
+
+constexpr int legacyColorCount = 19;
+constexpr LegacyColor legacyColors[legacyColorCount] = {
+    {"transferGood", Color::Live},
+    {"transferWait", Color::Transit},
+    {"transferBad", Color::Danger},
+    {"transferMiddle", Color::LineStrong},
+    {"mainText", Color::Ink},
+    {"nameActive", Color::Ink},
+    {"statusActive", Color::Live},
+    {"groundExtra", Color::Ink3},
+    {"groundBase", Color::Surface},
+    {"orange", Color::Transit},
+    {"yellow", Color::TransitSoft},
+    {"themeDark", Color::Raised},
+    {"themeMediumDark", Color::Sunken},
+    {"themeMedium", Color::Sunken},
+    {"themeLight", Color::Selected},
+    {"action", Color::Ink},
+    {"link", Color::Ink},
+    {"searchHighlighted", Color::Transit},
+    {"selectText", Color::Selected},
+};
+
+// The derivation of a palette on the device (task 16, stage 2b, part 3): the constants of tokens.json "derive",
+// the contrast and separation rules and the seeds of the authored themes, which the port of
+// tools/appearance/derive.py (Air::Derive) reads, and the swatches of Your colours.
+namespace Derive {
+constexpr double step = 0.004;
+constexpr int rounds = 3;
+constexpr int fittedCount = 20;
+constexpr Color fitted[fittedCount] = {Color::Ink, Color::Ink2, Color::Ink3, Color::OnInk, Color::SwitchOn, Color::Live, Color::Transit, Color::Danger, Color::Private, Color::Focus, Color::Tone1, Color::Tone2, Color::Tone3, Color::Tone4, Color::Tone5, Color::Tone6, Color::MarkSeen, Color::Accent, Color::OnAccent, Color::LiveDot};
+
+/** A colour and a number of it: a weight of the neutral tint, a lightness of the black side. */
+struct Amount
+{
+    Color color;
+    double value;
+};
+constexpr int neutralWeightCount = 22;
+constexpr Amount neutralWeight[neutralWeightCount] = {
+    {Color::Bg, 1},
+    {Color::Surface, 0.6},
+    {Color::Raised, 0.6},
+    {Color::Sunken, 1},
+    {Color::FieldFill, 1},
+    {Color::Selected, 1},
+    {Color::Line, 0.8},
+    {Color::LineStrong, 0.7},
+    {Color::ServicePlate, 1},
+    {Color::BubbleOther, 0.6},
+    {Color::BubbleOtherPlate, 1},
+    {Color::BubbleOtherSelected, 1},
+    {Color::Ink, 0.25},
+    {Color::Ink2, 0.45},
+    {Color::Ink3, 0.45},
+    {Color::OnInk, 0.25},
+    {Color::SwitchOn, 0.3},
+    {Color::InkHover, 0.25},
+    {Color::InkPressed, 0.25},
+    {Color::InkBadge, 0.25},
+    {Color::LockTop, 0.5},
+    {Color::LockBottom, 0.5},
+};
+constexpr int blackLightnessCount = 19;
+constexpr Amount blackLightness[blackLightnessCount] = {
+    {Color::Bg, 0},
+    {Color::Surface, 0},
+    {Color::Raised, 0.14},
+    {Color::Sunken, 0.18},
+    {Color::FieldFill, 0.24},
+    {Color::Selected, 0.22},
+    {Color::Line, 0.21},
+    {Color::LineStrong, 0.53},
+    {Color::ServicePlate, 0.16},
+    {Color::BubbleOther, 0.2},
+    {Color::BubbleOtherPlate, 0.13},
+    {Color::BubbleOtherSelected, 0.27},
+    {Color::LockTop, 0},
+    {Color::LockBottom, 0.16},
+    {Color::TransitTray, 0.17},
+    {Color::LiveSoft, 0.19},
+    {Color::TransitSoft, 0.2},
+    {Color::DangerSoft, 0.19},
+    {Color::PrivateSoft, 0.19},
+};
+
+/** The own bubble a theme's accent makes on a side (light, dark, black): its lightness and chroma.
+ * The chroma is the accent's times chroma, within low and high. */
+struct OwnBubble
+{
+    double lightness;
+    double chroma;
+    double low;
+    double high;
+};
+constexpr OwnBubble ownBubble[sideCount] = {
+    {0.925, 0.24, 0.015, 0.045}, // light
+    {0.38, 0.35, 0.015, 0.065}, // dark
+    {0.27, 0.35, 0.015, 0.065}, // black
+};
+constexpr double seenLightness[2] = {0.5, 0.74}; // light, dark
+constexpr double seenChromaLow = 0.08;
+constexpr double seenChromaHigh = 0.13;
+constexpr double plateOnLight = 0.03;
+constexpr double plateOnDark = -0.055;
+constexpr double plateChroma = 0.7;
+constexpr double selectedOnLight = -0.055;
+constexpr double selectedOnDark = 0.06;
+constexpr double selectedChroma = 1.25;
+constexpr double bubbleInk = 7;
+constexpr double bubbleLink = 7;
+constexpr double metaTarget = 4.6;
+constexpr double metaChroma = 2.2;
+constexpr double metaChromaLow = 0.012;
+constexpr double metaChromaHigh = 0.06;
+constexpr int switchGroundCount = 4;
+constexpr Color switchGrounds[switchGroundCount] = {Color::Bg, Color::Surface, Color::Raised, Color::Sunken};
+constexpr double switchMin = 3;
+constexpr Color switchKnob = Color::FixedWhite;
+constexpr double switchKnobMin = 4.5;
+constexpr int fixLightnessSteps = 250;
+constexpr int fixHueSteps = 180;
+
+/** A contrast rule (tokens.json "contrast" and derive.contrast): fg at min or more on every ground. */
+constexpr int ruleGroundMax = 7;
+struct Rule
+{
+    Color fg;
+    int groundCount;
+    Color grounds[ruleGroundMax];
+    double min;
+};
+constexpr int ruleCount = 63;
+constexpr Rule rules[ruleCount] = {
+    {Color::Ink, 6, {Color::Bg, Color::Surface, Color::Raised, Color::Sunken, Color::FieldFill, Color::Selected}, 7},
+    {Color::Ink2, 6, {Color::Bg, Color::Surface, Color::Raised, Color::Sunken, Color::FieldFill, Color::Selected}, 4.5},
+    {Color::Ink3, 6, {Color::Bg, Color::Surface, Color::Raised, Color::Sunken, Color::FieldFill, Color::Selected}, 4.5},
+    {Color::OnInk, 1, {Color::Ink}, 7},
+    {Color::OnInk, 3, {Color::InkHover, Color::InkPressed, Color::InkBadge}, 4.5},
+    {Color::OnAccent, 1, {Color::Accent}, 4.5},
+    {Color::Ink, 1, {Color::TransitTray}, 7},
+    {Color::Ink2, 1, {Color::TransitTray}, 4.5},
+    {Color::Ink3, 1, {Color::TransitTray}, 4.5},
+    {Color::Transit, 1, {Color::TransitTray}, 4.5},
+    {Color::Live, 4, {Color::Bg, Color::Surface, Color::Raised, Color::LiveSoft}, 4.5},
+    {Color::Live, 1, {Color::Selected}, 3},
+    {Color::LiveDot, 5, {Color::Bg, Color::Surface, Color::Raised, Color::Sunken, Color::Selected}, 3},
+    {Color::Transit, 4, {Color::Bg, Color::Surface, Color::Raised, Color::TransitSoft}, 4.5},
+    {Color::Danger, 4, {Color::Bg, Color::Surface, Color::Raised, Color::DangerSoft}, 4.5},
+    {Color::Ink, 1, {Color::DangerSoft}, 7},
+    {Color::Ink2, 1, {Color::DangerSoft}, 4.5},
+    {Color::Private, 4, {Color::Bg, Color::Surface, Color::Raised, Color::PrivateSoft}, 4.5},
+    {Color::Ink, 1, {Color::PrivateSoft}, 7},
+    {Color::Ink2, 1, {Color::PrivateSoft}, 4.5},
+    {Color::Ink3, 1, {Color::PrivateSoft}, 4.5},
+    {Color::Focus, 3, {Color::Bg, Color::Surface, Color::Raised}, 3},
+    {Color::LineStrong, 7, {Color::Bg, Color::Surface, Color::Raised, Color::Sunken, Color::FieldFill, Color::Selected, Color::ServicePlate}, 3},
+    {Color::Tone1, 3, {Color::Surface, Color::Raised, Color::Sunken}, 4.5},
+    {Color::Tone2, 3, {Color::Surface, Color::Raised, Color::Sunken}, 4.5},
+    {Color::Tone3, 3, {Color::Surface, Color::Raised, Color::Sunken}, 4.5},
+    {Color::Tone4, 3, {Color::Surface, Color::Raised, Color::Sunken}, 4.5},
+    {Color::Tone5, 3, {Color::Surface, Color::Raised, Color::Sunken}, 4.5},
+    {Color::Tone6, 3, {Color::Surface, Color::Raised, Color::Sunken}, 4.5},
+    {Color::BubbleOwnInk, 3, {Color::BubbleOwn, Color::BubbleOwnPlate, Color::BubbleOwnSelected}, 7},
+    {Color::BubbleOwnMeta, 3, {Color::BubbleOwn, Color::BubbleOwnPlate, Color::BubbleOwnSelected}, 4.5},
+    {Color::BubbleOwnLink, 3, {Color::BubbleOwn, Color::BubbleOwnPlate, Color::BubbleOwnSelected}, 4.5},
+    {Color::BubbleOtherInk, 5, {Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft}, 7},
+    {Color::BubbleOtherMeta, 5, {Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft}, 4.5},
+    {Color::BubbleOtherLink, 5, {Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft}, 4.5},
+    {Color::Tone1, 7, {Color::BubbleOwnPlate, Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft, Color::ServicePlate}, 4.5},
+    {Color::Tone2, 7, {Color::BubbleOwnPlate, Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft, Color::ServicePlate}, 4.5},
+    {Color::Tone3, 7, {Color::BubbleOwnPlate, Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft, Color::ServicePlate}, 4.5},
+    {Color::Tone4, 7, {Color::BubbleOwnPlate, Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft, Color::ServicePlate}, 4.5},
+    {Color::Tone5, 7, {Color::BubbleOwnPlate, Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft, Color::ServicePlate}, 4.5},
+    {Color::Tone6, 7, {Color::BubbleOwnPlate, Color::BubbleOther, Color::BubbleOtherPlate, Color::BubbleOtherSelected, Color::Selected, Color::PrivateSoft, Color::ServicePlate}, 4.5},
+    {Color::Danger, 4, {Color::BubbleOwn, Color::BubbleOwnPlate, Color::BubbleOther, Color::BubbleOtherPlate}, 4.5},
+    {Color::Danger, 3, {Color::BubbleOwnSelected, Color::BubbleOtherSelected, Color::ServicePlate}, 3},
+    {Color::Transit, 4, {Color::BubbleOwn, Color::BubbleOwnPlate, Color::BubbleOther, Color::BubbleOtherPlate}, 4.5},
+    {Color::Transit, 3, {Color::BubbleOwnSelected, Color::BubbleOtherSelected, Color::ServicePlate}, 3},
+    {Color::Private, 1, {Color::BubbleOtherSelected}, 4.5},
+    {Color::MarkSeen, 7, {Color::Bg, Color::Surface, Color::Raised, Color::Selected, Color::BubbleOwn, Color::BubbleOwnSelected, Color::ServicePlate}, 3},
+    {Color::Ink, 1, {Color::ServicePlate}, 7},
+    {Color::Ink2, 1, {Color::ServicePlate}, 4.5},
+    {Color::MediaSeen, 1, {Color::MediaShade}, 4.5},
+    {Color::MediaTransit, 1, {Color::MediaShade}, 4.5},
+    {Color::MediaDanger, 1, {Color::MediaShade}, 4.5},
+    {Color::MediaInk2, 2, {Color::MediaShade, Color::FixedBlack}, 4.5},
+    {Color::SwitchOn, 4, {Color::Bg, Color::Surface, Color::Raised, Color::Sunken}, 3},
+    {Color::FixedWhite, 6, {Color::LiveFill, Color::DangerFill, Color::MediaShade, Color::LockTop, Color::LockBottom, Color::SwitchOn}, 4.5},
+    {Color::FixedWhite, 3, {Color::CallGround, Color::CallControl, Color::CallTile}, 4.5},
+    {Color::CallGround, 1, {Color::CallControlOn}, 4.5},
+    {Color::CallSpeaking, 2, {Color::CallGround, Color::CallTile}, 3},
+    {Color::CallInk, 3, {Color::CallGround, Color::CallControl, Color::CallTile}, 4.5},
+    {Color::CallInk2, 2, {Color::CallGround, Color::CallTile}, 4.5},
+    {Color::CallLink, 2, {Color::CallGround, Color::CallTile}, 4.5},
+    {Color::CallMark, 1, {Color::CallGround}, 3},
+    {Color::Accent, 6, {Color::Bg, Color::Surface, Color::Raised, Color::Sunken, Color::FieldFill, Color::Selected}, 4.5},
+};
+
+/** The warnings of a person's colours (design/DESIGN.md, "A person's own colours"). */
+enum class Warning : int
+{
+    Unreadable,
+    HardToRead,
+    Blends,
+    Sides,
+    Meaning,
+    AccentMeaning,
+    Marks,
+};
+constexpr int warningCount = 7;
+constexpr const char* warningNames[warningCount] = {
+    "unreadable",
+    "hard-to-read",
+    "blends",
+    "sides",
+    "meaning",
+    "accent-meaning",
+    "marks",
+};
+/** A separation rule: fill at least min from each colour, in OKLab or in colour alone (lightness left out). */
+constexpr int separationFromMax = 5;
+struct Separation
+{
+    Color fill;
+    int fromCount;
+    Color from[separationFromMax];
+    double min;
+    bool colourOnly;
+    Warning warning;
+};
+constexpr int separationCount = 6;
+constexpr Separation separation[separationCount] = {
+    {Color::BubbleOwn, 1, {Color::ChatGround}, 0.03, false, Warning::Blends},
+    {Color::BubbleOther, 1, {Color::ChatGround}, 0.03, false, Warning::Blends},
+    {Color::BubbleOwn, 1, {Color::BubbleOther}, 0.03, false, Warning::Sides},
+    {Color::BubbleOwn, 3, {Color::PrivateSoft, Color::TransitTray, Color::DangerSoft}, 0.03, false, Warning::Meaning},
+    {Color::Accent, 5, {Color::Live, Color::Transit, Color::Danger, Color::Private, Color::Focus}, 0.04, true, Warning::AccentMeaning},
+    {Color::MarkSeen, 5, {Color::Live, Color::Transit, Color::Danger, Color::Private, Color::Focus}, 0.04, true, Warning::AccentMeaning},
+};
+
+/** The colours a person sets in Your colours, in the order of derive.Model.CUSTOM. */
+enum class Seed : int
+{
+    Accent,
+    BubbleOwn,
+    BubbleOther,
+    Ground,
+};
+constexpr int seedCount = 4;
+constexpr const char* seedNames[seedCount] = {
+    "accent",
+    "bubble-own",
+    "bubble-other",
+    "ground",
+};
+
+/** The seeds of a side of a theme: the neutral tint when tinted, and the colours, 0 where none is set. */
+struct Seeds
+{
+    bool tinted;
+    double hue;
+    double chroma;
+    QRgb colors[seedCount];
+};
+constexpr Seeds themeSeeds[themeCount][2] = { // light, dark
+    {{false, 0, 0, {0, 0, 0, 0}}, {false, 0, 0, {0, 0, 0, 0}}}, // air
+    {{true, 80, 0.016, {0xff5f8466, 0, 0, 0}}, {true, 70, 0.02, {0xff86b48c, 0, 0, 0}}}, // sand
+    {{true, 165, 0.01, {0xff007961, 0, 0, 0}}, {true, 168, 0.026, {0xff00a786, 0, 0, 0}}}, // emerald
+    {{true, 245, 0.01, {0xff17699a, 0xffcfe2f3, 0, 0}}, {true, 258, 0.036, {0xff4594dd, 0, 0, 0}}}, // ink
+    {{true, 345, 0.008, {0xffb4547a, 0xfff1d6e5, 0, 0}}, {true, 350, 0.018, {0xffd27a9c, 0, 0, 0}}}, // rose
+    {{true, 250, 0, {0xff0b5c8a, 0xffcde2f2, 0xffffffff, 0xffe6e8ec}}, {true, 250, 0, {0xff6fb7e8, 0xff123a55, 0xff20242a, 0xff000000}}}, // contrast
+};
+
+/** The swatches of Your colours (derive.swatches): per seed, OKLCH of each side and the hues; a swatch is
+ * its light and dark colour at one hue, as derive.py makes them (vectors "swatches"). */
+struct SwatchSpec
+{
+    double lightLightness;
+    double lightChroma;
+    double darkLightness;
+    double darkChroma;
+    int first;
+    int count;
+};
+struct Swatch
+{
+    int hue;
+    QRgb light;
+    QRgb dark;
+};
+constexpr SwatchSpec swatchSpecs[seedCount] = {
+    {0.55, 0.13, 0.55, 0.13, 0, 8}, // accent
+    {0.925, 0.04, 0.39, 0.05, 8, 12}, // bubble-own
+    {0.87, 0.025, 0.31, 0.03, 20, 12}, // bubble-other
+    {0.965, 0.018, 0.15, 0.02, 32, 12}, // ground
+};
+constexpr int swatchCount = 44;
+constexpr Swatch swatches[swatchCount] = {
+    {5, 0xffae4c67, 0xffae4c67}, // accent
+    {100, 0xff817200, 0xff817200}, // accent
+    {130, 0xff588021, 0xff588021}, // accent
+    {180, 0xff008474, 0xff008474}, // accent
+    {205, 0xff00818c, 0xff00818c}, // accent
+    {235, 0xff007bab, 0xff007bab}, // accent
+    {320, 0xff9256a0, 0xff9256a0}, // accent
+    {345, 0xffa54f83, 0xffa54f83}, // accent
+    {70, 0xfff8e2ca, 0xff564026}, // bubble-own
+    {95, 0xffeee7c9, 0xff4d4525}, // bubble-own
+    {120, 0xffe2ebcd, 0xff41492a}, // bubble-own
+    {145, 0xffd6eed6, 0xff344c34}, // bubble-own
+    {170, 0xffcdefe2, 0xff274e41}, // bubble-own
+    {195, 0xffc9efee, 0xff1f4d4d}, // bubble-own
+    {220, 0xffcaedf9, 0xff234b58}, // bubble-own
+    {245, 0xffd2eaff, 0xff2d485e}, // bubble-own
+    {265, 0xffdbe6ff, 0xff384560}, // bubble-own
+    {290, 0xffe5e2ff, 0xff44405e}, // bubble-own
+    {315, 0xfff1dff9, 0xff4f3d58}, // bubble-own
+    {340, 0xfffadcef, 0xff573a4d}, // bubble-own
+    {0, 0xffe3ced3, 0xff3d2a30}, // bubble-other
+    {30, 0xffe4cfcb, 0xff3e2b27}, // bubble-other
+    {60, 0xffe1d1c4, 0xff3c2d21}, // bubble-other
+    {90, 0xffdad4c2, 0xff36301f}, // bubble-other
+    {120, 0xffd2d7c5, 0xff2e3321}, // bubble-other
+    {150, 0xffc9d9cc, 0xff253528}, // bubble-other
+    {180, 0xffc4dad5, 0xff1f3531}, // bubble-other
+    {210, 0xffc2d9dd, 0xff1d3539}, // bubble-other
+    {240, 0xffc6d7e3, 0xff22323e}, // bubble-other
+    {270, 0xffced4e5, 0xff2a3040}, // bubble-other
+    {300, 0xffd6d1e3, 0xff322d3d}, // bubble-other
+    {330, 0xffdecfdc, 0xff392b38}, // bubble-other
+    {0, 0xffffeff3, 0xff12080b}, // ground
+    {30, 0xffffefed, 0xff130807}, // ground
+    {60, 0xfffdf1e8, 0xff110904}, // ground
+    {90, 0xfff8f3e6, 0xff0e0b03}, // ground
+    {120, 0xfff2f5e8, 0xff0a0c04}, // ground
+    {150, 0xffebf7ed, 0xff060e07}, // ground
+    {180, 0xffe7f8f4, 0xff030e0b}, // ground
+    {210, 0xffe6f7fa, 0xff020d10}, // ground
+    {240, 0xffe9f5ff, 0xff040c13}, // ground
+    {270, 0xffeff3ff, 0xff080b14}, // ground
+    {300, 0xfff5f1fe, 0xff0c0912}, // ground
+    {330, 0xfffbeff9, 0xff10080f}, // ground
+};
+} // namespace Derive
+
+// The chat wallpapers (task 16, stage 3): the constants of tokens.json "backgrounds", the names of the patterns
+// and their geometry from tools/appearance/patterns.json, which Air::Wallpaper and the drawing read.
+namespace Backgrounds {
+constexpr double unit = 48;
+constexpr double stroke = 1.25;
+constexpr double inkAlphaBase = 0.04;
+constexpr double inkAlphaPerIntensity = 0.16;
+constexpr double inkAlphaSoft = 0.5;
+constexpr double defaultIntensity = 0.5;
+constexpr double defaultScale = 1;
+constexpr double defaultBrightness = 0;
+constexpr double defaultDimLight = 0;
+constexpr double defaultDimDark = 0.35;
+constexpr double defaultBlur = 0;
+constexpr int defaultSolidHue = 60;
+constexpr double intensityMin = 0;
+constexpr double intensityMax = 1;
+constexpr double scaleMin = 0.75;
+constexpr double scaleMax = 1.5;
+constexpr double brightnessMin = -0.2;
+constexpr double brightnessMax = 0.2;
+constexpr double dimMin = 0;
+constexpr double dimMax = 0.6;
+constexpr double blurMin = 0;
+constexpr double blurMax = 24;
+constexpr double intensityStep = 0.05;
+constexpr double dimStep = 0.05;
+constexpr double brightnessStep = 0.02;
+constexpr double gradientChroma = 0.03;
+constexpr double gradientChromaStep = 0.005;
+constexpr double radialCentreX = 0.5;
+constexpr double radialCentreY = 0;
+constexpr double radialRadius = 0.9;
+constexpr double waveStep = 4;
+constexpr double blobMean = 0.3333;
+constexpr double intensitySliderStep = 0.05;
+constexpr double scaleSliderStep = 0.05;
+constexpr double brightnessSliderStep = 0.02;
+constexpr double dimSliderStep = 0.05;
+constexpr double blurSliderStep = 1;
+// Your photo (part 3): its kept size, the JPEG ladder, its samples, its blur, the markers of its file.
+constexpr int photoLongestSide = 2560;
+constexpr int photoQuality = 85;
+constexpr int photoLeastQuality = 60;
+constexpr int photoQualityStep = 5;
+constexpr int photoMostBytes = 1572864;
+constexpr int photoLeastSide = 640;
+constexpr int photoMostSourcePixels = 67108864;
+constexpr int photoSampleSide = 64;
+constexpr double photoShrink = 0.9;
+constexpr double photoDarkestShare = 0.05;
+constexpr double photoLightestShare = 0.95;
+constexpr double photoBlurPerMille = 1;
+constexpr int photoMarkerCount = 10;
+constexpr const char* photoMarkers[photoMarkerCount] = {
+    "SOI",
+    "APP0",
+    "DQT",
+    "SOF0",
+    "SOF1",
+    "SOF2",
+    "DHT",
+    "DRI",
+    "SOS",
+    "EOI",
+};
+
+enum class Pattern : int
+{
+    Khatam,
+    Honeycomb,
+    Zellij,
+    Dots,
+    Lines,
+    Arcs,
+    Aurora,
+    Dunes,
+    Brand,
+};
+constexpr int patternCount = 9;
+constexpr const char* patternIds[patternCount] = {
+    "khatam",
+    "honeycomb",
+    "zellij",
+    "dots",
+    "lines",
+    "arcs",
+    "aurora",
+    "dunes",
+    "brand",
+};
+constexpr double patternDefaultIntensity[patternCount] = {
+    0.5, // khatam
+    0.5, // honeycomb
+    0.5, // zellij
+    0.5, // dots
+    0.5, // lines
+    0.5, // arcs
+    0.4, // aurora
+    0.5, // dunes
+    0.5, // brand
+};
+
+// The names of the patterns in the languages of the themes' names (themeNameLanguages); UTF-8.
+constexpr const char* patternNames[patternCount][themeNameLanguageCount] = {
+    {"Khatam", "Хатам", "خاتم", "Hatem", "Khatam", "Khatam", "خاتم", "خاتم", "ख़ातम", "খাতাম", "Xotam", "Хатам", "Хатам", "Хатам", "Xatəm", "Hatam", "Хатам", "Hatam", "Hatam", "Khatam", "Khatam", "Khatam", "Khatam", "Khatam", "Khatam", "Khatam", "Khatam", "Khaatam", "Hatimi", "خاتم", "八角星", "八芒星", "Xatem", "خاتم", "خاتم", "خاتەم", "Khatam"}, // khatam
+    {"Honeycomb", "Соты", "خلية النحل", "Bal peteği", "Sarang lebah", "Sarang lebah", "شہد کا چھتا", "کندو", "छत्ता", "মৌচাক", "Asalari uyasi", "Ара ұясы", "Аары уясы", "Шонаи асал", "Pətək", "Öýjükler", "Стільники", "Saće", "Hoje", "Nid d’abeille", "Waben", "Panal", "Favo de mel", "Nido d’ape", "Honingraat", "Sega la nyuki", "የንብ እንጀራ", "Godadka shinnida", "Saƙar zuma", "د مچیو ځاله", "蜂巢", "ハニカム", "Şanehingiv", "چھتا", "ماکيءَ جو ڇتو", "ھەرە كاتىكى", "Afárá oyin"}, // honeycomb
+    {"Zellij", "Зеллидж", "زليج", "Zellij", "Zellij", "Zellij", "زلیج", "زلیج", "ज़ेलिज", "জেলিজ", "Zellij", "Зеллидж", "Зеллиж", "Зеллиҷ", "Zellic", "Zelliž", "Зелідж", "Zellij", "Zelixh", "Zellige", "Zellige", "Zellige", "Zellige", "Zellige", "Zellige", "Zellij", "Zellij", "Zellij", "Zalij", "زلیج", "瓷砖", "ゼリージュ", "Zelîc", "زلیج", "زليج", "زەللىج", "Zellij"}, // zellij
+    {"Dots", "Точки", "نقاط", "Noktalar", "Titik-titik", "Titik", "نقطے", "نقطه‌ها", "बिंदु", "বিন্দু", "Nuqtalar", "Нүктелер", "Чекиттер", "Нуқтаҳо", "Nöqtələr", "Nokatlar", "Крапки", "Tačke", "Pikëza", "Points", "Punkte", "Puntos", "Pontos", "Punti", "Stippen", "Nukta", "ነጥቦች", "Dhibco", "Ɗigo-ɗigo", "ټکي", "圆点", "ドット", "Xal", "نقطے", "نقطا", "چېكىتلەر", "Àmì kéékèèké"}, // dots
+    {"Lines", "Линии", "خطوط", "Çizgiler", "Garis", "Garisan", "لکیریں", "خط‌ها", "रेखाएँ", "রেখা", "Chiziqlar", "Сызықтар", "Сызыктар", "Хатҳо", "Xətlər", "Çyzyklar", "Лінії", "Linije", "Vija", "Lignes", "Linien", "Líneas", "Linhas", "Linee", "Lijnen", "Mistari", "መስመሮች", "Xarriiqo", "Layuka", "کرښې", "斜线", "ライン", "Xêz", "لکیراں", "ليڪون", "سىزىقلار", "Ìlà"}, // lines
+    {"Arcs", "Дуги", "أقواس", "Yaylar", "Busur", "Lengkung", "قوسیں", "کمان‌ها", "चाप", "বৃত্তচাপ", "Yoylar", "Доғалар", "Жаалар", "Камонҳо", "Qövslər", "Ýaýlar", "Дуги", "Lukovi", "Harqe", "Arcs", "Bögen", "Arcos", "Arcos", "Archi", "Bogen", "Matao", "ቅስቶች", "Qaansooyin", "Baka-baka", "قوسونه", "弧线", "アーク", "Kevan", "قوساں", "قوسون", "يايلار", "Àwọn ìtẹ̀"}, // arcs
+    {"Aurora", "Сияние", "شفق", "Kutup ışığı", "Aurora", "Aurora", "قطبی روشنی", "شفق", "ऑरोरा", "মেরুজ্যোতি", "Qutb yog‘dusi", "Шұғыла", "Түндүк жарыгы", "Шафақ", "Qütb parıltısı", "Şugla", "Сяйво", "Aurora", "Agimi", "Aurore", "Polarlicht", "Aurora", "Aurora", "Aurora", "Noorderlicht", "Mng’ao", "የዋልታ ብርሃን", "Shafaq", "Hasken sama", "شفق", "极光", "オーロラ", "Berbang", "لشکارا", "چمڪ", "قۇتۇپ نۇرى", "Ìtànṣán"}, // aurora
+    {"Dunes", "Дюны", "كثبان", "Kum tepeleri", "Bukit pasir", "Bukit pasir", "ٹیلے", "تلماسه‌ها", "टीले", "বালিয়াড়ি", "Barxanlar", "Бархандар", "Бархандар", "Регтеппаҳо", "Barxanlar", "Barhanlar", "Дюни", "Dine", "Dunat", "Dunes", "Dünen", "Dunas", "Dunas", "Dune", "Duinen", "Matuta", "የአሸዋ ክምሮች", "Buuro ciid", "Tuddan yashi", "د شګو غونډۍ", "沙丘", "砂丘", "Girên xîzê", "ٹبے", "ٽيلا", "بارخانلار", "Òkìtì iyanrìn"}, // dunes
+    {"Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq", "Khandaq"}, // brand
+};
+
+/** How a pattern is drawn: a tile that repeats, soft shapes over the view, or layered waves. */
+enum class PatternKind : int
+{
+    Tile,
+    Blobs,
+    Bands,
+};
+/** A line of a tile in tile units: count points (x, y), the first x at points[first]. */
+struct Polyline
+{
+    int first;
+    int count;
+};
+struct Dot
+{
+    double x;
+    double y;
+    double r;
+};
+/** The colour a blob fades from: bubble-own or mark-seen. */
+enum class BlobRole : int
+{
+    Own,
+    Seen,
+};
+/** An ellipse over the view: x and rx in fractions of its width, y and ry of its height. */
+struct Blob
+{
+    double x;
+    double y;
+    double rx;
+    double ry;
+    BlobRole role;
+};
+/** The area under y + amplitude * sin(2 pi (x / period + phase)), in fractions of the view. */
+struct Band
+{
+    double y;
+    double amplitude;
+    double period;
+    double phase;
+};
+/** A tile's coverage is the share of it its strokes and its dots cover at scale 1 (patterns.json). */
+struct PatternSpec
+{
+    PatternKind kind;
+    double tileWidth;
+    double tileHeight;
+    bool closed;
+    double strokeCoverage;
+    double dotCoverage;
+    int firstLine;
+    int lineCount;
+    int firstDot;
+    int dotCount;
+    int firstBlob;
+    int blobCount;
+    int firstBand;
+    int bandCount;
+};
+constexpr int pointCount = 396;
+constexpr double points[pointCount] = {1, 0.5, 0.8536, 0.6464, 0.8536, 0.8536, 0.6464, 0.8536, 0.5, 1, 0.3536, 0.8536, 0.1464, 0.8536, 0.1464, 0.6464, 0, 0.5, 0.1464, 0.3536, 0.1464, 0.1464, 0.3536, 0.1464, 0.5, 0, 0.6464, 0.1464, 0.8536, 0.1464, 0.8536, 0.3536, 0.5, 0, 0.25, 0.433, -0.25, 0.433, -0.5, 0, -0.25, -0.433, 0.25, -0.433, 0.275, 0, 0.1375, 0.2382, -0.1375, 0.2382, -0.275, 0, -0.1375, -0.2382, 0.1375, -0.2382, 2, 0, 1.75, 0.433, 1.25, 0.433, 1, 0, 1.25, -0.433, 1.75, -0.433, 1.775, 0, 1.6375, 0.2382, 1.3625, 0.2382, 1.225, 0, 1.3625, -0.2382, 1.6375, -0.2382, 1.25, 0.433, 1, 0.866, 0.5, 0.866, 0.25, 0.433, 0.5, 0, 1, 0, 1.025, 0.433, 0.8875, 0.6712, 0.6125, 0.6712, 0.475, 0.433, 0.6125, 0.1949, 0.8875, 0.1949, 0.5, 0.866, 0.25, 1.299, -0.25, 1.299, -0.5, 0.866, -0.25, 0.433, 0.25, 0.433, 0.275, 0.866, 0.1375, 1.1042, -0.1375, 1.1042, -0.275, 0.866, -0.1375, 0.6279, 0.1375, 0.6279, 2, 0.866, 1.75, 1.299, 1.25, 1.299, 1, 0.866, 1.25, 0.433, 1.75, 0.433, 1.775, 0.866, 1.6375, 1.1042, 1.3625, 1.1042, 1.225, 0.866, 1.3625, 0.6279, 1.6375, 0.6279, 0.2929, 0, 0.7071, 0, 1, 0.2929, 1, 0.7071, 0.7071, 1, 0.2929, 1, 0, 0.7071, 0, 0.2929, 0.3716, 0.19, 0.6284, 0.19, 0.81, 0.3716, 0.81, 0.6284, 0.6284, 0.81, 0.3716, 0.81, 0.19, 0.6284, 0.19, 0.3716, 0, 1, 1, 0, -0.5, 0.5, 0.5, -0.5, 0.5, 1.5, 1.5, 0.5, 0.5, 0, 0.4938, 0.0782, 0.4755, 0.1545, 0.4455, 0.227, 0.4045, 0.2939, 0.3536, 0.3536, 0.2939, 0.4045, 0.227, 0.4455, 0.1545, 0.4755, 0.0782, 0.4938, 0, 0.5, 0.5, 1, 0.5062, 0.9218, 0.5245, 0.8455, 0.5545, 0.773, 0.5955, 0.7061, 0.6464, 0.6464, 0.7061, 0.5955, 0.773, 0.5545, 0.8455, 0.5245, 0.9218, 0.5062, 1, 0.5, 2, 0.5, 1.9218, 0.4938, 1.8455, 0.4755, 1.773, 0.4455, 1.7061, 0.4045, 1.6464, 0.3536, 1.5955, 0.2939, 1.5545, 0.227, 1.5245, 0.1545, 1.5062, 0.0782, 1.5, 0, 1, 0.5, 1.0782, 0.5062, 1.1545, 0.5245, 1.227, 0.5545, 1.2939, 0.5955, 1.3536, 0.6464, 1.4045, 0.7061, 1.4455, 0.773, 1.4755, 0.8455, 1.4938, 0.9218, 1.5, 1, 1, 1.5, 0.9218, 1.4938, 0.8455, 1.4755, 0.773, 1.4455, 0.7061, 1.4045, 0.6464, 1.3536, 0.5955, 1.2939, 0.5545, 1.227, 0.5245, 1.1545, 0.5062, 1.0782, 0.5, 1, 0, 1.5, 0.0782, 1.5062, 0.1545, 1.5245, 0.227, 1.5545, 0.2939, 1.5955, 0.3536, 1.6464, 0.4045, 1.7061, 0.4455, 1.773, 0.4755, 1.8455, 0.4938, 1.9218, 0.5, 2, 1.5, 1, 1.4938, 1.0782, 1.4755, 1.1545, 1.4455, 1.227, 1.4045, 1.2939, 1.3536, 1.3536, 1.2939, 1.4045, 1.227, 1.4455, 1.1545, 1.4755, 1.0782, 1.4938, 1, 1.5, 1.5, 2, 1.5062, 1.9218, 1.5245, 1.8455, 1.5545, 1.773, 1.5955, 1.7061, 1.6464, 1.6464, 1.7061, 1.5955, 1.773, 1.5545, 1.8455, 1.5245, 1.9218, 1.5062, 2, 1.5, 0.0815, 0.18, 0.1585, 0.18, 0.5185, 0.0779, 0.5815, 0.1221, 0.2638, 0.5332, 0.3362, 0.5068, 0.7608, 0.4267, 0.7993, 0.4933, 0.0628, 0.83, 0.1372, 0.85, 0.5705, 0.8447, 0.6295, 0.7953};
+constexpr int polylineCount = 30;
+constexpr Polyline polylines[polylineCount] = {
+    {0, 16},
+    {32, 6},
+    {44, 6},
+    {56, 6},
+    {68, 6},
+    {80, 6},
+    {92, 6},
+    {104, 6},
+    {116, 6},
+    {128, 6},
+    {140, 6},
+    {152, 8},
+    {168, 8},
+    {184, 2},
+    {188, 2},
+    {192, 2},
+    {196, 11},
+    {218, 11},
+    {240, 11},
+    {262, 11},
+    {284, 11},
+    {306, 11},
+    {328, 11},
+    {350, 11},
+    {372, 2},
+    {376, 2},
+    {380, 2},
+    {384, 2},
+    {388, 2},
+    {392, 2},
+};
+constexpr int dotCount = 14;
+constexpr Dot dots[dotCount] = {
+    {0.25, 0.25, 0.045},
+    {0.75, 0.75, 0.045},
+    {0.05, 0.18, 0.022},
+    {0.19, 0.18, 0.022},
+    {0.4927, 0.0598, 0.022},
+    {0.6073, 0.1402, 0.022},
+    {0.2342, 0.5439, 0.022},
+    {0.3658, 0.4961, 0.022},
+    {0.745, 0.3994, 0.022},
+    {0.815, 0.5206, 0.022},
+    {0.0324, 0.8219, 0.022},
+    {0.1676, 0.8581, 0.022},
+    {0.5464, 0.865, 0.022},
+    {0.6536, 0.775, 0.022},
+};
+constexpr int blobCount = 3;
+constexpr Blob blobs[blobCount] = {
+    {0.15, 0.2, 0.7, 0.45, BlobRole::Own},
+    {0.9, 0.55, 0.6, 0.5, BlobRole::Seen},
+    {0.3, 0.95, 0.8, 0.4, BlobRole::Own},
+};
+constexpr int bandCount = 4;
+constexpr Band bands[bandCount] = {
+    {0.35, 0.035, 1.3, 0},
+    {0.55, 0.04, 1.1, 0.4},
+    {0.72, 0.03, 1.6, 0.9},
+    {0.88, 0.045, 0.9, 0.2},
+};
+constexpr PatternSpec patterns[patternCount] = {
+    {PatternKind::Tile, 1, 1, true, 0.0886, 0, 0, 1, 0, 0, 0, 0, 0, 0}, // khatam
+    {PatternKind::Tile, 1.5, 0.866, true, 0.1272, 0, 1, 10, 0, 0, 0, 0, 0, 0}, // honeycomb
+    {PatternKind::Tile, 1, 1, true, 0.1247, 0, 11, 2, 0, 0, 0, 0, 0, 0}, // zellij
+    {PatternKind::Tile, 1, 1, false, 0, 0.0122, 13, 0, 0, 2, 0, 0, 0, 0}, // dots
+    {PatternKind::Tile, 1, 1, false, 0.0417, 0, 13, 3, 2, 0, 0, 0, 0, 0}, // lines
+    {PatternKind::Tile, 2, 2, false, 0.0417, 0, 16, 8, 2, 0, 0, 0, 0, 0}, // arcs
+    {PatternKind::Blobs, 0, 0, false, 0, 0, 24, 0, 2, 0, 0, 3, 0, 0}, // aurora
+    {PatternKind::Bands, 0, 0, false, 0, 0, 24, 0, 2, 0, 3, 0, 0, 4}, // dunes
+    {PatternKind::Tile, 1, 1, false, 0.0148, 0.0183, 24, 6, 2, 12, 3, 0, 4, 0}, // brand
+};
+} // namespace Backgrounds
+
+// Export and import of the appearance (stage 5): the caps of a file and of a link, and the code's.
+namespace Exchange {
+constexpr int fileMaxBytes = 2162688;
+constexpr int depthMax = 6;
+constexpr int linkPayloadMaxBytes = 1500;
+constexpr int linkQrMaxChars = 660;
+} // namespace Exchange
 
 // Identity tones for initials on a tile, in index order.
 constexpr Color tones[] = {
@@ -169,9 +2426,11 @@ constexpr int s6 = 6;
 constexpr int s8 = 8;
 constexpr int s10 = 10;
 constexpr int s12 = 12;
+constexpr int s14 = 14;
 constexpr int s16 = 16;
 constexpr int s20 = 20;
 constexpr int s24 = 24;
+constexpr int s28 = 28;
 constexpr int s32 = 32;
 constexpr int s40 = 40;
 constexpr int s48 = 48;
@@ -179,69 +2438,145 @@ constexpr int s64 = 64;
 } // namespace Space
 
 namespace Radius {
+constexpr int bubble = 16;
+constexpr int bubbleInner = 6;
+constexpr int buttonAndroid = 24;
+constexpr int buttonIos = 14;
+constexpr int callSelf = 14;
+constexpr int callTile = 18;
 constexpr int card = 10;
+constexpr int cardPhone = 16;
+constexpr int composer = 20;
 constexpr int control = 7;
 constexpr int field = 8;
+constexpr int fieldAndroid = 18;
+constexpr int fieldIos = 16;
+constexpr int fileGlyph = 12;
+constexpr int heroDisc = 27;
+constexpr int queryAndroid = 25;
+constexpr int queryIos = 13;
 constexpr int round = 999;
 constexpr int sheet = 14;
+constexpr int sheetPhone = 24;
 constexpr int small = 4;
+constexpr int stripThumb = 11;
+constexpr int tail = 4;
 constexpr int tick = 2;
+constexpr int tray = 16;
 } // namespace Radius
 
 namespace Size {
+constexpr int avatarLarge = 96;
 constexpr int badge = 20;
 constexpr int bar = 6;
+constexpr int barAndroid = 64;
+constexpr int barIos = 56;
+constexpr int bubbleMeasure = 520;
+constexpr int bubbleMin = 120;
+constexpr int callButton = 60;
+constexpr int callButtonIncoming = 64;
+constexpr int callDetail = 310;
+constexpr int callPortrait = 190;
+constexpr int callTop = 54;
 constexpr int chip = 32;
 constexpr int composeMax = 132;
 constexpr int control = 36;
 constexpr int controlSmall = 28;
 constexpr int dialog = 420;
 constexpr int dot = 8;
+constexpr int emojiDesk = 40;
+constexpr int emojiPhone = 48;
 constexpr int field = 40;
+constexpr int fileGlyphHeight = 44;
+constexpr int fileGlyphWidth = 40;
 constexpr int gripHeight = 5;
 constexpr int gripWidth = 36;
+constexpr int heroDisc = 88;
+constexpr int heroTile = 54;
 constexpr int hourCell = 12;
 constexpr int hourCellTall = 28;
 constexpr int hours = 168;
 constexpr int icon = 20;
+constexpr int iconBar = 22;
+constexpr int iconComposer = 22;
 constexpr int iconSmall = 16;
 constexpr int idField = 92;
 constexpr int linkMark = 30;
 constexpr int listColumn = 352;
 constexpr int mark = 18;
+constexpr int menuRow = 54;
+constexpr int pageButton = 50;
+constexpr int pageField = 52;
 constexpr int pinCell = 52;
+constexpr int pinDot = 14;
+constexpr int pinKey = 54;
+constexpr int presenceDot = 12;
+constexpr int qrCompact = 160;
+constexpr int qrMax = 400;
+constexpr int qrModuleMin = 2;
+constexpr int qrPage = 268;
 constexpr int rowDesk = 56;
 constexpr int rowDeskCompact = 44;
-constexpr int rowPhone = 68;
+constexpr int rowPhone = 77;
+constexpr int rowPhoneCompact = 56;
+constexpr int settingsRow = 48;
+constexpr int signinPortrait = 88;
 constexpr int skeletonLine = 12;
+constexpr int stateBadge = 72;
+constexpr int stripThumb = 57;
+constexpr int switchAndroidHeight = 29;
+constexpr int switchAndroidInset = 5;
+constexpr int switchAndroidKnob = 20;
+constexpr int switchAndroidWidth = 49;
 constexpr int switchHeight = 24;
+constexpr int switchIosWidth = 41;
 constexpr int switchKnob = 18;
 constexpr int switchWidth = 40;
+constexpr int tabsAndroid = 68;
+constexpr int tabsIos = 52;
 constexpr int targetAndroid = 48;
 constexpr int targetIos = 44;
 constexpr int textMeasure = 760;
+constexpr int themeCard = 104;
+constexpr int themeCardHeight = 80;
 constexpr int tileCompact = 28;
 constexpr int tileDesk = 32;
-constexpr int tilePhone = 40;
+constexpr int tileHeader = 40;
+constexpr int tilePhone = 48;
+constexpr int tileRow = 44;
+constexpr int tileSender = 32;
 constexpr int timeColumn = 44;
 constexpr int timeColumnPhone = 38;
+constexpr int voicePlay = 48;
+constexpr int youAction = 76;
 } // namespace Size
 
 namespace Stroke {
 constexpr double focus = 2;
 constexpr double hairline = 1;
-constexpr double icon = 1.7;
+constexpr double icon = 1.8;
 constexpr double mark = 1.4;
+constexpr double rule = 3;
 constexpr double strong = 1.5;
 } // namespace Stroke
 
 namespace Motion {
+constexpr int back = 160;
+constexpr int delivery = 130;
 constexpr int layout = 280;
+constexpr int open = 210;
+constexpr int press = 90;
+constexpr int recordCancel = 140;
 constexpr int reveal = 440;
+constexpr int sheet = 220;
 constexpr int stagger = 90;
 constexpr int state = 200;
 constexpr int tap = 120;
+constexpr int theme = 160;
+constexpr int tray = 180;
 constexpr int reducedMaxDuration = 120;
+constexpr double easeEnter[4] = {0.2, 0, 0, 1};
+constexpr double easeExit[4] = {0.4, 0, 1, 1};
 constexpr double easeOut[4] = {0.2, 0.8, 0.2, 1};
 constexpr double easeStandard[4] = {0.4, 0, 0.2, 1};
 } // namespace Motion
@@ -296,9 +2631,110 @@ constexpr TypeStyle desktopType[] = {
     {14, 20, QFont::Normal, FontFamily::Mono}, // mono-entry
 };
 
+// The person's text settings (task 16, stage 4): presets and ranges of the sizes, the clamp of message text,
+// the line spacing and Heavier (tokens.json "type-scale"; the rules are Air::TypeScale).
+namespace TypeScale {
+constexpr double presets[] = {0.875, 0.9375, 1, 1.125, 1.25}; // xs, s, m, l, xl
+constexpr double messageMin = 0.8;
+constexpr double messageMax = 2;
+constexpr double messageStep = 0.05;
+constexpr double interfaceMin = 0.85;
+constexpr double interfaceMax = 1.5;
+constexpr double interfaceStep = 0.05;
+constexpr double interfaceDesktopMin = 1;
+constexpr double interfaceDesktopMax = 2;
+constexpr double messageMaxPx = 48;
+constexpr double interfaceMaxFactor = 2;
+constexpr double accessibilityLayoutFrom = 1.3;
+constexpr double lineCompact = 1.25;
+constexpr double lineNormal = 1.375;
+constexpr double lineRelaxed = 1.5;
+struct Heavier
+{
+    int from;
+    int to;
+};
+constexpr Heavier heavier[] = {
+    {QFont::Normal, QFont::Medium},
+    {QFont::Medium, QFont::DemiBold},
+    {QFont::DemiBold, QFont::DemiBold},
+};
+} // namespace TypeScale
+
+// What the desktop asks for (tokens.json "use-role", design/DESIGN.md "Type uses"): a role at a weight, and the
+// size setting that scales it, the message size or the interface size (the rules are AirStyle::font of a use).
+// The large emoji take the emoji size, not a role.
+enum class TypeUse : int
+{
+    MessageText,
+    Composer,
+    AuthorName,
+    QuoteName,
+    QuoteText,
+    ForwardLine,
+    MessageMeta,
+    ServiceLine,
+    ChatTitle,
+    ConversationHeader,
+    ListSecondary,
+    Presence,
+    ScreenTitle,
+    SectionHead,
+    Button,
+    MenuItem,
+    SettingsTitle,
+    SettingsExplanation,
+    InAppBand,
+    DayMark,
+    PersonName,
+    PersonRole,
+    FileName,
+    Counter,
+    ReactionCount,
+};
+
+struct UseStyle
+{
+    TextRole role;
+    int weight;
+    /** True for the message size, false for the interface size. */
+    bool scalesWithMessage;
+};
+
+constexpr UseStyle typeUses[] = {
+    {TextRole::Body, QFont::Normal, true}, // message-text
+    {TextRole::Body, QFont::Normal, true}, // composer
+    {TextRole::Label, QFont::DemiBold, true}, // author-name
+    {TextRole::Label, QFont::DemiBold, true}, // quote-name
+    {TextRole::Caption, QFont::Normal, true}, // quote-text
+    {TextRole::Label, QFont::Medium, true}, // forward-line
+    {TextRole::Caption, QFont::Normal, true}, // message-meta
+    {TextRole::Caption, QFont::Medium, false}, // service-line
+    {TextRole::Body, QFont::DemiBold, false}, // chat-title
+    {TextRole::Heading, QFont::DemiBold, false}, // conversation-header
+    {TextRole::Label, QFont::Normal, false}, // list-secondary
+    {TextRole::Caption, QFont::Normal, false}, // presence
+    {TextRole::Display, QFont::DemiBold, false}, // screen-title
+    {TextRole::Heading, QFont::DemiBold, false}, // section-head
+    {TextRole::Label, QFont::Medium, false}, // button
+    {TextRole::Label, QFont::Medium, false}, // menu-item
+    {TextRole::Body, QFont::Normal, false}, // settings-title
+    {TextRole::Label, QFont::Normal, false}, // settings-explanation
+    {TextRole::Label, QFont::Medium, false}, // in-app-band
+    {TextRole::Caption, QFont::Medium, false}, // day-mark
+    {TextRole::Body, QFont::Medium, false}, // person-name
+    {TextRole::Caption, QFont::Medium, false}, // person-role
+    {TextRole::Label, QFont::DemiBold, true}, // file-name
+    {TextRole::Caption, QFont::DemiBold, false}, // counter
+    {TextRole::Caption, QFont::DemiBold, true}, // reaction-count
+};
+
 constexpr const char textFamily[] = "IBM Plex Sans";
 constexpr const char arabicFamily[] = "IBM Plex Sans Arabic";
 constexpr const char monoFamily[] = "IBM Plex Mono";
+constexpr int naskhFirstLanguageCount = 1;
+constexpr const char* naskhFirstLanguages[naskhFirstLanguageCount] = {"sd"};
+constexpr const char naskhFamily[] = "Noto Naskh Arabic"; // offered by choice
 
 // The bundled faces, as resource paths for QFontDatabase::addApplicationFont().
 constexpr const char* fontResources[] = {
@@ -310,12 +2746,15 @@ constexpr const char* fontResources[] = {
     ":/font/plex/IBMPlexSansArabic-Medium.ttf",
     ":/font/plex/IBMPlexSansArabic-Regular.ttf",
     ":/font/plex/IBMPlexSansArabic-SemiBold.ttf",
+    ":/font/naskh/NotoNaskhArabic-Regular.ttf",
+    ":/font/naskh/NotoNaskhArabic-SemiBold.ttf",
 };
 
 // Every icon of the sprite by name: the resource is :/img/air/<name>.svg, stroked in black.
 constexpr const char* iconNames[] = {
     "alert",
     "arrow-up",
+    "bell",
     "bell-off",
     "bookmark",
     "check",
@@ -323,18 +2762,25 @@ constexpr const char* iconNames[] = {
     "chevron-down",
     "clock",
     "copy",
+    "edit",
     "eye",
     "file",
+    "fingerprint",
+    "image",
+    "link",
     "lock",
     "mic",
+    "more",
     "panel",
     "paperclip",
     "phone",
     "pin",
     "plus",
+    "refresh",
     "scan",
     "search",
     "settings",
+    "share",
     "smile",
     "trash",
     "user-plus",

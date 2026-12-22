@@ -22,7 +22,6 @@ package com.zoffcc.applications.trifa;
 import org.khandaq.messenger.R;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.Log;
@@ -53,13 +52,11 @@ import static com.zoffcc.applications.trifa.HelperGeneric.hash_to_bucket;
 import static com.zoffcc.applications.trifa.HelperGeneric.isColorDarkBrightness;
 import static com.zoffcc.applications.trifa.HelperGeneric.lightenColor;
 import static com.zoffcc.applications.trifa.HelperGeneric.long_date_time_format;
-import static com.zoffcc.applications.trifa.HelperGeneric.string_is_in_list;
 import static com.zoffcc.applications.trifa.HelperGroup.tox_group_by_groupid__wrapper;
 import static com.zoffcc.applications.trifa.HelperGroup.tox_group_peer_get_name__wrapper;
 import static com.zoffcc.applications.trifa.Identicon.bytesToHex;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__compact_chatlist;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__global_font_size;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__toxirc_muted_peers;
 import static com.zoffcc.applications.trifa.MainActivity.selected_group_messages;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.MESSAGES_TIMEDELTA_NO_TIMESTAMP_MS;
@@ -88,11 +85,10 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
     ViewGroup layout_peer_name_container;
     TextView peer_name_text;
     ViewGroup layout_message_container;
-    /** The author over an entry of the transcript; null in the old bubble layout. */
+    /** The author over the first bubble of a run; null in the old bubble layout. */
     TextView entry_author;
-    /** KHANDAQ (tester 21.11, 8255): the member's tile beside the entry and the column of the text after it. */
+    /** KHANDAQ (tester 21.11, 8255): the member's tile beside the bubble. */
     AirTileView entry_tile;
-    View entry_body;
     boolean is_selected = false;
     boolean is_system_message = false;
     ImageView img_corner;
@@ -119,7 +115,6 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
         img_corner = (ImageView) itemView.findViewById(R.id.img_corner);
         entry_author = (TextView) itemView.findViewById(R.id.air_entry_author);
         entry_tile = itemView.findViewById(R.id.air_entry_tile);
-        entry_body = itemView.findViewById(R.id.air_entry_body);
 
         // KHANDAQ (redesign, stage 3b): the group conversation's text rows are entries of the transcript.
         if (AirTranscript.isEntry(itemView))
@@ -213,10 +208,11 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
 
     public void bindMessageList(GroupMessage m)
     {
-        // KHANDAQ (#192): reaction chips under the bubble
+        // KHANDAQ (#192): reaction chips under the bubble; KHANDAQ (parity GRP-09): not those of members hidden here
         final GroupMessage m_react = m;
-        ChatReactionsUiHelper.bind_reactions_row(itemView, m_react.reactions,
-                emoji -> HelperMessageReaction.toggleOwnGroupReaction(m_react, emoji));
+        // KHANDAQ (inbox #172): with the group's id, for the faces on a chip and who reacted on a long press.
+        ChatReactionsUiHelper.bind_reactions_row(itemView, GroupHiddenMembers.shownReactions(m_react),
+                m_react.group_identifier, emoji -> HelperMessageReaction.toggleOwnGroupReaction(m_react, emoji));
 
         message_ = m;
 
@@ -227,8 +223,8 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
             return;
         }
 
-        // KHANDAQ (redesign, stage 3b): as in a conversation with one person, no bubble; the member's tile stands
-        // beside the last entry of their run (tester 21.11, 8255), not the old avatar.
+        // KHANDAQ (01.12.2026, #102): as in a conversation with one person, a bubble; the member's tile stands
+        // beside the last one of their run (tester 21.11, 8255), not the old avatar.
         if (AirTranscript.isEntry(itemView))
         {
             bindEntry(m);
@@ -274,7 +270,7 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
             try
             {
                 message__tox_peername = res.tox_peername;
-                peer_name_text.setText(message__tox_peername);
+                peer_name_text.setText(NameRules.sanitizeIncomingName(message__tox_peername));
                 message__text = res.text;
                 if (m.private_message == 1)
                 {
@@ -305,15 +301,6 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
             is_selected = selected_group_messages.contains(m.id);
         }
 
-        if (is_selected)
-        {
-            layout_message_container.setBackgroundResource(R.drawable.bg_message_selection);
-        }
-        else
-        {
-            layout_message_container.setBackgroundColor(Color.TRANSPARENT);
-        }
-
         layout_message_container.setOnClickListener(onclick_listener);
         layout_message_container.setOnLongClickListener(onlongclick_listener);
 
@@ -333,37 +320,13 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
 
         try
         {
-            String peer_name = tox_group_peer_get_name__wrapper(m.group_identifier, message__tox_peerpubkey);
-            final String shortPeerId = HelperFriend.peer_pubkey_short_id(message__tox_peerpubkey);
-            if (((peer_name == null) || peer_name.isEmpty() || shortPeerId.equalsIgnoreCase(peer_name))
-                    && (message__tox_peername != null) && !message__tox_peername.isEmpty()
-                    && !"-1".equals(message__tox_peername))
-            {
-                peer_name = message__tox_peername;
-            }
-
+            // KHANDAQ (docs/NAMES.md §5, §9): the member's name by key now, else the one the entry kept, both cleaned;
+            // neither: the key's label ("Member #A1B2C3").
+            String peer_name = HelperGroup.group_entry_author_name(m.group_identifier, message__tox_peerpubkey,
+                                                                   message__tox_peername);
             if (peer_name == null)
             {
-                peer_name = message__tox_peername;
-
-                if ((peer_name == null) || (message__tox_peername.equals("")) || (peer_name.equals("-1")))
-                {
-                    peer_name = "Unknown";
-                }
-            }
-            else
-            {
-                if (peer_name.equals("-1"))
-                {
-                    if ((message__tox_peername == null) || (message__tox_peername.equals("")))
-                    {
-                        peer_name = "Unknown";
-                    }
-                    else
-                    {
-                        peer_name = message__tox_peername;
-                    }
-                }
+                peer_name = HelperFriend.member_fallback_label(message__tox_peerpubkey);
             }
 
             layout_peer_name_container.setVisibility(View.GONE);
@@ -544,11 +507,12 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
     }
 
     /**
-     * KHANDAQ (redesign, stage 3b): this row as an entry of the transcript (AirTranscript.bindGroupText).
+     * KHANDAQ (redesign, stage 3b): this row as a bubble of the conversation (AirTranscript.bindGroupText).
      * The text keeps its mentions, links, location and quote. The author is named in full, in the tone of
      * their key, with the founder's or a moderator's role; relayed history naming an author whose signing
-     * key went stale reads "Author not confirmed" instead of the name (KQ-03), and relayed history without
-     * a signature carries the "sender not verified" line (audit2 #1).
+     * key went stale reads "Author not confirmed" instead of the name (KQ-03). KHANDAQ (owner, 28.11.2026):
+     * relayed history without a signature reads as every other entry of its member, with no "sender not
+     * verified" line and with the member's own tile; it still never notifies.
      */
     private void bindEntry(final GroupMessage m)
     {
@@ -600,46 +564,77 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
         AirTranscript.AuthorTile tile = null;
         if (!is_system_message)
         {
-            final boolean verified = NgcSignedHistory.isAuthorVerified(m);
             String tileName = null;
             int tileTone = 0;
             if (should_hide_claimed_author(false, m))
             {
                 entry.author = context.getString(R.string.air_group_author_unconfirmed);
-                entry.authorColor = AirUi.color(context, R.color.kq_ink_2);
+                entry.authorColor = AirUi.color(context, R.color.kq_bubble_other_meta);
             }
             else
             {
                 tileName = entryAuthorName(m, peerName, peerPubkey);
                 final String name = tileName != null ? tileName : context.getString(R.string.air_group_author_unknown);
                 final int role = entryAuthorRole(m, peerPubkey);
-                entry.author = (role == AirGroupModel.ROLE_FOUNDER || role == AirGroupModel.ROLE_MODERATOR)
-                               ? context.getString(R.string.air_group_author_role_format, name,
-                                                   AirGroupPanel.roleName(context, role)) : name;
+                // KHANDAQ (redesign v2, W1): the name alone over the bubble, as the kit's; TalkBack still hears the
+                // founder's or a moderator's role with it.
+                entry.author = name;
+                entry.authorSpoken = (role == AirGroupModel.ROLE_FOUNDER || role == AirGroupModel.ROLE_MODERATOR)
+                                     ? context.getString(R.string.air_group_author_role_format,
+                                                         NameRules.isolate(name), AirGroupPanel.roleName(context, role))
+                                     : null;
                 final boolean keyless = (peerPubkey == null) || peerPubkey.isEmpty();
                 tileTone = AirModel.Tone.index(keyless ? name : peerPubkey);
-                entry.authorColor = AirUi.toneColor(context, tileTone);
+                // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 7): in its tone, or the ink with Colored names off.
+                entry.authorColor = AirTranscript.nameColor(context, true, false, AirUi.toneColor(context, tileTone),
+                                                            AirBubbleFill.OTHER);
             }
-            entry.senderUnverified = should_mark_unverified_sender(false, m, verified);
             if (m.private_message == 1)
             {
                 entry.privateNote = context.getString(R.string.air_group_private_note_to_you);
             }
-            tile = new AirTranscript.AuthorTile(m.id, should_show_plain_author_tile(m, verified, tileName != null),
-                                                tileName, tileTone, openAuthor);
+            tile = new AirTranscript.AuthorTile(m.id, should_show_plain_author_tile(m, tileName != null), tileName,
+                                                tileTone, openAuthor, peerPubkey);
         }
 
-        textView.setCustomRegex(TOXURL_PATTERN);
-        final String displayText = GroupMessageLayoutHelper.displayTextForMessage(context, m);
-        final GroupMentionHelper.ParsedGroupText parsedGroup = GroupMentionHelper.parse(displayText);
+        // KHANDAQ (owner, 30.11.2026; audit A-1): a service line is never read as a message, whatever a member's name
+        // in it looks like: no quote, mention, link or place in it (NAMES.md 6).
+        final GroupSystemLine.Rendered systemLine =
+                is_system_message ? GroupMessageLayoutHelper.systemLineForDisplay(context, m) : null;
+        final String displayText = systemLine != null ? systemLine.text
+                                                      : GroupMessageLayoutHelper.displayTextForMessage(context, m);
+        final GroupMentionHelper.ParsedGroupText parsedGroup =
+                systemLine != null ? wordsOnly(displayText) : GroupMentionHelper.parse(displayText);
         // KHANDAQ (inbox #10, 27.11): the quote of a message deleted here says so.
         HelperReply.markDeletedTarget(parsedGroup.reply, m);
         entry.mentionsYou = !is_system_message && mentionsSelf(parsedGroup, m);
-        final boolean locationBound = HelperLocationMessage.bind(itemView, textView, parsedGroup.bodyText, true);
-        if (!locationBound)
+        AirTranscript.beforeGroupText(textView, m, parsedGroup, is_system_message, entry.mentionsYou);
+        final boolean locationBound =
+                systemLine == null && HelperLocationMessage.bind(itemView, textView, parsedGroup.bodyText, true);
+        if (systemLine != null)
         {
-            GroupMessageBubbleTextHelper.bind(textView, parsedGroup, m.group_identifier, context,
-                                              group_search_messages_text);
+            HelperLocationMessage.hide(itemView);
+            // A member the line names opens as the author of an entry does, by the key the line was written with; a
+            // line stored before, and our own name, stay words.
+            final AirSystemLine.MemberTap openMember = (from, key) -> {
+                if (!is_selected)
+                {
+                    GroupMessageListActivity.open_group_peer_info_activity(from.getContext(), key,
+                                                                           m.group_identifier);
+                }
+            };
+            AirSystemLine.bind(textView, systemLine, selfKeyOf(m.group_identifier), AirSystemLine.style(context),
+                               openMember, null);
+        }
+        else
+        {
+            AirSystemLine.clear(textView);
+            textView.setCustomRegex(TOXURL_PATTERN);
+            if (!locationBound)
+            {
+                GroupMessageBubbleTextHelper.bind(textView, parsedGroup, m.group_identifier, context,
+                                                  group_search_messages_text);
+            }
         }
         final View quoteHolder = itemView.findViewById(R.id.text_block_group);
         if (quoteHolder != null)
@@ -647,40 +642,24 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
             ChatBubbleUiHelper.bind_reply_quote(quoteHolder, parsedGroup.reply,
                                                 meta -> HelperReply.scrollToReplyTargetInGroupChat(meta));
         }
-        AirTranscript.bindGroupText(itemView, position, m, parsedGroup, locationBound, is_selected, entry);
+        AirTranscript.bindGroupText(itemView, m, parsedGroup, locationBound, entry);
 
         // The listener the bubble path sets stays on its views, which an entry never shows.
         AirTranscript.bindAuthorTap(entry_author, layout_message_container, openAuthor);
-        AirTranscript.bindAuthorTile(entry_tile, entry_body, layout_message_container, m, position, tile);
+        AirTranscript.bindAuthorTile(entry_tile, layout_message_container, m, tile);
     }
 
     /**
-     * The member's name as the group knows it now, else the one frozen on the message; null when there is neither
-     * (the entry says "A member" and has the plain tile).
+     * The member's name as the group knows it now, else the one frozen on the message, else the label of their key;
+     * null when there is neither a name nor a key (the entry says "A member" and has the plain tile).
      */
     private String entryAuthorName(final GroupMessage m, final String frozenName, final String peerPubkey)
     {
-        String name = null;
-        try
-        {
-            name = tox_group_peer_get_name__wrapper(m.group_identifier, peerPubkey);
-        }
-        catch (Exception ignored)
-        {
-            // Not in the peer list now: the frozen name below.
-        }
-        final String shortPeerId = HelperFriend.peer_pubkey_short_id(peerPubkey);
-        final boolean live = (name != null) && !name.isEmpty() && !"-1".equals(name)
-                             && !shortPeerId.equalsIgnoreCase(name);
-        if (live)
-        {
-            return name;
-        }
-        if ((frozenName != null) && !frozenName.trim().isEmpty() && !"-1".equals(frozenName))
-        {
-            return frozenName;
-        }
-        return null;
+        // KHANDAQ (docs/NAMES.md §5, §9): by key now, else the name the entry kept, both cleaned. KHANDAQ (02.12.2026,
+        // inbox #115): a member without a name is named and drawn by their key, as the chat list, the notification
+        // and the entries of their files name them.
+        return HelperGroup.group_entry_author_label(
+                HelperGroup.group_entry_author_name(m.group_identifier, peerPubkey, frozenName), peerPubkey);
     }
 
     /** The member's role from toxcore while they are in the peer list, else the one stored on the message. */
@@ -720,28 +699,51 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
         {
             return false;
         }
-        try
+        // No key for this group now: only the handle check below.
+        final String selfKey = selfKeyOf(m.group_identifier);
+        for (final GroupMentionHelper.MentionEntry mention : parsed.mentions)
         {
-            final AirLiveOverride.Source standIn = AirLiveOverride.group(m.group_identifier);
-            final String selfKey = standIn != null
-                                   ? standIn.groupSelfPublicKey(m.group_identifier)
-                                   : MainActivity.tox_group_self_get_public_key(
-                                           tox_group_by_groupid__wrapper(m.group_identifier));
-            for (final GroupMentionHelper.MentionEntry mention : parsed.mentions)
+            if ((mention != null) && (mention.pubkey != null) && (selfKey != null)
+                && mention.pubkey.equalsIgnoreCase(selfKey))
             {
-                if ((mention != null) && (mention.pubkey != null) && (selfKey != null)
-                    && mention.pubkey.equalsIgnoreCase(selfKey))
+                // KHANDAQ (docs/NAMES.md §4): only an entry whose handle is ours as we derive it.
+                if (GroupMentionHelper.blockNamesKey(parsed, m.group_identifier, selfKey))
                 {
                     return true;
                 }
+                break;
             }
-        }
-        catch (Throwable ignored)
-        {
-            // No key for this group now: only the handle check below.
         }
         return (parsed.bodyText != null) && (parsed.bodyText.indexOf('@') >= 0)
                && GroupMentionHelper.isSelfMentioned(m.text, m.group_identifier);
+    }
+
+    /** A text taken as its words only: no quote, mentions or anything else a message may carry. */
+    private static GroupMentionHelper.ParsedGroupText wordsOnly(final String text)
+    {
+        final GroupMentionHelper.ParsedGroupText words = new GroupMentionHelper.ParsedGroupText();
+        words.bodyText = text == null ? "" : text;
+        return words;
+    }
+
+    /** Our own key in the group (a debug build's stand-in's too); null when the group gives none now. */
+    private static String selfKeyOf(final String group_identifier)
+    {
+        if (group_identifier == null)
+        {
+            return null;
+        }
+        try
+        {
+            final AirLiveOverride.Source standIn = AirLiveOverride.group(group_identifier);
+            return standIn != null ? standIn.groupSelfPublicKey(group_identifier)
+                                   : MainActivity.tox_group_self_get_public_key(
+                                           tox_group_by_groupid__wrapper(group_identifier));
+        }
+        catch (Throwable ignored)
+        {
+            return null;
+        }
     }
 
     /**
@@ -818,19 +820,17 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
      * initials nor a tone and no tap, instead of the member's own. Pure, so it can be unit tested; the file holder
      * asks it too.
      *
-     * <p>The plain tile stands for no member: the history brought the entry without a signature over it (it says
-     * "sender not verified" under its text, and a file record never has one), the group could not confirm the
-     * author it names (KQ-03), or it names nobody. A member's tile beside such an entry would vouch for an author
-     * the entry itself does not.
+     * <p>The plain tile stands for no member: the group could not confirm the author the entry names (KQ-03), or it
+     * names nobody. A member's tile beside such an entry would vouch for an author the entry itself does not.
+     * KHANDAQ (owner, 28.11.2026): history brought without a signature (every row of a client that does not sign,
+     * every file record) is drawn as the member's other entries, with their tile, as it is with their name.
      *
-     * @param author_signature_verified the author's history-signing key verified a signature over this row
-     * @param author_named              the entry names its author: a name the group or the message knows
+     * @param author_named the entry names its author: a name the group or the message knows, or the label of the
+     *                     member's key (inbox #115)
      */
-    static boolean should_show_plain_author_tile(final GroupMessage m, final boolean author_signature_verified,
-                                                 final boolean author_named)
+    static boolean should_show_plain_author_tile(final GroupMessage m, final boolean author_named)
     {
-        return m == null || !author_named || should_hide_claimed_author(false, m)
-               || should_mark_unverified_sender(false, m, author_signature_verified);
+        return m == null || !author_named || should_hide_claimed_author(false, m);
     }
 
     /**
@@ -935,14 +935,7 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
 
                                         ret.tox_peername = peer_name_corrected;
 
-                                        if (string_is_in_list(peer_name_corrected, PREF__toxirc_muted_peers))
-                                        {
-                                            ret.text = context.getString(R.string.air_irc_message_hidden);
-                                        }
-                                        else
-                                        {
-                                            ret.text = m.text.substring(end_pos + 2);
-                                        }
+                                        ret.text = m.text.substring(end_pos + 2);
 
                                         String new_fake_pubkey = bytesToHex(TrifaSetPatternActivity.sha256(
                                                 TrifaSetPatternActivity.StringToBytes2(
@@ -984,14 +977,7 @@ public class GroupMessageListHolder_text_incoming_not_read extends RecyclerView.
 
                                         ret.tox_peername = peer_name_corrected;
 
-                                        if (string_is_in_list(peer_name_corrected, PREF__toxirc_muted_peers))
-                                        {
-                                            ret.text = context.getString(R.string.air_irc_message_hidden);
-                                        }
-                                        else
-                                        {
-                                            ret.text = ret.text.substring(end_pos + 2);
-                                        }
+                                        ret.text = ret.text.substring(end_pos + 2);
 
                                         String new_fake_pubkey = bytesToHex(TrifaSetPatternActivity.sha256(
                                                 TrifaSetPatternActivity.StringToBytes2(

@@ -18,6 +18,12 @@
     <color name="onboarding_btn_secondary_bg">#E1E7E5</color>
     <color name="onboarding_accent">#029B7D</color>
     <color name="onboarding_form_bg">#FFFFFF</color>
+    <!-- KHANDAQ (inbox #108): the launch ground of one theme each, whatever the phone's is (SplashTheme.Light, .Dark).
+         Launch, 18.12.2026: the kit's bg of that theme (kq_bg). -->
+    <color name="launch_bg_light">#EDF3F1</color>
+    <color name="launch_bg_dark">#151D26</color>
+    <!-- KHANDAQ (task 18): the launch screen with the lock on, the lock's own ground (kq_lock_top) -->
+    <color name="launch_bg_lock">#0F1218</color>
     <color name="onboarding_field_bg">#F2F4F6</color>
     <!-- KHANDAQ PIN keypad (Figma and_pin_*): light-grey round keys, faint teal press tint -->
     <color name="pin_key_bg">#F2F3F5</color>
@@ -51,7 +57,6 @@
     <color name="textblock_link_color_for_orange">@color/khandaq_teal</color>
     <color name="textblock_link_color_for_red">@android:color/holo_blue_bright</color>
 
-    <color name="date_bg_color">@color/tg_date_separator_bg</color>
     <color name="fast_scroller_color">@color/khandaq_primary</color>
     <color name="message_text_date_string_color">@color/tg_date_separator_text</color>
     <color name="scroll_date_header_color">@color/tg_date_separator_text</color>

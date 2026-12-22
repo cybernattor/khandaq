@@ -36,6 +36,9 @@ final class ChatPreviewEntriesTests: XCTestCase {
         XCTAssertEqual(entries[1].tile, entries[0].tile, "an entry of a run keeps the column of its tile")
         XCTAssertEqual(entries[0].authorColor, AirTone.color(at: amina))
         XCTAssertNil(entries[2].tile, "your own entries have no tile")
+        XCTAssertEqual(entries.map { $0.runPlace }, [AirBubbleRunPlace(joinsAbove: false, joinsBelow: true),
+                                                     AirBubbleRunPlace(joinsAbove: true, joinsBelow: false), .alone, .alone, .alone])
+        XCTAssertEqual(entries.map { $0.fill }, [.other, .other, .own, .other, .other])
         XCTAssertEqual(entries[3].tile, .person(initials: AirInitials.from("Bilal"), tone: AirTone.index(for: "Bilal")))
     }
 
@@ -74,6 +77,125 @@ final class ChatPreviewEntriesTests: XCTestCase {
         XCTAssertEqual(entries[0].tile, .unconfirmed)
     }
 
+    /// KHANDAQ (02.12.2026, inbox #113): the header of a forward from the history of an author nobody confirmed names
+    /// whom it names in words, as that of any other entry, whoever's message it is (tools/forwards); it named nobody
+    /// (review of inbox #65). KHANDAQ (10.12.2026, PARITY MSG-19): drawn as the conversation draws it, in the words of
+    /// this device, "(null)" of an old client as nobody; the preview showed every header as it came.
+    func testTheHeaderOfAForwardInAGroupIsDrawnAsTheConversationDrawsIt() throws {
+        let header = MessageReplyHelper.forwardMark + "Forwarded from Bilal"
+        let relayed = try entry(header + "\nThe meeting moved", peerId: 0, name: "Amina", at: 0)
+        relayed.groupHistorySync = true
+        let theirs = try entry(header + "\nSee you there", peerId: 3, name: "Amina", at: 10)
+        let ours = try entry(header + "\nNoted", at: 20)
+        let legacy = try entry(MessageReplyHelper.forwardMark + "Forwarded from (null)\nOld", peerId: 3, name: "Amina", at: 30)
+        let android = try entry(MessageReplyHelper.forwardMark + "Bilal \u{00B7} Lessons\nAt nine", peerId: 3, name: "Amina", at: 40)
+
+        let entries = ChatPreviewController.entries(of: [relayed, theirs, ours, legacy, android], in: try group(),
+                                                    groups: UnattributingGroups())
+
+        let bilal = Self.line(naming: "Bilal")
+        XCTAssertEqual(entries[0].text, bilal + "\nThe meeting moved", "an entry nobody confirmed")
+        XCTAssertEqual(entries[1].text, bilal + "\nSee you there", "an entry of the feed")
+        XCTAssertEqual(entries[2].text, bilal + "\nNoted", "an entry of yours")
+        XCTAssertEqual(entries[3].text, MessageReplyHelper.forwardMark + String(localized: "chat_forwarded_noname") + "\nOld")
+        XCTAssertEqual(entries[4].text, bilal + ForwardHeaders.dot + NameDisplay.isolate("Lessons") + "\nAt nine",
+                       "Android's header, with its group")
+        // The conversation's own rule, entry by entry.
+        let groups = UnattributingGroups()
+        let chat = try group()
+        for (index, message) in [relayed, theirs, ours, legacy, android].enumerated() {
+            let body = try XCTUnwrap(message.messageText?.text)
+            XCTAssertEqual(entries[index].text, ChatGroupController.shownForward(body, of: message, in: chat, groups: groups),
+                           "entry \(index)")
+        }
+    }
+
+    /// KHANDAQ (10.12.2026, PARITY MSG-19): in a chat with one person a forward's line is drawn as the conversation
+    /// draws it: Android's header with the name alone says "Forwarded from" in the words of this device, and the word an
+    /// older version of ours wrote over a message of its own says our word for us; the preview showed both as they came.
+    func testTheHeaderOfAForwardWithAPersonIsDrawnAsTheConversationDrawsIt() throws {
+        let chat = try appClass("OCTChat", as: OCTChat.Type.self).init()
+        let android = try entry(MessageReplyHelper.forwardMark + "Bilal\nSalam", at: 0)
+        android.senderUniqueIdentifier = "friend"
+        let ours = try entry(MessageReplyHelper.forwardMark + "You\nSee you after Asr", at: 10)
+        let plain = try entry("Fine", at: 20)
+
+        let entries = ChatPreviewController.entries(of: [android, ours, plain], in: chat, groups: OCTSubmanagerGroupsMock())
+
+        XCTAssertEqual(entries.map { $0.text }, [Self.line(naming: "Bilal") + "\nSalam",
+                                                 Self.line(naming: String(localized: "chat_reply_self_name")) + "\nSee you after Asr",
+                                                 "Fine"])
+        XCTAssertEqual(entries.map { $0.side }, [.incoming, .outgoing, .outgoing])
+        XCTAssertEqual(MessageReplyHelper.forwardedParts(entries[0].text).line,
+                       String(localized: "chat_forwarded_from_format", NameDisplay.isolate("Bilal") as NSString),
+                       "the bubble shows the line in a row of its own")
+    }
+
+    /// KHANDAQ (10.12.2026, PARITY MSG-19): every row of Saved Messages is ours, but one kept under a line that names
+    /// somebody else stands as theirs, as in the conversation (ForwardHeaders.rowSide, AirRowSideTests): at the start
+    /// edge, in their fill, in a run of its own; a forward of ours under the word an older version wrote for us stands
+    /// as ours with no line, and a note too, one run. The preview put every row of Saved Messages on our side.
+    func testARowOfSavedMessagesStandsOnTheSideOfWhomItsLineNames() throws {
+        let saved = try appClass("OCTChat", as: OCTChat.Type.self).init()
+        saved.isSavedMessages = true
+        let theirs = try entry(MessageReplyHelper.forwardMark + "Forwarded from Amina\nWa alaykum salam", at: 0)
+        let ours = try entry(MessageReplyHelper.forwardMark + "You\nSee you after Asr", at: 10)
+        let note = try entry("Buy dates", at: 20)
+
+        let entries = ChatPreviewController.entries(of: [theirs, ours, note], in: saved, groups: OCTSubmanagerGroupsMock())
+
+        XCTAssertEqual(entries.map { $0.side }, [.incoming, .outgoing, .outgoing])
+        XCTAssertEqual(entries.map { $0.fill }, [.other, .own, .own])
+        XCTAssertEqual(entries.map { $0.text }, [Self.line(naming: "Amina") + "\nWa alaykum salam", "See you after Asr",
+                                                 "Buy dates"])
+        XCTAssertEqual(entries.map { $0.runPlace }, [.alone, AirBubbleRunPlace(joinsAbove: false, joinsBelow: true),
+                                                     AirBubbleRunPlace(joinsAbove: true, joinsBelow: false)])
+        XCTAssertEqual(entries.map { $0.author }, [nil, nil, nil], "no name over a row of Saved Messages")
+        XCTAssertEqual(entries.map { $0.tile }, [nil, nil, nil])
+        for (index, message) in [theirs, ours, note].enumerated() {
+            XCTAssertEqual(entries[index].bubbleSide, ChatPrivateController.rowSide(of: message, inSavedMessages: true),
+                           "the side of the conversation, row \(index)")
+        }
+    }
+
+    /// KHANDAQ (17.12.2026, "shown" of tools/forwards): the preview of Saved Messages draws their runs as the
+    /// conversation does: what they keep of one person in one run, of another in one of their own, our note apart.
+    func testThePreviewOfSavedMessagesKeepsTheForwardsOfTwoPeopleInTwoRuns() throws {
+        let saved = try appClass("OCTChat", as: OCTChat.Type.self).init()
+        saved.isSavedMessages = true
+        let messages = [
+            try entry(MessageReplyHelper.forwardMark + "Forwarded from Amina\nWa alaykum salam", at: 0),
+            try entry(MessageReplyHelper.forwardMark + "Amina\nIs the lesson at nine?", at: 10),
+            try entry(MessageReplyHelper.forwardMark + "Forwarded from Bilal\nSalam", at: 20),
+            try entry("Buy dates", at: 30),
+        ]
+
+        let entries = ChatPreviewController.entries(of: messages, in: saved, groups: OCTSubmanagerGroupsMock())
+
+        XCTAssertEqual(entries.map { $0.side }, [.incoming, .incoming, .incoming, .outgoing])
+        XCTAssertEqual(entries.map { $0.runPlace }, [AirBubbleRunPlace(joinsAbove: false, joinsBelow: true),
+                                                     AirBubbleRunPlace(joinsAbove: true, joinsBelow: false),
+                                                     .alone, .alone])
+    }
+
+    /// The forwarded line of this device naming `name`: the mark, "Forwarded from" and the name isolated.
+    private static func line(naming name: String) -> String {
+        return MessageReplyHelper.forwardMark
+            + String(localized: "chat_forwarded_from_format", NameDisplay.isolate(name) as NSString)
+    }
+
+    /// KHANDAQ (owner, 28.11.2026): a row the history brought without a signature over it (every row from the desktop)
+    /// has its author's name and tile, as any other row of that member.
+    func testARowTheHistoryBroughtWithoutASignatureHasItsAuthorsTile() throws {
+        let synced = try entry("From the desktop", peerId: 3, name: "Amina", at: 0)
+        synced.groupHistorySync = true
+
+        let entries = ChatPreviewController.entries(of: [synced], in: try group(), groups: OCTSubmanagerGroupsMock())
+
+        XCTAssertEqual(entries[0].author, "Amina")
+        XCTAssertEqual(entries[0].tile, .person(initials: AirInitials.from("Amina"), tone: AirTone.index(for: "Amina")))
+    }
+
     func testAPrivateChatsPreviewHasNoAuthorsAndNoTiles() throws {
         let chat = try appClass("OCTChat", as: OCTChat.Type.self).init()
         let theirs = try entry("Hi", at: 0)
@@ -85,6 +207,37 @@ final class ChatPreviewEntriesTests: XCTestCase {
         XCTAssertEqual(entries.map { $0.side }, [.incoming, .outgoing])
         XCTAssertEqual(entries.map { $0.author }, [nil, nil])
         XCTAssertEqual(entries.map { $0.tile }, [nil, nil])
+        XCTAssertEqual(entries.map { $0.runPlace }, [.alone, .alone])
+        XCTAssertEqual(entries.map { $0.fill }, [.other, .own])
+    }
+
+    /// The messages of one side join in one run in a chat with one person too (bubbles, 01.12).
+    func testAPrivateChatsPreviewJoinsTheMessagesOfOneSide() throws {
+        let chat = try appClass("OCTChat", as: OCTChat.Type.self).init()
+        let messages = [try entry("One", at: 0), try entry("Two", at: 10), try entry("Three", at: 20),
+                        try entry("Later", at: 20 + AirTranscript.runGap)]
+
+        let entries = ChatPreviewController.entries(of: messages, in: chat, groups: OCTSubmanagerGroupsMock())
+
+        XCTAssertEqual(entries.map { $0.runPlace }, [AirBubbleRunPlace(joinsAbove: false, joinsBelow: true),
+                                                     AirBubbleRunPlace(joinsAbove: true, joinsBelow: true),
+                                                     AirBubbleRunPlace(joinsAbove: true, joinsBelow: false), .alone])
+    }
+
+    /// A private message in a group's feed keeps its own fill on either side and stands as a run of one.
+    func testAPrivateMessageOfAGroupStandsAloneOnItsOwnFill() throws {
+        let theirs = try entry("Between us", peerId: 3, name: "Amina", at: 10)
+        theirs.groupPrivateMessage = true
+        let ours = try entry("Noted", at: 30)
+        ours.groupPrivateMessage = true
+        let messages = [try entry("Hello", peerId: 3, name: "Amina", at: 0), theirs,
+                        try entry("Everyone here?", peerId: 3, name: "Amina", at: 20), ours, try entry("Yes", at: 40)]
+
+        let entries = ChatPreviewController.entries(of: messages, in: try group(), groups: OCTSubmanagerGroupsMock())
+
+        XCTAssertEqual(entries.map { $0.isPrivate }, [false, true, false, true, false])
+        XCTAssertEqual(entries.map { $0.fill }, [.other, .privateMessage, .other, .privateMessage, .own])
+        XCTAssertEqual(entries.map { $0.runPlace }, [.alone, .alone, .alone, .alone, .alone])
     }
 
     /// The header has the tile of the chat's row: the logo for Khandaq Community, not letters in a circle.
@@ -177,10 +330,11 @@ final class ChatPreviewEntriesTests: XCTestCase {
         let entries = ChatPreviewController.entries(of: messages, in: chat, groups: OCTSubmanagerGroupsMock())
 
         XCTAssertEqual(entries.map { $0.media }, [nil, nil, nil, nil])
-        XCTAssertEqual(entries.map { $0.text }, [String(localized: "chat_outgoing_file") + " voice-1764000000.m4a",
-                                                 String(localized: "chat_outgoing_file") + " notes.pdf",
-                                                 String(localized: "chat_incoming_file") + " IMG_0001.jpg",
-                                                 String(localized: "chat_outgoing_file") + " IMG_0002.jpg"])
+        // KHANDAQ (names, docs/NAMES.md §6.2, §8): a file's name after the words is isolated.
+        XCTAssertEqual(entries.map { $0.text }, [String(localized: "chat_outgoing_file") + " " + NameDisplay.isolate("voice-1764000000.m4a"),
+                                                 String(localized: "chat_outgoing_file") + " " + NameDisplay.isolate("notes.pdf"),
+                                                 String(localized: "chat_incoming_file") + " " + NameDisplay.isolate("IMG_0001.jpg"),
+                                                 String(localized: "chat_outgoing_file") + " " + NameDisplay.isolate("IMG_0002.jpg")])
     }
 
     /// A place is shown by its map and written by its coordinates, as the conversation writes it, not as the text it
@@ -195,12 +349,34 @@ final class ChatPreviewEntriesTests: XCTestCase {
         XCTAssertEqual(entries.first?.media, .location(latitude: -22.90685, longitude: -43.17290))
     }
 
-    /// The box of a photo or a video has the shape of its picture, three quarters of its box in the conversation.
+    /// KHANDAQ (28.11.2026, groups-2811 SPEC item 2): a photo or a voice note sent as a reply quotes the message it
+    /// answers over it, as in the conversation; a file that answers nothing quotes nothing.
+    func testAFileSentAsAReplyQuotesTheMessageItAnswers() throws {
+        let chat = try appClass("OCTChat", as: OCTChat.Type.self).init()
+        let photo = try fileEntry("Photo_20261101_090000.jpg", path: try writePhoto(width: 40, height: 30), at: 10)
+        photo.messageFile?.replyHeader = MessageReplyHelper.encode(quote(of: "Amina", saying: "Send me the gate"), bodyText: "")
+        let voice = try fileEntry("voice-1764000000.m4a", path: try writeFile(named: "voice.m4a"), at: 20)
+        voice.messageFile?.replyHeader = MessageReplyHelper.encode(quote(of: "Amina", saying: "Where are you?"), bodyText: "")
+        let document = try fileEntry("notes.pdf", path: try writeFile(named: "notes.pdf"), at: 30)
+
+        let entries = ChatPreviewController.entries(of: [photo, voice, document], in: chat, groups: OCTSubmanagerGroupsMock())
+
+        XCTAssertEqual(entries.map { $0.reply?.previewText }, ["Send me the gate", "Where are you?", nil])
+        XCTAssertEqual(entries.first?.reply?.senderName, "Amina")
+        XCTAssertNotNil(entries.first?.media, "the photo is shown by its name")
+        XCTAssertEqual(entries.dropFirst().first?.text,
+                       String(localized: "chat_outgoing_file") + " " + NameDisplay.isolate("voice-1764000000.m4a"))
+    }
+
+    /// The box of a photo or a video is three quarters of its box in the conversation, the box of docs/MEDIA-BOX.md
+    /// (inbox #170 and #177): 300 wide in the picture's shape held between 3:4 and 16:9, 4:3 while the shape is not
+    /// known; a place's map as wide as a photo of 4:3.
     func testAPicturesBoxHasItsShape() {
-        XCTAssertEqual(ChatPreviewController.mediaBox(for: CGSize(width: 4000, height: 3000)), CGSize(width: 180, height: 135))
-        XCTAssertEqual(ChatPreviewController.mediaBox(for: CGSize(width: 1080, height: 1920)), CGSize(width: 127, height: 225))
-        XCTAssertEqual(ChatPreviewController.mediaBox(for: nil), CGSize(width: 180, height: 135))
-        XCTAssertEqual(ChatPreviewController.mapBox, CGSize(width: 180, height: 83))
+        XCTAssertEqual(ChatPreviewController.mediaBox(for: CGSize(width: 4000, height: 3000)), CGSize(width: 225, height: 169))
+        // Taller than 3:4: the box of 3:4.
+        XCTAssertEqual(ChatPreviewController.mediaBox(for: CGSize(width: 1080, height: 1920)), CGSize(width: 225, height: 300))
+        XCTAssertEqual(ChatPreviewController.mediaBox(for: nil), CGSize(width: 225, height: 169))
+        XCTAssertEqual(ChatPreviewController.mapBox, CGSize(width: 225, height: 104))
     }
 
     // MARK: Helpers

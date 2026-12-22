@@ -19,6 +19,11 @@ final class PushPreviewPayload
     static final String KIND_PHOTO = "photo";
     static final String KIND_FILE = "file";
     static final String KIND_REACTION = "reaction";
+    /**
+     * KHANDAQ (task 18 R1; docs/PUSH_PREVIEWS.md, A call): a call to a phone that is asleep, or to a space that is
+     * locked, which cannot ring. Read from R1, sent from R2: only n and ts, never a group event.
+     */
+    static final String KIND_CALL = "call";
 
     static final int VERSION = 1;
     static final int MAX_PLAINTEXT_BYTES = 900;
@@ -29,10 +34,8 @@ final class PushPreviewPayload
     /** n and g. */
     static final int NAME_CHARACTERS = 48;
 
-    /** The voice note naming every client uses. */
-    private static final String VOICE_SUFFIX = ".file.m4a";
     private static final String[] VIDEO_EXTENSIONS = {"mp4", "mov", "m4v", "webm", "mkv", "3gp", "avi"};
-    private static final String[] PHOTO_EXTENSIONS = {"jpg", "jpeg", "png", "gif", "heic", "heif", "webp"};
+    private static final String[] PHOTO_EXTENSIONS = {"jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "avif"};
 
     final String kind;
     String body;
@@ -45,6 +48,28 @@ final class PushPreviewPayload
     String groupPeerKey;
     long ts;
     String eventKey;
+    /**
+     * KHANDAQ (parity GRP-08, docs/DESIGN-group-mentions-hidden.md section 4): m, 1 when the group text's mention block
+     * lists the woken member, set per contact by the sender; null when absent (an older sender never sets it).
+     */
+    Integer mention;
+    /**
+     * KHANDAQ (owner task 4): the wake of a media album, carried by its item 0 (DESIGN-media-albums.md, 5.6): al its id
+     * (16 lowercase hex), an how many items, av how many videos, ac its caption (first 140 characters, cut as b is).
+     * Optional fields an old receiver ignores; albumId null for any other event.
+     */
+    String albumId;
+    int albumCount;
+    int albumVideos;
+    String albumCaption;
+    /**
+     * KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md, DESIGN-forward-multi.md 5.1): the wake of a forwarded file, which its
+     * line does not wake: fn whom the line names ("" for nobody; first 48 characters), fc its words (first 140
+     * characters, cut as b is; an album's words are its ac). Optional fields an old receiver ignores; forwardName null
+     * for any other event.
+     */
+    String forwardName;
+    String forwardCaption;
 
     private PushPreviewPayload(final String kind)
     {
@@ -60,6 +85,18 @@ final class PushPreviewPayload
         final PushPreviewPayload p = new PushPreviewPayload(KIND_TEXT);
         p.body = nonEmpty(firstCharacters(text, TEXT_CHARACTERS));
         p.eventKey = textEventKey(msgV3Hash);
+        p.senderName = nonEmpty(firstCharacters(senderName, NAME_CHARACTERS));
+        p.ts = tsSeconds;
+        return p;
+    }
+
+    /**
+     * KHANDAQ (NOT-03, docs/WAKE.md W10; docs/PUSH_PREVIEWS.md, A call): a call says who calls and when, nothing
+     * else: no b, no h (a call has no id a later Tox event could match), no group fields.
+     */
+    static PushPreviewPayload call(final String senderName, final long tsSeconds)
+    {
+        final PushPreviewPayload p = new PushPreviewPayload(KIND_CALL);
         p.senderName = nonEmpty(firstCharacters(senderName, NAME_CHARACTERS));
         p.ts = tsSeconds;
         return p;
@@ -133,6 +170,43 @@ final class PushPreviewPayload
         return p;
     }
 
+    /** KHANDAQ (owner task 4): k of an album: a photo, or a video when every item is one. */
+    static String albumKind(final MediaAlbum.Tag tag)
+    {
+        return (tag.videos >= tag.count) ? KIND_VIDEO : KIND_PHOTO;
+    }
+
+    /** KHANDAQ (owner task 4): the same file as item 0 of an album: al, an, av and, with one, ac. */
+    PushPreviewPayload inAlbum(final MediaAlbum.Tag tag, final String caption)
+    {
+        if (tag != null)
+        {
+            albumId = tag.albumId;
+            albumCount = tag.count;
+            albumVideos = tag.videos;
+            albumCaption = nonEmpty(firstCharacters(caption, TEXT_CHARACTERS));
+        }
+        return this;
+    }
+
+    /**
+     * KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): the same file forwarded with {@code line}: fn whom the line names
+     * (the person its outer header names, without a group it may add; "" for nobody) and fc its words, which an album
+     * keeps in ac instead. Nothing for a text that is no line of a forward.
+     */
+    PushPreviewPayload forwardedWith(final String line)
+    {
+        final AirForward forward = AirForward.ofLine(line);
+        if ((forward == null) || forward.said.isEmpty())
+        {
+            return this;
+        }
+        forwardName = firstCharacters(forward.said.get(0).name, NAME_CHARACTERS);
+        forwardCaption = (albumId != null) ? null
+                                           : nonEmpty(firstCharacters(forward.words.trim(), TEXT_CHARACTERS));
+        return this;
+    }
+
     /** The same event in a group: g (its name as the sender sees it) and gid (its chat id). */
     PushPreviewPayload inGroup(final String name, final String chatIdHex)
     {
@@ -203,11 +277,14 @@ final class PushPreviewPayload
      */
     static String fileKind(final String fileName, final String mimeType)
     {
-        final String name = fileName == null ? "" : fileName.trim().toLowerCase(Locale.ROOT);
-        if (name.endsWith(VOICE_SUFFIX))
+        final String trimmed = fileName == null ? "" : fileName.trim();
+        // KHANDAQ (14.12.2026): a voice note by the one rule of its name (AutoDownloadPreference.isVoiceNoteName), on
+        // the name as it came: lower case first would make a Kelvin sign a Latin k, which the rule never takes.
+        if (AutoDownloadPreference.isVoiceNoteName(trimmed))
         {
             return KIND_VOICE;
         }
+        final String name = trimmed.toLowerCase(Locale.ROOT);
         final int dot = name.lastIndexOf('.');
         final String extension = dot >= 0 ? name.substring(dot + 1) : "";
         if (contains(VIDEO_EXTENSIONS, extension)
@@ -248,26 +325,36 @@ final class PushPreviewPayload
     // ---- JSON ----
 
     /**
-     * The compact JSON, at most 900 bytes: the text is shortened first, then the group name, then the sender's name,
-     * a whole character at a time, and a field with nothing left goes. Null when it still does not fit.
+     * The compact JSON, at most 900 bytes. KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md "Over 900 bytes"): fc goes whole
+     * first, then ac whole, then the text is shortened, then the group name, a whole character at a time, and a field
+     * with nothing left goes; n, fn and k are never cut. Null when it still does not fit.
      */
     byte[] toJson()
     {
         byte[] json = serialize();
+        if ((json.length > MAX_PLAINTEXT_BYTES) && (forwardCaption != null))
+        {
+            forwardCaption = null;
+            json = serialize();
+        }
+        if ((json.length > MAX_PLAINTEXT_BYTES) && (albumCaption != null))
+        {
+            albumCaption = null;
+            json = serialize();
+        }
         if (json.length <= MAX_PLAINTEXT_BYTES)
         {
             return json;
         }
         body = shortenToFit(Field.BODY);
         groupName = shortenToFit(Field.GROUP_NAME);
-        senderName = shortenToFit(Field.SENDER_NAME);
         json = serialize();
         return json.length <= MAX_PLAINTEXT_BYTES ? json : null;
     }
 
     private enum Field
     {
-        BODY, GROUP_NAME, SENDER_NAME
+        BODY, GROUP_NAME
     }
 
     /** The longest whole-character prefix of the field with which the JSON fits, or null when none does. */
@@ -303,30 +390,18 @@ final class PushPreviewPayload
 
     private String get(final Field field)
     {
-        switch (field)
-        {
-            case BODY:
-                return body;
-            case GROUP_NAME:
-                return groupName;
-            default:
-                return senderName;
-        }
+        return (field == Field.BODY) ? body : groupName;
     }
 
     private void set(final Field field, final String value)
     {
-        switch (field)
+        if (field == Field.BODY)
         {
-            case BODY:
-                body = value;
-                break;
-            case GROUP_NAME:
-                groupName = value;
-                break;
-            default:
-                senderName = value;
-                break;
+            body = value;
+        }
+        else
+        {
+            groupName = value;
         }
     }
 
@@ -344,6 +419,22 @@ final class PushPreviewPayload
         appendString(json, "gp", groupPeerKey);
         json.append(",\"ts\":").append(ts);
         appendString(json, "h", eventKey);
+        if (mention != null)
+        {
+            json.append(",\"m\":").append((int) mention);
+        }
+        if (albumId != null)
+        {
+            appendString(json, "al", albumId);
+            json.append(",\"an\":").append(albumCount);
+            json.append(",\"av\":").append(albumVideos);
+            appendString(json, "ac", albumCaption);
+        }
+        if (forwardName != null)
+        {
+            appendString(json, "fn", forwardName);
+            appendString(json, "fc", forwardCaption);
+        }
         json.append('}');
         return json.toString().getBytes(StandardCharsets.UTF_8);
     }
@@ -442,7 +533,7 @@ final class PushPreviewPayload
             return null;
         }
         final String k = (String) kind;
-        if (!KIND_REACTION.equals(k) && !isMessageKind(k))
+        if (!KIND_REACTION.equals(k) && !isMessageKind(k) && !KIND_CALL.equals(k))
         {
             return null;
         }
@@ -460,6 +551,41 @@ final class PushPreviewPayload
         final Object ts = fields.get("ts");
         p.ts = (ts instanceof Long) ? (Long) ts : 0L;
         p.eventKey = string(fields, "h");
+        final Object m = fields.get("m");
+        // Only 1 is a mention; any other number says none, and a field of no group event is dropped.
+        p.mention = ((m instanceof Long) && (p.groupId != null)) ? (((Long) m == 1L) ? 1 : 0) : null;
+        // KHANDAQ (owner task 4): an album's fields, all of them sound or none.
+        final String al = string(fields, "al");
+        final Object an = fields.get("an");
+        final Object av = fields.get("av");
+        if ((al != null) && (al.length() == 16) && (MediaAlbum.unhex(al) != null) && (an instanceof Long)
+            && (av instanceof Long) && ((Long) an >= MediaAlbum.MIN_COUNT) && ((Long) an <= MediaAlbum.MAX_COUNT)
+            && ((Long) av >= 0) && ((Long) av <= (Long) an))
+        {
+            p.albumId = al.toLowerCase(Locale.ROOT);
+            p.albumCount = (int) (long) (Long) an;
+            p.albumVideos = (int) (long) (Long) av;
+            p.albumCaption = string(fields, "ac");
+        }
+        // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): a forwarded file's line, fn "" for one that names nobody.
+        final Object fn = fields.get("fn");
+        if ((fn instanceof String) && !KIND_TEXT.equals(k) && !KIND_REACTION.equals(k))
+        {
+            p.forwardName = (String) fn;
+            p.forwardCaption = string(fields, "fc");
+        }
+        if (KIND_CALL.equals(k))
+        {
+            // A call says who calls and nothing else: no words, and a group call does not wake, so whatever a
+            // sender put besides is left out rather than shown under "Incoming call".
+            p.body = null;
+            p.groupName = null;
+            p.groupId = null;
+            p.groupPeerKey = null;
+            p.albumId = null;
+            p.forwardName = null;
+            p.forwardCaption = null;
+        }
         return p;
     }
 

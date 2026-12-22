@@ -27,6 +27,74 @@
 
 #include <QByteArray>
 #include <QDebug>
+#include <QHostAddress>
+#include <QStringList>
+
+namespace {
+/** What makeToxOptions says of the proxy, in Qt's log. */
+void logToQt(QtMsgType type, const QString& line)
+{
+    if (type == QtWarningMsg) {
+        qWarning().noquote() << line;
+    } else {
+        qDebug().noquote() << line;
+    }
+}
+} // namespace
+
+ToxOptions::ProxyFault ToxOptions::proxyFault(const QString& address, quint16 port)
+{
+    const QString host = address.trimmed();
+    if (host.isEmpty() || static_cast<uint32_t>(host.toUtf8().size()) > tox_max_hostname_length()) {
+        return ProxyFault::Address;
+    }
+    // A name is passed to toxcore as it is (the desktop takes names); an IP literal no proxy can be at is none.
+    const bool bracketed = host.size() > 2 && host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']'));
+    const QHostAddress literal(bracketed ? host.mid(1, host.size() - 2) : host);
+    if (!literal.isNull()
+        && (literal == QHostAddress(QHostAddress::AnyIPv4) || literal == QHostAddress(QHostAddress::AnyIPv6)
+            || literal.isMulticast())) {
+        return ProxyFault::Address;
+    }
+    return port == 0 ? ProxyFault::Port : ProxyFault::None;
+}
+
+QLatin1String ToxOptions::faultName(ProxyFault fault)
+{
+    switch (fault) {
+    case ProxyFault::Address:
+        return QLatin1String("address");
+    case ProxyFault::Port:
+        return QLatin1String("port");
+    case ProxyFault::None:
+        break;
+    }
+    return QLatin1String();
+}
+
+std::pair<quint16, quint16> ToxOptions::qaUdpPorts(const QString& text)
+{
+    const QStringList ends = text.split(QLatin1Char('-'));
+    if (ends.size() > 2) {
+        return {0, 0};
+    }
+    bool firstOk = false;
+    bool lastOk = false;
+    const uint first = ends.first().toUInt(&firstOk);
+    const uint last = ends.size() == 2 ? ends.last().toUInt(&lastOk) : first;
+    if (ends.size() == 1) {
+        lastOk = firstOk;
+    }
+    if (!firstOk || !lastOk || first == 0 || last < first || last > 65535) {
+        return {0, 0};
+    }
+    return {static_cast<quint16>(first), static_cast<quint16>(last)};
+}
+
+ToxOptions::ProxyFault ToxOptions::heldFor() const
+{
+    return held;
+}
 
 /**
  * @brief The ToxOptions class wraps the Tox_Options struct and the matching
@@ -48,6 +116,7 @@ ToxOptions::ToxOptions(ToxOptions&& from)
 {
     options = from.options;
     proxyAddrData.swap(from.proxyAddrData);
+    held = from.held;
     from.options = nullptr;
     from.proxyAddrData.clear();
 }
@@ -68,8 +137,9 @@ ToxOptions::operator Tox_Options*()
  * @return ToxOptions instance initialized to create Tox instance
  */
 std::unique_ptr<ToxOptions> ToxOptions::makeToxOptions(const QByteArray& savedata,
-                                                       const ICoreSettings& s)
+                                                       const ICoreSettings& s, const Log& log)
 {
+    const Log say = log ? log : Log(&logToQt);
     Tox_Err_Options_New err;
     Tox_Options* tox_opts = tox_options_new(&err);
 
@@ -96,7 +166,7 @@ std::unique_ptr<ToxOptions> ToxOptions::makeToxOptions(const QByteArray& savedat
     const bool enableIPv6 = s.getEnableIPv6();
     bool forceTCP = s.getForceTCP();
     // LAN requiring UDP is a toxcore limitation, ideally wouldn't be related
-    const bool enableLanDiscovery = s.getEnableLanDiscovery() && !forceTCP;
+    bool enableLanDiscovery = s.getEnableLanDiscovery() && !forceTCP;
     ICoreSettings::ProxyType proxyType = s.getProxyType();
     quint16 proxyPort = s.getProxyPort();
 
@@ -115,10 +185,22 @@ std::unique_ptr<ToxOptions> ToxOptions::makeToxOptions(const QByteArray& savedat
     tox_options_set_proxy_port(*toxOptions, 0);
 
     if (proxyType != ICoreSettings::ProxyType::ptNone) {
-        if (static_cast<uint32_t>(proxyAddr.length()) > tox_max_hostname_length()) {
-            qWarning() << "Proxy address" << proxyAddr << "is too long";
-        } else if (!proxyAddr.isEmpty() && proxyPort > 0) {
-            qDebug() << "Using proxy" << proxyAddr << ":" << proxyPort;
+        // KHANDAQ (28.11.2026, review of desktop wave 1): the log names the kind of the proxy
+        // alone, never its address, which may be the person's own server.
+        const char* const proxyKind =
+            proxyType == ICoreSettings::ProxyType::ptSOCKS5 ? "SOCKS5" : "HTTP";
+        const ProxyFault fault = proxyFault(proxyAddr, proxyPort);
+        if (fault != ProxyFault::None) {
+            // KHANDAQ (NET-02, docs/NETWORK.md rules 47, 48 and 51): a proxy switched on that cannot be used holds
+            // the network, never a direct connection: no UDP, no LAN discovery, no hole punching, and the core runs
+            // no loop and no pass (Core::networkHeldFor). toxcore before this went direct, UDP as set.
+            toxOptions->held = fault;
+            say(QtWarningMsg, QStringLiteral("network held: the %1 proxy cannot be used (%2)")
+                                  .arg(QLatin1String(proxyKind), faultName(fault)));
+            forceTCP = true;
+            enableLanDiscovery = false;
+        } else {
+            say(QtDebugMsg, QStringLiteral("Using a %1 proxy").arg(QLatin1String(proxyKind)));
             // protection against changings in Tox_Proxy_Type enum
             if (proxyType == ICoreSettings::ProxyType::ptSOCKS5) {
                 tox_options_set_proxy_type(*toxOptions, TOX_PROXY_TYPE_SOCKS5);
@@ -130,7 +212,8 @@ std::unique_ptr<ToxOptions> ToxOptions::makeToxOptions(const QByteArray& savedat
             tox_options_set_proxy_port(*toxOptions, proxyPort);
 
             if (!forceTCP) {
-                qDebug() << "Proxy and UDP enabled. This is a security risk. Forcing TCP only.";
+                say(QtDebugMsg, QStringLiteral("Proxy and UDP enabled. This is a security risk. "
+                                               "Forcing TCP only."));
                 forceTCP = true;
             }
         }
@@ -140,9 +223,25 @@ std::unique_ptr<ToxOptions> ToxOptions::makeToxOptions(const QByteArray& savedat
     tox_options_set_udp_enabled(*toxOptions, !forceTCP);
     tox_options_set_ipv6_enabled(*toxOptions, enableIPv6);
     tox_options_set_local_discovery_enabled(*toxOptions, enableLanDiscovery);
+    // Hole punching is UDP's: off with it, and so while the network is held.
+    tox_options_set_hole_punching_enabled(*toxOptions, !forceTCP);
     tox_options_set_dht_announcements_enabled(*toxOptions, true);
     tox_options_set_start_port(*toxOptions, 0);
     tox_options_set_end_port(*toxOptions, 0);
+#ifndef NDEBUG
+    // KHANDAQ (hand passes, 15.12.2026): the UDP ports of a walk's instance; a Release build never
+    // reads them.
+    const std::pair<quint16, quint16> qaPorts =
+        qaUdpPorts(qEnvironmentVariable(toxQaUdpPortsVariable));
+    if (qaPorts.first != 0) {
+        tox_options_set_start_port(*toxOptions, qaPorts.first);
+        tox_options_set_end_port(*toxOptions, qaPorts.second);
+        say(QtInfoMsg, QStringLiteral("A Debug build on the UDP ports of %1: %2-%3")
+                           .arg(QLatin1String(toxQaUdpPortsVariable))
+                           .arg(qaPorts.first)
+                           .arg(qaPorts.second));
+    }
+#endif
 
     return toxOptions;
 }

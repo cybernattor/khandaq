@@ -1,0 +1,73 @@
+{
+  "version": "0.2.106",
+  "date": "2026-12-10",
+  "title": "Android: export and import of the appearance; the notifications question once; links start and end right, underlined in captions",
+  "summary": "Android gets 0.2.106: the appearance travels as a file, a QR code or a link, with a preview before Apply; the app asks about notifications once, offers them again in Settings > Notifications and asks one question at a time; links in messages start where they should, and links in captions are underlined like a text's. The desktop gets its changes of this release in 0.2.107: its Linux build of 0.2.106 did not compile, so no desktop 0.2.106 was released. The iPhone app is not part of this release.",
+  "ru": {
+    "title": "Android: экспорт и импорт оформления; вопрос об уведомлениях один раз; ссылки начинаются и заканчиваются где нужно, в подписях подчёркнуты",
+    "summary": "Android получает версию 0.2.106: оформление переносится файлом, QR-кодом или ссылкой, с предпросмотром перед «Применить»; приложение спрашивает об уведомлениях один раз, позволяет включить их позже в «Настройки > Уведомления» и задаёт по одному вопросу за раз; ссылки в сообщениях начинаются где нужно, а ссылки в подписях подчёркнуты, как в тексте. Компьютер получает свои изменения этого выпуска в 0.2.107: его сборка 0.2.106 для Linux не собралась, поэтому версии 0.2.106 для компьютера не было. Приложение для iPhone в этот выпуск не входит."
+  },
+  "commits": [],
+  "changes": [
+    {
+      "severity": "medium",
+      "title": "Android: export and import of the appearance: a file, a QR code or a link",
+      "description": "Settings > Appearance has Export appearance and Import appearance above Restore default appearance. Export takes the theme, light or dark, your colours, the message size, weight and line spacing, the density of the chat list and the chat wallpaper: Save as a file, Show code (a QR code) or Copy link; Include my photo takes a photo wallpaper along in the file when you switch it on. Import: Choose a file or Scan a code, or open a link of an appearance from anywhere; a preview shows a conversation and the chat list in that look, warns of a colour that would be hard to read, and nothing changes until you tap Apply. The per-chat wallpapers never travel. The desktop gets the same in 0.2.107 (#1165).",
+      "ru": {
+        "title": "Android: экспорт и импорт оформления: файл, QR-код или ссылка",
+        "description": "В «Настройки > Оформление» над «Сбросить оформление» появились «Экспорт оформления» и «Импорт оформления». Экспорт берёт тему, светлый или тёмный режим, ваши цвета, размер, насыщенность и межстрочный интервал сообщений, плотность списка чатов и обои чатов: «Сохранить в файл», «Показать код» (QR-код) или «Скопировать ссылку»; «Добавить моё фото» кладёт в файл и фото обоев, если вы его включите. Импорт: «Выбрать файл» или «Сканировать код», а также ссылка на оформление, открытая откуда угодно; предпросмотр показывает переписку и список чатов в этом оформлении, предупреждает о плохо читаемом цвете, и ничего не меняется, пока вы не нажмёте «Применить». Обои отдельных чатов не переносятся. Компьютер получает то же в 0.2.107 (#1165)."
+      },
+      "platforms": [
+        "android"
+      ]
+    },
+    {
+      "severity": "medium",
+      "title": "Android: the notifications question once, and one question at a time",
+      "description": "On Android 13 and later the app asked for notifications each time its main screen was made again, so after a refusal the question came back with every change of theme, language or text size. It now asks once on this phone, on the first main screen after a profile opens, and never someone who allowed them. While Android does not show Khandaq's notifications, Settings > Notifications starts with Allow notifications: a tap asks again while Android still offers the question, else opens the phone's page of Khandaq's notifications. The battery question and the window of a new version wait for the next return to the main screen instead of coming right after the notifications question (#1166, #1186).",
+      "ru": {
+        "title": "Android: вопрос об уведомлениях один раз, и по одному вопросу за раз",
+        "description": "На Android 13 и новее приложение спрашивало об уведомлениях каждый раз, когда главный экран создавался заново, поэтому после отказа вопрос возвращался при каждой смене темы, языка или размера текста. Теперь оно спрашивает один раз на этом телефоне, на первом главном экране после открытия профиля, и никогда не спрашивает тех, кто уже разрешил. Пока Android не показывает уведомления Khandaq, «Настройки > Уведомления» начинаются с «Разрешить уведомления»: нажатие снова задаёт вопрос, пока Android ещё его предлагает, а иначе открывает страницу уведомлений Khandaq в настройках телефона. Вопрос о батарее и окно новой версии ждут следующего возврата на главный экран, а не появляются сразу после вопроса об уведомлениях (#1166, #1186)."
+      },
+      "platforms": [
+        "android"
+      ]
+    },
+    {
+      "severity": "medium",
+      "title": "Android: a web address in a message starts after any sign",
+      "description": "A web address is a link from where it starts, by the rule every device keeps: after a quotation mark, a bracket, a comma or any other sign, as in \"https://x\", (https://x) or see,https://x, where Android took only white space and a few signs before. The full stop, comma or closing bracket that ends the sentence stays out of it, while a bracket the address opened stays in. The desktop gets the same rule in 0.2.107 (#1172).",
+      "ru": {
+        "title": "Android: веб-адрес в сообщении начинается после любого знака",
+        "description": "Веб-адрес становится ссылкой с того места, где он начинается, по правилу, общему для всех устройств: после кавычки, скобки, запятой или любого другого знака, как в \"https://x\", (https://x) или см.,https://x, тогда как раньше Android признавал только пробел и несколько знаков. Точка, запятая или закрывающая скобка в конце предложения в ссылку не попадают, а скобка, открытая в самом адресе, остаётся. Компьютер получает то же правило в 0.2.107 (#1172)."
+      },
+      "platforms": [
+        "android"
+      ]
+    },
+    {
+      "severity": "medium",
+      "title": "Android: links in the caption of a photo or a file are links as in a text, underlined",
+      "description": "A caption linked web addresses by rules of its own: an address took the full stop, comma or bracket at the end of the words, lost a bracket it opened, a domain without https:// was a link, and a tap opened it without the question a text asks. A caption now links as a text does: in the link colour of its bubble, underlined, by the same rule, with the same question before a link opens; a domain without https:// is no link there, as in a text, and Copy Link copies what a tap opens (#1178, #1183).",
+      "ru": {
+        "title": "Android: ссылки в подписи к фото или файлу такие же, как в тексте, и подчёркнуты",
+        "description": "Подпись выделяла веб-адреса по своим правилам: адрес захватывал точку, запятую или скобку в конце слов, терял открытую в нём скобку, домен без https:// был ссылкой, а нажатие открывало его без вопроса, который задаёт текст. Теперь подпись оформляет ссылки так же, как текст: цветом ссылок своего пузыря, с подчёркиванием, по тому же правилу и с тем же вопросом перед открытием; домен без https:// там, как и в тексте, ссылкой не считается, а «Копировать ссылку» копирует то, что открывает нажатие (#1178, #1183)."
+      },
+      "platforms": [
+        "android"
+      ]
+    },
+    {
+      "severity": "low",
+      "title": "Android: a file to a chat the app cannot reach says it did not go, and its caption stays with it",
+      "description": "A photo with a caption sent to a chat whose contact the app's network does not hold went nowhere without a word, and its caption went alone as a text. It now says \"The file was not sent. Try again\", as a copy that failed does, and the caption is not sent without its file. A contact who is only offline is not this case: a file to them waits in transit as before (#1180).",
+      "ru": {
+        "title": "Android: файл в чат, до которого приложение не может достучаться, сообщает, что не ушёл, и подпись остаётся с ним",
+        "description": "Фото с подписью, отправленное в чат с контактом, которого нет в сети приложения, молча никуда не уходило, а подпись уходила одна, как текст. Теперь появляется «Файл не отправился. Попробуйте ещё раз», как при неудачном копировании, и подпись без файла не отправляется. Контакт, который просто не в сети, сюда не относится: файл для него, как и раньше, ждёт «в пути» (#1180)."
+      },
+      "platforms": [
+        "android"
+      ]
+    }
+  ]
+}

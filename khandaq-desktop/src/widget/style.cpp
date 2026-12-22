@@ -20,6 +20,8 @@
 #include "style.h"
 #include "src/persistence/settings.h"
 #include "src/platform/systemappearance.h"
+#include "src/widget/air/airstyle.h"
+#include "src/widget/air/airtokens.h"
 
 #include <QDebug>
 #include <QDir>
@@ -84,25 +86,6 @@ QString qssifyFont(QFont font)
     return QString("%1 %2px \"%3\"").arg(font.weight() * 8).arg(font.pixelSize()).arg(font.family());
 }
 
-using MainTheme = Style::MainTheme;
-struct ThemeNameColor {
-    MainTheme type;
-    QString name;
-    QColor color;
-};
-const QList<ThemeNameColor> themeNameColors = {
-    {MainTheme::Light, QObject::tr("Default"), QColor()},
-    {MainTheme::Light, QObject::tr("Blue"), QColor("#004aa4")},
-    {MainTheme::Light, QObject::tr("Olive"), QColor("#97ba00")},
-    {MainTheme::Light, QObject::tr("Red"), QColor("#c23716")},
-    {MainTheme::Light, QObject::tr("Violet"), QColor("#4617b5")},
-    {MainTheme::Dark, QObject::tr("Dark"), QColor()},
-    {MainTheme::Dark, QObject::tr("Dark blue"), QColor("#00336d")},
-    {MainTheme::Dark, QObject::tr("Dark olive"), QColor("#4d5f00")},
-    {MainTheme::Dark, QObject::tr("Dark red"), QColor("#7a210d")},
-    {MainTheme::Dark, QObject::tr("Dark violet"), QColor("#280d6c")}
-};
-
 using ColorPalette = Style::ColorPalette;
 const QMap<ColorPalette, QString> aliasColors = {
     {ColorPalette::TransferGood, "transferGood"},
@@ -126,17 +109,6 @@ const QMap<ColorPalette, QString> aliasColors = {
     {ColorPalette::SelectText, "selectText"},
 };
 } // namespace
-
-QStringList Style::getThemeColorNames()
-{
-    QStringList l;
-
-    for (auto t : themeNameColors) {
-        l << t.name;
-    }
-
-    return l;
-}
 
 QString Style::getThemeName()
 {
@@ -394,19 +366,25 @@ QPixmap Style::scaleSvgImage(const QString& path, uint32_t width, uint32_t heigh
 
 void Style::initPalette(Settings& settings)
 {
+    // KHANDAQ (task 16, stage 2b, part 2): a colour that names a token takes it from the palette in
+    // force (AirStyle), so the older screens follow the theme of the profile; palette.ini of the
+    // theme folder only for a name no token stands for.
     QSettings colourSettings(getThemePath(settings) % "palette.ini", QSettings::IniFormat);
-
-    auto keys = aliasColors.keys();
-
     colourSettings.beginGroup("colors");
-    QMap<ColorPalette, QString> c;
-    for (auto k : keys) {
-        c[k] = colourSettings.value(aliasColors[k], "#000").toString();
-        palette[k] = QColor(colourSettings.value(aliasColors[k], "#000").toString());
+    for (auto alias = aliasColors.constBegin(); alias != aliasColors.constEnd(); ++alias) {
+        bool tokened = false;
+        for (const AirTokens::LegacyColor& legacy : AirTokens::legacyColors) {
+            if (alias.value() == QLatin1String(legacy.name)) {
+                palette[alias.key()] = AirStyle::instance().color(legacy.color);
+                tokened = true;
+                break;
+            }
+        }
+        if (!tokened) {
+            palette[alias.key()] = QColor(colourSettings.value(alias.value(), "#000").toString());
+        }
     }
-    auto p = palette;
     colourSettings.endGroup();
-
 }
 
 void Style::initDictColor()

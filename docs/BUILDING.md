@@ -18,6 +18,12 @@
 
 Output: portable bundle under `dist/linux/` (gitignored; use for releases).
 
+The desktop's tests, in the same image and build directory (after the build above):
+
+```bash
+./scripts/test-linux-docker.sh
+```
+
 ## Desktop — Windows (cross-compile)
 
 ```bash
@@ -42,7 +48,57 @@ Output: `dist/macos/khandaq.app`, `khandaq-macos.zip`.
 
 Release signing: copy `secrets/android-signing.env.example` → `secrets/android-signing.env` (never commit).
 
-Output: `dist/android/khandaq-release.apk`.
+Output: `dist/android/khandaq-release.apk`. Without the production keystore the script stops and leaves no release
+APK (KHQ-01; `scripts/check-site-apk-guard.py` tries it).
+
+The APK on khandaq.org is not this one: it is Google Play's own APK of the release, signed with the Play App Signing
+key, which `scripts/deploy-site.sh` publishes only once `scripts/site_apk.py` has let it through
+([UPDATES.md](UPDATES.md) section 12.6).
+
+### Older versions of Android
+
+Khandaq installs from Android 8 on, and a phone a release is tried on is seldom that old. Three faults in a row closed
+the app, or left it unusable, on older versions alone: every screen was made again without end below Android 13 (#1874),
+a chat with a file under way closed the app below Android 14 (#1903), a fixed language closed it at each start on
+Android 9 and 10 (#1970). So before a build of Android goes anywhere, its commit passes the first of these, and its APK
+the second:
+
+```bash
+cd khandaq-android-trifa/android-refimpl-app
+./gradlew :app:testOldAndroid
+python3 ../../tools/old-android/scan_apk.py <the APK of the release>
+```
+
+- **`testOldAndroid`** starts the app on Android 8.1, 9, 10, 11 and 14 (API 27, 28, 29, 30 and 34) and opens the main
+  screen with each of its tabs, a chat twice with files under way, and a chat of a group: in Russian, in Arabic and in
+  Persian at night, and in the language of the phone. Then every screen, service, receiver and content provider of the
+  manifest. It runs on Robolectric, with the app's own resources and manifest and without the classes Android has only
+  from a later version on; the native libraries, the encrypted store, the drawing and the firmware of a phone are not in
+  it. Its JVM is not that of the other tests (`app/old_android.gradle` says why), so it is a task of its own, which
+  `testDebugUnitTest` leaves out. It takes about three minutes.
+- **`scan_apk.py`** reads the code of an APK, the libraries with it, and names what it takes from a later Android than
+  the oldest phone has, where nothing asks for the version first, with the way that code is reached. It exits with 0
+  when there is nothing but `tools/old-android/known.json` (what it cannot see the guard of in the libraries, each with
+  the reason; nothing of ours), with 1 when there is, and with 2 when it could not look.
+- **lint** holds the same in the sources: `NewApi` and `InlinedApi` are errors (`app/lint.xml`), so a release build
+  stops on them (`lintVitalRelease`).
+
+### What the app deletes, and its unit tests
+
+Every delete of the app that goes through a folder (a folder with all it holds, or what a folder holds) asks
+`DeleteGuard` first. It goes only inside the app's own folders on the device: its data folder, every external files
+folder and every external cache folder. An empty name, a relative one, a root of the file system, one of those folders
+itself and anything outside them are refused, with a line in the log (`trifa.DeleteGuard`) and nothing deleted. A name
+is judged where it really leads, every link on the way to it resolved (`Path.toRealPath`: on Windows `getCanonicalPath`
+leaves a junction as it is). A link, or a junction on Windows, goes as itself, and what it points to stays. The reason:
+a unit test ran the cleanup of the temporary files while the name of their folder was still empty, and the cleanup
+deleted from the root of the disk of the computer that ran the tests (22.12.2026).
+
+A unit test that runs such a delete has the rule `OwnFolders`: the static folders of the app (`MainActivity.SD_CARD_*`,
+`app_files_directory`) are folders of the test's own temporary folder, and the guard takes that folder for one of the
+app's. The rule's remover deletes only inside it and the folders Robolectric gives the app, which must lie in the
+temporary folder of the JVM, and throws on any other delete. `DeleteGuardTest` holds both sides: no method of the app
+that lists a folder and deletes goes around the guard, and no test that runs one goes without the rule.
 
 ## iOS (Antidote fork)
 

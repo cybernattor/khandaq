@@ -21,7 +21,13 @@
 
 #ifdef KHANDAQ_SCREENSHOT_HOOK
 
+#include "audio/iaudiocontrol.h"
+#include "audio/iaudiosink.h"
 #include "audio/iaudiosource.h"
+#include "src/video/videoframe.h"
+#include "src/video/videosource.h"
+#include "src/widget/air/airstyle.h"
+#include "src/widget/air/airtokens.h"
 
 #include <QAbstractButton>
 #include <QAbstractScrollArea>
@@ -36,17 +42,33 @@
 #include <QLayout>
 #include <QMap>
 #include <QPixmap>
+#include <QPainter>
 #include <QPair>
 #include <QPointer>
 #include <QScrollArea>
+#include <QStringList>
 #include <QTimer>
+#include <QVector>
 #include <QWidget>
 #include <QtEndian>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <functional>
+#include <cstring>
 #include <memory>
+#include <thread>
+
+extern "C"
+{
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wold-style-cast"
+#include <libavutil/frame.h>
+#include <libavutil/imgutils.h>
+#pragma GCC diagnostic pop
+}
 
 namespace {
 
@@ -480,6 +502,247 @@ void least(QWidget* root, int depth, const QString& label)
         }
     };
     walk(root, 0);
+}
+
+namespace {
+/** The made-up camera of pictureCamera. */
+class PictureCamera final : public VideoSource
+{
+public:
+    explicit PictureCamera(QVector<QImage> pictures_)
+        : pictures{std::move(pictures_)}
+    {
+        ticker.setInterval(100);
+        QObject::connect(&ticker, &QTimer::timeout, &ticker, [this] { push(); });
+    }
+
+    void subscribe() override
+    {
+        if (subscribers++ == 0) {
+            // Each opening shows the pictures from the first, as the walk wrote them.
+            tick = 0;
+            ticker.start();
+        }
+    }
+
+    void unsubscribe() override
+    {
+        if (subscribers > 0 && --subscribers == 0) {
+            ticker.stop();
+        }
+    }
+
+private:
+    void push()
+    {
+        QImage canvas(640, 480, QImage::Format_RGB888);
+        // A room behind the code: a ground of the dark scheme, not white, so that the code's
+        // quiet zone stands out.
+        canvas.fill(AirStyle::darkColor(AirTokens::Color::LineStrong));
+        const QImage& shown = pictures.at((tick / 15) % pictures.size());
+        const QImage fitted = shown.scaled(300, 300, Qt::KeepAspectRatio, Qt::FastTransformation);
+        const int drift = static_cast<int>((tick % 20) < 10 ? tick % 10 : 10 - tick % 10);
+        {
+            QPainter painter(&canvas);
+            painter.drawImage(QPoint((640 - fitted.width()) / 2 + drift,
+                                     (480 - fitted.height()) / 2 - drift),
+                              fitted);
+        }
+        ++tick;
+        AVFrame* frame = av_frame_alloc();
+        frame->width = canvas.width();
+        frame->height = canvas.height();
+        frame->format = AV_PIX_FMT_RGB24;
+        if (av_image_alloc(frame->data, frame->linesize, canvas.width(), canvas.height(),
+                           AV_PIX_FMT_RGB24, VideoFrame::dataAlignment)
+            < 0) {
+            av_frame_free(&frame);
+            return;
+        }
+        for (int y = 0; y < canvas.height(); ++y) {
+            std::memcpy(frame->data[0] + y * frame->linesize[0], canvas.constScanLine(y),
+                        static_cast<size_t>(canvas.width()) * 3);
+        }
+        emit frameAvailable(std::make_shared<VideoFrame>(id, frame, true));
+    }
+
+    QVector<QImage> pictures;
+    QTimer ticker;
+    int subscribers = 0;
+    quint64 tick = 0;
+};
+} // namespace
+
+std::unique_ptr<VideoSource> pictureCamera(const QStringList& paths)
+{
+    QVector<QImage> pictures;
+    for (const QString& path : paths) {
+        QImage picture(path);
+        if (picture.isNull()) {
+            qWarning() << "Walk camera: no picture in" << path;
+            continue;
+        }
+        pictures.append(picture.convertToFormat(QImage::Format_RGB888));
+    }
+    if (pictures.isEmpty()) {
+        return nullptr;
+    }
+    return std::unique_ptr<VideoSource>(new PictureCamera(std::move(pictures)));
+}
+
+namespace {
+/**
+ * The microphone of a call of fileCallAudio: 20 ms frames of the file from a thread of its own, then
+ * silence. A call lets its microphone go on CoreAV's thread: no timer of another thread may go with it.
+ */
+class FileCallMicrophone : public IAudioSource
+{
+public:
+    explicit FileCallMicrophone(QByteArray raw)
+        : sound(std::move(raw))
+        , sender([this] { say(); })
+    {
+    }
+
+    ~FileCallMicrophone() override
+    {
+        ended = true;
+        sender.join();
+    }
+
+    operator bool() const override
+    {
+        return true;
+    }
+
+private:
+    void say()
+    {
+        std::array<int16_t, 960> frame{};
+        int at = 0;
+        auto next = std::chrono::steady_clock::now();
+        while (!ended) {
+            frame.fill(0);
+            const int bytes = sound.size();
+            for (int16_t& sample : frame) {
+                if (at + 2 > bytes) {
+                    break;
+                }
+                sample = qFromLittleEndian<qint16>(sound.constData() + at);
+                at += 2;
+            }
+            emit frameAvailable(frame.data(), frame.size(), 1, 48000);
+            next += std::chrono::milliseconds(20);
+            std::this_thread::sleep_until(next);
+        }
+    }
+
+    const QByteArray sound;
+    std::atomic<bool> ended{false};
+    std::thread sender;
+};
+
+/** The sound of calls of fileCallAudio: real's in all but the microphone. */
+class FileCallAudio : public IAudioControl
+{
+public:
+    FileCallAudio(IAudioControl& real_, QByteArray sound_)
+        : real(real_)
+        , sound(std::move(sound_))
+    {
+    }
+
+    void setOutputVolume(qreal volume) override
+    {
+        real.setOutputVolume(volume);
+    }
+    qreal maxOutputVolume() const override
+    {
+        return real.maxOutputVolume();
+    }
+    qreal minOutputVolume() const override
+    {
+        return real.minOutputVolume();
+    }
+    qreal minInputGain() const override
+    {
+        return real.minInputGain();
+    }
+    qreal maxInputGain() const override
+    {
+        return real.maxInputGain();
+    }
+    qreal inputGain() const override
+    {
+        return real.inputGain();
+    }
+    void setInputGain(qreal dB) override
+    {
+        real.setInputGain(dB);
+    }
+    qreal minInputThreshold() const override
+    {
+        return real.minInputThreshold();
+    }
+    qreal maxInputThreshold() const override
+    {
+        return real.maxInputThreshold();
+    }
+    qreal getInputThreshold() const override
+    {
+        return real.getInputThreshold();
+    }
+    void setInputThreshold(qreal percent) override
+    {
+        real.setInputThreshold(percent);
+    }
+    void reinitInput(const QString& inDevDesc) override
+    {
+        real.reinitInput(inDevDesc);
+    }
+    bool reinitOutput(const QString& outDevDesc) override
+    {
+        return real.reinitOutput(outDevDesc);
+    }
+    bool isOutputReady() const override
+    {
+        return real.isOutputReady();
+    }
+    QStringList outDeviceNames() override
+    {
+        return real.outDeviceNames();
+    }
+    QStringList inDeviceNames() override
+    {
+        return real.inDeviceNames();
+    }
+    std::unique_ptr<IAudioSink> makeSink() override
+    {
+        return real.makeSink();
+    }
+    std::unique_ptr<IAudioSink> makeCallSink() override
+    {
+        return real.makeCallSink();
+    }
+    std::unique_ptr<IAudioSource> makeSource() override
+    {
+        // A microphone of its own for each call, from the start of the file.
+        return std::unique_ptr<IAudioSource>(new FileCallMicrophone(sound));
+    }
+
+private:
+    IAudioControl& real;
+    const QByteArray sound;
+};
+} // namespace
+
+std::unique_ptr<IAudioControl> fileCallAudio(IAudioControl& real, const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return nullptr;
+    }
+    return std::unique_ptr<IAudioControl>(new FileCallAudio(real, file.readAll()));
 }
 
 std::unique_ptr<IAudioSource> fileMicrophone(const QString& path)

@@ -22,7 +22,6 @@ package com.zoffcc.applications.trifa;
 import org.khandaq.messenger.R;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -115,15 +114,6 @@ public class MessageListHolder_text_outgoing_read extends RecyclerView.ViewHolde
             is_selected = selected_messages.contains(m.id);
         }
 
-        if (is_selected)
-        {
-            layout_message_container.setBackgroundResource(AirTranscript.selectionPlate(layout_message_container));
-        }
-        else
-        {
-            layout_message_container.setBackgroundColor(Color.TRANSPARENT);
-        }
-
         // --------- message date header ---------
         final int my_position = this.getAdapterPosition();
         if (MainActivity.message_list_fragment != null && MainActivity.message_list_fragment.adapter != null)
@@ -162,25 +152,30 @@ public class MessageListHolder_text_outgoing_read extends RecyclerView.ViewHolde
 
 
         textView.setCustomRegex(TOXURL_PATTERN);
-        textView.addAutoLinkMode(AutoLinkMode.MODE_URL, AutoLinkMode.MODE_EMAIL, AutoLinkMode.MODE_HASHTAG,
-                                 AutoLinkMode.MODE_MENTION, AutoLinkMode.MODE_CUSTOM);
+        textView.addAutoLinkMode(ChatLinkModes.words());
 
         // KHANDAQ (redesign, E9): a call entry is said in the app's language now, not the one it was written in.
         final MessageReplyHelper.ParsedMessage parsedMessage = MessageReplyHelper.parse(HelperCall.shownText(context, m));
         // KHANDAQ (inbox #10, 27.11): the quote of a message deleted here says so.
         HelperReply.markDeletedTarget(parsedMessage.reply, m);
+        AirTranscript.beforeText(textView, m, parsedMessage);
         final boolean locationBound = HelperLocationMessage.bind(itemView, textView, parsedMessage.bodyText);
         if (!locationBound)
         {
+            // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 2): the words of a message are formatted, a call is not.
+            if (!HelperMessageEdit.isLocalCallLogRow(m))
+            {
+                textView.formatNextWords(null);
+            }
             // KHANDAQ (inbox #26, 27.11): the entry lays out at most the start of a long text (AirLongText).
             if ((search_messages_text == null) || (search_messages_text.length() == 0))
             {
-                textView.setAutoLinkText(AirLongText.shown(parsedMessage.bodyText, null));
+                textView.setAutoLinkText(AirLongText.shown(AirForward.words(parsedMessage.bodyText), null));
             }
             else
             {
-                textView.setAutoLinkTextHighlight(AirLongText.shown(parsedMessage.bodyText, search_messages_text),
-                                                  search_messages_text);
+                textView.setAutoLinkTextHighlight(AirLongText.shown(AirForward.words(parsedMessage.bodyText),
+                                                                    search_messages_text), search_messages_text);
             }
         }
 
@@ -197,16 +192,6 @@ public class MessageListHolder_text_outgoing_read extends RecyclerView.ViewHolde
                 {
                     AirLinkQuestion.writeEmail(context, matchedText.replaceFirst("^\\s", ""));
                 }
-                else if (autoLinkMode == AutoLinkMode.MODE_MENTION)
-                {
-                    AirLinkQuestion.openLink(context, "https://twitter.com/" +
-                                                         matchedText.replaceFirst("^\\s", "").replaceFirst("^@", ""));
-                }
-                else if (autoLinkMode == AutoLinkMode.MODE_HASHTAG)
-                {
-                    AirLinkQuestion.openLink(context, "https://twitter.com/hashtag/" +
-                                                         matchedText.replaceFirst("^\\s", "").replaceFirst("^#", ""));
-                }
                 else if (autoLinkMode == AutoLinkMode.MODE_CUSTOM) // tox: urls
                 {
                     AirLinkQuestion.requestContact(context, matchedText.replaceFirst("^\\s", ""));
@@ -214,11 +199,10 @@ public class MessageListHolder_text_outgoing_read extends RecyclerView.ViewHolde
             }
         });
 
-        // KHANDAQ (redesign, stage 2): an entry of the transcript takes its look from AirTranscript: no
-        // bubble, the time column, the author over a run and our mark; nothing below applies to it.
+        // KHANDAQ (01.12.2026, #102): a bubble takes its look from AirTranscript; nothing below applies to it.
         if (AirTranscript.isEntry(itemView))
         {
-            AirTranscript.bindText(itemView, my_position, m, parsedMessage, locationBound);
+            AirTranscript.bindText(itemView, m, parsedMessage, locationBound);
             return;
         }
 

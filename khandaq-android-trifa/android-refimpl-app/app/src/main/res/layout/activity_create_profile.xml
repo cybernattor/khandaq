@@ -40,14 +40,14 @@
             android:textColor="@color/onboarding_title" />
     </LinearLayout>
 
-    <!-- Centered Khandaq wordmark -->
+    <!-- The app's tile, Pine on light and Night on dark, as the start draws it (brand, 18.12.2026). -->
     <ImageView
         android:id="@+id/onboarding_logo"
-        android:layout_width="wrap_content"
-        android:layout_height="48dp"
+        android:layout_width="@dimen/air_brand_tile"
+        android:layout_height="@dimen/air_brand_tile"
         android:layout_marginTop="12dp"
-        android:adjustViewBounds="true"
-        android:src="@drawable/khandaq_wordmark"
+        android:scaleType="fitCenter"
+        android:src="@drawable/launch_tile"
         android:importantForAccessibility="no"
         app:layout_constraintTop_toBottomOf="@id/onboarding_appbar"
         app:layout_constraintStart_toStartOf="parent"
@@ -107,6 +107,16 @@
                 android:inputType="textPersonName|textCapWords"
                 android:maxLines="1"
                 android:singleLine="true" />
+
+            <!-- KHANDAQ (docs/NAMES.md §3.3): the error of the name, under its field, as plain text. -->
+            <TextView
+                android:id="@+id/create_profile_name_error"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textSize="13sp"
+                android:textColor="@color/onboarding_title"
+                android:visibility="gone" />
 
             <TextView
                 android:layout_width="match_parent"

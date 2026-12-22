@@ -39,9 +39,12 @@ import com.mikepenz.google_material_typeface_library.GoogleMaterial;
 import com.mikepenz.iconics.IconicsDrawable;
 import com.zoffcc.applications.sorm.FriendList;
 
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.recyclerview.widget.RecyclerView;
+
+import java.util.List;
 
 import static com.zoffcc.applications.trifa.CombinedFriendsAndConferences.COMBINED_IS_FRIEND;
 import static com.zoffcc.applications.trifa.FriendListFragment.fl_loading_progressbar;
@@ -208,7 +211,7 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
 
         // KHANDAQ (#22): reuse one cached icon-font drawable per state instead of rebuilding it on
         // every row bind (expensive on older phones while scrolling).
-        f_notification.setImageDrawable(cachedNotificationIcon(context, fl.notification_silent));
+        f_notification.setImageDrawable(cachedNotificationIcon(context, ChatMute.isMutedNow(fl.muted_until)));
         f_notification.setOnClickListener(this);
 
         String name_prefix = "";
@@ -225,27 +228,14 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
         // KHANDAQ (perf): fl is already the bound FriendList row — derive the display name from it
         // directly instead of get_friend_name_from_pubkey() which re-queries selectFromFriendList
         // (up to 3x) per row on every scroll bind.
+        // KHANDAQ (docs/NAMES.md §5.4): the alias, else the name, cleaned (display_name_from_friendlist); else the
+        // key's label.
         String display_name = HelperFriend.display_name_from_friendlist(fl, fl.tox_public_key_string);
         if ((display_name == null) || display_name.isEmpty())
         {
-            display_name = HelperFriend.peer_pubkey_short_id(fl.tox_public_key_string);
+            display_name = HelperFriend.contact_fallback_label(fl.tox_public_key_string);
         }
         textView.setText(name_prefix + display_name);
-        try
-        {
-            if (fl.alias_name != null)
-            {
-                if (fl.alias_name.length() > 0)
-                {
-                    textView.setText(name_prefix + fl.alias_name);
-                    display_name = fl.alias_name;
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            e.printStackTrace();
-        }
 
         statusText.setText(fl.status_message);
 
@@ -295,9 +285,8 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
 
             // KHANDAQ (perf): use the already-bound fl.push_url instead of get_pushurl_for_friend()
             // which re-runs selectFromFriendList per row on every scroll bind.
-            String get_pushurl_for_friend = fl.push_url;
-
-            if ((get_pushurl_for_friend != null) && (get_pushurl_for_friend.length() > "https:".length()))
+            // KHANDAQ (NOT-03, docs/WAKE.md A3): only an address a wake goes to, never one of a relay of others.
+            if (HelperFriend.can_wake_address(fl.tox_public_key_string, fl.push_url))
             {
                 // friend has push support
                 f_relay_icon.setImageResource(R.drawable.circle_orange);
@@ -366,13 +355,12 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
 
     public void friend_toggle_notification_silent()
     {
-        if (!this.friendlist.notification_silent)
+        // KHANDAQ (sounds v2, 30.11): the switch mutes for good and unmutes, through ChatMuteStore (rule 11).
+        if (!ChatMute.isMutedNow(this.friendlist.muted_until))
         {
             this.friendlist.notification_silent = true;
-            orma.updateFriendList().tox_public_key_stringEq(this.friendlist.tox_public_key_string).
-                    notification_silent(this.friendlist.notification_silent).execute();
-            // KHANDAQ (0.2.64): and the copy of it the push preview handler reads.
-            PushPreviewPeers.refreshMutedChats();
+            this.friendlist.muted_until = ChatMute.FOREVER;
+            ChatMuteStore.set(ChatMuteStore.Kind.CONTACT, this.friendlist.tox_public_key_string, ChatMute.FOREVER);
 
             final Drawable d_notification = new IconicsDrawable(context).
                     icon(GoogleMaterial.Icon.gmd_notifications_off).
@@ -408,10 +396,8 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
         else
         {
             this.friendlist.notification_silent = false;
-            orma.updateFriendList().tox_public_key_stringEq(this.friendlist.tox_public_key_string).
-                    notification_silent(this.friendlist.notification_silent).execute();
-            // KHANDAQ (0.2.64): and the copy of it the push preview handler reads.
-            PushPreviewPeers.refreshMutedChats();
+            this.friendlist.muted_until = 0L;
+            ChatMuteStore.set(ChatMuteStore.Kind.CONTACT, this.friendlist.tox_public_key_string, 0L);
 
             final Drawable d_notification = new IconicsDrawable(context).
                     icon(GoogleMaterial.Icon.gmd_notifications_active).
@@ -484,7 +470,7 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
         {
             if (v.equals(f_notification))
             {
-                AlertDialog.Builder builder = new AlertDialog.Builder(v.getContext());
+                AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(v.getContext());
                 builder.setTitle(v.getContext().getString(R.string.FriendListHolder_toggle_notification_silent_title));
                 builder.setMessage(v.getContext().getString(R.string.FriendListHolder_toggle_notification_silent_message));
 
@@ -532,9 +518,9 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
         String name = HelperFriend.display_name_from_friendlist(f2, f2.tox_public_key_string);
         if (TextUtils.isEmpty(name))
         {
-            name = HelperFriend.peer_pubkey_short_id(f2.tox_public_key_string);
+            name = HelperFriend.contact_fallback_label(f2.tox_public_key_string);
         }
-        AirQuestion.ask(context, context.getString(R.string.air_dossier_remove_title_format, name),
+        AirQuestion.ask(context, context.getString(R.string.air_dossier_remove_title_format, NameRules.isolate(name)),
                         context.getString(R.string.air_dossier_remove_message),
                         context.getString(R.string.air_dossier_remove), true,
                         () -> delete_friend_now(f2.tox_public_key_string));
@@ -620,7 +606,7 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
 
     static void show_confirm_addrelay_dialog(final View view, final FriendList f2)
     {
-        AlertDialog.Builder builder = new AlertDialog.Builder(view.getContext());
+        AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(view.getContext());
         builder.setTitle("add as Relay?");
         builder.setMessage("Do you want to add this Friend as your Relay?");
 
@@ -690,15 +676,57 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
         return show_row_menu(v, this.friendlist);
     }
 
-    /** KHANDAQ (redesign): the row's action menu, anchored to {@code v}; the old list and Air share it. */
+    /** The row's menu of the old list: a conversation, without Select. */
     static boolean show_row_menu(final View v, final FriendList f2)
+    {
+        return show_row_menu(v, f2, true, null);
+    }
+
+    /**
+     * KHANDAQ (redesign): the row's action menu, anchored to {@code v}; the old list and Air share it.
+     * KHANDAQ (X-1, 12.12.2026): its items are AirRowMenu's (docs/MESSAGE-MENU.md 5.1) for a conversation with a
+     * person, or for a contact with no conversation ({@code conversation} false); {@code select} starts choosing chats
+     * with this one, none hides Select. The groups of Invite to group are read first, off the main thread.
+     */
+    static boolean show_row_menu(final View v, final FriendList f2, final boolean conversation,
+                                 @Nullable final Runnable select)
     {
         if (f2 == null)
         {
             return false;
         }
+        AirRowActions.readInviteGroups(f2.tox_public_key_string, groups -> {
+            if (v.isAttachedToWindow())
+            {
+                show_row_menu_now(v, f2, conversation, select, groups);
+            }
+        });
+        return true;
+    }
 
-        PopupMenu menu = new PopupMenu(v.getContext(), v);
+    private static void show_row_menu_now(final View v, final FriendList f2, final boolean conversation,
+                                          @Nullable final Runnable select,
+                                          final List<AirRowActions.InviteGroup> groups)
+    {
+        final Context context = v.getContext();
+        final String key = f2.tox_public_key_string;
+        final boolean saved = FavoritesChatHelper.isFavoritesChat(key);
+        final String chatKey = ChatFavoritesHelper.friendKey(key);
+        final AirRowMenu.Facts facts = saved ? AirRowMenu.Facts.saved(false)
+                                             : conversation
+                                               ? AirRowMenu.Facts.person(ChatPins.isPinned(ChatPins.prefs(context),
+                                                                                           chatKey),
+                                                                         ChatFavoritesHelper.isFavorite(context, chatKey))
+                                               : AirRowMenu.Facts.contact();
+        final List<AirRowMenu.Item> items = AirRowActions.items(facts, select != null);
+        if (saved)
+        {
+            // KHANDAQ (wave 1): Saved Messages, a row of its own in Air, is pinned from that row (AirFragment).
+            items.remove(AirRowMenu.Item.PIN);
+            items.remove(AirRowMenu.Item.UNPIN);
+        }
+
+        PopupMenu menu = new PopupMenu(context, v);
         menu.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener()
         {
             @Override
@@ -722,6 +750,26 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
                     case R.id.item_rename:
                         // KHANDAQ (0.2.60): the dossier's nickname dialog, from the row itself.
                         AirChatPanel.renameContact(AirSheet.activityOf(v.getContext()), f2.tox_public_key_string);
+                        break;
+
+                    case R.id.item_wallpaper:
+                    {
+                        // KHANDAQ (X-1): the person's own wallpaper, titled with their name, as the dossier opens it.
+                        final String wallpaper = AirWallpapers.personChat(f2.tox_public_key_string);
+                        if (wallpaper != null)
+                        {
+                            v.getContext().startActivity(AirWallpaperActivity.forChat(
+                                    v.getContext(), wallpaper,
+                                    HelperFriend.display_name_from_friendlist(f2, f2.tox_public_key_string)));
+                        }
+                        break;
+                    }
+
+                    case R.id.item_select:
+                        if (select != null)
+                        {
+                            select.run();
+                        }
                         break;
 
                     case R.id.item_create_conference:
@@ -788,9 +836,26 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
                         ChatFavoritesHelper.toggleFavoriteFriend(v.getContext(), f2);
                         notifyFavoriteChanged(v);
                         break;
+                    case R.id.item_toggle_pin:
+                        // KHANDAQ (wave 1, 30.11.2026): to the top of the list or back to its place.
+                        ChatPins.toggleFromMenu(v, ChatFavoritesHelper.friendKey(f2.tox_public_key_string));
+                        break;
                     case R.id.item_dummy01:
                         break;
                     case R.id.item_delete:
+                        // KHANDAQ (X-1, 12.12.2026): the conversation goes from this device, the contact stays (iOS);
+                        // every note of Saved Messages.
+                        if (FavoritesChatHelper.isFavoritesChat(f2.tox_public_key_string))
+                        {
+                            AirRowActions.askDeleteSaved(v.getContext());
+                        }
+                        else
+                        {
+                            AirRowActions.askDeleteConversation(v.getContext(), f2.tox_public_key_string);
+                        }
+                        break;
+                    case R.id.item_remove_contact:
+                        // KHANDAQ (X-1, 12.12.2026): what "Delete" did: the contact and the conversation go.
                         // delete friend -----------------
                         try
                         {
@@ -880,17 +945,10 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
         });
 
         menu.inflate(R.menu.menu_friendlist_item);
-        MenuItem add_toxproxy_item = menu.getMenu().findItem(R.id.item_add_toxproxy);
-        // KHANDAQ (redesign, E10): relay settings are developer tracing, as in the profile's advanced
-        // section; a consumer menu offered "add as Tox proxy" next to Information.
-        final boolean developer_details = org.khandaq.messenger.BuildConfig.DEBUG && MainActivity.INSANE_TRACE_LOGGING;
-        add_toxproxy_item.setVisible(developer_details && !have_own_relay());
-        // KHANDAQ (0.2.60): Saved Messages has no nickname to give.
-        final MenuItem renameItem = menu.getMenu().findItem(R.id.item_rename);
-        if (renameItem != null)
-        {
-            renameItem.setVisible(!FavoritesChatHelper.isFavoritesChat(f2.tox_public_key_string));
-        }
+        // KHANDAQ (wave 1): Saved Messages, a row of its own in Air, is pinned from that row (AirFragment).
+        ChatPins.bindMenuItem(menu.getMenu().findItem(R.id.item_toggle_pin), v.getContext(),
+                              FavoritesChatHelper.isFavoritesChat(f2.tox_public_key_string)
+                              ? null : ChatFavoritesHelper.friendKey(f2.tox_public_key_string));
         final MenuItem favoriteItem = menu.getMenu().findItem(R.id.item_toggle_favorite);
         if (favoriteItem != null)
         {
@@ -898,9 +956,24 @@ public class FriendListHolder extends RecyclerView.ViewHolder implements View.On
                     ChatFavoritesHelper.friendKey(f2.tox_public_key_string));
             favoriteItem.setTitle(isFavorite ? R.string.chat_filter_remove_favorite : R.string.chat_filter_add_favorite);
         }
+        // KHANDAQ (X-1): the items of this kind of row, in their one order (AirRowMenu), what cannot be taken back last.
+        AirRowActions.show(context, menu.getMenu(), items);
+        AirRowActions.fillInvite(context, menu.getMenu().findItem(R.id.item_invite_to_group).getSubMenu(),
+                                 f2.tox_public_key_string, groups);
+        MenuItem add_toxproxy_item = menu.getMenu().findItem(R.id.item_add_toxproxy);
+        // KHANDAQ (redesign, E10): relay settings are developer tracing, as in the profile's advanced
+        // section; a consumer menu offered "add as Tox proxy" next to Information.
+        final boolean developer_details = org.khandaq.messenger.BuildConfig.DEBUG && MainActivity.INSANE_TRACE_LOGGING;
+        add_toxproxy_item.setVisible(developer_details && !have_own_relay() && conversation);
+        // KHANDAQ (sounds v2, 30.11): Mute notifications, a block of its own (ChatMuteMenu, docs/SOUNDS.md rule 11), in
+        // the group of the items around it (X-1).
+        if (items.contains(AirRowMenu.Item.MUTE))
+        {
+            ChatMuteMenu.add(v.getContext(), menu.getMenu(),
+                    new ChatMuteMenu.Chat(ChatMuteStore.Kind.CONTACT, f2.tox_public_key_string, f2.muted_until,
+                                          f2.chat_sound), null, R.id.row_menu_main);
+        }
         menu.show();
-
-        return true;
     }
 
     static void show_messagelist_acticvity_for_friend(Context c, String friend_pubkey)

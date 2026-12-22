@@ -40,6 +40,11 @@ enum SelfConnectionTracker {
 
 enum FriendPresenceFormatter {
     static func presence(for friend: OCTFriend) -> FriendPresence {
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, 12.7): of a contact whose presence shows approximately, no dot
+        // and the approximate words in place of "online", "connecting" and any time.
+        if OnlineSeenNow.contact(friend) {
+            return FriendPresence(text: (OnlineSeenNow.words(of: friend, ownNode: .direct) ?? .long).text, isOnline: false)
+        }
         let userStatus = UserStatus(connectionStatus: friend.connectionStatus, userStatus: friend.status)
 
         switch userStatus {
@@ -86,7 +91,8 @@ enum FriendPresenceFormatter {
         }
         if elapsed < 86400 * 7 {
             let formatter = DateFormatter(type: .relativeDateAndTime)
-            return String(localized: "contact_last_seen", formatter.string(from: date))
+            // KHANDAQ (09.12.2026): our words for today and yesterday where the locale has none (relativeString).
+            return String(localized: "contact_last_seen", formatter.relativeString(from: date))
         }
 
         return String(localized: "status_last_seen_long_ago")

@@ -14,6 +14,14 @@ typedef void (^OCTSendMessageOperationFailureBlock)(NSError *error);
 
 @interface OCTSendMessageOperation : NSOperation
 
+/// KHANDAQ (13.12.2026, MSG-03): the msgV3 hash of the text it sends, by which a change in place finds a send of that
+/// text still waiting with its old words.
+@property (copy, nonatomic, readonly, nullable) NSString *msgv3HashHex;
+
+/// KHANDAQ (task 31, docs/AUTO-DELETE.md 6.2): a friend custom lossless packet that goes right before the text, on the
+/// same connection: the end of the text (166). Nil sends none.
+@property (copy, nonatomic, nullable) NSData *precedingPacket;
+
 /**
  * Create operation.
  *

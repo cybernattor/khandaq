@@ -7,6 +7,10 @@ import UIKit
 protocol AirListDataSourceDelegate: class {
     func airList(_ list: AirListDataSource, didSelectChat chat: OCTChat)
     func airList(_ list: AirListDataSource, didRequestGroupInfo chat: OCTChat)
+    /// KHANDAQ (X-1, docs/MESSAGE-MENU.md section 5.1): Info of a person's row: the chat with its dossier open.
+    func airList(_ list: AirListDataSource, didRequestPersonInfo chat: OCTChat)
+    /// KHANDAQ (X-1, section 5.1): Invite to group > To new group: New group with the contact chosen on it.
+    func airList(_ list: AirListDataSource, didRequestNewGroupWith friend: OCTFriend)
     func airList(_ list: AirListDataSource, present controller: UIViewController)
     /// The counts, the empty state or what can be selected changed.
     func airListDidUpdate(_ list: AirListDataSource)
@@ -47,9 +51,12 @@ final class AirListDataSource: NSObject {
     private let friends: Results<OCTFriend>
     private let requests: Results<OCTFriendRequest>
     private let transitMessages: Results<OCTMessageAbstract>
+    /// KHANDAQ (task 19 B): the marks of the chat list, in memory.
+    private let badgeBook: ChatBadgeBook
     private var tokens: [RLMNotificationToken] = []
     private var observers: [NSObjectProtocol] = []
-    private var presenceTimer: Timer?
+    // KHANDAQ (task 10, power P3): stops while the app is in the background.
+    private var presenceTimer: ForegroundTimer?
 
     private var chatsById: [String: OCTChat] = [:]
     private var friendsByKey: [String: OCTFriend] = [:]
@@ -60,11 +67,24 @@ final class AirListDataSource: NSObject {
     private var photos: [String: (data: Data, image: UIImage)] = [:]
 
     private var rebuildScheduled = false
+    /// KHANDAQ (task 19A, inbox #124): when the list was last built (system uptime), and whether a build for the presence
+    /// of contacts and members waits for its second to pass (setNeedsPresenceRebuild).
+    private var lastRebuild: TimeInterval = -.greatestFiniteMagnitude
+    private var presenceRebuildScheduled = false
+    /// The least time between two builds for presence alone.
+    static let presenceRebuildInterval: TimeInterval = 1
+    /// KHANDAQ (PRS-03, the owner's task 36): our own node as the list last heard of it, and the hold of the first
+    /// seconds after it came online (AirPresenceSettling), while the contacts come up one after another.
+    private var heardOwnNode = AirSelfNetwork.state
+    private var settling: AirPresenceSettling?
+    private var settlingCheckScheduled = false
     private var pendingRebuild = false
     private var hasLoaded = false
     private var hasRevealed = false
     private var openMenus = 0
     private var isSwipingRow = false
+    /// KHANDAQ (wave 1, 30.11.2026): a row was pinned or unpinned: the next update moves it with the layout motion.
+    private var movesPinnedRow = false
 
     init(theme: Theme,
          tableView: UITableView,
@@ -83,6 +103,7 @@ final class AirListDataSource: NSObject {
         friends = submanagerObjects.friends()
         requests = submanagerObjects.friendRequests()
         transitMessages = submanagerObjects.messages(predicate: AirListDataSource.transitPredicate)
+        badgeBook = ChatBadgeBook.of(submanagerObjects)
 
         super.init()
 
@@ -155,7 +176,28 @@ final class AirListDataSource: NSObject {
         }
     }
 
+    /// KHANDAQ (04.12.2026): whether the managers the list holds weakly are still there. A logout or a switch of profile
+    /// lets them go while the list may stay a moment longer; a notification heard then read one that was gone.
+    var managersAreThere: Bool {
+        return submanagerChats != nil && submanagerGroups != nil && submanagerObjects != nil && submanagerFriends != nil
+    }
+
+    /// True while the list may act on what it hears; once its managers went it stops listening for good, and false.
+    private func mayHear() -> Bool {
+        guard managersAreThere else {
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
+            observers.removeAll()
+            presenceTimer?.invalidate()
+            presenceTimer = nil
+            return false
+        }
+        return true
+    }
+
     func refreshGroupPeers() {
+        guard managersAreThere else {
+            return
+        }
         for index in 0..<chats.count {
             let chat = chats[index]
             if chat.isGroup {
@@ -263,7 +305,8 @@ private extension AirListDataSource {
             self?.handle(change, source: "chats")
         })
         tokens.append(friends.addNotificationBlock { [weak self] change in
-            self?.handle(change, source: "friends")
+            // A contact who comes or goes: presence, gathered (inbox #124).
+            self?.handle(change, source: "friends", presence: true)
         })
         tokens.append(requests.addNotificationBlock { [weak self] change in
             self?.handle(change, source: "requests")
@@ -273,26 +316,76 @@ private extension AirListDataSource {
         })
 
         let center = NotificationCenter.default
+        // KHANDAQ (04.12.2026): every notification first asks whether the managers are still there (mayHear).
         observers.append(center.addObserver(forName: .octGroupConnectionStatusChange, object: nil, queue: .main) { [weak self] notification in
-            guard let self = self else {
+            guard let self = self, self.mayHear() else {
                 return
             }
             if let chatId = notification.userInfo?[kOCTGroupConnectionStatusChangeChatUniqueIdentifierKey] as? String,
                let chat = self.liveChat(chatId) {
                 self.submanagerGroups.refreshPeers(for: chat)
             }
-            self.setNeedsRebuild()
+            self.setNeedsPresenceRebuild()
         })
+        // Members who come and go: the online counts of the groups, gathered (inbox #124).
         observers.append(center.addObserver(forName: .octGroupPeersUpdated, object: nil, queue: .main) { [weak self] _ in
-            self?.setNeedsRebuild()
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            self.setNeedsPresenceRebuild()
         })
         observers.append(center.addObserver(forName: .airGroupInvitesDidChange, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            self.setNeedsRebuild()
+        })
+        // KHANDAQ (task 19 B): a mark came or went, a reaction to an older message included: its row redraws.
+        observers.append(center.addObserver(forName: ChatBadgeBook.didChange, object: badgeBook, queue: .main) { [weak self] _ in
             self?.setNeedsRebuild()
+        })
+        // KHANDAQ (GRP-09): a member hidden or shown again: the rows of groups show their last lines and counts anew.
+        var hiddenKeys = AirHiddenMembers.keys()
+        observers.append(center.addObserver(forName: .airLocalStoreDidChange, object: AirLocalStore.shared, queue: .main) { [weak self] _ in
+            let now = AirHiddenMembers.keys()
+            guard let self = self, self.mayHear(), now != hiddenKeys else {
+                return
+            }
+            hiddenKeys = now
+            self.setNeedsRebuild()
+        })
+        // KHANDAQ (redesign v2, C02): a chat muted or unmuted, or a mute that ran out (ChatNotifications.Clock): the
+        // rows show the bell off anew.
+        observers.append(center.addObserver(forName: .chatNotificationsDidChange, object: nil,
+                                            queue: .main) { [weak self] _ in
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            self.setNeedsRebuild()
+        })
+        // KHANDAQ (UX-1, NET-01): our own node went off: presence goes from the rows at once. KHANDAQ (PRS-03, the
+        // owner's task 36): it came back: the list shows it once the first reports of the contacts settle, their dots
+        // together.
+        observers.append(center.addObserver(forName: AirSelfNetwork.didChange, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            if self.ownNodeChanged(to: AirSelfNetwork.state, at: ProcessInfo.processInfo.systemUptime) {
+                self.setNeedsRebuild()
+            }
+        })
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6): your setting changed (here, by a restore or on another
+        // screen): the rows show presence the new way. A contact who asks comes with the contacts' own notifications.
+        observers.append(center.addObserver(forName: OnlineSeenNow.didChange, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, self.mayHear() else {
+                return
+            }
+            self.setNeedsRebuild()
         })
 
         // "3 min ago" has to age, and group peers only report when asked.
-        presenceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            guard let self = self, self.tableView.window != nil else {
+        presenceTimer = ForegroundTimer(interval: 60) { [weak self] in
+            guard let self = self, self.tableView.window != nil, self.mayHear() else {
                 return
             }
             self.refreshGroupPeers()
@@ -300,14 +393,48 @@ private extension AirListDataSource {
         }
     }
 
-    func handle<T: OCTObject>(_ change: ResultsChange<T>, source: String) {
+    func handle<T: OCTObject>(_ change: ResultsChange<T>, source: String, presence: Bool = false) {
         switch change {
             case .initial:
                 break
             case .update:
-                setNeedsRebuild()
+                if presence {
+                    setNeedsPresenceRebuild()
+                }
+                else {
+                    setNeedsRebuild()
+                }
             case .error(let error):
                 NSLog("AirListDataSource \(source) update error: \(error)")
+        }
+    }
+
+    /// KHANDAQ (task 19A, inbox #124): presence builds the list at most once a second. Every contact or member who came
+    /// or went built it again and sorted it ("online now" first), and a group of 128 coming online stalled the list: a
+    /// tester saw the app hang a little at each one. The first in a second builds at once, the rest are one build at
+    /// its end, of the state then; a build for anything else (a message, a chat, a request) is not held.
+    func setNeedsPresenceRebuild() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if settling?.holds(at: now) == true {
+            // KHANDAQ (PRS-03, the owner's task 36): one more report of the first seconds: the build waits for all.
+            settling?.presenceChanged(at: now)
+            return
+        }
+        guard !presenceRebuildScheduled else {
+            return
+        }
+        let wait = lastRebuild + AirListDataSource.presenceRebuildInterval - ProcessInfo.processInfo.systemUptime
+        guard wait > 0 else {
+            setNeedsRebuild()
+            return
+        }
+        presenceRebuildScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self = self else {
+                return
+            }
+            self.presenceRebuildScheduled = false
+            self.setNeedsRebuild()
         }
     }
 
@@ -325,29 +452,87 @@ private extension AirListDataSource {
         }
     }
 
+    /// KHANDAQ (PRS-03, the owner's task 36): our own node changed to `state` at `now`; true when the list is to build
+    /// at once. Online from not online, after the list was shown: the list holds what it showed of our node while the
+    /// contacts come up (AirPresenceSettling), and builds when that settles. Not online: at once, the hold gone.
+    func ownNodeChanged(to state: AirNetworkState, at now: TimeInterval) -> Bool {
+        let before = heardOwnNode
+        heardOwnNode = state
+        guard state.isOnline else {
+            settling = nil
+            return true
+        }
+        guard !before.isOnline, hasLoaded else {
+            return settling == nil
+        }
+        settling = AirPresenceSettling(shown: before, at: now)
+        checkSettlingLater()
+        return false
+    }
+
+    /// Builds once the hold of the first seconds online is over, later again while reports keep coming.
+    private func checkSettlingLater() {
+        guard !settlingCheckScheduled, let ends = settling?.ends else {
+            return
+        }
+        settlingCheckScheduled = true
+        let wait = max(0, ends - ProcessInfo.processInfo.systemUptime)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self = self else {
+                return
+            }
+            self.settlingCheckScheduled = false
+            guard let settling = self.settling else {
+                return
+            }
+            if settling.holds(at: ProcessInfo.processInfo.systemUptime) {
+                self.checkSettlingLater()
+                return
+            }
+            self.settling = nil
+            guard self.mayHear() else {
+                return
+            }
+            self.setNeedsRebuild()
+        }
+    }
+
     var shouldHoldUpdates: Bool {
         return tableView.window == nil || tableView.isEditing || openMenus > 0 || isSwipingRow
     }
 
     func rebuild(animated: Bool, force: Bool = false) {
+        // The rows read the managers (a group's online members): none once they went.
+        guard managersAreThere else {
+            return
+        }
         if hasLoaded && !force && shouldHoldUpdates {
             pendingRebuild = true
             return
         }
         pendingRebuild = false
+        let now = ProcessInfo.processInfo.systemUptime
+        lastRebuild = now
 
-        let (entries, airRequests) = makeEntries()
+        // KHANDAQ (UX-1, NET-01): our own node, read at every build: the list follows it (AirSelfNetwork.didChange), as
+        // it was while the first seconds online settle (PRS-03).
+        let ownNode = settling?.ownNode(AirSelfNetwork.state, at: now) ?? AirSelfNetwork.state
+        let (entries, airRequests) = makeEntries(ownNode: ownNode)
         let next = AirListBuilder.build(entries: entries,
                                         requests: airRequests,
                                         messageHits: messageHits,
                                         filter: filter,
-                                        query: query)
+                                        query: query,
+                                        ownNode: ownNode,
+                                        onlineSeenBy: OnlineSeenNow.setting)
         apply(next, animated: animated)
     }
 
-    func makeEntries() -> ([AirEntry], [AirRequest]) {
+    /// `ownNode`: our own node now; while it is not online the rows say nothing of presence (NET-01).
+    func makeEntries(ownNode: AirNetworkState) -> ([AirEntry], [AirRequest]) {
         let now = Date().timeIntervalSince1970
         let favoriteKeys = UserDefaultsManager().favoriteChatKeys
+        let pins = ChatPinsStore.current
         let linkSettling = SelfConnectionTracker.friendLinksMayStillBeConnecting
 
         var nextChats: [String: OCTChat] = [:]
@@ -362,29 +547,37 @@ private extension AirListDataSource {
         }
 
         let transit = transitCounts(chats: nextChats)
+        let names = contactNames()
         var entries: [AirEntry] = []
 
         for index in 0..<chats.count {
             let chat = chats[index]
             let favorite = favoriteKeys.contains(ChatFavoritesStore.favoriteKey(for: chat))
+            var entry: AirEntry
             if chat.isSavedMessages {
-                entries.append(savedEntry(for: chat, isFavorite: favorite))
+                entry = savedEntry(for: chat, isFavorite: favorite)
             }
             else if chat.isGroup {
-                entries.append(groupEntry(for: chat, transitCount: transit[chat.uniqueIdentifier] ?? 0, isFavorite: favorite))
+                entry = groupEntry(for: chat, ownNode: ownNode, transitCount: transit[chat.uniqueIdentifier] ?? 0, isFavorite: favorite)
             }
             else {
                 let friend = chat.friends.lastObject() as? OCTFriend
                 if let friend = friend {
                     nextFriends[friend.publicKey] = friend
                 }
-                entries.append(directEntry(for: chat,
-                                           friend: friend,
-                                           transitCount: transit[chat.uniqueIdentifier] ?? 0,
-                                           isFavorite: favorite,
-                                           now: now,
-                                           linkSettling: linkSettling))
+                entry = directEntry(for: chat,
+                                    friend: friend,
+                                    names: names,
+                                    transitCount: transit[chat.uniqueIdentifier] ?? 0,
+                                    isFavorite: favorite,
+                                    now: now,
+                                    linkSettling: linkSettling,
+                                    ownNode: ownNode)
             }
+            entry.pinOrder = pins.order(of: chat)
+            // KHANDAQ (task 19 B): the marks from the summary in memory; no query (docs/DESIGN-chatlist-badges.md §8).
+            badgeBook.show(on: &entry)
+            entries.append(entry)
         }
 
         // Contacts nobody has written to yet: the row starts the conversation.
@@ -394,14 +587,17 @@ private extension AirListDataSource {
             guard !friendsWithChat.contains(friend.publicKey) else {
                 continue
             }
+            // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6): approximate when they or we ask.
             let reach = AirReach.friend(connection: friend.connectionStatus,
                                         lastSeenOnlineInterval: friend.lastSeenOnlineInterval,
                                         now: now,
                                         selfLinkSettling: linkSettling,
-                                        askedAt: AirLocalStore.shared.askedAt(publicKey: friend.publicKey))
+                                        askedAt: AirLocalStore.shared.askedAt(publicKey: friend.publicKey),
+                                        approximate: OnlineSeenNow.contact(friend))
+                .known(ownNode: ownNode)
             entries.append(AirEntry(id: friend.publicKey,
                                     kind: .contact,
-                                    title: friend.nickname.isEmpty ? friend.publicKey : friend.nickname,
+                                    title: names[friend.publicKey] ?? friend.displayName,
                                     reach: reach,
                                     preview: String(localized: reach == .pending ? "air_hint_request_sent" : "air_hint_no_messages"),
                                     previewStyle: .hint,
@@ -431,8 +627,11 @@ private extension AirListDataSource {
             // A member who asked from a group is shown by their name there and the group's.
             var kind = AirRequestKind.contact
             if let offer = submanagerFriends?.groupContactOffer(for: request) {
-                let group = offer.groupName.isEmpty ? String(localized: "group_chat_default_title") : offer.groupName
-                kind = .member(name: offer.memberName.isEmpty ? String(localized: "air_group_author_unknown") : offer.memberName,
+                let group = NameDisplay.text(offer.groupName) ?? String(localized: "group_chat_default_title")
+                // KHANDAQ (inbox #141): a name that came later, else the label of their key, not "Group member".
+                kind = .member(name: AirGroupContactOffer.requesterName(of: offer,
+                                                                        submanagerGroups: submanagerGroups,
+                                                                        submanagerObjects: submanagerObjects),
                                group: group)
             }
             airRequests.append(AirRequest(id: request.uniqueIdentifier,
@@ -449,17 +648,24 @@ private extension AirListDataSource {
                 continue
             }
             let name = KhandaqCommunity.displayName(forInviteData: invite.data)
-                ?? (invite.groupName.isEmpty ? String(localized: "group_chat_default_title") : invite.groupName)
+                ?? NameDisplay.text(invite.groupName) ?? String(localized: "group_chat_default_title")
             airRequests.append(AirRequest(id: invite.id,
                                           publicKey: invite.inviterKey,
                                           message: "",
                                           timeText: ChatListContent.timeText(for: invite.date, timeFormatter: timeFormatter, dateFormatter: dateFormatter),
                                           date: invite.date.timeIntervalSince1970,
+                                          // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 8): the card does
+                                          // not tell that an inviter whose presence shows approximately is away; Join
+                                          // says it when they are not there.
                                           kind: .group(name: name,
-                                                       inviter: inviter.nickname.isEmpty ? inviter.publicKey : inviter.nickname,
-                                                       inviterOnline: inviter.connectionStatus != .none)))
+                                                       inviter: inviter.displayName,
+                                                       inviterOnline: OnlineSeenRules.offeredAsOnline(
+                                                           online: inviter.connectionStatus != .none,
+                                                           approximate: OnlineSeenNow.contact(inviter)))))
         }
 
+        // KHANDAQ (wave 1, 30.11.2026): a chat deleted since the last build drops out of the pinned.
+        ChatPinsStore.forgetChats(withIdentifiers: Set(chatsById.keys).subtracting(nextChats.keys))
         chatsById = nextChats
         friendsByKey = nextFriends
         requestsById = nextRequests
@@ -467,27 +673,47 @@ private extension AirListDataSource {
     }
 
     func transitCounts(chats: [String: OCTChat]) -> [String: Int] {
-        var counts: [String: Int] = [:]
+        var rows: [String: [OCTMessageAbstract]] = [:]
         for index in 0..<transitMessages.count {
             let message = transitMessages[index]
-            guard let chat = chats[message.chatUniqueIdentifier], !chat.isSavedMessages else {
+            guard !message.isInvalidated, let chat = chats[message.chatUniqueIdentifier], !chat.isSavedMessages else {
                 continue
             }
             // A group's queue is groupPendingSend alone (see transitPredicate).
             if chat.isGroup && !message.groupPendingSend {
                 continue
             }
-            counts[chat.uniqueIdentifier, default: 0] += 1
+            rows[chat.uniqueIdentifier, default: []].append(message)
+        }
+        var counts: [String: Int] = [:]
+        for (chatId, waiting) in rows {
+            counts[chatId] = AirListDataSource.transitEntries(waiting, isGroup: chats[chatId]?.isGroup ?? false)
         }
         return counts
     }
 
+    /// The contacts by key, each with a name of their own as the list shows it: one whose name is another's, or looks
+    /// like it, with the end of their key (docs/NAMES.md §5.5).
+    private func contactNames() -> [String: String] {
+        var names: [String: String] = [:]
+        for index in 0..<friends.count {
+            let friend = friends[index]
+            let name = friend.cleanName
+            if !name.isEmpty {
+                names[friend.publicKey] = name
+            }
+        }
+        return NameDisplay.disambiguated(names)
+    }
+
     func directEntry(for chat: OCTChat,
                      friend: OCTFriend?,
+                     names: [String: String],
                      transitCount: Int,
                      isFavorite: Bool,
                      now: TimeInterval,
-                     linkSettling: Bool) -> AirEntry {
+                     linkSettling: Bool,
+                     ownNode: AirNetworkState) -> AirEntry {
         let reach: AirReach
         let title: String
         if let friend = friend {
@@ -495,8 +721,10 @@ private extension AirListDataSource {
                                     lastSeenOnlineInterval: friend.lastSeenOnlineInterval,
                                     now: now,
                                     selfLinkSettling: linkSettling,
-                                    askedAt: AirLocalStore.shared.askedAt(publicKey: friend.publicKey))
-            title = friend.nickname.isEmpty ? friend.publicKey : friend.nickname
+                                    askedAt: AirLocalStore.shared.askedAt(publicKey: friend.publicKey),
+                                    approximate: OnlineSeenNow.contact(friend))
+                .known(ownNode: ownNode)
+            title = names[friend.publicKey] ?? friend.displayName
         }
         else {
             // The contact was removed and only the conversation is left: nobody to reach.
@@ -523,27 +751,34 @@ private extension AirListDataSource {
                         unreadCount: ChatListContent.unreadCount(for: chat, submanagerGroups: submanagerGroups, submanagerObjects: submanagerObjects),
                         isFavorite: isFavorite,
                         avatarData: friend?.avatarData,
-                        tone: AirTone.index(for: friend?.publicKey ?? chat.uniqueIdentifier))
+                        tone: AirTone.index(for: friend?.publicKey ?? chat.uniqueIdentifier),
+                        isMuted: ChatNotifications.isMuted(chat))
     }
 
-    func groupEntry(for chat: OCTChat, transitCount: Int, isFavorite: Bool) -> AirEntry {
-        let online = submanagerGroups.isGroupConnected(for: chat) ? Int(submanagerGroups.onlineGroupPeerCount(for: chat)) : 0
+    func groupEntry(for chat: OCTChat, ownNode: AirNetworkState, transitCount: Int, isFavorite: Bool) -> AirEntry {
+        // KHANDAQ (GRP-11, docs/MEMBERS.md v2): as the header counts them, an automated test client left out.
+        let online = AirGroupMembers.onlineNow(chat: chat, submanagerGroups: submanagerGroups)
         let (preview, style) = previewLine(for: chat, friend: nil)
+        let last = ChatListContent.shownLastMessage(in: chat)
         return AirEntry(id: chat.uniqueIdentifier,
                         kind: .group,
                         title: ChatListContent.groupTitle(for: chat),
-                        reach: .group(online: max(0, online)),
+                        reach: AirReach.group(online: max(0, online)).known(ownNode: ownNode),
                         preview: preview,
                         previewStyle: style,
-                        lastDelivery: delivery(of: chat.lastMessage, isGroup: true, personOnline: false),
+                        lastDelivery: delivery(of: last, isGroup: true, personOnline: false),
                         timeText: timeText(for: chat),
                         activity: chat.lastActivityDateInterval,
                         transitCount: transitCount,
                         unreadCount: ChatListContent.unreadCount(for: chat, submanagerGroups: submanagerGroups, submanagerObjects: submanagerObjects),
                         isFavorite: isFavorite,
-                        avatarData: nil,
+                        // KHANDAQ (GRP-25, docs/GROUP-PHOTO.md rule 34): the group's photo over its initials; Khandaq
+                        // Community keeps its logo.
+                        avatarData: KhandaqCommunity.isCommunity(chat) ? nil : chat.groupPhotoData,
                         tone: AirTone.index(for: chat.uniqueIdentifier),
-                        isPinned: KhandaqCommunity.isCommunity(chat))
+                        isPinned: KhandaqCommunity.isCommunity(chat),
+                        isMuted: ChatNotifications.isMuted(chat),
+                        previewAuthor: ChatListContent.previewAuthor(of: last, shownAsMessage: style == .message && !preview.isEmpty))
     }
 
     func savedEntry(for chat: OCTChat, isFavorite: Bool) -> AirEntry {
@@ -582,7 +817,7 @@ private extension AirListDataSource {
     }
 
     func timeText(for chat: OCTChat) -> String {
-        guard chat.lastActivityDateInterval > 0, let date = chat.lastActivityDate() else {
+        guard let date = AirListDataSource.shownDate(of: chat) else {
             return ""
         }
         return ChatListContent.timeText(for: date, timeFormatter: timeFormatter, dateFormatter: dateFormatter)
@@ -600,8 +835,8 @@ private extension AirListDataSource {
             if message.groupPendingSend {
                 return .transit
             }
-            if let text = message.messageText {
-                return text.isDelivered || text.groupSyncConfirmations > 0 ? .delivered : .sent
+            if message.messageText != nil {
+                return AirGroupTranscript.status(ofOwnText: message) == .delivered ? .delivered : .sent
             }
             if let file = message.messageFile {
                 return file.isDelivered || file.groupSyncConfirmations > 0 ? .delivered : .sent
@@ -645,7 +880,8 @@ private extension AirListDataSource {
                                       chatId: hit.chat.uniqueIdentifier,
                                       title: hit.title,
                                       snippet: hit.snippet,
-                                      timeText: ChatListContent.timeText(for: hit.date, timeFormatter: timeFormatter, dateFormatter: dateFormatter)))
+                                      timeText: ChatListContent.timeText(for: hit.date, timeFormatter: timeFormatter, dateFormatter: dateFormatter),
+                                      author: hit.author))
         }
         return hits
     }
@@ -656,12 +892,25 @@ private extension AirListDataSource {
 private extension AirListDataSource {
     func apply(_ next: AirSnapshot, animated: Bool) {
         let previous = snapshot
+        // KHANDAQ (wave 1, 30.11.2026): only the update that follows a pin moves its row with the layout motion.
+        let movesPinnedRow = self.movesPinnedRow
+        self.movesPinnedRow = false
         let wasLoaded = hasLoaded
         hasLoaded = true
 
         guard wasLoaded, animated, tableView.window != nil, !tableView.isEditing else {
             snapshot = next
             tableView.reloadData()
+            delegate?.airListDidUpdate(self)
+            return
+        }
+
+        // KHANDAQ (PRS-03, the owner's task 36): every row where it stood, as after a change of presence: the rows in
+        // view take what is new in place, with Reduce Motion too. Nothing reloads, nothing moves, no row changes its
+        // height.
+        if AirListDiff.sameRows(previous, next) {
+            snapshot = next
+            refreshVisibleContent()
             delegate?.airListDidUpdate(self)
             return
         }
@@ -686,15 +935,29 @@ private extension AirListDataSource {
 
         snapshot = next
         if !changes.isEmpty {
-            tableView.performBatchUpdates({
-                tableView.deleteSections(changes.deletedSections, with: .fade)
-                tableView.insertSections(changes.insertedSections, with: .fade)
-                tableView.deleteRows(at: changes.deletedRows, with: .fade)
-                tableView.insertRows(at: changes.insertedRows, with: .fade)
-                for move in changes.movedRows {
-                    tableView.moveRow(at: move.from, to: move.to)
-                }
-            }, completion: nil)
+            let updates = {
+                self.tableView.performBatchUpdates({
+                    self.tableView.deleteSections(changes.deletedSections, with: .fade)
+                    self.tableView.insertSections(changes.insertedSections, with: .fade)
+                    self.tableView.deleteRows(at: changes.deletedRows, with: .fade)
+                    self.tableView.insertRows(at: changes.insertedRows, with: .fade)
+                    for move in changes.movedRows {
+                        self.tableView.moveRow(at: move.from, to: move.to)
+                    }
+                }, completion: nil)
+            }
+            if movesPinnedRow {
+                // KHANDAQ (wave 1, 30.11.2026): the row pinned or unpinned moves to its place in the layout time of
+                // the tokens (with Reduce Motion the list crossfades above instead, without a move).
+                UIView.animate(withDuration: KQMotion.layout,
+                               delay: 0,
+                               options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState],
+                               animations: updates,
+                               completion: nil)
+            }
+            else {
+                updates()
+            }
         }
         refreshVisibleContent()
         delegate?.airListDidUpdate(self)
@@ -757,6 +1020,9 @@ private extension AirListDataSource {
                 cell.onDecline = { [weak self] in
                     self?.decline(request)
                 }
+                cell.onJoinWithPassword = { [weak self] in
+                    self?.joinGroupWithPassword(inviteId: request.id)
+                }
             case .entry(let entry):
                 (cell as? AirRowCell)?.configure(with: entry, photo: photo(for: entry.id, data: entry.avatarData))
             case .message(let hit):
@@ -773,8 +1039,12 @@ private extension AirListDataSource {
             return (.person(initials: AirInitials.from(title), tone: AirTone.index(for: chatId)), nil)
         }
         let style = ChatListContent.tileStyle(for: chat, title: title)
-        if chat.isSavedMessages || chat.isGroup {
+        if chat.isSavedMessages {
             return (style, nil)
+        }
+        if chat.isGroup {
+            // KHANDAQ (GRP-25, rule 34): a found message of a group stands under the group's photo.
+            return (style, AirGroupPhoto.image(of: chat))
         }
         let friend = chat.friends.lastObject() as? OCTFriend
         return (style, photo(for: chat.uniqueIdentifier, data: friend?.avatarData))
@@ -802,12 +1072,12 @@ private extension AirListDataSource {
             case .requests:
                 return String(localized: "air_request_tag")
             case .pinned:
-                // No heading: the row says what it is.
+                // No heading: the rows say what they are, with their pins.
                 return ""
             case .live:
                 return String(localized: "air_section_live")
-            case .away:
-                return String(localized: "air_section_away")
+            case .chats:
+                return String(localized: "chats_title")
             case .saved:
                 return String(localized: "air_section_saved")
             case .messages:
@@ -835,9 +1105,21 @@ private extension AirListDataSource {
         }
     }
 
+    /// KHANDAQ (GRP-10, section 4, rule 9.1): the field, then the invitation taken with what was typed.
+    func joinGroupWithPassword(inviteId: String) {
+        guard AirGroupInvites.shared.item(id: inviteId) != nil else {
+            return
+        }
+        let alert = AirGroupPasswordPrompt.make(kind: .invitation) { [weak self] typed in
+            self?.joinGroup(inviteId: inviteId, typedPassword: typed)
+        }
+        delegate?.airList(self, present: alert)
+    }
+
     /// toxcore joins through the contact who sent the invitation: it fails while they are offline,
-    /// and then the card stays for another try.
-    func joinGroup(inviteId: String) {
+    /// and then the card stays for another try. KHANDAQ (GRP-10, rule 8): with what was typed, else the password
+    /// objcTox keeps for the group, else none.
+    func joinGroup(inviteId: String, typedPassword: String? = nil) {
         guard let invite = AirGroupInvites.shared.item(id: inviteId) else {
             return
         }
@@ -846,10 +1128,10 @@ private extension AirListDataSource {
             return
         }
         do {
-            let chat = try submanagerGroups.acceptGroupInvite(fromFriendNumber: inviter.friendNumber,
-                                                              invite: invite.data,
-                                                              groupName: invite.groupName.isEmpty ? nil : invite.groupName,
-                                                              password: nil)
+            let chat = try submanagerGroups.joinGroupInvite(fromFriendNumber: inviter.friendNumber,
+                                                            invite: invite.data,
+                                                            groupName: invite.groupName.isEmpty ? nil : invite.groupName,
+                                                            typedPassword: typedPassword)
             AirGroupInvites.shared.remove(id: inviteId)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, !chat.isInvalidated else {
@@ -909,6 +1191,9 @@ private extension AirListDataSource {
 
     func open(_ entry: AirEntry) {
         if let chat = liveChat(entry.id) {
+            // KHANDAQ (task 19 B, docs/DESIGN-chatlist-badges.md §4, D1): nothing unread: the first unread mention, else
+            // the first message with a new reaction, comes to the middle and takes the light, as a found message does.
+            ChatBadgeRows.pendOpen(of: entry, chatId: chat.uniqueIdentifier)
             delegate?.airList(self, didSelectChat: chat)
         }
         else if entry.kind == .contact,
@@ -941,26 +1226,6 @@ private extension AirListDataSource {
         return chat.friends.lastObject() as? OCTFriend
     }
 
-    /// KHANDAQ (0.2.60): "Rename" in the menu of a contact's row: users looked for it there, not in the dossier of
-    /// the chat. The dossier's own screen, as a sheet: Done, Return or swiping it away keeps what was typed.
-    func presentRename(of friend: OCTFriend) {
-        guard !friend.isInvalidated else {
-            return
-        }
-        weak var navigation: UINavigationController?
-        let controller = TextEditController(theme: theme, title: String(localized: "nickname"), defaultValue: friend.nickname, changeTextHandler: { [weak self] newValue in
-            guard let self = self, !friend.isInvalidated else {
-                return
-            }
-            self.submanagerObjects.change(friend, nickname: newValue)
-        }, userFinishedEditing: {
-            navigation?.dismiss(animated: true, completion: nil)
-        })
-        let sheet = PortraitNavigationController(rootViewController: controller)
-        navigation = sheet
-        delegate?.airList(self, present: sheet)
-    }
-
     func toggleFavorite(_ chat: OCTChat) {
         guard !chat.isInvalidated else {
             return
@@ -969,44 +1234,539 @@ private extension AirListDataSource {
         setNeedsRebuild()
     }
 
-    func confirmDeleteChat(_ chat: OCTChat) {
+    /// KHANDAQ (wave 1, 30.11.2026): Pin or Unpin from the row's menu or swipe. The row moves to its new place; a
+    /// chat over the limit is not pinned, and a toast says why.
+    func togglePin(_ chat: OCTChat) {
+        guard !chat.isInvalidated, ChatPinsStore.canToggle(chat: chat) else {
+            return
+        }
+        let liveChatKeys = Set(chatsById.values.filter { !$0.isInvalidated }.map { ChatFavoritesStore.favoriteKey(for: $0) })
+        guard ChatPinsStore.toggle(chat: chat, liveChatKeys: liveChatKeys) != .limitReached else {
+            AirToast.show(ChatPinsStore.limitText, in: tableView.superview ?? tableView)
+            return
+        }
+        movesPinnedRow = true
+        setNeedsRebuild()
+    }
+
+    /// The title and the icon of Pin or Unpin for a row.
+    static func pinAction(pinned: Bool) -> (title: String, icon: UIImage?) {
+        return (String(localized: pinned ? "air_pin_remove" : "chat_pin_action"), AirIcon.image("pin"))
+    }
+
+    /// `source`: the row, which the question points at on an iPad (task 23).
+    func confirmDeleteChat(_ chat: OCTChat, from source: UIView? = nil) {
         guard !chat.isInvalidated else {
             return
         }
         if chat.isGroup {
-            delegate?.airList(self, present: ChatListContent.groupDeleteAlert(for: chat, submanagerGroups: submanagerGroups))
+            delegate?.airList(self, present: ChatListContent.groupDeleteQuestion(for: chat, submanagerGroups: submanagerGroups,
+                                                                                source: source))
             return
         }
         // E21: a sheet from below, what happens in one sentence, the verb on the button.
         let sheet = AirConfirm.sheet(title: String(localized: "air_delete_chat_title"),
                                      message: String(localized: "air_delete_chat_message"),
                                      verb: String(localized: "alert_delete"),
-                                     source: nil) { [weak self] in
+                                     source: source) { [weak self] in
             guard !chat.isInvalidated else {
                 return
             }
+            // KHANDAQ (a chat's own sound, 30.11.2026): its sound goes with it.
+            ChatNotifications.chatWillBeDeleted(chat)
             self?.submanagerChats.removeAllMessages(in: chat, removeChat: true)
         }
         delegate?.airList(self, present: sheet)
     }
 
     /// The contact goes, and with them the conversation (as on the old contacts screen).
-    func confirmRemoveContact(_ friend: OCTFriend) {
+    /// `source`: the row, which the question points at on an iPad (task 23).
+    func confirmRemoveContact(_ friend: OCTFriend, from source: UIView? = nil) {
         guard !friend.isInvalidated else {
             return
         }
         // The same words as "Remove" in the dossier (E21).
-        let name = friend.nickname.isEmpty ? friend.publicKey : friend.nickname
-        let sheet = AirConfirm.sheet(title: String(localized: "air_dossier_remove_title_format", name),
+        let name = friend.displayName
+        let sheet = AirConfirm.sheet(title: String(localized: "air_dossier_remove_title_format", NameDisplay.isolate(name)),
                                      message: String(localized: "air_dossier_remove_message"),
                                      verb: String(localized: "alert_delete"),
-                                     source: nil) { [weak self] in
+                                     source: source) { [weak self] in
             guard let self = self else {
                 return
             }
             AirContactRemoval.remove(friend, submanagerChats: self.submanagerChats, submanagerFriends: self.submanagerFriends)
         }
         delegate?.airList(self, present: sheet)
+    }
+}
+
+// MARK: - The menu of a row
+
+/// KHANDAQ (X-1, docs/MESSAGE-MENU.md section 5): the menu of a row of the chat list, as each kind of row has it:
+/// Pin, Mute notifications, Add to favorites, Wallpaper, Info, Select, Invite to group or Copy Group ID, Rename, then
+/// Leave the group, Delete and Remove contact. Pure, so the tests read the cases of tools/message-menu against it.
+enum ChatRowMenuItem: String {
+    case pin
+    case unpin
+    case mute
+    case favorite
+    case unfavorite
+    case wallpaper
+    case info
+    case select
+    case inviteToGroup
+    case copyGroupId
+    case rename
+    case leaveGroup
+    case delete
+    case removeContact
+
+    /// Leave the group, Delete and Remove contact stand last, after a line, in the danger colour.
+    var isDestructive: Bool {
+        return self == .leaveGroup || self == .delete || self == .removeContact
+    }
+}
+
+/// What the menu of a row knows of it.
+struct ChatRowMenuFacts: Equatable {
+    enum Kind: String {
+        case person
+        /// A contact with no conversation yet.
+        case contact
+        case group
+        case community
+        case saved
+    }
+
+    var kind: Kind
+    var pinned = false
+    var favorite = false
+    /// We are a member of the group (a group left with its history stays listed, docs/GROUP-SETTINGS.md section 8).
+    var joined = true
+    /// Our role may change the group's name.
+    var renames = false
+    /// The group shares its key: it is not by invitation only.
+    var sharesKey = false
+
+    init(kind: Kind) {
+        self.kind = kind
+    }
+}
+
+enum ChatRowMenu {
+    static func items(for facts: ChatRowMenuFacts) -> [ChatRowMenuItem] {
+        let kind = facts.kind
+        if kind == .contact {
+            return [.inviteToGroup, .rename, .removeContact]
+        }
+        var items: [ChatRowMenuItem] = []
+        // Khandaq Community is pinned by the product: no Pin, no Unpin.
+        if kind != .community {
+            items.append(facts.pinned ? .unpin : .pin)
+        }
+        if kind == .saved {
+            return items + [.select, .delete]
+        }
+        let present = kind == .person || facts.joined
+        if present {
+            items.append(.mute)
+        }
+        items.append(facts.favorite ? .unfavorite : .favorite)
+        if present {
+            items.append(.wallpaper)
+        }
+        items += [.info, .select]
+        if kind == .person {
+            items.append(.inviteToGroup)
+        }
+        if (kind == .group || kind == .community) && present && facts.sharesKey {
+            items.append(.copyGroupId)
+        }
+        if kind == .person || (kind == .group && present && facts.renames) {
+            items.append(.rename)
+        }
+        if (kind == .group || kind == .community) && present {
+            items.append(.leaveGroup)
+        }
+        items.append(.delete)
+        if kind == .person {
+            items.append(.removeContact)
+        }
+        return items
+    }
+}
+
+/// KHANDAQ (X-1): what a list of chats gives the menu of its rows (ChatRowMenu.menu): the list of the iPhone
+/// (AirListDataSource) and the one of the iPad (ChatListTableManager).
+protocol ChatRowMenuHost: AnyObject {
+    var rowMenuTheme: Theme { get }
+    var rowMenuGroups: OCTSubmanagerGroups? { get }
+    var rowMenuObjects: OCTSubmanagerObjects? { get }
+    /// The list: where the screen of a wallpaper, a question and a toast stand.
+    var rowMenuTable: UITableView { get }
+    /// Whether the list can start choosing several chats (Select, CNT-07).
+    var rowMenuSelects: Bool { get }
+    /// Whether the list can remove a contact.
+    var rowMenuRemovesContacts: Bool { get }
+    func rowMenuPresent(_ controller: UIViewController)
+    func rowMenuTogglePin(_ chat: OCTChat)
+    func rowMenuToggleFavorite(_ chat: OCTChat)
+    /// Info: a group's dossier, or a person's chat with its dossier open.
+    func rowMenuShowInfo(_ chat: OCTChat)
+    func rowMenuSelect(entryId: String)
+    /// To new group: New group with the contact chosen on it.
+    func rowMenuNewGroup(with friend: OCTFriend)
+    func rowMenuDelete(_ chat: OCTChat, from source: UIView?)
+    func rowMenuRemoveContact(_ friend: OCTFriend, from source: UIView?)
+}
+
+extension ChatRowMenu {
+    /// What the menu of the row of `chat` (nil for a contact with no conversation) knows of it.
+    static func facts(for chat: OCTChat?, pinned: Bool, favorite: Bool, groups: OCTSubmanagerGroups?) -> ChatRowMenuFacts {
+        guard let chat = chat else {
+            return ChatRowMenuFacts(kind: .contact)
+        }
+        var facts: ChatRowMenuFacts
+        if chat.isSavedMessages {
+            facts = ChatRowMenuFacts(kind: .saved)
+        }
+        else if chat.isGroup {
+            let community = KhandaqCommunity.isCommunity(chat)
+            facts = ChatRowMenuFacts(kind: community ? .community : .group)
+            // KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8): a group left with its history stays listed; its row offers
+            // neither Mute, Wallpaper, Copy Group ID, Rename nor Leave, only what still is there.
+            facts.joined = !(groups?.isGroupLeft(for: chat) ?? false)
+            if let groups = groups {
+                facts.renames = chat.groupNumber >= 0 && !community && groups.canEditGroupTopic(in: chat)
+                var error: NSError?
+                facts.sharesKey = !(chat.groupChatIdHex ?? "").isEmpty
+                    && AirGroupPrivacy(state: groups.groupPrivacyState(for: chat, error: &error)) == .openById
+            }
+        }
+        else {
+            facts = ChatRowMenuFacts(kind: .person)
+        }
+        facts.pinned = pinned
+        facts.favorite = favorite
+        return facts
+    }
+
+    /// KHANDAQ (X-1, docs/MESSAGE-MENU.md section 5): the menu of a row, in the order of `items(for:)`; an item the list
+    /// or the chat has nothing for (a mute or a wallpaper it cannot take, Select on a list that chooses none) is left
+    /// out. What cannot be undone stands last, after a line: Leave the group, Delete, then Remove contact.
+    static func menu(for facts: ChatRowMenuFacts, entryId: String, chat: OCTChat?, friend: OCTFriend?,
+                     host: ChatRowMenuHost, source: @escaping () -> UIView?) -> UIMenu {
+        var children: [UIMenuElement] = []
+        var destructive: [UIMenuElement] = []
+        for item in items(for: facts) {
+            guard let element = element(item, entryId: entryId, chat: chat, friend: friend, host: host, source: source) else {
+                continue
+            }
+            if item.isDestructive {
+                destructive.append(element)
+            }
+            else {
+                children.append(element)
+            }
+        }
+        guard !destructive.isEmpty else {
+            return UIMenu(children: children)
+        }
+        return UIMenu(children: children + [UIMenu(title: "", options: .displayInline, children: destructive)])
+    }
+
+    private static func element(_ item: ChatRowMenuItem, entryId: String, chat: OCTChat?, friend: OCTFriend?,
+                                host: ChatRowMenuHost, source: @escaping () -> UIView?) -> UIMenuElement? {
+        switch item {
+            case .pin, .unpin:
+                guard let chat = chat, ChatPinsStore.canToggle(chat: chat) else {
+                    return nil
+                }
+                let look = AirListDataSource.pinAction(pinned: item == .unpin)
+                return UIAction(title: look.title, image: look.icon) { [weak host] _ in
+                    host?.rowMenuTogglePin(chat)
+                }
+            case .mute:
+                // KHANDAQ (mute for a time, 30.11.2026): "Mute notifications" (docs/SOUNDS.md, rule 11).
+                guard let chat = chat else {
+                    return nil
+                }
+                return ChatMuteMenu.submenu(for: chat, groups: host.rowMenuGroups, present: { [weak host] controller in
+                    host?.rowMenuPresent(controller)
+                })
+            case .favorite, .unfavorite:
+                guard let chat = chat else {
+                    return nil
+                }
+                let title = String(localized: item == .unfavorite ? "chat_filter_remove_favorite" : "chat_filter_add_favorite")
+                return UIAction(title: title, image: AirIcon.image("bookmark")) { [weak host] _ in
+                    host?.rowMenuToggleFavorite(chat)
+                }
+            case .wallpaper:
+                // KHANDAQ (task 16, stage 3, part 2): a person's or a group's own wallpaper.
+                return chat.flatMap { ChatWallpaperMenu.action(for: $0, from: host.rowMenuTable) }
+            case .info:
+                guard let chat = chat else {
+                    return nil
+                }
+                return UIAction(title: String(localized: "group_info_button"), image: AirIcon.image("users")) { [weak host] _ in
+                    guard !chat.isInvalidated else {
+                        return
+                    }
+                    host?.rowMenuShowInfo(chat)
+                }
+            case .select:
+                guard host.rowMenuSelects else {
+                    return nil
+                }
+                return UIAction(title: String(localized: "air_menu_select"), image: AirIcon.image("check")) { [weak host] _ in
+                    host?.rowMenuSelect(entryId: entryId)
+                }
+            case .inviteToGroup:
+                return friend.map { inviteMenu(for: $0, host: host) }
+            case .copyGroupId:
+                guard let chat = chat else {
+                    return nil
+                }
+                return UIAction(title: String(localized: "air_menu_copy_group_id"), image: AirIcon.image("copy")) { [weak host] _ in
+                    guard let host = host, !chat.isInvalidated, let key = chat.groupChatIdHex, !key.isEmpty else {
+                        return
+                    }
+                    AppPasteboard.current.string = key
+                    AirToast.show(String(localized: "air_group_key_copied"), in: host.rowMenuTable.superview ?? host.rowMenuTable)
+                }
+            case .rename:
+                let image = UIImage(systemName: "pencil")
+                if let chat = chat, chat.isGroup {
+                    return UIAction(title: String(localized: "air_dossier_rename"), image: image) { [weak host] _ in
+                        if let host = host {
+                            ChatRowMenu.presentRename(ofGroup: chat, host: host)
+                        }
+                    }
+                }
+                guard let friend = friend else {
+                    return nil
+                }
+                return UIAction(title: String(localized: "air_dossier_rename"), image: image) { [weak host] _ in
+                    if let host = host {
+                        ChatRowMenu.presentRename(of: friend, host: host)
+                    }
+                }
+            case .leaveGroup:
+                guard let chat = chat else {
+                    return nil
+                }
+                return UIAction(title: String(localized: "air_group_leave"),
+                                image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
+                                attributes: .destructive) { [weak host] _ in
+                    if let host = host {
+                        ChatRowMenu.confirmLeaveGroup(chat, host: host, from: source())
+                    }
+                }
+            case .delete:
+                guard let chat = chat else {
+                    return nil
+                }
+                // KHANDAQ (0.2.65, tester feedback): a sideways swipe on the list changes the folder, which also closes
+                // the row's swipe actions it opened, so deleting a chat has a place in this menu too.
+                return UIAction(title: String(localized: "alert_delete"), image: AirIcon.image("trash"),
+                                attributes: .destructive) { [weak host] _ in
+                    host?.rowMenuDelete(chat, from: source())
+                }
+            case .removeContact:
+                guard let friend = friend, host.rowMenuRemovesContacts else {
+                    return nil
+                }
+                return UIAction(title: String(localized: "air_menu_remove_contact"), image: AirIcon.image("trash"),
+                                attributes: .destructive) { [weak host] _ in
+                    host?.rowMenuRemoveContact(friend, from: source())
+                }
+        }
+    }
+
+    /// KHANDAQ (X-1, docs/MESSAGE-MENU.md section 5.1): Invite to group: To new group, then each group, as the desktop
+    /// has it; a group the contact is in already is shown and cannot be chosen. The invitation goes as the dossier's
+    /// Invite sends it, offline too (AirOutgoingInvites).
+    private static func inviteMenu(for friend: OCTFriend, host: ChatRowMenuHost) -> UIMenu {
+        var children: [UIMenuElement] = [
+            UIAction(title: String(localized: "air_menu_invite_new_group"), image: AirIcon.image("user-plus")) { [weak host] _ in
+                guard !friend.isInvalidated else {
+                    return
+                }
+                host?.rowMenuNewGroup(with: friend)
+            },
+        ]
+        var groups: [UIMenuElement] = []
+        if let submanagerGroups = host.rowMenuGroups, let objects = host.rowMenuObjects {
+            let key = friend.publicKey.uppercased()
+            let chats = objects.chats()
+            for index in 0..<chats.count {
+                let group = chats[index]
+                guard !group.isInvalidated, group.isGroup, !group.isSavedMessages else {
+                    continue
+                }
+                let member = AirInviteCandidates.load(for: group, submanagerGroups: submanagerGroups, submanagerObjects: objects)
+                    .first { $0.publicKey.uppercased() == key }?.isMember ?? false
+                let name = NameDisplay.isolate(ChatListContent.groupTitle(for: group))
+                let title = String(localized: "air_menu_invite_to_group_format", name)
+                let shown = member ? String(localized: "air_menu_invite_already_member_format", title) : title
+                groups.append(UIAction(title: shown, attributes: member ? .disabled : []) { [weak host] _ in
+                    if let host = host {
+                        ChatRowMenu.invite(friend, to: group, host: host)
+                    }
+                })
+            }
+        }
+        if !groups.isEmpty {
+            children.append(UIMenu(title: "", options: .displayInline, children: groups))
+        }
+        return UIMenu(title: String(localized: "air_menu_invite_to_group"), image: AirIcon.image("user-plus"),
+                      children: children)
+    }
+
+    private static func invite(_ friend: OCTFriend, to group: OCTChat, host: ChatRowMenuHost) {
+        guard !friend.isInvalidated, !group.isInvalidated, let groups = host.rowMenuGroups else {
+            return
+        }
+        let tally = AirOutgoingInvites.invite([friend], to: group, submanagerGroups: groups)
+        if let text = tally.toastText {
+            AirToast.show(text, in: host.rowMenuTable.superview ?? host.rowMenuTable)
+        }
+    }
+
+    /// KHANDAQ (0.2.60): "Rename" in the menu of a contact's row: users looked for it there, not in the dossier of the
+    /// chat. The dossier's own screen, as a sheet: Done, Return or swiping it away keeps what was typed.
+    static func presentRename(of friend: OCTFriend, host: ChatRowMenuHost) {
+        guard !friend.isInvalidated else {
+            return
+        }
+        weak var navigation: UINavigationController?
+        let controller = TextEditController(theme: host.rowMenuTheme, title: String(localized: "nickname"),
+                                            defaultValue: friend.cleanName, validatesName: true,
+                                            changeTextHandler: { [weak host] newValue in
+            guard !friend.isInvalidated else {
+                return
+            }
+            host?.rowMenuObjects?.change(friend, nickname: newValue)
+        }, userFinishedEditing: {
+            navigation?.dismiss(animated: true, completion: nil)
+        })
+        let sheet = PortraitNavigationController(rootViewController: controller)
+        navigation = sheet
+        host.rowMenuPresent(sheet)
+    }
+
+    /// Rename of a group's row: the group's name as its settings change it (the topic of NGC), on a sheet.
+    static func presentRename(ofGroup chat: OCTChat, host: ChatRowMenuHost) {
+        guard !chat.isInvalidated, chat.groupNumber >= 0, let groups = host.rowMenuGroups, groups.canEditGroupTopic(in: chat) else {
+            return
+        }
+        let words = AirGroupTopicWords(chat: chat)
+        let topic = (try? groups.groupTopic(for: chat)) ?? chat.groupTopic ?? ""
+        let field = AirGroupFieldController(kind: words.fieldKind, value: words.initialValue(topic: topic, chat: chat),
+                                            chat: chat, submanagerGroups: groups)
+        let sheet = PortraitNavigationController(rootViewController: field)
+        field.onSaved = { [weak host, weak sheet] text in
+            sheet?.dismiss(animated: true) {
+                guard let host = host else {
+                    return
+                }
+                AirToast.show(text, in: host.rowMenuTable.superview ?? host.rowMenuTable)
+            }
+        }
+        host.rowMenuPresent(sheet)
+    }
+
+    /// Leave the group of a row: the question of Leave the group in the dossier, then the group is left and goes from
+    /// this device, as there.
+    /// KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 8, rule 1): the question of the dossier, Leave and keep the history or
+    /// Leave and delete the history; kept, the group stays in the list as one we left.
+    static func confirmLeaveGroup(_ chat: OCTChat, host: ChatRowMenuHost, from source: UIView? = nil) {
+        guard let groups = host.rowMenuGroups,
+              let sheet = AirGroupLeave.sheet(chat, groups: groups, source: source, done: { _ in }) else {
+            return
+        }
+        host.rowMenuPresent(sheet)
+    }
+}
+
+extension AirListDataSource: ChatRowMenuHost {
+    var rowMenuTheme: Theme {
+        return theme
+    }
+
+    var rowMenuGroups: OCTSubmanagerGroups? {
+        return submanagerGroups
+    }
+
+    var rowMenuObjects: OCTSubmanagerObjects? {
+        return submanagerObjects
+    }
+
+    var rowMenuTable: UITableView {
+        return tableView
+    }
+
+    var rowMenuSelects: Bool {
+        return true
+    }
+
+    var rowMenuRemovesContacts: Bool {
+        return true
+    }
+
+    func rowMenuPresent(_ controller: UIViewController) {
+        delegate?.airList(self, present: controller)
+    }
+
+    func rowMenuTogglePin(_ chat: OCTChat) {
+        togglePin(chat)
+    }
+
+    func rowMenuToggleFavorite(_ chat: OCTChat) {
+        toggleFavorite(chat)
+    }
+
+    func rowMenuShowInfo(_ chat: OCTChat) {
+        if chat.isGroup {
+            delegate?.airList(self, didRequestGroupInfo: chat)
+        }
+        else {
+            delegate?.airList(self, didRequestPersonInfo: chat)
+        }
+    }
+
+    func rowMenuSelect(entryId: String) {
+        guard let path = indexPath(ofEntryId: entryId) else {
+            return
+        }
+        delegate?.airList(self, didRequestSelectionStartingAt: path)
+    }
+
+    func rowMenuNewGroup(with friend: OCTFriend) {
+        delegate?.airList(self, didRequestNewGroupWith: friend)
+    }
+
+    func rowMenuDelete(_ chat: OCTChat, from source: UIView?) {
+        confirmDeleteChat(chat, from: source)
+    }
+
+    func rowMenuRemoveContact(_ friend: OCTFriend, from source: UIView?) {
+        confirmRemoveContact(friend, from: source)
+    }
+
+    /// The menu of the row at `indexPath` (ChatRowMenu).
+    func rowMenu(for entry: AirEntry, chat: OCTChat?, friend: OCTFriend?, at indexPath: IndexPath) -> UIMenu {
+        let facts = ChatRowMenu.facts(for: chat, pinned: entry.pinOrder != nil, favorite: entry.isFavorite,
+                                      groups: submanagerGroups)
+        return ChatRowMenu.menu(for: facts, entryId: entry.id, chat: chat, friend: friend, host: self) { [weak self] in
+            self?.tableView.cellForRow(at: indexPath)
+        }
+    }
+
+    /// KHANDAQ (0.2.60): "Rename" in the menu of a contact's row (ChatRowMenu.presentRename).
+    func presentRename(of friend: OCTFriend) {
+        ChatRowMenu.presentRename(of: friend, host: self)
     }
 }
 
@@ -1156,10 +1916,11 @@ extension AirListDataSource: UITableViewDelegate {
         }
 
         var actions: [UIContextualAction] = []
+        // KHANDAQ (29.11.2026): UIKit draws an action's icon and title white; switchOn is the ground for white in both themes.
 
         if let chat = liveChat(entry.id) {
             let delete = UIContextualAction(style: .destructive, title: String(localized: "alert_delete")) { [weak self] _, _, completion in
-                self?.confirmDeleteChat(chat)
+                self?.confirmDeleteChat(chat, from: tableView.cellForRow(at: indexPath))
                 completion(true)
             }
             delete.image = AirIcon.image("trash")
@@ -1175,7 +1936,7 @@ extension AirListDataSource: UITableViewDelegate {
                     completion(true)
                 }
                 info.image = AirIcon.image("users")
-                info.backgroundColor = KQColor.ink2
+                info.backgroundColor = KQColor.switchOn
                 actions.append(info)
             }
 
@@ -1186,13 +1947,25 @@ extension AirListDataSource: UITableViewDelegate {
                     completion(true)
                 }
                 favorite.image = AirIcon.image("bookmark")
-                favorite.backgroundColor = KQColor.ink
+                favorite.backgroundColor = KQColor.switchOn
                 actions.append(favorite)
+            }
+
+            // KHANDAQ (wave 1, 30.11.2026): Pin or Unpin, next to Favorites; Khandaq Community has neither.
+            if ChatPinsStore.canToggle(chat: chat) {
+                let look = AirListDataSource.pinAction(pinned: entry.pinOrder != nil)
+                let pin = UIContextualAction(style: .normal, title: look.title) { [weak self] _, _, completion in
+                    self?.togglePin(chat)
+                    completion(true)
+                }
+                pin.image = look.icon
+                pin.backgroundColor = KQColor.switchOn
+                actions.append(pin)
             }
         }
         else if let friend = friend(of: entry) {
             let remove = UIContextualAction(style: .destructive, title: String(localized: "air_menu_remove_contact")) { [weak self] _, _, completion in
-                self?.confirmRemoveContact(friend)
+                self?.confirmRemoveContact(friend, from: tableView.cellForRow(at: indexPath))
                 completion(true)
             }
             remove.image = AirIcon.image("trash")
@@ -1232,51 +2005,7 @@ extension AirListDataSource: UITableViewDelegate {
             guard let self = self else {
                 return nil
             }
-            var children: [UIMenuElement] = []
-            // What cannot be undone stands last: Delete, then Remove contact.
-            var destructive: [UIMenuElement] = []
-
-            if let chat = chat {
-                if !chat.isSavedMessages {
-                    let title = entry.isFavorite ? String(localized: "chat_filter_remove_favorite") : String(localized: "chat_filter_add_favorite")
-                    children.append(UIAction(title: title, image: AirIcon.image("bookmark")) { [weak self] _ in
-                        self?.toggleFavorite(chat)
-                    })
-                }
-                if chat.isGroup {
-                    children.append(UIAction(title: String(localized: "group_info_button"), image: AirIcon.image("users")) { [weak self] _ in
-                        guard let self = self else {
-                            return
-                        }
-                        self.delegate?.airList(self, didRequestGroupInfo: chat)
-                    })
-                }
-                children.append(UIAction(title: String(localized: "air_menu_select"), image: AirIcon.image("check")) { [weak self] _ in
-                    guard let self = self, let path = self.indexPath(ofEntryId: entry.id) else {
-                        return
-                    }
-                    self.delegate?.airList(self, didRequestSelectionStartingAt: path)
-                })
-                // KHANDAQ (0.2.65, tester feedback): a sideways swipe on the list changes the folder, which also
-                // closes the row's swipe actions it opened, so deleting a chat has a place in this menu too.
-                destructive.append(UIAction(title: String(localized: "alert_delete"),
-                                            image: AirIcon.image("trash"),
-                                            attributes: .destructive) { [weak self] _ in
-                    self?.confirmDeleteChat(chat)
-                })
-            }
-
-            if let friend = friend {
-                children.append(UIAction(title: String(localized: "air_dossier_rename"), image: UIImage(systemName: "pencil")) { [weak self] _ in
-                    self?.presentRename(of: friend)
-                })
-                destructive.append(UIAction(title: String(localized: "air_menu_remove_contact"),
-                                            image: AirIcon.image("trash"),
-                                            attributes: .destructive) { [weak self] _ in
-                    self?.confirmRemoveContact(friend)
-                })
-            }
-            return UIMenu(children: children + destructive)
+            return self.rowMenu(for: entry, chat: chat, friend: friend, at: indexPath)
         }
     }
 
@@ -1320,5 +2049,195 @@ extension AirListDataSource: UITableViewDelegate {
             }
         }
         return nil
+    }
+}
+
+// MARK: - In transit
+
+extension AirListDataSource {
+    /// KHANDAQ (14.12.2026, inbox #163, design/DESIGN.md "In transit"): how many messages `rows`, ours in transit in one
+    /// chat, are as its conversation shows them: a photo or a video with the caption under it is one, an album is one
+    /// with its items and its caption, any other row is one. A caption is its own text right after the picture, marked
+    /// as a caption when it went or dated 0 to 5 s after it (ChatPrivateController.isCaption). KHANDAQ (15.12.2026, inbox
+    /// #171): a forwarded file is one with its line (ForwardLine), however late the line goes to a person.
+    static func transitEntries(_ rows: [OCTMessageAbstract], isGroup: Bool) -> Int {
+        return transitMessages(rows, isGroup: isGroup).count
+    }
+
+    /// KHANDAQ (16.12.2026, design/DESIGN.md "In transit tray"): the messages `rows` are, by the rule of
+    /// transitEntries, oldest first, each with every row it is kept in: the tray of the conversation shows one entry
+    /// for each.
+    static func transitMessages(_ rows: [OCTMessageAbstract], isGroup: Bool) -> [AirTransitMessage] {
+        let ordered = rows.filter { !$0.isInvalidated }.sorted {
+            ($0.dateInterval, $0.sortTimestamp) < ($1.dateInterval, $1.sortTimestamp)
+        }
+        let lineRows = ordered.map { ForwardLineLog.row(of: $0, isGroup: isGroup, withheld: { _ in false }) }
+        // A line belongs to the first file that names it.
+        var fileOfLine: [Int: Int] = [:]
+        for (index, line) in ForwardLine.linesOf(lineRows, isGroup: isGroup).enumerated() {
+            if let line = line, fileOfLine[line] == nil {
+                fileOfLine[line] = index
+            }
+        }
+        var messages: [AirTransitMessage] = []
+        var messageOfAlbum: [String: Int] = [:]
+        var messageOfFile: [Int: Int] = [:]
+        for (index, message) in ordered.enumerated() {
+            if fileOfLine[index] != nil {
+                continue
+            }
+            if let file = message.messageFile {
+                let tag = MediaAlbum.readTag(isGroup ? file.groupMsgIdHashHex : file.fileIdHex, at: .file)
+                if let tag = tag, let at = messageOfAlbum[tag.album] {
+                    messages[at].files.append(message)
+                    messageOfFile[index] = at
+                    continue
+                }
+                if let tag = tag {
+                    messageOfAlbum[tag.album] = messages.count
+                }
+                messageOfFile[index] = messages.count
+                messages.append(AirTransitMessage(files: [message], album: tag))
+                continue
+            }
+            // The caption of an album between two people carries the album's tag.
+            if !isGroup, let tag = MediaAlbum.readTag(message.messageText?.msgv3HashHex, at: .text),
+               let at = messageOfAlbum[tag.album] {
+                messages[at].take(message)
+                continue
+            }
+            if index > 0, let at = messageOfFile[index - 1],
+               isTransitCaption(message, of: ordered[index - 1], isGroup: isGroup) {
+                messages[at].take(message)
+                continue
+            }
+            messages.append(AirTransitMessage(text: message))
+        }
+        for (line, file) in fileOfLine.sorted(by: { $0.key < $1.key }) {
+            if let at = messageOfFile[file] {
+                messages[at].others.append(ordered[line])
+            }
+        }
+        return messages
+    }
+
+    /// Whether `file` is a photo or a video the conversation draws as a picture, the kind of file a caption goes under.
+    static func isTransitPicture(_ file: OCTMessageAbstract, isGroup: Bool) -> Bool {
+        guard let messageFile = file.messageFile, !VideoMessage.isCircle(file, isGroup: isGroup),
+              !VoiceMessageHelper.isVoiceMessage(fileName: messageFile.fileName, filePath: nil) else {
+            return false
+        }
+        let uti = ChatFileMediaLoader.inferredUTI(for: messageFile)
+        return ChatFileMediaLoader.isDrawnImage(uti: uti, fileName: messageFile.fileName)
+            || ChatFileMediaLoader.isVideoFile(uti: uti, fileName: messageFile.fileName)
+    }
+
+    /// Whether the text `caption` is drawn under the photo or the video `file` that waits before it.
+    fileprivate static func isTransitCaption(_ caption: OCTMessageAbstract, of file: OCTMessageAbstract,
+                                             isGroup: Bool) -> Bool {
+        guard let messageFile = file.messageFile, caption.messageFile == nil, let words = caption.messageText?.text,
+              !words.isEmpty, LocationMessage.parse(words) == nil, isTransitPicture(file, isGroup: isGroup) else {
+            return false
+        }
+        // KHANDAQ (15.12.2026, inbox #171): a file that says a line follows takes no other caption (its line is counted
+        // with it, transitEntries), and the line of a forwarded file is no other picture's caption.
+        if ForwardLine.saysALineFollows(isGroup ? messageFile.groupMsgIdHashHex : messageFile.fileIdHex)
+            || ForwardLine.isLineTag(caption.messageText?.msgv3HashHex) {
+            return false
+        }
+        if caption.isCaption {
+            return true
+        }
+        // KHANDAQ (inbox #153, docs/DESIGN-forward-multi.md section 5): a text forwarded right after a picture stands
+        // under its own line "Forwarded from", never as its caption, as the chat draws it (ChatPrivateController.isCaption).
+        guard ForwardHeaders.parse(MessageReplyHelper.plainBody(for: caption) ?? words) == nil else {
+            return false
+        }
+        let delta = caption.dateInterval - file.dateInterval
+        return delta >= 0 && delta <= 5.0
+    }
+}
+
+/// KHANDAQ (16.12.2026, design/DESIGN.md "In transit tray"): one message of ours in transit as the conversation shows
+/// it (AirListDataSource.transitMessages), with every row it is kept in.
+struct AirTransitMessage {
+    /// Its files, oldest first: the items of an album, a photo, a video, any other file.
+    fileprivate(set) var files: [OCTMessageAbstract] = []
+    /// Its words: a text of its own, or the caption of its picture or of its album.
+    fileprivate(set) var text: OCTMessageAbstract?
+    /// The rows it holds besides: the line "Forwarded from" of a forwarded file, a second caption.
+    fileprivate(set) var others: [OCTMessageAbstract] = []
+    /// The tag of its album; nil for any other message.
+    fileprivate(set) var album: MediaAlbum.Tag?
+
+    fileprivate init(files: [OCTMessageAbstract] = [], text: OCTMessageAbstract? = nil, album: MediaAlbum.Tag? = nil) {
+        self.files = files
+        self.text = text
+        self.album = album
+    }
+
+    /// The row the tray names it by: its first file, or its text.
+    var head: OCTMessageAbstract? {
+        return files.first ?? text
+    }
+
+    /// Every row it is kept in: the log leaves them all out while it waits in the tray, Cancel takes them all.
+    var rows: [OCTMessageAbstract] {
+        return files + [text].compactMap { $0 } + others
+    }
+
+    fileprivate mutating func take(_ caption: OCTMessageAbstract) {
+        if text == nil {
+            text = caption
+        }
+        else {
+            others.append(caption)
+        }
+    }
+
+    /// Its entry in the tray of a conversation with one person (design/DESIGN.md "In transit tray"): a text as its
+    /// words; a photo or a video as its picture with its caption, or with its name and size when it has none; an album
+    /// as what it holds with its caption on a second line; any other file as its name and size. `words` makes a text
+    /// the line the tray shows; nil for a message with nothing to show.
+    func trayItem(time: String, words: (String) -> String) -> AirQueueItem? {
+        guard let head = head, let id = head.uniqueIdentifier else {
+            return nil
+        }
+        let caption = text?.messageText?.text.flatMap { $0.isEmpty ? nil : words($0) }
+        if let album = album {
+            let shown = [MediaAlbum.title(count: album.count, videos: album.videos), caption].compactMap { $0 }
+            return AirQueueItem(id: id, text: shown.joined(separator: "\n"), time: time, status: .transit,
+                                spoken: shown.joined(separator: ", "))
+        }
+        guard let file = head.messageFile else {
+            return caption.map { AirQueueItem(id: id, text: $0, time: time, status: .transit) }
+        }
+        let isVoice = VoiceMessageHelper.isVoiceMessage(fileName: file.fileName, filePath: file.filePath())
+        let name = isVoice ? String(localized: "air_voice_spoken") : NameDisplay.fileName(file.fileName)
+        let named = String(localized: "air_tray_file_format", NameDisplay.isolate(name),
+                           AirByteSize.text(file.fileSize))
+        guard AirListDataSource.isTransitPicture(head, isGroup: false), let path = file.filePath() else {
+            return AirQueueItem(id: id, text: named, time: time, status: .transit)
+        }
+        let uti = ChatFileMediaLoader.inferredUTI(for: file)
+        let isVideo = ChatFileMediaLoader.isVideoFile(uti: uti, fileName: file.fileName)
+        let shown = caption ?? named
+        let kind = String(localized: isVideo ? "media_label_video" : "media_label_photo")
+        return AirQueueItem(id: id, text: shown, time: time, status: .transit, spoken: kind + ", " + shown,
+                            picture: AirTrayPicture(path: path, isVideo: isVideo))
+    }
+}
+
+// MARK: - The moment a row says
+
+extension AirListDataSource {
+    /// KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md 2.4): the moment the row of `chat` says, the one the bubble of
+    /// its last message shows (a text of the person by when it was sent); nil for a chat without activity. The row keeps
+    /// its place by when that message came (lastActivityDate). It said 16:30 over a message whose bubble said 15:19.
+    static func shownDate(of chat: OCTChat) -> Date? {
+        guard chat.lastActivityDateInterval > 0, let date = chat.lastActivityDate() else {
+            return nil
+        }
+        return chat.lastMessage.flatMap { $0.isInvalidated ? nil : $0.shownDate() } ?? date
     }
 }

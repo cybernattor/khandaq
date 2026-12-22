@@ -52,34 +52,48 @@ receiving side needs only `M` and the sender's public key, which every wake alre
 |---|---|
 | iOS | Keychain generic password, service `org.khandaq.push.preview.peer`, account = friend public key (64 uppercase hex), `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, app's own access group |
 | Android | SharedPreferences `khandaq_push_preview_peers`, key = friend public key (64 uppercase hex), value = `K` (64 lowercase hex) |
+| Desktop | the friend's entry in the profile's file, beside their alias, note and push address: `pushPreviewKey` (64 lowercase hex), encrypted exactly when the profile is (since 15.12.2026) |
 
-Clients that do not know packet 190 ignore it (Android, iOS and the desktop all drop unknown
-lossless packets), so the packet can be sent to everyone.
+On every client `K` goes with the friend (deleted or blocked), never into a backup, and no log names it or any part
+of it. A client takes packet 190 only from a friend; from anyone else it is dropped. Clients that do not know packet
+190 ignore it (as every client did before it), so the packet can be sent to everyone.
 
 ## Preview plaintext
 
-A compact UTF-8 JSON object, at most **900 bytes**. Receivers ignore fields they do not know.
+A compact UTF-8 JSON object, at most **900 bytes**. Receivers ignore fields they do not know. Every field of a
+preview is in the table below, those of an album and of a forwarded file too.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `v` | int | `1` |
-| `k` | string | `text`, `voice`, `video`, `photo`, `file` or `reaction` |
-| `b` | string, optional | `text`: the message (first 140 characters). `file`: the file name. `reaction`: the reacted message when it is text (first 80 characters). Absent for `voice`, `video`, `photo`. |
+| `k` | string | `text`, `voice`, `video`, `photo`, `file`, `reaction` or `call` (see "A call") |
+| `b` | string, optional | `text`: the message (first 140 characters). `file`: the file name. `reaction`: the reacted message when it is text (first 80 characters). Absent for `voice`, `video`, `photo`, `call`. |
 | `rk` | string, `reaction` only | kind of the reacted message: `text`, `voice`, `video`, `photo`, `file` |
 | `e` | string, `reaction` only | the emoji |
 | `n` | string, optional | the sender's own display name (first 48 characters) |
 | `g` | string, group events only | the group's name as the sender sees it (first 48 characters) |
 | `gid` | string, group events only | the group's chat id, 64 uppercase hex |
 | `gp` | string, a group text without `h` only | the sender's public key in that group, 64 uppercase hex (a text that waits, see "Group message wakes") |
+| `m` | int, a group text only | `1` when the text's mention block lists the key of the woken contact's member in that group; absent otherwise. With Only when someone mentions you on, the receiver alerts for a group preview only with it (docs/DESIGN-group-mentions-hidden.md section 4) |
 | `ts` | int | sender's clock, unix seconds |
 | `h` | string, optional | event key, for de-duplication on the recipient (below) |
+| `al` | string, the wake of an album only | the album's id, 16 lowercase hex ([DESIGN-media-albums.md](../DESIGN-media-albums.md) 5.6) |
+| `an` | int, with `al` | how many items the album holds, 2 to 20 |
+| `av` | int, with `al` | how many of them are videos, 0 to `an` |
+| `ac` | string, optional, with `al` | the album's caption, first 140 characters, cut as `b` |
+| `fn` | string, optional | the wake of a forwarded file (one whose id is the forward tag of a file, a circle forwarded, item 0 of an album forwarded): whom its line names: the person its outer header names, without the group a header may add ([DESIGN-forward-multi.md](DESIGN-forward-multi.md) 5.1), first 48 characters as `n`; `""` for a line that names nobody |
+| `fc` | string, optional, with `fn` | the words of the line after its header, a picture's caption, first 140 characters, cut as `b`; an album's are its `ac` |
 
 Truncation never splits a character: cut on whole user-perceived characters (iOS `Character`,
 Android `BreakIterator`/code points — never inside a surrogate pair), then add nothing (no "…").
 
-**Kinds from a file** (sender side): `voice` — the file name ends with `.file.m4a` (the voice note
-naming every client uses); `video` — the extension is one of `mp4 mov m4v webm mkv 3gp avi` or the
-platform reports a video type; `photo` — one of `jpg jpeg png gif heic heif webp`; otherwise `file`.
+**Over 900 bytes** (15.12.2026): the sender drops `fc` whole first, then `ac` whole, then cuts `b` shorter, then `g`;
+`n`, `fn` and `k` are never cut. A preview that still does not fit is not sent (the wake goes without one).
+
+**Kinds from a file** (sender side): `voice`: the file name is a voice note's by the one rule of every
+client (`.file.m4a` at the end, design/DESIGN.md "Files, voice and calls on the phone"); `video`: the
+extension is one of `mp4 mov m4v webm mkv 3gp avi` or the platform reports a video type; `photo`: one of
+`jpg jpeg png gif heic heif webp avif` (avif since 12.12.2026, LARGE-FILES.md 11.1); otherwise `file`.
 
 **Event key `h`**, identical on both ends so the recipient can match a push to the message that
 arrives later over Tox:
@@ -168,7 +182,8 @@ or, for a group text, its mark in `khq_tm` (see "Group message wakes").
 * Remember the event keys shown from pushes for 30 minutes; the Tox path skips its own alert for an
   event key already shown (it may still update the notification silently).
 
-**Both.** A preview older than 48 hours (`ts`) is shown as the fallback text. `notification
+**Both.** A wake whose preview no key of the phone opens, or that has none, is shown by WAKE.md 2.1 P9 on a phone with
+a second space. A preview older than 48 hours (`ts`) is shown as the fallback text. `notification
 _show_content` (Android) / "show message preview" (iOS) off → title = the sender (or group) name,
 body = "New message" / "New reaction".
 
@@ -178,24 +193,64 @@ body = "New message" / "New reaction".
 | voice | `n` | 🎤 Voice message | 🎤 Голосовое сообщение |
 | video | `n` | 🎬 Video | 🎬 Видео |
 | photo | `n` | 📷 Photo | 📷 Фото |
-| file | `n` | 📎 `b` (or 📎 File) | 📎 `b` (или 📎 Файл) |
+| file | `n` | 📎 `b` (or 📎 File); 🎤 Voice message where `b` is a voice note's name, 📎 File where it says nothing | 📎 `b` (или 📎 Файл); 🎤 Голосовое сообщение or 📎 Файл, as in English |
 | reaction on text | `n` | Reacted `e` to "`b`" | Реакция `e` на «`b`» |
 | reaction on voice/video/photo/file | `n` | Reacted `e` to your voice message / video / photo / file | Реакция `e` на ваше голосовое сообщение / видео / фото / ваш файл |
 | reaction, nothing known | `n` | Reacted `e` to your message | Реакция `e` на ваше сообщение |
+| a forwarded file (`fn`) | `n` (in a group `g`, body after `n: `) | the file's body, then "Forwarded from `fn`" ("Forwarded" for `""`) on the next line, then `fc` on the next | the file's body, then «Переслано от `fn`» («Переслано» for `""`), then `fc` |
 | group reaction | `g` | `n`: + the reaction body | `n`: + текст реакции |
+| call | `n` | Incoming call | Входящий звонок |
+| call, more than 90 s after its `ts` | `n` | Missed call | Пропущенный звонок |
+
+A `file` whose `b` is a voice note's name (the one rule of every client, "Kinds from a file") says Voice message, and
+one whose `b` says nothing to a person says File: none, a size ("1234 bytes"), a voice note's own name or a path to
+one, a hash or an id of 32 hex digits or more, a name longer than 48 characters with "_" in it (Android
+`NameRules.isInternalFileName`, iOS `PushPreviewText.isInternalFileName`; inbox #141, 19.12.2026: a member's voice
+note was told as "📎 cff1995f235303b88c4ef..."). Android since #1870, iOS since 19.12.2026.
 
 A missing `n` falls back to the contact's local name if the platform has it, else "Khandaq". Arabic
 and Chinese follow the same table in the app's wording for those languages.
+
+### A call
+
+Task 18, R1 and R2 ([DESIGN-spaces.md](DESIGN-spaces.md) 9.4). A call to a contact whose phone is asleep (or whose
+space is locked, and so offline) cannot ring: a Tox call needs both sides online. The caller's app offers Wait and
+call (CALL-02) and wakes the phone; with `k` = `call` the wake says "Incoming call" instead of "New message". A phone
+can also sleep while its contacts still see it online, for the seconds an app put in the background keeps its link:
+a call to it rings nowhere, so a call that starts to someone online wakes their phone once as well (WAKE.md W10).
+
+* Plaintext: `{"v":1,"k":"call","n":"<caller's own name>","ts":...}`, `ts` the time the wake goes. No `b`, no `h`
+  (a call has no id a later Tox event could match), so its `pid` is random, once per call and reused by that call's
+  retries: every wake of one Wait and call; no group fields (group calls do not wake).
+* Who sends it (since 15.12.2026, R2's calls): each wake of the plan whose newest thing is Wait and call (a newer
+  text's wake shows the text), and the one wake of a call that starts while the contact is online (WAKE.md W10),
+  each when the contact's `K` is known; without `K` such a wake goes as before, with no preview.
+* The recipient shows it by the level of its space (DESIGN-spaces.md 9.2, the `call` rows of the "notify"
+  vectors of `tools/spaces/spaces_vectors.json`): nothing at Off; at No text and Normal the caller (as the table
+  above) and "Incoming call"; at No sender name "Khandaq" and "Incoming call". It is an ordinary notification on
+  the chat's place: never a ringing screen, a full-screen intent, CallKit or an Answer button. Opening it opens the
+  chat; the call connects only if the caller is still waiting when the app comes online.
+* A call's wake asks the relay for an hour (`"ttl":3600`, WAKE.md section 4): a push service drops it once the
+  phone has been out of reach that long. One that comes more than 90 s after its `ts`, by the recipient's clock as
+  it comes, is a missed call: "Missed call" in place of "Incoming call", the rest as above (nothing at Off). It
+  waited in the push service while the phone was out of reach, and says what happened rather than call; the 90 s
+  hold the clocks of two devices apart.
+* A call's wake from a contact whose call already rings or goes on in the app shows nothing: the call is there.
+  Android always; iOS while the app is in front (behind it, the system shows the alert before the app can say).
+* A client before R1 does not know the kind, cannot read the preview and shows the relay's generic text, which is
+  what a call's wake showed until then; that is why the phones accept it (R1) before any sends it (R2).
 
 ## Who sends a preview, and when
 
 | Event | Sender behaviour |
 |---|---|
-| Direct text or file to an offline friend | the existing wake (same triggers and retries) now carries a preview when the friend's `K` is known |
+| Direct text or file to an offline friend | the existing wake (same triggers and retries) now carries a preview when the friend's `K` is known. The desktop keeps no queue of files for someone offline: a file of its wakes once, with a preview, when its transfer was cut and waits for them (a moment later, if they are still away) |
 | Reaction **added** to a friend's (incoming) message while the friend is offline | **one** wake with a reaction preview; no retry loop. Removing a reaction never wakes |
 | Reaction added to a group message whose author maps to an offline contact | one wake to that contact with a group reaction preview |
 | Text or file to a group | one wake to each away contact who is a member and listed the group in its 190/03 set (see "Group message wakes"); no retry loop |
-| Calls, self-wake, capability registration | unchanged, no preview |
+| Calls | since 15.12.2026 (R2's calls; the phones read it from R1) the wakes of Wait and call (while it is the newest thing that waits), and one wake of a call that starts while the contact is online (WAKE.md W10), carry `k` = `call` ("A call") when the friend's `K` is known; a group call wakes nobody |
+| Self-wake, capability registration | unchanged, no preview |
+| The line of a forwarded file ([DESIGN-forward-multi.md](DESIGN-forward-multi.md) 5.1) | **no** wake of its own: the wake of its file carries `fn` and `fc` (15.12.2026, Android and iOS), as an album's caption wakes nobody and its item 0 carries `ac`. A line too long for one message goes without its tag and wakes as any text. The plan of a contact's wakes (docs/WAKE.md W1) counts the line as any text that waits, as it counts an album's caption: a wake of the plan whose newest waiting text is the line shows it as that text. The desktop's wake of a forwarded file carries neither field (phones first, 15.12.2026); its line wakes nobody, as before |
 
 A reaction wakes only a friend whose `K` is known: a friend on a client without previews would see
 the generic "New message" for something that is not a message, so it gets no wake for a reaction and
@@ -216,14 +271,18 @@ per group:
 * A friend who is not in a group cannot learn anything from its hash, because it needs that group's
   peer key. A friend who is in the group learns which member you are — which they could ask you.
 * The reacting side computes the hash for (group chat id, author peer key) and wakes the friend
-  whose set holds it, when that friend is offline.
+  whose set holds it, when that friend is offline. iOS and Android do not, for an author whose key a
+  group message leaves out as one that has left or was removed (below).
 
 | Platform | Where a friend's set is kept |
 |---|---|
 | iOS | `UserDefaults.standard`, key `khandaq.groupPresence.<friend pubkey>` → array of 32-hex strings |
 | Android | SharedPreferences `khandaq_group_presence`, key = friend pubkey, value = comma-joined 32-hex |
+| Desktop | the friend's entry in the profile's file: `groupPresence`, comma-joined 32-hex (since 15.12.2026) |
 
-The desktop has no push and neither sends nor needs these packets.
+The desktop has no push: it sends none of 190/01, 190/02 and 190/03 and is never woken. Since 15.12.2026 it takes
+them from its friends' phones and wakes them as a phone does: a text's wake with its preview, a reaction, a group's
+message (below).
 
 ## Group message wakes (packet 190, subtype 0x03)
 
@@ -239,7 +298,9 @@ key in that group). For friend F the set lists every group with a known own peer
   `OCTChat.groupNotificationsSilent`);
 * a group in which this device muted F's member, that is, the hash of the muted member's key in that
   group is in F's stored 190/02 set (Android `group_notification_silent_peer`, iOS
-  `OCTGroupPeer.peerNotificationsSilent`).
+  `OCTGroupPeer.peerNotificationsSilent`);
+* a group in which this device hides F's member's messages (GRP-09, docs/DESIGN-group-mentions-hidden.md
+  section 3.3), found the same way.
 
 More than 64 groups: the first 64. The set replaces the one stored for that friend.
 
@@ -248,13 +309,14 @@ More than 64 groups: the first 64. The set replaces the one stored for that frie
 * to a friend with 190/02: when the friend comes online, and to every online friend after a group is
   joined or created;
 * to a friend right after a 190/02 from that friend is stored, since the second exception needs it;
-* to every online friend a little after a group is muted, unmuted or left, or a member is muted or
-  unmuted.
+* to every online friend a little after a group is muted, unmuted or left, or a member is muted,
+  unmuted, hidden or shown again.
 
 | Platform | Where a friend's set is kept |
 |---|---|
 | iOS | `UserDefaults.standard`, key `khandaq.groupWake.<friend pubkey>` → array of 32-hex strings |
 | Android | SharedPreferences `khandaq_group_wake`, key = friend pubkey, value = comma-joined 32-hex |
+| Desktop | the friend's entry in the profile's file: `groupWake`, comma-joined 32-hex (since 15.12.2026) |
 
 The set goes with the friend (deleted or blocked), as the presence set does. A friend that never sent
 190/03 (a client before 0.2.69) is never woken for a group message: it could not tell a muted group
@@ -263,7 +325,8 @@ from another, and it has not said it handles a group message preview.
 **Who is woken.** When this device sends a message to group G (a text when `tox_group_send_message`
 returns its id, a file when its first offer goes out, either one at once when it has to wait, below), it
 takes each member key it knows in G (the members there now and the saved ones, not a key that has
-left), computes the presence hash of G and that key, and wakes contact C when all of these hold:
+left or was removed), computes the presence hash of G and that key, and wakes contact C when all of
+these hold:
 
 1. C's 190/03 set holds the hash, and no other contact's 190/03 set holds the same hash (two claimants:
    one replayed the other's, and neither is woken);
@@ -282,6 +345,9 @@ Three seconds later conditions 2 and 3 are checked again, then **one** wake goes
 No retries: C's app brings the message by the group's history sync when it connects. Each toxcore
 message is one message here: a long text that goes in several parts wakes once per part, each part
 with its own event key.
+
+A member removed from G while this device was offline is not known here as removed, since no exit of
+theirs reached it, and their contact may still be woken.
 
 **A text that waits.** A text that cannot go yet, because nobody else is connected in G or G is not
 connected, waits on the sender's device until a member is there (Android
@@ -330,6 +396,13 @@ may.
 **Khandaq Community** follows the same rules: a contact who writes there wakes the contacts who have the
 Community's notifications on. A member who is not a contact of the writer is not woken.
 
+## Route wake ability (packet 190, subtype 0x04)
+
+`BE 04 01 <abilities>`: bit 0 says that the sender wakes a route address of the relay. Every client sends it to a
+friend that comes online, the desktop included; a phone gives a route address only to a friend that sent it. The
+contract, a client that does not know it included, is [WAKE.md](WAKE.md) 2.1 (16 December 2026; no client sends
+it yet).
+
 ## Test vectors
 
     M         000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
@@ -355,3 +428,31 @@ Community's notifications on. A member who is not a contact of the writer is not
 
 The plaintext is serialised exactly as shown (no spaces, `ensure_ascii=false`); a decrypting test
 compares the parsed object, an encrypting test compares the bytes with this nonce.
+
+**A forwarded file** (`fn`, `fc`, 15.12.2026). What the phones show, with `ts` = 1763571600 and `h` = `f:` + "AB"
+x 32 (`gf:` + "CD" x 32 in a group); the body's lines are joined by a line feed, and every name put into it is
+isolated (U+2068 before it, U+2069 after it), as in any notification:
+
+    photo to a person      k photo, n "Isa", fn "Amina", fc "The sea at dawn"
+                           title "Isa", body "📷 Photo" / "Forwarded from Amina" / "The sea at dawn"
+                           ru: "📷 Фото" / "Переслано от Amina" / "The sea at dawn"
+    voice note in a group  k voice, n "Isa", g "Line walk", fn "" (a line that names nobody), no fc
+                           title "Line walk", body "Isa: 🎤 Voice message" / "Forwarded"
+                           ru: "Isa: 🎤 Голосовое сообщение" / "Переслано"
+    album to a person      k photo, al "0102030405060708", an 3, av 0, ac "The sea at dawn", fn "Amina"
+                           title "Isa", body "📷 Album: 3 photos" / "Forwarded from Amina" / "The sea at dawn"
+
+**Over 900 bytes**, every name and text at its longest in `A` = U+1D49C (one character, 4 bytes of UTF-8), `gid` =
+`0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F20`:
+
+    a person's file        k file, b A x 140, n A x 48, fn A x 48, fc A x 140, h f:        1641 bytes
+                           fc dropped, b cut to 96 characters: 897 bytes; n and fn whole
+    a group's album        k photo, n A x 48, g A x 48, gid, h gf:, al "0102030405060708",
+                           an 3, av 0, ac A x 140, fn A x 48                               1386 bytes
+                           ac dropped: 818 bytes; n, g and fn whole
+    a group's text         k text, b A x 140, n A x 48, g A x 48, gid,
+                           h gt:0000ABCD: + "A1" x 32                                      1155 bytes
+                           b cut to 76 characters: 899 bytes; n and g whole
+
+Every field here is in the object (`v` = 1 too) and none other; a test builds it with its client's builder and
+compares what is left after the cut, the characters of what was cut and the bytes.

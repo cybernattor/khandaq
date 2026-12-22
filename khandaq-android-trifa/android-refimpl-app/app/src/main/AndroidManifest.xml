@@ -65,6 +65,12 @@
 
     <!-- Networking: the entire point. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- KHANDAQ (task 18, A5): the platform's BiometricPrompt (Android 9 and later), and on Android 9 whether a
+         fingerprint is enrolled (FingerprintManager). Normal permissions: nothing is asked of the person. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission
+        android:name="android.permission.USE_FINGERPRINT"
+        android:maxSdkVersion="28" />
 
     <!-- Calls: capture, routing, and staying alive while a call is up. -->
     <uses-permission android:name="android.permission.CAMERA"/>
@@ -105,12 +111,28 @@
          — which the code already branches on. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+    <!-- KHANDAQ (19.12.2026): Android 14's access to the photos the person chose, which counts as access to the row of
+         recent media too (RecentMediaAccess); asked with the two above by the tile "Show recent photos". -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <!--<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>-->
     <!--<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>-->
+
+    <!-- KHANDAQ (wave 1, 30.11.2026): Translate in the menu of a message is offered only when something on the phone takes
+         the text (AirMessagePopup.translateIntent); since Android 11 the app sees those apps only for what it names here.
+         Not a permission: the text goes to the app the person picks, and the app sends it nowhere itself. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TRANSLATE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
 
     <application
         android:name="com.zoffcc.applications.trifa.MainApplication"
@@ -130,7 +152,7 @@
 
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="khandaq_fcm_wake" />
+            android:value="khandaq_fcm_wake_v2" />
 
         <activity
             android:name="com.zoffcc.applications.trifa.StartMainActivityWrapper"
@@ -159,7 +181,7 @@
             android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:theme="@style/QrScanTheme"
+            android:theme="@style/AppTheme"
             tools:ignore="LockedOrientationActivity">
         </activity>
         <activity
@@ -252,6 +274,50 @@
             android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
             android:exported="false"
             android:theme="@style/AppTheme" />
+        <!-- KHANDAQ (redesign v2, C11): Settings > Language, the kit's page of the languages. -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirLanguageActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+        <!-- KHANDAQ (parity GRP-09): Settings > Privacy > Hidden in groups, docs/DESIGN-group-mentions-hidden.md 3.2. -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirHiddenMembersActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+        <!-- KHANDAQ (redesign v2, MED-29): the gallery of a chat, docs/CHAT-GALLERY.md; the conversation opens it for a
+             result (ChatGalleryReturn). -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.ChatMediaGalleryActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+        <!-- KHANDAQ (sounds v2, 30.11): Settings > Sounds > Sound set, docs/SOUNDS.md rule 9. -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirSoundSetActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+        <!-- KHANDAQ (task 16, stage 2b, part 3): Settings > Appearance > Your colours (design/DESIGN.md "Your colours"). -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirColoursActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+        <!-- KHANDAQ (task 16, stage 3, part 1): Settings > Appearance > Chat wallpaper (design/DESIGN.md "Chat backgrounds"). -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirWallpaperActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+        <!-- KHANDAQ (task 16, stage 5): the preview of an imported appearance, from a file or a link of kind a
+             (design/DESIGN.md "Export and import, in detail"). -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirAppearanceImportActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
         <!-- KHANDAQ (inbox #26, 27.11): the whole text of a long message, from Read more under its entry. -->
         <activity
             android:name="com.zoffcc.applications.trifa.AirLongTextActivity"
@@ -260,6 +326,13 @@
             android:theme="@style/AppTheme" />
         <activity
             android:name="com.zoffcc.applications.trifa.AirNewContactActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- KHANDAQ (redesign v2, C02): Join a group, from the create sheet. -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirJoinGroupActivity"
             android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
             android:exported="false"
             android:theme="@style/AppTheme"
@@ -284,6 +357,11 @@
         <activity
             android:name="com.zoffcc.applications.trifa.ProfileDetailsActivity"
             android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirLockSettingsActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
             android:theme="@style/AppTheme" />
         <activity
             android:name="com.zoffcc.applications.trifa.ChangePasswordActivity"
@@ -335,12 +413,13 @@
         </activity>
         <activity
             android:name="com.zoffcc.applications.trifa.ImageviewerActivity_SD"
-            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden">
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:theme="@style/AppTheme.Viewer">
         </activity>
         <activity
             android:name="com.zoffcc.applications.trifa.MediaViewerActivity"
             android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
-            android:theme="@style/KhandaqMediaTheme">
+            android:theme="@style/KhandaqMediaTheme.Viewer">
         </activity>
         <!-- KHANDAQ (Khandaq Testers 8263): the PDF of a chat, shown in the app. -->
         <activity
@@ -362,18 +441,17 @@
             android:exported="false"
             android:theme="@style/KhandaqMediaTheme">
         </activity>
-        <!-- uCrop (avatar crop): the library AAR does NOT declare its activity; without this
-             entry UCrop.start() throws ActivityNotFoundException ("Не удалось установить фото"). -->
+        <!-- KHANDAQ: the crop of a photo to send, and that of a profile or a group photo: uCrop's screen clear of the
+             system bars. The library declares none, and its own is not opened. -->
         <activity
-            android:name="com.yalantis.ucrop.UCropActivity"
+            android:name="com.zoffcc.applications.trifa.PhotoCropActivity"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.AppCompat.NoActionBar">
+            android:theme="@style/KhandaqCropTheme">
         </activity>
-        <!-- KHANDAQ: uCrop subclass — edge-to-edge insets + big bottom confirm button. -->
         <activity
             android:name="com.zoffcc.applications.trifa.AvatarCropActivity"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.AppCompat.NoActionBar">
+            android:theme="@style/KhandaqCropTheme">
         </activity>
         <activity
             android:name="com.zoffcc.applications.trifa.TrifaSetPatternActivity"
@@ -409,7 +487,7 @@
         <activity
             android:name="com.zoffcc.applications.trifa.CheckPasswordActivity"
             android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
-            android:label="@string/title_activity_check_password"
+            android:label="@string/air_signin_opening"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
         </activity>
@@ -425,6 +503,13 @@
             android:name="com.zoffcc.applications.trifa.AirIdReadyActivity"
             android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
             android:exported="false"
+            android:theme="@style/AppTheme" />
+        <!-- KHANDAQ (task 15): "Update Khandaq to continue", over the app (docs/UPDATES.md section 4). -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.AirUpdateRequiredActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTop"
             android:theme="@style/AppTheme" />
         <activity
             android:name="com.zoffcc.applications.trifa.FriendSelectSingleActivity"
@@ -446,6 +531,7 @@
         </activity>
         <activity
             android:name="com.zoffcc.applications.trifa.Aboutpage"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
             android:label="@string/title_activity_aboutpage">
         </activity>
         <activity
@@ -483,14 +569,24 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="*/*"/>
             </intent-filter>
-            <!-- Intent filter for handling tox: links -->
-            <intent-filter>
+        </activity>
+
+        <!-- KHANDAQ (links, task 11): every link the system hands the app (docs/LINKS.md §3, §13). No window, no
+             place in the back stack: the raw link goes to LinkRouter. The https filter is verified against
+             https://khandaq.org/.well-known/assetlinks.json (one letter of a path: /u, /g and any kind added later);
+             the khandaq and tox schemes need no verification. -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.LinkActivity"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
 
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
 
-                <data android:scheme="tox"/>
+                <data android:scheme="https" android:host="khandaq.org" android:pathPattern="/."/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
@@ -500,7 +596,22 @@
 
                 <data android:scheme="khandaq"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+
+                <data android:scheme="tox"/>
+            </intent-filter>
         </activity>
+        <!-- KHANDAQ (links, task 11): the card a link opens; a second link to it reuses the card on top. -->
+        <activity
+            android:name="com.zoffcc.applications.trifa.LinkCardActivity"
+            android:configChanges="screenSize|locale|touchscreen|navigation|orientation|keyboard|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/AppTheme" />
 
         <activity
             android:name="com.zoffcc.applications.trifa.WrongCredentials"
@@ -530,6 +641,7 @@
         <receiver android:name="com.zoffcc.applications.trifa.BootReceiver" android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 <!--
@@ -539,14 +651,6 @@
             </intent-filter>
         </receiver>
 -->
-        <receiver android:name="com.zoffcc.applications.trifa.PowerReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.ACTION_POWER_CONNECTED"/>
-                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED"/>
-            </intent-filter>
-        </receiver>
-
         <service
             android:name="com.zoffcc.applications.trifa.TrifaToxService"
             android:enabled="true"

@@ -37,9 +37,18 @@ public final class MessageDeliveryRetryHelper
             return false;
         }
 
-        if (message.message_id <= -1 || message.read)
+        if (message.message_id == -1 || message.read)
         {
             return false;
+        }
+
+        // KHANDAQ (fix/android-refused-resend, 20.12.2026): toxcore refused a send of it again, and its number is the
+        // error (HelperGeneric.tox_friend_resend_msgv3_wrapper keeps -2 and below): "Not sent", as iOS shows a send
+        // toxcore refused. It stood as a text on its way, though nothing had gone. It still goes by itself (the 30 s
+        // pass of resend_v3_messages, the pass of the person's return) and by Retry. -1 waits for its first send.
+        if (message.message_id < -1)
+        {
+            return message.direction == 1;
         }
 
         return message.send_retries >= MessageDeliveryWatchdog.MAX_SEND_RETRIES;
@@ -108,8 +117,10 @@ public final class MessageDeliveryRetryHelper
             }
             else if (get_friend_msgv3_capability(message.tox_friendpubkey) != 1)
             {
+                // KHANDAQ (task 31): with its row, whose end goes before it (the audit of MSG-34, 2f).
                 final MainActivity.send_message_result result = tox_friend_send_message_wrapper(
-                        message.tox_friendpubkey, 0, message.text, (message.sent_timestamp / 1000));
+                        message.tox_friendpubkey, 0, message.text, (message.sent_timestamp / 1000), true, null,
+                        message.id);
                 if (result != null && HelperFriend.is_dm_message_send_success(result.msg_num))
                 {
                     message.message_id = result.msg_num;

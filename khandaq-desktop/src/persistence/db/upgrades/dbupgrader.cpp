@@ -24,12 +24,13 @@
 #include "src/persistence/db/upgrades/dbto11.h"
 #include "src/widget/tool/imessageboxmanager.h"
 
+#include <QDateTime>
 #include <QDebug>
 #include <QString>
 #include <QTranslator>
 
 namespace {
-constexpr int SCHEMA_VERSION = 15;
+constexpr int SCHEMA_VERSION = 22;
 
 /**
  * @brief The tables of schema 12.
@@ -70,6 +71,11 @@ QVector<RawDatabase::Query> outboxAndNotesSchema()
  * in the history, ours and theirs, and of every message waiting in the queue, which may have no
  * history row. It stays NULL for a group text, and for every text from before. The index finds a
  * text by its id: the one a read receipt names, or one that came again.
+ *
+ * KHANDAQ (K-01, 29.11.2026, inbox #72): a group text a member relayed whose author nothing proved
+ * keeps there the 8 bytes of Air::unconfirmedAuthorStamp, "K01U" and the id the group gave it,
+ * until the author's own copy clears it (History::confirmGroupTextAuthor). No schema changes: every
+ * query of msgV3 ids is for a chat with a person, and no msgV3 id is 8 bytes long.
  */
 QVector<RawDatabase::Query> msgV3Schema()
 {
@@ -123,6 +129,189 @@ QVector<RawDatabase::Query> notesEditedSchema()
     queries +=
         RawDatabase::Query(QStringLiteral("ALTER TABLE notes ADD COLUMN edited_at INTEGER;"));
     return queries;
+}
+
+/**
+ * @brief KHANDAQ (inbox #74): what schema 16 adds to schema 15, for a new database and an upgrade
+ * alike: three tables of their own, nothing else of the database touched.
+ *
+ * NGC gives us a new key pair at every join of a group, and after a leave and a rejoin the members
+ * hand our old texts back under the key we had then. Only what this profile keeps of its own
+ * proves them ours (Air::classifyRelayedText):
+ * - own_group_keys, the keys we have had in each group, by its chat id (Air::OwnGroupKeys), the
+ *   newest Air::ownGroupKeysLimit of a group;
+ * - own_sent_texts, the ledger of the texts we sent: one row per text toxcore took, by the chat id
+ *   and the id toxcore gave it (the UNIQUE constraint gives the index a lookup uses), with our key
+ *   then, the SHA-256 of its bytes as they went and when, in seconds since 1970; never its words.
+ *   The newest Air::ownSentTextsPerGroup of a group (own_sent_texts_order finds the oldest);
+ * - own_sent_groups, when each group with entries was last written to, by the id of its newest
+ *   entry: past Air::ownSentGroupsLimit, the one written to least recently goes.
+ * None of them refers to a chat: a leave, a deletion of the chat and an erase of the history leave
+ * them, and they go with the profile.
+ */
+QVector<RawDatabase::Query> ownSentSchema()
+{
+    QVector<RawDatabase::Query> queries;
+    queries +=
+        RawDatabase::Query(QStringLiteral("CREATE TABLE own_group_keys (id INTEGER PRIMARY KEY, "
+                                          "chat_id BLOB NOT NULL, "
+                                          "public_key BLOB NOT NULL, "
+                                          "UNIQUE (chat_id, public_key));"));
+    queries +=
+        RawDatabase::Query(QStringLiteral("CREATE TABLE own_sent_texts (id INTEGER PRIMARY KEY, "
+                                          "chat_id BLOB NOT NULL, "
+                                          "message_id INTEGER NOT NULL, "
+                                          "author BLOB NOT NULL, "
+                                          "sha256 BLOB NOT NULL, "
+                                          "sent_at INTEGER NOT NULL, "
+                                          "UNIQUE (chat_id, message_id));"));
+    queries += RawDatabase::Query(
+        QStringLiteral("CREATE INDEX own_sent_texts_order ON own_sent_texts (chat_id, id);"));
+    queries += RawDatabase::Query(QStringLiteral("CREATE TABLE own_sent_groups (chat_id BLOB "
+                                                 "PRIMARY KEY, "
+                                                 "last_entry INTEGER NOT NULL);"));
+    return queries;
+}
+
+/**
+ * @brief KHANDAQ (task 19 B, 03.12.2026): what schema 17 adds to schema 16, for a new database and
+ * an upgrade alike: chat_badges, the new reactions to our messages and the unread mentions of us
+ * (docs/DESIGN-chatlist-badges.md §6), one row per mark, by the key of its chat, the key its
+ * message's marks are kept under (Air::textEntryKey, Air::fileEntryKey), its kind and the hashed
+ * key of who brought it (the UNIQUE constraint gives the index a change uses), with the emoji of a
+ * reaction and the time of the message. It refers to no other table; nothing else is touched.
+ */
+QVector<RawDatabase::Query> chatBadgesSchema()
+{
+    QVector<RawDatabase::Query> queries;
+    queries += RawDatabase::Query(QStringLiteral("CREATE TABLE chat_badges (id INTEGER PRIMARY KEY, "
+                                                 "chat_key BLOB NOT NULL, "
+                                                 "entry_key BLOB NOT NULL, "
+                                                 "kind INTEGER NOT NULL, "
+                                                 "actor BLOB NOT NULL, "
+                                                 "emoji BLOB NOT NULL, "
+                                                 "message_ms INTEGER NOT NULL, "
+                                                 "UNIQUE (chat_key, entry_key, kind, actor));"));
+    return queries;
+}
+
+/**
+ * @brief KHANDAQ (inbox #137, 04.12.2026): what schema 18 adds to schema 17, for a new database
+ * and an upgrade alike: two tables of their own, nothing else of the database touched.
+ *
+ * A member serves the history of a group to a member who joins (docs/DESIGN-history-new-members.md)
+ * and to one who asks for the last 130 minutes with the rows it got first-hand only (rule 10, audit
+ * F-6): live from their author's peer, or its own once toxcore took them. Before this schema the
+ * history kept no mark of how a row came, so (rule 37):
+ * - first_hand_marks keeps one for each row of a group kept first-hand from now on, by the id of
+ *   its row in history: own, 1 for ours and 0 for one that came live from its author's peer; the
+ *   id the group gave it, message_id, the 4 bytes of a text (Air::groupWireId) or the 32 of the
+ *   msgId of a file; and the author's key in the group, for ours the key we had there then. A row
+ *   a member relayed (history sync), a private message, a row of a chat with a person and every
+ *   row kept before keep none, and none of them is ever served. A mark goes with its row (History
+ *   removes it wherever it removes or erases the row), and the foreign key takes it with the row as
+ *   well while foreign keys are enforced: a number SQLite gives again never inherits one. A rebuild
+ *   of history has to keep the marks.
+ * - first_hand_start, one row: when the first run that kept marks began, in seconds since 1970,
+ *   written as the schema is made or upgraded; what the coverFrom of a serve counts from (rule
+ *   21). An erase of the whole history writes it again.
+ */
+QVector<RawDatabase::Query> firstHandSchema()
+{
+    QVector<RawDatabase::Query> queries;
+    queries += RawDatabase::Query(
+        QStringLiteral("CREATE TABLE first_hand_marks (id INTEGER PRIMARY KEY, "
+                       "own INTEGER NOT NULL, "
+                       "message_id BLOB NOT NULL, "
+                       "author BLOB NOT NULL, "
+                       "FOREIGN KEY (id) REFERENCES history(id) ON DELETE CASCADE);"));
+    queries += RawDatabase::Query(
+        QStringLiteral("CREATE TABLE first_hand_start (id INTEGER PRIMARY KEY CHECK (id = 1), "
+                       "started_at INTEGER NOT NULL);"));
+    queries += RawDatabase::Query(
+        QStringLiteral("INSERT INTO first_hand_start (id, started_at) VALUES (1, %1);")
+            .arg(QDateTime::currentSecsSinceEpoch()));
+    return queries;
+}
+
+/**
+ * @brief KHANDAQ (task 14, desktop part 2, G6): what schema 19 adds to schema 18, for a new
+ * database and an upgrade alike: the files of the saved messages (notes), nothing else of the
+ * database touched.
+ *
+ * A note that keeps a file has its name, the name of the copy Saved Messages keeps of it in the
+ * profile's folder of saved files (Profile::savedFilesFolder, which moves with the profile), its
+ * size in bytes and its id, 32 bytes, the tag of an item of an album (DESIGN-media-albums.md) or a
+ * random one; its message is empty. A text note has none of them, NULL.
+ */
+QVector<RawDatabase::Query> notesFilesSchema()
+{
+    QVector<RawDatabase::Query> queries;
+    queries += RawDatabase::Query(QStringLiteral("ALTER TABLE notes ADD COLUMN file_name BLOB;"));
+    queries += RawDatabase::Query(QStringLiteral("ALTER TABLE notes ADD COLUMN file_path BLOB;"));
+    queries +=
+        RawDatabase::Query(QStringLiteral("ALTER TABLE notes ADD COLUMN file_size INTEGER;"));
+    queries += RawDatabase::Query(QStringLiteral("ALTER TABLE notes ADD COLUMN file_id BLOB;"));
+    return queries;
+}
+
+/**
+ * KHANDAQ (task 31, docs/AUTO-DELETE.md): schema 20, the tables of auto-delete. auto_delete_timer
+ * holds the timer of a chat with a person (section 5.1: the change taken last, who made it, whether
+ * the contact confirmed our change, when it last went to them) with the last 16 changes taken, as
+ * "version:period:at" separated by spaces, and our own period in a group (own_period, section 5.2);
+ * a chat is the hexadecimal key of the person or the group. auto_delete_end holds the end of each
+ * message that has one, by the key the marks of an entry are kept by (Air::textEntryKey,
+ * Air::fileEntryKey), with what names the entry (its kind, author and time) and the anchor it has
+ * on the wire (a msgV3 id, a file id), so an end that comes later finds it, whether the end is
+ * final (its author's, section 6 rule 1), and of a file of theirs the place, length and last change
+ * it had when it came whole, so that only a file still as the app left it goes (section 7, rule 2),
+ * and of a message of a group the sending (seconds) and the period its end came with, which a
+ * member serving the row relays as they came (section 8, rule 1). The tables of messages do not
+ * change.
+ */
+QVector<RawDatabase::Query> autoDeleteSchema()
+{
+    QVector<RawDatabase::Query> queries;
+    queries += RawDatabase::Query(QStringLiteral(
+        "CREATE TABLE auto_delete_timer (chat TEXT PRIMARY KEY NOT NULL, "
+        "period INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0, "
+        "changer INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT 0, "
+        "by_default INTEGER NOT NULL DEFAULT 0, confirmed INTEGER NOT NULL DEFAULT 1, "
+        "sent_at INTEGER NOT NULL DEFAULT 0, changes TEXT NOT NULL DEFAULT '', "
+        "own_period INTEGER NOT NULL DEFAULT 0);"));
+    queries += RawDatabase::Query(QStringLiteral(
+        "CREATE TABLE auto_delete_end (entry TEXT PRIMARY KEY NOT NULL, chat TEXT NOT NULL, "
+        "kind INTEGER NOT NULL DEFAULT 1, author TEXT NOT NULL DEFAULT '', "
+        "time INTEGER NOT NULL DEFAULT 0, anchor BLOB, expires INTEGER NOT NULL, "
+        "final INTEGER NOT NULL DEFAULT 0, path BLOB, bytes INTEGER NOT NULL DEFAULT -1, "
+        "modified INTEGER NOT NULL DEFAULT -1, sent INTEGER NOT NULL DEFAULT 0, "
+        "period INTEGER NOT NULL DEFAULT 0);"));
+    queries += RawDatabase::Query(
+        QStringLiteral("CREATE INDEX auto_delete_end_expires ON auto_delete_end (expires);"));
+    queries += RawDatabase::Query(
+        QStringLiteral("CREATE INDEX auto_delete_end_anchor ON auto_delete_end (chat, anchor);"));
+    return queries;
+}
+
+/**
+ * KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md section 2.4): schema 21 keeps the moment a text of a person says
+ * it was sent, the time of its msgV3 trailer in ms since 1970, which the time the text is shown by is never later than.
+ * NULL for every other text, and for those kept before.
+ */
+QVector<RawDatabase::Query> sentAtSchema()
+{
+    return {RawDatabase::Query(QStringLiteral("ALTER TABLE text_messages ADD COLUMN sent_at INTEGER;"))};
+}
+
+/**
+ * KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12): schema 22 keeps the moment a file of a member of a group says it was
+ * sent, the created of its first packet in ms since 1970, never later than the file came: its entry shows it while the
+ * row stands at its timestamp, when it came. NULL for every other file, and for those kept before.
+ */
+QVector<RawDatabase::Query> fileSentAtSchema()
+{
+    return {RawDatabase::Query(QStringLiteral("ALTER TABLE file_transfers ADD COLUMN sent_at INTEGER;"))};
 }
 
 std::vector<DbUpgrader::BadEntry> getInvalidPeers(RawDatabase& db)
@@ -350,7 +539,10 @@ bool DbUpgrader::dbSchemaUpgrade(std::shared_ptr<RawDatabase>& db, IMessageBoxMa
                                                  dbSchema8to9,           dbSchema9to10,
                                                  DbTo11::dbSchema10to11, dbSchema11to12,
                                                  dbSchema12to13,         dbSchema13to14,
-                                                 dbSchema14to15};
+                                                 dbSchema14to15,         dbSchema15to16,
+                                                 dbSchema16to17,         dbSchema17to18,
+                                                 dbSchema18to19,         dbSchema19to20,
+                                                 dbSchema20to21,         dbSchema21to22};
 
     assert(databaseSchemaVersion < static_cast<int>(upgradeFns.size()));
     assert(upgradeFns.size() == SCHEMA_VERSION);
@@ -439,6 +631,13 @@ bool DbUpgrader::createCurrentSchema(RawDatabase& db)
     queries += msgV3Schema();
     queries += deletedMessagesSchema();
     queries += notesEditedSchema();
+    queries += ownSentSchema();
+    queries += chatBadgesSchema();
+    queries += firstHandSchema();
+    queries += notesFilesSchema();
+    queries += autoDeleteSchema();
+    queries += sentAtSchema();
+    queries += fileSentAtSchema();
     queries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = %1;").arg(SCHEMA_VERSION));
     return db.execNow(queries);
 }
@@ -763,6 +962,63 @@ bool DbUpgrader::dbSchema14to15(RawDatabase& db)
 {
     QVector<RawDatabase::Query> upgradeQueries = notesEditedSchema();
     upgradeQueries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = 15;"));
+    return db.execNow(upgradeQueries);
+}
+
+bool DbUpgrader::dbSchema15to16(RawDatabase& db)
+{
+    QVector<RawDatabase::Query> upgradeQueries = ownSentSchema();
+    upgradeQueries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = 16;"));
+    return db.execNow(upgradeQueries);
+}
+
+bool DbUpgrader::dbSchema16to17(RawDatabase& db)
+{
+    QVector<RawDatabase::Query> upgradeQueries = chatBadgesSchema();
+    upgradeQueries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = 17;"));
+    return db.execNow(upgradeQueries);
+}
+
+/**
+ * @brief KHANDAQ (inbox #137, 04.12.2026): adds the first-hand marks (firstHandSchema), from now.
+ * The rows already there keep none, and are never served.
+ */
+bool DbUpgrader::dbSchema17to18(RawDatabase& db)
+{
+    QVector<RawDatabase::Query> upgradeQueries = firstHandSchema();
+    upgradeQueries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = 18;"));
+    return db.execNow(upgradeQueries);
+}
+
+bool DbUpgrader::dbSchema18to19(RawDatabase& db)
+{
+    QVector<RawDatabase::Query> upgradeQueries = notesFilesSchema();
+    upgradeQueries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = 19;"));
+    return db.execNow(upgradeQueries);
+}
+
+bool DbUpgrader::dbSchema19to20(RawDatabase& db)
+{
+    QVector<RawDatabase::Query> upgradeQueries = autoDeleteSchema();
+    upgradeQueries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = 20;"));
+    return db.execNow(upgradeQueries);
+}
+
+/**
+ * @brief KHANDAQ (inbox #198): adds the moment a text of a person says it was sent (sentAtSchema). The
+ * texts already there keep none, and are shown by when they came, as before.
+ */
+bool DbUpgrader::dbSchema20to21(RawDatabase& db)
+{
+    QVector<RawDatabase::Query> upgradeQueries = sentAtSchema();
+    upgradeQueries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = 21;"));
+    return db.execNow(upgradeQueries);
+}
+
+bool DbUpgrader::dbSchema21to22(RawDatabase& db)
+{
+    QVector<RawDatabase::Query> upgradeQueries = fileSentAtSchema();
+    upgradeQueries += RawDatabase::Query(QStringLiteral("PRAGMA user_version = 22;"));
     return db.execNow(upgradeQueries);
 }
 

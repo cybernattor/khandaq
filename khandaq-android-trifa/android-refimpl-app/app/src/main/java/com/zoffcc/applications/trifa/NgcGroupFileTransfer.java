@@ -36,9 +36,11 @@ import static com.zoffcc.applications.trifa.MainActivity.tox_group_send_custom_p
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_peer_by_public_key;
 import static com.zoffcc.applications.trifa.MainActivity.tox_group_peer_get_connection_status;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.KHANDAQ_MAX_FILE_TRANSFER_BYTES;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.KHANDAQ_V1_FILE_TRANSFER_BYTES;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TOX_GROUP_CONNECTION_STATUS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.TRIFA_SYSTEM_MESSAGE_PEER_PUBKEY;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VFS_FILE_DIR;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.global_last_activity_for_battery_savings_ts;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.global_last_activity_incoming_ft_ts;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VFS_PREFIX;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_MAX_NGC_FILESIZE;
@@ -47,6 +49,11 @@ import static com.zoffcc.applications.trifa.ToxVars.TOX_MAX_NGC_FILE_AND_HEADER_
 /**
  * Chunked NGC group file transfer (pkt 0x12 begin + 0x13 chunks) for files up to 200 MB.
  * Streams from disk — does not load the whole file into RAM.
+ * KHANDAQ (task 14, docs/LARGE-FILES.md section 3): a file over 200 MiB, up to 2 GiB, goes as the v2 offer: the same
+ * packets under version 0x02, whose BEGIN carries the hash of the file and of a text that tells an old member, who
+ * drops version 0x02, to update Khandaq. The version of a file follows its size (versionOf). This build takes v2;
+ * it sends a file over 200 MiB only with LargeFileRules.GROUP_V2_SEND on (sendVersionOf), which waits for the desktop
+ * and iOS to take v2.
  */
 public final class NgcGroupFileTransfer
 {
@@ -74,7 +81,12 @@ public final class NgcGroupFileTransfer
      * = 5676 chunks, so an honest 200 MB file still transfers.
      */
     private static final long MAX_LEGIT_CHUNKS =
-            (KHANDAQ_MAX_FILE_TRANSFER_BYTES + CHUNK_PAYLOAD_MAX - 1) / CHUNK_PAYLOAD_MAX;
+            (KHANDAQ_V1_FILE_TRANSFER_BYTES + CHUNK_PAYLOAD_MAX - 1) / CHUNK_PAYLOAD_MAX;
+    /** KHANDAQ (task 14): the same bound for a v2 file, of up to 2 GiB: 58,116 chunks. */
+    private static final long MAX_LEGIT_CHUNKS_V2 = LargeFileRules.chunks(KHANDAQ_MAX_FILE_TRANSFER_BYTES);
+    /** KHANDAQ (task 14): the version byte of a group file's packets, up to 200 MiB and over it. */
+    static final byte VERSION_V1 = 0x01;
+    static final byte VERSION_V2 = LargeFileRules.VERSION_V2;
     /**
      * KHANDAQ (audit B): distinct msg_ids we buffer pre-BEGIN chunks for. The legitimate chunk-before-BEGIN
      * race is one transfer racing its own BEGIN by milliseconds; without a cap any peer grows the map by a
@@ -118,6 +130,8 @@ public final class NgcGroupFileTransfer
             new java.util.concurrent.atomic.AtomicLong();
     /** While incoming chunks arrive faster than this, suppress resend requests (transfer is healthy). */
     private static final long INCOMING_PROGRESS_STALL_MS = 8_000L;
+    /** KHANDAQ (task 15): when this device last sent a packet of a group file (spendPace); 0 for never. */
+    private static volatile long lastPacketSentMs = 0L;
 
     /** KHANDAQ (0.2.56): one pace for every group file packet this device sends (NgcUploadPace). */
     private static final NgcUploadPace PACE = new NgcUploadPace();
@@ -269,6 +283,16 @@ public final class NgcGroupFileTransfer
         return t;
     });
 
+    /** KHANDAQ (task 14): a v2 file whose whole file misses its hash this many times is failed. */
+    static final int HASH_MISSES_BEFORE_FAIL = 2;
+    /** KHANDAQ (task 14): the reads of a whole v2 file for its hash (checkWholeThenComplete), one at a time. */
+    private static final ExecutorService CHECK_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        final Thread t = new Thread(r, "ngc-group-file-check");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+
     /** FILE_REQUEST resends (background recovery / cross-group history-sync) — single thread, lower priority. */
     private static final ExecutorService RESEND_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
         final Thread t = new Thread(r, "ngc-group-file-resend");
@@ -319,6 +343,25 @@ public final class NgcGroupFileTransfer
     static boolean shouldUseChunkedTransfer(final long fileSize)
     {
         return fileSize > TOX_MAX_NGC_FILESIZE;
+    }
+
+    /**
+     * KHANDAQ (task 14, docs/LARGE-FILES.md section 3): the version of every packet of a group file of {@code size}
+     * bytes: 0x01 up to 200 MiB, as every client takes it, 0x02 above.
+     */
+    static byte versionOf(final long size)
+    {
+        return (size > KHANDAQ_V1_FILE_TRANSFER_BYTES) ? VERSION_V2 : VERSION_V1;
+    }
+
+    /**
+     * KHANDAQ (task 14): the version this build sends a group file of {@code size} bytes in, or 0 when it does not
+     * send it: over 200 MiB only with {@code v2Send} (LargeFileRules.GROUP_V2_SEND), and never over 2 GiB. Every BEGIN
+     * we send takes its version here, so with v2 sending off no BEGIN 02 goes.
+     */
+    static byte sendVersionOf(final long size, final boolean v2Send)
+    {
+        return ((size < 1L) || (size > LargeFileRules.groupSendCap(v2Send))) ? 0 : versionOf(size);
     }
 
     /**
@@ -417,6 +460,59 @@ public final class NgcGroupFileTransfer
             }
         }
         return null;
+    }
+
+    /**
+     * KHANDAQ (inbox #106, task 14): Decline or Cancel on a file of a member (HelperGroup.stop_ngc_incoming_file): its
+     * assembly goes, with the chunks kept for it and the tap that wanted a v2 file, and so do its part
+     * ({@code partPath} when no assembly holds it in this run) and its map of chunks. Its next chunks find no
+     * assembly and are dropped while it is stopped; nothing is sent to the group.
+     */
+    static void dropIncoming(final String groupId, final String msgIdHash, final String partPath)
+    {
+        if (groupId == null || msgIdHash == null)
+        {
+            return;
+        }
+        String path = partPath;
+        for (final Map.Entry<String, IncomingAssembly> entry : assemblies.entrySet())
+        {
+            final IncomingAssembly asm = entry.getValue();
+            if (asm.groupId != null && asm.msgId != null && asm.groupId.equalsIgnoreCase(groupId)
+                && bytebuffer_to_hexstring(ByteBuffer.wrap(asm.msgId), true).equalsIgnoreCase(msgIdHash))
+            {
+                assemblies.remove(entry.getKey());
+                dropOrphanList(entry.getKey());
+                if (asm.outPath != null)
+                {
+                    path = asm.outPath;
+                }
+            }
+        }
+        // Chunks of it that came before a BEGIN and wait for one expire by themselves: no BEGIN of it makes an
+        // assembly while it is stopped, so none of them is written.
+        forgetWanted(groupId.toLowerCase(Locale.ROOT), msgIdHash);
+        if (path == null || path.isEmpty())
+        {
+            return;
+        }
+        HelperGeneric.flush_close_vfs_write_cache(path);
+        deleteReceivedBitmap(path);
+        try
+        {
+            if (isIocipherVirtualPath(path))
+            {
+                new info.guardianproject.iocipher.File(path).delete();
+            }
+            else
+            {
+                new java.io.File(path).delete();
+            }
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "dropIncoming:" + e.getMessage());
+        }
     }
 
     static boolean hasIncomingAssemblyInProgress(final String groupId, final String msgIdHash)
@@ -745,7 +841,8 @@ public final class NgcGroupFileTransfer
     private static void sendChunkedFrom(final GroupMessage g, final long targetPeerId, final boolean ownSend,
                                         final InputStream in, final long fileSize) throws IOException
     {
-        if (fileSize > KHANDAQ_MAX_FILE_TRANSFER_BYTES)
+        final byte version = sendVersionOf(fileSize, LargeFileRules.GROUP_V2_SEND);
+        if (version == 0)
         {
             HelperGeneric.logI(TAG, "send:file too large " + fileSize);
             failOwnSend(g, ownSend);
@@ -813,16 +910,37 @@ public final class NgcGroupFileTransfer
             return;
         }
 
+        // KHANDAQ (task 14): the notice for old members goes with the first offer of a v2 file only, not again with
+        // a Send again from its first chunk.
+        final String notice = (ownSend && (startChunk == 0) && (version == VERSION_V2) && !LargeFileOffer.noticeSent(g))
+                              ? LargeFileOffer.noticeText(MainActivity.context_s, g.file_name, fileSize) : null;
+        final byte[] beginPacket = beginPacketFor(g, msgId, fileSize, totalChunks, version, notice);
+        if (beginPacket == null)
+        {
+            HelperGeneric.logI(TAG, "send:no offer msg=" + g.msg_id_hash.substring(0, 8));
+            failOwnSend(g, ownSend);
+            return;
+        }
         // KHANDAQ (0.2.56): the BEGIN goes first, on a resume too: a member that came since has nothing of the file,
         // and one that has a part of it keeps that part (a BEGIN of the same file never wipes an assembly). Without it
         // a resumed send's chunks reached nobody who could keep them.
-        final PacedSend send = new PacedSend(groupNum, sendTargets, g,
-                                             buildBeginPacket(msgId, g.file_name, fileSize, totalChunks));
+        final PacedSend send = new PacedSend(groupNum, sendTargets, g, beginPacket);
         final int beginRes = send.begin();
         if (beginRes != SEND_OK)
         {
             endUnsent(g, ownSend, beginRes, "BEGIN");
             return;
+        }
+        if (notice != null)
+        {
+            // Right after its BEGIN, on the same connections: a member gets the BEGIN first (section 3, order).
+            LargeFileOffer.sendNotice(groupNum, g.group_identifier, notice);
+        }
+        if (ownSend)
+        {
+            // KHANDAQ (#44): the members draw the file's row from this BEGIN: a caption that waits for the file goes
+            // now, before its chunks, and comes to each of them right after the row.
+            OutgoingAttachmentQueue.groupFileOffered(g.group_identifier, g.msg_id_hash);
         }
         if (ownSend && (startChunk == 0))
         {
@@ -859,7 +977,7 @@ public final class NgcGroupFileTransfer
                 return;
             }
 
-            final int res = send.chunk(buildChunkPacket(msgId, idx, readBuf, toRead));
+            final int res = send.chunk(buildChunkPacket(msgId, idx, readBuf, toRead, version));
             if (res != SEND_OK)
             {
                 endUnsent(g, ownSend, res, "chunk " + idx);
@@ -919,6 +1037,25 @@ public final class NgcGroupFileTransfer
         {
             return;
         }
+        // KHANDAQ (task 14): the v2 offer of a file over 200 MiB, or nothing.
+        final LargeFileRules.BeginV2 v2;
+        if (data[6] == VERSION_V2)
+        {
+            v2 = LargeFileRules.parseBeginV2(Arrays.copyOf(data, Math.min(length, data.length)));
+            if (v2 == null || versionOf(v2.sizeBytes) != VERSION_V2)
+            {
+                HelperGeneric.logI(TAG, "handleBegin:reject v2 len=" + length);
+                return;
+            }
+        }
+        else if (data[6] == VERSION_V1)
+        {
+            v2 = null;
+        }
+        else
+        {
+            return;
+        }
 
         if (isSelfGroupPeer(groupNumber, peerId))
         {
@@ -928,14 +1065,18 @@ public final class NgcGroupFileTransfer
         try
         {
             final byte[] msgId = Arrays.copyOfRange(data, 8, 40);
+            final long sentMs = LargeFileRules.createdSentMs(data, length);
             final String assemblyKey = assemblyKey(groupNumber, msgId);
             final String displayFilename = resolveDisplayFilename(data, 44, 255);
             final long totalSize = readU64Be(data, 299);
             final int chunkPayload = readU32Be(data, 307);
             final int totalChunks = readU32Be(data, 311);
+            // The v2 layout keeps these fields where v1 has them; a v1 BEGIN is no larger than 200 MiB.
+            final long sizeCap = (v2 != null) ? KHANDAQ_MAX_FILE_TRANSFER_BYTES : KHANDAQ_V1_FILE_TRANSFER_BYTES;
+            final long chunkCap = (v2 != null) ? MAX_LEGIT_CHUNKS_V2 : MAX_LEGIT_CHUNKS;
 
             // Validate the scalars BEFORE deriving anything from them — chunkPayload is the divisor below.
-            if (totalSize < 1 || totalSize > KHANDAQ_MAX_FILE_TRANSFER_BYTES || totalChunks < 1
+            if (totalSize < 1 || totalSize > sizeCap || totalChunks < 1
                     || chunkPayload < 1 || chunkPayload > CHUNK_PAYLOAD_MAX)
             {
                 HelperGeneric.logI(TAG, "handleBegin:reject totalSize=" + totalSize + " chunks="
@@ -946,10 +1087,10 @@ public final class NgcGroupFileTransfer
             // implies AND no larger than a real file can need — otherwise a single BEGIN with chunkPayload=1
             // sizes received[] from an attacker-chosen 32-bit count and OOM-kills the app. See MAX_LEGIT_CHUNKS.
             final long expectedChunks = (totalSize + chunkPayload - 1L) / chunkPayload;
-            if (totalChunks != expectedChunks || expectedChunks > MAX_LEGIT_CHUNKS)
+            if (totalChunks != expectedChunks || expectedChunks > chunkCap)
             {
                 HelperGeneric.logI(TAG, "handleBegin:reject chunks=" + totalChunks + " expected="
-                        + expectedChunks + " max=" + MAX_LEGIT_CHUNKS + " payload=" + chunkPayload);
+                        + expectedChunks + " max=" + chunkCap + " payload=" + chunkPayload);
                 return;
             }
 
@@ -960,6 +1101,12 @@ public final class NgcGroupFileTransfer
             }
             final String groupId = groupIdRaw.toLowerCase(Locale.ROOT);
             final String msgIdHex = bytebuffer_to_hexstring(ByteBuffer.wrap(msgId), true);
+            // KHANDAQ (task 24, D1, docs/LARGE-FILES.md section 11.3): what a BEGIN of v1 says of its photo or video
+            // before the bytes, for its entry; a tail that does not hold says nothing.
+            if (v2 == null)
+            {
+                BeginTail.keep(msgIdHex, BeginTail.of(data, Math.min(length, data.length)));
+            }
 
             if (isReceiveAlreadyComplete(groupId, msgIdHex))
             {
@@ -967,6 +1114,17 @@ public final class NgcGroupFileTransfer
             }
 
             final String beginFromPubkey = peerPubkeyOf(groupNumber, peerId);
+            if (v2 != null)
+            {
+                // KHANDAQ (task 14): the text this BEGIN names is the notice for old members: hidden here, whatever
+                // becomes of the file (LargeFileNotices); and the hash of the file is kept for its check when whole.
+                LargeFileNotices.SHARED.beginCame(groupId, beginFromPubkey, v2.noticeHash, System.currentTimeMillis());
+                if (GroupFileHashes.get(GroupFileHashes.G_OPTS, groupId, msgIdHex) == null)
+                {
+                    GroupFileHashes.put(GroupFileHashes.G_OPTS, groupId, msgIdHex,
+                                        new GroupFileHashes.Pair(v2.fileSha256, v2.noticeHash));
+                }
+            }
 
             // KHANDAQ (tester 21.11, 8256/8261): a file deleted here gets no row and no transfer when it comes again.
             if (HelperMessageDelete.isDeletedGroupFile(groupId, beginFromPubkey, msgIdHex))
@@ -1049,7 +1207,12 @@ public final class NgcGroupFileTransfer
             // file), record a not-downloaded message so it shows with a download affordance, but do NOT
             // create an assembly — the pushed chunks then have no target and are dropped. A later manual
             // tap sets the bypass marker and re-requests the file (sender re-emits BEGIN), which downloads.
-            if (!HelperGroup.ngc_incoming_download_allowed(groupId, msgIdHex))
+            // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): a file over 200 MiB is never taken without a tap; a
+            // voice note up to 4 MiB comes under every mode (the rule by its name and its size).
+            // KHANDAQ (parity GRP-09): a member hidden here sends nothing that comes by itself.
+            if (!HelperGroup.ngc_incoming_download_allowed(groupId, msgIdHex, displayFilename, totalSize,
+                                                           beginFromPubkey)
+                || ((v2 != null) && !wantedV2(groupId, msgIdHex)))
             {
                 if (dbMessage == null)
                 {
@@ -1065,6 +1228,7 @@ public final class NgcGroupFileTransfer
                     meta.groupNumber = groupNumber;
                     meta.peerId = peerId;
                     meta.senderPubkey = beginFromPubkey;
+                    meta.sentMs = sentMs;
                     HelperGroup.handle_incoming_group_file_begin(groupNumber, peerId, groupId, msgId, meta);
                     // handle_incoming_group_file_begin seeds progress=0 ("0% downloading"); undo it so the
                     // row renders as not-downloaded (snapshot pct<0 → FAILED → download affordance).
@@ -1087,6 +1251,7 @@ public final class NgcGroupFileTransfer
             {
                 return;
             }
+            asm.sentMs = sentMs;
 
             putAssembly(assemblyKey, asm);
 
@@ -1154,7 +1319,10 @@ public final class NgcGroupFileTransfer
                     // KHANDAQ (#120): drop pushed chunks for files the user has not opted to download
                     // (policy = Никогда / Wi-Fi-only off Wi-Fi). Do NOT restore an assembly from the DB
                     // record here, or the broadcast would silently resume the download.
-                    if (!HelperGroup.ngc_incoming_download_allowed(groupId, msgIdHex))
+                    // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): before its file is known, by the mode alone:
+                    // a voice note that the mode does not take comes with its BEGIN, which the retries ask for.
+                    if (!HelperGroup.ngc_incoming_download_allowed(groupId, msgIdHex)
+                        || ((data[6] == VERSION_V2) && !wantedV2(groupId, msgIdHex)))
                     {
                         return;
                     }
@@ -1280,6 +1448,12 @@ public final class NgcGroupFileTransfer
             adoptSender = true;
         }
 
+        // KHANDAQ (task 14): a chunk carries the version of its file (versionOf); another is not of this file.
+        if (data[6] != versionOf(asm.totalSize))
+        {
+            HelperGeneric.logI(TAG, "handleChunk:reject version " + data[6] + " size=" + asm.totalSize);
+            return;
+        }
         final int chunkIndex = readU32Be(data, 40);
         final int chunkSize = readU32Be(data, 44);
         // KHANDAQ (internal audit L-1): chunkSize was bounded only by the packet length, so a chunk
@@ -1327,10 +1501,15 @@ public final class NgcGroupFileTransfer
         asm.lastChunkTs = System.currentTimeMillis();
 
         global_last_activity_incoming_ft_ts = System.currentTimeMillis();
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 5): a chunk keeps the battery-saving mode from sleeping, as a
+        // chunk of a person's file does, and the phone awake while the file comes.
+        global_last_activity_for_battery_savings_ts = asm.lastChunkTs;
+        TransferWakeLock.moved();
 
         final String msgIdHex = bytebuffer_to_hexstring(ByteBuffer.wrap(msgId), true);
-        // KHANDAQ (0.2.56): a new chunk: the file is not silent (NgcFileNackBudget), its requests stay counted.
-        NACKS.heard(receiveDoneKey(asm.groupId, msgIdHex));
+        // KHANDAQ (0.2.56, task 14): a new chunk: the file is not silent, and the window of its requests starts again
+        // (NgcFileNackBudget.progress).
+        NACKS.progress(receiveDoneKey(asm.groupId, msgIdHex), nowMs());
         if ((chunkIndex & 127) == 0 || chunkIndex + 1 >= asm.totalChunks)
         {
             HelperGeneric.logI(TAG, "handleChunk:recv msg=" + msgIdHex.substring(0, 8) + " idx=" + chunkIndex
@@ -1341,16 +1520,17 @@ public final class NgcGroupFileTransfer
 
         if (asm.receivedCount >= asm.totalChunks)
         {
-            markReceiveComplete(asm.groupId, msgIdHex);
-            NACKS.forget(receiveDoneKey(asm.groupId, msgIdHex));
-            // Persist the buffered tail to disk NOW, else the file looks short after restart and re-downloads.
-            HelperGeneric.flush_close_vfs_write_cache(asm.outPath);
-            deleteReceivedBitmap(asm.outPath);
-            assemblies.remove(assemblyKey);
-            dropOrphanList(assemblyKey);
-            HelperGroup.disarm_ngc_incoming_file_timeout(asm.groupId, msgIdHex);
-            HelperGroup.clear_ngc_file_transfer_failed(asm.groupId, msgIdHex);
-            HelperGroup.handle_incoming_group_file_complete(groupNumber, peerId, asm);
+            final GroupFileHashes.Pair hashes = (versionOf(asm.totalSize) == VERSION_V2)
+                                                ? GroupFileHashes.get(GroupFileHashes.G_OPTS, asm.groupId, msgIdHex)
+                                                : null;
+            if (hashes != null)
+            {
+                checkWholeThenComplete(groupNumber, peerId, assemblyKey, asm, msgIdHex, hashes.file);
+            }
+            else
+            {
+                completeReceive(groupNumber, peerId, assemblyKey, asm, msgIdHex);
+            }
         }
         else if ((asm.receivedCount % 16) == 0 || chunkIndex + 1 >= asm.totalChunks)
         {
@@ -1361,19 +1541,227 @@ public final class NgcGroupFileTransfer
         }
     }
 
+    /**
+     * KHANDAQ (task 14, docs/LARGE-FILES.md section 2): a v2 file is taken only with room for what of it is not here
+     * yet and the margin. Otherwise it is refused with words under the group's field, its row failed (its tap gets it
+     * again), and the tap that asked for it is spent, so that the BEGINs that follow do not say it again.
+     */
+    private static boolean roomFor(final String groupId, final String msgIdHex, final String displayFilename,
+                                   final long totalSize, final GroupMessage dbMessage)
+    {
+        final android.content.Context context = MainActivity.context_s;
+        if (context == null)
+        {
+            return true;
+        }
+        long here = 0L;
+        try
+        {
+            if ((dbMessage != null) && (dbMessage.filename_fullpath != null)
+                && isIocipherVirtualPath(dbMessage.filename_fullpath))
+            {
+                here = Math.max(0L, new info.guardianproject.iocipher.File(dbMessage.filename_fullpath).length());
+            }
+        }
+        catch (Exception ignored)
+        {
+        }
+        final long needed = Math.max(0L, totalSize - here);
+        final long free = OutgoingFileLimit.freeBytes(
+                context.getDir("vfs", android.content.Context.MODE_PRIVATE).getAbsolutePath());
+        if (!OutgoingFileLimit.noSpace(needed, free))
+        {
+            return true;
+        }
+        HelperGeneric.logI(TAG, "handleBegin:no room msg=" + msgIdHex.substring(0, 8) + " needed=" + needed
+                                + " free=" + free);
+        AirComposerNotice.sayInGroup(groupId, OutgoingFileLimit.noSpaceWords(
+                context.getString(org.khandaq.messenger.R.string.air_file_no_space_format), displayFilename,
+                AirByteSize.text(context, LargeFileRules.freeSpaceNeeded(needed)), AirByteSize.text(context, free)),
+                                     true);
+        HelperGroup.clear_ngc_manual_download_requested(groupId, msgIdHex);
+        forgetWanted(groupId, msgIdHex);
+        mark_ngc_file_transfer_failed(groupId, msgIdHex);
+        return false;
+    }
+
+    /** g_opts key prefix of a v2 file a tap asked for: "kqngcwant_" + group|msg. */
+    static final String WANTED_PREFIX = "kqngcwant_";
+    /**
+     * What g_opts said of a v2 file, so that its chunks pushed to a member who did not tap read the database once, not
+     * once a chunk. A tap is seen first (is_ngc_manual_download_requested), so a "no" kept here never hides one.
+     */
+    private static final Map<String, Boolean> WANTED_READ = new ConcurrentHashMap<>();
+
+    private static String wantedKey(final String groupId, final String msgIdHex)
+    {
+        return WANTED_PREFIX + groupId.toLowerCase(Locale.ROOT) + "|" + msgIdHex.toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * KHANDAQ (task 14): a v2 file is taken once a tap asked for it, and from then on until it is whole, after a
+     * restart too, so that it goes on from the chunk it reached (docs/LARGE-FILES.md section 5).
+     */
+    private static boolean wantedV2(final String groupId, final String msgIdHex)
+    {
+        final String key = wantedKey(groupId, msgIdHex);
+        if (HelperGroup.is_ngc_manual_download_requested(groupId, msgIdHex))
+        {
+            if (!Boolean.TRUE.equals(WANTED_READ.put(key, Boolean.TRUE)))
+            {
+                HelperGeneric.set_g_opts(key, "1");
+            }
+            return true;
+        }
+        Boolean wanted = WANTED_READ.get(key);
+        if (wanted == null)
+        {
+            wanted = HelperGeneric.get_g_opts(key) != null;
+            if (WANTED_READ.size() > 256)
+            {
+                WANTED_READ.clear();
+            }
+            WANTED_READ.put(key, wanted);
+        }
+        return wanted;
+    }
+
+    private static void forgetWanted(final String groupId, final String msgIdHex)
+    {
+        final String key = wantedKey(groupId, msgIdHex);
+        WANTED_READ.remove(key);
+        HelperGeneric.del_g_opts(key);
+    }
+
+    /** The file has all its chunks: it is complete (and shown as such), its state goes. */
+    private static void completeReceive(final long groupNumber, final long peerId, final String assemblyKey,
+                                        final IncomingAssembly asm, final String msgIdHex)
+    {
+        if (versionOf(asm.totalSize) == VERSION_V2)
+        {
+            forgetWanted(asm.groupId, msgIdHex);
+            GroupFileHashes.forget(GroupFileHashes.G_OPTS, asm.groupId, msgIdHex);
+        }
+        markReceiveComplete(asm.groupId, msgIdHex);
+        NACKS.forget(receiveDoneKey(asm.groupId, msgIdHex));
+        // Persist the buffered tail to disk NOW, else the file looks short after restart and re-downloads.
+        HelperGeneric.flush_close_vfs_write_cache(asm.outPath);
+        deleteReceivedBitmap(asm.outPath);
+        assemblies.remove(assemblyKey);
+        dropOrphanList(assemblyKey);
+        HelperGroup.disarm_ngc_incoming_file_timeout(asm.groupId, msgIdHex);
+        HelperGroup.clear_ngc_file_transfer_failed(asm.groupId, msgIdHex);
+        HelperGroup.handle_incoming_group_file_complete(groupNumber, peerId, asm);
+    }
+
+    /**
+     * KHANDAQ (task 14, docs/LARGE-FILES.md section 3): a v2 file with all its chunks is read once for its SHA-256,
+     * on a thread of its own, and is complete only when that is the hash its BEGIN named. A file that is not, its
+     * chunks written wrong or sent wrong, starts over from no chunk, and its requests ask for all of them again; the
+     * second time it is not, it is failed (its row offers to get it again), so that a sender whose hash is wrong does
+     * not have it sent without end. Its map is written first, so that a restart meanwhile checks it again.
+     */
+    private static void checkWholeThenComplete(final long groupNumber, final long peerId, final String assemblyKey,
+                                               final IncomingAssembly asm, final String msgIdHex,
+                                               final byte[] expected)
+    {
+        if (asm.checking)
+        {
+            return;
+        }
+        asm.checking = true;
+        HelperGeneric.flush_close_vfs_write_cache(asm.outPath);
+        persistReceivedBitmap(asm);
+        HelperGroup.disarm_ngc_incoming_file_timeout(asm.groupId, msgIdHex);
+        try
+        {
+            CHECK_EXECUTOR.execute(() -> {
+                final boolean whole = LargeFileOffer.hasHash(asm.outPath, expected);
+                TrifaToxService.tox_thread_tasks.run("ngc_file_check", () -> {
+                    asm.checking = false;
+                    if (whole)
+                    {
+                        completeReceive(groupNumber, peerId, assemblyKey, asm, msgIdHex);
+                        return;
+                    }
+                    asm.hashMisses++;
+                    HelperGeneric.logI(TAG, "handleChunk:hash differs (" + asm.hashMisses
+                                            + "), again from no chunk msg=" + msgIdHex.substring(0, 8));
+                    restartAssembly(asm);
+                    if (asm.hashMisses >= HASH_MISSES_BEFORE_FAIL)
+                    {
+                        mark_ngc_file_transfer_failed(asm.groupId, msgIdHex);
+                        return;
+                    }
+                    HelperGroup.arm_ngc_incoming_file_timeout(asm.groupId, msgIdHex);
+                });
+            });
+        }
+        catch (RuntimeException e)
+        {
+            asm.checking = false;
+            HelperGeneric.logI(TAG, "handleChunk:check not queued:" + e.getMessage());
+        }
+    }
+
+    /** An assembly whose file was wrong: no chunk any more, its file empty, its map gone. */
+    private static void restartAssembly(final IncomingAssembly asm)
+    {
+        asm.received = new boolean[asm.totalChunks];
+        asm.receivedCount = 0;
+        asm.bytesReceived = 0L;
+        asm.resumedFromDisk = false;
+        deleteReceivedBitmap(asm.outPath);
+        try
+        {
+            if (isIocipherVirtualPath(asm.outPath))
+            {
+                try (info.guardianproject.iocipher.FileOutputStream fos =
+                             new info.guardianproject.iocipher.FileOutputStream(
+                                     new info.guardianproject.iocipher.File(asm.outPath)))
+                {
+                    fos.write(new byte[0]);
+                }
+            }
+            else
+            {
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(asm.outPath))
+                {
+                    fos.write(new byte[0]);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "restartAssembly:" + e.getMessage());
+        }
+        notify_group_file_recv_progress_bytes(asm.groupId,
+                                              bytebuffer_to_hexstring(ByteBuffer.wrap(asm.msgId), true), 0L,
+                                              asm.totalSize);
+    }
+
     private static IncomingAssembly createAssembly(final long groupNumber, final long peerId, final String groupId,
                                                    final byte[] msgId, final String msgIdHex,
                                                    final String displayFilename, final long totalSize,
                                                    final int chunkPayload, final int totalChunks,
                                                    final GroupMessage dbMessage)
     {
+        // KHANDAQ (task 14): here for a BEGIN, a chunk and a tap alike.
+        if ((versionOf(totalSize) == VERSION_V2) && !roomFor(groupId, msgIdHex, displayFilename, totalSize, dbMessage))
+        {
+            return null;
+        }
         final String localName = get_incoming_filetransfer_local_filename(displayFilename, groupId);
         final String vfsDir = VFS_PREFIX + VFS_FILE_DIR + "/" + groupId + "/";
         String outPath = vfsDir + localName;
 
-        if (dbMessage != null && dbMessage.filename_fullpath != null && !dbMessage.filename_fullpath.isEmpty())
+        // KHANDAQ (P0, 0.2.112): a file that resumes goes on in the file its row names, only in the group's folder.
+        final String keptPath = (dbMessage == null) ? null
+                                : HelperFiletransfer.kept_full_path_in_dir_or_null(vfsDir, dbMessage.filename_fullpath,
+                                                                                   "createAssembly");
+        if (keptPath != null)
         {
-            outPath = dbMessage.filename_fullpath;
+            outPath = keptPath;
         }
 
         if (!isIocipherVirtualPath(outPath))
@@ -1419,7 +1807,9 @@ public final class NgcGroupFileTransfer
 
         final IncomingAssembly asm = new IncomingAssembly();
         asm.displayFilename = displayFilename;
-        asm.filename = localName;
+        // KHANDAQ (P0, 0.2.112): the name of the file it is written to, which its row keeps: for a file that resumes,
+        // the one it had (its own name taken by itself, localName has a random part and names no file).
+        asm.filename = outPath.substring(outPath.lastIndexOf('/') + 1);
         asm.totalSize = totalSize;
         asm.totalChunks = totalChunks;
         asm.chunkPayload = chunkPayload;
@@ -1800,7 +2190,8 @@ public final class NgcGroupFileTransfer
                                                                final byte[] msgId, final GroupMessage message)
     {
         // KHANDAQ (audit A): the stored filesize sizes received[] exactly like the BEGIN does, so bound it
-        // the same way — the send path never produces a group file above KHANDAQ_MAX_FILE_TRANSFER_BYTES.
+        // the same way — the send path never produces a group file above KHANDAQ_MAX_FILE_TRANSFER_BYTES (task 14:
+        // a v2 one above 200 MiB).
         if (message == null || message.filesize < 1 || message.filesize > KHANDAQ_MAX_FILE_TRANSFER_BYTES)
         {
             return null;
@@ -2104,8 +2495,17 @@ public final class NgcGroupFileTransfer
         return "file.bin";
     }
 
-    private static String resolveDisplayFilenameFromMessage(final GroupMessage message)
+    /**
+     * The name a file whose row is there already says it came with, for its assembly when it resumes. KHANDAQ
+     * (MSG-24): first the one a member's file came with (GroupMessage.file_name_came), which its row and its text keep
+     * when it is whole, as a file that came in one go does; its file goes on under the name it is kept under.
+     */
+    static String resolveDisplayFilenameFromMessage(final GroupMessage message)
     {
+        if (message.file_name_came != null && !message.file_name_came.isEmpty())
+        {
+            return message.file_name_came;
+        }
         if (message.file_name != null && !message.file_name.isEmpty()
                 && !HelperFiletransfer.looksLikeInternalFtName(message.file_name))
         {
@@ -2121,8 +2521,23 @@ public final class NgcGroupFileTransfer
         return "file.bin";
     }
 
+    /**
+     * KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12): the times of the row of a member's file whose first packet came
+     * at {@code arrivedMs} saying it was sent at {@code sentMs} (LargeFileRules.createdSentMs, 0 for none): it came
+     * then, and it is dated by when it was sent, never after it came, or by when it came for a sender that wrote no
+     * time (MessageClock.shownMs). Its place in the log and in the list of chats stays when it came: both take the
+     * later of the two (GroupMessageLayoutHelper.effectiveSortTimestampMs, AirRepository). A later BEGIN of the file
+     * finds its row and leaves its times.
+     */
+    static void dateTheirFile(final GroupMessage m, final long sentMs, final long arrivedMs)
+    {
+        m.rcvd_timestamp = arrivedMs;
+        m.sent_timestamp = MessageClock.shownMs(false, sentMs, arrivedMs);
+    }
+
+    /** A BEGIN of v1 (01 12) of its 315 bytes, {@code created} the time of docs/LARGE-FILES.md section 12. */
     private static byte[] buildBeginPacket(final byte[] msgId, final String fileName, final long totalSize,
-                                           final int totalChunks)
+                                           final int totalChunks, final long created)
     {
         final ByteBuffer buf = ByteBuffer.allocate(FILE_BEGIN_HEADER).order(ByteOrder.BIG_ENDIAN);
         putMagic(buf);
@@ -2135,7 +2550,7 @@ public final class NgcGroupFileTransfer
                 buf.put((byte) 0);
             }
         }
-        buf.putInt(0);
+        buf.putInt((int) created);
         putFilename(buf, fileName);
         buf.putLong(totalSize);
         buf.putInt(CHUNK_PAYLOAD_MAX);
@@ -2143,10 +2558,69 @@ public final class NgcGroupFileTransfer
         return buf.array();
     }
 
+    /**
+     * KHANDAQ (task 14): the BEGIN of a group file in {@code version}, as sendVersionOf gives it: v1 up to 200 MiB;
+     * above, the v2 offer with the hash of the file and of its notice (LargeFileOffer.hashesFor). {@code notice}: the
+     * text that goes with this BEGIN, null when none does. Null when the file is not sent in that version (a version
+     * of 0, or one its size does not ask for) or the hash of the file could not be read. KHANDAQ (GRP-24, section 12):
+     * a BEGIN of v1 says when its row was sent, the same in every BEGIN of the file, a resend's and one after a
+     * restart too.
+     */
+    static byte[] beginPacketFor(final GroupMessage g, final byte[] msgId, final long fileSize, final int totalChunks,
+                                 final byte version, final String notice)
+    {
+        if ((version == 0) || (version != versionOf(fileSize)))
+        {
+            return null;
+        }
+        if (version == VERSION_V1)
+        {
+            return withTail(buildBeginPacket(msgId, g.file_name, fileSize, totalChunks,
+                                             LargeFileRules.createdOf(g.sent_timestamp)), g);
+        }
+        final GroupFileHashes.Pair hashes = LargeFileOffer.hashesFor(g, notice);
+        return (hashes == null) ? null
+                                : LargeFileRules.beginV2(msgId, g.file_name, fileSize, hashes.file, hashes.notice, 0);
+    }
+
     private static byte[] buildChunkPacket(final byte[] msgId, final int chunkIndex, final byte[] payload, final int len)
     {
+        return buildChunkPacket(msgId, chunkIndex, payload, len, VERSION_V1);
+    }
+
+    /**
+     * KHANDAQ (task 24, D1, docs/LARGE-FILES.md section 11.3): the BEGIN of a photo or a video of ours with the tail
+     * made from its picture, the first time on the worker that sends it and kept for every BEGIN of it after; a file,
+     * and one whose picture cannot be read, goes without one.
+     */
+    static byte[] withTail(final byte[] begin, final GroupMessage g)
+    {
+        if (g == null || LargeFileRules.kindBeforeBytes(g.file_name) == LargeFileRules.TheirFileKind.FILE)
+        {
+            return begin;
+        }
+        byte[] tail = BeginTail.ours(g.msg_id_hash);
+        if (tail == null)
+        {
+            final byte[] made = BeginTailPictures.tailOf(g);
+            tail = (made == null) ? new byte[0] : made;
+            BeginTail.keepOurs(g.msg_id_hash, tail);
+        }
+        if (tail.length == 0)
+        {
+            return begin;
+        }
+        final byte[] out = Arrays.copyOf(begin, begin.length + tail.length);
+        System.arraycopy(tail, 0, out, begin.length, tail.length);
+        return out;
+    }
+
+    /** A CHUNK of a file whose packets carry {@code version} (versionOf). */
+    static byte[] buildChunkPacket(final byte[] msgId, final int chunkIndex, final byte[] payload, final int len,
+                                   final byte version)
+    {
         final ByteBuffer buf = ByteBuffer.allocate(FILE_CHUNK_HEADER + len).order(ByteOrder.BIG_ENDIAN);
-        putMagic(buf);
+        putMagic(buf, version);
         buf.put(PKT_FILE_CHUNK);
         buf.put(msgId, 0, Math.min(32, msgId.length));
         if (msgId.length < 32)
@@ -2164,13 +2638,18 @@ public final class NgcGroupFileTransfer
 
     private static void putMagic(final ByteBuffer buf)
     {
+        putMagic(buf, VERSION_V1);
+    }
+
+    private static void putMagic(final ByteBuffer buf, final byte version)
+    {
         buf.put((byte) 0x66);
         buf.put((byte) 0x77);
         buf.put((byte) 0x88);
         buf.put((byte) 0x11);
         buf.put((byte) 0x34);
         buf.put((byte) 0x35);
-        buf.put((byte) 0x01);
+        buf.put(version);
     }
 
     private static void putFilename(final ByteBuffer buf, final String fileName)
@@ -2370,6 +2849,12 @@ public final class NgcGroupFileTransfer
                 return;
             }
 
+            // KHANDAQ (task 14): a request carries the version of the file it asks for (versionOf).
+            if (data[6] != versionOf(outgoing.filesize))
+            {
+                HelperGeneric.logI(TAG, "handleFileRequest:version " + data[6] + " msg=" + msgIdHex.substring(0, 8));
+                return;
+            }
             final boolean[] wanted = parseWantedChunks(data, length, outgoing.filesize);
             final long now = System.currentTimeMillis();
 
@@ -2422,7 +2907,9 @@ public final class NgcGroupFileTransfer
         {
             return;
         }
-        if (!shouldUseChunkedTransfer(message.filesize))
+        // KHANDAQ (X-5, docs/LARGE-FILES.md section 2): a file of one packet is asked for once the person tapped it.
+        if (!shouldUseChunkedTransfer(message.filesize)
+            && !HelperGroup.is_ngc_manual_download_requested(message.group_identifier, message.msg_id_hash))
         {
             return;
         }
@@ -2435,17 +2922,18 @@ public final class NgcGroupFileTransfer
             return;
         }
 
-        // KHANDAQ (0.2.56): a file asks NgcFileNackBudget.MAX_REQUESTS times at most, MIN_GAP_MS (the 4 s this gap
-        // always was) apart. It asked every few seconds for as long as its sender was online, with no end.
+        // KHANDAQ (0.2.56, task 14): a file asks NgcFileNackBudget.MAX_REQUESTS times at most in 10 minutes without a
+        // missing chunk coming, MIN_GAP_MS (the 4 s this gap always was) apart. It asked every few seconds for as long
+        // as its sender was online, with no end.
         final String nackKey = receiveDoneKey(message.group_identifier, message.msg_id_hash);
         if (!NACKS.takeRequest(nackKey, nowMs()))
         {
             return;
         }
-        if (NACKS.requestsTaken(nackKey) >= NgcFileNackBudget.MAX_REQUESTS)
+        if ((NACKS.requestsTaken(nackKey) % NgcFileNackBudget.MAX_REQUESTS) == 0)
         {
-            HelperGeneric.logI(TAG, "sendFileResendRequest:last of " + NgcFileNackBudget.MAX_REQUESTS
-                    + " requests msg=" + message.msg_id_hash.substring(0, 8));
+            HelperGeneric.logI(TAG, "sendFileResendRequest:" + NACKS.requestsTaken(nackKey)
+                    + " requests so far msg=" + message.msg_id_hash.substring(0, 8));
         }
 
         try
@@ -2468,9 +2956,10 @@ public final class NgcGroupFileTransfer
             // KHANDAQ (0.2.57): the chunks it misses go as a list, the layout every client reads, in as many packets as
             // it takes (buildListedFileRequestPackets). Without an assembly yet it asks for the whole file, as before.
             final int[] missing = missingChunkIndices(groupNum, msgId);
+            final byte version = versionOf(message.filesize);
             final byte[][] requestPkts = (missing != null)
-                                         ? buildListedFileRequestPackets(msgId, missing)
-                                         : new byte[][]{buildFileRequestPacket(msgId, totalChunks, null)};
+                                         ? buildListedFileRequestPackets(msgId, missing, version)
+                                         : new byte[][]{buildFileRequestPacket(msgId, totalChunks, null, version)};
             if (missing != null)
             {
                 HelperGeneric.logI(TAG, "sendFileResendRequest:nack msg=" + message.msg_id_hash.substring(0, 8)
@@ -2583,9 +3072,16 @@ public final class NgcGroupFileTransfer
      */
     static byte[] buildFileRequestPacket(final byte[] msgId, final int totalChunks, final byte[] missingBitmap)
     {
+        return buildFileRequestPacket(msgId, totalChunks, missingBitmap, VERSION_V1);
+    }
+
+    /** A REQUEST of a file whose packets carry {@code version} (versionOf). */
+    static byte[] buildFileRequestPacket(final byte[] msgId, final int totalChunks, final byte[] missingBitmap,
+                                         final byte version)
+    {
         final int bmLen = (missingBitmap != null) ? missingBitmap.length : 0;
         final ByteBuffer buf = ByteBuffer.allocate(FILE_REQUEST_HEADER + bmLen).order(ByteOrder.BIG_ENDIAN);
-        putMagic(buf);
+        putMagic(buf, version);
         buf.put(PKT_FILE_REQUEST);
         buf.put(msgId, 0, Math.min(32, msgId.length));
         if (msgId.length < 32)
@@ -2613,6 +3109,12 @@ public final class NgcGroupFileTransfer
      */
     static byte[][] buildListedFileRequestPackets(final byte[] msgId, final int[] missing)
     {
+        return buildListedFileRequestPackets(msgId, missing, VERSION_V1);
+    }
+
+    /** The listed REQUESTs of a file whose packets carry {@code version} (versionOf). */
+    static byte[][] buildListedFileRequestPackets(final byte[] msgId, final int[] missing, final byte version)
+    {
         final int perPacket = FILE_REQUEST_MAX_LISTED_CHUNKS;
         final byte[][] packets = new byte[(missing.length + perPacket - 1) / perPacket][];
         for (int p = 0; p < packets.length; p++)
@@ -2620,7 +3122,7 @@ public final class NgcGroupFileTransfer
             final int from = p * perPacket;
             final int n = Math.min(perPacket, missing.length - from);
             final ByteBuffer buf = ByteBuffer.allocate(FILE_REQUEST_HEADER + 4 * n).order(ByteOrder.BIG_ENDIAN);
-            putMagic(buf);
+            putMagic(buf, version);
             buf.put(PKT_FILE_REQUEST);
             buf.put(msgId, 0, Math.min(32, msgId.length));
             for (int i = msgId.length; i < 32; i++)
@@ -2785,9 +3287,15 @@ public final class NgcGroupFileTransfer
                 }
 
                 final int totalChunks = (int) ((fileSize + CHUNK_PAYLOAD_MAX - 1) / CHUNK_PAYLOAD_MAX);
+                final byte version = sendVersionOf(fileSize, LargeFileRules.GROUP_V2_SEND);
+                final byte[] beginPacket = beginPacketFor(g, msgId, fileSize, totalChunks, version, null);
+                if (beginPacket == null)
+                {
+                    HelperGeneric.logI(TAG, "send:selective no offer for size " + fileSize);
+                    return;
+                }
                 // (Re)send BEGIN so a receiver that lost its assembly can rebuild; existing assemblies dup-skip it.
-                final PacedSend send = new PacedSend(groupNum, targets, g,
-                                                     buildBeginPacket(msgId, g.file_name, fileSize, totalChunks));
+                final PacedSend send = new PacedSend(groupNum, targets, g, beginPacket);
                 if (send.begin() != SEND_OK)
                 {
                     HelperGeneric.logI(TAG, "send:selective BEGIN went to nobody peer=" + targetPeerId);
@@ -2810,7 +3318,7 @@ public final class NgcGroupFileTransfer
                     at = idx + 1;
                     final int toRead = (int) Math.min(CHUNK_PAYLOAD_MAX, fileSize - (long) idx * CHUNK_PAYLOAD_MAX);
                     readFully(in, readBuf, toRead);
-                    final int res = send.chunk(buildChunkPacket(msgId, idx, readBuf, toRead));
+                    final int res = send.chunk(buildChunkPacket(msgId, idx, readBuf, toRead, version));
                     if (res != SEND_OK)
                     {
                         HelperGeneric.logI(TAG, "send:selective chunk " + idx + " not sent res=" + res);
@@ -2967,7 +3475,32 @@ public final class NgcGroupFileTransfer
      */
     static void spendPace(final long packetBytes, final int members, final boolean overRelay)
     {
+        lastPacketSentMs = System.currentTimeMillis();
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 5): a packet of a file keeps the battery-saving mode from
+        // sleeping, and the phone awake while the file goes.
+        global_last_activity_for_battery_savings_ts = lastPacketSentMs;
+        TransferWakeLock.moved();
         NgcUploadPace.spend(PACE, RELAY_PACE, packetBytes, members, overRelay);
+    }
+
+    /**
+     * KHANDAQ (PWR-01, inbox #87): when this device last sent a packet of a group file, -1 when it never did. The tox
+     * loop's pacer holds its full mode 30 s from it, as from a friend's file data (PowerSignals). Any thread.
+     */
+    static long lastPacketSentAtMs()
+    {
+        final long sent = lastPacketSentMs;
+        return (sent > 0L) ? sent : -1L;
+    }
+
+    /**
+     * KHANDAQ (task 15): this device sent a packet of a group file within the stall window. An update waits for it
+     * (docs/UPDATES.md section 7); the chunks that land stamp global_last_activity_incoming_ft_ts. Any thread.
+     */
+    static boolean sending(final long nowMs)
+    {
+        final long sent = lastPacketSentMs;
+        return sent > 0 && nowMs - sent >= 0 && nowMs - sent < INCOMING_PROGRESS_STALL_MS;
     }
 
     /**
@@ -3055,7 +3588,11 @@ public final class NgcGroupFileTransfer
                     return SEND_NO_MEMBER;
                 }
                 targets.refreshOnlinePeers(groupNum);
-                if (!targets.hasPrivatePeer())
+                // KHANDAQ (UX-1, NET-01): nobody to send to while our own node is not online either: toxcore counts the
+                // members confirmed for up to 58 s after the network goes, and took the packets for nobody. The file
+                // waits then, and goes again from its BEGIN once our node is back and the group's peers confirmed
+                // (send_group_file, resumeWaitingSends); the desktop stops it at once (Core::groupFileMembers).
+                if (!targets.hasPrivatePeer() || !HelperGroup.own_node_online_now())
                 {
                     begun.clear();
                     final long now = nowMs();
@@ -3103,6 +3640,11 @@ public final class NgcGroupFileTransfer
                         if (isBegin)
                         {
                             begun.add(peerId);
+                            // KHANDAQ (owner, 28.11): the reply the file was sent with follows its BEGIN, to the
+                            // member the BEGIN went to.
+                            HelperFileReply.sendToMember(groupNum, peerId, g);
+                            // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 2): and its auto-delete end.
+                            AutoDeleteGroup.afterFileToMember(groupNum, peerId, g);
                         }
                     }
                 }
@@ -3169,6 +3711,8 @@ public final class NgcGroupFileTransfer
                     spendPace(beginPkt.length, 1, overRelay);
                     begun.add(peerId);
                     HelperGeneric.logI(TAG, "send:begin to member that came peer=" + peerId);
+                    HelperFileReply.sendToMember(groupNum, peerId, g);
+                    AutoDeleteGroup.afterFileToMember(groupNum, peerId, g);
                 }
             }
             return true;
@@ -3222,6 +3766,9 @@ public final class NgcGroupFileTransfer
         // KHANDAQ (0.2.56, QA live): its "sent" came within the per-chunk throttle of its last chunk, which ate it:
         // the row said "54 KB left, sending" for minutes after the file went, until the chat was opened again.
         HelperGroup.refresh_group_file_row(g.group_identifier, g.msg_id_hash);
+        // KHANDAQ (#44): a small file went in its one packet, its offer and all of it at once (send_group_image): a
+        // caption that waits for it goes now. After the BEGIN of a larger file it went already.
+        OutgoingAttachmentQueue.groupFileOffered(g.group_identifier, g.msg_id_hash);
     }
 
     /** KHANDAQ (0.2.56): the user cancelled our file: it waits for nothing, and a restart does not bring it back. */
@@ -3283,6 +3830,18 @@ public final class NgcGroupFileTransfer
         }
     }
 
+    /**
+     * KHANDAQ (UX-1, NET-01): the rows of our files that wait are drawn again: their words follow our own node
+     * (AirFileEntry.groupWaitNote), which HelperGroup.observe_own_node saw change.
+     */
+    static void refreshWaitingRows()
+    {
+        for (final NgcOutgoingFileWaits.File f : WAITS.files())
+        {
+            HelperGroup.refresh_group_file_row(f.groupId, f.msgIdHash);
+        }
+    }
+
     /** KHANDAQ (0.2.56): our file waits for a member to send it to. */
     static boolean isOutgoingWaiting(final String groupId, final String msgIdHash)
     {
@@ -3333,7 +3892,11 @@ public final class NgcGroupFileTransfer
         for (final String groupId : WAITS.groups())
         {
             final long groupNum = tox_group_by_groupid__wrapper(groupId);
-            final boolean reachable = groupNum >= 0 && HelperGroup.pickChunkedFileUnicastPeerIds(groupNum).length > 0;
+            // KHANDAQ (UX-1, NET-01): and once our own node is online and the group's peers have confirmed again
+            // (GroupResendSettle, the wait of the group's texts): a file sent meanwhile waits here (send_group_file).
+            final boolean reachable = groupNum >= 0 && HelperGroup.pickChunkedFileUnicastPeerIds(groupNum).length > 0
+                                      && (HelperGroup.own_node_group_wait_ms(groupId, groupNum)
+                                          == GroupResendSettle.GOES);
             final List<NgcOutgoingFileWaits.File> due = WAITS.due(groupId, reachable, now);
             if (due.isEmpty())
             {
@@ -3483,6 +4046,31 @@ public final class NgcGroupFileTransfer
         long size;
     }
 
+    /**
+     * KHANDAQ (task 14): SHA-256 of our group file, read from where its send reads it, 256 KiB at a time; null when it
+     * cannot be read. Off the tox thread and the main thread: on the thread of the send.
+     */
+    static byte[] outgoingFileSha256(final GroupMessage g)
+    {
+        try
+        {
+            final OutgoingFileSource src = openOutgoingFileSource(g);
+            if (src == null)
+            {
+                return null;
+            }
+            try (InputStream in = src.stream)
+            {
+                return GroupFileHashes.sha256Of(in);
+            }
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "outgoingFileSha256:EE:" + e.getMessage());
+            return null;
+        }
+    }
+
     private static OutgoingFileSource openOutgoingFileSource(final GroupMessage g) throws IOException
     {
         if (g == null)
@@ -3495,7 +4083,8 @@ public final class NgcGroupFileTransfer
         {
             if ((g.path_name != null) && (g.file_name != null) && !g.file_name.isEmpty())
             {
-                path = g.path_name.endsWith("/") ? g.path_name + g.file_name : g.path_name + "/" + g.file_name;
+                // KHANDAQ (P0, 0.2.112): only in its folder.
+                path = HelperFiletransfer.stored_path_or_null(g.path_name, g.file_name, "openOutgoingFileSource");
             }
         }
 
@@ -3552,6 +4141,15 @@ public final class NgcGroupFileTransfer
         long createdTs;
         /** KHANDAQ (0.2.56): its .rxmap gave it chunks already on disk; they are kept (writeChunk). */
         boolean resumedFromDisk;
+        /** KHANDAQ (task 14): its file, whole, is being read for its hash (checkWholeThenComplete). */
+        volatile boolean checking;
+        /** KHANDAQ (task 14): how many times its whole file did not have the hash of its BEGIN. */
+        int hashMisses;
+        /**
+         * KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12): when the BEGIN that opened it says the file was sent, in
+         * milliseconds; 0 for none (an older sender, a BEGIN of v2). Its row is dated by it, never after it came.
+         */
+        long sentMs;
     }
 
     private static final class OrphanChunk

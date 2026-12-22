@@ -38,19 +38,36 @@ auto_test(friend_request)
 auto_test(friend_request_spam)
 # KHANDAQ (FTV2 stale accept): toxcore leaves an FTV2 offer alone until the receiver accepts it.
 auto_test(ftv2_stale_accept)
+# KHANDAQ (gc held broadcasts, fragment ids): a packet in fragments that does not fit leaves the next message id as
+# it was, past message 65535 too.
+auto_test(group_fragment_ids)
 auto_test(group_general)
 auto_test(group_invite)
 # KHANDAQ (gc IPv6 MTU): every group packet we send fits the IPv6 minimum MTU; older chunks are still accepted.
 auto_test(group_ipv6_mtu)
+# KHANDAQ (gc held broadcasts, inbox #78): late copies of handshake datagrams no longer hold up a member that joins.
+auto_test(group_late_handshake)
 auto_test(group_message)
+# KHANDAQ (gc held broadcasts, private message length): a message of TOX_GROUP_MAX_MESSAGE_LENGTH bytes reaches its
+# peer, private or to the group.
+auto_test(group_message_length)
 auto_test(group_moderation)
+# KHANDAQ (gc oob handshake): members that reach each other only through a TCP relay connect, after a restart too.
+auto_test(group_oob_handshake)
+# KHANDAQ (gc held broadcasts): a private message sent to a member around a new handshake reaches it, once.
+auto_test(group_private_window)
 # KHANDAQ (0.2.59, group files): a peer behind a gap catches up; what it already holds is not sent to it again.
 auto_test(group_recv_gap)
 # KHANDAQ (0.2.59, group files): a peer that comes back through a new handshake gets what is sent to it after.
 auto_test(group_rehandshake)
+# KHANDAQ (gc deferred invite): a founder restored from its save connects when the first member it meets has just
+# joined.
+auto_test(group_restored_founder)
 # KHANDAQ (0.2.60, group roaming): a peer whose address changes gets what is sent to it at its new address.
 auto_test(group_roaming)
 auto_test(group_save)
+# KHANDAQ (gc oob handshake, saved address): a member keeps the address it knew of a peer that came back without one.
+auto_test(group_saved_peer_address)
 auto_test(group_state)
 #auto_test(group_sync) # Does timeout.
 auto_test(group_tcp)
@@ -60,6 +77,12 @@ auto_test(group_tcp_relays)
 #auto_test(group_topic) # Does timeout.
 auto_test(invalid_tcp_proxy)
 auto_test(invalid_udp_proxy)
+# KHANDAQ (PWR-01): a text at a slow pace is acknowledged in the pass that takes it; a friend at rest is sent a
+# request every 3 s, every second again in a call and for 60 s after a sign of loss, and stays on UDP.
+auto_test(khandaq_net_crypto_rest)
+# KHANDAQ (wave 2, C2): toxcore counts the stalls of each TCP relay; the drop call frees the onion slot of a relay that
+# stalled twice within 600 s and carries no friend.
+auto_test(khandaq_tcp_stall)
 auto_test(lan_discovery)
 auto_test(lossless_packet)
 auto_test(lossy_packet)

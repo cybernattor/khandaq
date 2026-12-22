@@ -20,6 +20,7 @@
 #include "airpreferences.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QLocale>
 
 namespace Air {
@@ -90,6 +91,15 @@ QString saveQuestionFolder(const QString& globalFolder, const QString& downloads
     return home;
 }
 
+QString saveQuestionPath(const QString& folder, const QString& fileName)
+{
+    const QString name = QFileInfo(fileName).fileName();
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..")) {
+        return folder;
+    }
+    return QDir(folder).filePath(name);
+}
+
 QString folderLabel(const QString& folder, const QString& downloads, const QString& downloadsName,
                     const QString& home, bool tildeForHome)
 {
@@ -106,11 +116,11 @@ QString folderLabel(const QString& folder, const QString& downloads, const QStri
     return QDir::toNativeSeparators(shown);
 }
 
-QStringList hiddenKeys(const QStringList& blackList)
+QStringList hiddenKeys(const QStringList& stored)
 {
     QStringList keys;
-    for (const QString& entry : blackList) {
-        const QString key = entry.trimmed();
+    for (const QString& entry : stored) {
+        const QString key = entry.trimmed().toUpper();
         if (!key.isEmpty() && !keys.contains(key)) {
             keys.append(key);
         }
@@ -118,64 +128,115 @@ QStringList hiddenKeys(const QStringList& blackList)
     return keys;
 }
 
-QStringList withoutHiddenKey(const QStringList& blackList, const QString& key)
+QStringList withoutHiddenKey(const QStringList& stored, const QString& key)
 {
-    const QString wanted = key.trimmed();
+    const QString wanted = key.trimmed().toUpper();
     QStringList kept;
-    for (const QString& entry : blackList) {
-        if (entry.trimmed() != wanted) {
+    for (const QString& entry : stored) {
+        if (entry.trimmed().toUpper() != wanted) {
             kept.append(entry);
         }
     }
     return kept;
 }
 
+namespace {
+/**
+ * Whether a tag, lowercase with "-", begins with one of the space-separated prefixes of the
+ * generated list: is one, or is one followed by "-" and more subtags ("pa-arab-pk" begins with
+ * "pa-arab", "pa-arabic" does not).
+ */
+bool beginsWithOneOf(const QString& tag, const char* prefixes)
+{
+    for (const char* start = prefixes; *start != '\0';) {
+        const char* end = start;
+        while (*end != '\0' && *end != ' ') {
+            ++end;
+        }
+        const int length = static_cast<int>(end - start);
+        if (length > 0 && tag.startsWith(QLatin1String(start, length))
+            && (tag.size() == length || tag.at(length) == QLatin1Char('-'))) {
+            return true;
+        }
+        start = *end == ' ' ? end + 1 : end;
+    }
+    return false;
+}
+} // namespace
+
+const AirLanguageList::Language* listedLanguage(const QString& tag)
+{
+    // KHANDAQ (09.12.2026, docs/APP-LANGUAGES.md 2.1): the rule of the system's language over the
+    // tags of the generated list, not the first subtag: "pa-IN" (Gurmukhi) is not pa_PK, Punjabi in
+    // Shahmukhi; "ku-Arab-IQ" (Windows' Central Kurdish) is not ku, Kurmanji. "ru-RU", "zh-Hant-TW",
+    // "pt_BR" and the desktop's own codes (zh_CN, pa_PK) read as before.
+    const QString wanted = tag.trimmed().toLower().replace(QLatin1Char('_'), QLatin1Char('-'));
+    if (wanted.isEmpty()) {
+        return nullptr;
+    }
+    for (const AirLanguageList::Language& entry : AirLanguageList::LANGUAGES) {
+        if (beginsWithOneOf(wanted, entry.systemTags)
+            && !beginsWithOneOf(wanted, entry.notSystemTags)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+QString tokenLanguage(const QString& locale)
+{
+    const AirLanguageList::Language* const language = listedLanguage(locale);
+    return language ? QString::fromLatin1(language->code).section(QLatin1Char('_'), 0, 0)
+                    : QString();
+}
+
 QStringList interfaceLanguages()
 {
-    // The translations the build carries (translations/translations.qrc), as the old General
-    // tab listed them.
-    // clang-format off
-    return {
-        QStringLiteral("ar"), QStringLiteral("be"), QStringLiteral("ber"), QStringLiteral("bg"),
-        QStringLiteral("cs"), QStringLiteral("da"), QStringLiteral("de"), QStringLiteral("el"),
-        QStringLiteral("en"), QStringLiteral("eo"), QStringLiteral("es"), QStringLiteral("et"),
-        QStringLiteral("fa"), QStringLiteral("fi"), QStringLiteral("fr"), QStringLiteral("gl"),
-        QStringLiteral("he"), QStringLiteral("hr"), QStringLiteral("hu"), QStringLiteral("is"),
-        QStringLiteral("it"), QStringLiteral("ja"), QStringLiteral("jbo"), QStringLiteral("kn"),
-        QStringLiteral("ko"), QStringLiteral("lt"), QStringLiteral("mk"), QStringLiteral("nl"),
-        QStringLiteral("no_nb"), QStringLiteral("pl"), QStringLiteral("pr"), QStringLiteral("pt"),
-        QStringLiteral("pt_BR"), QStringLiteral("ro"), QStringLiteral("ru"), QStringLiteral("si"),
-        QStringLiteral("sk"), QStringLiteral("sl"), QStringLiteral("sq"), QStringLiteral("sr"),
-        QStringLiteral("sr_Latn"), QStringLiteral("sv"), QStringLiteral("sw"), QStringLiteral("ta"),
-        QStringLiteral("tr"), QStringLiteral("ug"), QStringLiteral("uk"), QStringLiteral("ur"),
-        QStringLiteral("zh_CN"), QStringLiteral("zh_TW"),
-    };
-    // clang-format on
+    // KHANDAQ (task 25, batch 0): offered.json through the generated list; the translations the
+    // build carries come from the same file (translations/languages.cmake). The other translations
+    // of qTox stay in the repository unbuilt.
+    QStringList offered;
+    for (const char* const code : AirLanguageList::OFFERED) {
+        offered.append(QString::fromLatin1(code));
+    }
+    return offered;
+}
+
+QString languageInEffect(const QString& choice, const QStringList& systemLanguages)
+{
+    return languageInEffect(choice, systemLanguages, interfaceLanguages());
+}
+
+QString languageInEffect(const QString& choice, const QStringList& systemLanguages,
+                         const QStringList& offered)
+{
+    if (offered.contains(choice)) {
+        return choice;
+    }
+    for (const QString& tag : systemLanguages) {
+        // Every Chinese reads the Chinese of the translation, as on the phones; Portuguese of
+        // Portugal reads the Brazilian one of the set. A tag names one language of the set at
+        // most (gen_language_lists.py refuses tags that name two).
+        const AirLanguageList::Language* const language = listedLanguage(tag);
+        if (language && offered.contains(QLatin1String(language->code))) {
+            return QString::fromLatin1(language->code);
+        }
+    }
+    return QStringLiteral("en");
+}
+
+bool followsSystemLanguage(const QString& choice)
+{
+    return !interfaceLanguages().contains(choice);
 }
 
 QString languageName(const QString& locale)
 {
-    // Qt names some of them in English (en as "American English"), with a country nobody chose
-    // (es as "español de España"), the same as another (pt and pt_BR) or not at all (ber, jbo,
-    // pr; QTBUG-57802, QTBUG-47891). The pt translation is the one of Portugal.
-    const struct
-    {
-        const char* locale;
-        const char16_t* name;
-    } own[] = {
-        {"ber", u"ⵜⴰⵎⴰⵣⵉⵖⵜ"},
-        {"en", u"English"},
-        {"eo", u"Esperanto"},
-        {"es", u"Español"},
-        {"jbo", u"Lojban"},
-        {"pr", u"Pirate"},
-        {"pt", u"Português (Portugal)"},
-        {"pt_BR", u"Português (Brasil)"},
-    };
-    for (const auto& entry : own) {
-        if (locale == QLatin1String(entry.locale)) {
-            return QString::fromUtf16(entry.name);
-        }
+    // KHANDAQ (task 25, batch 0): the names the site gives the languages of the set. Qt names some
+    // in English (en as "American English") or with a country nobody chose (es as "español de
+    // España"); a language outside the set, never offered, is named as Qt names it.
+    if (const AirLanguageList::Language* const language = listedLanguage(locale)) {
+        return QString::fromUtf16(language->native);
     }
     const QString name = QLocale(locale).nativeLanguageName();
     if (name.isEmpty()) {
@@ -183,6 +244,26 @@ QString languageName(const QString& locale)
     }
     // A language names itself with a capital where its script has one ("Deutsch", not "deutsch").
     return QLocale(locale).toUpper(name.left(1)) + name.mid(1);
+}
+
+QString wireLanguage(const QString& language)
+{
+    const QString base =
+        language.section(QLatin1Char('-'), 0, 0).section(QLatin1Char('_'), 0, 0).toLower();
+    for (const char* const read : {"en", "ru", "ar", "zh"}) {
+        if (base == QLatin1String(read)) {
+            return base;
+        }
+    }
+    return QStringLiteral("en");
+}
+
+bool rightToLeft(const QString& locale, const QString& translatedDirection)
+{
+    if (const AirLanguageList::Language* const language = listedLanguage(locale)) {
+        return language->rightToLeft;
+    }
+    return translatedDirection == QLatin1String("RTL");
 }
 
 } // namespace Air

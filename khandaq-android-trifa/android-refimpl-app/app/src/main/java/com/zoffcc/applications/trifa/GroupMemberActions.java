@@ -36,11 +36,11 @@ import androidx.core.widget.TextViewCompat;
 
 import static com.zoffcc.applications.trifa.FriendListHolder.show_messagelist_acticvity_for_friend;
 import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
+import static com.zoffcc.applications.trifa.HelperGroup.forget_group_member_we_removed;
 import static com.zoffcc.applications.trifa.HelperGroup.get_group_peernum_from_peer_pubkey;
 import static com.zoffcc.applications.trifa.HelperGroup.group_notification_silent_peer_get;
 import static com.zoffcc.applications.trifa.HelperGroup.group_notification_silent_peer_set;
 import static com.zoffcc.applications.trifa.HelperGroup.insert_into_group_message_db;
-import static com.zoffcc.applications.trifa.HelperGroup.is_likely_automated_test_peer;
 import static com.zoffcc.applications.trifa.HelperGroup.tox_group_by_groupid__wrapper;
 import static com.zoffcc.applications.trifa.HelperGroup.update_group_in_groupmessagelist;
 import static com.zoffcc.applications.trifa.HelperGroup.update_group_peer_in_db;
@@ -116,13 +116,35 @@ final class GroupMemberActions
         // KHANDAQ (26.11.2026): the member's key here is theirs in this group only, never a contact's; the
         // contact behind them is the one the two of them traded IDs for (GroupContactExchange).
         final boolean is_friend = GroupContactExchange.contactOfMember(group_id, peer_pubkey) != null;
-        final boolean copyable = GroupContactExchange.addressOfMember(group_id, peer_pubkey) != null;
+        // KHANDAQ (29.11.2026): "Copy ID" puts the contact's whole ID, else the one of the exchange
+        // (DESIGN-contact-ids.md §2); a member whose ID is not known has none.
+        final boolean copyable = GroupContactExchange.idOfMember(group_id, peer_pubkey) != null;
         final int self_role = tox_group_self_get_role(group_num);
         // KHANDAQ (redesign, E14): toxcore's role while the member is in the peer list, else the one stored
         // here; an unknown role offers no role or removal action at all.
         final int peer_role = AirGroupPanel.roleOf(group_id, group_num, peer_pubkey);
-        final boolean muted = group_notification_silent_peer_get(group_id, peer_pubkey);
-        final boolean probable_bot = is_likely_automated_test_peer(display_name, peer_pubkey);
+        // KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 7): what the menu reads of the member. toxcore lists them, with a
+        // peer number, only while they are in the group now; the dossier also shows those this device has seen.
+        final AirGroupMemberChoices.Member member = new AirGroupMemberChoices.Member();
+        // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.6, rule 8): the menu of somebody approximate does not tell
+        // that
+        // they are away: it has what a member toxcore lists has, and an item chosen says the truth (notHereNow).
+        member.listed = AirPresence.offeredAsOnline(HelperGroup.group_peer_number_by_key(group_num, peer_pubkey) >= 0,
+                                                    AirMemberPresence.approximate(group_id, peer_pubkey));
+        member.contact = is_friend;
+        member.id = copyable;
+        member.muted = group_notification_silent_peer_get(group_id, peer_pubkey);
+        // KHANDAQ (parity GRP-09): Hide their messages, or Show them for a member hidden here.
+        member.hidden = GroupHiddenMembers.isHidden(group_id, peer_pubkey);
+        member.botName = HelperGroup.is_automated_test_name(display_name);
+        member.role = peer_role;
+        member.selfRole = self_role;
+        final java.util.List<AirGroupMemberChoices.Choice> choices = AirGroupMemberChoices.sheet(member);
+        // A menu with no item does not open.
+        if (choices.isEmpty())
+        {
+            return;
+        }
 
         final AirSheet sheet = AirSheet.create(context, display_name, null);
         if (sheet == null)
@@ -130,9 +152,7 @@ final class GroupMemberActions
             return;
         }
         final LinearLayout plate = AirScreenKit.plate(sheet.context);
-        for (final AirGroupMemberChoices.Choice choice : AirGroupMemberChoices.sheet(is_friend, copyable, muted,
-                                                                                    peer_role, self_role,
-                                                                                    probable_bot))
+        for (final AirGroupMemberChoices.Choice choice : choices)
         {
             final AirSettingRow row = new AirSettingRow(sheet.context, context.getString(choiceLabel(choice)), false);
             if (choice == AirGroupMemberChoices.Choice.KICK)
@@ -169,9 +189,10 @@ final class GroupMemberActions
         switch (choice)
         {
             case PRIVATE_MESSAGE:
-                return R.string.group_member_action_private_msg;
+                // KHANDAQ (X-3, section 7): the words of iOS and the desktop.
+                return R.string.air_group_member_write;
             case OPEN_CHAT:
-                return R.string.group_member_action_open_chat;
+                return R.string.air_group_member_open;
             case ADD_FRIEND:
                 return R.string.group_member_action_add_friend;
             case COPY_ID:
@@ -180,6 +201,10 @@ final class GroupMemberActions
                 return R.string.air_group_member_mute;
             case UNMUTE:
                 return R.string.air_group_member_unmute;
+            case HIDE:
+                return R.string.air_group_member_hide;
+            case SHOW:
+                return R.string.air_group_member_show;
             case DETAILS:
                 return R.string.air_group_member_details;
             case BOT_INFO:
@@ -190,12 +215,36 @@ final class GroupMemberActions
         }
     }
 
-    private static void runChoice(final Context context, final AirGroupMemberChoices.Choice choice,
-                                  final String group_id, final String peer_pubkey, final String display_name,
-                                  final int peer_role, @Nullable final Runnable after)
+    /**
+     * KHANDAQ (X-3, docs/GROUP-SETTINGS.md section 7, rule 4): an item that needs the member in the group finds them
+     * again by their key when it is chosen; gone meanwhile, or away all along when their presence shows approximately
+     * (PRS-02), nothing is done and the person is told so in these words. Null when the item can go on.
+     */
+    @Nullable
+    static String notHereNow(final Context context, final AirGroupMemberChoices.Choice choice, final String group_id,
+                             final String peer_pubkey, final String display_name)
+    {
+        if (AirGroupMemberChoices.needsListed(choice) && HelperGroup.group_peer_number_by_key(
+                tox_group_by_groupid__wrapper(group_id), peer_pubkey) < 0)
+        {
+            return context.getString(R.string.air_group_member_not_here_format, NameRules.isolate(display_name));
+        }
+        return null;
+    }
+
+    /** One item of the member's sheet; the member's own page runs Copy ID, Hide and Show through it too. */
+    static void runChoice(final Context context, final AirGroupMemberChoices.Choice choice,
+                          final String group_id, final String peer_pubkey, final String display_name,
+                          final int peer_role, @Nullable final Runnable after)
     {
         try
         {
+            final String notHere = notHereNow(context, choice, group_id, peer_pubkey, display_name);
+            if (notHere != null)
+            {
+                toast(context, notHere, null);
+                return;
+            }
             switch (choice)
             {
                 case PRIVATE_MESSAGE:
@@ -216,10 +265,10 @@ final class GroupMemberActions
                     break;
                 case COPY_ID:
                 {
-                    final String address = GroupContactExchange.addressOfMember(group_id, peer_pubkey);
+                    final String address = GroupContactExchange.idOfMember(group_id, peer_pubkey);
                     if (address != null)
                     {
-                        copyToClipboard(context, address);
+                        copyToClipboard(context, address, R.string.group_member_action_copy_done);
                     }
                     break;
                 }
@@ -231,6 +280,21 @@ final class GroupMemberActions
                     toast(context, context.getString(mute ? R.string.air_group_member_muted_format
                                                           : R.string.air_group_member_unmuted_format, display_name),
                           null);
+                    break;
+                }
+                case HIDE:
+                case SHOW:
+                {
+                    // KHANDAQ (parity GRP-09, docs/DESIGN-group-mentions-hidden.md 3.2): on this device only.
+                    final boolean hide = choice == AirGroupMemberChoices.Choice.HIDE;
+                    setMemberHidden(group_id, peer_pubkey, hide);
+                    toast(context, context.getString(hide ? R.string.air_group_member_hidden_format
+                                                          : R.string.air_group_member_shown_format,
+                                                     NameRules.isolate(display_name)), null);
+                    if (after != null)
+                    {
+                        after.run();
+                    }
                     break;
                 }
                 case DETAILS:
@@ -260,6 +324,8 @@ final class GroupMemberActions
      * KHANDAQ (26.11.2026): asks the member to become a contact. Their key in the group adds nobody (toxcore
      * makes a key pair per group), so the offer with our ID goes to them over the group and they accept it
      * as a contact request (GroupContactExchange); {@code say} tells where the member was chosen what happened.
+     * KHANDAQ (29.11.2026): to a member not online in the group now, it waits and goes once they are
+     * (DESIGN-contact-ids.md §3).
      */
     static void addFriend(final Context context, final String group_id, final String peer_pubkey,
                           final String display_name, final GroupContactExchange.Say say)
@@ -274,6 +340,19 @@ final class GroupMemberActions
         // KHANDAQ (0.2.69, group message wakes): the friend whose member this is gets a 190/03 set without the group,
         // or with it again, so that its messages there wake us only while the member is not muted here.
         PushPreviewPeers.wakeSetsChanged();
+        update_group_in_groupmessagelist(group_id);
+    }
+
+    /**
+     * KHANDAQ (parity GRP-09): the member's messages in this group are shown, or kept and not shown, on this device;
+     * GroupHiddenMembers.afterChange does the rest (their unread read, their marks, the wake sets, the row and the log).
+     */
+    static void setMemberHidden(final String group_id, final String peer_pubkey, final boolean hidden)
+    {
+        if (GroupHiddenMembers.setHidden(group_id, peer_pubkey, hidden))
+        {
+            GroupHiddenMembers.afterChange(group_id, peer_pubkey, hidden);
+        }
         update_group_in_groupmessagelist(group_id);
     }
 
@@ -431,12 +510,22 @@ final class GroupMemberActions
 
     /**
      * Sends a private message to one member and keeps it in the group's history here; false when
-     * toxcore did not take it. The caller says how it went where it was sent from.
+     * toxcore did not take it, or when the text is longer than a private message holds
+     * (AirGroupModel.PRIVATE_LIMIT_BYTES), and then nothing is sent. The caller says how it went where it
+     * was sent from.
      */
     static boolean sendPrivateGroupMessage(final String group_id, final String peer_pubkey, final String text)
     {
         if (group_id == null || peer_pubkey == null || text == null || text.isEmpty())
         {
+            return false;
+        }
+        // KHANDAQ (30.11.2026): nothing over 1371 bytes goes (AirGroupModel.PRIVATE_LIMIT_BYTES). toxcore here
+        // refuses more than 1372 itself, but would send 1372, which every released toxcore refuses on arrival.
+        final int over = AirGroupModel.privateOverflow(text);
+        if (over > 0)
+        {
+            Log.i(TAG, "send_private_message:not sent, bytes over the limit=" + over);
             return false;
         }
 
@@ -463,6 +552,13 @@ final class GroupMemberActions
                 m.text = text;
                 m.was_synced = false;
                 m.TRIFA_SYNC_TYPE = TRIFAGlobals.TRIFA_SYNC_TYPE.TRIFA_SYNC_TYPE_NONE.value;
+                // KHANDAQ (docs/AUTO-DELETE.md section 6, rule 2): toxcore gives a private message no id; under our
+                // own timer it takes one of ours, which its end (kind 3) names, sent right after it as it is stored.
+                final String own_id = AutoDeleteGroup.privateIdFor(group_id);
+                if (own_id != null)
+                {
+                    m.message_id_tox = own_id;
+                }
                 insert_into_group_message_db(m, true);
                 return true;
             }
@@ -474,7 +570,8 @@ final class GroupMemberActions
         return false;
     }
 
-    private static void copyToClipboard(final Context context, final String text)
+    /** Puts the text on the clipboard; {@code done} is what was copied: "ID copied", or "Key copied" for a key. */
+    private static void copyToClipboard(final Context context, final String text, @StringRes final int done)
     {
         try
         {
@@ -484,7 +581,7 @@ final class GroupMemberActions
                 return;
             }
             clipboard.setPrimaryClip(ClipData.newPlainText("tox_pubkey", text));
-            final String copied = context.getString(R.string.group_member_action_copy_done);
+            final String copied = context.getString(done);
             // From Android 13 the system shows its own "copied" confirmation.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
             {
@@ -635,10 +732,11 @@ final class GroupMemberActions
     /**
      * toxcore's change of role, stored here too. Null when toxcore took it; otherwise the code of the
      * failure for Details (AirErrorCode), the one iOS gives: a group or a member this device cannot find
-     * reads as toxcore's GROUP_NOT_FOUND or PEER_NOT_FOUND, which toxcore itself would say.
+     * reads as toxcore's GROUP_NOT_FOUND or PEER_NOT_FOUND, which toxcore itself would say. Package-private for the
+     * QA hook of roles (QaGroupBroadcastReceiver, debug builds only).
      */
     @Nullable
-    private static String setRole(final String group_id, final String peer_pubkey, final int role)
+    static String setRole(final String group_id, final String peer_pubkey, final int role)
     {
         try
         {
@@ -685,14 +783,13 @@ final class GroupMemberActions
             HelperGeneric.update_savedata_file_wrapper_async();
             if (result >= 0)
             {
-                update_group_peer_in_db(group_num, group_id, peer_num, peer_pubkey,
-                                        ToxVars.Tox_Group_Role.TOX_GROUP_ROLE_OBSERVER.value);
-                update_group_in_groupmessagelist(group_id);
+                // KHANDAQ (inbox #50): toxcore calls back nothing for a member we remove; it goes as at a kick's exit.
+                forget_group_member_we_removed(group_id, peer_pubkey);
                 if (after != null)
                 {
                     after.run();
                 }
-                toast(context, context.getString(R.string.air_group_kicked_format, display_name), null);
+                toast(context, context.getString(R.string.air_group_kicked_format, NameRules.isolate(display_name)), null);
             }
             else
             {
@@ -773,7 +870,7 @@ final class GroupMemberActions
     }
 
     /** What an automated test client in a public group is, from below, with its ID to copy. */
-    private static void showBotInfoDialog(final Context context, final String peer_pubkey)
+    static void showBotInfoDialog(final Context context, final String peer_pubkey)
     {
         final AirSheet sheet = AirSheet.create(context, context.getString(R.string.group_member_action_bot_info_title),
                                                context.getString(R.string.group_member_action_bot_info_body,
@@ -782,8 +879,10 @@ final class GroupMemberActions
         {
             return;
         }
-        sheet.verbThen(context.getString(R.string.group_member_action_copy_id), false,
-                       () -> copyToClipboard(context, peer_pubkey));
+        // KHANDAQ (29.11.2026): their key in the group, 64 characters, is no ID: "Copy key", "Key copied"
+        // (DESIGN-contact-ids.md §2).
+        sheet.verbThen(context.getString(R.string.air_dossier_copy_key), false,
+                       () -> copyToClipboard(context, peer_pubkey, R.string.air_dossier_key_copied));
         sheet.cancel(null);
         sheet.show();
     }

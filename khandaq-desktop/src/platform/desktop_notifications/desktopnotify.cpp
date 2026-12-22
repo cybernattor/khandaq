@@ -43,6 +43,14 @@ DesktopNotify::DesktopNotify(Settings& settings_)
     connect(&notifyCore, &Snore::SnoreCore::notificationClosed, this, &DesktopNotify::onNotificationClose);
 }
 
+void DesktopNotify::closeShown()
+{
+    if (lastNotification.isValid()) {
+        notifyCore.requestCloseNotification(lastNotification, Snore::Notification::CloseReasons::Dismissed);
+        lastNotification = Snore::Notification();
+    }
+}
+
 void DesktopNotify::notifyMessage(const NotificationData& notificationData)
 {
     if(!(settings.getNotify() && settings.getDesktopNotify())) {
@@ -51,6 +59,11 @@ void DesktopNotify::notifyMessage(const NotificationData& notificationData)
 
     auto icon = notificationData.pixmap.isNull() ? snoreIcon : Snore::Icon(notificationData.pixmap);
     auto newNotification = Snore::Notification{snoreApp, Snore::Alert(), notificationData.title, notificationData.message, icon, 0};
+    // KHANDAQ (inbox #85): the app plays its own sound for what comes, once and never twice
+    // (docs/SOUNDS.md, rule 3), and none for what has none, a reaction among them. The toast of
+    // Windows (snore's SnoreToast backend) played Windows' own sound with every notification;
+    // "silent" runs it with -silent.
+    newNotification.hints().setValue("silent", true);
     latestId = newNotification.id();
 
     if (lastNotification.isValid()) {
@@ -84,6 +97,11 @@ void DesktopNotify::onNotificationClose(Snore::Notification notification)
     if (notification.id() == latestId) {
         lastNotification = {};
         emit notificationClosed();
+        // KHANDAQ (inbox #91): a toast the person clicked closes as Activated (SnoreToast ends
+        // with 0); one that timed out, was dismissed or gave way to the next does not.
+        if (notification.closeReason() == Snore::Notification::Activated) {
+            emit activated();
+        }
     }
 }
 #endif

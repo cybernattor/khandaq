@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ProgressBar;
 
@@ -15,7 +16,6 @@ import com.bumptech.glide.request.RequestOptions;
 import com.github.chrisbanes.photoview.PhotoView;
 
 import androidx.annotation.OptIn;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -24,12 +24,22 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.TimeBar;
+
+import java.util.function.Supplier;
 
 import static com.zoffcc.applications.trifa.MainActivity.VFS_ENCRYPT;
 
-public class MediaViewerActivity extends AppCompatActivity
+public class MediaViewerActivity extends KqActivity
 {
     private static final String TAG = "trifa.MediaViewerActy";
+
+    /** KHANDAQ (redesign v2, design/DESIGN.md "Media screens"): drawn in the dark side of the theme in force. */
+    @Override
+    protected boolean drawnDark()
+    {
+        return true;
+    }
 
     private PhotoView photoView;
     private PlayerView playerView;
@@ -43,10 +53,51 @@ public class MediaViewerActivity extends AppCompatActivity
     private boolean resumePlayWhenReady = true;
     private boolean activityStarted = false;
 
+    // KHANDAQ (owner, 30.11): a finger on the video's bar does what it does on a voice note's knob (MediaSeek.Scrub):
+    // a paused video stays paused where the bar is let go, and one that played as the bar was taken and came to its
+    // end meanwhile plays on from there. Media3's controller puts the video at the place itself.
+    private final MediaSeek.Scrub scrub = new MediaSeek.Scrub();
+    private final TimeBar.OnScrubListener scrubListener = new TimeBar.OnScrubListener()
+    {
+        @Override
+        public void onScrubStart(TimeBar timeBar, long position)
+        {
+            scrub.take(videoPlays());
+        }
+
+        @Override
+        public void onScrubMove(TimeBar timeBar, long position)
+        {
+        }
+
+        @Override
+        public void onScrubStop(TimeBar timeBar, long position, boolean canceled)
+        {
+            if (canceled || (exoPlayer == null))
+            {
+                scrub.drop();
+                return;
+            }
+            if (scrub.release(videoPlays()))
+            {
+                exoPlayer.play();
+            }
+        }
+    };
+
+    @Override
+    public boolean dispatchTouchEvent(final MotionEvent event)
+    {
+        MediaAlbumViewer.onTouch(this, event);
+        return super.dispatchTouchEvent(event);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState)
     {
         super.onCreate(savedInstanceState);
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 7 rule 6): it closes when its message goes at its end.
+        AutoDeleteOpen.viewerShows(this, getIntent());
         setContentView(R.layout.activity_media_viewer);
         ViewUtil.fitRootToSystemBars(this); // KHANDAQ (inbox #3, 27.11): Android 16 draws this screen edge to edge.
 
@@ -55,14 +106,26 @@ public class MediaViewerActivity extends AppCompatActivity
         loadingView = findViewById(R.id.media_loading);
 
         ChatMediaHelper.bindMediaOverlay(this);
+        bindTimeBar();
+        // KHANDAQ (inbox #92): a drag up or down closes the viewer, not while the photo is zoomed in or from the
+        // seek bar of a video.
+        MediaSwipeDismissLayout.attach(this, findViewById(R.id.media_swipe_dismiss), findViewById(R.id.media_overlay_bar),
+                                       photoView, playerView);
+        // KHANDAQ (owner task 4): a photo or a video of an album pages through the album.
+        MediaAlbumViewer.attach(this, getIntent().getLongExtra(ChatMediaHelper.EXTRA_MESSAGE_ID, -1L), photoView);
 
         final String mode = getIntent().getStringExtra(ChatMediaHelper.EXTRA_MODE);
         final String vfsPath = getIntent().getStringExtra(ChatMediaHelper.EXTRA_VFS_PATH);
         final String exportPath = getIntent().getStringExtra(ChatMediaHelper.EXTRA_EXPORT_PATH);
         final boolean storageFramework = "1".equals(getIntent().getStringExtra(ChatMediaHelper.EXTRA_STORAGE_FRAMEWORK));
         final String mimeType = getIntent().getStringExtra(ChatMediaHelper.EXTRA_MIME_TYPE);
-        ChatFileShare.bindMoreButton(this, () -> shareSource(vfsPath, exportPath, storageFramework, mimeType),
-                                     loadingView);
+        final Supplier<ChatFileShare.Source> shared = () -> shareSource(vfsPath, exportPath, storageFramework,
+                                                                       mimeType);
+        ChatFileShare.bindMoreButton(this, shared, loadingView, () -> MediaAlbumViewer.saveOf(this));
+        // KHANDAQ (redesign v2, C05 viewer): Share and Save in the bottom bar too; the player stands above it.
+        ChatFileShare.bindBottomBar(this, shared, loadingView, MediaAlbumViewer.maySave(this),
+                                    () -> MediaAlbumViewer.saveOf(this));
+        keepPlayerAboveBottomBar();
 
         if (ChatMediaHelper.MODE_VIDEO.equals(mode))
         {
@@ -71,6 +134,66 @@ public class MediaViewerActivity extends AppCompatActivity
         else
         {
             showImage(vfsPath, exportPath, storageFramework);
+            sayIfPreview();
+        }
+    }
+
+    /**
+     * KHANDAQ (redesign v2, C05 viewer): the picture of a video and its controls end where the bottom bar begins, so
+     * the bar hides neither the seek bar nor the time; the padding follows the bar's height.
+     */
+    private void keepPlayerAboveBottomBar()
+    {
+        final View bar = findViewById(R.id.media_viewer_bottom_bar);
+        if ((bar == null) || (playerView == null))
+        {
+            return;
+        }
+        bar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            final int height = b - t;
+            if (playerView.getPaddingBottom() != height)
+            {
+                // Not inside this layout pass: the player is laid out again on the next one.
+                playerView.post(() -> playerView.setPadding(0, 0, 0, height));
+            }
+        });
+    }
+
+    /**
+     * KHANDAQ (inbox #137): a picture a new member got as a preview says so, on the screen and to TalkBack
+     * (docs/DESIGN-history-new-members.md, rule 31).
+     */
+    private void sayIfPreview()
+    {
+        if (!ChatMediaHelper.CHAT_GROUP.equals(getIntent().getStringExtra(ChatMediaHelper.EXTRA_MESSAGE_CHAT)))
+        {
+            return;
+        }
+        final long id = getIntent().getLongExtra(ChatMediaHelper.EXTRA_MESSAGE_ID, -1L);
+        try
+        {
+            final java.util.List<com.zoffcc.applications.sorm.GroupMessage> rows =
+                    TrifaToxService.orma.selectFromGroupMessage().idEq(id).toList();
+            if (rows == null || rows.isEmpty())
+            {
+                return;
+            }
+            final com.zoffcc.applications.sorm.GroupMessage m = rows.get(0);
+            if (!NewMemberHistoryStore.isPreview(NewMemberHistoryStore.prefs(this), m.group_identifier,
+                                                 m.msg_id_hash))
+            {
+                return;
+            }
+            final String words = getString(R.string.air_history_preview_only);
+            if (photoView != null)
+            {
+                photoView.setContentDescription(words);
+            }
+            AirComposerNotice.say(words, false);
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "sayIfPreview:EE:" + e.getMessage());
         }
     }
 
@@ -243,6 +366,28 @@ public class MediaViewerActivity extends AppCompatActivity
                 into(photoView);
     }
 
+    /**
+     * KHANDAQ (owner, 30.11): the video's bar steps 5 s for TalkBack and the arrow keys, as a voice note's knob does
+     * (Media3 stepped a twentieth of the length), and hears the finger for the rule of MediaSeek.Scrub. The bar is the
+     * controller's own and outlives the player, which is rebuilt on every start: it is set up once.
+     */
+    private void bindTimeBar()
+    {
+        final View bar = playerView.findViewById(R.id.exo_progress);
+        if (bar instanceof TimeBar)
+        {
+            ((TimeBar) bar).setKeyTimeIncrement(MediaSeek.STEP_MS);
+            ((TimeBar) bar).addListener(scrubListener);
+        }
+    }
+
+    /** Whether the video plays or goes on as soon as it can: a seek or a wait for data is not a pause. */
+    private boolean videoPlays()
+    {
+        return (exoPlayer != null) && exoPlayer.getPlayWhenReady()
+               && (exoPlayer.getPlaybackState() != Player.STATE_ENDED);
+    }
+
     @OptIn(markerClass = UnstableApi.class)
     private void showVideo(final String vfsPath, final String exportPath, final boolean storageFramework,
                            final String mimeType)
@@ -318,6 +463,10 @@ public class MediaViewerActivity extends AppCompatActivity
         exoPlayer = new ExoPlayer.Builder(this).
                 setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory)).
                 build();
+        // KHANDAQ (owner, 30.11): no bar before the video is ready: Media3 writes its unknown length as "00:00".
+        // Until then the player shows that it waits (show_buffering="always").
+        playerView.setUseController(false);
+        scrub.drop();
         playerView.setPlayer(exoPlayer);
 
         final MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(playbackUri);
@@ -338,6 +487,11 @@ public class MediaViewerActivity extends AppCompatActivity
             @Override
             public void onPlaybackStateChanged(int playbackState)
             {
+                if ((playbackState == Player.STATE_READY) && !playerView.getUseController())
+                {
+                    playerView.setUseController(true);
+                    playerView.showController();
+                }
                 if (playbackState == Player.STATE_ENDED)
                 {
                     exoPlayer.seekTo(0);
@@ -393,6 +547,7 @@ public class MediaViewerActivity extends AppCompatActivity
     @Override
     protected void onDestroy()
     {
+        AutoDeleteOpen.viewerCloses(this);
         releasePlayer();
         super.onDestroy();
     }

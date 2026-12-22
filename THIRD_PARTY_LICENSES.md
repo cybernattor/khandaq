@@ -24,9 +24,11 @@
 | SQLCipher | BSD-style (Zetetic) | Encrypted chat DB |
 | libvpx | BSD-3-Clause | VP8/VP9 |
 | libopus | BSD-3-Clause | Audio codec |
+| SpeexDSP | BSD-3-Clause | Echo cancelling of calls |
 | libsodium | ISC | Via toxcore |
 | OpenSSL | Apache-2.0 | Built directly by `buildscripts/build_openssl.sh` for Windows and macOS — not "via toxcore" |
 | libqrencode | LGPL-2.1+ | QR codes |
+| quirc | ISC | Reading QR codes; sources in `khandaq-desktop/third_party/quirc` |
 | libexif | LGPL-2.1+ | EXIF metadata |
 | Hunspell | LGPL-2.1+ / GPL-2+ | Optional spell check |
 | SnoreToast / libsnore | LGPL-2.1+ | Windows notifications (optional) |
@@ -46,6 +48,10 @@ Full SPDX: `khandaq-desktop/LICENSES/`
 | c-toxcore (JNI) | GPL-3.0 |
 | SQLCipher | BSD-style |
 | WebRTC (native-audio) | BSD-style | `LICENSE_THIRD_PARTY` |
+
+The app shows every library of its build, the native ones and the texts of their licences in Settings > About >
+Licenses, from `app/src/main/assets/licenses.txt`; a unit test (`SettingsLicensesTest`) fails when `build.gradle`
+takes a library that list does not name.
 
 ---
 
@@ -95,10 +101,47 @@ accepts font files only.
 
 ---
 
+## Icons (all clients)
+
+| Component | License | Copies |
+|-----------|---------|--------|
+| Lucide 1.93.0 (Copyright (c) 2026 Lucide Icons and Contributors), the icon set of the design kit v2 | ISC | `design/system/icons/lucide/*.svg` (183, unchanged), made into Android `app/src/main/res/drawable/kq_ic_*.xml` by `design/system/build.py` with `tools/icons/kit_icons.py` |
+| The Lucide icons derived from Feather (Copyright (c) 2013-present Cole Bemis), listed in the licence file | MIT | among the copies above |
+
+The license texts, with the list of the icons derived from Feather, ship next to the sources in
+`design/system/icons/lucide/LICENSE.txt`, and the Android app shows them in Settings > About > Licenses
+(`app/src/main/assets/licenses.txt`). Each source SVG keeps its `@license` comment, and each generated
+drawable names Lucide and its license in its header.
+
+---
+
+## Flags (the site)
+
+| Component | License | Copies |
+|-----------|---------|--------|
+| The flags of `intl_phone_number_input` 0.7.4, `assets/flags/` (Copyright (c) 2019 Ogunye Nathaniel Oluwatobiloba) | MIT | site `web/assets/flags/*.png`, 32 of them, unchanged |
+
+The license text ships next to them in `web/assets/flags/LICENSE.txt`. The site's language picker shows
+them; no client uses them.
+
+---
+
+## Sounds (all clients)
+
+| Component | License | Copies |
+|-----------|---------|--------|
+| Interface Sounds 1.0 by Kenney (www.kenney.nl): `drop_003`, `drop_004` | CC0-1.0 | `brand/sounds/source/kenney/`, made into `message_in`, `message_out` and `notification` in `brand/sounds/` and each app's copies (`docs/SOUNDS.md`) |
+| UI Audio by Kenney (www.kenney.nl): `click4`, `click5`, `switch12` | CC0-1.0 | `brand/sounds/source/kenney-ui-audio/`, made into the Clicks set in `brand/sounds/clicks/` and each app's copies |
+| RPG Audio by Kenney (www.kenney.nl): `bookFlip1`, `bookFlip2`, `bookFlip3`, `bookPlace1`, `chop` | CC0-1.0 | `brand/sounds/source/kenney-rpg-audio/`, made into the Wood and Paper sets in `brand/sounds/wood/` and `brand/sounds/paper/` and each app's copies |
+
+---
+
 ## Source offers (GPL)
 
 Binary distributions of GPL components must include or offer corresponding source:
 
-- Khandaq desktop: tag-matched source tarball (`scripts/package-release-source.sh`)
+- Khandaq desktop: the source archive GitHub makes of the release tag holds the whole tree;
+  `scripts/package-release-source.sh <version> <tag>` makes one of the desktop client alone, checked by
+  `scripts/check-release-source.py`
 - TRIfA APK: source at TRIfA upstream + Khandaq fork tag
 - Antidote IPA: MPL source offer per MPL-2.0 section 3

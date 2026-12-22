@@ -21,6 +21,7 @@
 #pragma once
 
 #include "src/model/air/airstart.h"
+#include "src/persistence/profilebackuprestore.h"
 #include "src/persistence/profilefile.h"
 
 #include <QDialog>
@@ -28,13 +29,17 @@
 #include <QShortcut>
 #include <QVector>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 
 class AirButton;
 class AirFieldNote;
+class AirNameCheck;
 class AirIdParts;
 class AirIconButton;
 class AirPageStack;
+class AirProgressBar;
 class AirQrCard;
 class AirRadioRow;
 class AirSecretField;
@@ -77,6 +82,11 @@ public:
      * main window or a page is busy.
      */
     bool moveIn(const QString& path);
+    /**
+     * KHANDAQ (PRF-02): the profile Import profile began from, by its name and public key: a backup
+     * of that ID takes its place rather than coming beside it (docs/PROFILE-BACKUP.md 6.5).
+     */
+    void knowImportOrigin(const QString& profileName, const QString& publicKey);
     /** Files of a profile deleted from You that stayed on disk, named over the window once it shows. */
     void tellLeftovers(const QStringList& files);
     /**
@@ -104,6 +114,11 @@ signals:
      * after the last step of first launch. addFirstPerson opens New contact there.
      */
     void readyToOpen(bool addFirstPerson);
+    /**
+     * KHANDAQ (links, task 11): a link pasted on the last step of first launch (docs/LINKS.md
+     * §9.2), for the main window, which opens right after it with the link's card.
+     */
+    void invitationPasted(const QString& link);
 
 public slots:
     void onProfileLoaded();
@@ -138,6 +153,8 @@ private:
     void arrived(QWidget* page);
     /** The main button of page, and why it waits when it does. */
     void refreshMain(Page* page);
+    /** KHANDAQ (05.12.2026): the accessible name of the window, as the page shown says it (design/DESIGN.md). */
+    void nameWindow();
     void setBusy(Page* page, bool busy);
     /** Enter in a field, or the main button: the page goes on when it can. */
     void submit(Page* page);
@@ -164,7 +181,14 @@ private:
     void signIn(bool withoutProxy);
     void showOpenFailure(const Air::OpenFailure& failure, bool shake);
     void askForgot();
+    /** KHANDAQ (task 18, X4): a profile with a password is deleted with its password. */
     void askDelete(const QString& name);
+    void deleteWithPassword(const QString& name, const QString& password);
+    /**
+     * KHANDAQ (task 18, X4): Forgot the password, then Delete this profile: erased without its password, once the
+     * verb is held down (DESIGN-spaces.md, section 11).
+     */
+    void askErase(const QString& name);
     void deleteProfile(const QString& name);
     void showProfileMenu(const QString& name, const QPoint& globalPos);
     void share();
@@ -174,7 +198,21 @@ private:
     void showPreview(const ProfileFile::Contents& contents);
     void showImportProblem(const ProfileFile::Contents& contents);
     void confirmMoveIn();
+    // KHANDAQ (PRF-02, docs/PROFILE-BACKUP.md sections 6, 8 and 9): restoring a backup.
+    void buildBackupPages();
+    void readBackup();
+    void showBackupRefusal(const ProfileBackup::Refusal& refusal);
+    void showRestore();
+    void askRestorePassword();
+    void restoreBackup();
+    void restored(const ProfileBackup::Outcome& outcome, const QString& password);
+    QString backupRefusalText() const;
+    void endRestore();
     void finishFirstLaunch(bool addFirstPerson);
+    /** KHANDAQ (links, task 11): reads the clipboard, on the tap only, for an invitation link. */
+    void pasteInvitation();
+    /** Your link with the name chosen at first launch; a tox: link if it cannot be built. */
+    QString createdLink() const;
 
     void restyle();
     void retranslateUi();
@@ -194,6 +232,9 @@ private:
     AirTextField* nameField = nullptr;
     AirButton* nameMoveButton = nullptr;
     QString typedName;
+    /** KHANDAQ (names, 30.11.2026, NAMES.md §3.3): what is wrong with the name, under it. */
+    AirFieldNote* nameNote = nullptr;
+    AirNameCheck* nameCheck = nullptr;
     /** KHANDAQ (beta ideas 2026-11-20): the photo that can come with the name. */
     AirYouPhoto* namePhoto = nullptr;
     /** The photo chosen, a PNG ready to set; empty while none is. */
@@ -216,6 +257,10 @@ private:
     AirQrCard* qrCard = nullptr;
     AirIdParts* idParts = nullptr;
     AirButton* shareButton = nullptr;
+    /** KHANDAQ (links, task 11): "Have an invitation link?", Paste, and why a paste did not do. */
+    QLabel* inviteQuestion = nullptr;
+    AirButton* pasteInviteButton = nullptr;
+    QLabel* inviteError = nullptr;
     QString createdId;
     QString createdName;
     /** The name of the files of the profile made, for the picture of its QR code. */
@@ -256,6 +301,31 @@ private:
     ProfileFile::Contents importContents;
     /** The name the profile moved in got here, while it is being opened. */
     QString movingIn;
+
+    Page* backupPasswordPage = nullptr;
+    AirSecretField* backupField = nullptr;
+    AirFieldNote* backupNote = nullptr;
+    Page* restorePage = nullptr;
+    Page* restoringPage = nullptr;
+    AirProgressBar* restoreBar = nullptr;
+    /** Step 2's page asks for the password of the profile restored, not of a new one. */
+    bool restoring = false;
+    /** The backup's password, held only while the restore needs it. */
+    QString backupPassword;
+    ProfileBackup::Summary backupSummary;
+    /** Why the backup was refused, for the problem page; none for a profile file's problem. */
+    ProfileBackup::Refusal backupRefusal;
+    qint64 backupNeedBytes = 0;
+    qint64 backupFreeBytes = 0;
+    QString restoreName;
+    bool restoreReplace = false;
+    QString importOriginName;
+    QString importOriginKey;
+    std::shared_ptr<std::atomic<bool>> restoreCancel;
+    /** A restore is under way: another file waits until it ends. */
+    bool restoreRunning = false;
+    /** The profile a restore put in place, while it opens. */
+    QString restoredProfile;
 
     /** The page waiting on a profile to open or be made, if any. */
     Page* busyPage = nullptr;

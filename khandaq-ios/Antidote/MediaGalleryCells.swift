@@ -21,7 +21,36 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
 
     private(set) var isVideoCell = false
     private var videoURL: URL?
+    /// The video is on this device: the play button is shown while the page has no player.
+    private var videoAvailable = false
     private var currentPhotoURL: URL?   // KHANDAQ (audit #14): drop stale async photo loads on reuse
+
+    /// KHANDAQ (inbox #83): where the gallery puts the player of this page, inside `playerInsets`, clear of the
+    /// gallery's bars. The page around it is black: the first frame of the video does not stand out above and
+    /// below the playing video.
+    let playerContainer = UIView()
+    private let playerBackdrop = UIView()
+    var playerInsets: UIEdgeInsets = .zero {
+        didSet {
+            if playerInsets != oldValue {
+                setNeedsLayout()
+            }
+        }
+    }
+    /// The gallery's player is in this page: the play button gives way to it, unless the player waits for a tap.
+    var showsInlinePlayer = false {
+        didSet {
+            playerBackdrop.isHidden = !showsInlinePlayer
+            updatePlayButton()
+        }
+    }
+    /// The player of this page stands paused, its controls off, until the play button over it is tapped (during a
+    /// call the video does not start by itself).
+    var inlinePlayerWaits = false {
+        didSet {
+            updatePlayButton()
+        }
+    }
 
     // KHANDAQ (#207): single tap toggles the gallery chrome (top bar + action row) so a photo
     // can be viewed edge-to-edge; the owning gallery VC supplies the toggle.
@@ -60,6 +89,11 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
         singleTap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(singleTap)
 
+        playerBackdrop.backgroundColor = .black
+        playerBackdrop.isHidden = true
+        playerBackdrop.addSubview(playerContainer)
+        contentView.addSubview(playerBackdrop)
+
         // An icon, not a typed triangle (redesign stage 3), with a name for VoiceOver.
         playButton.setImage(UIImage(systemName: "play.fill",
                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .bold)), for: .normal)
@@ -77,7 +111,7 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
 
         unavailableLabel.text = String(localized: "media_file_unavailable")
         unavailableLabel.textColor = UIColor.white.withAlphaComponent(0.6)
-        unavailableLabel.font = .systemFont(ofSize: 15)
+        unavailableLabel.font = KQFont.font(.body)
         unavailableLabel.textAlignment = .center
         unavailableLabel.numberOfLines = 0
         unavailableLabel.isHidden = true
@@ -94,6 +128,8 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         playerLayer?.frame = contentView.bounds
+        playerBackdrop.frame = contentView.bounds
+        playerContainer.frame = UIEdgeInsetsInsetRect(playerBackdrop.bounds, playerInsets)
     }
 
     override func prepareForReuse() {
@@ -103,7 +139,12 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
         scrollView.zoomScale = 1
         isVideoCell = false
         videoURL = nil
+        videoAvailable = false
         currentPhotoURL = nil
+        // The gallery takes its player out when the page leaves the screen; nothing of it is kept for another page.
+        playerContainer.subviews.forEach { $0.removeFromSuperview() }
+        inlinePlayerWaits = false
+        showsInlinePlayer = false
         playButton.isHidden = true
         unavailableLabel.isHidden = true
     }
@@ -112,11 +153,16 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
         isVideoCell = item.isVideo
         videoURL = item.url
         unavailableLabel.isHidden = true
+        // KHANDAQ (inbox #137, docs/DESIGN-history-new-members.md rule 31): VoiceOver says a preview is one.
+        imageView.isAccessibilityElement = item.previewOnlyNote != nil
+        imageView.accessibilityLabel = item.previewOnlyNote
+        imageView.accessibilityTraits = item.previewOnlyNote != nil ? UIAccessibilityTraitImage : UIAccessibilityTraitNone
         if item.isVideo {
             let frame = Self.videoFrame(for: item.url)
             imageView.image = frame
             let missing = (frame == nil) && !FileManager.default.fileExists(atPath: item.url.path)
-            playButton.isHidden = missing
+            videoAvailable = !missing
+            updatePlayButton()
             unavailableLabel.isHidden = !missing
             scrollView.maximumZoomScale = 1
         } else {
@@ -125,7 +171,8 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
             let photoURL = item.url
             currentPhotoURL = photoURL
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let img = UIImage(contentsOfFile: photoURL.path)
+                // KHANDAQ (task 18, I8): a photo of the open second space is read in memory.
+                let img = SpaceMedia.image(photoURL.path)
                 DispatchQueue.main.async {
                     // KHANDAQ (audit #14): the cell may have been reused for another item while this
                     // decode was in flight: only paint if it's still bound to the same photo.
@@ -137,6 +184,10 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
         }
     }
 
+    private func updatePlayButton() {
+        playButton.isHidden = !(isVideoCell && videoAvailable) || (showsInlinePlayer && !inlinePlayerWaits)
+    }
+
     @objc private func playTapped() {
         guard let url = videoURL else { return }
         if let onPlayVideo = onPlayVideo {
@@ -144,7 +195,8 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
             return
         }
         teardownVideo()
-        let p = AVPlayer(url: url)
+        // KHANDAQ (task 18, I8): a video of the open second space plays through its resource loader.
+        let p = AVPlayer(playerItem: AVPlayerItem(asset: SpaceMedia.asset(url.path)))
         let layer = AVPlayerLayer(player: p)
         layer.frame = contentView.bounds
         layer.videoGravity = .resizeAspect
@@ -172,6 +224,24 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
         return isVideoCell ? nil : imageView
     }
 
+    /// KHANDAQ (inbox #92): how far the photo is zoomed, and its smallest: the gallery's swipe to close starts only on
+    /// a photo at its smallest, so a drag on a zoomed-in photo moves the photo.
+    var zoomScales: (current: CGFloat, minimum: CGFloat) {
+        return (scrollView.zoomScale, scrollView.minimumZoomScale)
+    }
+
+    /// KHANDAQ (inbox #92): the page follows the gallery's swipe to close. The black around its photo or video clears,
+    /// so that the black behind the pages, fading, shows through; the first frame under a player hides with it, or it
+    /// would stand out around the smaller video.
+    var isFollowingSwipe = false {
+        didSet {
+            let backdrop: UIColor = isFollowingSwipe ? .clear : .black
+            contentView.backgroundColor = backdrop
+            playerBackdrop.backgroundColor = backdrop
+            imageView.alpha = isFollowingSwipe && showsInlinePlayer ? 0 : 1
+        }
+    }
+
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
         guard !isVideoCell else { return }
         scrollView.setZoomScale(scrollView.zoomScale > 1 ? 1 : 2.5, animated: true)
@@ -183,7 +253,7 @@ final class MediaPageCell: UICollectionViewCell, UIScrollViewDelegate {
 
     static func videoFrame(for url: URL) -> UIImage? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+        let asset = SpaceMedia.asset(url.path, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 1280, height: 1280)
@@ -204,8 +274,9 @@ final class ThumbCell: UICollectionViewCell {
         super.init(frame: frame)
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
-        imageView.layer.cornerRadius = 6
-        imageView.layer.borderColor = UIColor(red: 0.01, green: 0.61, blue: 0.49, alpha: 1).cgColor
+        // KHANDAQ (redesign v2, C05 viewer): the kit's strip thumbnail, its corners and the line of the one shown.
+        imageView.layer.cornerRadius = KQRadius.stripThumb
+        imageView.layer.cornerCurve = .continuous
         contentView.addSubview(imageView)
         imageView.snp.makeConstraints { $0.edges.equalToSuperview() }
 
@@ -228,13 +299,14 @@ final class ThumbCell: UICollectionViewCell {
     }
 
     func configure(with item: GalleryItem, selected: Bool) {
-        imageView.layer.borderWidth = selected ? 2 : 0
+        imageView.layer.borderWidth = selected ? KQStroke.rule : 0
+        imageView.layer.borderColor = KQColor.accent.resolvedColor(with: traitCollection).cgColor
         videoBadge.isHidden = !item.isVideo
         let url = item.url
         let isVideo = item.isVideo
         currentURL = url
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let img = isVideo ? MediaPageCell.videoFrame(for: url) : UIImage(contentsOfFile: url.path)
+            let img = isVideo ? MediaPageCell.videoFrame(for: url) : SpaceMedia.image(url.path)
             // KHANDAQ (audit #14): only paint if the cell is still bound to this url (not reused).
             DispatchQueue.main.async {
                 guard let self = self, self.currentURL == url else { return }

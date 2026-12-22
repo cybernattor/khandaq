@@ -72,13 +72,19 @@ public class TRIFAGlobals
     final static int SECONDS_TO_STAY_ONLINE_IN_BATTERY_SAVINGS_MODE = 60 * 3; // 3 minutes
     static long BATTERY_OPTIMIZATION_SLEEP_IN_MILLIS = 15 * 1000 * 60; // 15 minutes default
 
-    static int AUTO_ACCEPT_FT_MAX_IMAGE_SIZE_IN_MB = 12;
-    static int AUTO_ACCEPT_FT_MAX_VIDEO_SIZE_IN_MB = 200;
-    static int AUTO_ACCEPT_FT_MAX_ANYKIND_SIZE_IN_MB = 200;
     static int AUTO_ACCEPT_FT_SMALL_FILE_MAX_SIZE_IN_MB = 5;
 
-    /** Max file/media transfer size (private chat + NGC groups). */
-    public static final long KHANDAQ_MAX_FILE_TRANSFER_BYTES = 200L * 1024L * 1024L;
+    /**
+     * KHANDAQ (task 14, docs/LARGE-FILES.md section 2): the largest file, to a person and to a group, both ways: 2 GiB.
+     * A file of exactly this size goes; one byte more is refused.
+     */
+    public static final long KHANDAQ_MAX_FILE_TRANSFER_BYTES = 2L * 1024L * 1024L * 1024L;
+    /**
+     * KHANDAQ (task 14): 200 MiB, the cap of every client before 2 GiB. A group file up to it goes in the packets every
+     * member takes (v1); an Android before it cancels a file of this size or more from a person at the offer; nothing
+     * over it downloads by itself.
+     */
+    public static final long KHANDAQ_V1_FILE_TRANSFER_BYTES = 200L * 1024L * 1024L;
 
     public static final String MY_PACKAGE_NAME = "com.zoffcc.applications.trifa";
     public static final int CONFERENCE_COOKIE_LENGTH = 35;
@@ -100,7 +106,8 @@ public class TRIFAGlobals
     public static final int FAB_SCROLL_TO_BOTTOM_FADEIN_MS = 200;
 
     public static final long UINT32_MAX_JAVA = 4294967295L; // 0xffffffff == UINT32_MAX
-    public static final long MiByte_BYTES = (1014 * 1024);
+    // KHANDAQ (task 14): a MiB. It was 1014 * 1024, so the size for the storage framework below was 2,126,512,128.
+    public static final long MiByte_BYTES = (1024 * 1024);
     public static final long MAX_ALLOWED_INCOMING_FILESIZE_BYTES = KHANDAQ_MAX_FILE_TRANSFER_BYTES;
     /*
      // HINT: java does NOT have an unsigned 64 bit number!
@@ -139,7 +146,9 @@ public class TRIFAGlobals
 
     final static long FT_OUTGOING_FILESIZE_BYTE_USE_STORAGE_FRAMEWORK =
             2 * 1024 * MiByte_BYTES; // above this size we need Storage Framework for outgoing FTs
-    final static long FT_OUTGOING_FILESIZE_NGC_MAX_TOTAL = KHANDAQ_MAX_FILE_TRANSFER_BYTES;
+    // KHANDAQ (task 14): a group file goes up to 200 MiB, in the packets every member takes, until this build sends the
+    // v2 offer of a larger one (LargeFileRules.GROUP_V2_SEND); then up to 2 GiB.
+    final static long FT_OUTGOING_FILESIZE_NGC_MAX_TOTAL = LargeFileRules.GROUP_SEND_CAP_BYTES;
     final static long FT_OUTGOING_FILESIZE_FRIEND_MAX_TOTAL = KHANDAQ_MAX_FILE_TRANSFER_BYTES;
 
     static boolean orbot_is_really_running = false;
@@ -154,6 +163,11 @@ public class TRIFAGlobals
     final static int NORMAL_GLOBAL_VIDEO_BITRATE = 1500;
     final static int LOWER_GLOBAL_VIDEO_BITRATE = 800;
 
+    // KHANDAQ (calls, VI1 and F3 of docs/DESIGN-call-quality.md): a call's video starts at 600 kbit/s and toxav
+    // climbs from there on a clean link, about 100 kbit/s a second, up to 1200, as on iOS and the desktop. It
+    // started at the quality's top, 3000 on Wi-Fi, before any report of loss, and could climb to 6000.
+    final static int VIDEO_CALL_START_BITRATE = 600;
+    final static int VIDEO_CALL_MAX_BITRATE = 1200;
     final static int VIDEO_BITRATE_WIFI_CEILING = 5000;
     // KHANDAQ (calls, 27.11): a mobile link starts and tops out at 1000 kbit/s (it was 2500), a slow one at 400 (was
     // 800): the video of a call on a mobile network went in blocks at 2500, and the voice with it.
@@ -168,9 +182,11 @@ public class TRIFAGlobals
     final static int HIGHER_NGC_VIDEO_QUANTIZER = 38; // higher here means "higer video quality" which is a lower q value!
     final static int LOWER_NGC_VIDEO_QUANTIZER = 51;
 
+    // KHANDAQ (calls, CALL-05): Audio quality High 64, Medium 32, Low 16 kbit/s, as on iOS and the desktop
+    // (docs/DESIGN-call-quality.md, AU5). 32 still carries full-band speech; 16 is wideband. It was 64 / 20 / 8.
     final static int HIGHER_GLOBAL_AUDIO_BITRATE = 64;
-    final static int NORMAL_GLOBAL_AUDIO_BITRATE = 20;
-    final static int LOWER_GLOBAL_AUDIO_BITRATE = 8;
+    final static int NORMAL_GLOBAL_AUDIO_BITRATE = 32;
+    final static int LOWER_GLOBAL_AUDIO_BITRATE = 16;
 
     static int GLOBAL_VIDEO_BITRATE = NORMAL_GLOBAL_VIDEO_BITRATE; // this works nice: 2500;
     static int GLOBAL_AUDIO_BITRATE = LOWER_GLOBAL_AUDIO_BITRATE; // allowed values: (xx>=6) && (xx<=510)
@@ -271,9 +287,6 @@ public class TRIFAGlobals
     static final int MAX_LEN_TOXENCRYPTSAVE_PASSPHRASE = 256;
     static final int LEN_TRIFA_AUTOGEN_PASSWORD = 32;
     static final int LEN_TRIFA_MANUAL_PASSWORD_MIN_LEN = 8;
-
-    static final int USE_MAX_NUMBER_OF_BOOTSTRAP_NODES = 20;
-    static final int USE_MAX_NUMBER_OF_BOOTSTRAP_TCP_RELAYS = 20;
 
     static final int INTERVAL_ADD_ALL_FRIENDS_CLEAR_MS = 2500;
     static final int INTERVAL_UPDATE_NGC_GROUP_ALL_USERS_MS = 5000;

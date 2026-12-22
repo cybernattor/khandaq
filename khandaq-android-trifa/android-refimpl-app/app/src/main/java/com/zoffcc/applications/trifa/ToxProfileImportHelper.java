@@ -56,7 +56,8 @@ public final class ToxProfileImportHelper
     {
         if (MainActivity.app_files_directory == null || MainActivity.app_files_directory.isEmpty())
         {
-            MainActivity.app_files_directory = context.getApplicationContext().getFilesDir().getAbsolutePath();
+            // KHANDAQ (task 18, A8): the folder of the Tox save of the space this process runs.
+            MainActivity.app_files_directory = Spaces.savedataDir(context).getAbsolutePath();
         }
 
         if (MainActivity.SD_CARD_FILES_EXPORT_DIR == null || MainActivity.SD_CARD_FILES_EXPORT_DIR.isEmpty())
@@ -338,12 +339,25 @@ public final class ToxProfileImportHelper
                                 @Nullable final Runnable onFirstLaunchSuccess,
                                 @Nullable final android.view.View anchor)
     {
-        if (uri == null)
+        // KHANDAQ (task 18, A9): replacing the profile is the main space's only.
+        if (uri == null || Spaces.secondLive())
         {
             return;
         }
 
         ensureStoragePathsInitialized(activity);
+
+        // KHANDAQ (task 19C, PRF-02): Export profile makes an encrypted backup first, and its restore was only on the
+        // maintenance screen, which nothing opens. Import profile in Settings takes the backup as well: it asks for
+        // the backup's password and restores the whole profile, as that screen did. The import was confirmed already.
+        // KHANDAQ (PRF-02, docs/PROFILE-BACKUP.md 2.1, 6, 6.9): the version byte decides (1 Android's, 2 every client's,
+        // a later one refused before the password), then the password sheet, then what the backup holds; at the first
+        // start too, where the restored profile is the first one.
+        if (isEncryptedBackup(activity, uri))
+        {
+            PasswordBackupHelper.restoreFrom(activity, uri, anchor);
+            return;
+        }
 
         final File importStaging = new File(activity.getCacheDir(), "import_savedata.tox");
         // KHANDAQ (audit #15): true once import_toxsave_file_unsecure() has taken ownership of the
@@ -401,6 +415,20 @@ public final class ToxProfileImportHelper
                 //noinspection ResultOfMethodCallIgnored
                 importStaging.delete();
             }
+        }
+    }
+
+    /** Whether the picked file is an encrypted backup (BackupHelper.MAGIC); one that cannot be read is not. */
+    static boolean isEncryptedBackup(@NonNull final Context context, @NonNull final Uri uri)
+    {
+        try (InputStream in = context.getContentResolver().openInputStream(uri))
+        {
+            return (in != null) && BackupHelper.isBackup(in);
+        }
+        catch (Exception e)
+        {
+            Log.i(TAG, "isEncryptedBackup:EE:" + e.getMessage());
+            return false;
         }
     }
 

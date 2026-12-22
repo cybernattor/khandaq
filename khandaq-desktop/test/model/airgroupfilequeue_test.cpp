@@ -78,6 +78,7 @@ private slots:
     void aFileIsCutIntoChunksOfThePacketPayload();
     void aFileGoesAsItsBeginThenItsChunksInOrder();
     void theFilesOfAGroupGoOneAfterAnother();
+    void aFileOfOnePacketGoesWholeInTheTurnOfItsBegin();
     void theGroupsTakeTurns();
     void theGroupsShareThePaceByWhatTheyCost();
     void aGroupThatComesStartsLevelWithTheOthers();
@@ -113,9 +114,12 @@ void TestAirGroupFileQueue::aFileIsCutIntoChunksOfThePacketPayload()
     QCOMPARE(GroupFileQueue::chunkCount(1), 1);
     QCOMPARE(GroupFileQueue::chunkCount(payload), 1);
     QCOMPARE(GroupFileQueue::chunkCount(payload + 1), 2);
-    // The largest file there is: 200 MB, in 5676 chunks, as Android and iOS count them.
-    QCOMPARE(GroupFileQueue::chunkCount(static_cast<qint64>(KHANDAQ_MAX_FILE_TRANSFER_BYTES)),
+    // The largest file of v1: 200 MB, in 5676 chunks, as Android and iOS count them; of v2 (task
+    // 14), 2 GiB in 58,116.
+    QCOMPARE(GroupFileQueue::chunkCount(static_cast<qint64>(KHANDAQ_V1_FILE_TRANSFER_BYTES)),
              5676);
+    QCOMPARE(GroupFileQueue::chunkCount(static_cast<qint64>(KHANDAQ_MAX_FILE_TRANSFER_BYTES)),
+             58116);
 
     const qint64 size = 2 * payload + 10;
     QCOMPARE(GroupFileQueue::chunkOffset(0), qint64{0});
@@ -164,6 +168,30 @@ void TestAirGroupFileQueue::theFilesOfAGroupGoOneAfterAnother()
     // BEGIN whose chunks do not come.
     QCOMPARE(drain(queue), (QStringList{"1:a:begin", "1:a:0", "1:a:1", "1:b:begin", "1:b:0"}));
     QVERIFY(queue.isEmpty());
+}
+
+void TestAirGroupFileQueue::aFileOfOnePacketGoesWholeInTheTurnOfItsBegin()
+{
+    // KHANDAQ (29.11.2026): a file of one packet that waited for a member (Core::sendGroupFile)
+    // is all its BEGIN: it waits with the files of its group, goes after them, in a packet
+    // that carries it whole, and is done then.
+    GroupFileQueue queue;
+    queue.add(1, fileA, payload + 1);
+    queue.add(1, fileB, 1000, true);
+    queue.setMembers(1, 0, 0);
+    QVERIFY(queue.waits(1));
+    QVERIFY(drain(queue).isEmpty());
+
+    queue.setMembers(1, 2, 1000);
+    GroupFileQueue::Packet packet;
+    QCOMPARE(drain(queue, 3), (QStringList{"1:a:begin", "1:a:0", "1:a:1"}));
+    QVERIFY(queue.next(&packet, 1000));
+    QCOMPARE(shown(packet), QStringLiteral("1:b:begin"));
+    QCOMPARE(queue.bytes(packet), static_cast<qint64>(NGC_FILE_HEADER_SIZE) + 1000);
+    QCOMPARE(queue.cost(packet), 2 * (static_cast<qint64>(NGC_FILE_HEADER_SIZE) + 1000));
+    QVERIFY(queue.sent(packet, 1000));
+    QVERIFY(queue.isEmpty());
+    QVERIFY(queue.groups().isEmpty());
 }
 
 void TestAirGroupFileQueue::theGroupsTakeTurns()

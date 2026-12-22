@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import importlib
 import os
+import re
 import sys
 import time
 
@@ -61,11 +62,15 @@ def relay(tmp_path, monkeypatch):
         module = importlib.import_module("app")
         # Stub the send: these tests are about who is allowed in, not about FCM.
         module.sent = []
-        module._send_wake = lambda token, sender="": (module.sent.append((token, sender)), (True, "ok"))[1]
+        # KHANDAQ (NOT-03, W10): the lifetime each send was handed, in order.
+        module.ttls = []
+        module._send_wake = lambda token, sender="", ttl=0: (module.sent.append((token, sender)),
+                                                             module.ttls.append(ttl), (True, "ok"))[2]
         # KHANDAQ (0.2.64): preview wakes leave by their own sender; record them separately.
         module.sent_previews = []
-        module._send_preview = lambda token, sender, preview, pid, repeat: (
-            module.sent_previews.append((token, sender, preview, pid, repeat)), (True, "ok"))[1]
+        module._send_preview = lambda token, sender, preview, pid, repeat, ttl=0: (
+            module.sent_previews.append((token, sender, preview, pid, repeat)), module.ttls.append(ttl),
+            (True, "ok"))[2]
         module.app.config["TESTING"] = True
         return module
 
@@ -239,7 +244,7 @@ def test_an_fcm_error_tells_the_caller_nothing_about_upstream(relay, caplog):
     The operator still gets the detail, in the log, with the token still redacted there.
     """
     m = relay()
-    m._send_wake = lambda token, sender="": (
+    m._send_wake = lambda token, sender="", ttl=0: (
         False, f"FCM v1 HTTP 400 [INVALID_ARGUMENT]: bad token {token} rejected at /run/secrets/x")
     ts = int(time.time())
     with caplog.at_level("WARNING"):
@@ -857,6 +862,33 @@ def test_bare_register_is_still_not_a_thing(relay):
 # extracting the shared secret from a published binary must not let you wake somebody else's device.
 
 
+def test_a_challenge_push_fcm_refuses_is_logged_with_its_code_and_nothing_of_the_body(relay, caplog, tmp_path):
+    """The log of a challenge FCM would not deliver says FCM's code, so the reason is known; never the body."""
+    m = relay()
+    account = tmp_path / "account.json"
+    account.write_text("{}")
+    m.FCM_SERVICE_ACCOUNT_FILE = str(account)
+    m._get_access_token = lambda: "access"
+
+    class Refused:
+        status_code = 400
+        text = "The registration token " + TOKEN + " is not a valid FCM registration token"
+
+        def json(self):
+            return {"error": {"message": self.text, "details": [
+                {"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "INVALID_ARGUMENT"}]}}
+
+    m.requests.post = lambda *args, **kwargs: Refused()
+    assert m._send_fcm_data(TOKEN, {"khandaq_reg_nonce": "n"}) == (False, "FCM v1 HTTP 400 [INVALID_ARGUMENT]")
+    with caplog.at_level("WARNING"):
+        r = m.app.test_client().post("/register/challenge", json={"token": TOKEN})
+    assert r.status_code == 502
+    logged = " | ".join(rec.getMessage() for rec in caplog.records)
+    assert "register challenge send failed: FCM v1 HTTP 400 [INVALID_ARGUMENT]" in logged
+    for leak in (TOKEN, "registration token"):
+        assert leak not in logged, f"{leak!r} was logged"
+
+
 def _stub_challenge(m):
     """Capture the nonce the relay pushes, instead of sending it to Google."""
     m.pushed = []
@@ -1382,12 +1414,12 @@ def test_a_failed_send_releases_the_coalesce_slot(relay):
     m = relay(coalesce="45")
     client = m.app.test_client()
 
-    m._send_wake = lambda token, sender="": (False, "FCM v1 HTTP 503 []: unavailable")
+    m._send_wake = lambda token, sender="", ttl=0: (False, "FCM v1 HTTP 503 []: unavailable")
     ts = int(time.time())
     assert client.get(f"/toxfcm/fcm.php?id={TOKEN}&auth={sign(TOKEN, '', ts)}&ts={ts}").status_code == 502
 
     m.sent = []
-    m._send_wake = lambda token, sender="": (m.sent.append((token, sender)), (True, "ok"))[1]
+    m._send_wake = lambda token, sender="", ttl=0: (m.sent.append((token, sender)), (True, "ok"))[1]
     ts2 = ts + 1
     r = client.get(f"/toxfcm/fcm.php?id={TOKEN}&auth={sign(TOKEN, '', ts2)}&ts={ts2}")
     assert r.get_json().get("coalesced") is None, "the failed attempt must not have claimed the window"
@@ -1554,7 +1586,7 @@ def test_a_failed_preview_send_releases_its_slot(relay):
     assert clock.post(client, body).status_code == 502
 
     m.sent_previews = []
-    m._send_preview = lambda token, sender, preview, pid, repeat: (
+    m._send_preview = lambda token, sender, preview, pid, repeat, ttl=0: (
         m.sent_previews.append((token, sender, preview, pid, repeat)), (True, "ok"))[1]
     r = clock.post(client, body)
     assert r.get_json().get("coalesced") is None
@@ -1563,7 +1595,7 @@ def test_a_failed_preview_send_releases_its_slot(relay):
 
 def test_neither_the_preview_nor_the_event_id_reaches_the_log(relay, caplog):
     m = relay()
-    m._send_preview = lambda token, sender, preview, pid, repeat: (
+    m._send_preview = lambda token, sender, preview, pid, repeat, ttl=0: (
         False, f"FCM v1 HTTP 400 []: echo {token} {preview} {pid}")
     with caplog.at_level("DEBUG"):
         r = _Clock().post(m.app.test_client(),
@@ -1588,6 +1620,91 @@ def test_a_failed_send_is_one_line_in_the_log(relay, caplog):
     assert "bad\\r\\nINFO forged line" in failed[0], "the operator still reads what came back"
 
 
+class _FcmAnswer:
+    """What requests.post gives back for one FCM v1 send."""
+
+    def __init__(self, status: int, body: dict):
+        self.status_code = status
+        self._body = body
+        self.text = str(body)
+
+    def json(self):
+        return self._body
+
+
+def _fcm_error(status: int, error_code: str = "") -> _FcmAnswer:
+    details = [{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": error_code}]
+    return _FcmAnswer(status, {"error": {"code": status, "message": "Requested entity was not found.",
+                                         "status": "NOT_FOUND", "details": details if error_code else []}})
+
+
+def _wake_with_fcm_answer(m, monkeypatch, answer: _FcmAnswer, preview: bool = False):
+    """A signed wake that goes through the real FCM v1 send, with Google's answer the test's own."""
+    monkeypatch.setattr(m, "_get_access_token", lambda: "access-token")
+    monkeypatch.setattr(m.requests, "post", lambda *a, **k: answer)
+    if preview:
+        m._send_preview = lambda token, sender, prv, pid, repeat, ttl=0: m._fcm_v1_post(token, {"message": {}})
+        return _Clock().post(m.app.test_client(), {"token": TOKEN, "sender": SENDER, "preview": PREVIEW, "pid": PID})
+    m._send_wake = lambda token, sender="", ttl=0: m._fcm_v1_post(token, {"message": {}})
+    ts = int(time.time())
+    return m.app.test_client().post(
+        "/wake", json={"token": TOKEN},
+        headers={"Authorization": "Bearer " + sign(TOKEN, "", ts), "X-Khandaq-Ts": str(ts)})
+
+
+def test_a_token_fcm_no_longer_knows_is_gone(relay, monkeypatch, caplog):
+    """
+    KHANDAQ (SEC-05). A phone at notification level off deletes its FCM token; the address its contacts hold then
+    reaches no device, and FCM answers 404 UNREGISTERED. That is the device's answer, not a failure of the relay's:
+    410 makes the address dead at the sender until a new packet 181 (WAKE.md W7). A 502 had the sender use up a slot
+    and wake the same dead address again. Nothing from upstream reaches the caller either way.
+    """
+    m = relay()
+    with caplog.at_level("WARNING"):
+        r = _wake_with_fcm_answer(m, monkeypatch, _fcm_error(404, "UNREGISTERED"))
+    assert r.status_code == 410
+    assert r.get_json() == {"error": "gone"}
+    assert "UNREGISTERED" not in r.get_data(as_text=True) and TOKEN not in r.get_data(as_text=True)
+    assert "UNREGISTERED" in caplog.text, "the operator still reads why"
+    assert TOKEN not in caplog.text
+
+    # A preview wake to the same token: the same answer.
+    r = _wake_with_fcm_answer(relay(), monkeypatch, _fcm_error(404, "UNREGISTERED"), preview=True)
+    assert r.status_code == 410
+
+    # The legacy GET, which every client in the field spoke: the same handler, the same answer.
+    m = relay()
+    _wake_with_fcm_answer(m, monkeypatch, _fcm_error(404, "UNREGISTERED"))
+    ts = int(time.time()) + 1
+    assert m.app.test_client().get(f"/toxfcm/fcm.php?id={TOKEN}&auth={sign(TOKEN, '', ts)}&ts={ts}").status_code == 410
+
+
+def test_only_unregistered_makes_an_address_gone(relay, monkeypatch):
+    """
+    KHANDAQ (SEC-05). A 410 makes an address dead at every sender, so nothing else may give one: a 404 without
+    UNREGISTERED is a wrong project id, which would kill every address of every device; INVALID_ARGUMENT may be the
+    payload's fault; a 5xx, an expired access token and a relay without a service account say nothing of the token.
+    """
+    for answer in (_fcm_error(404), _fcm_error(400, "INVALID_ARGUMENT"), _fcm_error(403, "SENDER_ID_MISMATCH"),
+                   _fcm_error(503, "UNAVAILABLE"), _fcm_error(429, "QUOTA_EXCEEDED")):
+        r = _wake_with_fcm_answer(relay(), monkeypatch, answer)
+        assert r.status_code == 502, (answer.status_code, answer.json())
+        assert r.get_json() == {"error": "upstream send failed"}
+    m = relay()
+    m._send_wake = lambda token, sender="", ttl=0: (False, "FCM_SERVICE_ACCOUNT_FILE not configured")
+    ts = int(time.time())
+    r = m.app.test_client().post("/wake", json={"token": TOKEN},
+                                 headers={"Authorization": "Bearer " + sign(TOKEN, "", ts), "X-Khandaq-Ts": str(ts)})
+    assert r.status_code == 503
+    # The word inside FCM's text, not in the place _fcm_v1_post writes it, is no answer of FCM's about the token.
+    m = relay()
+    m._send_wake = lambda token, sender="", ttl=0: (False, "FCM v1 HTTP 500 []: FCM v1 HTTP 404 [UNREGISTERED]")
+    ts = int(time.time())
+    r = m.app.test_client().post("/wake", json={"token": TOKEN},
+                                 headers={"Authorization": "Bearer " + sign(TOKEN, "", ts), "X-Khandaq-Ts": str(ts)})
+    assert r.status_code == 502
+
+
 def test_the_preview_message_is_data_only_for_android_and_an_alert_for_ios(relay):
     m = relay()
     msg = m._preview_payload(TOKEN, SENDER, PREVIEW, PID, False)["message"]
@@ -1608,6 +1725,23 @@ def test_a_repeat_message_is_silent_everywhere(relay):
     assert msg["data"] == {"wake": "1", "khq_pid": PID, "sender_pubkey": SENDER, "khq_rep": "1"}
     assert msg["apns"] == {"headers": {"apns-priority": "5", "apns-push-type": "background"},
                            "payload": {"aps": {"content-available": 1}}}
+
+
+def test_a_plain_wake_takes_the_place_of_the_one_shown_on_android(relay, tmp_path, monkeypatch):
+    """NOT-04: the FCM SDK draws a plain wake while the app is not running. Without a tag each wake
+    gets a place of its own, and Android 16 mutes the one that joins the others."""
+    m = relay()
+    account = tmp_path / "service-account.json"
+    account.write_text("{}")
+    monkeypatch.setattr(m, "FCM_SERVICE_ACCOUNT_FILE", str(account))
+    posted = []
+    monkeypatch.setattr(m, "_fcm_v1_post",
+                        lambda token, payload: (posted.append(payload), (True, "ok"))[1])
+    assert m._send_fcm_v1(TOKEN, SENDER) == (True, "ok")
+    msg = posted[0]["message"]
+    assert msg["android"] == {"priority": "HIGH",
+                              "notification": {"channel_id": "khandaq_fcm_wake", "tag": "khandaq_wake"}}
+    assert msg["data"] == {"wake": "1", "sender_pubkey": SENDER}
 
 
 def test_the_legacy_endpoint_never_takes_a_preview(relay):
@@ -1905,3 +2039,460 @@ def test_a_held_challenge_slot_does_not_lock_the_device_out(relay):
     r = c.post("/register/confirm", json={"cid": mine.get_json()["cid"], "nonce": nonce, "cap": CAP_A})
     assert r.status_code == 200, "устройство должно суметь зарегистрироваться при занятом слоте"
     assert _wake(m, cap=CAP_A).status_code == 200
+
+
+# --------------------------------------------------------------------------- route ids (task 18 S2, R1)
+#
+# KHANDAQ (docs/DESIGN-spaces.md 10, docs/PUSH_RELAY.md "Route ids"). A push address that carries the device
+# token lets any contact of two spaces of one phone link them, and hands every contact a credential that
+# targets the device. A route id stands in its place. What is held down here: only the device makes a route
+# for its token, only the space that owns a route revokes or replaces it, a wake by route is exactly a token
+# wake once the token is looked up, and neither the database nor the log yields a token or a route id.
+
+ROUTE_CAP_1 = "c3BhY2Utb25lLXJvdXRlLWNhcGFiaWxpdHktMQ"
+ROUTE_CAP_2 = "c3BhY2UtdHdvLXJvdXRlLWNhcGFiaWxpdHktMg"
+
+
+def _route(m, token=TOKEN, cap=ROUTE_CAP_1):
+    """The device's walk: a challenge, the nonce it receives by push, then POST /route."""
+    c = m.app.test_client()
+    r = c.post("/register/challenge", json={"token": token})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    cid = r.get_json()["cid"]
+    nonce = m.pushed[-1][1]["khandaq_reg_nonce"]
+    r = c.post("/route", json={"token": token, "cap": cap, "cid": cid, "nonce": nonce})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    route = r.get_json()["r"]
+    assert re.fullmatch(r"[0-9a-f]{32}", route), route
+    return route
+
+
+def _wake_route(m, route, sender=SENDER, cap=None, signed_over=None, in_query=False, extra=None):
+    _wake_ts[0] += 1
+    ts = int(time.time()) + _wake_ts[0] % 60
+    body = {"sender": sender}
+    if not in_query:
+        body["r"] = route
+    if cap is not None:
+        body["cap"] = cap
+    body.update(extra or {})
+    return m.app.test_client().post(
+        "/wake" + (f"?r={route}" if in_query else ""), json=body,
+        headers={"Authorization": "Bearer " + sign(signed_over if signed_over is not None else route, sender, ts),
+                 "X-Khandaq-Ts": str(ts)})
+
+
+def test_a_route_reaches_the_token_it_was_made_for(relay):
+    m = _stub_challenge(relay(enforce="1"))
+    route = _route(m)
+    assert route not in TOKEN
+    r = _wake_route(m, route)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert m.sent == [(TOKEN, SENDER)]
+
+
+def test_the_published_address_works_as_it_is(relay):
+    """https://push.khandaq.org/wake?r=<id> is the address; a sender that posts to it verbatim is served."""
+    m = _stub_challenge(relay(enforce="1"))
+    route = _route(m)
+    r = _wake_route(m, route, in_query=True)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert m.sent == [(TOKEN, SENDER)]
+
+
+def test_a_route_needs_the_challenge(relay):
+    """Knowing a token is not owning it: every contact who ever had a token address knows it."""
+    m = _stub_challenge(relay())
+    c = m.app.test_client()
+    r = c.post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_1})
+    assert r.status_code == 403
+    cid = c.post("/register/challenge", json={"token": TOKEN}).get_json()["cid"]
+    r = c.post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_1, "cid": cid, "nonce": "not-the-nonce"})
+    assert r.status_code == 400
+    assert m._route_summary()["routes"] == 0
+
+
+def test_a_challenge_for_one_token_does_not_make_a_route_for_another(relay):
+    """An attacker answers a challenge for a token of its own and presents it with the victim's token."""
+    m = _stub_challenge(relay())
+    c = m.app.test_client()
+    own = "attackers-own-fcm-token-value"
+    cid = c.post("/register/challenge", json={"token": own}).get_json()["cid"]
+    nonce = m.pushed[-1][1]["khandaq_reg_nonce"]
+    r = c.post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_1, "cid": cid, "nonce": nonce})
+    assert r.status_code == 400
+    assert m._route_summary()["routes"] == 0
+
+
+def test_a_challenge_makes_one_route_only(relay):
+    m = _stub_challenge(relay())
+    c = m.app.test_client()
+    cid = c.post("/register/challenge", json={"token": TOKEN}).get_json()["cid"]
+    nonce = m.pushed[-1][1]["khandaq_reg_nonce"]
+    assert c.post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_1, "cid": cid, "nonce": nonce}).status_code == 200
+    r = c.post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_2, "cid": cid, "nonce": nonce})
+    assert r.status_code == 400, "a used challenge must not make a second route"
+
+
+@pytest.mark.parametrize("cap", ["", "short", "has space in it aaaaaaaaaaaaa", 7, None])
+def test_a_malformed_route_capability_is_refused(relay, cap):
+    m = _stub_challenge(relay())
+    r = m.app.test_client().post("/route", json={"token": TOKEN, "cap": cap, "cid": "x", "nonce": "y"})
+    assert r.status_code == 400
+
+
+def test_an_unknown_route_wakes_nobody(relay):
+    m = _stub_challenge(relay(enforce="1"))
+    r = _wake_route(m, "0" * 32)
+    assert r.status_code == 404
+    assert m.sent == [] and m.sent_previews == []
+
+
+@pytest.mark.parametrize("route", ["0" * 31, "0" * 33, "A" * 32, "g" * 32, 12345, ["0" * 32]])
+def test_a_malformed_route_is_refused(relay, route):
+    m = _stub_challenge(relay())
+    r = m.app.test_client().post("/wake", json={"r": route, "sender": SENDER})
+    assert r.status_code == 400
+    assert m.sent == []
+
+
+def test_a_wake_names_a_token_or_a_route_not_both(relay):
+    m = _stub_challenge(relay())
+    route = _route(m)
+    r = m.app.test_client().post("/wake", json={"r": route, "token": TOKEN, "sender": SENDER})
+    assert r.status_code == 400
+    assert m.sent == []
+
+
+def test_the_body_and_the_query_must_name_the_same_route(relay):
+    m = _stub_challenge(relay())
+    route = _route(m)
+    r = m.app.test_client().post(f"/wake?r={'1' * 32}", json={"r": route, "sender": SENDER})
+    assert r.status_code == 400
+    assert m.sent == []
+
+
+def test_a_route_wake_is_signed_over_the_route_id(relay):
+    """The pre-image is route \\n sender \\n ts: a sender never holds the token, so it cannot sign it."""
+    m = _stub_challenge(relay(enforce="1"))
+    route = _route(m)
+    assert _wake_route(m, route, signed_over=TOKEN).status_code == 401
+    assert _wake_route(m, route, signed_over="1" * 32).status_code == 401
+    assert m.sent == []
+    assert _wake_route(m, route).status_code == 200
+
+
+def test_an_unsigned_route_wake_is_served_in_soft_mode(relay):
+    m = _stub_challenge(relay(enforce="0"))
+    route = _route(m)
+    r = m.app.test_client().post("/wake", json={"r": route, "sender": SENDER})
+    assert r.status_code == 200
+    assert m.sent == [(TOKEN, SENDER)]
+
+
+def test_the_contact_capability_still_applies_to_a_route_wake(relay):
+    """Route ids change the address, not who may wake: a device's per-contact caps hold on both."""
+    m = _stub_challenge(relay(enforce="1", cap_grace="0"))
+    _register(m, TOKEN, CAP_A)
+    route = _route(m)
+    assert _wake_route(m, route).status_code == 401
+    assert _wake_route(m, route, cap=CAP_B).status_code == 401
+    assert _wake_route(m, route, cap=CAP_A).status_code == 200
+    assert m.sent == [(TOKEN, SENDER)]
+
+
+def test_route_and_token_wakes_of_one_device_coalesce_together(relay):
+    m = _stub_challenge(relay(coalesce="45"))
+    route = _route(m)
+    assert _wake(m).status_code == 200
+    r = _wake_route(m, route)
+    assert r.status_code == 200 and r.get_json().get("coalesced") == 1
+    assert m.sent == [(TOKEN, SENDER)]
+
+
+def test_a_route_wake_carries_a_preview(relay):
+    m = _stub_challenge(relay(coalesce="45"))
+    route = _route(m)
+    preview, pid = "A" * 40, "0123456789abcdef0123456789abcdef"
+    r = _wake_route(m, route, extra={"preview": preview, "pid": pid})
+    assert r.status_code == 200
+    assert m.sent_previews == [(TOKEN, SENDER, preview, pid, False)]
+    # Its retry inside the window collapses, by (token, pid), as for a token wake.
+    r = _wake_route(m, route, extra={"preview": preview, "pid": pid})
+    assert r.get_json().get("coalesced") == 1
+    assert len(m.sent_previews) == 1
+
+
+def test_only_the_owning_space_revokes_its_route(relay):
+    m = _stub_challenge(relay())
+    route = _route(m, cap=ROUTE_CAP_1)
+    c = m.app.test_client()
+    r = c.post("/route/revoke", json={"cap": ROUTE_CAP_2})
+    assert r.status_code == 200 and r.get_json() == {"revoked": 0}
+    assert _wake_route(m, route).status_code == 200
+    # A contact knows the route id; it does not make anyone the owner.
+    r = c.post("/route/revoke", json={"cap": route})
+    assert r.get_json() == {"revoked": 0}
+    r = c.post("/route/revoke", json={"cap": ROUTE_CAP_1})
+    assert r.get_json() == {"revoked": 1}
+    assert _wake_route(m, route).status_code == 404
+
+
+def test_a_new_token_gives_the_space_a_new_route_and_ends_the_old_one(relay):
+    m = _stub_challenge(relay())
+    old = _route(m, token=TOKEN, cap=ROUTE_CAP_1)
+    rotated = "rotated-fcm-registration-token"
+    new = _route(m, token=rotated, cap=ROUTE_CAP_1)
+    assert new != old
+    assert _wake_route(m, old).status_code == 404
+    assert _wake_route(m, new).status_code == 200
+    assert m.sent == [(rotated, SENDER)]
+    assert m._route_summary()["routes"] == 1
+
+
+def test_a_refresh_keeps_the_route_and_needs_no_challenge(relay):
+    m = _stub_challenge(relay())
+    route = _route(m)
+    pushes = len(m.pushed)
+    c = m.app.test_client()
+    r = c.post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_1, "r": route})
+    assert r.status_code == 200
+    assert r.get_json()["r"] == route and r.get_json()["refreshed"] == 1
+    assert len(m.pushed) == pushes, "a refresh must not push a challenge"
+    # The route id and the token without the space's cap, or with another token: no refresh, no route.
+    assert c.post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_2, "r": route}).status_code == 403
+    assert c.post("/route", json={"token": "another-fcm-token-value", "cap": ROUTE_CAP_1,
+                                  "r": route}).status_code == 403
+    assert _wake_route(m, route).status_code == 200
+
+
+def test_two_spaces_of_one_device_have_two_routes(relay):
+    m = _stub_challenge(relay())
+    main = _route(m, cap=ROUTE_CAP_1)
+    second = _route(m, cap=ROUTE_CAP_2)
+    assert main != second
+    assert _wake_route(m, main).status_code == 200
+    assert _wake_route(m, second).status_code == 200
+    assert m.app.test_client().post("/route/revoke", json={"cap": ROUTE_CAP_2}).get_json() == {"revoked": 1}
+    assert _wake_route(m, second).status_code == 404
+    assert _wake_route(m, main).status_code == 200
+
+
+def test_routes_per_token_are_bounded_by_evicting_the_least_used(relay, monkeypatch):
+    monkeypatch.setenv("PUSH_ROUTE_MAX_PER_TOKEN", "2")
+    m = _stub_challenge(relay())
+    caps = ["cm91dGUtY2FwYWJpbGl0eS1udW1iZXItMQ", "cm91dGUtY2FwYWJpbGl0eS1udW1iZXItMg",
+            "cm91dGUtY2FwYWJpbGl0eS1udW1iZXItMw"]
+    first = _route(m, cap=caps[0])
+    second = _route(m, cap=caps[1])
+    _set_route_last_used(m, first, int(time.time()) - 10 * 86400)
+    third = _route(m, cap=caps[2])
+    assert _wake_route(m, first).status_code == 404
+    assert _wake_route(m, second).status_code == 200
+    assert _wake_route(m, third).status_code == 200
+    assert m._route_summary()["outcomes"].get("evicted") == 1
+
+
+def _set_route_last_used(m, route, when):
+    import sqlite3 as _sqlite3
+    conn = _sqlite3.connect(m.COALESCE_DB)
+    try:
+        conn.execute("UPDATE pushroute SET last_used = ? WHERE rh = ?", (when, m._route_hash(route)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_a_route_nobody_used_expires(relay, monkeypatch):
+    monkeypatch.setenv("PUSH_ROUTE_TTL_DAYS", "30")
+    m = _stub_challenge(relay())
+    route = _route(m)
+    _set_route_last_used(m, route, int(time.time()) - 29 * 86400)
+    assert _wake_route(m, route).status_code == 200, "a wake inside the window keeps the route"
+    _set_route_last_used(m, route, int(time.time()) - 31 * 86400)
+    assert _wake_route(m, route).status_code == 404
+
+
+def test_a_wake_marks_the_route_used(relay):
+    m = _stub_challenge(relay())
+    route = _route(m)
+    long_ago = int(time.time()) - 20 * 86400
+    _set_route_last_used(m, route, long_ago)
+    assert _wake_route(m, route).status_code == 200
+    import sqlite3 as _sqlite3
+    conn = _sqlite3.connect(m.COALESCE_DB)
+    try:
+        (last,) = conn.execute("SELECT last_used FROM pushroute").fetchone()
+    finally:
+        conn.close()
+    assert last > long_ago
+
+
+def test_the_database_holds_no_token_route_or_route_capability(relay):
+    """A database someone walks off with must not wake a device, nor name the route that would."""
+    import sqlite3 as _sqlite3
+
+    m = _stub_challenge(relay())
+    route = _route(m)
+    assert _wake_route(m, route).status_code == 200
+    m.app.test_client().post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_1, "r": route})
+    conn = _sqlite3.connect(m.COALESCE_DB)
+    try:
+        dump = "\n".join(line for line in conn.iterdump())
+    finally:
+        conn.close()
+    assert TOKEN not in dump, "the FCM registration token reached the database"
+    assert route not in dump, "the route id reached the database"
+    assert ROUTE_CAP_1 not in dump, "the route capability reached the database"
+
+
+def test_a_sealed_token_opens_only_under_its_own_route(relay):
+    m = relay()
+    route, other = "ab" * 16, "cd" * 16
+    sealed = m._seal_route_token(route, TOKEN)
+    assert TOKEN not in sealed
+    assert m._open_route_token(route, sealed) == TOKEN
+    assert m._open_route_token(other, sealed) is None
+    tampered = sealed[:-2] + ("AA" if sealed[-2:] != "AA" else "BB")
+    assert m._open_route_token(route, tampered) is None
+    assert m._open_route_token(route, "not base64 at all!") is None
+    assert m._seal_route_token(route, TOKEN) != sealed, "two seals of one token must differ"
+
+
+def test_a_damaged_route_record_wakes_nobody_and_is_dropped(relay):
+    import sqlite3 as _sqlite3
+
+    m = _stub_challenge(relay())
+    route = _route(m)
+    conn = _sqlite3.connect(m.COALESCE_DB)
+    try:
+        conn.execute("UPDATE pushroute SET sealed = ?", (m._seal_route_token("ef" * 16, TOKEN),))
+        conn.commit()
+    finally:
+        conn.close()
+    assert _wake_route(m, route).status_code == 404
+    assert m.sent == []
+    assert m._route_summary()["routes"] == 0
+
+
+def test_a_broken_route_store_is_503_not_a_wake_to_anyone(relay, monkeypatch):
+    m = _stub_challenge(relay())
+    route = _route(m)
+
+    def broken():
+        raise m.sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(m, "_stats_conn", broken)
+    r = m.app.test_client().post("/wake", json={"r": route, "sender": SENDER})
+    assert r.status_code == 503
+    assert m.sent == []
+
+
+def test_neither_route_ids_nor_tokens_reach_the_log(relay, caplog):
+    m = _stub_challenge(relay(enforce="1"))
+    with caplog.at_level("DEBUG"):
+        route = _route(m)
+        _wake_route(m, route)
+        _wake_route(m, "1" * 32)
+        m.app.test_client().post("/route", json={"token": TOKEN, "cap": ROUTE_CAP_1, "r": route})
+        m._send_wake = lambda token, sender="", ttl=0: (False, f"FCM v1 HTTP 404 [UNREGISTERED]: {token} {route}")
+        failed = _wake_route(m, route)
+        m.app.test_client().post("/route/revoke", json={"cap": ROUTE_CAP_1})
+    assert failed.status_code == 410
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert route not in logged, "a route id reached the log"
+    assert TOKEN not in logged, "the token reached the log"
+    assert ROUTE_CAP_1 not in logged
+    assert m._route_hash(route) not in logged and m._th(TOKEN) not in logged
+    assert route not in failed.get_data(as_text=True) and TOKEN not in failed.get_data(as_text=True)
+
+
+def test_health_detail_counts_routes_without_naming_one(relay):
+    m = _stub_challenge(relay())
+    route = _route(m)
+    _wake_route(m, route)
+    _wake(m)
+    body = m.app.test_client().get("/health/detail").get_json()
+    routes = body["routes"]
+    assert routes["routes"] == 1 and routes["devices"] == 1
+    assert routes["outcomes"].get("created") == 1
+    assert body["emission_paths"]["counts"].get("route") == 1
+    assert body["emission_paths"]["token_address_pct"] == 50.0
+    text = m.app.test_client().get("/health/detail").get_data(as_text=True)
+    for secret_value in (route, TOKEN, ROUTE_CAP_1, m._route_hash(route), m._th(TOKEN)):
+        assert secret_value not in text
+    assert "routes" not in m.app.test_client().get("/health").get_data(as_text=True)
+
+
+def test_the_legacy_endpoint_takes_no_route(relay):
+    """No new functionality on the deprecated endpoint: a route there is not a token either."""
+    m = _stub_challenge(relay())
+    route = _route(m)
+    r = m.app.test_client().get(f"/toxfcm/fcm.php?r={route}")
+    assert r.status_code == 400
+    assert m.sent == []
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# KHANDAQ (NOT-03, docs/WAKE.md W10): the lifetime a wake asks the push services for.
+
+def test_a_wake_asks_the_push_services_to_keep_it_only_so_long(relay):
+    m = relay()
+    client, clock = m.app.test_client(), _Clock()
+    assert clock.post(client, {"token": TOKEN, "sender": SENDER, "ttl": 90}).status_code == 200
+    assert clock.post(client, {"token": TOKEN + "x", "sender": SENDER, "preview": PREVIEW, "pid": PID,
+                               "ttl": 90}).status_code == 200
+    assert len(m.sent) == 1 and len(m.sent_previews) == 1
+    assert m.ttls == [90, 90]
+
+
+def test_a_ttl_that_is_not_whole_seconds_in_range_is_none_and_the_wake_still_goes(relay):
+    m = relay(coalesce="0")
+    client, clock = m.app.test_client(), _Clock()
+    for i, ttl in enumerate(["90", 90.5, True, 0, -1, 86401, None, [90]]):
+        r = clock.post(client, {"token": TOKEN + str(i), "sender": SENDER, "ttl": ttl})
+        assert r.status_code == 200, (ttl, r.get_data(as_text=True))
+    r = clock.post(client, {"token": TOKEN + "z", "sender": SENDER})
+    assert r.status_code == 200
+    assert m.ttls == [0] * 9
+    # Its bounds are its own: a second and a day.
+    clock.post(client, {"token": TOKEN + "a", "sender": SENDER, "ttl": 1})
+    clock.post(client, {"token": TOKEN + "b", "sender": SENDER, "ttl": 86400})
+    assert m.ttls[-2:] == [1, 86400]
+
+
+def test_the_ttl_reaches_android_and_apns_and_none_changes_nothing(relay, tmp_path, monkeypatch):
+    m = relay()
+    monkeypatch.setattr(m.time, "time", lambda: 1765700000.5)
+    msg = m._preview_payload(TOKEN, SENDER, PREVIEW, PID, False, 90)["message"]
+    assert msg["android"] == {"priority": "HIGH", "ttl": "90s"}
+    assert msg["apns"]["headers"] == {"apns-priority": "10", "apns-push-type": "alert", "apns-collapse-id": PID,
+                                      "apns-expiration": "1765700090"}
+    repeat = m._preview_payload(TOKEN, SENDER, PREVIEW, PID, True, 90)["message"]
+    assert repeat["android"]["ttl"] == "90s" and repeat["apns"]["headers"]["apns-expiration"] == "1765700090"
+    plain = m._preview_payload(TOKEN, SENDER, PREVIEW, PID, False)["message"]
+    assert plain["android"] == {"priority": "HIGH"} and "apns-expiration" not in plain["apns"]["headers"]
+
+    # The plain wake, over FCM v1.
+    account = tmp_path / "account.json"
+    account.write_text("{}")
+    monkeypatch.setattr(m, "FCM_SERVICE_ACCOUNT_FILE", str(account))
+    posted = []
+    monkeypatch.setattr(m, "_fcm_v1_post", lambda token, payload: (posted.append(payload), (True, "ok"))[1])
+    assert m._send_fcm_v1(TOKEN, SENDER, 90) == (True, "ok")
+    assert m._send_fcm_v1(TOKEN, SENDER) == (True, "ok")
+    timed, untimed = posted[0]["message"], posted[1]["message"]
+    assert timed["android"]["ttl"] == "90s" and timed["android"]["priority"] == "HIGH"
+    assert timed["android"]["notification"] == {"channel_id": "khandaq_fcm_wake", "tag": "khandaq_wake"}
+    assert timed["apns"]["headers"]["apns-expiration"] == "1765700090"
+    assert "ttl" not in untimed["android"] and "apns-expiration" not in untimed["apns"]["headers"]
+
+    # A preview's wake, by the relay's own sender (the module as it comes, without the fixture's fakes).
+    real = importlib.reload(m)
+    monkeypatch.setattr(real.time, "time", lambda: 1765700000.5)
+    monkeypatch.setattr(real, "FCM_SERVICE_ACCOUNT_FILE", str(account))
+    sent = []
+    monkeypatch.setattr(real, "_fcm_v1_post", lambda token, payload: (sent.append(payload), (True, "ok"))[1])
+    assert real._send_preview(TOKEN, SENDER, PREVIEW, PID, False, 90) == (True, "ok")
+    assert sent[0]["message"]["android"]["ttl"] == "90s"
+    assert sent[0]["message"]["apns"]["headers"]["apns-expiration"] == "1765700090"

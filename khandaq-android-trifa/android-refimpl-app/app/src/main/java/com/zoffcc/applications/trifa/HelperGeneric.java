@@ -39,7 +39,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -111,7 +110,7 @@ import java.util.regex.Pattern;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.res.ResourcesCompat;
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AlertDialog;
 import androidx.exifinterface.media.ExifInterface;
 import de.hdodenhof.circleimageview.CircleImageView;
@@ -128,7 +127,6 @@ import static com.zoffcc.applications.trifa.CallingActivity.send_sps_pps_every_x
 import static com.zoffcc.applications.trifa.CallingActivity.set_vdelay_every_x_frames;
 import static com.zoffcc.applications.trifa.CallingActivity.set_vdelay_every_x_frames_current;
 import static com.zoffcc.applications.trifa.Callstate.java_video_encoder_first_frame_in;
-import static com.zoffcc.applications.trifa.HelperFriend.friend_call_push_url;
 import static com.zoffcc.applications.trifa.HelperFriend.get_friend_msgv3_capability;
 import static com.zoffcc.applications.trifa.HelperFriend.main_get_friend;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
@@ -141,7 +139,6 @@ import static com.zoffcc.applications.trifa.HelperMessage.update_single_message;
 import static com.zoffcc.applications.trifa.HelperMsgNotification.change_msg_notification;
 import static com.zoffcc.applications.trifa.MainActivity.DEBUG_USE_LOGFRIEND;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__DB_secrect_key;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__messageview_paging;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__video_call_quality;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__video_cam_resolution;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_MIN_VIDEO_BITRATE;
@@ -149,9 +146,8 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_VIDEO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_BITRATE_3G_CEILING;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_BITRATE_CELLULAR_CEILING;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_BITRATE_WIFI_CEILING;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MAX_BITRATE_HIGH;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MAX_BITRATE_LOW;
-import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MAX_BITRATE_MED;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_CALL_MAX_BITRATE;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_CALL_START_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MIN_BITRATE_HIGH;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MIN_BITRATE_LOW;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MIN_BITRATE_MED;
@@ -204,6 +200,7 @@ import static com.zoffcc.applications.trifa.ToxVars.TOX_CONNECTION.TOX_CONNECTIO
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_CONTROL.TOX_FILE_CONTROL_CANCEL;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_CONTROL.TOX_FILE_CONTROL_RESUME;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_KIND.TOX_FILE_KIND_AVATAR;
+import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_ID_LENGTH;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_HASH_LENGTH;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_MAX_FILETRANSFER_SIZE_MSGV2;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_MESSAGE_TYPE.TOX_MESSAGE_TYPE_HIGH_LEVEL_ACK;
@@ -212,7 +209,6 @@ import static com.zoffcc.applications.trifa.ToxVars.TOX_NOSPAM_SIZE;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_PUBLIC_KEY_SIZE;
 import static com.zoffcc.applications.trifa.TrifaToxService.is_tox_started;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
-import static com.zoffcc.applications.trifa.TrifaToxService.stop_tox_fg_done;
 import static com.zoffcc.applications.trifa.TrifaToxService.trifa_service_thread;
 import static com.zoffcc.applications.trifa.TrifaToxService.vfs;
 
@@ -389,7 +385,8 @@ public class HelperGeneric
                     Log.i(TAG, "clearCache:bg:start");
                     File cacheDir = Glide.getPhotoCacheDir(c);
 
-                    if (cacheDir.isDirectory())
+                    // KHANDAQ (22.12.2026): only a folder of the app's own (DeleteGuard).
+                    if ((cacheDir != null) && cacheDir.isDirectory() && DeleteGuard.allows(c, cacheDir))
                     {
                         for (File child : cacheDir.listFiles())
                         {
@@ -496,49 +493,22 @@ public class HelperGeneric
 
     /**
      * Empties the directory but for the files in kept (paths as FileResume.tempFileKey gives them) and the
-     * directories that hold them. True when it kept a file.
+     * directories that hold them, the folders under it included. True when it kept a file. KHANDAQ (22.12.2026):
+     * through DeleteGuard, which empties only a folder of the app's own and goes through no link; with the name of
+     * the folder still empty ("" + "/" is a root of the disk) nothing goes.
      */
     static boolean vfs_deleteFilesAndFilesSubDirectories_real(String directoryName, Set<String> kept)
     {
-        File directory1 = new File(directoryName);
-        File[] fList1 = directory1.listFiles();
-        boolean kept_one = false;
-
-        for (File file : fList1)
-        {
-            if (file.isFile())
-            {
-                if (kept.contains(FileResume.tempFileKey(file.getAbsolutePath())))
-                {
-                    kept_one = true;
-                }
-                else
-                {
-                    // Log.i(TAG, "VFS:REAL:rm:" + file);
-                    file.delete();
-                }
-            }
-            else if (file.isDirectory())
-            {
-                // Log.i(TAG, "VFS:REAL:rm:D:" + file);
-                if (vfs_deleteFilesAndFilesSubDirectories_real(file.getAbsolutePath(), kept))
-                {
-                    kept_one = true;
-                }
-                else
-                {
-                    file.delete();
-                }
-            }
-        }
-        return kept_one;
+        return DeleteGuard.emptyFolder(null, (directoryName == null) ? null : new File(directoryName),
+                                       file -> kept.contains(FileResume.tempFileKey(file.getAbsolutePath())));
     }
 
     /** As vfs_deleteFilesAndFilesSubDirectories_real, in the encrypted store. True when it kept a file. */
     static boolean vfs_deleteFilesAndFilesSubDirectories_vfs(String directoryName, Set<String> kept)
     {
         boolean kept_one = false;
-        if (MainActivity.VFS_ENCRYPT)
+        // KHANDAQ (22.12.2026): only inside the store's folder of temporary files (DeleteGuard.allowsInStore).
+        if (MainActivity.VFS_ENCRYPT && DeleteGuard.allowsInStore(directoryName))
         {
             Log.i(TAG, "cleanup_temp_dirs:00a");
             info.guardianproject.iocipher.File directory1 = new info.guardianproject.iocipher.File(directoryName);
@@ -709,7 +679,7 @@ public class HelperGeneric
 
         try
         {
-            if (conf_temp.notification_silent)
+            if (ChatMute.isMutedNow(conf_temp.muted_until))
             {
                 do_notification = false;
             }
@@ -781,7 +751,10 @@ public class HelperGeneric
 
         if (do_notification)
         {
-            change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.conference_identifier, conference_name, m.text);
+            // KHANDAQ (sounds, 29.11): with the time it was sent, so that a synced one from long ago comes as history:
+            // no band and no sound in the foreground (docs/SOUNDS.md, rule 1).
+            change_msg_notification(NOTIFICATION_EDIT_ACTION_ADD.value, m.conference_identifier, conference_name, m.text,
+                                    m.sent_timestamp, null);
         }
     }
 
@@ -806,6 +779,11 @@ public class HelperGeneric
             {
                 // ******** friend going offline ********
                 // Log.i(TAG, "friend_connection_status:friend going offline:" + System.currentTimeMillis());
+                if (!from_relay)
+                {
+                    // KHANDAQ (16.12.2026): toxcore ended our avatar transfers to them; their rows go too.
+                    HelperFiletransfer.forget_outgoing_avatar_transfers(f.tox_public_key_string);
+                }
             }
             else
             {
@@ -848,7 +826,7 @@ public class HelperGeneric
                 e.printStackTrace();
             }
 
-            HelperFriend.add_all_friends_clear_wrapper(0);
+            HelperFriend.friend_presence_changed_in_lists();
             // KHANDAQ (0.2.57): this status also follows a relay and TCP <-> UDP, so it only wakes the queue; the
             // friend coming back is MainActivity's, from the friend's own connection.
             HelperFiletransfer.on_friend_connection_available(f.tox_public_key_string, false);
@@ -887,7 +865,7 @@ public class HelperGeneric
                     e.printStackTrace();
                 }
 
-                HelperFriend.add_all_friends_clear_wrapper(0);
+                HelperFriend.friend_presence_changed_in_lists();
             }
             else
             {
@@ -953,23 +931,19 @@ public class HelperGeneric
                                     //Log.i(TAG, "send_avatar_to_friend:filenum=" + filenum + " fname=" +
                                     //           avatar_filename_for_remote);
                                     // save FT to db ---------------
-                                    Filetransfer ft_avatar_outgoing = new Filetransfer();
-                                    ft_avatar_outgoing.tox_public_key_string = HelperFriend.tox_friend_get_public_key__wrapper(
-                                            friend_number_);
-                                    ft_avatar_outgoing.path_name = VFS_PREFIX + VFS_TMP_FILE_DIR + "/" + "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b852";
-                                    ft_avatar_outgoing.file_name = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b851";
-                                    ft_avatar_outgoing.direction = TRIFA_FT_DIRECTION_OUTGOING.value;
-                                    ft_avatar_outgoing.file_number = filenum;
-                                    ft_avatar_outgoing.kind = TOX_FILE_KIND_AVATAR.value;
-                                    ft_avatar_outgoing.filesize = avatar_bytes.capacity();
-                                    long rowid = HelperFiletransfer.insert_into_filetransfer_db(ft_avatar_outgoing);
-                                    ft_avatar_outgoing.id = rowid;
+                                    record_outgoing_avatar_transfer(friend_number_, filenum, avatar_bytes.capacity());
                                 }
                                 else
                                 {
                                     // Log.i(TAG, "send_avatar_to_friend:tox_hash res=" + res);
                                 }
                             }
+                        }
+                        else
+                        {
+                            // KHANDAQ (16.12.2026): no avatar of ours, never set or removed: we say so, as a new one
+                            // is said, at once to the friends online and to each friend who comes online.
+                            send_no_avatar_to_friend(friend_number_);
                         }
                     }
                     else
@@ -985,6 +959,48 @@ public class HelperGeneric
             }
         };
         new_thread.start();
+    }
+
+    /** KHANDAQ (16.12.2026): toxcore's tox_file_send of MainActivity, which a unit test stands in for. */
+    interface AvatarOffer
+    {
+        long send(long friend_number, long kind, long file_size, ByteBuffer file_id, String file_name,
+                  long filename_length);
+    }
+
+    static AvatarOffer avatar_offer = MainActivity::tox_file_send;
+
+    /**
+     * KHANDAQ (16.12.2026): "no avatar" to a friend: an avatar of size 0 (tox.h, TOX_FILE_KIND_AVATAR), which every
+     * client takes as no avatar and cancels (Android del_friend_avatar, iOS avatarData nil, the desktop
+     * friendAvatarRemoved); iOS and the desktop say it so at every connection. Android said nothing, so a removed
+     * avatar stayed with every friend. Its transfer is kept as one of a picture is, so that the cancel, or a chunk of
+     * length 0, ends this transfer and no older row of the same file number.
+     */
+    static void send_no_avatar_to_friend(final long friend_number_)
+    {
+        final long filenum = avatar_offer.send(friend_number_, TOX_FILE_KIND_AVATAR.value, 0,
+                                               ByteBuffer.allocateDirect(TOX_FILE_ID_LENGTH), "", 0);
+        if (filenum < 0)
+        {
+            Log.i(TAG, "send_no_avatar_to_friend: error " + filenum);
+            return;
+        }
+        record_outgoing_avatar_transfer(friend_number_, filenum, 0);
+    }
+
+    /** The row of an avatar of ours under way to a friend, which its control and chunk callbacks find. */
+    private static void record_outgoing_avatar_transfer(final long friend_number_, final long filenum, final long size)
+    {
+        Filetransfer ft_avatar_outgoing = new Filetransfer();
+        ft_avatar_outgoing.tox_public_key_string = HelperFriend.tox_friend_get_public_key__wrapper(friend_number_);
+        ft_avatar_outgoing.path_name = VFS_PREFIX + VFS_TMP_FILE_DIR + "/" + "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b852";
+        ft_avatar_outgoing.file_name = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b851";
+        ft_avatar_outgoing.direction = TRIFA_FT_DIRECTION_OUTGOING.value;
+        ft_avatar_outgoing.file_number = filenum;
+        ft_avatar_outgoing.kind = TOX_FILE_KIND_AVATAR.value;
+        ft_avatar_outgoing.filesize = size;
+        ft_avatar_outgoing.id = HelperFiletransfer.insert_into_filetransfer_db(ft_avatar_outgoing);
     }
 
     public static boolean need_rotate_image_to_exif(Bitmap bitmap, String filename_with_path)
@@ -1129,11 +1145,17 @@ public class HelperGeneric
 
     static void delete_vfs_file(String vfs_path_name, String vfs_file_name)
     {
+        // KHANDAQ (P0, 0.2.112): a stored file is deleted only in its folder.
+        final String path = HelperFiletransfer.stored_path_or_null(vfs_path_name, vfs_file_name, "delete_vfs_file");
+        if (path == null)
+        {
+            return;
+        }
         info.guardianproject.iocipher.File f1 = null;
 
         try
         {
-            f1 = new info.guardianproject.iocipher.File(vfs_path_name + "/" + vfs_file_name);
+            f1 = new info.guardianproject.iocipher.File(path);
 
             if (f1.length() > 0)
             {
@@ -1152,6 +1174,8 @@ public class HelperGeneric
         //       or in chat view (if visible)
         HelperFriend.update_single_friend_in_friendlist_view(
                 main_get_friend(tox_friend_by_public_key__wrapper(friend_pubkey)));
+        // KHANDAQ (inbox #81): a member of our groups behind this contact shows the new photo, or none.
+        AirMemberContacts.forgetContact(friend_pubkey);
     }
 
     static void move_tmp_file_to_real_file(String src_path_name, String src_file_name, String dst_path_name, String dst_file_name)
@@ -1386,14 +1410,20 @@ public class HelperGeneric
 
     static String copy_vfs_file_to_real_file(String src_path_name, String src_file_name, String dst_path_name, String appl)
     {
+        // KHANDAQ (P0, 0.2.112): a stored file is read only in its folder.
+        final String src = HelperFiletransfer.stored_path_or_null(src_path_name, src_file_name,
+                                                                  "copy_vfs_file_to_real_file");
+        if (src == null)
+        {
+            return null;
+        }
         String uniq_temp_filename = null;
 
         try
         {
             if (MainActivity.VFS_ENCRYPT)
             {
-                info.guardianproject.iocipher.File f_real = new info.guardianproject.iocipher.File(
-                        src_path_name + "/" + src_file_name);
+                info.guardianproject.iocipher.File f_real = new info.guardianproject.iocipher.File(src);
                 uniq_temp_filename = get_uniq_tmp_filename(f_real.getAbsolutePath(), f_real.length()) + appl;
                 //Log.i(TAG,
                 //      "copy_vfs_file_to_real_file:" + src_path_name + "/" + src_file_name + " -> " + dst_path_name +
@@ -1401,8 +1431,6 @@ public class HelperGeneric
                 File f2 = new File(dst_path_name + "/" + uniq_temp_filename);
                 File dst_dir = new File(dst_path_name + "/");
                 dst_dir.mkdirs();
-                info.guardianproject.iocipher.FileInputStream is = null;
-                java.io.FileOutputStream os = null;
 
                 if (!f_real.exists())
                 {
@@ -1411,22 +1439,13 @@ public class HelperGeneric
                     return null;
                 }
 
-                try
+                // KHANDAQ (task 14): whole or not at all. A copy cut short by a full storage kept this name, and the
+                // caches of a video's frame and of its player took the half file for good (WholeFileCopy).
+                if (!WholeFileCopy.copy(new info.guardianproject.iocipher.FileInputStream(f_real), f2,
+                                        f_real.length()))
                 {
-                    is = new info.guardianproject.iocipher.FileInputStream(f_real);
-                    os = new java.io.FileOutputStream(f2);
-                    byte[] buffer = new byte[8192];
-                    int length;
-
-                    while ((length = is.read(buffer)) > 0)
-                    {
-                        os.write(buffer, 0, length);
-                    }
-                }
-                finally
-                {
-                    is.close();
-                    os.close();
+                    Log.i(TAG, "copy_vfs_file_to_real_file:not whole");
+                    return null;
                 }
             }
         }
@@ -1434,6 +1453,7 @@ public class HelperGeneric
         {
             Log.i(TAG, "copy_vfs_file_to_real_file:EE:"); // + e.getMessage());
             // e.printStackTrace();
+            return null;
         }
 
         return uniq_temp_filename;
@@ -1511,33 +1531,22 @@ public class HelperGeneric
         return new info.guardianproject.iocipher.File(path + src_file_name);
     }
 
-    private static void copy_vfs_file_to_output_stream(info.guardianproject.iocipher.File vfs_file, OutputStream os)
-            throws IOException
+    private static void copy_export_stream_to_output_stream(InputStream is, OutputStream os) throws IOException
     {
-        info.guardianproject.iocipher.FileInputStream is = null;
-        try
+        byte[] buffer = new byte[8192];
+        int length;
+        while ((length = is.read(buffer)) > 0)
         {
-            is = new info.guardianproject.iocipher.FileInputStream(vfs_file);
-            byte[] buffer = new byte[8192];
-            int length;
-            while ((length = is.read(buffer)) > 0)
-            {
-                os.write(buffer, 0, length);
-            }
-            os.flush();
+            os.write(buffer, 0, length);
         }
-        finally
-        {
-            if (is != null)
-            {
-                is.close();
-            }
-        }
+        os.flush();
     }
 
-    private static String guess_mime_type_for_export(String file_name)
+    private static String guess_mime_type_for_export(String raw_file_name)
     {
-        if ((file_name == null) || (file_name.isEmpty()))
+        // KHANDAQ (docs/NAMES.md §8): the type of the name as it is shown.
+        final String file_name = NameRules.sanitizeDisplayText(raw_file_name);
+        if (file_name.isEmpty())
         {
             return "application/octet-stream";
         }
@@ -1574,7 +1583,8 @@ public class HelperGeneric
             return "khandaq_export_" + System.currentTimeMillis();
         }
 
-        String safe = file_name.trim().replaceAll("[\\\\/:*?\"<>|]", "_");
+        // KHANDAQ (docs/NAMES.md §8): the name saved is the display-safe one.
+        String safe = NameRules.sanitizeDisplayText(file_name).replaceAll("[\\\\/:*?\"<>|]", "_");
         if (safe.isEmpty())
         {
             safe = "khandaq_export_" + System.currentTimeMillis();
@@ -1695,31 +1705,9 @@ public class HelperGeneric
                 Log.i(TAG, "export_vfs_file_to_public_storage:missing:" + vfs_file.getAbsolutePath());
                 return null;
             }
-
-            String display_name;
-            if ((preferred_display_name != null) && (!preferred_display_name.trim().isEmpty()))
+            try (InputStream in = new info.guardianproject.iocipher.FileInputStream(vfs_file))
             {
-                display_name = export_display_name_from_message_text(preferred_display_name, src_file_name);
-            }
-            else
-            {
-                display_name = unique_export_display_name(src_file_name);
-            }
-            display_name = copy_export_extension_from_filename(display_name, src_file_name);
-            String mime_type = guess_mime_type_for_export(display_name);
-            display_name = ensure_export_extension(display_name, mime_type);
-            mime_type = guess_mime_type_for_export(display_name);
-            final boolean is_image = mime_type.startsWith("image/");
-            final boolean is_video = mime_type.startsWith("video/");
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-            {
-                return export_vfs_file_via_mediastore_q(context, vfs_file, display_name, mime_type, is_image, is_video);
-            }
-            else
-            {
-                return export_vfs_file_via_legacy_public_dir(context, vfs_file, display_name, mime_type, is_image,
-                        is_video);
+                return export_stream_to_public_storage(context, in, src_file_name, preferred_display_name);
             }
         }
         catch (Exception e)
@@ -1730,14 +1718,50 @@ public class HelperGeneric
         }
     }
 
+    /**
+     * KHANDAQ (task 14, 03.12.2026): the bytes of {@code in} into public storage visible in Gallery / Downloads, named
+     * as a file of the chat is (by its message's text, else {@code src_file_name}): what a file of theirs from the
+     * encrypted store and one of ours (OwnFileExport) go through alike. Worker thread; {@code in} stays the caller's.
+     * @return human-readable location, e.g. "Pictures/Khandaq/photo.jpg", or null on failure
+     */
+    static String export_stream_to_public_storage(Context context, InputStream in, String src_file_name,
+                                                  String preferred_display_name) throws IOException
+    {
+        String display_name;
+        if ((preferred_display_name != null) && (!preferred_display_name.trim().isEmpty()))
+        {
+            display_name = export_display_name_from_message_text(preferred_display_name, src_file_name);
+        }
+        else
+        {
+            display_name = unique_export_display_name(src_file_name);
+        }
+        display_name = copy_export_extension_from_filename(display_name, src_file_name);
+        String mime_type = guess_mime_type_for_export(display_name);
+        display_name = ensure_export_extension(display_name, mime_type);
+        mime_type = guess_mime_type_for_export(display_name);
+        final boolean is_image = mime_type.startsWith("image/");
+        final boolean is_video = mime_type.startsWith("video/");
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        {
+            return export_stream_via_mediastore_q(context, in, display_name, mime_type, is_image, is_video);
+        }
+        else
+        {
+            return export_stream_via_legacy_public_dir(context, in, display_name, mime_type, is_image, is_video);
+        }
+    }
+
     static String export_display_name_for_message(String message_text, String fallback_file_name)
     {
         return export_display_name_from_message_text(message_text, fallback_file_name);
     }
 
-    private static String export_vfs_file_via_mediastore_q(Context context,
-                                                           info.guardianproject.iocipher.File vfs_file,
-                                                           String display_name,
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private static String export_stream_via_mediastore_q(Context context,
+                                                         InputStream in,
+                                                         String display_name,
                                                            String mime_type,
                                                            boolean is_image,
                                                            boolean is_video) throws IOException
@@ -1782,7 +1806,7 @@ public class HelperGeneric
                 context.getContentResolver().delete(item_uri, null, null);
                 return null;
             }
-            copy_vfs_file_to_output_stream(vfs_file, os);
+            copy_export_stream_to_output_stream(in, os);
         }
         catch (Exception e)
         {
@@ -1804,9 +1828,9 @@ public class HelperGeneric
         return relative_path + "/" + display_name;
     }
 
-    private static String export_vfs_file_via_legacy_public_dir(Context context,
-                                                                info.guardianproject.iocipher.File vfs_file,
-                                                                String display_name,
+    private static String export_stream_via_legacy_public_dir(Context context,
+                                                              InputStream in,
+                                                              String display_name,
                                                                 String mime_type,
                                                                 boolean is_image,
                                                                 boolean is_video) throws IOException
@@ -1846,7 +1870,7 @@ public class HelperGeneric
         try
         {
             os = new FileOutputStream(dest);
-            copy_vfs_file_to_output_stream(vfs_file, os);
+            copy_export_stream_to_output_stream(in, os);
         }
         finally
         {
@@ -2034,6 +2058,12 @@ public class HelperGeneric
     static Bitmap get_friend_notification_large_icon(Context context, String friend_pubkey)
     {
         final int sizePx = (int) dp2px(48);
+        // KHANDAQ (docs/GROUP-PHOTO.md rule 36): a group's notification shows its photo.
+        final Bitmap groupPhoto = GroupPhotos.largeIcon(friend_pubkey, sizePx);
+        if (groupPhoto != null)
+        {
+            return groupPhoto;
+        }
         if (friend_pubkey != null && HelperFriend.friendlist_has_avatar_for_pubkey(friend_pubkey))
         {
             final String vfsPath = get_vfs_image_filename_friend_avatar(friend_pubkey);
@@ -2293,37 +2323,6 @@ public class HelperGeneric
     }
 
     /**
-     * This method converts dp unit to equivalent pixels, depending on device density.
-     *
-     * @param dp A value in dp (density independent pixels) unit. Which we need to convert into pixels
-     * @return A float value to represent px equivalent to dp depending on device density
-     */
-    public static void apply_chat_input_typography(android.widget.TextView textView)
-    {
-        if (textView == null)
-        {
-            return;
-        }
-        try
-        {
-            Typeface typeface = ResourcesCompat.getFont(textView.getContext(), R.font.khandaq_chat);
-            if (typeface != null)
-            {
-                textView.setTypeface(typeface);
-            }
-            else
-            {
-                textView.setTypeface(Typeface.SANS_SERIF, Typeface.NORMAL);
-            }
-        }
-        catch (Exception ignored)
-        {
-            textView.setTypeface(Typeface.SANS_SERIF, Typeface.NORMAL);
-        }
-        textView.setLineSpacing(0, TRIFAGlobals.MESSAGE_LINE_SPACING_MULTIPLIER);
-    }
-
-    /**
      * Style the chat compose field without overriding its typeface.
      * Custom fonts on {@link com.vanniktech.emoji.EmojiEditText} break keyboard text after emoji insertion.
      */
@@ -2473,19 +2472,6 @@ public class HelperGeneric
         }
     }
 
-    public static int getVideoMaxBitrateForQuality(int quality)
-    {
-        if (quality == 2)
-        {
-            return VIDEO_ENCODER_MAX_BITRATE_HIGH;
-        }
-        if (quality == 1)
-        {
-            return VIDEO_ENCODER_MAX_BITRATE_MED;
-        }
-        return VIDEO_ENCODER_MAX_BITRATE_LOW;
-    }
-
     public static int getVideoMinBitrateForQuality(int quality)
     {
         if (quality == 2)
@@ -2540,27 +2526,23 @@ public class HelperGeneric
         return Math.min(bitrate, VIDEO_BITRATE_CELLULAR_CEILING);
     }
 
-    public static int computeVideoBitrateForSettings(int quality, int camResolution, Context ctx)
+    /** KHANDAQ (calls, VI1): the rate a call's video starts at, 600 kbit/s, or the network's ceiling below it. */
+    public static int videoStartBitrate(Context ctx)
     {
-        int bitrate = getVideoMaxBitrateForQuality(quality);
-        if (camResolution == 2 && quality < 2)
-        {
-            bitrate = Math.min((bitrate * 3) / 2, VIDEO_ENCODER_MAX_BITRATE_HIGH);
-        }
-        else if (camResolution == 1 && quality == 0)
-        {
-            bitrate = Math.min((bitrate * 4) / 3, VIDEO_ENCODER_MAX_BITRATE_MED);
-        }
-        if (ctx != null)
-        {
-            bitrate = applyNetworkVideoBitrateCap(ctx, bitrate);
-        }
-        return Math.max(bitrate, GLOBAL_MIN_VIDEO_BITRATE);
+        return Math.max(ctx != null ? applyNetworkVideoBitrateCap(ctx, VIDEO_CALL_START_BITRATE)
+                                    : VIDEO_CALL_START_BITRATE, GLOBAL_MIN_VIDEO_BITRATE);
+    }
+
+    /** KHANDAQ (calls, F3): the most the encoder climbs to, 1200 kbit/s, or the network's ceiling below it. */
+    public static int videoMaxBitrate(Context ctx)
+    {
+        return Math.max(ctx != null ? applyNetworkVideoBitrateCap(ctx, VIDEO_CALL_MAX_BITRATE)
+                                    : VIDEO_CALL_MAX_BITRATE, GLOBAL_MIN_VIDEO_BITRATE);
     }
 
     public static void applyGlobalVideoBitrateFromPrefs(Context ctx)
     {
-        GLOBAL_VIDEO_BITRATE = computeVideoBitrateForSettings(PREF__video_call_quality, PREF__video_cam_resolution, ctx);
+        GLOBAL_VIDEO_BITRATE = videoStartBitrate(ctx);
         if (Callstate.state != 0)
         {
             Callstate.video_bitrate = GLOBAL_VIDEO_BITRATE;
@@ -2578,6 +2560,12 @@ public class HelperGeneric
         try
         {
             applyGlobalVideoBitrateFromPrefs(context_s);
+            // KHANDAQ (task 33): the rate waits for the camera while it is off (AirCallStage.givesVideoRate): toxav
+            // given one then, even 0, would tell the other side we send video.
+            if (!AirCallStage.givesVideoRate(!Callstate.audio_call))
+            {
+                return;
+            }
             long fn = tox_friend_by_public_key__wrapper(Callstate.friend_pubkey);
             if (fn >= 0)
             {
@@ -2596,8 +2584,7 @@ public class HelperGeneric
         {
             return;
         }
-        int qualityMax = computeVideoBitrateForSettings(PREF__video_call_quality, PREF__video_cam_resolution,
-                                                          context_s);
+        int qualityMax = videoMaxBitrate(context_s);
         int qualityMin = getVideoMinBitrateForQuality(PREF__video_call_quality);
         long target = suggestedVideoBitrate;
         target = Math.min(target, qualityMax);
@@ -2620,6 +2607,11 @@ public class HelperGeneric
         }
 
         Callstate.video_bitrate = target;
+        // KHANDAQ (task 33): kept for the camera, given to toxav only while it is on (AirCallStage.givesVideoRate).
+        if (!AirCallStage.givesVideoRate(!Callstate.audio_call))
+        {
+            return;
+        }
         try
         {
             long fn = tox_friend_by_public_key__wrapper(Callstate.friend_pubkey);
@@ -2814,7 +2806,8 @@ public class HelperGeneric
             buf.get(byte_buf);
 
             int start_index = 0;
-            int end_index = max_bytes_output - 1;
+            // KHANDAQ (docs/NAMES.md §9): exclusive; it was max - 1, which dropped the last byte of a full field.
+            int end_index = max_bytes_output;
             for(int j=0;j<max_bytes_output;j++)
             {
                 if (byte_buf[j] == 0)
@@ -2839,6 +2832,11 @@ public class HelperGeneric
                 }
             }
 
+            if (start_index >= end_index)
+            {
+                // A field of NULs only: nothing in it.
+                return default_str;
+            }
             byte[] byte_buf_stripped = Arrays.copyOfRange(byte_buf, start_index,end_index);
             ret = new String(byte_buf_stripped, StandardCharsets.UTF_8);
         }
@@ -2847,6 +2845,24 @@ public class HelperGeneric
             e.printStackTrace();
         }
         return ret;
+    }
+
+    /**
+     * KHANDAQ (docs/NAMES.md §9): the name field of a packet (the 25 bytes of a history entry): the whole field read,
+     * up to its first NUL (the padding), as UTF-8; a character the sender cut leaves U+FFFD, which cleaning drops.
+     * Kept as it arrived; shown cleaned. "" for a field that starts with NUL.
+     */
+    static String name_field_from_bytes(final ByteBuffer buf, final int field_bytes)
+    {
+        final byte[] field = new byte[field_bytes];
+        buf.rewind();
+        buf.get(field);
+        int end = 0;
+        while (end < field.length && field[end] != 0)
+        {
+            end++;
+        }
+        return NameRules.decodeWire(Arrays.copyOf(field, end));
     }
 
     public static String fourbytes_of_long_to_hex(final long in)
@@ -3202,7 +3218,9 @@ public class HelperGeneric
 
         try
         {
-            return MainActivity.df_time_only.format(new Date(timestamp_in_millis));
+            // KHANDAQ (X-9, docs/MESSAGE-TIME-AND-EDITS.md 2): the system's clock in the app language's pattern, never
+            // the seconds: the bubble, the tray, the line under the menu agree (it was HH:mm whatever the system said).
+            return MessageClock.timeOfDay(MainActivity.context_s, timestamp_in_millis);
         }
         catch (Exception e)
         {
@@ -3225,15 +3243,16 @@ public class HelperGeneric
      * The time an entry of a group shows: ours when we sent it, a member's when it reached us. A message a member
      * synced to us later was written before it reached us, and the transcript already places it by the time it was
      * sent (orderBySent_timestampAsc): it shows that time, not its arrival ("04:44" on a line written at 04:42 among
-     * its neighbours, QA live 0.2.61).
+     * its neighbours, QA live 0.2.61). KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md 2.4): never after it came
+     * here (MessageClock.shownMs), the moment the row of the list and the head of a reply say too. KHANDAQ (GRP-24): a
+     * member's file by the time its packets say it was sent, as its row keeps it (MessageClock.saysItsTime).
+     * KHANDAQ (MSG-35): a member's text that waited by when it was written, as its author's 02 69 says
+     * (MessageClock.saidMs, GroupWrittenTime).
      */
     static long group_message_time_ms(final com.zoffcc.applications.sorm.GroupMessage m, final boolean outgoing)
     {
-        if (outgoing || (m.was_synced && m.sent_timestamp > 0))
-        {
-            return m.sent_timestamp > 0 ? m.sent_timestamp : m.rcvd_timestamp;
-        }
-        return m.rcvd_timestamp > 0 ? m.rcvd_timestamp : m.sent_timestamp;
+        return MessageClock.shownMs(outgoing, MessageClock.saysItsTime(m), MessageClock.saidMs(m),
+                                    m.rcvd_timestamp);
     }
 
     static String format_chat_message_time(final com.zoffcc.applications.sorm.Message m, final boolean outgoing)
@@ -3243,17 +3262,9 @@ public class HelperGeneric
             return "";
         }
 
-        long ts;
-        if (outgoing)
-        {
-            ts = m.sent_timestamp > 0 ? m.sent_timestamp : m.rcvd_timestamp;
-        }
-        else
-        {
-            ts = m.rcvd_timestamp > 0 ? m.rcvd_timestamp : m.sent_timestamp;
-        }
-
-        return short_time_format(ts);
+        // KHANDAQ (inbox #198, docs/MESSAGE-TIME-AND-EDITS.md 2.4): a text of the person says when they sent it, as its
+        // trailer says, never after it came: it said when it came, and the list and iOS said another time.
+        return short_time_format(MessageClock.shownMs(outgoing, m.sent_timestamp, m.rcvd_timestamp));
     }
 
     static String seconds_time_format_or_empty(long time_in_seconds)
@@ -3799,6 +3810,13 @@ public class HelperGeneric
 
     public static boolean tox_friend_resend_msgv3_wrapper(Message m)
     {
+        // KHANDAQ (UX-1, NET-01): nothing goes, and no attempt is spent, while our own node is not online
+        // (head-and-field, "Our own node is off or connecting"): toxcore keeps a friend's link for a while after the
+        // network goes, and took the text again for nobody. Its resend comes once our node is back.
+        if (!HelperGroup.own_node_online_now())
+        {
+            return false;
+        }
         if (m.msg_idv3_hash == null)
         {
             m.resend_count++;
@@ -3813,6 +3831,8 @@ public class HelperGeneric
             return false;
         }
         final long friendnum = tox_friend_by_public_key__wrapper(m.tox_friendpubkey);
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 2): its end, as kept, before every resend.
+        AutoDeleteFriend.beforeText(friendnum, m.tox_friendpubkey, m.msg_idv3_hash, m.sent_timestamp / 1000, m.id);
         long res;
         if (MessageChunker.needsChunks(m.text))
         {
@@ -3859,7 +3879,14 @@ public class HelperGeneric
      * KHANDAQ (0.2.56): may_wake says whether a friend who is offline gets a wake push for this message.
      * Only the last part of a long text asks for one (MessageSplitter.partWakes).
      */
-    public static MainActivity.send_message_result tox_friend_send_message_wrapper(final String friend_pubkey, int a_TOX_MESSAGE_TYPE, @NonNull String message, long timestamp_unixtime_seconds, final boolean may_wake)
+    // KHANDAQ (owner task 4): preset_msgv3_id, when 32 bytes of hex, is the message's msgV3 id instead of a new
+    // one: an album's caption with its tag (MediaAlbum), now and at every resend.
+    // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 2; the audit of MSG-34, 2f): row_id, the row that waited
+    // (resend_unsent_text_messages and the retries): the end that goes before it is its row's, as kept, never the
+    // timer held now; -1 for a new text, written now under the timer held now (the overload below).
+    public static MainActivity.send_message_result tox_friend_send_message_wrapper(
+            final String friend_pubkey, int a_TOX_MESSAGE_TYPE, @NonNull String message,
+            long timestamp_unixtime_seconds, final boolean may_wake, final String preset_msgv3_id, final long row_id)
     {
         // Log.d(TAG, "tox_friend_send_message_wrapper:" + friend_pubkey);
         long friendnum_to_use = tox_friend_by_public_key__wrapper(friend_pubkey);
@@ -3892,12 +3919,28 @@ public class HelperGeneric
         {
             final MainActivity.send_message_result result = new MainActivity.send_message_result();
             final ByteBuffer hash_bytes = ByteBuffer.allocateDirect(TOX_HASH_LENGTH);
-            MainActivity.tox_messagev3_get_new_message_id(hash_bytes);
+            new_msgv3_id(hash_bytes, preset_msgv3_id);
             result.msg_num = 1;
             result.msg_v2 = false;
             result.msg_hash_hex = "";
             result.msg_hash_v3_hex = bytebuffer_to_hexstring(hash_bytes, true);
             result.raw_message_buf_hex = "";
+            return result;
+        }
+
+        // KHANDAQ (UX-1, NET-01): our own node first (head-and-field, "Our own node is off or connecting": Send lets
+        // nothing go). toxcore keeps a friend's link for up to 32 s after the network goes, and took the text with a
+        // message id into a connection that was gone: it showed as sent under "No network". It waits as one to a
+        // friend who is offline does (-3: no message id, the wake as then), and goes once our node is back
+        // (MessageDeliveryWatchdog.tick), as on iOS and the desktop.
+        if (!HelperGroup.own_node_online_now())
+        {
+            final MainActivity.send_message_result result = new MainActivity.send_message_result();
+            result.msg_v2 = false;
+            result.msg_hash_hex = "";
+            result.msg_hash_v3_hex = "";
+            result.raw_message_buf_hex = "";
+            result.msg_num = -3L;
             return result;
         }
 
@@ -3942,7 +3985,10 @@ public class HelperGeneric
             // (delivered) and drops a resent copy. A failed send keeps no hash, as an offline one: the row
             // waits as unsent (message_id -1) and goes out whole again.
             final ByteBuffer hash_bytes = ByteBuffer.allocateDirect(TOX_HASH_LENGTH);
-            MainActivity.tox_messagev3_get_new_message_id(hash_bytes);
+            new_msgv3_id(hash_bytes, preset_msgv3_id);
+            // KHANDAQ (task 31): its end goes before its parts, as before a whole text.
+            AutoDeleteFriend.beforeText(friendnum_to_use, friend_pubkey, bytebuffer_to_hexstring(hash_bytes, true),
+                                        timestamp_unixtime_seconds, row_id);
             final boolean sent = MessageChunker.sendChunked(friendnum_to_use, message,
                                                             bytebuffer_to_bytearray(hash_bytes),
                                                             timestamp_unixtime_seconds);
@@ -3996,7 +4042,8 @@ public class HelperGeneric
 
                 if (need_call_push_url)
                 {
-                    friend_call_push_url(f.tox_public_key_string, System.currentTimeMillis());
+                    // KHANDAQ (NOT-03, docs/WAKE.md section 3): a text waits: the plan wakes them when it should.
+                    WakeService.get().poke();
                 }
 
                 return result;
@@ -4004,7 +4051,11 @@ public class HelperGeneric
 
             // TRIfA msgV3 peers
             ByteBuffer hash_bytes = ByteBuffer.allocateDirect(TOX_HASH_LENGTH);
-            MainActivity.tox_messagev3_get_new_message_id(hash_bytes);
+            new_msgv3_id(hash_bytes, preset_msgv3_id);
+            // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 2): its end under the chat's timer goes right
+            // before it, on the same connection.
+            AutoDeleteFriend.beforeText(friendnum_to_use, friend_pubkey, bytebuffer_to_hexstring(hash_bytes, true),
+                                        timestamp_unixtime_seconds, row_id);
             long res = MainActivity.tox_messagev3_friend_send_message(friendnum_to_use, a_TOX_MESSAGE_TYPE, message,
                                                                       hash_bytes, timestamp_unixtime_seconds);
 
@@ -4013,14 +4064,9 @@ public class HelperGeneric
 
             if (need_call_push_url)
             {
-                // KHANDAQ (0.2.64): this wake goes before the caller writes the message's row, so its preview is
-                // made from the text and its msgV3 hash here. The caller's own wake for the row then carries the
-                // same event id, and the relay sends the friend one push for the two (docs/PUSH_PREVIEWS.md).
-                final String wake_pubkey = f.tox_public_key_string;
-                final String wake_hash = result.msg_hash_v3_hex;
-                friend_call_push_url(wake_pubkey, System.currentTimeMillis(),
-                                     () -> PushPreviewSender.forSentText(wake_pubkey, message, wake_hash,
-                                                                         timestamp_unixtime_seconds));
+                // KHANDAQ (NOT-03, docs/WAKE.md section 3): a text waits: the plan wakes them when it should, a poke's
+                // moment after this, once its row is written, with the preview of the newest text that waits.
+                WakeService.get().poke();
             }
 
             return result;
@@ -4059,7 +4105,8 @@ public class HelperGeneric
                                                         raw_message_length_int);
                 if (need_call_push_url)
                 {
-                    friend_call_push_url(f.tox_public_key_string, System.currentTimeMillis());
+                    // KHANDAQ (NOT-03, docs/WAKE.md section 3): a text waits: the plan wakes them when it should.
+                    WakeService.get().poke();
                 }
                 return result;
             }
@@ -4079,11 +4126,41 @@ public class HelperGeneric
                 result.raw_message_buf_hex = "";
                 if (need_call_push_url)
                 {
-                    friend_call_push_url(f.tox_public_key_string, System.currentTimeMillis());
+                    // KHANDAQ (NOT-03, docs/WAKE.md section 3): a text waits: the plan wakes them when it should.
+                    WakeService.get().poke();
                 }
                 return result;
             }
         }
+    }
+
+    /** As above, for a new text: no row of its own yet (task 31: its end is the timer held now). */
+    public static MainActivity.send_message_result tox_friend_send_message_wrapper(final String friend_pubkey, int a_TOX_MESSAGE_TYPE, @NonNull String message, long timestamp_unixtime_seconds, final boolean may_wake, final String preset_msgv3_id)
+    {
+        return tox_friend_send_message_wrapper(friend_pubkey, a_TOX_MESSAGE_TYPE, message, timestamp_unixtime_seconds,
+                                               may_wake, preset_msgv3_id, -1L);
+    }
+
+    /** As above, with a new msgV3 id. */
+    public static MainActivity.send_message_result tox_friend_send_message_wrapper(final String friend_pubkey, int a_TOX_MESSAGE_TYPE, @NonNull String message, long timestamp_unixtime_seconds, final boolean may_wake)
+    {
+        return tox_friend_send_message_wrapper(friend_pubkey, a_TOX_MESSAGE_TYPE, message, timestamp_unixtime_seconds,
+                                               may_wake, null);
+    }
+
+    /** KHANDAQ (owner task 4): fills a msgV3 id: the preset one when it is 32 bytes of hex, else a new one. */
+    static void new_msgv3_id(final ByteBuffer hash_bytes, final String preset_msgv3_id)
+    {
+        final byte[] preset = MediaAlbum.unhex(preset_msgv3_id);
+        if ((preset != null) && (preset.length == TOX_HASH_LENGTH))
+        {
+            for (int i = 0; i < preset.length; i++)
+            {
+                hash_bytes.put(i, preset[i]);
+            }
+            return;
+        }
+        MainActivity.tox_messagev3_get_new_message_id(hash_bytes);
     }
 
     /** A message of its own: a friend who is offline gets a wake push for it. */
@@ -4102,6 +4179,15 @@ public class HelperGeneric
         // Log.i(TAG, "generated NOSPAM=" + new_nospam);
         MainActivity.tox_self_set_nospam(new_nospam);
         update_savedata_file_wrapper(); // set new random nospam
+        // KHANDAQ (29.11.2026): the ID kept since the start holds the old antispam, and New contact shows and copies
+        // ours from it. The contacts online now get the new ID at once (161, DESIGN-contact-ids.md), the others
+        // when they come online.
+        final String new_toxid = MainActivity.get_my_toxid();
+        if (new_toxid != null)
+        {
+            TRIFAGlobals.global_my_toxid = new_toxid;
+        }
+        ContactIds.antispamChanged();
 
         try
         {
@@ -4239,7 +4325,8 @@ public class HelperGeneric
                 }
                 if (MainActivity.message_list_fragment != null)
                 {
-                    MainActivity.message_list_fragment.update_all_messages(false, false, PREF__messageview_paging);
+                    // KHANDAQ (ANR, 16.12.2026): the log and its "new" flags on the load's worker (read_front).
+                    MainActivity.message_list_fragment.update_all_messages_async(false, false, true);
                 }
             }
             catch (Exception e)
@@ -4388,7 +4475,8 @@ public class HelperGeneric
             // m.tox_friendnum = friend_number;
             m.tox_friendpubkey = HelperFriend.tox_friend_get_public_key__wrapper(friend_number);
             m.direction = 0; // msg received
-            m.TOX_MESSAGE_TYPE = 0;
+            // KHANDAQ (PRF-02): a "/me" line keeps its type, so that a backup carries it (ToxVars.TOX_MESSAGE_TYPE.kept).
+            m.TOX_MESSAGE_TYPE = ToxVars.TOX_MESSAGE_TYPE.kept(tox_message_type);
             m.read = false;
             m.TRIFA_MESSAGE_TYPE = TRIFA_MSG_TYPE_TEXT.value;
             m.rcvd_timestamp = System.currentTimeMillis();
@@ -4412,6 +4500,11 @@ public class HelperGeneric
                 Log.w(TAG, "friend_message:skip invalid pubkey friend=" + friend_number);
                 return;
             }
+
+            // KHANDAQ (16.12.2026, docs/MESSAGE-TIME-AND-EDITS.md 2.4.3): a text that came live stands where it came,
+            // under the photo it is the caption of; its row still says its second. Nothing is read from the log for
+            // it (DirectTextPlace).
+            DirectTextPlace.INCOMING.place(m, message_timestamp);
 
             long db_result = -1;
 
@@ -4452,23 +4545,13 @@ public class HelperGeneric
                 // HelperFriend.update_single_friend_in_friendlist_view(f);
                 HelperFriend.add_all_friends_clear_wrapper(0);
 
-                if (f.notification_silent)
+                if (ChatMute.isMutedNow(f.muted_until))
                 {
                     do_notification = false;
                 }
 
-                if (f.alias_name == null)
-                {
-                    friendname = f.name;
-                }
-                else if (f.alias_name.length() < 1)
-                {
-                    friendname = f.name;
-                }
-                else
-                {
-                    friendname = f.alias_name;
-                }
+                // KHANDAQ (docs/NAMES.md §5): alias, else name, cleaned.
+                friendname = HelperFriend.friend_shown_name(f);
             }
             catch (Exception e)
             {
@@ -4574,24 +4657,32 @@ public class HelperGeneric
             m.sent_push = 0;
             // Log.i(TAG, "TOX_FILE_KIND_MESSAGEV2_SEND:" + long_date_time_format(m.rcvd_timestamp));
 
+            final long db_result;
             if (MainActivity.message_list_activity != null)
             {
                 if (MainActivity.message_list_activity.get_current_friendnum() == friend_number)
                 {
-                    HelperMessage.insert_into_message_db(m, true);
+                    db_result = HelperMessage.insert_into_message_db(m, true);
                 }
                 else
                 {
-                    HelperMessage.insert_into_message_db(m, false);
+                    db_result = HelperMessage.insert_into_message_db(m, false);
                 }
             }
             else
             {
-                HelperMessage.insert_into_message_db(m, false);
+                db_result = HelperMessage.insert_into_message_db(m, false);
             }
 
             HelperFriend.send_friend_msg_receipt_v2_wrapper(friend_number, msg_type, msg_id_buffer,
                                                             (pin_timestamp / 1000));
+            // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 4; the audit of MSG-34, 2m): a text that was not
+            // stored (one that came after its end, one deleted here) has its receipt, as on the msgV3 path, and
+            // nothing tells of it.
+            if (db_result == -1)
+            {
+                return;
+            }
             String friendname = null;
             try
             {
@@ -4600,23 +4691,13 @@ public class HelperGeneric
                 // HelperFriend.update_single_friend_in_friendlist_view(f);
                 HelperFriend.add_all_friends_clear_wrapper(0);
 
-                if (f.notification_silent)
+                if (ChatMute.isMutedNow(f.muted_until))
                 {
                     do_notification = false;
                 }
 
-                if (f.alias_name == null)
-                {
-                    friendname = f.name;
-                }
-                else if (f.alias_name.length() < 1)
-                {
-                    friendname = f.name;
-                }
-                else
-                {
-                    friendname = f.alias_name;
-                }
+                // KHANDAQ (docs/NAMES.md §5): alias, else name, cleaned.
+                friendname = HelperFriend.friend_shown_name(f);
             }
             catch (Exception e)
             {
@@ -4719,20 +4800,21 @@ public class HelperGeneric
             Log.i(TAG,
                   "receive_incoming_message:TOX_FILE_KIND_MESSAGEV2_SEND:" + long_date_time_format(m.rcvd_timestamp));
 
+            final long db_result;
             if (MainActivity.message_list_activity != null)
             {
                 if (MainActivity.message_list_activity.get_current_friendnum() == friend_number_real_sender)
                 {
-                    HelperMessage.insert_into_message_db(m, true);
+                    db_result = HelperMessage.insert_into_message_db(m, true);
                 }
                 else
                 {
-                    HelperMessage.insert_into_message_db(m, false);
+                    db_result = HelperMessage.insert_into_message_db(m, false);
                 }
             }
             else
             {
-                HelperMessage.insert_into_message_db(m, false);
+                db_result = HelperMessage.insert_into_message_db(m, false);
             }
 
             // send message receipt v2 to the relay
@@ -4740,6 +4822,11 @@ public class HelperGeneric
             //           msg_id_as_hex_string);
             HelperFriend.send_friend_msg_receipt_v2_wrapper(friend_number_real_sender, msg_type, msg_id_buffer,
                                                             (pin_timestamp / 1000));
+            // KHANDAQ (task 31, section 6 rule 4; the audit of MSG-34, 2m): not stored, so nothing tells of it.
+            if (db_result == -1)
+            {
+                return;
+            }
 
             String friendname = null;
             try
@@ -4749,23 +4836,13 @@ public class HelperGeneric
                 // HelperFriend.update_single_friend_in_friendlist_view(f);
                 HelperFriend.add_all_friends_clear_wrapper(0);
 
-                if (f.notification_silent)
+                if (ChatMute.isMutedNow(f.muted_until))
                 {
                     do_notification = false;
                 }
 
-                if (f.alias_name == null)
-                {
-                    friendname = f.name;
-                }
-                else if (f.alias_name.length() < 1)
-                {
-                    friendname = f.name;
-                }
-                else
-                {
-                    friendname = f.alias_name;
-                }
+                // KHANDAQ (docs/NAMES.md §5): alias, else name, cleaned.
+                friendname = HelperFriend.friend_shown_name(f);
             }
             catch (Exception e)
             {
@@ -5249,7 +5326,15 @@ public class HelperGeneric
                 orma.deleteFromMessage().execute();
                 orma.deleteFromConferenceMessage().execute();
                 orma.deleteFromGroupMessage().execute();
+                ChatBadgeBook.everythingGone(); // task 19 B: and the marks of the chat list
+                GroupPhotos.everythingGone(); // GROUP-PHOTO.md: and the photos of the groups
+                ChatResumeStore.everythingGone(); // inbox #123: and the places the chats were left at
+                EditHistoryBook.everythingGone(); // inbox #185: and the versions of edited messages
+                // PRF-02: and the pins and the played marks kept by row ids, which new rows take again
+                MessagePins.everythingGone(MessagePins.prefs(context));
+                CircleRows.everythingGone(context);
                 orma.deleteFromGroupPeerDB().execute(); // KHANDAQ #202: stale peer rows survived import
+                GroupPeerSnapshot.changed(); // KHANDAQ (ANR, 16.12.2026): and the snapshot of them
                 orma.deleteFromConferencePeerCacheDB().execute();
                 orma.deleteFromFileDB().execute();
                 orma.deleteFromFiletransfer().execute();
@@ -5259,6 +5344,10 @@ public class HelperGeneric
             {
                 e.printStackTrace();
             }
+            // KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.9, rule 2): what the others asked was said to the profile
+            // that went, and what the one that comes told them before nobody here knows: they are told the setting
+            // again.
+            OnlineAsks.profileImported();
 
             File f_dst = new File(MainActivity.app_files_directory + "/" + "savedata.tox");
             // KHANDAQ (#249): read the source size BEFORE the finally below deletes the staging file.
@@ -5299,8 +5388,8 @@ public class HelperGeneric
 
             // KHANDAQ (#249): the import stops tox, but NOTHING in this process ever starts it again:
             // stop_tox_fg() clears is_tox_started only, while the sole start path
-            // "if (!TOX_SERVICE_STARTED) { startService(); tox_thread_start(); }"
-            // (MainActivity.java:1668/1676) stays shut for as long as TOX_SERVICE_STARTED is true.
+            // "if (ToxStart.claim()) { startService(); tox_thread_start(); }"
+            // (MainActivity.onCreateContinue) stays shut for as long as the start is taken.
             // The entire restart hung on the System.exit(0) behind the OK button below, so a user who
             // pressed Home or swiped the task away instead of tapping OK kept a live process (the
             // foreground service holds it up) with a dead tox: the app sat offline / "connecting"
@@ -5334,7 +5423,7 @@ public class HelperGeneric
                     logI(TAG, "import: could not arm re-anchor:" + e.getMessage());
                 }
 
-                TrifaToxService.TOX_SERVICE_STARTED = false;
+                ToxStart.stopped();
             }
 
             // back on the UI thread: dismiss progress and show the final restart dialog
@@ -5380,7 +5469,7 @@ public class HelperGeneric
                         System.exit(0);
                         return;
                     }
-                    done.verb(context.getString(android.R.string.ok), false, v ->
+                    done.verb(context.getString(R.string.error_ok_button), false, v ->
                     {
                         Log.i(TAG, "Import ToxSaveFile complete, now exiting the application.");
                         System.exit(0);
@@ -5414,20 +5503,20 @@ public class HelperGeneric
                 // KHANDAQ (#249): make sure the re-entry actually took. Android 10+ silently drops an
                 // activity launch from a backgrounded app — which is precisely the situation this fix
                 // exists for (the user pressed Home / swiped the task away during the import). The new
-                // MainActivity.onCreate re-issues startService(), so TOX_SERVICE_STARTED flipping back
-                // to true is the proof it ran; if it never does, fall back to the old exit so that the
+                // MainActivity.onCreate takes the start again (ToxStart.claim), so the start taken again
+                // is the proof it ran; if it never is, fall back to the old exit so that the
                 // next cold start brings tox up instead of leaving the process online-less forever.
                 try
                 {
                     int restart_guard = 0;
-                    while ((restart_guard < 100) && (!TrifaToxService.TOX_SERVICE_STARTED)) // ~5s
+                    while ((restart_guard < 100) && (!ToxStart.started())) // ~5s
                     {
                         //noinspection BusyWait
                         Thread.sleep(50);
                         restart_guard++;
                     }
 
-                    if (!TrifaToxService.TOX_SERVICE_STARTED)
+                    if (!ToxStart.started())
                     {
                         Log.i(TAG, "Import ToxSaveFile: restart did not take, now exiting the application.");
                         System.exit(0);
@@ -5438,127 +5527,6 @@ public class HelperGeneric
                 }
             }
         }, "import_toxsave").start();
-    }
-
-    /**
-     * KHANDAQ (#28): apply a decrypted + integrity-verified password backup. Mirrors the .tox
-     * import background apply (stop tox, wipe every table, restart) but ALSO restores the encrypted
-     * SQLCipher DB + IOCipher VFS and installs the backup's DB key BEFORE the restart, so the
-     * restored history/media open on next launch. Staged files are already SHA-verified by the
-     * caller; this method consumes (and deletes) them.
-     */
-    static void applyRestoredProfileFromBackup(final Context context, final File stagedDb,
-                                               final File stagedVfs, final byte[] toxBytes,
-                                               final String dbKey)
-    {
-        final android.app.ProgressDialog progress = new android.app.ProgressDialog(context);
-        progress.setMessage(context.getString(R.string.import_toxsave_in_progress));
-        progress.setCancelable(false);
-        progress.setIndeterminate(true);
-        try { progress.show(); } catch (Exception ignored) {}
-
-        MainActivity.global_stop_tox();
-
-        new Thread(() ->
-        {
-            Log.i(TAG, "restore: waiting for ToxThread to stop ...");
-            try
-            {
-                int guard = 0;
-                while (guard < 200) // ~10s safety cap
-                {
-                    //noinspection BusyWait
-                    Thread.sleep(50);
-                    if ((stop_tox_fg_done) && (!is_tox_started)) { break; }
-                    guard++;
-                }
-            }
-            catch (Exception ignored)
-            {
-            }
-
-            try
-            {
-                orma.deleteFromFriendList().execute();
-                orma.deleteFromConferenceDB().execute();
-                orma.deleteFromGroupDB().execute();
-                orma.deleteFromMessage().execute();
-                orma.deleteFromConferenceMessage().execute();
-                orma.deleteFromGroupMessage().execute();
-                orma.deleteFromGroupPeerDB().execute(); // KHANDAQ #202: stale peer rows survived import
-                orma.deleteFromConferencePeerCacheDB().execute();
-                orma.deleteFromFileDB().execute();
-                orma.deleteFromFiletransfer().execute();
-                orma.deleteFromRelayListDB().execute();
-            }
-            catch (Exception e)
-            {
-                e.printStackTrace();
-            }
-
-            try
-            {
-                // identity
-                final File toxDst = new File(MainActivity.app_files_directory + "/" + "savedata.tox");
-                try (java.io.OutputStream os = new java.io.FileOutputStream(toxDst))
-                {
-                    os.write(toxBytes);
-                }
-                // restored encrypted DB + VFS (drop stale journal siblings first)
-                final File dbDst = new File(context.getDir("dbs", Context.MODE_PRIVATE), MainActivity.MAIN_DB_NAME);
-                final File vfsDst = new File(context.getDir("vfs", Context.MODE_PRIVATE), MainActivity.MAIN_VFS_NAME);
-                delete_db_siblings(dbDst);
-                delete_db_siblings(vfsDst);
-                io_file_copy(stagedDb, dbDst);
-                io_file_copy(stagedVfs, vfsDst);
-                // install the backup's key BEFORE the DB/VFS are opened on the next launch
-                DbSecretKeyStorage.persistRestoredDbSecretKey(context, dbKey);
-            }
-            catch (Exception e)
-            {
-                e.printStackTrace();
-            }
-            finally
-            {
-                try { stagedDb.delete(); } catch (Exception ignored) {}
-                try { stagedVfs.delete(); } catch (Exception ignored) {}
-            }
-
-            final Runnable finalUi = () ->
-            {
-                try { if (progress.isShowing()) { progress.dismiss(); } } catch (Exception ignored) {}
-                try
-                {
-                    final AlertDialog.Builder builder = new AlertDialog.Builder(context);
-                    builder.setTitle(context.getString(R.string.import_toxsave_ok_title));
-                    builder.setMessage(context.getString(R.string.import_toxsave_ok_message));
-                    builder.setCancelable(false);
-                    builder.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener()
-                    {
-                        public void onClick(DialogInterface dialog, int id)
-                        {
-                            try { Log.i(TAG, "restore complete, exiting."); System.exit(0); }
-                            catch (Exception ignored) {}
-                        }
-                    });
-                    builder.create().show();
-                }
-                catch (Exception e)
-                {
-                    Log.i(TAG, "restore with ERRORs, still exiting."); System.exit(0);
-                }
-            };
-            if (MainActivity.main_handler_s != null) { MainActivity.main_handler_s.post(finalUi); }
-            else { System.exit(0); }
-        }, "kbk-restore").start();
-    }
-
-    private static void delete_db_siblings(final File base)
-    {
-        for (final String ext : new String[]{"-journal", "-wal", "-shm"})
-        {
-            try { new File(base.getAbsolutePath() + ext).delete(); } catch (Exception ignored) {}
-        }
     }
 
     static void ls_file(File f)
@@ -5708,6 +5676,31 @@ public class HelperGeneric
             e5.printStackTrace();
         }
 
+    }
+
+    /**
+     * KHANDAQ (inbox #67, 04.12.2026): whether text holds search as the log's search finds it (textLike of
+     * get_sqlite_search_string): SQLite's LIKE, which folds the case of ASCII letters only. A row with no text holds
+     * nothing.
+     */
+    static boolean sqlite_like_holds(final String text, final String search)
+    {
+        if (text == null || search == null)
+        {
+            return false;
+        }
+        return ascii_lower(text).contains(ascii_lower(search));
+    }
+
+    private static String ascii_lower(final String text)
+    {
+        final StringBuilder lowered = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++)
+        {
+            final char c = text.charAt(i);
+            lowered.append(((c >= 'A') && (c <= 'Z')) ? (char) (c + ('a' - 'A')) : c);
+        }
+        return lowered.toString();
     }
 
     static String get_sqlite_search_string(String search_string_in)

@@ -56,6 +56,51 @@ class AirNewContactModelTests: XCTestCase {
         XCTAssertEqual(verdict(ownOtherAntispam + checkFor(ownOtherAntispam)), .own)
     }
 
+    /// CNT-13: toxcore refuses a key whose last byte is 0x80 or more (public_key_valid) and answers a request to it as a
+    /// failed check; the field says the ID is not valid, Send stays off, and the check part of the ruler is good.
+    func testAKeyToxcoreRefusesIsNotValidBeforeSend() {
+        func id(lastKeyByte: String) -> String {
+            let keyAndAntispam = String(address.prefix(62)) + lastKeyByte + String(address.dropFirst(64).prefix(8))
+            return keyAndAntispam + checkFor(keyAndAntispam)
+        }
+        func verdict(_ hex: String) -> AirIdVerdict {
+            return AirIdVerdict.of(hex: hex, ownAddress: own, isContact: { _ in false }, hasRequest: { _ in false },
+                                   isBlocked: { _ in false })
+        }
+        for byte in ["80", "D3", "FF"] {
+            let refused = id(lastKeyByte: byte)
+            XCTAssertTrue(AirToxId.checkMatches(refused), byte)
+            XCTAssertFalse(AirToxId.keyUsable(refused), byte)
+            XCTAssertEqual(verdict(refused), .badKey, byte)
+            XCTAssertNil(verdict(refused).address, "Send stays off for \(byte)")
+        }
+        // The edge: 0x7F is a key toxcore takes.
+        for byte in ["00", "53", "7F"] {
+            let taken = id(lastKeyByte: byte)
+            XCTAssertTrue(AirToxId.keyUsable(taken), byte)
+            XCTAssertEqual(verdict(taken), .ok(address: taken), byte)
+        }
+        // A failed check is said first, whatever the key.
+        let refused = id(lastKeyByte: "D3")
+        XCTAssertEqual(verdict(String(refused.dropLast()) + (refused.hasSuffix("0") ? "1" : "0")), .badCheck)
+        XCTAssertEqual(AirIdVerdict.badKey.checkState, .good)
+        // The command line says the ID is not valid, not that the check fails: the check holds.
+        XCTAssertEqual(AirCommandIdRow.note(hex: refused, ownAddress: own, isContact: { _ in false }),
+                       String(localized: "air_cmd_id_not_valid"))
+        let failedCheck = String(refused.dropLast()) + (refused.hasSuffix("0") ? "1" : "0")
+        XCTAssertEqual(AirCommandIdRow.note(hex: failedCheck, ownAddress: own, isContact: { _ in false }),
+                       String(localized: "air_cmd_id_bad"))
+        XCTAssertNotEqual(String(localized: "air_cmd_id_not_valid"), String(localized: "air_cmd_id_bad"))
+        XCTAssertNotEqual(String(localized: "air_nc_id_not_valid"), "air_nc_id_not_valid")
+    }
+
+    /// toxcore's refusal of a request is said in the words Android and the desktop use: a failed check and a refused
+    /// key alike as an ID that is not valid, never a checksum; a message too long as New contact says it.
+    func testARefusedRequestSaysWhy() {
+        XCTAssertEqual(OCTToxErrorFriendAdd.badChecksum.strings().message, String(localized: "air_nc_id_not_valid"))
+        XCTAssertEqual(OCTToxErrorFriendAdd.tooLong.strings().message, String(localized: "air_nc_message_too_long"))
+    }
+
     func testTheRulerCountsEachPart() {
         XCTAssertEqual(AirRulerPart.parts(count: 0).map { $0.filled }, [0, 0, 0])
         XCTAssertEqual(AirRulerPart.parts(count: 30).map { $0.filled }, [30, 0, 0])
@@ -152,6 +197,49 @@ class AirNewContactModelTests: XCTestCase {
         XCTAssertEqual(low.convert(low.bounds, to: screen.view).minX, 16, accuracy: 0.5, "the column left its margin")
     }
 
+    /// KHANDAQ (09.12.2026, the 0.2.104 smoke): the hint of an empty ID field (New contact) and key field (Join a
+    /// group) is a sentence of the interface, set in the body face with its cascade for Arabic script, as Android has
+    /// done since 3b (design/DESIGN.md); only the ID or the key typed in is mono. The hint was mono, which has no
+    /// Arabic: a Sindhi, Urdu or Arabic hint fell out of the faces of the interface. Every language of the app written
+    /// in Arabic script, Kurdish in Latin, English and Japanese.
+    func testTheHintOfAnIdOrAKeyIsSetInTheFaceOfWords() {
+        let savedLanguage = UserDefaults.standard.object(forKey: AppLanguage.storageKey)
+        let savedAppleLanguages = UserDefaults.standard.object(forKey: AppLanguage.systemLanguagesKey)
+        defer {
+            UserDefaults.standard.set(savedLanguage, forKey: AppLanguage.storageKey)
+            UserDefaults.standard.set(savedAppleLanguages, forKey: AppLanguage.systemLanguagesKey)
+            AppLanguage.applyAtLaunch()
+        }
+        let mono = KQFont.font(.monoEntry)
+        for language in ["ar", "fa", "ur", "ps", "ug", "pa-Arab", "sd", "ku", "en", "ja"] {
+            AppLanguage.set(language)
+            XCTAssertEqual(AppLanguage.current, language, "\(language) is not offered")
+            let words = KQFont.font(.body, weight: 400)
+            for key in ["air_nc_id_placeholder", "air_join_key_placeholder"] {
+                let hint = String(localized: String.LocalizationValue(key))
+                XCTAssertNotEqual(hint, key, "\(key) has no words in \(language)")
+                let field = AirFramedTextView(role: .monoEntry, placeholder: hint, minHeight: KQSize.idField)
+                let shown = labels(in: field).filter { $0.text == hint }
+                XCTAssertEqual(shown.count, 1, "the hint of \(key) is not shown in \(language)")
+                guard let font = shown.first?.font else {
+                    continue
+                }
+                let place = "the hint of \(key) in \(language) is in \(font.fontName)"
+                XCTAssertNotEqual(font.familyName, mono.familyName, place)
+                XCTAssertEqual(font.fontName, words.fontName, place)
+                XCTAssertEqual(font.pointSize, words.pointSize, accuracy: 0.01, place)
+                XCTAssertEqual(cascade(of: font), cascade(of: words), place)
+                XCTAssertEqual(field.textView.font?.familyName, mono.familyName, "the \(key) typed in \(language)")
+            }
+        }
+    }
+
+    /// The faces a font falls back to, by name, in their order.
+    private func cascade(of font: UIFont) -> [String] {
+        let list = font.fontDescriptor.object(forKey: .cascadeList) as? [UIFontDescriptor] ?? []
+        return list.map { $0.object(forKey: .name) as? String ?? "" }
+    }
+
     /// The check toxcore puts at the end of an ID, for building one in a test.
     private func checkFor(_ keyAndAntispam: String) -> String {
         var bytes: [UInt8] = []
@@ -166,60 +254,5 @@ class AirNewContactModelTests: XCTestCase {
             check[position % 2] ^= byte
         }
         return String(format: "%02X%02X", check[0], check[1])
-    }
-}
-
-/// KHANDAQ (ideas 1): a link from another app that adds someone, tox:<ID>, tox://<ID> or khandaq://add?id=<ID>,
-/// opens New contact with its ID, and New contact checks it there.
-final class AirContactLinkTests: XCTestCase {
-    private let address = "56A1ADE4B65B86BCD51CC73E2CD4E542179F47959FE3E0E21B4B0ACDADE51855D34D34D37CB5"
-
-    func testEveryShapeOfTheLinkGivesTheId() throws {
-        let links = ["tox:" + address, "tox://" + address, "TOX:" + address.lowercased(), "tox://" + address + "/",
-                     "tox:" + address + "?message=hello", "khandaq://add?id=" + address,
-                     "khandaq://ADD?ID=" + address.lowercased(), "khandaq://add?from=qr&id=" + address]
-        for link in links {
-            let url = try XCTUnwrap(URL(string: link), link)
-            XCTAssertTrue(AirContactLink.matches(url), link)
-            XCTAssertEqual(AirContactLink.address(from: url), address, link)
-        }
-    }
-
-    /// New contact says what is wrong, as for an ID typed on the command line.
-    func testALinkCutShortOrWithATypoStillOpensNewContact() throws {
-        let start = String(address.prefix(40))
-        XCTAssertEqual(AirContactLink.address(from: try XCTUnwrap(URL(string: "tox:" + start))), start)
-        let typo = String(address.dropLast()) + (address.hasSuffix("5") ? "6" : "5")
-        XCTAssertFalse(AirToxId.checkMatches(typo))
-        XCTAssertEqual(AirContactLink.address(from: try XCTUnwrap(URL(string: "khandaq://add?id=" + typo))), typo)
-    }
-
-    /// A link with no ID in it opens nothing, and is not taken for a file to send either.
-    func testALinkWithNoIdInItGivesNothing() throws {
-        let links = ["tox:", "tox:hello", "tox:" + address + "00", "tox://ABC", "khandaq://add", "khandaq://add?id=",
-                     "khandaq://add?name=" + address]
-        for link in links {
-            let url = try XCTUnwrap(URL(string: link), link)
-            XCTAssertTrue(AirContactLink.matches(url), link)
-            XCTAssertNil(AirContactLink.address(from: url), link)
-        }
-    }
-
-    func testOtherLinksAreNotContactLinks() throws {
-        let links = ["khandaq://share", "khandaq://group/" + String(address.prefix(64)), "khandaq://qa/net_notice",
-                     "https://khandaq.org/add?id=" + address, "file:///tmp/" + address + ".tox"]
-        for link in links {
-            let url = try XCTUnwrap(URL(string: link), link)
-            XCTAssertFalse(AirContactLink.matches(url), link)
-            XCTAssertNil(AirContactLink.address(from: url), link)
-        }
-    }
-
-    /// iOS hands Khandaq a tox: link only when the app says it takes them.
-    func testTheAppTakesToxAndKhandaqLinks() {
-        let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
-        let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
-        XCTAssertTrue(schemes.contains("tox"), "\(schemes)")
-        XCTAssertTrue(schemes.contains("khandaq"), "\(schemes)")
     }
 }

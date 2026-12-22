@@ -9,16 +9,12 @@ class AppCoordinator {
     var activeCoordinator: TopCoordinatorProtocol? {
         didSet {
             deliverPendingInboxURL()
-            deliverPendingContactLink()
+            deliverPendingLink()
         }
     }
     /// A file or link handed over while no coordinator is up yet: at launch the profile opens in the
     /// background, so a file opened in Khandaq from another app waits for it instead of being dropped.
     fileprivate var pendingInboxURL: URL?
-    /// KHANDAQ (ideas 1): a link that adds someone (AirContactLink) waits for a profile that is open and not
-    /// behind the PIN screen: one opened on the sign-in pages opens New contact once the person is in, one
-    /// opened on a locked phone once it is unlocked. The last link wins.
-    fileprivate var pendingContactLink: URL?
     fileprivate var theme: Theme
     fileprivate var pendingToxRestartOptions: CoordinatorOptions?
     fileprivate var toxRestartWorkItem: DispatchWorkItem?
@@ -26,6 +22,8 @@ class AppCoordinator {
     /// The palette the interface was last built with, so a change of choice that keeps the same
     /// palette (dark to "as the system" on a dark phone) only restyles the window.
     fileprivate var appliedDarkMode: Bool
+    /// KHANDAQ (task 16, stage 2b): and the palette (a theme, a preview, black), so another theme is made again too.
+    fileprivate var appliedPalette = KQPalette.current
     fileprivate let systemAppearanceWatcher = ThemeSystemAppearanceWatcher(frame: .zero)
 
     init(window: UIWindow) {
@@ -40,6 +38,36 @@ class AppCoordinator {
             self,
             selector: #selector(handleThemePreferenceChange),
             name: ThemeAppearance.didChangeNotification,
+            object: nil
+        )
+        // KHANDAQ (task 16, stage 4): new text settings make the session again, as a new theme does, so every message
+        // is laid out in them.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTextSettingsChange),
+            name: ThemeAppearance.textDidChangeNotification,
+            object: nil
+        )
+        // KHANDAQ (task 16, stage 3): so does a new wallpaper of every chat, so every conversation stands on it.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTextSettingsChange),
+            name: ThemeAppearance.wallpaperDidChangeNotification,
+            object: nil
+        )
+        // KHANDAQ (task 16): off M the uses of the message size are of a fixed size (KQTypeScale.font); a new text
+        // size of the system makes the session again in it.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleContentSizeChange),
+            name: NSNotification.Name.UIContentSizeCategoryDidChange,
+            object: nil
+        )
+        // The system's Bold Text turns Heavier on by itself (KQTypeScale.messageFont), the saved choice as it was.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTextSettingsChange),
+            name: NSNotification.Name.UIAccessibilityBoldTextStatusDidChange,
             object: nil
         )
 
@@ -57,6 +85,14 @@ class AppCoordinator {
             self,
             selector: #selector(handleWillEnterForeground),
             name: NSNotification.Name.UIApplicationWillEnterForeground,
+            object: nil
+        )
+        // KHANDAQ (task 16, stage 2b): the app going to the background puts the theme in force back over a preview
+        // (design/DESIGN.md, "Themes on the clients"); the notification of the change makes the app again in it.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidEnterBackground),
+            name: NSNotification.Name.UIApplicationDidEnterBackground,
             object: nil
         )
 
@@ -80,7 +116,20 @@ class AppCoordinator {
             self?.performToxRecreateIfReady()
         }
 
-        // KHANDAQ (ideas 1): a contact link that came behind the PIN screen opens New contact once it goes.
+        // KHANDAQ (links, task 11): a link waits for a profile that is open with nothing over it (docs/LINKS.md §8):
+        // one opened on the first-launch or sign-in pages opens its card once the person is in, one opened behind the
+        // PIN screen once it goes. It waits on disk, so a restart on the sign-in pages keeps it.
+        let router = KhandaqLinkRouter.shared
+        router.appState = { [weak self] in
+            guard let running = self?.activeCoordinator as? RunningCoordinator, running.activeSessionCoordinator != nil else {
+                return .noProfile
+            }
+            return PinAuthorizationCoordinator.isLockScreenShown ? .locked : .ready
+        }
+        router.session = { [weak self] in
+            return (self?.activeCoordinator as? RunningCoordinator)?.activeSessionCoordinator
+        }
+
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleLockScreenDidHide),
@@ -94,11 +143,25 @@ class AppCoordinator {
     }
 
     @objc func handleLockScreenDidHide() {
-        deliverPendingContactLink()
+        deliverPendingLink()
     }
 
     @objc func handleThemePreferenceChange() {
         reloadAppearanceIfPaletteChanged()
+    }
+
+    @objc func handleTextSettingsChange() {
+        reloadAppearance()
+    }
+
+    @objc func handleContentSizeChange() {
+        if KQTypeScale.sizesAreFixed() {
+            reloadAppearance()
+        }
+    }
+
+    @objc func handleDidEnterBackground() {
+        ThemeAppearance.cancelPreview()
     }
 
     @objc func handleWillEnterForeground() {
@@ -111,11 +174,33 @@ class AppCoordinator {
     /// Rebuilds the interface only when the palette really changes. Otherwise the window style is
     /// all that differs, and rebuilding the session for it would flash the whole screen for nothing.
     func reloadAppearanceIfPaletteChanged() {
-        guard ThemeAppearance.isDarkMode != appliedDarkMode else {
+        let dark = ThemeAppearance.isDarkMode
+        // Black on the light side draws nothing new: only the side on the screen counts.
+        let paletteChanged = (dark ? KQPalette.current.dark : KQPalette.current.light)
+            != (dark ? appliedPalette.dark : appliedPalette.light)
+        guard dark != appliedDarkMode || paletteChanged else {
             ThemeChrome.applyWindowStyle(window, theme: theme)
             return
         }
         reloadAppearance()
+    }
+
+    /// KHANDAQ (task 16): the theme of what opens next, a profile or the sign-in, taken before its first screen is
+    /// made; nothing is rebuilt, so nothing flashes.
+    func takeThemeInForce() {
+        let newTheme = takeResolvedTheme()
+        ThemeChrome.applyGlobalAppearance(newTheme)
+        ThemeChrome.applyWindowStyle(window, theme: newTheme)
+    }
+
+    /// The theme ThemeAppearance resolves, kept as the one applied, with the window's ground in it.
+    fileprivate func takeResolvedTheme() -> Theme {
+        let newTheme = ThemeAppearance.resolvedTheme()
+        theme = newTheme
+        appliedDarkMode = ThemeAppearance.isDarkMode
+        appliedPalette = KQPalette.current
+        window.backgroundColor = newTheme.colorForType(.NormalBackground)
+        return newTheme
     }
 
     func reloadAppearance() {
@@ -125,10 +210,7 @@ class AppCoordinator {
 
         isReloadingAppearance = true
 
-        let newTheme = ThemeAppearance.resolvedTheme()
-        theme = newTheme
-        appliedDarkMode = ThemeAppearance.isDarkMode
-        window.backgroundColor = newTheme.colorForType(.NormalBackground)
+        let newTheme = takeResolvedTheme()
 
         guard let running = activeCoordinator as? RunningCoordinator else {
             // No running session yet (login / create-account / import screens). There is no session
@@ -187,17 +269,25 @@ extension AppCoordinator: TopCoordinatorProtocol {
     }
 
     func handleLocalNotification(_ notification: UILocalNotification) {
+        // KHANDAQ (task 18, I10; DESIGN-spaces.md 9.2): a notification of the main space opens nothing in the second.
+        guard SpaceNotifications.belongsToLive(notification.userInfo ?? [:]) else {
+            return
+        }
         activeCoordinator?.handleLocalNotification(notification)
     }
 
     func handleNotificationUserInfo(_ userInfo: [AnyHashable: Any]) {
+        // KHANDAQ (task 18, I10; DESIGN-spaces.md 9.2): only the space that was unlocked opens its own notification.
+        guard SpaceNotifications.belongsToLive(userInfo) else {
+            return
+        }
         activeCoordinator?.handleNotificationUserInfo(userInfo)
     }
 
     func handleInboxURL(_ url: URL) {
-        if AirContactLink.matches(url) {
-            pendingContactLink = url
-            deliverPendingContactLink()
+        // KHANDAQ (links, task 11): every link goes to the one router, as the raw text it came as.
+        if KhandaqLinkRouter.claims(url) {
+            KhandaqLinkRouter.shared.receive(url.absoluteString)
             return
         }
         guard let coordinator = activeCoordinator else {
@@ -207,21 +297,14 @@ extension AppCoordinator: TopCoordinatorProtocol {
         coordinator.handleInboxURL(url)
     }
 
-    /// Hands a waiting contact link to the open profile once nothing covers it, on the next turn of the main
-    /// loop, so its screens are in the window.
-    fileprivate func deliverPendingContactLink() {
-        guard pendingContactLink != nil, activeCoordinator is RunningCoordinator, !PinAuthorizationCoordinator.isLockScreenShown else {
+    /// Hands the waiting link to the open profile once nothing covers it, on the next turn of the main loop, so its
+    /// screens are in the window. The router checks again then, and delivers it once.
+    fileprivate func deliverPendingLink() {
+        guard activeCoordinator is RunningCoordinator, KhandaqLinkRouter.shared.store.pending != nil else {
             return
         }
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self,
-                  let url = self.pendingContactLink,
-                  let coordinator = self.activeCoordinator as? RunningCoordinator,
-                  !PinAuthorizationCoordinator.isLockScreenShown else {
-                return
-            }
-            self.pendingContactLink = nil
-            coordinator.handleInboxURL(url)
+        DispatchQueue.main.async {
+            KhandaqLinkRouter.shared.deliverPending()
         }
     }
 
@@ -249,6 +332,11 @@ extension AppCoordinator: TopCoordinatorProtocol {
 
 extension AppCoordinator: RunningCoordinatorDelegate {
     func runningCoordinatorDidLogout(_ coordinator: RunningCoordinator, importToxProfileFromURL: URL?) {
+        // KHANDAQ (task 18, I9): Log out of the second space closes it; the main space starts again, locked.
+        if OpenSpace.current != nil {
+            closeSecondSpace(deleted: false)
+            return
+        }
         // KHANDAQ (#11 Fix B): keep the keychain on a plain logout so recreateActiveCoordinator
         // auto-logs back into the existing profile instead of onboarding (after Log out on "You" it
         // opens the login form, see SessionAutoLogin). Only wipe for import-on-logout.
@@ -271,10 +359,20 @@ extension AppCoordinator: RunningCoordinatorDelegate {
         let userDefaults = UserDefaultsManager()
         let profileManager = ProfileManager()
 
-        let name = userDefaults.lastActiveProfile!
+        // KHANDAQ (task 18, I9): the second space offers no Delete profile (its Lock screen has Delete this space); it
+        // never deletes the main space's profile.
+        guard OpenSpace.current == nil, let name = userDefaults.lastActiveProfile else {
+            return
+        }
+        // KHANDAQ (task 18, I7): a profile at level 2 takes its key.bin and its secret in memory with it.
+        let atLevelTwo = LockLevelTwo.isOn(profilePath: profileManager.pathForProfileWithName(name))
 
         do {
             try profileManager.deleteProfileWithName(name)
+            if atLevelTwo {
+                LockSession.app(oldPin: LockNoOldPin()).removeProfileSecret()
+            }
+            LockLevelTwo.drop()
 
             // KHANDAQ (0.2.64): the push previews go with the profile (LoginCoordinator.deleteProfile).
             OCTPushPreview.resetAll()
@@ -288,16 +386,115 @@ extension AppCoordinator: RunningCoordinatorDelegate {
         }
     }
 
+    /// KHANDAQ (task 18, I11; DESIGN-spaces.md 11, 13.3): the session closed first, so that nothing writes the profile
+    /// again, then everything goes, and the app starts as on a new device.
+    func runningCoordinatorEraseEverything(_ coordinator: RunningCoordinator) {
+        coordinator.shutdownForToxRestart()
+        activeCoordinator = nil
+        LockErase.app.finish()
+        recreateActiveCoordinator()
+    }
+
     func runningCoordinatorRecreateCoordinatorsStack(_ coordinator: RunningCoordinator, options: CoordinatorOptions) {
         pendingToxRestartOptions = options
         beginToxOptionsRestart()
+    }
+
+    func runningCoordinator(_ coordinator: RunningCoordinator, openSecond slot: LockVault.Slot, secret: Data) {
+        openSecondSpace(slot, secret: secret)
+    }
+
+    func runningCoordinatorCloseSecond(_ coordinator: RunningCoordinator, deleted: Bool) {
+        closeSecondSpace(deleted: deleted)
+    }
+}
+
+// MARK: The second space (task 18, I9)
+extension AppCoordinator {
+    /**
+     KHANDAQ (task 18, I9; DESIGN-spaces.md 3.3, D3): the switch by teardown, without a restart. The live space's session
+     ends as Log out ends it (its OCTManager and coordinators go), every app-wide singleton that held something of it is
+     emptied (SpaceSingletons), and the second space opens with its key: its folder, its settings and its files
+     (OpenSpace), then its own OCTManager over its folder with the secret key.bin gave. The cover stays until its first
+     screen is made.
+     */
+    func openSecondSpace(_ slot: LockVault.Slot, secret: Data) {
+        guard LockSession.spacesOn, slot.index == 1 else {
+            return
+        }
+        showRestartPlaceholder()
+        // The cover of the lock that asked for the switch goes: the placeholder hides the app from here on.
+        (activeCoordinator as? RunningCoordinator)?.leaveLock()
+        teardownActiveRunningCoordinator()
+        LockLevelTwo.drop()
+        SpaceSingletons.reset()
+        guard let space = OpenSpace.open(id: slot.spaceId, sk: slot.sk),
+              let password = String(data: secret, encoding: .utf8),
+              let configuration = OCTManagerConfiguration.configurationWithBaseDirectory(
+                  space.folder.path, temporaryDirectory: space.temporaryFolder.path) else {
+            closeSecondSpace(deleted: false)
+            return
+        }
+        SpaceCalls.configure()
+        SpaceNotifications.registerCategory()
+        // The OCTManager of the space that closed lets go of its Tox first, as at a restart of Tox.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard OpenSpace.current === space else {
+                return
+            }
+            ToxFactory.createToxWithConfiguration(configuration, encryptPassword: password, successBlock: { manager in
+                guard let self = self, OpenSpace.current === space else {
+                    return
+                }
+                // Its interval starts at 1 minute, as a lock turned on for the first time (13.1), until one is picked.
+                let settings = manager.objects.getProfileSettings()
+                if !settings.lockTimeoutChosen && settings.lockTimeout != .Minute1 {
+                    settings.lockTurnedOn()
+                    manager.objects.saveProfileSettings(settings)
+                }
+                self.activeCoordinator = self.createRunningCoordinatorWithManager(manager, options: nil,
+                                                                                    skipAuthorizationChallenge: true)
+            }, failureBlock: { _ in
+                log("The second space did not open")
+                self?.closeSecondSpace(deleted: false)
+            })
+        }
+    }
+
+    /**
+     KHANDAQ (task 18, I9; DESIGN-spaces.md 3.3, 5.7, 13.3): the second space closes (its lock, Delete this space): its
+     session ends, the singletons are emptied, what it left plain is sealed and its keys, plain copies and temporary
+     files go; deleted, its folder goes too. The main space starts again, locked.
+     */
+    func closeSecondSpace(deleted: Bool) {
+        showRestartPlaceholder()
+        (activeCoordinator as? RunningCoordinator)?.leaveLock()
+        teardownActiveRunningCoordinator()
+        SpaceSingletons.reset()
+        // KHANDAQ (task 18, I10; DESIGN-spaces.md 5.7, 9.2): its delivered notifications go with it.
+        SpaceNotifications.removeDelivered()
+        OpenSpace.current?.close()
+        if deleted {
+            SpaceFolders.app.removeAll()
+        }
+        SpaceCalls.configure()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.recreateActiveCoordinator()
+        }
     }
 }
 
 extension AppCoordinator: LoginCoordinatorDelegate {
     func loginCoordinatorDidLogin(_ coordinator: LoginCoordinator, manager: OCTManager, password: String, options: CoordinatorOptions?) {
         let keychainManager = KeychainManager()
-        keychainManager.toxPasswordForActiveAccount = password
+        // KHANDAQ (task 18, I7; DESIGN-spaces.md 5.1): a profile at level 2 keeps no copy that opens it without the PIN;
+        // the password typed is held in memory while it is open.
+        if let name = UserDefaultsManager().lastActiveProfile,
+           LockLevelTwo.isOn(profilePath: ProfileManager().pathForProfileWithName(name)) {
+            LockLevelTwo.hold(Data(password.utf8))
+        } else {
+            keychainManager.toxPasswordForActiveAccount = password
+        }
         // KHANDAQ (audit #11): the profile password is strictly stronger than the 4-digit pin, so a
         // successful password login is proof the owner is here, so drop any running pin lockout, else the
         // owner can be refused for up to an hour with no way out.
@@ -416,6 +613,45 @@ private extension AppCoordinator {
             return
         }
 
+        // KHANDAQ (task 18, I11): an erase begun and not finished is finished before anything reads a profile.
+        if manager == nil, LockErase.app.pending {
+            LockErase.app.finish()
+        }
+
+        // KHANDAQ (task 18, I7; DESIGN-spaces.md 5.6): at level 2 the PIN opens the profile's secret before anything
+        // opens the profile; then the start goes on with the secret held in memory.
+        if LockLevelTwo.startWaitsForPin(session: LockSession.app(oldPin: LockNoOldPin())) {
+            ThemeAppearance.closeProfile()
+            takeThemeInForce()
+            let start = LevelTwoStartCoordinator(window: window, session: LockSession.app(oldPin: LockNoOldPin())) {
+                [weak self] url in
+                guard let self = self else {
+                    return
+                }
+                if let url = url {
+                    self.pendingInboxURL = url
+                }
+                self.recreateActiveCoordinator(options: options, skipAuthorizationChallenge: true,
+                                               onToxOptionsRestartComplete: onToxOptionsRestartComplete)
+            }
+            // KHANDAQ (task 18, I9): the second space's PIN at that start opens the second space.
+            start.onSecond = { [weak self] slot, secret in
+                self?.openSecondSpace(slot, secret: secret)
+            }
+            // KHANDAQ (task 18, I11): Erase everything at the start: the rest goes, and the app starts with no profile.
+            start.onErased = { [weak self] in
+                guard let self = self else {
+                    return
+                }
+                self.activeCoordinator = nil
+                LockErase.app.finish()
+                self.recreateActiveCoordinator(options: options, onToxOptionsRestartComplete: onToxOptionsRestartComplete)
+            }
+            start.startWithOptions(options)
+            activeCoordinator = start
+            return
+        }
+
         // Restore the last active Tox profile from Documents/saves + keychain password.
         if SessionAutoLogin.canAttemptAutoLogin() {
             let password = SessionAutoLogin.passwordForAutoLogin() ?? ""
@@ -427,8 +663,9 @@ private extension AppCoordinator {
                 // KHANDAQ (#15): seed the Tox self-name from the profile name on auto-login too
                 // (mirrors the manual-login heal), so existing profiles with an empty self-name stop
                 // publishing "Khandaq" as their NGC peer name / showing "(null)" in invites.
-                if (manager.user.userName() ?? "").isEmpty,
-                   let profileName = UserDefaultsManager().lastActiveProfile, !profileName.isEmpty {
+                // KHANDAQ (names, docs/NAMES.md §3.4): cleaned, and only when that leaves a valid name.
+                if (manager.user.userName() ?? "").isEmpty, // names: raw (only whether there is one)
+                   let profileName = OwnNameCheck.implicitName(fromProfile: UserDefaultsManager().lastActiveProfile) {
                     _ = try? manager.user.setUserName(profileName)
                 }
                 self.activeCoordinator = self.createRunningCoordinatorWithManager(manager,
@@ -509,6 +746,11 @@ private extension AppCoordinator {
                                              skipAuthorizationChallenge: Bool) -> RunningCoordinator {
         // Both manual login and auto-login end up here.
         KhandaqBranding.clearLegacyDefaultStatus(of: manager.user)
+        // KHANDAQ (task 16): the profile's own theme, before its first screen is made.
+        // KHANDAQ (task 16, stage 3, part 3): and its folder, which holds its photos.
+        let profileFolder = (manager.configuration().fileStorage.pathForToxSaveFile as NSString).deletingLastPathComponent
+        ThemeAppearance.openProfile(manager.objects, profileFolder: profileFolder)
+        takeThemeInForce()
 
         let coordinator = RunningCoordinator(theme: theme,
                                              window: window,
@@ -521,6 +763,9 @@ private extension AppCoordinator {
     }
 
     func createLoginCoordinator(_ options: CoordinatorOptions?) -> LoginCoordinator {
+        // KHANDAQ (task 16): the sign-in follows the system, whatever the profile that closed chose.
+        ThemeAppearance.closeProfile()
+        takeThemeInForce()
         let coordinator = LoginCoordinator(theme: theme, window: window)
         coordinator.delegate = self
         coordinator.startWithOptions(options)

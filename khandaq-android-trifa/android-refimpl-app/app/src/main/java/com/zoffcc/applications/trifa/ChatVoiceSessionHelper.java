@@ -41,12 +41,21 @@ public final class ChatVoiceSessionHelper
         // KHANDAQ: playback is global now — pause it (keeps the resume position) before recording.
         ChatVoicePlaybackManager.pause();
         stopAllVisibleVoicePlayback();
+        // KHANDAQ (12.12.2026, docs/VIDEO-MESSAGES.md section 5): a circle that plays with sound pauses where it
+        // stands, as a second tap pauses it (iOS PlayNext.recordingStarts), so the microphone does not hear it; a
+        // muted autoplay goes on. The audio focus goes with the pause above (PlaybackFocus.settle). A circle's
+        // recording then stops every circle (CircleRecorder.begin).
+        CirclePlayback.pauseSound();
+        // KHANDAQ (task 29, docs/PLAY-NEXT.md): a recording ends the chain: nothing waited for starts after it.
+        PlayNextChain.cancel();
     }
 
     /** Call before starting voice message playback. */
     public static void onVoicePlaybackStarting()
     {
         cancelActiveVoiceRecording();
+        // KHANDAQ (task 29): a note the person starts ends any wait of the chain; the chain goes on from this one.
+        PlayNextChain.cancel();
     }
 
     public static void stopAllVisibleVoicePlayback()

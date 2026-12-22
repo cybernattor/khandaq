@@ -3,6 +3,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 #import "OCTFilePathOutput.h"
+#import "OCTSpaceFiles.h"
 #import "OCTLogging.h"
 #import "OCTFileTools.h"
 
@@ -32,7 +33,10 @@ static NSString *const kPartialFilePrefix = @".";
 {
     NSString *name = [[kPartialFilePrefix stringByAppendingString:ownerIdentifier]
                       stringByAppendingPathExtension:kPartialFileExtension];
-    return [[resultFilePath stringByDeletingLastPathComponent] stringByAppendingPathComponent:name];
+    // KHANDAQ (task 18, I8): a file of the open second space comes into its temporary folder, never plain into its own.
+    NSString *folder = [OCTSpaceFiles partialFolderForPath:resultFilePath]
+                       ?: [resultFilePath stringByDeletingLastPathComponent];
+    return [folder stringByAppendingPathComponent:name];
 }
 
 + (BOOL)isPlaceholderAtPath:(nonnull NSString *)path
@@ -49,6 +53,35 @@ static NSString *const kPartialFilePrefix = @".";
 
     NSString *owner = [[fileName stringByDeletingPathExtension] substringFromIndex:kPartialFilePrefix.length];
     return (owner.length > 0) ? owner : nil;
+}
+
++ (NSUInteger)keepPartialFilesOutOfBackupUnderDirectory:(nonnull NSString *)directory
+{
+    NSArray<NSURLResourceKey> *keys = @[NSURLIsRegularFileKey, NSURLIsExcludedFromBackupKey];
+    // Hidden files are walked: every part is one.
+    NSDirectoryEnumerator<NSURL *> *walk = [[NSFileManager defaultManager]
+                                            enumeratorAtURL:[NSURL fileURLWithPath:directory isDirectory:YES]
+                                            includingPropertiesForKeys:keys
+                                                               options:0
+                                                          errorHandler:nil];
+    NSUInteger marked = 0;
+
+    for (NSURL *url in walk) {
+        if (! [self ownerIdentifierOfPartialFileName:url.lastPathComponent]) {
+            continue;
+        }
+
+        NSDictionary<NSURLResourceKey, id> *values = [url resourceValuesForKeys:keys error:nil];
+        if (! [values[NSURLIsRegularFileKey] boolValue] || [values[NSURLIsExcludedFromBackupKey] boolValue]) {
+            continue;
+        }
+
+        if ([OCTFileTools setExcludedFromBackup:YES atPath:url.path]) {
+            marked++;
+        }
+    }
+
+    return marked;
 }
 
 #pragma mark -  Lifecycle
@@ -146,6 +179,12 @@ static NSString *const kPartialFilePrefix = @".";
         return NO;
     }
 
+    // KHANDAQ (MED-16, docs/LARGE-FILES.md section 4): a part stays out of the iCloud backup, one an earlier version
+    // left too; the file it becomes goes into it (finishWriting).
+    if (! [OCTFileTools setExcludedFromBackup:YES atPath:self.tempFilePath]) {
+        OCTLogWarn(@"OCTFilePathOutput cannot keep %@ out of the backup", self.tempFilePath);
+    }
+
     // Truncating to a point past the end would pad the file with zeros, bytes the friend never sent.
     OCTToxFileSize length = [[fileManager attributesOfItemAtPath:self.tempFilePath error:nil] fileSize];
     if (length < offset) {
@@ -224,10 +263,26 @@ static NSString *const kPartialFilePrefix = @".";
         }
     }
 
+    // KHANDAQ (task 18, I8; docs/DESIGN-spaces.md F12): in the open second space the file is kept sealed under the
+    // space's key; nothing of it stays plain.
+    if ([OCTSpaceFiles isInSpace:self.resultFilePath]) {
+        if (! [OCTSpaceFiles sealFileAtPath:self.tempFilePath toPath:self.resultFilePath keepPlainCopy:NO]) {
+            OCTLogWarn(@"OCTFilePathOutput cannot seal the file in the space");
+            return NO;
+        }
+        return YES;
+    }
+
     NSError *moveError = nil;
     if (! [fileManager moveItemAtPath:self.tempFilePath toPath:self.resultFilePath error:&moveError]) {
         OCTLogWarn(@"OCTFilePathOutput cannot move %@ -> %@: %@", self.tempFilePath, self.resultFilePath, moveError);
         return NO;
+    }
+
+    // KHANDAQ (MED-16, docs/LARGE-FILES.md section 4): the mark of its part came with it; a file that came is in the
+    // backup like any other.
+    if (self.keepsPartialData && ! [OCTFileTools setExcludedFromBackup:NO atPath:self.resultFilePath]) {
+        OCTLogWarn(@"OCTFilePathOutput cannot put %@ into the backup", self.resultFilePath);
     }
 
     return YES;

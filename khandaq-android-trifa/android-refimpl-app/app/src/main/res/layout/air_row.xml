@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    A row of the Air list (design/redesign/02-plan.md, screen 2): tile, name with the reachability
-    mark, then time, our delivery state, the last message and the flags. 68dp high on a phone.
+    A row of the Air list (design/redesign/02-plan.md, screen 2; the kit v2's chat row, 16.12.2026): the tile with
+    the online dot of a person (AirTileView.setPresence), the name and the time at the end of the first line (in the
+    accent while unread), then our delivery mark, the last message and the flags at the end of the second. 77dp high
+    on a phone, 56dp in the compact list, growing with its lines (AirAdapter.showDensity, task 16). The words of the
+    reach left the row with the dot (docs/DESIGN-online-badge.md, decision O1); TalkBack still says them.
     clipChildren is off so a group's second tile can peek out above its front tile.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -14,6 +17,18 @@
     android:longClickable="true"
     android:minHeight="@dimen/kq_size_row_phone">
 
+    <!-- KHANDAQ (CNT-07, 12.12.2026): the round check of a chat while chats are chosen (AirAdapter.bindChoice): the
+         tile and the lines move aside for it. -->
+    <ImageView
+        android:id="@+id/air_row_check"
+        android:layout_width="@dimen/kq_size_badge"
+        android:layout_height="@dimen/kq_size_badge"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="@dimen/kq_space_16"
+        android:importantForAccessibility="no"
+        android:scaleType="centerInside"
+        android:visibility="gone" />
+
     <com.zoffcc.applications.trifa.AirTileView
         android:id="@+id/air_row_tile"
         android:layout_width="@dimen/kq_size_tile_phone"
@@ -23,6 +38,7 @@
         android:importantForAccessibility="no" />
 
     <LinearLayout
+        android:id="@+id/air_row_lines"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center_vertical"
@@ -45,56 +61,35 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:ellipsize="end"
+                android:letterSpacing="-0.018"
                 android:maxLines="1"
                 android:textAlignment="viewStart"
                 android:textAppearance="@style/TextAppearance.KQ.Air.BodyStrong"
-                android:textColor="@color/kq_ink" />
+                android:textColor="?attr/kqInk" />
 
-            <LinearLayout
-                android:id="@+id/air_row_reach"
+            <!-- The time at the end of the name's line: ink-2, the accent while the chat has unread messages. -->
+            <TextView
+                android:id="@+id/air_row_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="@dimen/kq_space_8"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <View
-                    android:id="@+id/air_row_reach_dot"
-                    android:layout_width="@dimen/kq_size_dot"
-                    android:layout_height="@dimen/kq_size_dot"
-                    android:layout_marginEnd="@dimen/kq_space_6"
-                    android:background="@drawable/air_bg_dot" />
-
-                <TextView
-                    android:id="@+id/air_row_reach_text"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:maxLines="1"
-                    android:textAppearance="@style/TextAppearance.KQ.Caption" />
-            </LinearLayout>
+                android:layout_marginStart="@dimen/kq_space_6"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.KQ.Caption"
+                android:textColor="?attr/kqInk2" />
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/kq_space_2"
+            android:layout_marginTop="@dimen/kq_space_4"
             android:gravity="center_vertical"
             android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/air_row_time"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFeatureSettings="tnum"
-                android:maxLines="1"
-                android:textAppearance="@style/TextAppearance.KQ.Caption"
-                android:textColor="@color/kq_ink_3" />
 
             <ImageView
                 android:id="@+id/air_row_delivery"
                 android:layout_width="@dimen/kq_size_icon_small"
                 android:layout_height="@dimen/kq_size_icon_small"
-                android:layout_marginStart="@dimen/kq_space_8"
                 android:importantForAccessibility="no" />
 
             <TextView
@@ -107,27 +102,35 @@
                 android:maxLines="1"
                 android:textAlignment="viewStart"
                 android:textAppearance="@style/TextAppearance.KQ.Air.LabelRegular"
-                android:textColor="@color/kq_ink_2" />
+                android:textColor="?attr/kqInk2" />
 
+            <!-- KHANDAQ (redesign v2, C02): a muted chat, the kit's bell off after the preview, in the second ink
+                 (AirModel.Entry.muted); its marks stay as they are. -->
+            <ImageView
+                android:id="@+id/air_row_muted"
+                android:layout_width="@dimen/kq_size_icon_small"
+                android:layout_height="@dimen/kq_size_icon_small"
+                android:layout_marginStart="@dimen/kq_space_6"
+                android:importantForAccessibility="no"
+                android:src="@drawable/kq_ic_bell_off"
+                android:tint="?attr/kqInk2"
+                android:visibility="gone" />
+
+            <!-- In transit: the kit's clock and count in the colour of waiting, on the row's own ground. -->
             <LinearLayout
                 android:id="@+id/air_row_transit"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="@dimen/kq_space_8"
-                android:background="@drawable/air_bg_transit_flag"
                 android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="@dimen/kq_space_6"
-                android:paddingTop="@dimen/kq_space_2"
-                android:paddingEnd="@dimen/kq_space_8"
-                android:paddingBottom="@dimen/kq_space_2">
+                android:orientation="horizontal">
 
                 <ImageView
                     android:layout_width="@dimen/kq_size_icon_small"
                     android:layout_height="@dimen/kq_size_icon_small"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/kq_ic_clock"
-                    android:tint="@color/kq_transit" />
+                    android:src="@drawable/kq_ic_clock_3"
+                    android:tint="?attr/kqTransit" />
 
                 <TextView
                     android:id="@+id/air_row_transit_text"
@@ -137,23 +140,73 @@
                     android:fontFeatureSettings="tnum"
                     android:maxLines="1"
                     android:textAppearance="@style/TextAppearance.KQ.Air.CaptionStrong"
-                    android:textColor="@color/kq_transit" />
+                    android:textColor="?attr/kqTransit" />
             </LinearLayout>
 
+            <!-- KHANDAQ (task 19 B): a new reaction to our message, the emoji of the newest on a disc
+                 (docs/DESIGN-chatlist-badges.md §3). -->
+            <TextView
+                android:id="@+id/air_row_reaction"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/kq_space_6"
+                android:background="@drawable/air_bg_reaction_flag"
+                android:gravity="center"
+                android:minHeight="@dimen/kq_size_badge"
+                android:minWidth="@dimen/kq_size_badge"
+                android:importantForAccessibility="no"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.KQ.Air.CaptionStrong"
+                android:textColor="?attr/kqInk"
+                android:visibility="gone" />
+
+            <!-- KHANDAQ (task 19 B): an unread mention of us, next to the unread count, before it. -->
+            <TextView
+                android:id="@+id/air_row_mention"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/kq_space_6"
+                android:background="@drawable/air_bg_at_flag"
+                android:gravity="center"
+                android:minHeight="@dimen/kq_size_badge"
+                android:minWidth="@dimen/kq_size_badge"
+                android:importantForAccessibility="no"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/mention_glyph"
+                android:textAppearance="@style/TextAppearance.KQ.Air.CaptionStrong"
+                android:textColor="?attr/kqInk"
+                android:visibility="gone" />
+
+            <!-- The unread count: the kit's counter, on-accent on the accent. -->
             <TextView
                 android:id="@+id/air_row_unread"
                 android:layout_width="wrap_content"
-                android:layout_height="@dimen/kq_size_badge"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="@dimen/kq_space_6"
                 android:background="@drawable/air_bg_badge"
+                android:backgroundTint="?attr/kqAccent"
                 android:fontFeatureSettings="tnum"
                 android:gravity="center"
+                android:minHeight="@dimen/kq_size_badge"
                 android:maxLines="1"
                 android:minWidth="@dimen/kq_size_badge"
                 android:paddingStart="@dimen/kq_space_6"
                 android:paddingEnd="@dimen/kq_space_6"
-                android:textAppearance="@style/TextAppearance.KQ.Air.CaptionStrong"
-                android:textColor="@color/kq_on_ink" />
+                android:textAppearance="@style/TextAppearance.KQ.Air.CountStrong"
+                android:textColor="?attr/kqOnAccent" />
+
+            <!-- KHANDAQ (wave 1, 30.11.2026): a row the person pinned, where the unread count would stand. -->
+            <ImageView
+                android:id="@+id/air_row_pin"
+                android:layout_width="@dimen/kq_size_icon_small"
+                android:layout_height="@dimen/kq_size_icon_small"
+                android:layout_marginStart="@dimen/kq_space_6"
+                android:importantForAccessibility="no"
+                android:src="@drawable/kq_ic_pin"
+                android:tint="?attr/kqInk2"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

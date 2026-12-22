@@ -26,13 +26,15 @@ from design/system/fonts. Nothing of it is copied by hand. This script writes:
   src/widget/air/airtokens.h      every token as a C++ constant
   img/air/*.svg                   one stroked SVG per icon, coloured at run time
   res/font/plex/*                 the Plex faces and their OFL licence
+  res/font/<folder>/*             a font offered by choice that names the desktop (tokens.json
+                                  cascade.optional, Noto Naskh Arabic), with its OFL licence
   res/air.qrc                     the resource file for the icons and faces
   themes/default/palette.ini      the legacy palette of the light theme, from the light tokens
   themes/dark/palette.ini         the same for the dark theme
 
 Usage: gen-design-tokens.py [--check]
 With --check nothing is written: the script fails if any of these files is stale or missing, or if a
-file in img/air or res/font/plex is no longer produced.
+file in img/air or res/font is no longer produced.
 """
 
 import argparse
@@ -47,6 +49,11 @@ DESIGN = DESKTOP.parent / "design" / "system"
 TOKENS = DESIGN / "tokens.json"
 PAGE = DESIGN / "index.html"
 FONTS = DESIGN / "fonts"
+
+APPEARANCE = DESKTOP.parent / "tools" / "appearance"
+# The set of app languages, the languages each client offers and the token names beyond the four of tokens.json
+# (docs/APP-LANGUAGES.md).
+APP_LANGUAGES = DESKTOP.parent / "tools" / "app-languages"
 
 HEADER = DESKTOP / "src" / "widget" / "air" / "airtokens.h"
 ICONS_DIR = DESKTOP / "img" / "air"
@@ -156,6 +163,32 @@ def font_files():
     return faces + [licence]
 
 
+def optional_fonts(tokens):
+    """The fonts offered by choice that the desktop carries (cascade.optional, "desktop" among its clients): family,
+    its first CSS family, its files and its licence, each checked against the sha256 of tokens.json."""
+    import hashlib
+
+    out = []
+    for family, spec in sorted(tokens["cascade"]["optional"].items()):
+        if "desktop" not in spec["clients"]:
+            continue
+        folder = FONTS / spec["folder"]
+        files = []
+        for name, digest in sorted(spec["files"].items()):
+            path = folder / name
+            if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise TokenError(f"{path} is missing or not the file of tokens.json")
+            files.append(path)
+        licence = folder / spec["licence"]
+        if not licence.exists():
+            raise TokenError(f"{licence} is missing")
+        match = FIRST_FAMILY.match(spec["css"])
+        if not match:
+            raise TokenError(f"optional font {family} has no quoted first family: {spec['css']!r}")
+        out.append((family, match.group(1), spec["folder"], files + [licence]))
+    return out
+
+
 def family_name(tokens, key):
     css = tokens["font"]["family"][key]["css"]
     match = FIRST_FAMILY.match(css)
@@ -164,8 +197,414 @@ def family_name(tokens, key):
     return match.group(1)
 
 
-def header_text(tokens, icons, faces):
-    colors = tokens["color"]
+def authored_palettes(tokens):
+    """The authored themes (task 16, stage 2b, design/DESIGN.md "Themes on the clients"): [(theme, [(side, palette)])]
+    in the order of tokens.json, each palette every colour role of the theme on that side, derived by
+    tools/appearance/derive.py, the reference every client ports."""
+    sys.dont_write_bytecode = True
+    if str(APPEARANCE) not in sys.path:
+        sys.path.insert(0, str(APPEARANCE))
+    import derive  # noqa: PLC0415 (the reference lives in tools/appearance, shared by every client)
+
+    model = derive.Model(tokens)
+    return [(theme, [(side, model.theme_palette(theme, side)[0]) for side in derive.VARIANTS])
+            for theme in model.theme_ids()]
+
+
+# The colours a person sets in Your colours, in the order of derive.Model.CUSTOM.
+SEEDS = ("accent", "bubble-own", "bubble-other", "ground")
+# The codes of the warnings of a person's colours, in the order derive.Model.custom_palette gives them.
+WARNINGS = ("unreadable", "hard-to-read", "blends", "sides", "meaning", "accent-meaning", "marks")
+
+
+def derive_lines(tokens, names):
+    """The derivation of a palette on the device (task 16, stage 2b, part 3, design/DESIGN.md "Your colours"): every
+    constant of tokens.json "derive", the contrast and separation rules, the seeds of the authored themes, and the
+    swatches of Your colours as derive.py makes them. The port of derive.py (Air::Derive) reads only these."""
+    d = tokens["derive"]
+    sys.dont_write_bytecode = True
+    if str(APPEARANCE) not in sys.path:
+        sys.path.insert(0, str(APPEARANCE))
+    import derive  # noqa: PLC0415 (the reference lives in tools/appearance, shared by every client)
+
+    model = derive.Model(tokens)
+
+    def color(name):
+        if name not in names:
+            raise TokenError(f"derive names an unknown colour {name}")
+        return f"Color::{pascal(name)}"
+
+    def colours(values):
+        return "{" + ", ".join(color(name) for name in values) + "}"
+
+    def rgb(value):
+        return argb(value) if value else "0"
+
+    sides = list(derive.VARIANTS)
+    if [side for side in tokens["themes"]["air"] if side in sides] != ["light", "dark"]:
+        raise TokenError("a theme has seeds for its light and dark sides")
+    lines = [
+        "// The derivation of a palette on the device (task 16, stage 2b, part 3): the constants of tokens.json \"derive\",",
+        "// the contrast and separation rules and the seeds of the authored themes, which the port of",
+        "// tools/appearance/derive.py (Air::Derive) reads, and the swatches of Your colours.",
+        "namespace Derive {",
+        f"constexpr double step = {number(d['step'])};",
+        f"constexpr int rounds = {number(d['rounds'])};",
+        f"constexpr int fittedCount = {len(d['fitted'])};",
+        f"constexpr Color fitted[fittedCount] = {colours(d['fitted'])};",
+        "",
+        "/** A colour and a number of it: a weight of the neutral tint, a lightness of the black side. */",
+        "struct Amount",
+        "{",
+        "    Color color;",
+        "    double value;",
+        "};",
+    ]
+    for key, name in (("neutral-weight", "neutralWeight"), ("black-lightness", "blackLightness")):
+        items = d[key]
+        lines.append(f"constexpr int {name}Count = {len(items)};")
+        lines.append(f"constexpr Amount {name}[{name}Count] = {{")
+        lines += [f"    {{{color(colour)}, {number(value)}}}," for colour, value in items.items()]
+        lines.append("};")
+    lines += ["", "/** The own bubble a theme's accent makes on a side (light, dark, black): its lightness and chroma.",
+              " * The chroma is the accent's times chroma, within low and high. */",
+              "struct OwnBubble", "{", "    double lightness;", "    double chroma;", "    double low;",
+              "    double high;", "};", "constexpr OwnBubble ownBubble[sideCount] = {"]
+    for side in sides:
+        own = d["own-bubble"][side]
+        factor, low, high = own["chroma"]
+        lines.append(f"    {{{number(own['lightness'])}, {number(factor)}, {number(low)}, {number(high)}}}, // {side}")
+    lines.append("};")
+    seen = d["seen-mark"]
+    meta = d["bubble-meta"]
+    switch = d["switch"]
+    lines += [
+        f"constexpr double seenLightness[2] = {{{number(seen['lightness']['light'])}, {number(seen['lightness']['dark'])}}}; // light, dark",
+        f"constexpr double seenChromaLow = {number(seen['chroma'][0])};",
+        f"constexpr double seenChromaHigh = {number(seen['chroma'][1])};",
+        f"constexpr double plateOnLight = {number(d['plate']['on-light'])};",
+        f"constexpr double plateOnDark = {number(d['plate']['on-dark'])};",
+        f"constexpr double plateChroma = {number(d['plate']['chroma'])};",
+        f"constexpr double selectedOnLight = {number(d['selected-fill']['on-light'])};",
+        f"constexpr double selectedOnDark = {number(d['selected-fill']['on-dark'])};",
+        f"constexpr double selectedChroma = {number(d['selected-fill']['chroma'])};",
+        f"constexpr double bubbleInk = {number(d['bubble-ink'])};",
+        f"constexpr double bubbleLink = {number(d['bubble-link'])};",
+        f"constexpr double metaTarget = {number(meta['target'])};",
+        f"constexpr double metaChroma = {number(meta['chroma'][0])};",
+        f"constexpr double metaChromaLow = {number(meta['chroma'][1])};",
+        f"constexpr double metaChromaHigh = {number(meta['chroma'][2])};",
+        f"constexpr int switchGroundCount = {len(switch['grounds'])};",
+        f"constexpr Color switchGrounds[switchGroundCount] = {colours(switch['grounds'])};",
+        f"constexpr double switchMin = {number(switch['min'])};",
+        f"constexpr Color switchKnob = {color(switch['knob'])};",
+        f"constexpr double switchKnobMin = {number(switch['knob-min'])};",
+        f"constexpr int fixLightnessSteps = {number(d['fix']['lightness-steps'])};",
+        f"constexpr int fixHueSteps = {number(d['fix']['hue-steps'])};",
+        "",
+    ]
+
+    rules = tokens["contrast"] + d["contrast"]
+    widest = max(len(rule["on"]) for rule in rules)
+    lines += ["/** A contrast rule (tokens.json \"contrast\" and derive.contrast): fg at min or more on every ground. */",
+              f"constexpr int ruleGroundMax = {widest};", "struct Rule", "{", "    Color fg;", "    int groundCount;",
+              "    Color grounds[ruleGroundMax];", "    double min;", "};",
+              f"constexpr int ruleCount = {len(rules)};", "constexpr Rule rules[ruleCount] = {"]
+    lines += [f"    {{{color(rule['fg'])}, {len(rule['on'])}, {colours(rule['on'])}, {number(rule['min'])}}},"
+              for rule in rules]
+    lines += ["};", "", "/** The warnings of a person's colours (design/DESIGN.md, \"A person's own colours\"). */",
+              "enum class Warning : int", "{"]
+    lines += [f"    {pascal(code)}," for code in WARNINGS]
+    lines += ["};", f"constexpr int warningCount = {len(WARNINGS)};",
+              "constexpr const char* warningNames[warningCount] = {"]
+    lines += [f'    "{code}",' for code in WARNINGS]
+    lines.append("};")
+    separation = tokens["separation"]
+    measures = {"oklab": "false", "colour": "true"}
+    for rule in separation:
+        if rule["warning"] not in WARNINGS or rule.get("measure", "oklab") not in measures:
+            raise TokenError(f"separation rule of {rule['fill']} has an unknown warning or measure")
+    lines += ["/** A separation rule: fill at least min from each colour, in OKLab or in colour alone (lightness left out). */",
+              f"constexpr int separationFromMax = {max(len(rule['from']) for rule in separation)};",
+              "struct Separation", "{", "    Color fill;", "    int fromCount;", "    Color from[separationFromMax];",
+              "    double min;", "    bool colourOnly;", "    Warning warning;", "};",
+              f"constexpr int separationCount = {len(separation)};",
+              "constexpr Separation separation[separationCount] = {"]
+    lines += [f"    {{{color(rule['fill'])}, {len(rule['from'])}, {colours(rule['from'])}, {number(rule['min'])}, "
+              f"{measures[rule.get('measure', 'oklab')]}, Warning::{pascal(rule['warning'])}}},"
+              for rule in separation]
+    lines += ["};", "", "/** The colours a person sets in Your colours, in the order of derive.Model.CUSTOM. */",
+              "enum class Seed : int", "{"]
+    lines += [f"    {pascal(seed)}," for seed in SEEDS]
+    lines += ["};", f"constexpr int seedCount = {len(SEEDS)};", "constexpr const char* seedNames[seedCount] = {"]
+    lines += [f'    "{seed}",' for seed in SEEDS]
+    lines += ["};", "",
+              "/** The seeds of a side of a theme: the neutral tint when tinted, and the colours, 0 where none is set. */",
+              "struct Seeds", "{", "    bool tinted;", "    double hue;", "    double chroma;", "    QRgb colors[seedCount];",
+              "};", "constexpr Seeds themeSeeds[themeCount][2] = { // light, dark"]
+    for theme in model.theme_ids():
+        cells = []
+        for scheme in ("light", "dark"):
+            seeds = tokens["themes"][theme][scheme]
+            unknown = set(seeds) - set(SEEDS) - {"neutral"}
+            if unknown:
+                raise TokenError(f"theme {theme} {scheme} has seeds the port does not know: {sorted(unknown)}")
+            tint = seeds.get("neutral")
+            tinted = "true" if tint else "false"
+            hue = number(tint["hue"]) if tint else "0"
+            chroma = number(tint["chroma"]) if tint else "0"
+            cells.append(f"{{{tinted}, {hue}, {chroma}, {{{', '.join(rgb(seeds.get(seed)) for seed in SEEDS)}}}}}")
+        lines.append(f"    {{{cells[0]}, {cells[1]}}}, // {theme}")
+    lines += ["};", ""]
+
+    swatches = model.swatches()
+    lines += ["/** The swatches of Your colours (derive.swatches): per seed, OKLCH of each side and the hues; a swatch is",
+              " * its light and dark colour at one hue, as derive.py makes them (vectors \"swatches\"). */",
+              "struct SwatchSpec", "{", "    double lightLightness;", "    double lightChroma;", "    double darkLightness;",
+              "    double darkChroma;", "    int first;", "    int count;", "};", "struct Swatch", "{", "    int hue;",
+              "    QRgb light;", "    QRgb dark;", "};", "constexpr SwatchSpec swatchSpecs[seedCount] = {"]
+    first = 0
+    for seed in SEEDS:
+        spec = d["swatches"][seed]
+        lines.append(f"    {{{number(spec['light']['lightness'])}, {number(spec['light']['chroma'])}, "
+                     f"{number(spec['dark']['lightness'])}, {number(spec['dark']['chroma'])}, {first}, "
+                     f"{len(swatches[seed])}}}, // {seed}")
+        first += len(swatches[seed])
+    lines += ["};", f"constexpr int swatchCount = {first};", "constexpr Swatch swatches[swatchCount] = {"]
+    for seed in SEEDS:
+        lines += [f"    {{{number(item['hue'])}, {argb(item['light'])}, {argb(item['dark'])}}}, // {seed}"
+                  for item in swatches[seed]]
+    lines += ["};", "} // namespace Derive", ""]
+    return lines
+
+
+def photo_lines(photo):
+    """Your photo (task 16, stage 3, part 3, design/DESIGN.md "Your photo"): the kept size, the JPEG ladder, the
+    samples, the blur and the markers a written file may carry, from tokens.json "backgrounds.photo"."""
+    whole = {"longest-side": "photoLongestSide", "quality": "photoQuality", "least-quality": "photoLeastQuality",
+             "quality-step": "photoQualityStep", "most-bytes": "photoMostBytes", "least-side": "photoLeastSide",
+             "most-source-pixels": "photoMostSourcePixels", "sample-side": "photoSampleSide"}
+    lines = ["// Your photo (part 3): its kept size, the JPEG ladder, its samples, its blur, the markers of its file."]
+    for key, name in whole.items():
+        value = photo[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise TokenError(f"backgrounds.photo.{key} {value!r} is not a whole number above 0")
+        lines.append(f"constexpr int {name} = {value};")
+    low, high = photo["samples"]
+    lines += [
+        f"constexpr double photoShrink = {number(photo['shrink'])};",
+        f"constexpr double photoDarkestShare = {number(low)};",
+        f"constexpr double photoLightestShare = {number(high)};",
+        f"constexpr double photoBlurPerMille = {number(photo['blur-per-mille'])};",
+    ]
+    markers = photo["markers"]
+    if not markers or not all(isinstance(m, str) and re.fullmatch(r"[A-Z0-9]+", m) for m in markers):
+        raise TokenError(f"backgrounds.photo.markers {markers!r} are not marker names")
+    lines += [f"constexpr int photoMarkerCount = {len(markers)};",
+              "constexpr const char* photoMarkers[photoMarkerCount] = {"]
+    lines += [f'    "{m}",' for m in markers]
+    lines.append("};")
+    return lines
+
+
+def exchange_lines(tokens):
+    """Export and import of the appearance (task 16, stage 5, design/DESIGN.md "Export and import, in detail"): the
+    limits of tokens.json "exchange", which Air::Exchange reads before anything of a file or a link is decoded."""
+    names = {"file-max-bytes": "fileMaxBytes", "depth-max": "depthMax",
+             "link-payload-max-bytes": "linkPayloadMaxBytes", "link-qr-max-chars": "linkQrMaxChars"}
+    spec = tokens["exchange"]
+    lines = ["// Export and import of the appearance (stage 5): the caps of a file and of a link, and the code's.",
+             "namespace Exchange {"]
+    for key, name in names.items():
+        value = spec[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise TokenError(f"exchange.{key} {value!r} is not a whole number above 0")
+        lines.append(f"constexpr int {name} = {value};")
+    lines += ["} // namespace Exchange", ""]
+    return lines
+
+
+def token_names():
+    """(the languages whose theme and pattern names the desktop holds, name path to {language: name}).
+
+    English, then every language the desktop offers (tools/app-languages/offered.json) in the order of the set; the
+    names are those of tokens.json for en, ru, ar and zh and those of the language's translation memory for the
+    others, as tools/app-languages/check_app_languages.py reads them. A language some name of which is missing is
+    not written; the checker's gate keeps such a language unoffered (docs/APP-LANGUAGES.md, batch 0)."""
+    if str(APP_LANGUAGES) not in sys.path:
+        sys.path.insert(0, str(APP_LANGUAGES))
+    import check_app_languages as apps
+
+    root = DESKTOP.parent
+    names = apps.load_tokens(root)
+    offered = json.loads((root / apps.OFFERED_JSON).read_text(encoding="utf-8")).get("desktop", [])
+    languages = [apps.SOURCE] + [code for code in offered if code != apps.SOURCE]
+    return [code for code in languages if code == apps.SOURCE or all(texts.get(code) for texts in names.values())], names
+
+
+def locale_language(code):
+    """A language of the set as the language of the desktop's locale for it: zh_CN is zh, pa_PK (pnb) is pa."""
+    if str(APP_LANGUAGES) not in sys.path:
+        sys.path.insert(0, str(APP_LANGUAGES))
+    import check_app_languages as apps
+    return apps.desktop_code(code).split("_")[0]
+
+
+def backgrounds_lines(tokens, languages, all_names):
+    """The chat wallpapers (task 16, stage 3, design/DESIGN.md "Chat backgrounds"): the constants of tokens.json
+    "backgrounds" (the tile unit and stroke, the pattern ink, the defaults, ranges and fit steps), the names of the
+    patterns in the languages of the app, and the geometry of every pattern as tools/appearance/patterns.json holds
+    it (written by patterns.py). Air::Wallpaper and the drawing of the desktop read only these."""
+    spec = tokens["backgrounds"]
+    order = spec["order"]
+    try:
+        geometry = json.loads((APPEARANCE / "patterns.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise TokenError(f"cannot read patterns.json: {error}")
+    if list(geometry) != order:
+        raise TokenError(f"patterns.json holds {list(geometry)}, backgrounds.order {order}")
+    alpha, defaults, ranges, fit = spec["ink-alpha"], spec["defaults"], spec["ranges"], spec["fit"]
+    draw, steps = spec["draw"], spec["steps"]
+    lines = [
+        "// The chat wallpapers (task 16, stage 3): the constants of tokens.json \"backgrounds\", the names of the patterns",
+        "// and their geometry from tools/appearance/patterns.json, which Air::Wallpaper and the drawing read.",
+        "namespace Backgrounds {",
+        f"constexpr double unit = {number(spec['unit'])};",
+        f"constexpr double stroke = {number(spec['stroke'])};",
+        f"constexpr double inkAlphaBase = {number(alpha['base'])};",
+        f"constexpr double inkAlphaPerIntensity = {number(alpha['per-intensity'])};",
+        f"constexpr double inkAlphaSoft = {number(alpha['soft'])};",
+        f"constexpr double defaultIntensity = {number(defaults['intensity'])};",
+        f"constexpr double defaultScale = {number(defaults['scale'])};",
+        f"constexpr double defaultBrightness = {number(defaults['brightness'])};",
+        f"constexpr double defaultDimLight = {number(defaults['dim']['light'])};",
+        f"constexpr double defaultDimDark = {number(defaults['dim']['dark'])};",
+        f"constexpr double defaultBlur = {number(defaults['blur'])};",
+    ]
+    # The Solid colour tile with no colour of its own shows the ground swatch of Your colours at this hue (part 2).
+    hue = defaults["solid-hue"]
+    if isinstance(hue, bool) or not isinstance(hue, int):
+        raise TokenError(f"backgrounds.defaults.solid-hue {hue!r} is not a whole hue")
+    lines.append(f"constexpr int defaultSolidHue = {hue};")
+    for name in ("intensity", "scale", "brightness", "dim", "blur"):
+        low, high = ranges[name]
+        lines += [f"constexpr double {name}Min = {number(low)};", f"constexpr double {name}Max = {number(high)};"]
+    lines += [
+        f"constexpr double intensityStep = {number(fit['intensity-step'])};",
+        f"constexpr double dimStep = {number(fit['dim-step'])};",
+        f"constexpr double brightnessStep = {number(fit['brightness-step'])};",
+        f"constexpr double gradientChroma = {number(fit['gradient-chroma'])};",
+        f"constexpr double gradientChromaStep = {number(fit['gradient-chroma-step'])};",
+        f"constexpr double radialCentreX = {number(draw['radial-centre'][0])};",
+        f"constexpr double radialCentreY = {number(draw['radial-centre'][1])};",
+        f"constexpr double radialRadius = {number(draw['radial-radius'])};",
+        f"constexpr double waveStep = {number(draw['wave-step'])};",
+        f"constexpr double blobMean = {number(draw['blob-mean'])};",
+    ]
+    for name in ("intensity", "scale", "brightness", "dim", "blur"):
+        lines.append(f"constexpr double {name}SliderStep = {number(steps[name])};")
+    lines += photo_lines(spec["photo"])
+    lines += [
+        "",
+        "enum class Pattern : int",
+        "{",
+    ]
+    lines += [f"    {pascal(name)}," for name in order]
+    lines += ["};", f"constexpr int patternCount = {len(order)};", "constexpr const char* patternIds[patternCount] = {"]
+    lines += [f'    "{name}",' for name in order]
+    # A pattern's intensity when none is set: its own (aurora's shapes cover the view, so they start fainter), else
+    # the default of every pattern (derive.default_intensity).
+    own = defaults.get("pattern-intensity", {})
+    unknown = sorted(set(own) - set(order))
+    if unknown:
+        raise TokenError(f"backgrounds.defaults.pattern-intensity names patterns not in the set: {unknown}")
+    lines += ["};", "constexpr double patternDefaultIntensity[patternCount] = {"]
+    lines += [f"    {number(own.get(name, defaults['intensity']))}, // {name}" for name in order]
+    lines += ["};", "", "// The names of the patterns in the languages of the themes' names (themeNameLanguages); UTF-8.",
+              "constexpr const char* patternNames[patternCount][themeNameLanguageCount] = {"]
+    for name in order:
+        names_of = all_names.get("backgrounds." + name, {})
+        if not all(names_of.get(language) for language in languages):
+            raise TokenError(f"pattern {name} is not named in {languages}")
+        cells = ", ".join(json.dumps(names_of[language], ensure_ascii=False) for language in languages)
+        lines.append(f"    {{{cells}}}, // {name}")
+    lines += ["};", ""]
+
+    points, polylines, dots, blobs, bands, specs = [], [], [], [], [], []
+    kinds = {"tile": "Tile", "blobs": "Blobs", "bands": "Bands"}
+    roles = {"own": "Own", "seen": "Seen"}
+    for name in order:
+        shape = geometry[name]
+        kind = shape.get("kind")
+        if kind not in kinds:
+            raise TokenError(f"pattern {name} has an unknown kind {kind!r}")
+        first_line, first_dot, first_blob, first_band = len(polylines), len(dots), len(blobs), len(bands)
+        width = height = 0
+        closed = False
+        cover = (0, 0)
+        if kind == "tile":
+            width, height = shape["tile"]
+            closed = bool(shape["closed"])
+            cover = tuple(shape["coverage"])
+            if len(cover) != 2:
+                raise TokenError(f"pattern {name} has no coverage of its strokes and dots")
+            for line in shape["lines"]:
+                if len(line) < 4 or len(line) % 2:
+                    raise TokenError(f"pattern {name} has a line of {len(line)} numbers")
+                polylines.append((len(points), len(line) // 2))
+                points += line
+            dots += [tuple(dot) for dot in shape["dots"]]
+        elif kind == "blobs":
+            for x, y, rx, ry, role in shape["blobs"]:
+                if role not in roles:
+                    raise TokenError(f"pattern {name} has a blob of an unknown role {role!r}")
+                blobs.append((x, y, rx, ry, roles[role]))
+        else:
+            bands += [tuple(band) for band in shape["bands"]]
+        specs.append((name, kinds[kind], width, height, closed, cover, first_line, len(polylines) - first_line, first_dot,
+                      len(dots) - first_dot, first_blob, len(blobs) - first_blob, first_band, len(bands) - first_band))
+
+    def numbers(values):
+        return ", ".join(number(value) for value in values)
+
+    lines += ["/** How a pattern is drawn: a tile that repeats, soft shapes over the view, or layered waves. */",
+              "enum class PatternKind : int", "{", "    Tile,", "    Blobs,", "    Bands,", "};",
+              "/** A line of a tile in tile units: count points (x, y), the first x at points[first]. */",
+              "struct Polyline", "{", "    int first;", "    int count;", "};",
+              "struct Dot", "{", "    double x;", "    double y;", "    double r;", "};",
+              "/** The colour a blob fades from: bubble-own or mark-seen. */",
+              "enum class BlobRole : int", "{", "    Own,", "    Seen,", "};",
+              "/** An ellipse over the view: x and rx in fractions of its width, y and ry of its height. */",
+              "struct Blob", "{", "    double x;", "    double y;", "    double rx;", "    double ry;", "    BlobRole role;",
+              "};",
+              "/** The area under y + amplitude * sin(2 pi (x / period + phase)), in fractions of the view. */",
+              "struct Band", "{", "    double y;", "    double amplitude;", "    double period;", "    double phase;", "};",
+              "/** A tile's coverage is the share of it its strokes and its dots cover at scale 1 (patterns.json). */",
+              "struct PatternSpec", "{", "    PatternKind kind;", "    double tileWidth;", "    double tileHeight;",
+              "    bool closed;", "    double strokeCoverage;", "    double dotCoverage;", "    int firstLine;", "    int lineCount;", "    int firstDot;", "    int dotCount;",
+              "    int firstBlob;", "    int blobCount;", "    int firstBand;", "    int bandCount;", "};",
+              f"constexpr int pointCount = {len(points)};",
+              f"constexpr double points[pointCount] = {{{numbers(points)}}};",
+              f"constexpr int polylineCount = {len(polylines)};",
+              "constexpr Polyline polylines[polylineCount] = {"]
+    lines += [f"    {{{first}, {count}}}," for first, count in polylines]
+    lines += ["};", f"constexpr int dotCount = {len(dots)};", "constexpr Dot dots[dotCount] = {"]
+    lines += [f"    {{{numbers(dot)}}}," for dot in dots]
+    lines += ["};", f"constexpr int blobCount = {len(blobs)};", "constexpr Blob blobs[blobCount] = {"]
+    lines += [f"    {{{numbers(blob[:4])}, BlobRole::{blob[4]}}}," for blob in blobs]
+    lines += ["};", f"constexpr int bandCount = {len(bands)};", "constexpr Band bands[bandCount] = {"]
+    lines += [f"    {{{numbers(band)}}}," for band in bands]
+    lines += ["};", "constexpr PatternSpec patterns[patternCount] = {"]
+    for name, kind, width, height, closed, cover, *counts in specs:
+        lines.append(f"    {{PatternKind::{kind}, {number(width)}, {number(height)}, {'true' if closed else 'false'}, "
+                     f"{numbers(cover)}, {', '.join(str(count) for count in counts)}}}, // {name}")
+    lines += ["};", "} // namespace Backgrounds", ""]
+    return lines
+
+
+def header_text(tokens, icons, faces, optional):
+    # The colours, and the roles derive.py adds to them (chat-ground), which are an Air colour in Air.
+    colors = {**tokens["color"], **tokens["derive"]["roles"]}
     names = sorted(colors)
     lines = [
         "/*",
@@ -186,12 +625,73 @@ def header_text(tokens, icons, faces):
         "{",
     ]
     lines += [f"    {pascal(name)}," for name in names]
-    lines += ["};", "", f"constexpr int colorCount = {len(names)};", ""]
+    lines += ["};", "", f"constexpr int colorCount = {len(names)};", "", "// The names of the colours in tokens.json, in the order of Color.",
+              "constexpr const char* colorNames[colorCount] = {"]
+    lines += [f'    "{name}",' for name in names]
+    lines += ["};", ""]
     for theme in ("light", "dark"):
         lines.append(f"constexpr QRgb {theme}Colors[colorCount] = {{")
         for name in names:
             lines.append(f"    {argb(colors[name][theme])}, // {name}")
         lines += ["};", ""]
+
+    palettes = authored_palettes(tokens)
+    sides = [side for side, _ in palettes[0][1]]
+    lines += [
+        "// The authored themes (task 16, stage 2b): every colour of each theme on each side, derived from tokens.json by",
+        "// tools/appearance/derive.py. Air is lightColors and darkColors, with its black side.",
+        "enum class Theme : int",
+        "{",
+    ]
+    lines += [f"    {pascal(theme)}," for theme, _ in palettes]
+    lines += ["};", "", f"constexpr int themeCount = {len(palettes)};", "constexpr const char* themeIds[themeCount] = {"]
+    lines += [f'    "{theme}",' for theme, _ in palettes]
+    lines += ["};", ""]
+    # The names of the themes in the languages of the app (task 16, stage 2b, part 2), as Settings > Appearance
+    # shows them under the cards; UTF-8.
+    # Each language as the desktop's locale names its language (QLocale::name() before the "_"): Punjabi in
+    # Shahmukhi, pnb in the set, is pa_PK, so pa (tools/app-languages/check_app_languages.py desktop_code).
+    languages, all_names = token_names()
+    lines += [f"constexpr int themeNameLanguageCount = {len(languages)};",
+              "constexpr const char* themeNameLanguages[themeNameLanguageCount] = {"]
+    lines += [f'    "{locale_language(language)}",' for language in languages]
+    lines += ["};", "", "constexpr const char* themeNames[themeCount][themeNameLanguageCount] = {"]
+    for theme, _ in palettes:
+        names_of = all_names.get("themes." + theme, {})
+        if not all(names_of.get(language) for language in languages):
+            raise TokenError(f"theme {theme} is not named in {languages}")
+        cells = ", ".join(json.dumps(names_of[language], ensure_ascii=False) for language in languages)
+        lines.append(f"    {{{cells}}}, // {theme}")
+    lines += ["};", "", "enum class Side : int", "{"]
+    lines += [f"    {pascal(side)}," for side in sides]
+    lines += ["};", "", f"constexpr int sideCount = {len(sides)};", "constexpr const char* sideIds[sideCount] = {"]
+    lines += [f'    "{side}",' for side in sides]
+    lines += ["};", "", "constexpr QRgb palettes[themeCount][sideCount][colorCount] = {"]
+    for theme, by_side in palettes:
+        lines.append(f"    {{ // {theme}")
+        for side, palette in by_side:
+            if sorted(palette) != names:
+                raise TokenError(f"theme {theme} {side} has other roles than the colours")
+            lines.append(f"        {{ // {side}")
+            lines += [f"            {argb(palette[name])}, // {name}" for name in names]
+            lines.append("        },")
+        lines.append("    },")
+    lines += ["};", ""]
+
+    # The colours of the screens before Air (Style, palette.ini), by the token each one takes: they follow the
+    # palette in force (task 16, stage 2b, part 2).
+    lines += ["struct LegacyColor", "{", "    const char* name;", "    Color color;", "};", "",
+              f"constexpr int legacyColorCount = {len(LEGACY_PALETTE)};",
+              "constexpr LegacyColor legacyColors[legacyColorCount] = {"]
+    for key, token in LEGACY_PALETTE:
+        if token not in colors:
+            raise TokenError(f"legacy palette key {key} names an unknown token {token}")
+        lines.append(f'    {{"{key}", Color::{pascal(token)}}},')
+    lines += ["};", ""]
+
+    lines += derive_lines(tokens, names)
+    lines += backgrounds_lines(tokens, languages, all_names)
+    lines += exchange_lines(tokens)
 
     tones = sorted(name for name in names if name.startswith("tone-"))
     lines.append("// Identity tones for initials on a tile, in index order.")
@@ -270,15 +770,82 @@ def header_text(tokens, icons, faces):
         lines.append(f"    {{{number(size)}, {number(height)}, {weight}, FontFamily::{family}}}, // {name}")
     lines += ["};", ""]
 
+    scale = tokens["type-scale"]
+    presets = scale["presets"]
+    lines += [
+        "// The person's text settings (task 16, stage 4): presets and ranges of the sizes, the clamp of message text,",
+        "// the line spacing and Heavier (tokens.json \"type-scale\"; the rules are Air::TypeScale).",
+        "namespace TypeScale {",
+        "constexpr double presets[] = {" + ", ".join(number(presets[n]) for n in ("xs", "s", "m", "l", "xl"))
+        + "}; // xs, s, m, l, xl",
+    ]
+    for kind in ("message", "interface"):
+        for bound in ("min", "max", "step"):
+            lines.append(f"constexpr double {kind}{bound.capitalize()} = {number(scale[kind][bound])};")
+    # The desktop's own ends of the interface size (K5).
+    lines.append(f"constexpr double interfaceDesktopMin = {number(scale['interface']['desktop-min'])};")
+    lines.append(f"constexpr double interfaceDesktopMax = {number(scale['interface']['desktop-max'])};")
+    lines += [
+        f"constexpr double messageMaxPx = {number(scale['message-max-px'])};",
+        f"constexpr double interfaceMaxFactor = {number(scale['interface-max-factor'])};",
+        f"constexpr double accessibilityLayoutFrom = {number(scale['accessibility-layout-from'])};",
+    ]
+    for name in ("compact", "normal", "relaxed"):
+        lines.append(f"constexpr double line{name.capitalize()} = {number(scale['line-spacing'][name])};")
+    lines.append("struct Heavier")
+    lines += ["{", "    int from;", "    int to;", "};", "constexpr Heavier heavier[] = {"]
+    for source, target in scale["heavier"].items():
+        if int(source) not in QT_WEIGHTS or target not in QT_WEIGHTS:
+            raise TokenError(f"type-scale heavier {source} -> {target} has no Qt weight")
+        lines.append(f"    {{{QT_WEIGHTS[int(source)]}, {QT_WEIGHTS[target]}}},")
+    lines += ["};", "} // namespace TypeScale", ""]
+
+    # What a client asks for (use-role): the desktop's role and weight of each use with a role, and its size setting.
+    uses = [(use, spec) for use, spec in tokens["use-role"].items() if not use.startswith("$") and "role" in spec]
+    lines += [
+        "// What the desktop asks for (tokens.json \"use-role\", design/DESIGN.md \"Type uses\"): a role at a weight, and the",
+        "// size setting that scales it, the message size or the interface size (the rules are AirStyle::font of a use).",
+        "// The large emoji take the emoji size, not a role.",
+        "enum class TypeUse : int",
+        "{",
+    ]
+    lines += [f"    {pascal(use)}," for use, _ in uses]
+    lines += ["};", "", "struct UseStyle", "{", "    TextRole role;", "    int weight;",
+              "    /** True for the message size, false for the interface size. */", "    bool scalesWithMessage;",
+              "};", "", "constexpr UseStyle typeUses[] = {"]
+    for use, spec in uses:
+        if spec["role"] not in roles:
+            raise TokenError(f"use {use} names an unknown role {spec['role']}")
+        weight = QT_WEIGHTS.get(spec["weight"])
+        if weight is None:
+            raise TokenError(f"use {use} has an unsupported weight {spec['weight']}")
+        if spec.get("scales") not in ("message", "interface"):
+            raise TokenError(f"use {use}: scales is message or interface")
+        message = "true" if spec["scales"] == "message" else "false"
+        lines.append(f"    {{TextRole::{pascal(spec['role'])}, {weight}, {message}}}, // {use}")
+    lines += ["};", ""]
+
     lines += [
         f'constexpr const char textFamily[] = "{family_name(tokens, "text")}";',
         f'constexpr const char arabicFamily[] = "{family_name(tokens, "arabic")}";',
         f'constexpr const char monoFamily[] = "{family_name(tokens, "mono")}";',
+    ]
+    # tokens.json cascade.naskh-first: an interface in one of these languages draws our own words with the choice
+    # naskh, as IBM Plex Sans Arabic does not join every letter of its script (Sindhi); by the language of its
+    # locale, as themeNameLanguages.
+    naskh_first = [locale_language(code) for code in tokens["cascade"]["naskh-first"]]
+    lines += [f"constexpr int naskhFirstLanguageCount = {len(naskh_first)};",
+              "constexpr const char* naskhFirstLanguages[naskhFirstLanguageCount] = {"
+              + ", ".join(f'"{code}"' for code in naskh_first) + "};"]
+    lines += [f'constexpr const char {family}Family[] = "{name}"; // offered by choice' for family, name, _, _ in optional]
+    lines += [
         "",
         "// The bundled faces, as resource paths for QFontDatabase::addApplicationFont().",
         "constexpr const char* fontResources[] = {",
     ]
     lines += [f'    ":/font/plex/{face.name}",' for face in faces if face.suffix == ".ttf"]
+    lines += [f'    ":/font/{folder}/{path.name}",' for _, _, folder, paths in optional for path in paths
+              if path.suffix == ".ttf"]
     lines += ["};", "", "// Every icon of the sprite by name: the resource is :/img/air/<name>.svg, stroked in black.",
               "constexpr const char* iconNames[] = {"]
     lines += [f'    "{name}",' for name in icons]
@@ -294,12 +861,17 @@ def icon_text(tokens, inner):
     )
 
 
-def qrc_text(icons, faces):
+def qrc_text(icons, faces, optional):
     lines = ["<!-- " + GENERATED_NOTE.replace("\n", " ") + " -->", "<RCC>", '    <qresource prefix="/img/air">']
     lines += [f'        <file alias="{name}.svg">../img/air/{name}.svg</file>' for name in icons]
     lines += ["    </qresource>", '    <qresource prefix="/font/plex">']
     lines += [f'        <file alias="{face.name}">font/plex/{face.name}</file>' for face in faces]
-    lines += ["    </qresource>", "</RCC>", ""]
+    lines += ["    </qresource>"]
+    for _, _, folder, paths in optional:
+        lines += [f'    <qresource prefix="/font/{folder}">']
+        lines += [f'        <file alias="{path.name}">font/{folder}/{path.name}</file>' for path in paths]
+        lines += ["    </qresource>"]
+    lines += ["</RCC>", ""]
     return "\n".join(lines)
 
 
@@ -317,12 +889,16 @@ def expected_files():
     tokens = load_tokens()
     icons = icon_symbols()
     faces = font_files()
-    files = {HEADER: header_text(tokens, icons, faces).encode("utf-8")}
+    optional = optional_fonts(tokens)
+    files = {HEADER: header_text(tokens, icons, faces, optional).encode("utf-8")}
     for name, inner in icons.items():
         files[ICONS_DIR / f"{name}.svg"] = icon_text(tokens, inner).encode("utf-8")
     for face in faces:
         files[FONT_DIR / face.name] = face.read_bytes()
-    files[QRC] = qrc_text(icons, faces).encode("utf-8")
+    for _, _, folder, paths in optional:
+        for path in paths:
+            files[DESKTOP / "res" / "font" / folder / path.name] = path.read_bytes()
+    files[QRC] = qrc_text(icons, faces, optional).encode("utf-8")
     for theme, path in PALETTES.items():
         files[path] = palette_text(tokens, theme).encode("utf-8")
     return files
@@ -330,7 +906,8 @@ def expected_files():
 
 def strays(files):
     found = []
-    for folder in (ICONS_DIR, FONT_DIR):
+    optional = [DESKTOP / "res" / "font" / spec["folder"] for spec in load_tokens()["cascade"]["optional"].values()]
+    for folder in [ICONS_DIR, FONT_DIR] + optional:
         if folder.exists():
             found += [path for path in sorted(folder.iterdir()) if path.is_file() and path not in files]
     return found

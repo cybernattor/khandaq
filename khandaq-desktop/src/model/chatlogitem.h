@@ -34,6 +34,11 @@ struct ChatLogMessage
     Message message;
     /** What happened to it after it came: an edit by its author, the reactions on it. */
     Air::EntryMarks marks;
+    /**
+     * KHANDAQ (30.11.2026): our text in a group: the members who confirmed it (delivery receipts,
+     * Air::countConfirmer), by the hashes of their keys. One gives it its two checks.
+     */
+    QStringList confirmers;
 };
 
 struct ChatLogFile
@@ -43,6 +48,15 @@ struct ChatLogFile
     /** The reactions on it. */
     Air::EntryMarks marks;
 };
+
+/**
+ * KHANDAQ (GRP-24, docs/LARGE-FILES.md section 12, docs/MESSAGE-TIME-AND-EDITS.md 2.4): the moment
+ * a file's entry is dated by, in its bubble, its album, the row of the list of chats, the lines of
+ * Attachments and the head of a reply to it: of a member's file of a group, when it says it was
+ * sent (ToxFile::sentTime), never later than the entry's timestamp, when it came, where it stands;
+ * of any other file, its timestamp.
+ */
+QDateTime shownTime(const ChatLogFile& file);
 
 class ChatLogItem
 {
@@ -71,13 +85,29 @@ public:
     QDateTime getTimestamp() const;
     void setDisplayName(QString name);
     const QString& getDisplayName() const;
+    /**
+     * KHANDAQ (K-01, 29.11.2026, inbox #72): nothing proved who wrote this message: a member
+     * relayed it from the history of the group, and its author sent no copy of it. It shows
+     * "Author not confirmed" in place of their name, tone and menu, and a reply to it names nobody.
+     */
+    bool isAuthorUnconfirmed() const;
+    void setAuthorUnconfirmed(bool unconfirmed);
 
 private:
     ChatLogItem(ToxPk sender, const QString &displayName_, ContentType contentType, ContentPtr content);
+    QString shownAuthorName(const QString& name) const;
 
     ToxPk sender;
     QString displayName;
     ContentType contentType;
 
     ContentPtr content;
+    bool authorUnconfirmed = false;
 };
+
+/**
+ * KHANDAQ (GRP-24): the moment an entry is looked for by, in IChatLog::entriesDated and among the
+ * entries the head of a reply is matched against (ChatWidget::replyRowOf, replyTargetIdx): a file
+ * by shownTime, any other entry by its timestamp.
+ */
+QDateTime datedTime(const ChatLogItem& item);

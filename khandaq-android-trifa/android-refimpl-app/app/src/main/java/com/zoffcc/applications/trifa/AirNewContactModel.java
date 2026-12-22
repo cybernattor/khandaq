@@ -40,13 +40,22 @@ final class AirNewContactModel
         final String memberKey;
         final String name;
         final String groupName;
+        /** KHANDAQ (29.11.2026): an offer of ours waits for them in the group (DESIGN-contact-ids.md §3). */
+        final boolean waiting;
 
         GroupMember(final String groupId, final String memberKey, final String name, final String groupName)
+        {
+            this(groupId, memberKey, name, groupName, false);
+        }
+
+        GroupMember(final String groupId, final String memberKey, final String name, final String groupName,
+                    final boolean waiting)
         {
             this.groupId = groupId;
             this.memberKey = memberKey;
             this.name = name == null ? "" : name;
             this.groupName = groupName == null ? "" : groupName;
+            this.waiting = waiting;
         }
     }
 
@@ -54,6 +63,33 @@ final class AirNewContactModel
     interface MemberQuery
     {
         GroupMember find(String key);
+    }
+
+    /** KHANDAQ (29.11.2026): the contact behind 64 characters that are the key of a member in a group, or null. */
+    interface ContactQuery
+    {
+        String find(String key);
+    }
+
+    /**
+     * KHANDAQ (29.11.2026): what the screen asks about exactly 64 characters, beyond the key of our ID and our
+     * contacts (DESIGN-contact-ids.md §3): our own key in one of our groups, the contact behind a member's key, and
+     * the member of one of our groups.
+     */
+    static final class KeyChecks
+    {
+        static final KeyChecks NONE = new KeyChecks(key -> false, key -> null, key -> null);
+
+        final KeyQuery ownInGroup;
+        final ContactQuery contactOfMember;
+        final MemberQuery member;
+
+        KeyChecks(final KeyQuery ownInGroup, final ContactQuery contactOfMember, final MemberQuery member)
+        {
+            this.ownInGroup = ownInGroup;
+            this.contactOfMember = contactOfMember;
+            this.member = member;
+        }
     }
 
     private AirNewContactModel()
@@ -117,6 +153,16 @@ final class AirNewContactModel
     }
 
     /** toxcore's check: the two bytes are the XOR of the even and of the odd bytes of key and antispam. */
+    /**
+     * Whether the key of an ID is one toxcore takes: the last of its 32 bytes is under 0x80 (crypto_core.c,
+     * public_key_valid). A key with that bit set never comes from a key pair, and toxcore refuses a request to it.
+     */
+    static boolean keyUsable(final String hex)
+    {
+        return hex != null && hex.length() >= KEY_LENGTH
+               && Character.digit(hex.charAt(KEY_LENGTH - 2), 16) < 8;
+    }
+
     static boolean checkMatches(final String hex)
     {
         if (hex == null || hex.length() != LENGTH)
@@ -247,6 +293,11 @@ final class AirNewContactModel
             /** Characters still missing. */
             PARTIAL,
             BAD_CHECK,
+            /**
+             * The check holds but the key is none: its last byte is 0x80 or more, a key toxcore refuses
+             * (public_key_valid), answering a request to it as a failed checksum.
+             */
+            BAD_KEY,
             OWN,
             /** Already in contacts (also one whose request is still on its way): "Open chat" instead. */
             CONTACT,
@@ -256,13 +307,19 @@ final class AirNewContactModel
             BLOCKED,
             /** The key of a member in one of our groups: a request goes through the group, not by this key. */
             GROUP_MEMBER,
+            /** KHANDAQ (29.11.2026): 64 characters that are our own key, of our ID or in one of our groups. */
+            OWN_KEY,
+            /** 64 characters that are a contact's key, or the key in a group of a member who is a contact. */
+            KEY_CONTACT,
+            /** 64 characters of nobody we know: a key, never 12 characters short of an ID. */
+            KEY_ONLY,
             OK
         }
 
         final Kind kind;
         /** For PARTIAL: how many characters are missing. */
         final int left;
-        /** For CONTACT, BLOCKED and OK: the public key of the ID. */
+        /** For CONTACT, KEY_CONTACT, BLOCKED and OK: the public key of the ID, or of the contact. */
         final String publicKey;
         /** For BLOCKED and OK: the whole ID "Send request" sends to. */
         final String address;
@@ -298,6 +355,9 @@ final class AirNewContactModel
                 case EMPTY:
                 case PARTIAL:
                 case GROUP_MEMBER:
+                case OWN_KEY:
+                case KEY_CONTACT:
+                case KEY_ONLY:
                     return RulerState.FILLING;
                 case BAD_CHECK:
                     return RulerState.BAD;
@@ -309,12 +369,20 @@ final class AirNewContactModel
         static Verdict of(final String hex, final String ownAddress, final KeyQuery isContact,
                           final KeyQuery hasRequest, final KeyQuery isBlocked)
         {
-            return of(hex, ownAddress, isContact, hasRequest, isBlocked, key -> null);
+            return of(hex, ownAddress, isContact, hasRequest, isBlocked, KeyChecks.NONE);
         }
 
         /** As above; 64 characters that are the key of a member of one of our groups are that member. */
         static Verdict of(final String hex, final String ownAddress, final KeyQuery isContact,
                           final KeyQuery hasRequest, final KeyQuery isBlocked, final MemberQuery memberOf)
+        {
+            return of(hex, ownAddress, isContact, hasRequest, isBlocked,
+                      new KeyChecks(key -> false, key -> null, memberOf));
+        }
+
+        /** As above, with all that is asked about exactly 64 characters. */
+        static Verdict of(final String hex, final String ownAddress, final KeyQuery isContact,
+                          final KeyQuery hasRequest, final KeyQuery isBlocked, final KeyChecks keys)
         {
             if (hex == null || hex.isEmpty())
             {
@@ -322,11 +390,7 @@ final class AirNewContactModel
             }
             if (hex.length() == KEY_LENGTH)
             {
-                final GroupMember member = memberOf.find(hex);
-                if (member != null)
-                {
-                    return new Verdict(Kind.GROUP_MEMBER, LENGTH - hex.length(), null, null, member);
-                }
+                return ofKey(hex, ownAddress, isContact, keys);
             }
             if (hex.length() < LENGTH)
             {
@@ -335,6 +399,10 @@ final class AirNewContactModel
             if (!checkMatches(hex))
             {
                 return new Verdict(Kind.BAD_CHECK, 0, null, null);
+            }
+            if (!keyUsable(hex))
+            {
+                return new Verdict(Kind.BAD_KEY, 0, null, null);
             }
             final String key = hex.substring(0, KEY_LENGTH);
             final String own = clean(ownAddress);
@@ -355,6 +423,36 @@ final class AirNewContactModel
                 return new Verdict(Kind.BLOCKED, 0, key, hex);
             }
             return new Verdict(Kind.OK, 0, key, hex);
+        }
+
+        /**
+         * KHANDAQ (29.11.2026): exactly 64 characters are a key, never 12 characters short of an ID: no antispam and
+         * check complete them. The first of these that holds (DESIGN-contact-ids.md §3): our own key, a contact, a
+         * member of one of our groups, a key of nobody we know. Nothing is sent by it.
+         */
+        private static Verdict ofKey(final String key, final String ownAddress, final KeyQuery isContact,
+                                     final KeyChecks keys)
+        {
+            final String own = clean(ownAddress);
+            if ((own.length() >= KEY_LENGTH && key.equals(own.substring(0, KEY_LENGTH))) || keys.ownInGroup.test(key))
+            {
+                return new Verdict(Kind.OWN_KEY, 0, null, null);
+            }
+            if (isContact.test(key))
+            {
+                return new Verdict(Kind.KEY_CONTACT, 0, key, null);
+            }
+            final String contact = keys.contactOfMember.find(key);
+            if (contact != null && !contact.isEmpty())
+            {
+                return new Verdict(Kind.KEY_CONTACT, 0, contact.toUpperCase(Locale.ROOT), null);
+            }
+            final GroupMember member = keys.member.find(key);
+            if (member != null)
+            {
+                return new Verdict(Kind.GROUP_MEMBER, 0, null, null, member);
+            }
+            return new Verdict(Kind.KEY_ONLY, 0, null, null);
         }
     }
 
@@ -393,7 +491,7 @@ final class AirNewContactModel
     /** What the "New contact with this ID" row says about the start of an ID on the command line. */
     enum CommandNote
     {
-        LEFT, BAD, OWN, CONTACT, FINE
+        LEFT, BAD, NOT_VALID, OWN, CONTACT, FINE
     }
 
     static CommandNote commandNote(final String hex, final String ownAddress, final KeyQuery isContact)
@@ -402,9 +500,19 @@ final class AirNewContactModel
         {
             case EMPTY:
             case PARTIAL:
+            // KHANDAQ (29.11.2026): DESIGN-contact-ids.md §3 gives its words for 64 characters to New contact (and
+            // the desktop's command line); this row keeps "characters missing" and leads there.
+            case OWN_KEY:
+            case KEY_CONTACT:
+            case KEY_ONLY:
+            case GROUP_MEMBER:
                 return CommandNote.LEFT;
             case BAD_CHECK:
                 return CommandNote.BAD;
+            // The check holds: it is the key toxcore refuses (CNT-13), so the note says the ID is not valid, not that
+            // the check fails.
+            case BAD_KEY:
+                return CommandNote.NOT_VALID;
             case OWN:
                 return CommandNote.OWN;
             case CONTACT:
@@ -420,8 +528,8 @@ final class AirNewContactModel
     private static final String PASTE_SEPARATORS = "[\\s\\p{Z},.;!?()\\[\\]{}<>\"'«»“”]+";
 
     /**
-     * Reads a group link ("khandaq:group:" or "khandaq://group/" and the key) to its 64-character key, or
-     * returns null: ShareActivity.parseKhandaqGroupId, the parser of the group dossier's QR.
+     * Reads a group link ("khandaq:group:" or "khandaq://group/" and the key; since task 46 a link of today too) to its
+     * 64-character key, or returns null: ShareActivity.parseKhandaqGroupId, the parser of the group dossier's QR.
      */
     interface GroupLinkReader
     {
@@ -430,7 +538,8 @@ final class AirNewContactModel
 
     /**
      * What "Paste ID" puts on the command line from the clipboard's text, which is read only on that tap: a
-     * group link as it is written; the text itself when it reads as an ID or its start (a whole ID, a group
+     * legacy group link as it is written, a group's link of today in its web form (with a reader of links only);
+     * the text itself when it reads as an ID or its start (a whole ID, a group
      * key, 12 hex characters or more with a digit, spaces and a "tox:" prefix aside); or a whole ID or a
      * 64-character key standing among other words. Null when the text holds none of them: nothing is pasted.
      */
@@ -455,6 +564,12 @@ final class AirNewContactModel
                 {
                     return word;
                 }
+            }
+            // KHANDAQ (task 46): a group's link of today, which the words above cut at its dots, goes on the line in
+            // its web form, and the line offers that group alone (docs/LINKS.md section 6).
+            if (KhandaqLink.groupKeyIn(text) != null)
+            {
+                return KhandaqLink.findLink(text).canonical;
             }
         }
         final String whole = commandCandidate(text);

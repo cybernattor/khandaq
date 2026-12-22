@@ -162,11 +162,13 @@ private slots:
     void aBitmapIsReadAsAndroidWritesIt();
     void theTwoFormsAreNeverTakenForEachOther();
     void androidWithNothingOfTheFileAsksForAllOfIt();
+    void thisClientAsksForTheWholeFileAsEveryClientAnswersIt();
     void whatIsNotARequestForTheFileIsDropped();
     void theListNamesTheFirstChunksMissing();
     void aFileThatFlowsAsksForNothing();
     void aStalledFileAsksAFewSecondsApart();
     void aFileAsksTwentyFourTimesAtMost();
+    void aFileThatMakesProgressNeverRunsOutOfRequests();
     void aSenderThatPacesFarApartIsAskedLater();
     void aStallTellsNothingOfThePace();
     void aFileSilentForAMinuteIsGivenUp();
@@ -310,17 +312,60 @@ void TestAirGroupFileRepair::aStalledFileAsksAFewSecondsApart()
 
 void TestAirGroupFileRepair::aFileAsksTwentyFourTimesAtMost()
 {
+    // KHANDAQ (task 14, docs/LARGE-FILES.md section 5): 24 in a window of 10 minutes without a new
+    // chunk; what comes again keeps it from being given up, and is no progress.
+    FileArrival arrival(0);
+    arrival.heard(100, true);
+    int asks = 0;
+    qint64 firstAskMs = -1;
+    for (qint64 nowMs = 500; nowMs < 100 + LargeFiles::nackWindowMs; nowMs += 500) {
+        if (nowMs % 20000 == 0) {
+            arrival.heard(nowMs, false);
+        }
+        if (arrival.look(nowMs, true) == Step::Ask) {
+            firstAskMs = firstAskMs < 0 ? nowMs : firstAskMs;
+            ++asks;
+        }
+    }
+    QCOMPARE(asks, FileArrival::maxRequests);
+    QCOMPARE(arrival.requests(), FileArrival::maxRequests);
+    QVERIFY(!arrival.gaveUp());
+    // The 25th within ten minutes of the first is refused; ten minutes after it, one more goes.
+    arrival.heard(firstAskMs + LargeFiles::nackWindowMs - 1, false);
+    QCOMPARE(arrival.look(firstAskMs + LargeFiles::nackWindowMs - 1, true), Step::Wait);
+    QCOMPARE(arrival.look(firstAskMs + LargeFiles::nackWindowMs, true), Step::Ask);
+
+    // A new chunk starts the window again at once.
+    FileArrival again(0);
+    again.heard(100, true);
+    int spent = 0;
+    qint64 nowMs = 500;
+    for (; nowMs < 200000 && spent < FileArrival::maxRequests; nowMs += 500) {
+        if (nowMs % 20000 == 0) {
+            again.heard(nowMs, false);
+        }
+        spent += again.look(nowMs, true) == Step::Ask ? 1 : 0;
+    }
+    QCOMPARE(spent, FileArrival::maxRequests);
+    QCOMPARE(again.look(nowMs + FileArrival::requestGapMs, true), Step::Wait);
+    again.heard(nowMs + FileArrival::requestGapMs, true);
+    QCOMPARE(again.look(nowMs + FileArrival::requestGapMs + again.askAfterMs(), true), Step::Ask);
+}
+
+void TestAirGroupFileRepair::aFileThatMakesProgressNeverRunsOutOfRequests()
+{
+    // A file that stalls between the chunks its requests bring, for an hour: two chunks close
+    // together every 20 s, and requests between them. Each new chunk starts its window again.
     FileArrival arrival(0);
     int asks = 0;
-    for (qint64 nowMs = 0; nowMs < 200000; nowMs += 500) {
-        // A chunk now and then, so that it is never given up.
-        if (nowMs % 20000 == 0) {
+    for (qint64 nowMs = 0; nowMs < 60 * 60 * 1000; nowMs += 50) {
+        if (nowMs % 20000 == 0 || nowMs % 20000 == 150) {
             arrival.heard(nowMs, true);
         }
         asks += arrival.look(nowMs, true) == Step::Ask ? 1 : 0;
     }
-    QCOMPARE(asks, FileArrival::maxRequests);
-    QCOMPARE(arrival.requests(), FileArrival::maxRequests);
+    QVERIFY2(asks > 10 * FileArrival::maxRequests, qPrintable(QString::number(asks)));
+    QCOMPARE(arrival.requests(), asks);
     QVERIFY(!arrival.gaveUp());
 }
 
@@ -754,6 +799,41 @@ void TestAirGroupFileRepair::aSentFileServesWhileItIsAsItWent()
     QVERIFY(!sentFileServable(true, 0, sentMs - 60000, 0, sentMs));
     QVERIFY(!sentFileServable(true, 5000, sentMs - 60000, 5000, -1));
     QVERIFY(!sentFileServable(true, 5000, -1, 5000, sentMs));
+}
+
+/**
+ * KHANDAQ (inbox #106, task 14): with nothing of a file here this client asks for all of it as Android
+ * does, a count of 0 and nothing after it: iOS answers no other count with the whole file
+ * (OCTNgcGroupFileTransfer handleIncomingRequest), and every client reads it so. With something of it
+ * here it lists the chunks it misses.
+ */
+void TestAirGroupFileRepair::thisClientAsksForTheWholeFileAsEveryClientAnswersIt()
+{
+    const QByteArray msgId(32, '\x5a');
+    const auto packet = [&msgId](const QVector<bool>& received) {
+        QByteArray out = QByteArray::fromHex("66778811343501") + QByteArray(1, '\x14') + msgId;
+        return out + FileRequest::tail(received);
+    };
+    const QVector<bool> none(5676, false);
+    const QByteArray whole = packet(none);
+    QCOMPARE(whole.size(), FileRequest::headerBytes);
+    QCOMPARE(whole.right(4), QByteArray(4, '\0'));
+    QCOMPARE(FileRequest::parse(reinterpret_cast<const uint8_t*>(whole.constData()),
+                                static_cast<size_t>(whole.size()), 5676)
+                 .kind,
+             FileRequest::Wanted::Kind::Whole);
+
+    QVector<bool> some(10, true);
+    some[3] = false;
+    some[7] = false;
+    const QByteArray listed = packet(some);
+    QCOMPARE(listed.size(), FileRequest::headerBytes + 8);
+    const FileRequest::Wanted wanted = FileRequest::parse(
+        reinterpret_cast<const uint8_t*>(listed.constData()), static_cast<size_t>(listed.size()), 10);
+    QCOMPARE(wanted.kind, FileRequest::Wanted::Kind::Chunks);
+    QCOMPARE(wanted.chunks, (QVector<int>{3, 7}));
+    // Nothing missing: no request.
+    QVERIFY(FileRequest::tail(QVector<bool>(4, true)).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestAirGroupFileRepair)

@@ -106,6 +106,8 @@ public class Message
     @Column(indexed = true, helpers = Column.Helpers.ALL)
     public int sent_push;
 
+    // KHANDAQ (01.12.2026, #102): the entry of a call, which is no file's row, keeps who called here
+    // (HelperCall.CALLED_BY_US, HelperCall.CALLED_BY_THEM).
     @Column(indexed = true, helpers = Column.Helpers.ALL)
     public int filetransfer_kind;
 
@@ -138,6 +140,18 @@ public class Message
     // it (OutgoingFilePreparation).
     @Column(indexed = true, helpers = Column.Helpers.ALL)
     public boolean ft_outgoing_preparing;
+
+    // KHANDAQ (inbox #36): a file of theirs whose sender cancelled it before it was whole here (their CANCEL,
+    // HelperFiletransfer.cancel_filetransfer); its entry says so instead of "The download stopped". Cleared when
+    // they offer it again.
+    @Column(helpers = Column.Helpers.ALL)
+    public boolean ft_cancelled_there;
+
+    // KHANDAQ (owner, 28.11): the reply a file was sent with, the header a text reply carries with an empty body
+    // (HelperFileReply). Ours from the reply bar, theirs from their packet 191; null for a file that replies to
+    // nothing and for every text, whose reply is in its text.
+    @Column(helpers = Column.Helpers.ALL)
+    public String reply_header;
 
     static Message deep_copy(Message in)
     {
@@ -179,6 +193,8 @@ public class Message
         out.reactions_pending = in.reactions_pending;
         out.ft_id_anchor_hex = in.ft_id_anchor_hex;
         out.ft_outgoing_preparing = in.ft_outgoing_preparing;
+        out.ft_cancelled_there = in.ft_cancelled_there;
+        out.reply_header = in.reply_header;
 
         return out;
     }
@@ -186,7 +202,7 @@ public class Message
     @Override
     public String toString()
     {
-        return "id=" + id + ", message_id=" + message_id + ", tox_friendpubkey=" + tox_friendpubkey + ", direction=" + direction + ", TOX_MESSAGE_TYPE=" + TOX_MESSAGE_TYPE + ", TRIFA_MESSAGE_TYPE=" + TRIFA_MESSAGE_TYPE + ", state=" + state + ", ft_accepted=" + ft_accepted + ", ft_outgoing_started=" + ft_outgoing_started + ", filedb_id=" + filedb_id + ", filetransfer_id=" + filetransfer_id + ", sent_timestamp=" + sent_timestamp + ", sent_timestamp_ms=" + sent_timestamp_ms + ", rcvd_timestamp=" + rcvd_timestamp + ", rcvd_timestamp_ms=" + rcvd_timestamp_ms + ", read=" + read + ", send_retries=" + send_retries + ", is_new=" + is_new + ", text=" + text + ", filename_fullpath=" + filename_fullpath + ", msg_id_hash=" + msg_id_hash + ", raw_msgv2_bytes=" + raw_msgv2_bytes + ", msg_version=" + msg_version + ", resend_count=" + resend_count + ", storage_frame_work=" + storage_frame_work + ", ft_outgoing_queued=" + ft_outgoing_queued + ", msg_at_relay=" + msg_at_relay + ", msg_idv3_hash=" + msg_idv3_hash + ", sent_push=" + sent_push + ", filetransfer_kind=" + filetransfer_kind + ", edited=" + edited + ", edited_timestamp=" + edited_timestamp + ", edit_pending=" + edit_pending + ", reactions=" + reactions + ", reactions_pending=" + reactions_pending + ", ft_id_anchor_hex=" + ft_id_anchor_hex + ", ft_outgoing_preparing=" + ft_outgoing_preparing;
+        return "id=" + id + ", message_id=" + message_id + ", tox_friendpubkey=" + tox_friendpubkey + ", direction=" + direction + ", TOX_MESSAGE_TYPE=" + TOX_MESSAGE_TYPE + ", TRIFA_MESSAGE_TYPE=" + TRIFA_MESSAGE_TYPE + ", state=" + state + ", ft_accepted=" + ft_accepted + ", ft_outgoing_started=" + ft_outgoing_started + ", filedb_id=" + filedb_id + ", filetransfer_id=" + filetransfer_id + ", sent_timestamp=" + sent_timestamp + ", sent_timestamp_ms=" + sent_timestamp_ms + ", rcvd_timestamp=" + rcvd_timestamp + ", rcvd_timestamp_ms=" + rcvd_timestamp_ms + ", read=" + read + ", send_retries=" + send_retries + ", is_new=" + is_new + ", text=" + text + ", filename_fullpath=" + filename_fullpath + ", msg_id_hash=" + msg_id_hash + ", raw_msgv2_bytes=" + raw_msgv2_bytes + ", msg_version=" + msg_version + ", resend_count=" + resend_count + ", storage_frame_work=" + storage_frame_work + ", ft_outgoing_queued=" + ft_outgoing_queued + ", msg_at_relay=" + msg_at_relay + ", msg_idv3_hash=" + msg_idv3_hash + ", sent_push=" + sent_push + ", filetransfer_kind=" + filetransfer_kind + ", edited=" + edited + ", edited_timestamp=" + edited_timestamp + ", edit_pending=" + edit_pending + ", reactions=" + reactions + ", reactions_pending=" + reactions_pending + ", ft_id_anchor_hex=" + ft_id_anchor_hex + ", ft_outgoing_preparing=" + ft_outgoing_preparing + ", ft_cancelled_there=" + ft_cancelled_there + ", reply_header=" + reply_header;
     }
 
 
@@ -209,7 +225,7 @@ public class Message
             final String sql = this.sql_start + " " + this.sql_where + " " + this.sql_orderby + " " + this.sql_limit;
             log_bindvars_where(sql, bind_where_count, bind_where_vars);
             final long t1 = System.currentTimeMillis();
-            PreparedStatement statement = sqldb.prepareStatement(sql);
+            PreparedStatement statement = prepare_read(sql);
             if (!set_bindvars_where(statement, bind_where_count, bind_where_vars))
             {
                 try
@@ -271,6 +287,8 @@ public class Message
                 out.reactions_pending = rs.getBoolean("reactions_pending");
                 out.ft_id_anchor_hex = rs.getString("ft_id_anchor_hex");
                 out.ft_outgoing_preparing = rs.getBoolean("ft_outgoing_preparing");
+                out.ft_cancelled_there = rs.getBoolean("ft_cancelled_there");
+                out.reply_header = rs.getString("reply_header");
 
                 list.add(out);
             }
@@ -348,6 +366,8 @@ public class Message
                     + ",reactions_pending"
                     + ",ft_id_anchor_hex"
                     + ",ft_outgoing_preparing"
+                    + ",ft_cancelled_there"
+                    + ",reply_header"
                     + ")" +
                     "values" +
                     "("
@@ -387,6 +407,8 @@ public class Message
                     + ",?34"
                     + ",?35"
                     + ",?36"
+                    + ",?37"
+                    + ",?38"
                     + ")";
 
             insert_pstmt = sqldb.prepareStatement(insert_pstmt_sql);
@@ -428,6 +450,8 @@ public class Message
             insert_pstmt.setBoolean(34, this.reactions_pending);
             insert_pstmt.setString(35, this.ft_id_anchor_hex);
             insert_pstmt.setBoolean(36, this.ft_outgoing_preparing);
+            insert_pstmt.setBoolean(37, this.ft_cancelled_there);
+            insert_pstmt.setString(38, this.reply_header);
             // @formatter:on
 
             if (ORMA_TRACE)
@@ -448,6 +472,8 @@ public class Message
 
             final long t3 = System.currentTimeMillis();
             insert_pstmt.executeUpdate();
+            OrmaDatabase.message_writes.incrementAndGet(); // KHANDAQ (power, task 10): see OrmaDatabase
+            OrmaDatabase.direct_message_writes.incrementAndGet();
             final long t4 = System.currentTimeMillis();
             if (ORMA_LONG_RUNNING_TRACE)
             {
@@ -515,6 +541,8 @@ public class Message
                 return;
             }
             statement.executeUpdate();
+            OrmaDatabase.message_writes.incrementAndGet(); // KHANDAQ (power, task 10): see OrmaDatabase
+            OrmaDatabase.direct_message_writes.incrementAndGet();
             try
             {
                 statement.close();
@@ -540,7 +568,7 @@ public class Message
 
             final String sql = this.sql_start + " " + this.sql_where + " " + this.sql_orderby + " " + this.sql_limit;
             log_bindvars_where(sql, bind_where_count, bind_where_vars);
-            PreparedStatement statement = sqldb.prepareStatement(sql);
+            PreparedStatement statement = prepare_read(sql);
             if (!set_bindvars_where(statement, bind_where_count, bind_where_vars))
             {
                 try
@@ -1170,6 +1198,38 @@ public class Message
         return this;
     }
 
+    public Message ft_cancelled_there(boolean ft_cancelled_there)
+    {
+        if (this.sql_set.equals(""))
+        {
+            this.sql_set = " set ";
+        }
+        else
+        {
+            this.sql_set = this.sql_set + " , ";
+        }
+        this.sql_set = this.sql_set + " ft_cancelled_there=?" + (BINDVAR_OFFSET_SET + bind_set_count) + " ";
+        bind_set_vars.add(new OrmaBindvar(BINDVAR_TYPE_Boolean, ft_cancelled_there));
+        bind_set_count++;
+        return this;
+    }
+
+    public Message reply_header(String reply_header)
+    {
+        if (this.sql_set.equals(""))
+        {
+            this.sql_set = " set ";
+        }
+        else
+        {
+            this.sql_set = this.sql_set + " , ";
+        }
+        this.sql_set = this.sql_set + " reply_header=?" + (BINDVAR_OFFSET_SET + bind_set_count) + " ";
+        bind_set_vars.add(new OrmaBindvar(BINDVAR_TYPE_String, reply_header));
+        bind_set_count++;
+        return this;
+    }
+
     // KHANDAQ (#9 message edit) -----------------------------------------------------------------
 
     public Message filetransfer_kind(int filetransfer_kind)
@@ -1378,6 +1438,36 @@ public class Message
     {
         this.sql_where = this.sql_where + " and direction=?" + (BINDVAR_OFFSET_WHERE + bind_where_count) + " ";
         bind_where_vars.add(new OrmaBindvar(BINDVAR_TYPE_Int, direction));
+        bind_where_count++;
+        return this;
+    }
+
+    // KHANDAQ (ANR, 16.12.2026): the terms of the queries of our messages in transit (AirRepository.transitTexts and
+    // the two of files), which only index_transit_on_Message (MainActivity, schema 10256) serves: its first column is
+    // "direction + 0", which no other query writes, so no other query's plan changes with it, and the "+" before state
+    // and ft_accepted keeps their own indexes, each of nearly the whole table, from being taken instead of it. The rows
+    // are those of directionEq, stateEq and ft_acceptedEq: a stored integer compares the same either way, and a
+    // database without the index (its step not run) gives them all the same.
+    public Message directionInTransitEq(int direction)
+    {
+        this.sql_where = this.sql_where + " and direction + 0=?" + (BINDVAR_OFFSET_WHERE + bind_where_count) + " ";
+        bind_where_vars.add(new OrmaBindvar(BINDVAR_TYPE_Int, direction));
+        bind_where_count++;
+        return this;
+    }
+
+    public Message stateInTransitEq(int state)
+    {
+        this.sql_where = this.sql_where + " and +state=?" + (BINDVAR_OFFSET_WHERE + bind_where_count) + " ";
+        bind_where_vars.add(new OrmaBindvar(BINDVAR_TYPE_Int, state));
+        bind_where_count++;
+        return this;
+    }
+
+    public Message ft_acceptedInTransitEq(boolean ft_accepted)
+    {
+        this.sql_where = this.sql_where + " and +ft_accepted=?" + (BINDVAR_OFFSET_WHERE + bind_where_count) + " ";
+        bind_where_vars.add(new OrmaBindvar(BINDVAR_TYPE_Boolean, ft_accepted));
         bind_where_count++;
         return this;
     }

@@ -3,6 +3,7 @@
     <!-- First launch, sign-in and moving a profile in (redesign stage 4, E19 and E20); iOS keys where the meaning is the same, Android wording where Android works differently -->
     <string name="air_first_step_format">الخطوة %1$d من %2$d</string>
     <string name="air_first_name_title">بماذا نناديك</string>
+    <string name="air_first_new_profile">ملف شخصي جديد</string>
     <string name="air_first_name_body">لن يرى هذا الاسم إلا من تضيفهم.</string>
     <string name="air_first_name_placeholder">الاسم</string>
     <string name="air_first_name_first">اكتب اسمًا أولًا.</string>
@@ -27,6 +28,8 @@
     <string name="air_first_create_failed">لم يُنشأ الملف الشخصي. حاول مرة أخرى.</string>
     <string name="air_first_id_title">معرّفك جاهز</string>
     <string name="air_first_id_body">أرسل معرّفك إلى من تريد مراسلتهم، أو أرِهم رمز QR.</string>
+    <string name="air_id_card_title">المعرّف</string>
+    <string name="air_first_invite_note">الصق الرابط الذي أُرسل إليك: سيُفتح فور دخولك.</string>
     <string name="air_first_share">مشاركة</string>
     <string name="air_first_add_person">إضافة أول شخص</string>
     <string name="air_field_show_password">إظهار كلمة المرور</string>
@@ -36,6 +39,7 @@
     <string name="air_signin_enter_password">أدخل كلمة المرور أولًا.</string>
     <string name="air_signin_no_password">يُفتح هذا الملف الشخصي دون كلمة مرور، على هذا الهاتف فقط.</string>
     <string name="air_signin_profile_fallback">الملف الشخصي على هذا الجهاز</string>
+    <string name="air_signin_window_title" formatted="true">%1$s. %2$s</string>
     <string name="air_signin_forgot">نسيت كلمة المرور؟</string>
     <string name="air_signin_forgot_title">لا يمكن استعادة كلمة المرور</string>
     <string name="air_signin_forgot_message">لا توجد خوادم، ولا يعرف كلمة المرور سواك. يحصل الملف الشخصي الجديد على معرّف جديد ويحلّ محلّ هذا الملف: يُحذف هذا الملف الشخصي وجهات اتصاله وسجلّه من الهاتف.</string>

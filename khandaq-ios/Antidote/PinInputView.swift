@@ -8,12 +8,24 @@ import UIKit
 protocol PinInputViewDelegate: class {
     func pinInputView(_ view: PinInputView, numericButtonPressed i: Int)
     func pinInputViewDeleteButtonPressed(_ view: PinInputView)
+    /// KHANDAQ (task 18, I3): Return in the password field of a lock that takes a password.
+    func pinInputView(_ view: PinInputView, passwordEntered password: String)
+    /// KHANDAQ (task 18, I5): Face ID or Touch ID was asked for at the lock.
+    func pinInputViewBiometricPressed(_ view: PinInputView)
 }
 
 /// The PIN pad (redesign stage 4, E20): the title and the line under it, the cells of the PIN
-/// (.kq-pin) that take a dot for each digit, and the keypad of 64 pt circles in the thumb's reach.
+/// (.kq-pin) that take a dot for each digit, and the keypad in the thumb's reach.
 /// On the lock ground, dark in both themes, it is white on the translucent controls of the call
-/// screens; in a sheet it is ink on the sunken colour. The keypad keeps its order in every language.
+/// screens; in a sheet it is ink on paper. The keypad keeps its order in every language.
+///
+/// KHANDAQ (redesign v2, C01 `pin`): the kit's pad (.id-dots, .key): dots that fill for each digit (the action colour
+/// in a sheet, white on the lock), pill keys of 100 x 54 with 10 between them that narrow on a narrow screen, Face ID or
+/// Touch ID and Delete as glyph keys in the bottom corners. The lock keeps its dark ground and shows no photo and no
+/// name (owner's decision 16.12, DESIGN-spaces.md 7.1).
+///
+/// KHANDAQ (task 18, I3; docs/DESIGN-spaces.md 7.2, 7.4): 4 or 6 cells, or, with a pinLength of 0, a password field in
+/// their place and no keypad: secure entry (no suggestions, no learning), Return submits.
 class PinInputView: UIView {
     enum Ground {
         case lock
@@ -37,6 +49,7 @@ class PinInputView: UIView {
         set {
             titleLabel.text = newValue
             cellsView.accessibilityLabel = newValue
+            passwordField?.accessibilityLabel = newValue
         }
     }
 
@@ -57,8 +70,12 @@ class PinInputView: UIView {
                 key.isEnabled = keysEnabled
             }
             deleteButton.isEnabled = keysEnabled
+            passwordField?.isEnabled = keysEnabled
         }
     }
+
+    /// The password field of a lock that takes a password; nil for a PIN.
+    private(set) var passwordField: UITextField?
 
     private let pinLength: Int
     private let ground: Ground
@@ -68,6 +85,9 @@ class PinInputView: UIView {
     private var cells = [AirPinCell]()
     private var keys = [AirPinKey]()
     private let deleteButton = UIButton(type: .system)
+    /// KHANDAQ (task 18, I5; DESIGN-spaces.md 7.1, 9.1): Face ID or Touch ID at the lock, the same whichever space it
+    /// opens: in the corner the keypad leaves empty, or under the password field. Hidden until the lock offers it.
+    let biometricButton = UIButton(type: .system)
 
     init(pinLength: Int, ground: Ground) {
         self.pinLength = pinLength
@@ -87,8 +107,10 @@ class PinInputView: UIView {
         for _ in 0..<pinLength {
             cells.append(AirPinCell(ground: ground))
         }
+        let field = pinLength == 0 ? makePasswordField() : nil
+        passwordField = field
         cellsView.axis = .horizontal
-        cellsView.spacing = KQSpace.x8
+        cellsView.spacing = KQSpace.x16
         cellsView.semanticContentAttribute = .forceLeftToRight
         cells.forEach { cellsView.addArrangedSubview($0) }
         cellsView.isAccessibilityElement = true
@@ -96,7 +118,20 @@ class PinInputView: UIView {
 
         let words = AirKit.column([titleLabel, descriptionLabel], spacing: KQSpace.x6)
         words.alignment = .fill
-        let column = AirKit.column([words, cellsView, makeKeypad()], spacing: KQSpace.x24)
+        let column: UIStackView
+        configureBiometricButton()
+        if let field = field {
+            column = AirKit.column([words, field, biometricButton], spacing: KQSpace.x24)
+            field.snp.makeConstraints {
+                $0.width.equalToSuperview()
+                $0.height.greaterThanOrEqualTo(KQSize.pageField)
+            }
+            biometricButton.snp.makeConstraints {
+                $0.size.equalTo(KQSpace.x64)
+            }
+        } else {
+            column = AirKit.column([words, cellsView, makeKeypad()], spacing: KQSpace.x24)
+        }
         column.alignment = .center
         column.setCustomSpacing(KQSpace.x32, after: cellsView)
         addSubview(column)
@@ -118,9 +153,95 @@ class PinInputView: UIView {
         updateCells()
     }
 
-    /// A wrong PIN: the cells shake once.
+    /// A wrong PIN: the cells shake once (the field, for a password).
     func shake() {
-        cellsView.airShakeOnce()
+        if let field = passwordField {
+            field.airShakeOnce()
+        } else {
+            cellsView.airShakeOnce()
+        }
+    }
+
+    /// KHANDAQ (task 18, I5): the button of Face ID (true) or Touch ID (false) with its name for VoiceOver; nil hides it.
+    func setBiometric(faceID: Bool?, name: String?) {
+        // keysEnabled is not asked here: Face ID stays offered during a wait, and the lock refuses it then (section 6).
+        guard let faceID = faceID else {
+            biometricButton.isHidden = true
+            return
+        }
+        // KHANDAQ (redesign v2): the kit's glyphs of a face and a fingerprint.
+        biometricButton.setImage(AirIcon.image(faceID ? "scan-face" : "fingerprint", side: AirPinKey.glyphSide), for: .normal)
+        biometricButton.accessibilityLabel = name
+        biometricButton.isHidden = false
+    }
+
+    private func configureBiometricButton() {
+        biometricButton.tintColor = ground == .lock ? KQColor.fixedWhite : KQColor.ink
+        biometricButton.accessibilityIdentifier = "air.pin.biometric"
+        biometricButton.isHidden = true
+        biometricButton.addTarget(self, action: #selector(biometricTapped), for: .touchUpInside)
+    }
+
+    @objc private func biometricTapped() {
+        delegate?.pinInputViewBiometricPressed(self)
+    }
+
+    /// The password field emptied, after an answer.
+    func clearPassword() {
+        passwordField?.text = ""
+    }
+
+    /// The keyboard up for the password field.
+    func focusPassword() {
+        passwordField?.becomeFirstResponder()
+    }
+
+    private func makePasswordField() -> UITextField {
+        let field = UITextField()
+        field.isSecureTextEntry = true
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.spellCheckingType = .no
+        field.smartDashesType = .no
+        field.smartQuotesType = .no
+        field.smartInsertDeleteType = .no
+        // Not offered to a password manager: the lock's password is not the profile's.
+        field.textContentType = UITextContentType(rawValue: "")
+        field.returnKeyType = .go
+        field.enablesReturnKeyAutomatically = true
+        field.font = KQFont.font(.body)
+        field.adjustsFontForContentSizeCategory = true
+        // A password is written left to right in every language, as on Android.
+        field.semanticContentAttribute = .forceLeftToRight
+        field.textAlignment = .left
+        // KHANDAQ (redesign v2): the corners of the kit's field (.id-field), 14 in from its side.
+        field.layer.cornerRadius = KQRadius.fieldIos
+        field.layer.cornerCurve = .continuous
+        field.layer.borderWidth = KQStroke.hairline
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: KQSpace.x14, height: 1))
+        field.leftViewMode = .always
+        field.accessibilityIdentifier = "air.pin.password"
+        switch ground {
+            case .lock:
+                field.backgroundColor = KQColor.mediaControl
+                field.textColor = KQColor.fixedWhite
+                field.tintColor = KQColor.fixedWhite
+                field.layer.borderColor = airCGColor(KQColor.fixedWhite)
+            case .sheet:
+                field.backgroundColor = KQColor.surface
+                field.textColor = KQColor.ink
+                field.tintColor = KQColor.accent
+                field.layer.borderColor = airCGColor(UIColor.clear)
+        }
+        field.addTarget(self, action: #selector(passwordReturn), for: .editingDidEndOnExit)
+        return field
+    }
+
+    @objc private func passwordReturn() {
+        guard let text = passwordField?.text, !text.isEmpty else {
+            return
+        }
+        delegate?.pinInputView(self, passwordEntered: text)
     }
 
     @objc private func keyTapped(_ key: AirPinKey) {
@@ -136,7 +257,9 @@ class PinInputView: UIView {
             cell.isFilled = index < enteredNumbersCount
             cell.isCurrent = index == enteredNumbersCount
         }
-        cellsView.accessibilityValue = String(localized: "air_pin_entered_format", enteredNumbersCount, pinLength)
+        if pinLength > 0 {
+            cellsView.accessibilityValue = String(localized: "air_pin_entered_format", enteredNumbersCount, pinLength)
+        }
     }
 
     /// 1 to 9 in three rows, then 0 with Delete after it.
@@ -147,23 +270,24 @@ class PinInputView: UIView {
             rows.append(keyRow(digits.map { makeKey($0) }))
         }
 
-        deleteButton.setTitle(String(localized: "pin_delete"), for: .normal)
-        deleteButton.titleLabel?.font = KQFont.font(.label)
-        deleteButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        deleteButton.titleLabel?.adjustsFontSizeToFitWidth = true
-        deleteButton.titleLabel?.minimumScaleFactor = 0.6
+        // KHANDAQ (redesign v2): Delete as the kit's glyph key; VoiceOver hears its word.
+        deleteButton.setImage(AirIcon.image("delete", side: AirPinKey.glyphSide), for: .normal)
+        deleteButton.accessibilityLabel = String(localized: "pin_delete")
         deleteButton.tintColor = ground == .lock ? KQColor.fixedWhite : KQColor.ink
         deleteButton.accessibilityIdentifier = "air.pin.delete"
         deleteButton.addTarget(self, action: #selector(deleteTapped), for: .touchUpInside)
-        let blank = UIView()
-        rows.append(keyRow([blank, makeKey(0), deleteButton]))
-        for view in [blank, deleteButton] {
-            view.snp.makeConstraints {
-                $0.size.equalTo(KQSpace.x64)
-            }
+        // The corner left of 0 holds Face ID or Touch ID when the lock offers them, and stays empty otherwise.
+        let corner = UIView()
+        corner.addSubview(biometricButton)
+        biometricButton.snp.makeConstraints {
+            $0.edges.equalToSuperview()
+        }
+        rows.append(keyRow([corner, makeKey(0), deleteButton]))
+        for view in [corner, deleteButton] {
+            AirPinKey.size(view)
         }
 
-        let keypad = AirKit.column(rows, spacing: KQSpace.x12)
+        let keypad = AirKit.column(rows, spacing: KQSpace.x10)
         keypad.semanticContentAttribute = .forceLeftToRight
         return keypad
     }
@@ -178,17 +302,22 @@ class PinInputView: UIView {
     private func keyRow(_ views: [UIView]) -> UIStackView {
         let row = UIStackView(arrangedSubviews: views)
         row.axis = .horizontal
-        row.spacing = KQSpace.x24
+        row.spacing = KQSpace.x10
+        row.distribution = .fillEqually
         row.semanticContentAttribute = .forceLeftToRight
         return row
     }
 }
 
-/// A cell of the PIN (.kq-pin): a dot for an entered digit, the strong edge on the one that comes next.
+/// A cell of the PIN (.kq-pin). KHANDAQ (redesign v2, .id-dots i): a dot of 14 with a ring of 2, filled once its digit is
+/// entered: the action colour in a sheet, white on the lock.
 final class AirPinCell: UIView {
+    static let side: CGFloat = KQSize.pinDot
+    static let ring: CGFloat = KQSpace.x2
+
     var isFilled = false {
         didSet {
-            dot.isHidden = !isFilled
+            applyColors()
         }
     }
 
@@ -204,18 +333,17 @@ final class AirPinCell: UIView {
     init(ground: PinInputView.Ground) {
         self.ground = ground
         super.init(frame: .zero)
-        layer.cornerRadius = KQRadius.field
-        layer.borderWidth = KQStroke.hairline
-        dot.layer.cornerRadius = KQSize.dot / 2
-        dot.isHidden = true
+        dot.layer.cornerRadius = AirPinCell.side / 2
+        dot.layer.borderWidth = AirPinCell.ring
         addSubview(dot)
         dot.snp.makeConstraints {
             $0.center.equalToSuperview()
-            $0.size.equalTo(KQSize.dot)
+            $0.size.equalTo(AirPinCell.side)
         }
+        // The row of dots keeps the height of the kit's (.id-dots: 18 over and under them).
         snp.makeConstraints {
-            $0.width.equalTo(KQSize.targetIos)
-            $0.height.equalTo(KQSize.pinCell)
+            $0.width.equalTo(AirPinCell.side)
+            $0.height.equalTo(AirPinCell.side + 2 * KQSpace.x16 + KQSpace.x4)
         }
         applyColors()
     }
@@ -230,31 +358,43 @@ final class AirPinCell: UIView {
     }
 
     private func applyColors() {
-        switch ground {
-            case .lock:
-                backgroundColor = KQColor.mediaControl
-                dot.backgroundColor = KQColor.fixedWhite
-                layer.borderColor = airCGColor(isCurrent ? KQColor.fixedWhite : UIColor.clear)
-            case .sheet:
-                backgroundColor = KQColor.surface
-                dot.backgroundColor = KQColor.ink
-                layer.borderColor = airCGColor(isCurrent ? KQColor.ink : KQColor.lineStrong)
-        }
+        let filledColor = ground == .lock ? KQColor.fixedWhite : KQColor.accent
+        let ringColor = isFilled ? filledColor : (ground == .lock ? KQColor.fixedWhite : KQColor.ink2)
+        dot.backgroundColor = isFilled ? filledColor : UIColor.clear
+        dot.layer.borderColor = airCGColor(ringColor)
     }
 }
 
-/// A key of the PIN keypad: a 64 pt circle with its digit. Pressed, it turns over like a call control.
+/// A key of the PIN keypad with its digit. Pressed, it turns over like a call control.
+///
+/// KHANDAQ (redesign v2, .key): a pill of 100 x 54 (narrower when the screen is), at least the 44 of a target; paper in
+/// a sheet, the translucent control on the lock; the digit in the display size at medium weight.
 final class AirPinKey: UIControl {
+    static let keySize = CGSize(width: KQSpace.x64 + KQSpace.x32 + KQSpace.x4, height: KQSize.pinKey)
+    static let glyphSide: CGFloat = KQSize.icon + KQSpace.x4
+
     let digit: Int
     private let ground: PinInputView.Ground
     private let label = UILabel()
+
+    /// The size of a key, or of a glyph key beside them: 100 x 54 while there is room; taller for a digit at the
+    /// largest text sizes.
+    static func size(_ view: UIView) {
+        view.snp.makeConstraints {
+            $0.width.equalTo(AirPinKey.keySize.width).priority(.high)
+            $0.width.greaterThanOrEqualTo(KQSize.targetIos)
+            $0.height.equalTo(AirPinKey.keySize.height).priority(.high)
+            $0.height.greaterThanOrEqualTo(AirPinKey.keySize.height)
+        }
+    }
 
     init(digit: Int, ground: PinInputView.Ground) {
         self.digit = digit
         self.ground = ground
         super.init(frame: .zero)
-        layer.cornerRadius = KQSpace.x64 / 2
-        label.font = KQFont.tabular(KQFont.font(.display))
+        layer.cornerRadius = AirPinKey.keySize.height / 2
+        layer.cornerCurve = .continuous
+        label.font = KQFont.tabular(KQFont.font(.display, weight: 500))
         label.adjustsFontForContentSizeCategory = true
         // At the largest text sizes the digit shrinks to stay inside its circle.
         label.adjustsFontSizeToFitWidth = true
@@ -262,14 +402,15 @@ final class AirPinKey: UIControl {
         label.text = AirPinKey.numeral(digit)
         label.textAlignment = .center
         label.isUserInteractionEnabled = false
+        // The key grows rather than clip its digit.
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
         addSubview(label)
         label.snp.makeConstraints {
             $0.center.equalToSuperview()
             $0.width.lessThanOrEqualToSuperview().offset(-KQSpace.x16)
+            $0.height.lessThanOrEqualToSuperview().offset(-KQSpace.x4)
         }
-        snp.makeConstraints {
-            $0.size.equalTo(KQSpace.x64)
-        }
+        AirPinKey.size(self)
         isAccessibilityElement = true
         accessibilityLabel = String(digit)
         accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitKeyboardKey
@@ -301,9 +442,7 @@ final class AirPinKey: UIControl {
 
     /// The digit as the app's language writes it (Arabic-Indic digits in Arabic).
     static func numeral(_ digit: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: AppLanguage.current)
-        return formatter.string(from: NSNumber(value: digit)) ?? String(digit)
+        return AppDigits.number(digit)
     }
 
     private func applyColors() {
@@ -312,7 +451,7 @@ final class AirPinKey: UIControl {
                 backgroundColor = isHighlighted ? KQColor.fixedWhite : KQColor.mediaControl
                 label.textColor = isHighlighted ? KQColor.lockTop : KQColor.fixedWhite
             case .sheet:
-                backgroundColor = isHighlighted ? KQColor.selected : KQColor.sunken
+                backgroundColor = isHighlighted ? KQColor.selected : KQColor.surface
                 label.textColor = KQColor.ink
         }
     }

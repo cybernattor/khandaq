@@ -7,6 +7,7 @@
 #import "OCTToxConstants.h"
 
 @class OCTTox;
+@class OCTGroupMemberProofPacket;
 
 /**
  * All delegate methods will be called on main thread.
@@ -92,6 +93,12 @@
 - (void)tox:(OCTTox *)tox friendMessageDeleteWithFileIdHex:(NSString *)fileIdHex friendNumber:(OCTToxFriendNumber)friendNumber;
 
 /**
+ * KHANDAQ (inbox #106, task 14, docs/LARGE-FILES.md section 10): the friend asks for a file of ours again (packet
+ * 164, OCTFileReoffer), by its Tox file id (64 hex, upper case).
+ */
+- (void)tox:(OCTTox *)tox friendAsksFileAgainWithFileIdHex:(NSString *)fileIdHex friendNumber:(OCTToxFriendNumber)friendNumber;
+
+/**
  * KHANDAQ (#192): the friend added/removed a reaction on a message in our 1:1 chat ("KQ"
  * lossless packet id 188). Addressed by the message's msgV3 hash (uppercase hex).
  */
@@ -104,12 +111,55 @@
 - (void)tox:(OCTTox *)tox friendFileReactionWithFileIdHex:(NSString *)fileIdHex emoji:(NSString *)emoji add:(BOOL)add friendNumber:(OCTToxFriendNumber)friendNumber;
 
 /**
+ * KHANDAQ (task 31, docs/AUTO-DELETE.md section 4): a packet of auto-delete from the friend, as it came: 165, the timer of
+ * the chat, or 166, the end of a message. Its shape is checked by the reader (OCTAutoDelete).
+ */
+- (void)tox:(OCTTox *)tox friendAutoDeletePacket:(NSData *)packet friendNumber:(OCTToxFriendNumber)friendNumber;
+
+/**
  * KHANDAQ (0.2.57): the friend has seen every message and file we sent them in our 1:1 chat, up to and
  * including the anchored one (read receipt, "KQ" lossless packet 189). anchorType is 1 for a text, named
  * by its msgV3 id, or 2 for a file, named by its Tox file id; anchorHex is that id in uppercase hex.
  * seenTime is the friend's clock and information only.
  */
 - (void)tox:(OCTTox *)tox friendSeenWithAnchorType:(uint8_t)anchorType anchorHex:(NSString *)anchorHex seenTime:(uint32_t)seenTime friendNumber:(OCTToxFriendNumber)friendNumber;
+
+/**
+ * KHANDAQ (28.11.2026): a file the friend sent us answers a message ("KQ" lossless packet 191): fileIdHex is the
+ * file's Tox file id in uppercase hex, header the reply header a text reply carries, with an empty body.
+ */
+- (void)tox:(OCTTox *)tox friendFileReplyWithFileIdHex:(NSString *)fileIdHex header:(NSString *)header friendNumber:(OCTToxFriendNumber)friendNumber;
+
+/**
+ * KHANDAQ (29.11.2026, DESIGN-contact-ids.md §1): the friend's whole ID ("KQ" lossless packet 161): addressHex is their
+ * own address, 76 uppercase hex characters, whose check holds and whose key is the friend's.
+ */
+- (void)tox:(OCTTox *)tox friendContactAddress:(NSString *)addressHex friendNumber:(OCTToxFriendNumber)friendNumber;
+
+/**
+ * KHANDAQ (PRS-02, docs/DESIGN-online-badge.md 12.1): the friend asks the Khandaq apps not to show that they are
+ * online, or says that they may ("KQ" lossless packet 163, bit 0 of its flags). Its length, mark and version held
+ * (OCTOnlineSeen); any other packet of the id is dropped before it gets here.
+ */
+- (void)tox:(OCTTox *)tox friendHidesOnline:(BOOL)hidesOnline friendNumber:(OCTToxFriendNumber)friendNumber;
+
+/**
+ * KHANDAQ (29.11.2026, inbox #70, DESIGN-group-invite-members.md §2): the friend tells which member of a group they are
+ * ("KQ" lossless packet 162): reason 01, they joined it by our invitation; 02, they were in it already when our
+ * invitation came. Its length, header and reason held (OCTGroupInviteMemberPacket); the receiver checks the rest: the
+ * group is one we are in, and the key is not our own there. groupChatIdHex and memberPublicKeyHex are 64 uppercase hex
+ * characters.
+ */
+- (void)tox:(OCTTox *)tox friendGroupInviteMemberWithReason:(uint8_t)reason
+                                             groupChatIdHex:(NSString *)groupChatIdHex
+                                         memberPublicKeyHex:(NSString *)memberPublicKeyHex
+                                               friendNumber:(OCTToxFriendNumber)friendNumber;
+
+/**
+ * KHANDAQ (SEC-08, docs/DESIGN-group-member-proof.md section 2): a friend asks whether a member's key in a group is ours,
+ * or answers our question about a member ("KQ" lossless packet 162 of why 03, 04 or 05, 37 bytes; its bytes held).
+ */
+- (void)tox:(OCTTox *)tox friendMemberProofPacket:(OCTGroupMemberProofPacket *)packet friendNumber:(OCTToxFriendNumber)friendNumber;
 
 /**
  * KHANDAQ (0.2.64): the friend's push preview key (lossless packet 190/01, docs/PUSH_PREVIEWS.md): what
@@ -128,6 +178,12 @@
  * our group messages may wake that friend.
  */
 - (void)tox:(OCTTox *)tox friendGroupWake:(NSArray<NSString *> *)hashes friendNumber:(OCTToxFriendNumber)friendNumber;
+
+/**
+ * KHANDAQ (SEC-05, R2; docs/WAKE.md 2.1 P1): what the friend's packet 190/04 says: whether its phone wakes a route
+ * address of our relay.
+ */
+- (void)tox:(OCTTox *)tox friendWakesRoute:(BOOL)wakesRoute friendNumber:(OCTToxFriendNumber)friendNumber;
 
 /**
  * Friend's status message was updated.

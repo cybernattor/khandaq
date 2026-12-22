@@ -1,0 +1,3829 @@
+{
+ "rule": "design/DESIGN.md, \"Replies, forwards, reactions\" and \"Forward\"",
+ "mark": "↪ ",
+ "dot": " · ",
+ "headerMaxChars": 512,
+ "maxHeaders": 3,
+ "from": [
+  "Forwarded from ",
+  "Переслано от ",
+  "معاد توجيهها من ",
+  "أُعيد توجيهها من ",
+  "转发自"
+ ],
+ "nobody": [
+  "Forwarded",
+  "Переслано",
+  "معاد توجيهها",
+  "أُعيد توجيهها",
+  "已转发"
+ ],
+ "wireLanguages": [
+  "en",
+  "ru",
+  "ar",
+  "zh"
+ ],
+ "unknownWords": [
+  "Unknown",
+  "Неизвестно",
+  "غير معروف",
+  "未知"
+ ],
+ "selfWords": [
+  "You",
+  "Вы",
+  "أنت",
+  "你"
+ ],
+ "keys": {
+  "me": "1111111111111111111111111111111111111111111111111111111111111111",
+  "A": "A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1",
+  "B": "B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2",
+  "C": "C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3C3"
+ },
+ "reads": [
+  {
+   "what": "A row of Saved Messages without a header is ours.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "Salam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A row of Saved Messages with a header is of whom it names, as iOS and the desktop write the line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Amina\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Amina"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "And as Android writes it, with the group.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Amina · Lessons\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Amina",
+    "group": "Lessons"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "In another language.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Переслано от Амина\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Амина"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "In another language.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ معاد توجيهها من أمينة\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "أمينة"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "In another language.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ أُعيد توجيهها من أمينة\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "أمينة"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "In another language.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ 转发自阿米娜\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "阿米娜"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that names nobody: still theirs, \"Forwarded\" over it.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that names nobody: still theirs, \"Forwarded\" over it.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Переслано\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that names nobody: still theirs, \"Forwarded\" over it.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ معاد توجيهها\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that names nobody: still theirs, \"Forwarded\" over it.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ أُعيد توجيهها\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that names nobody: still theirs, \"Forwarded\" over it.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ 已转发\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that names nobody: still theirs, \"Forwarded\" over it.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from (null)\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that names nobody: still theirs, \"Forwarded\" over it.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Unknown\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that names nobody: still theirs, \"Forwarded\" over it.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Неизвестно · Уроки\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Уроки"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Nobody with the group, as a client writes a member whose authorship nobody confirmed.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded · Уроки\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Уроки"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Nobody with the group, as a client writes a member whose authorship nobody confirmed.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Переслано · Уроки\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Уроки"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Nobody with the group, as a client writes a member whose authorship nobody confirmed.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ معاد توجيهها · Уроки\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Уроки"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Nobody with the group, as a client writes a member whose authorship nobody confirmed.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ أُعيد توجيهها · Уроки\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Уроки"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Nobody with the group, as a client writes a member whose authorship nobody confirmed.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ 已转发 · Уроки\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Уроки"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Nobody with the group, as a client writes a member whose authorship nobody confirmed.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ (null) · Уроки\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Уроки"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Nobody with the group, as a client writes a member whose authorship nobody confirmed.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ null · Уроки\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Уроки"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ You\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Вы\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ أنت\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ 你\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Вы\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from You\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ YOU\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Y0u\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ ВЫ\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ В​ы\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "A header that an older client wrote over a message of its own: ours, and no line.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ انت\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "Salam"
+  },
+  {
+   "what": "Three headers: the outer one names whose it is.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Amina\n↪ Bilal\n↪ Omar\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Amina"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A fourth header line is words.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Amina\n↪ Bilal\n↪ Omar\n↪ Musa\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Amina"
+   },
+   "words": "↪ Musa\nSalam"
+  },
+  {
+   "what": "Spaces before the mark, and a line break of two characters.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "  ↪ Amina\r\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Amina"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "The label of a key stays as it is.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Member #A1B2C3\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Member #A1B2C3"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A line is trimmed of spaces and control characters alone; spaces of another kind round a name go as the name is cleaned, and a word for nobody among them still names nobody.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from  Amina　\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Amina"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A line is trimmed of spaces and control characters alone; spaces of another kind round a name go as the name is cleaned, and a word for nobody among them still names nobody.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ 　Amina  ·  Lessons　\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Amina",
+    "group": "Lessons"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A line is trimmed of spaces and control characters alone; spaces of another kind round a name go as the name is cleaned, and a word for nobody among them still names nobody.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from  Member #A1B2C3\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Member #A1B2C3"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A line is trimmed of spaces and control characters alone; spaces of another kind round a name go as the name is cleaned, and a word for nobody among them still names nobody.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Member #A1B2C3 \nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Member A1B2C3"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A line is trimmed of spaces and control characters alone; spaces of another kind round a name go as the name is cleaned, and a word for nobody among them still names nobody.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from   · Lessons\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Lessons"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A line is trimmed of spaces and control characters alone; spaces of another kind round a name go as the name is cleaned, and a word for nobody among them still names nobody.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from  (null)\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A line is trimmed of spaces and control characters alone; spaces of another kind round a name go as the name is cleaned, and a word for nobody among them still names nobody.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ 　Forwarded  · Lessons\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "",
+    "group": "Lessons"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A line is trimmed of spaces and control characters alone; spaces of another kind round a name go as the name is cleaned, and a word for nobody among them still names nobody.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ 　\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": ""
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "No forward: a header with no words after it, no name in it, a line too long to be one, a mark that does not open the text.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Amina",
+   "side": "end",
+   "line": null,
+   "words": "↪ Amina"
+  },
+  {
+   "what": "No forward: a header with no words after it, no name in it, a line too long to be one, a mark that does not open the text.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Amina\n  ",
+   "side": "end",
+   "line": null,
+   "words": "↪ Amina\n  "
+  },
+  {
+   "what": "No forward: a header with no words after it, no name in it, a line too long to be one, a mark that does not open the text.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ \nSalam",
+   "side": "end",
+   "line": null,
+   "words": "↪ \nSalam"
+  },
+  {
+   "what": "No forward: a header with no words after it, no name in it, a line too long to be one, a mark that does not open the text.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nSalam",
+   "side": "end",
+   "line": null,
+   "words": "↪ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nSalam"
+  },
+  {
+   "what": "No forward: a header with no words after it, no name in it, a line too long to be one, a mark that does not open the text.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "Salam\n↪ Amina",
+   "side": "end",
+   "line": null,
+   "words": "Salam\n↪ Amina"
+  },
+  {
+   "what": "Our own text that starts with a header is shown as one, as anybody's would be.",
+   "in": "saved",
+   "author": "me",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Omar\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Omar"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A message of a person forwarded by them: the name it says.",
+   "in": "person",
+   "author": "A",
+   "name": "Amina",
+   "confirmed": true,
+   "text": "↪ Forwarded from Omar\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Omar"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "An older client of the person wrote its word for them over their own message: they are named.",
+   "in": "person",
+   "author": "A",
+   "name": "Amina",
+   "confirmed": true,
+   "text": "↪ Forwarded from Вы\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "name": "Amina"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "An older client of the person wrote its word for them over their own message: they are named.",
+   "in": "person",
+   "author": "A",
+   "name": "Amina",
+   "confirmed": true,
+   "text": "↪ You\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "name": "Amina"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "An older client of the person wrote its word for them over their own message: they are named.",
+   "in": "person",
+   "author": "A",
+   "name": "Amina",
+   "confirmed": true,
+   "text": "↪ أنت\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "name": "Amina"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "The same in a group.",
+   "in": "group",
+   "author": "B",
+   "name": "Bilal",
+   "confirmed": true,
+   "text": "↪ Вы\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "name": "Bilal"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "A member whose authorship nobody confirmed is named by the label of their key.",
+   "in": "group",
+   "author": "B",
+   "name": "Bilal",
+   "confirmed": false,
+   "text": "↪ Вы\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "label": "member"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Whom a header names in words is shown as it says, whoever's message it is: nothing confirms it.",
+   "in": "group",
+   "author": "B",
+   "name": "Bilal",
+   "confirmed": false,
+   "text": "↪ Forwarded from Omar\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "said",
+    "name": "Omar"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "An author with no name of their own to show: the label of their key.",
+   "in": "person",
+   "author": "A",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Вы\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "label": "contact"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "The same in a group.",
+   "in": "group",
+   "author": "B",
+   "name": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from You\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "label": "member"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "An author with no name of their own to show: the label of their key.",
+   "in": "person",
+   "author": "A",
+   "name": "You",
+   "confirmed": true,
+   "text": "↪ Вы\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "label": "contact"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "The same in a group.",
+   "in": "group",
+   "author": "B",
+   "name": "You",
+   "confirmed": true,
+   "text": "↪ Forwarded from You\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "label": "member"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "An author with no name of their own to show: the label of their key.",
+   "in": "person",
+   "author": "A",
+   "name": "Unknown",
+   "confirmed": true,
+   "text": "↪ Вы\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "label": "contact"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "The same in a group.",
+   "in": "group",
+   "author": "B",
+   "name": "Unknown",
+   "confirmed": true,
+   "text": "↪ Forwarded from You\nSalam",
+   "side": "start",
+   "line": {
+    "shows": "author",
+    "label": "member"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Our own message forwarded so by an older version of ours.",
+   "in": "person",
+   "author": "me",
+   "name": "Yusuf",
+   "confirmed": true,
+   "text": "↪ Вы\nSalam",
+   "side": "end",
+   "line": {
+    "shows": "you"
+   },
+   "words": "Salam"
+  },
+  {
+   "what": "Our forward of a message of somebody else.",
+   "in": "person",
+   "author": "me",
+   "name": "Yusuf",
+   "confirmed": true,
+   "text": "↪ Forwarded from Amina\nSalam",
+   "side": "end",
+   "line": {
+    "shows": "said",
+    "name": "Amina"
+   },
+   "words": "Salam"
+  }
+ ],
+ "writes": [
+  {
+   "what": "A message of a contact: their own name, never the alias they have here.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "Mother",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A message of a contact: their own name, never the alias they have here.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "Mother",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A message of a member to people: never the group.",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "And to Saved Messages, which stay here: with the group.",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "Amina",
+     "group": "Lessons"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A member whose authorship nobody confirmed: a header without a name.",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": false,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": ""
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A member whose authorship nobody confirmed: a header without a name.",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": false,
+   "text": "Salam",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "",
+     "group": "Lessons"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A contact without a name, or who calls themselves our word for us, or a word for nobody: the label of their key.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "You",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "contact"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A contact without a name, or who calls themselves our word for us, or a word for nobody: the label of their key.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Вы",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "contact"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A contact without a name, or who calls themselves our word for us, or a word for nobody: the label of their key.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "أنت",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "contact"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A contact without a name, or who calls themselves our word for us, or a word for nobody: the label of their key.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "你",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "contact"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A contact without a name, or who calls themselves our word for us, or a word for nobody: the label of their key.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "contact"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A contact without a name, or who calls themselves our word for us, or a word for nobody: the label of their key.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Unknown",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "contact"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A contact without a name, or who calls themselves our word for us, or a word for nobody: the label of their key.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Y0u",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "contact"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Never the alias they have here, even with no name of their own.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "",
+   "alias": "Mother",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "contact"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Spaces of another kind round a name are no part of it.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": " Amina　",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Nor round the name in a header of ours.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from  Amina　\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A member so: the label of their key.",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Вы",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "label": "member"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Our own message to people: our name.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Yusuf"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Our own message, with no name of ours to write: a header without a name.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": ""
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Our own message, with no name of ours to write: a header without a name.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "You",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": ""
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Our own message, with no name of ours to write: a header without a name.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Вы",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": ""
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Our own message to Saved Messages: no header, it stays ours.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "saved",
+   "goes": {
+    "header": null,
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A note of Saved Messages to people: ours.",
+   "from": "saved",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Yusuf"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A forward of ours goes on with its header.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Amina\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A forward of ours goes on with its header.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Amina\nSalam",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A row of Saved Messages with the group goes to people without it.",
+   "from": "saved",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Amina · Lessons\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "And to Saved Messages with it.",
+   "from": "saved",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Amina · Lessons\nSalam",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "Amina",
+     "group": "Lessons"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A row an older version of ours wrote over a message of our own: ours.",
+   "from": "saved",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Вы\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Yusuf"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A row an older version of ours wrote over a message of our own: ours.",
+   "from": "saved",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Вы\nSalam",
+   "to": "saved",
+   "goes": {
+    "header": null,
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A forward of ours of a message nobody confirmed goes on naming nobody.",
+   "from": "saved",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Unknown\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": ""
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Our forward with three headers goes on with the outer one.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Amina\n↪ Bilal\n↪ Omar\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A forward that came: the name of the one it came from, whatever its headers say.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Omar\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Every header of it goes.",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Bilal\n↪ Omar\n↪ Musa\nSalam",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "Amina",
+     "group": "Lessons"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "Our own text that starts with a header goes as one of ours.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Forwarded from Omar\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Omar"
+    },
+    "words": "Salam"
+   }
+  },
+  {
+   "what": "A text that only looks like a header is words.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Omar",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "↪ Omar"
+   }
+  },
+  {
+   "what": "Nothing to forward.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "",
+   "to": "people",
+   "goes": null
+  },
+  {
+   "what": "Nothing to forward.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "  \n",
+   "to": "people",
+   "goes": null
+  },
+  {
+   "what": "A writer in de writes the words of en: the clients out there read the line in the four languages alone.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   },
+   "language": "de",
+   "wordsIn": "en"
+  },
+  {
+   "what": "A writer in fa writes the words of en: the clients out there read the line in the four languages alone.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   },
+   "language": "fa",
+   "wordsIn": "en"
+  },
+  {
+   "what": "A writer in ur writes the words of en: the clients out there read the line in the four languages alone.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   },
+   "language": "ur",
+   "wordsIn": "en"
+  },
+  {
+   "what": "A writer in ja writes the words of en: the clients out there read the line in the four languages alone.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   },
+   "language": "ja",
+   "wordsIn": "en"
+  },
+  {
+   "what": "A writer in en writes the words of en: the clients out there read the line in the four languages alone.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   },
+   "language": "en",
+   "wordsIn": "en"
+  },
+  {
+   "what": "A writer in ru writes the words of ru: the clients out there read the line in the four languages alone.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   },
+   "language": "ru",
+   "wordsIn": "ru"
+  },
+  {
+   "what": "A writer in ar writes the words of ar: the clients out there read the line in the four languages alone.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   },
+   "language": "ar",
+   "wordsIn": "ar"
+  },
+  {
+   "what": "A writer in zh writes the words of zh: the clients out there read the line in the four languages alone.",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "text": "Salam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Salam"
+   },
+   "language": "zh",
+   "wordsIn": "zh"
+  },
+  {
+   "what": "Nobody with the group, by a writer in de: the English word for nobody.",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": false,
+   "text": "Salam",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "",
+     "group": "Lessons"
+    },
+    "words": "Salam"
+   },
+   "language": "de",
+   "wordsIn": "en"
+  },
+  {
+   "what": "A forward of ours by a writer in de goes on with its header in the words it came in.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Переслано от Амина\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Амина"
+    },
+    "words": "Salam"
+   },
+   "language": "de",
+   "wordsIn": "en"
+  },
+  {
+   "what": "Nobody with the group, by a writer in fa: the English word for nobody.",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": false,
+   "text": "Salam",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "",
+     "group": "Lessons"
+    },
+    "words": "Salam"
+   },
+   "language": "fa",
+   "wordsIn": "en"
+  },
+  {
+   "what": "A forward of ours by a writer in fa goes on with its header in the words it came in.",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "text": "↪ Переслано от Амина\nSalam",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Амина"
+    },
+    "words": "Salam"
+   },
+   "language": "fa",
+   "wordsIn": "en"
+  }
+ ],
+ "tags": [
+  {
+   "what": "The tag of a forwarded file.",
+   "hex": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051",
+   "reads": {
+    "kind": "forward",
+    "forwardId": "0102030405060708",
+    "forwarded": true,
+    "index": 0
+   }
+  },
+  {
+   "what": "The tag of its line, the same forward id.",
+   "hex": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+   "reads": {
+    "kind": "forward",
+    "forwardId": "0102030405060708",
+    "forwarded": true,
+    "index": 255
+   }
+  },
+  {
+   "what": "Another version is an ordinary id.",
+   "hex": "4B51460201020304050607080000404142434445464748494A4B4C4D4E4F5051",
+   "reads": {
+    "kind": "none",
+    "forwardId": null,
+    "index": null,
+    "forwarded": false
+   }
+  },
+  {
+   "what": "A forward id all zero is an ordinary id.",
+   "hex": "4B51460100000000000000000000404142434445464748494A4B4C4D4E4F5051",
+   "reads": {
+    "kind": "none",
+    "forwardId": null,
+    "index": null,
+    "forwarded": false
+   }
+  },
+  {
+   "what": "An index of neither the file nor its line is an ordinary id.",
+   "hex": "4B51460101020304050607080100404142434445464748494A4B4C4D4E4F5051",
+   "reads": {
+    "kind": "none",
+    "forwardId": null,
+    "index": null,
+    "forwarded": false
+   }
+  },
+  {
+   "what": "Flags set are passed over.",
+   "hex": "4B514601010203040506070800FF404142434445464748494A4B4C4D4E4F5051",
+   "reads": {
+    "kind": "forward",
+    "forwardId": "0102030405060708",
+    "forwarded": true,
+    "index": 0
+   }
+  },
+  {
+   "what": "An album forwarded: flags bit 1.",
+   "hex": "4B514101A1A2A3A4A5A6A7A80003000300000000000000000000000000000000",
+   "reads": {
+    "kind": "album",
+    "forwardId": null,
+    "index": 0,
+    "forwarded": true
+   }
+  },
+  {
+   "what": "An album of its own.",
+   "hex": "4B514101A1A2A3A4A5A6A7A80003000100000000000000000000000000000000",
+   "reads": {
+    "kind": "album",
+    "forwardId": null,
+    "index": 0,
+    "forwarded": false
+   }
+  },
+  {
+   "what": "A circle forwarded: flags bit 0, its forward id in bytes 12 to 19.",
+   "hex": "4B51560100001B58028001001112131415161718000000000000000000000000",
+   "reads": {
+    "kind": "circle",
+    "forwardId": "1112131415161718",
+    "index": null,
+    "forwarded": true
+   }
+  },
+  {
+   "what": "A circle of its own.",
+   "hex": "4B51560100001B58028000001112131415161718000000000000000000000000",
+   "reads": {
+    "kind": "circle",
+    "forwardId": null,
+    "index": null,
+    "forwarded": false
+   }
+  },
+  {
+   "what": "An ordinary id.",
+   "hex": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
+   "reads": {
+    "kind": "none",
+    "forwardId": null,
+    "index": null,
+    "forwarded": false
+   }
+  }
+ ],
+ "lines": [
+  {
+   "what": "A photo of a contact with its caption: their name, the caption after it.",
+   "kind": "photo",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "line": null,
+   "caption": "The sea this morning",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "The sea this morning"
+   }
+  },
+  {
+   "what": "A photo without a caption: the header alone.",
+   "kind": "photo",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "line": null,
+   "caption": "",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": ""
+   }
+  },
+  {
+   "what": "A voice note: the header alone; a voice note takes no words.",
+   "kind": "voice",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "line": null,
+   "caption": "",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": ""
+   }
+  },
+  {
+   "what": "A file of ours: our own name.",
+   "kind": "file",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "line": null,
+   "caption": "",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Yusuf"
+    },
+    "words": ""
+   }
+  },
+  {
+   "what": "A photo of ours into Saved Messages: no header.",
+   "kind": "photo",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "line": null,
+   "caption": "Notes",
+   "to": "saved",
+   "goes": {
+    "header": null,
+    "words": "Notes"
+   }
+  },
+  {
+   "what": "A forward of ours goes on with its line: the first author stays.",
+   "kind": "photo",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "line": "↪ Forwarded from Amina\nThe sea",
+   "caption": "",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": ""
+   }
+  },
+  {
+   "what": "A forwarded file of ours, its line alone.",
+   "kind": "voice",
+   "from": "person",
+   "group": null,
+   "author": "me",
+   "name": "Yusuf",
+   "alias": "",
+   "confirmed": true,
+   "line": "↪ Forwarded from Amina",
+   "caption": "",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": ""
+   }
+  },
+  {
+   "what": "A forwarded file that came: the one it came from, whatever its line says.",
+   "kind": "photo",
+   "from": "person",
+   "group": null,
+   "author": "B",
+   "name": "Bilal",
+   "alias": "",
+   "confirmed": true,
+   "line": "↪ Forwarded from Amina\n",
+   "caption": "The sea this morning",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Bilal"
+    },
+    "words": "The sea this morning"
+   }
+  },
+  {
+   "what": "A member's photo into Saved Messages: with the group.",
+   "kind": "photo",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "line": null,
+   "caption": "Lessons today",
+   "to": "saved",
+   "goes": {
+    "header": {
+     "name": "Amina",
+     "group": "Lessons"
+    },
+    "words": "Lessons today"
+   }
+  },
+  {
+   "what": "A member nobody confirmed: a header without a name.",
+   "kind": "voice",
+   "from": "group",
+   "group": "Lessons",
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": false,
+   "line": null,
+   "caption": "",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": ""
+    },
+    "words": ""
+   }
+  },
+  {
+   "what": "An album with its caption.",
+   "kind": "album",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "line": null,
+   "caption": "Our trip",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": "Our trip"
+   }
+  },
+  {
+   "what": "A circle: the header alone.",
+   "kind": "circle",
+   "from": "person",
+   "group": null,
+   "author": "A",
+   "name": "Amina",
+   "alias": "",
+   "confirmed": true,
+   "line": null,
+   "caption": "",
+   "to": "people",
+   "goes": {
+    "header": {
+     "name": "Amina"
+    },
+    "words": ""
+   }
+  }
+ ],
+ "files": [
+  {
+   "what": "To a person: the line by its tag, whenever it comes; the caption under the photo.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 400,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea this morning"
+    }
+   ],
+   "lineOf": {
+    "1": 2
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "caption": "The sea this morning"
+    }
+   }
+  },
+  {
+   "what": "To a person: the line came first.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "text",
+     "author": "A",
+     "ms": 0,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    },
+    {
+     "row": 2,
+     "kind": "photo",
+     "author": "A",
+     "ms": 9000,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    }
+   ],
+   "lineOf": {
+    "2": 1
+   },
+   "shows": {
+    "2": {
+     "side": "start",
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "caption": "The sea"
+    }
+   }
+  },
+  {
+   "what": "To a person: a line of another forward is not this file's.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": "4B5146010807060504030201FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "lineOf": {
+    "1": null
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": null,
+     "caption": null
+    }
+   }
+  },
+  {
+   "what": "To a person: a voice note says the line and takes no words.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 200,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "lineOf": {
+    "1": 2
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "caption": null
+    }
+   }
+  },
+  {
+   "what": "Ours: the sender's own row says the line too.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "me",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "me",
+     "ms": 300,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "lineOf": {
+    "1": 2
+   },
+   "shows": {
+    "1": {
+     "side": "end",
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "caption": "The sea"
+    }
+   }
+  },
+  {
+   "what": "A file with no forward tag takes no line: a forwarded text is no caption.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "lineOf": {
+    "1": null
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": null,
+     "caption": null
+    }
+   }
+  },
+  {
+   "what": "In a group: the first text of its author within 5 s that opens with a header.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "B",
+     "ms": 100,
+     "id": null,
+     "text": "Hello"
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 400,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "lineOf": {
+    "1": 3
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "caption": "The sea"
+    }
+   }
+  },
+  {
+   "what": "In a group: the first text of its author says no header: no line.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "Look"
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 600,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "lineOf": {
+    "1": null
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": null,
+     "caption": null
+    }
+   }
+  },
+  {
+   "what": "In a group: later than 5 s: no line.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 5001,
+     "id": null,
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "lineOf": {
+    "1": null
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": null,
+     "caption": null
+    }
+   }
+  },
+  {
+   "what": "In a group: a private message is none.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 200,
+     "id": null,
+     "text": "↪ Forwarded from Amina",
+     "private": true
+    }
+   ],
+   "lineOf": {
+    "1": null
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": null,
+     "caption": null
+    }
+   }
+  },
+  {
+   "what": "In a group: a private message and a place of its author are passed over to its line.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 100,
+     "id": null,
+     "text": "Salam",
+     "private": true
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 200,
+     "id": null,
+     "text": "khandaq-location:41.00000,29.00000",
+     "place": true
+    },
+    {
+     "row": 4,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "lineOf": {
+    "1": 4
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "caption": null
+    }
+   }
+  },
+  {
+   "what": "In a group: a file with no forward tag takes no line.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "lineOf": {
+    "1": null
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": null,
+     "caption": null
+    }
+   }
+  },
+  {
+   "what": "In a group: an album forwarded, its item of count minus 1 takes the line as its caption.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B514101A1A2A3A4A5A6A7A80102000300000000000000000000000000000000"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nOur trip"
+    }
+   ],
+   "lineOf": {
+    "1": 2
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "caption": "Our trip"
+    }
+   }
+  },
+  {
+   "what": "To a person: a circle forwarded, its line by the forward id in its tag.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "circle",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51560100001B58028001001112131415161718000000000000000000000000"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": "4B5146011112131415161718FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "lineOf": {
+    "1": 2
+   },
+   "shows": {
+    "1": {
+     "side": "start",
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "caption": null
+    }
+   }
+  }
+ ],
+ "forgetMs": 1800000,
+ "alerts": [
+  {
+   "what": "To a person: the photo alerts; its line alerts nobody, its name and words folded.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 400,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea this morning"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": false
+   },
+   "folds": {
+    "2": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": "The sea this morning"
+    }
+   }
+  },
+  {
+   "what": "To a person: the line came first and alerts; its photo alerts nobody.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "text",
+     "author": "A",
+     "ms": 0,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    },
+    {
+     "row": 2,
+     "kind": "photo",
+     "author": "A",
+     "ms": 9000,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": false
+   },
+   "folds": {
+    "2": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": "The sea"
+    }
+   }
+  },
+  {
+   "what": "To a person: a voice note and its line, which has no words.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 200,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": false
+   },
+   "folds": {
+    "2": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": ""
+    }
+   }
+  },
+  {
+   "what": "To a person: a circle forwarded and its line, by the forward id in its tag.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "circle",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51560100001B58028001001112131415161718000000000000000000000000"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": "4B5146011112131415161718FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": false
+   },
+   "folds": {
+    "2": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": ""
+    }
+   }
+  },
+  {
+   "what": "To a person: a line of another forward alerts as a text.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": "4B5146010807060504030201FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": true
+   },
+   "folds": {}
+  },
+  {
+   "what": "To a person: a file with no forward tag and a forwarded text after it alert each.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": true
+   },
+   "folds": {}
+  },
+  {
+   "what": "To a person: a line more than 30 minutes after its file alerts again.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 1800001,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": true
+   },
+   "folds": {}
+  },
+  {
+   "what": "To a person: two forwards, each file with its line.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 200,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    },
+    {
+     "row": 3,
+     "kind": "voice",
+     "author": "A",
+     "ms": 400,
+     "id": "4B51460108070605040302010000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 4,
+     "kind": "text",
+     "author": "A",
+     "ms": 600,
+     "id": "4B5146010807060504030201FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Bilal"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": false,
+    "3": true,
+    "4": false
+   },
+   "folds": {
+    "2": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": "The sea"
+    },
+    "4": {
+     "with": 3,
+     "line": {
+      "shows": "said",
+      "name": "Bilal"
+     },
+     "words": ""
+    }
+   }
+  },
+  {
+   "what": "In a group: the first text of its author within 5 s that opens with a header alerts nobody; another member's text between alerts.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "B",
+     "ms": 100,
+     "id": null,
+     "text": "Hello"
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 400,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": true,
+    "3": false
+   },
+   "folds": {
+    "3": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": "The sea"
+    }
+   }
+  },
+  {
+   "what": "In a group: the first text of its author has no header: it alerts, as does the next.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "Look"
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 600,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": true,
+    "3": true
+   },
+   "folds": {}
+  },
+  {
+   "what": "In a group: 5 s on the dot is still the line.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 5000,
+     "id": null,
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": false
+   },
+   "folds": {
+    "2": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": ""
+    }
+   }
+  },
+  {
+   "what": "In a group: later than 5 s, the text alerts.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 5001,
+     "id": null,
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": true
+   },
+   "folds": {}
+  },
+  {
+   "what": "In a group: a private message and a place alert and are passed over to the line.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 100,
+     "id": null,
+     "text": "↪ Forwarded from Amina",
+     "private": true
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 200,
+     "id": null,
+     "text": "khandaq-location:41.00000,29.00000",
+     "place": true
+    },
+    {
+     "row": 4,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": true,
+    "3": true,
+    "4": false
+   },
+   "folds": {
+    "4": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": ""
+    }
+   }
+  },
+  {
+   "what": "In a group: a file with no forward tag; the forwarded text after it alerts.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": true
+   },
+   "folds": {}
+  },
+  {
+   "what": "In a group: two forwards, each file with its line right after it.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 200,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    },
+    {
+     "row": 3,
+     "kind": "circle",
+     "author": "A",
+     "ms": 400,
+     "id": "4B51560100001B58028001001112131415161718000000000000000000000000"
+    },
+    {
+     "row": 4,
+     "kind": "text",
+     "author": "A",
+     "ms": 600,
+     "id": null,
+     "text": "↪ Forwarded from Bilal"
+    }
+   ],
+   "alerts": {
+    "1": true,
+    "2": false,
+    "3": true,
+    "4": false
+   },
+   "folds": {
+    "2": {
+     "with": 1,
+     "line": {
+      "shows": "said",
+      "name": "Amina"
+     },
+     "words": "The sea"
+    },
+    "4": {
+     "with": 3,
+     "line": {
+      "shows": "said",
+      "name": "Bilal"
+     },
+     "words": ""
+    }
+   }
+  }
+ ],
+ "unread": [
+  {
+   "what": "To a person: a photo and its line count once.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 400,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "counts": 1
+  },
+  {
+   "what": "To a person: the photo was read, its line came after: the line counts.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051",
+     "read": true
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 400,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "counts": 1
+  },
+  {
+   "what": "To a person: the line came first and was read: the photo counts.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "text",
+     "author": "A",
+     "ms": 0,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea",
+     "read": true
+    },
+    {
+     "row": 2,
+     "kind": "photo",
+     "author": "A",
+     "ms": 9000,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    }
+   ],
+   "counts": 1
+  },
+  {
+   "what": "To a person: a photo with its line and a text count twice.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 400,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 900,
+     "id": null,
+     "text": "Salam"
+    }
+   ],
+   "counts": 2
+  },
+  {
+   "what": "To a person: two forwards count twice.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 200,
+     "id": "4B5146010102030405060708FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    },
+    {
+     "row": 3,
+     "kind": "voice",
+     "author": "A",
+     "ms": 400,
+     "id": "4B51460108070605040302010000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 4,
+     "kind": "text",
+     "author": "A",
+     "ms": 600,
+     "id": "4B5146010807060504030201FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Bilal"
+    }
+   ],
+   "counts": 2
+  },
+  {
+   "what": "To a person: a line of another forward counts on its own.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": "4B5146010807060504030201FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "counts": 2
+  },
+  {
+   "what": "To a person: a circle forwarded and its line count once.",
+   "where": "person",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "circle",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51560100001B58028001001112131415161718000000000000000000000000"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": "4B5146011112131415161718FF00404142434445464748494A4B4C4D4E4F5051",
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "counts": 1
+  },
+  {
+   "what": "In a group: a photo, another member's text and the photo's line count twice.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "B",
+     "ms": 100,
+     "id": null,
+     "text": "Hello"
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 400,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "counts": 2
+  },
+  {
+   "what": "In a group: the first text of its author says no header: every row counts.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "Look"
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 600,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nThe sea"
+    }
+   ],
+   "counts": 3
+  },
+  {
+   "what": "In a group: later than 5 s the text is no line and counts.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "voice",
+     "author": "A",
+     "ms": 0,
+     "id": "4B51460101020304050607080000404142434445464748494A4B4C4D4E4F5051"
+    },
+    {
+     "row": 2,
+     "kind": "text",
+     "author": "A",
+     "ms": 5001,
+     "id": null,
+     "text": "↪ Forwarded from Amina"
+    }
+   ],
+   "counts": 2
+  },
+  {
+   "what": "In a group: an album's line is its caption, which the album's rule counts: here every row.",
+   "where": "group",
+   "rows": [
+    {
+     "row": 1,
+     "kind": "photo",
+     "author": "A",
+     "ms": 0,
+     "id": "4B514101A1A2A3A4A5A6A7A80002000300000000000000000000000000000000"
+    },
+    {
+     "row": 2,
+     "kind": "photo",
+     "author": "A",
+     "ms": 100,
+     "id": "4B514101A1A2A3A4A5A6A7A80102000300000000000000000000000000000000"
+    },
+    {
+     "row": 3,
+     "kind": "text",
+     "author": "A",
+     "ms": 300,
+     "id": null,
+     "text": "↪ Forwarded from Amina\nOur trip"
+    }
+   ],
+   "counts": 3
+  }
+ ],
+ "glue": [
+  {
+   "letter": "cases",
+   "says": "Every case of the reads and of the writes, through the client's own reader and writer.",
+   "tests": {
+    "android": [
+     "every_case_of_the_reads",
+     "every_case_of_the_writes"
+    ],
+    "desktop": [
+     "everyCaseOfTheReads",
+     "everyCaseOfTheWrites"
+    ],
+    "ios": [
+     "testEveryReadOfTheForwards",
+     "testEveryWriteOfTheForwards"
+    ]
+   }
+  },
+  {
+   "letter": "words",
+   "says": "The mark, the dot, the limits and every word of the contract read as it says.",
+   "tests": {
+    "android": [
+     "the_words_of_the_contract_are_the_ones_of_this_port"
+    ],
+    "desktop": [
+     "theWordsOfTheContractAreTheOnesOfThisPort",
+     "aHeaderIsWrittenInWordsEveryClientReads"
+    ],
+    "ios": [
+     "testTheWordsOfTheForwards",
+     "testTheHeaderLinesThisClientWrites"
+    ]
+   }
+  },
+  {
+   "letter": "names",
+   "says": "A forward names the author by the name they gave themselves, as this device knows them by their key, never the alias they have here, else by the label of their key; ours by our own name, and into Saved Messages with no header.",
+   "tests": {
+    "android": [
+     "a_person_is_named_by_the_name_they_gave_themselves",
+     "our_own_message_goes_under_our_name_and_into_saved_messages_without_a_header"
+    ],
+    "desktop": [
+     "aForwardNamesItsAuthorByTheNameTheyGaveThemselves",
+     "ourOwnMessageGoesUnderOurNameAndIntoSavedMessagesWithoutAHeader"
+    ],
+    "ios": [
+     "testAForwardHandsTheCoreTheHeaderAndTheWords",
+     "testOurOwnNameGoesIntoTheHeaderOfAForwardCleaned",
+     "testSavedMessagesKeepWhoseARowIs"
+    ]
+   }
+  },
+  {
+   "letter": "you",
+   "says": "Our word for us over a forward (\"Forwarded from you\") is shown, over a forward of ours that an older version wrote, and never written: no forward says it, nor names anybody by a word for us.",
+   "tests": {
+    "android": [
+     "the_word_for_you_is_shown_and_never_written"
+    ],
+    "desktop": [
+     "theWordForYouIsShownAndNeverWritten"
+    ],
+    "ios": [
+     "testOurWordForUsIsShownOverOursAndNeverWritten"
+    ]
+   }
+  },
+  {
+   "letter": "nobody",
+   "says": "A member nobody confirmed, and a service line, go as of nobody; the group goes into Saved Messages only, and a line an older version kept there with a title alone says nobody to people.",
+   "tests": {
+    "android": [
+     "a_service_line_and_an_author_nobody_confirmed_go_as_of_nobody",
+     "the_title_of_a_group_is_kept_here_and_goes_to_nobody",
+     "a_message_of_saved_messages_goes_to_people_without_the_title_in_it"
+    ],
+    "desktop": [
+     "aServiceLineAndAnAuthorNobodyConfirmedGoAsOfNobody",
+     "theTitleOfAGroupGoesIntoSavedMessagesOnly"
+    ],
+    "ios": [
+     "testAServiceLineOfAGroupGoesAsOfNobody",
+     "testSavedMessagesKeepWhoseARowIs"
+    ]
+   }
+  },
+  {
+   "letter": "shown",
+   "says": "A forward kept in Saved Messages stands at the side of whom it names, in their run, and the line over a forward says whom its header names.",
+   "tests": {
+    "android": [
+     "a_kept_forward_stands_at_the_side_of_whom_it_names_and_in_their_run",
+     "the_line_over_a_forward_says_whom_its_header_names"
+    ],
+    "desktop": [
+     "aKeptForwardStandsAtTheSideOfWhomItNamesAndInTheirRun",
+     "theLineOverAForwardSaysWhomItsHeaderNames"
+    ],
+    "ios": [
+     "testTheSideOfARowOfSavedMessages",
+     "testWhatSavedMessagesKeepOfOnePersonStandsInTheirRun",
+     "testEveryReadOfTheForwards"
+    ]
+   }
+  },
+  {
+   "letter": "lines",
+   "says": "The mark, the dot, the limits and the words of every language are those of the reference, and the line a client writes in its own words is read back as it was meant.",
+   "tests": {
+    "android": [],
+    "desktop": [],
+    "ios": [
+     "testTheWordsOfTheForwards",
+     "testTheHeaderLinesThisClientWrites"
+    ]
+   }
+  },
+  {
+   "letter": "reads",
+   "says": "Every read: the side, the line over the words and the words, and the text the chat shows with the author named by the name they gave themselves or the label of their key.",
+   "tests": {
+    "android": [],
+    "desktop": [],
+    "ios": [
+     "testEveryReadOfTheForwards"
+    ]
+   }
+  },
+  {
+   "letter": "writes",
+   "says": "Every write, from the row as the client keeps it, read back with the client's own reader.",
+   "tests": {
+    "android": [],
+    "desktop": [],
+    "ios": [
+     "testEveryWriteOfTheForwards"
+    ]
+   }
+  },
+  {
+   "letter": "saved",
+   "says": "The side of a row and the line over it are decided in one place, which the bubbles take.",
+   "tests": {
+    "android": [],
+    "desktop": [],
+    "ios": [
+     "testTheSideOfARowOfSavedMessages"
+    ]
+   }
+  },
+  {
+   "letter": "core",
+   "says": "A forward hands the core the header and the words as one text; Saved Messages keep the header of a row of somebody else, with the group of a member's, and none over a row of ours; nothing to forward goes nowhere.",
+   "tests": {
+    "android": [],
+    "desktop": [],
+    "ios": [
+     "testAForwardHandsTheCoreTheHeaderAndTheWords",
+     "testSavedMessagesKeepWhoseARowIs"
+    ]
+   }
+  },
+  {
+   "letter": "ours",
+   "says": "Our word for us over a forward is shown over a message of ours an older version wrote, not in Saved Messages, and never written: no forward of a row with such a header says a word for us.",
+   "tests": {
+    "android": [],
+    "desktop": [],
+    "ios": [
+     "testOurWordForUsIsShownOverOursAndNeverWritten"
+    ]
+   }
+  },
+  {
+   "letter": "language",
+   "says": "A writer in a language other than those of wireLanguages writes the line in the words of English (the writes with a language), and shows its own words on its screen.",
+   "tests": {
+    "android": [
+     "the_shared_cases_say_whose_words_go_on_the_wire",
+     "a_writer_in_another_language_takes_the_english_words",
+     "the_writers_take_their_words_of_the_wire_through_it"
+    ],
+    "desktop": [
+     "aWriterInAnotherLanguageWritesTheEnglishWords"
+    ],
+    "ios": [
+     "testAWriterInAnotherLanguageWritesTheWordsOfEnglish"
+    ]
+   }
+  },
+  {
+   "letter": "tag",
+   "says": "Every case of the tags: the forward tag of a file and of its line, an album and a circle forwarded, and an ordinary id (docs/DESIGN-forward-multi.md 5.1).",
+   "tests": {
+    "android": [
+     "every_case_of_the_tags"
+    ],
+    "desktop": [
+     "everyCaseOfTheTags"
+    ],
+    "ios": [
+     "testEveryCaseOfTheTags"
+    ]
+   }
+  },
+  {
+   "letter": "line",
+   "says": "Every case of the lines: a forward of a file writes the header a forward of a text of its row writes, then the caption of a picture or an album, or the header alone.",
+   "tests": {
+    "android": [
+     "every_case_of_the_lines"
+    ],
+    "desktop": [
+     "everyCaseOfTheLines"
+    ],
+    "ios": [
+     "testEveryCaseOfTheLines"
+    ]
+   }
+  },
+  {
+   "letter": "file",
+   "says": "Every case of the files: the line of a file found by its tag to a person and by its tag and the first text of its author within 5 s in a group, on both sides, ours too; what the file shows.",
+   "tests": {
+    "android": [
+     "every_case_of_the_files",
+     "the_search_of_a_chat_finds_what_the_rule_says_of_each_file"
+    ],
+    "desktop": [
+     "everyCaseOfTheFiles",
+     "theSearchOfAChatFindsWhatTheRuleSaysOfEachFile"
+    ],
+    "ios": [
+     "testEveryCaseOfTheFiles",
+     "testTheSearchOfAChatFindsWhatTheRuleSaysOfEachFile"
+    ]
+   }
+  },
+  {
+   "letter": "tied",
+   "says": "A forward of a file sends it with the forward tag of a new forward id and its line right after it with the tag of the line; a circle with a new circle tag that says so; an album with the tags of a new album that say so, its caption its line; a file without a line as before.",
+   "tests": {
+    "android": [
+     "a_forwarded_file_goes_with_its_line_tied_to_it_by_its_tag"
+    ],
+    "desktop": [
+     "aForwardedFileIsKeptWithItsLineAndItsTag"
+    ],
+    "ios": [
+     "testAForwardedFileGoesWithItsLineTiedToItByItsTag",
+     "testAnAlbumGoesWithItsLineUnderTagsThatSaySo",
+     "testAFileGoesWithTheLineItsRowWrites",
+     "testAnAlbumIsKeptInSavedMessagesAsAnAlbumWithItsLine"
+    ]
+   }
+  },
+  {
+   "letter": "chat",
+   "says": "In the chat the line of a file is drawn by its file, over it on the side of whom sent it, its words the caption of a picture; the file takes no other caption; Delete takes the line with its file, a quote of the line leads to its file, a reply names a picture by its words; a file kept in Saved Messages stands at the side of whom its line names.",
+   "tests": {
+    "android": [
+     "a_forwarded_file_says_whom_it_came_from_on_both_sides",
+     "in_a_group_the_line_is_the_first_text_of_its_author_within_5_s",
+     "a_file_kept_in_saved_messages_stands_at_the_side_of_whom_its_line_names",
+     "a_forwarded_album_says_whom_it_came_from_over_its_grid"
+    ],
+    "desktop": [
+     "aForwardedFileSaysWhomItCameFromOnBothSides",
+     "inAGroupTheLineIsTheFirstTextOfItsAuthorWithin5s",
+     "aFileKeptInSavedMessagesStandsAtTheSideOfWhomItsLineNames"
+    ],
+    "ios": [
+     "testAForwardedPhotoOfAGroupSaysWhomItCameFromAndGoesWithItsLine",
+     "testAPersonsForwardedFilesFindTheirLinesByTheirTags",
+     "testInAGroupOnlyTheFirstTextOfItsAuthorWithin5sIsTheLine",
+     "testAForwardedAlbumDrawsItsLineOverItsGrid",
+     "testAFileKeptInSavedMessagesStandsAtTheSideOfWhomItsLineNames",
+     "testAnAlbumKeptInSavedMessagesStandsAtTheSideOfWhomItsLineNames"
+    ]
+   }
+  },
+  {
+   "letter": "again",
+   "says": "A forward of a file writes the header of a text of its row from the line it came with: ours under our name and into Saved Messages without one; a forward that came under the one it came from; a forward of ours with its line; Saved Messages to people without the group.",
+   "tests": {
+    "android": [
+     "a_forwarded_file_goes_with_the_line_a_text_of_its_row_writes"
+    ],
+    "desktop": [
+     "aForwardedFileGoesWithTheLineItsRowWrites"
+    ],
+    "ios": [
+     "testAForwardedFileGoesWithTheLineATextOfItsRowWrites",
+     "testAFileGoesWithTheLineItsRowWrites"
+    ]
+   }
+  },
+  {
+   "letter": "unread",
+   "says": "Every case of the unread, through the client's own count: a file and its line count once in the list of chats, an album by its own rule, and opening a chat reads both; the desktop counts what alerts (the glue \"alert\").",
+   "tests": {
+    "android": [
+     "every_case_of_the_unread",
+     "the_list_counts_a_file_with_its_line_once_and_opening_the_chat_reads_both"
+    ],
+    "desktop": [],
+    "ios": [
+     "testEveryCaseOfTheUnread",
+     "testTheListCountsAFileWithItsLineOnceAndReadingReadsBoth"
+    ]
+   }
+  },
+  {
+   "letter": "alert",
+   "says": "Every case of the alerts, through the client's own gate as its notifications pass it: of a file that says a line follows and its line, the first to come alerts and the other nobody; on Android the second brings the chat's notification up to date, silently, with what it folds.",
+   "tests": {
+    "android": [
+     "every_case_of_the_alerts",
+     "a_notification_passes_the_gate_of_the_line_after_the_album"
+    ],
+    "desktop": [
+     "everyCaseOfTheAlerts",
+     "theSameRowAgainAlertsAsBeforeAndAPairIsForgotten"
+    ],
+    "ios": [
+     "testEveryCaseOfTheAlerts",
+     "testTheSameRowAgainAlertsAsBeforeAndAPairIsForgotten",
+     "testTheAppKeepsTheLineOfAForwardedFileSilent"
+    ]
+   }
+  }
+ ],
+ "testFiles": {
+  "android": [
+   "khandaq-android-trifa/android-refimpl-app/app/src/test/java/com/zoffcc/applications/trifa/ForwardVectorsTest.java",
+   "khandaq-android-trifa/android-refimpl-app/app/src/test/java/com/zoffcc/applications/trifa/ForwardOriginTest.java",
+   "khandaq-android-trifa/android-refimpl-app/app/src/test/java/com/zoffcc/applications/trifa/ForwardLineVectorsTest.java",
+   "khandaq-android-trifa/android-refimpl-app/app/src/test/java/com/zoffcc/applications/trifa/ForwardLineUiTest.java",
+   "khandaq-android-trifa/android-refimpl-app/app/src/test/java/com/zoffcc/applications/trifa/AirForwardSendTest.java",
+   "khandaq-android-trifa/android-refimpl-app/app/src/test/java/com/zoffcc/applications/trifa/ForwardLineAlertsTest.java",
+   "khandaq-android-trifa/android-refimpl-app/app/src/test/java/com/zoffcc/applications/trifa/WireWordsTest.java"
+  ],
+  "desktop": [
+   "khandaq-desktop/test/model/airforward_test.cpp",
+   "khandaq-desktop/test/widget/chatreplycaption_test.cpp",
+   "khandaq-desktop/test/model/airforwardtargets_test.cpp",
+   "khandaq-desktop/test/widget/notesform_test.cpp"
+  ],
+  "ios": [
+   "khandaq-ios/AntidoteTests/ForwardVectorsTests.swift",
+   "khandaq-ios/AntidoteTests/ForwardPickerTests.swift",
+   "khandaq-ios/AntidoteTests/AirConversationModelTests.swift"
+  ]
+ }
+}

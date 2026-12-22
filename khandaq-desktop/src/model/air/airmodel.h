@@ -22,6 +22,7 @@
 #include <QPair>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <functional>
@@ -65,11 +66,26 @@ enum class NetworkState
     Relay,
     /** The device has a network, Tox is not connected yet. */
     Connecting,
+    /**
+     * KHANDAQ (28.11.2026, C5): the device has a network, and for 3 minutes nothing got through it
+     * (RestrictedNetworkMode): a whitelist or a shutdown of mobile internet, usually. Tox keeps
+     * trying, slowly.
+     */
+    Restricted,
     /** No network at all: whatever is sent waits on this device. */
     Offline,
 };
 
-NetworkState networkState(int toxConnection, bool networkReachable);
+/** Connecting on a network that let nothing through for 3 minutes (restricted) is Restricted. */
+NetworkState networkState(int toxConnection, bool networkReachable, bool restricted = false);
+
+/**
+ * KHANDAQ (UX-1, 02.12.2026): whether our own node is online, directly or through a relay. While it
+ * is not (no network, connecting, a restricted network), nothing of the others' presence is known:
+ * the header of a conversation says the state of our node in place of presence, and the line under
+ * the field speaks for it first (head-and-field, "Our own node is off or connecting").
+ */
+bool nodeOnline(NetworkState state);
 
 /** How the person or group behind a row can be reached right now. */
 struct Reach
@@ -94,6 +110,14 @@ struct Reach
         Group,
         /** Saved messages: never sent anywhere. */
         Local,
+        /**
+         * KHANDAQ (UX-1, 03.12.2026): our own node is not online (no network, connecting, a
+         * restricted network), so nothing of their presence is known and the row says none
+         * (head-and-field, "Our own node is off or connecting"). toxcore counts a contact or a
+         * group online for a while after the network goes. Not live: what is not delivered yet
+         * waits in transit.
+         */
+        Unknown,
     };
 
     Kind kind = Kind::Away;
@@ -109,6 +133,7 @@ struct Reach
     /** Away for as long as anyone can tell: a contact never seen with a date. */
     static Reach awayLongAgo();
     static Reach group(int online);
+    static Reach unknown();
 
     /**
      * lastSeenSeconds is 0 or less when the friend was never online since being added.
@@ -121,6 +146,13 @@ struct Reach
 
     /** A message sent now would arrive now. */
     bool isLive() const;
+
+    /**
+     * KHANDAQ (UX-1, 03.12.2026): this reach as a row says it while our own node is online or not
+     * (Air::nodeOnline). Not online, any presence (online, a relay, away, connecting, the members
+     * online) is unknown(); a request not answered yet and Saved Messages stay what they are.
+     */
+    Reach whileOwnNode(bool nodeOnline) const;
 
     /**
      * How many of a person's undelivered messages wait in transit: all of them while the person
@@ -182,9 +214,16 @@ enum class SectionKind
     Requests,
     /**
      * KHANDAQ (0.2.57): the pinned rows (Entry::pinned), first of the conversations and without a
-     * heading, under the request cards only.
+     * heading. KHANDAQ (wave 1, 30.11.2026): first of the whole list, over the request cards too:
+     * Saved Messages, the chats the person pinned, then Khandaq Community (pinnedOrder).
      */
     Pinned,
+    /**
+     * KHANDAQ (UX-1, 03.12.2026): every chat of Live and Away while our own node is not online, by
+     * its last activity: nothing of the others' presence is known then, so the list says nobody is
+     * online and nobody is offline (head-and-field, "Our own node is off or connecting").
+     */
+    Chats,
     Live,
     Away,
     Saved,
@@ -218,20 +257,87 @@ struct Entry
     /**
      * KHANDAQ (0.2.57): the row stands first of the conversations, whatever its reach or activity:
      * Khandaq Community (Air::Community), pinned for good. Filters and the search keep it or not as
-     * any row, and it is first wherever it is kept; leaving the group is how it goes.
+     * any row, and it is first wherever it is kept; leaving the group is how it goes. KHANDAQ (wave
+     * 1, 30.11.2026): also Saved Messages unless the person unpinned it, and the chats the person
+     * pinned (pinIndex).
      */
     bool pinned = false;
-    /** Someone mentioned us in this group since we last looked. */
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): where the person pinned the chat among their pins, 0 for the one
+     * pinned last; -1 when they did not pin it (Saved Messages and Khandaq Community included).
+     */
+    int pinIndex = -1;
+    /**
+     * An unread mention of us stands in this group. KHANDAQ (task 19 B, 03.12.2026): by our key,
+     * until its message is seen (ChatBadgeBook, docs/DESIGN-chatlist-badges.md), mentionCount of
+     * them.
+     */
     bool mentioned = false;
+    int mentionCount = 0;
+    /**
+     * KHANDAQ (task 19 B, 03.12.2026): the new reactions to our messages here, until their message
+     * is seen, and the emoji of the newest, which the row shows.
+     */
+    int reactionCount = 0;
+    QString reactionEmoji;
     /** Whose photo the tile shows (a friend's public key), or empty for none. */
     QString photoKey;
     /** Tone index for the initials, from the friend's public key or the group's id. */
     int tone = 0;
 
     SectionKind section() const;
+    /**
+     * KHANDAQ (wave 1, 30.11.2026): the row wears the pin among its flags: Saved Messages pinned,
+     * or a chat the person pinned. Khandaq Community, pinned by the product, wears none.
+     */
+    bool showsPin() const;
     bool operator==(const Entry& other) const;
     bool operator!=(const Entry& other) const;
 };
+
+/**
+ * KHANDAQ (wave 1, 30.11.2026): the order of the pinned rows: Saved Messages first, then the chats
+ * the person pinned, the one pinned last first (pinIndex), then the rows pinned by the product
+ * (Khandaq Community) by rowOrder.
+ */
+bool pinnedOrder(const Entry& first, const Entry& second);
+
+/**
+ * KHANDAQ (wave 1, 30.11.2026): how many chats the person may pin, Saved Messages and Khandaq
+ * Community not counted.
+ */
+constexpr int pinnedChatsLimit = 5;
+
+/** KHANDAQ (wave 1, 30.11.2026): what pinChat did. */
+enum class PinChange
+{
+    Pinned,
+    Unpinned,
+    /** Already as asked: nothing changed. */
+    Same,
+    /** pinnedChatsLimit chats are pinned already: nothing changed. */
+    Full,
+};
+
+/**
+ * KHANDAQ (wave 1, 30.11.2026): pins (the one pinned last first) with chatId pinned or unpinned. A
+ * new pin goes first; past pinnedChatsLimit nothing changes and Full says so.
+ */
+PinChange pinChat(QStringList* pins, const QString& chatId, bool pin);
+
+/**
+ * KHANDAQ (wave 1, 30.11.2026): pins without the chats that are gone (present does not hold them):
+ * a removed contact or a group left leaves its place, and it counts no more against the limit.
+ */
+QStringList presentPins(const QStringList& pins, const QSet<QString>& present);
+
+/**
+ * KHANDAQ (wave 1, 30.11.2026): marks the pinned rows of entries: Saved Messages unless the person
+ * unpinned it (savedUnpinned, as Settings keeps it), and each chat among pins (the one pinned last
+ * first) with its pinIndex. A row pinned by the product (Khandaq Community) stays as it is, last of
+ * the pinned, whatever pins say.
+ */
+void applyPins(QVector<Entry>* entries, const QStringList& pins, bool savedUnpinned);
 
 /** KHANDAQ (beta ideas 2026-11-20): the most of a draft a row takes; it elides by its width. */
 constexpr int draftWordsLimit = 200;
@@ -401,11 +507,28 @@ struct Snapshot
     QVector<Row> rows() const;
 };
 
+/**
+ * KHANDAQ (UX-1, 03.12.2026): presenceKnown is false while our own node is not online
+ * (Air::nodeOnline): the chats of Live and Away stand then in one section, Chats, in the same
+ * order; the pinned rows, the requests and Saved Messages stay as they are.
+ */
 Snapshot build(const QVector<Entry>& entries, const QVector<Request>& requests,
-               const QVector<MessageHit>& messageHits, Filter filter, const QString& query);
+               const QVector<MessageHit>& messageHits, Filter filter, const QString& query,
+               bool presenceKnown = true);
+/** The section of a chat's row: Entry::section(), or Chats for Live and Away, presence unknown. */
+SectionKind sectionOf(const Entry& entry, bool presenceKnown);
 bool matches(const Entry& entry, Filter filter);
 /** Latest activity first; contacts without a conversation (no activity) last, by name. */
 bool rowOrder(const Entry& first, const Entry& second);
+/**
+ * KHANDAQ (inbox #61): the activity of a conversation with a person, in milliseconds, once an
+ * entry of it is gone (its author deleted it, or we took a message back before it went). goneMs is
+ * the time of that entry, latestMs that of the newest entry still there, or 0 for none. The newest
+ * entry takes the activity down with it, to the newest one left, as the row's words and time go
+ * back to that one; when an older entry goes, or the activity is that of what is left already, it
+ * stays as it is.
+ */
+qint64 activityAfterRemoval(qint64 activityMs, qint64 goneMs, qint64 latestMs);
 
 struct IndexPath
 {
@@ -525,6 +648,12 @@ QString groupedHex(const QString& hex);
 bool toxIdCheckMatches(const QString& hex);
 
 /**
+ * Whether toxcore takes the key of a whole ID: the last of its 32 bytes is under 0x80
+ * (ToxId::hasUsableKey). False for anything but 76 hex characters.
+ */
+bool toxIdKeyUsable(const QString& hex);
+
+/**
  * The start of an ID in the command line: 12 to 76 hex characters with at least one digit and
  * nothing else, spaces, line breaks, invisible characters and one prefix aside. Upper case, or a
  * null string for a name, a word or a sentence.
@@ -563,6 +692,11 @@ struct IdVerdict
         /** Characters still missing: left. */
         Partial,
         BadCheck,
+        /**
+         * The check holds but the key is none: its last byte is 0x80 or more, a key toxcore refuses
+         * (public_key_valid), answering a request to it as a failed checksum.
+         */
+        BadKey,
         /** Your own ID, with any antispam. */
         Own,
         /** Already a contact, also one whose request is still on its way; value is the key. */
@@ -644,7 +778,11 @@ int compareTitles(const QString& first, const QString& second);
 /** Where every occurrence of the query starts and ends in text, ignoring case and marks. */
 QVector<QPair<int, int>> matchRanges(const QString& text, const QString& query);
 
-/** The first letters of the first two words, or one letter for a single word. */
+/**
+ * The first letters of the first two words, or one letter for a single word. KHANDAQ (task 25,
+ * batch 0): the mark of a key ("#A1B2C3", isolated or not) is no word of the name, and bidi
+ * controls around a word are not its letters: "Contact #A1B2C3" is "C", "عضو #A1B2C3" is "ع".
+ */
 QString initials(const QString& title);
 
 constexpr int toneCount = 6;
@@ -715,6 +853,36 @@ QString plainMessageBody(const QString& raw);
 int ownWordsStart(const QString& raw);
 
 /**
+ * KHANDAQ (28.11.2026): where the words its author may change begin in raw (SPEC 28.11, item 1):
+ * after the head and the quote of a reply, after a block of mentions, after markup this build
+ * cannot read, and after the line breaks that end them; 0 for a message without markup, which is
+ * all words, its spaces and lines too. An edit keeps raw.left() of it byte for byte and puts the
+ * new words after it, so the quote and the mentions stay over the words on every reader.
+ */
+int editableWordsStart(const QString& raw);
+
+/** KHANDAQ (28.11.2026): what an edit of a text to some words comes to (editedText). */
+enum class EditOutcome
+{
+    /** The edited text is what goes and is kept. */
+    Save,
+    /** Words of none but spaces: nothing is saved, and the editor stays. */
+    Blank,
+    /** The same words: nothing is saved, and nothing is marked edited. */
+    Same,
+    /** Over the limit with its markup: nothing is saved, the editor stays and says why. */
+    TooLong,
+};
+
+/**
+ * KHANDAQ (28.11.2026): the text before with words in place of its own (SPEC 28.11, item 1): the
+ * markup before them (editableWordsStart) byte for byte, then words, into edited. TooLong when
+ * the whole of it takes more than limitBytes of UTF-8, as one edit carries it whole.
+ */
+EditOutcome editedText(const QString& before, const QString& words, int limitBytes,
+                       QString* edited);
+
+/**
  * KHANDAQ (0.2.58): a reply to an entry of the transcript, with what its header carries, as
  * khandaq-ios and Android hold it (MessageReplyHelper.ReplyMeta).
  */
@@ -774,7 +942,9 @@ int replyHeadLength(const QString& raw);
 
 /**
  * The head of a reply in the form replyHead writes, read back into meta: the tail of the key
- * stands in authorKey, the name and the quote as they travel. False for any other text.
+ * stands in authorKey, the name and the quote as they travel. KHANDAQ (29.11.2026, #146): one
+ * without the footer too, its quote the first line after the header, as readMessageText and the
+ * phones read it; replyHeadLength gives it no length. False for any other text.
  */
 bool readReplyHead(const QString& raw, ReplyMeta* meta);
 

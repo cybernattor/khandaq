@@ -4,7 +4,20 @@
 
 #import <objcTox/OCTCall.h>
 #import <objcTox/OCTChat.h>
+#import <objcTox/OCTLargeFileRules.h>
+// KHANDAQ (task 18, I1): Argon2id and XChaCha20-Poly1305 of libsodium 1.0.18, for the lock vault.
+#import <objcTox/OCTLockCrypto.h>
+// KHANDAQ (task 18, I8): the second space's files under its key, and its store for what objcTox keeps.
+#import <objcTox/OCTSpaceFiles.h>
+#import <objcTox/OCTProfileDefaults.h>
 #import <objcTox/OCTGroupPeer.h>
+#import <objcTox/OCTGroupMember.h>
+#import <objcTox/OCTChatBadge.h>
+#import <objcTox/OCTChatBadgeRules.h>
+#import <objcTox/OCTAutoDelete.h>
+#import <objcTox/OCTAutoDeleteBook.h>
+#import <objcTox/OCTOnlineSeen.h>
+#import <objcTox/OCTGroupPasswordJoin.h>
 #import <objcTox/OCTDefaultFileStorage.h>
 #import <objcTox/OCTFriend.h>
 #import <objcTox/OCTFriendRequest.h>
@@ -32,6 +45,7 @@
 #import <objcTox/OCTToxConstants.h>
 #import <objcTox/OCTView.h>
 #import <objcTox/OCTPushPreview.h>
+#import <objcTox/OCTPushRoutes.h>
 
 #undef LOG_INFO
 #undef LOG_DEBUG

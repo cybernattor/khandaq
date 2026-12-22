@@ -219,44 +219,16 @@ public class HelperMessage
     }
 
     // KHANDAQ: when a friend comes back online, re-arm every outgoing text message that still has no
-    // read receipt (read==false) by zeroing its send_retries. The delivery watchdog then resends them
-    // to the now-reachable friend and the incoming msgV3 receipts flip their status to delivered/read
-    // — this re-syncs delivery status and clears "failed" indicators left over from while the contact
-    // was offline (the watchdog stops retrying once send_retries hits the max, so without this reset a
-    // message that maxed out while offline would stay red forever).
+    // read receipt (read==false). The delivery watchdog then resends them to the now-reachable friend and
+    // the incoming msgV3 receipts flip their status to delivered/read.
+    // KHANDAQ (fix/android-refused-resend, 20.12.2026): it zeroed send_retries here and left resend_count,
+    // so a text whose resend_count had reached MAX_TEXTMSG_RESEND_COUNT_OLDMSG_VERSION lost its "Not sent"
+    // and never went again, under "they go on their own". Now the watchdog's next ticks give each one a
+    // pass with a new budget (MessageDeliveryWatchdog.friend_came_back), off this callback's thread and by
+    // the index of texts in transit; a mark changes only once its text went.
     static void rearm_unacked_direct_messages_on_reconnect(final String friend_pubkey)
     {
-        if (friend_pubkey == null)
-        {
-            return;
-        }
-        try
-        {
-            final java.util.List<Message> unacked = orma.selectFromMessage().
-                    tox_friendpubkeyEq(friend_pubkey).
-                    directionEq(1).
-                    TRIFA_MESSAGE_TYPEEq(TRIFAGlobals.TRIFA_MSG_TYPE.TRIFA_MSG_TYPE_TEXT.value).
-                    readEq(false).
-                    message_idGt(-1L).
-                    toList();
-            if ((unacked == null) || unacked.isEmpty())
-            {
-                return;
-            }
-            for (final Message m : unacked)
-            {
-                if (m == null)
-                {
-                    continue;
-                }
-                m.send_retries = 0;
-                orma.updateMessage().idEq(m.id).send_retries(0).execute();
-            }
-        }
-        catch (Exception e)
-        {
-            Log.i(TAG, "rearm_unacked_direct_messages_on_reconnect:EE:" + e.getMessage());
-        }
+        MessageDeliveryWatchdog.friend_came_back(friend_pubkey);
     }
 
     static void update_message_in_db_resend_count(final Message m)
@@ -677,11 +649,19 @@ public class HelperMessage
             // Log.i(TAG,
             //       "set_message_filedb_from_friendnum_and_filenum:ft_id=" + ft_id + " friend_number=" + friend_number +
             //       " file_number=" + file_number);
-            set_message_filedb_from_id(orma.selectFromMessage().
+            final Message m = orma.selectFromMessage().
                     filetransfer_idEq(ft_id).
                     tox_friendpubkeyEq(HelperFriend.tox_friend_get_public_key__wrapper(friend_number)).
                     orderByIdDesc().
-                    get(0).id, filedb_id);
+                    get(0);
+            set_message_filedb_from_id(m.id, filedb_id);
+            // KHANDAQ (X-1, docs/MESSAGE-MENU.md 3.3): a file of ours is delivered when its transfer ended, the person
+            // holding it whole; that moment is its receipt, as a text's receipt keeps its own, for the line under the
+            // menu ("delivered at 15:32").
+            if ((m.direction == 1) && (filedb_id != -1) && (m.rcvd_timestamp <= 0L))
+            {
+                orma.updateMessage().idEq(m.id).rcvd_timestamp(System.currentTimeMillis()).execute();
+            }
         }
         catch (Exception e)
         {
@@ -741,6 +721,16 @@ public class HelperMessage
         {
         }
 
+        // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 4): a message of theirs that came after its end is
+        // never stored; its sender still gets its receipt (the caller acknowledges a row that was not stored).
+        if (AutoDeleteFriend.refuses(m))
+        {
+            return -1;
+        }
+
+        // KHANDAQ (owner, 28.11): the reply of a file of theirs may have come before its row (HelperFileReply).
+        HelperFileReply.consumeWaitingDirect(m);
+
         long row_id = -1;
         try
         {
@@ -750,6 +740,9 @@ public class HelperMessage
         {
             return -1;
         }
+
+        // KHANDAQ (task 31): its end under the chat's auto-delete timer, and its deletion planned.
+        AutoDeleteFriend.inserted(m, row_id);
 
         // KHANDAQ (#1): a read-ACK for this outgoing message may have arrived before this insert
         // committed (both peers online). Apply it now so the row renders ✓✓ instead of a clock.
@@ -768,6 +761,7 @@ public class HelperMessage
         // KHANDAQ (#9): an edit for this incoming message may have raced its delivery — apply it now.
         try
         {
+            final String cameWith = m.text;
             if (row_id != -1 && HelperMessageEdit.consume_pending_edit(m))
             {
                 m.id = row_id;
@@ -776,6 +770,10 @@ public class HelperMessage
                         edited(true).
                         edited_timestamp(m.edited_timestamp).
                         execute();
+                // KHANDAQ (inbox #185): the words it came with are its first; the edit that waited for it replaced
+                // them.
+                EditHistoryBook.keep(EditHistoryBook.PERSON, row_id, cameWith, EditHistoryBook.firstMs(m), true,
+                                     m.text);
             }
         }
         catch (Exception ignored)
@@ -792,6 +790,15 @@ public class HelperMessage
         }
         catch (Exception ignored)
         {
+        }
+
+        // KHANDAQ (inbox #61): the person's unread count is kept for a second, so a second message within it left
+        // the row's count one short until the next build. It is counted again once the row is stored, and the list
+        // builds again after that. (The row's words and time are read from the database at every build.)
+        if (row_id != -1)
+        {
+            ChatListUiHelper.invalidate_unread_count_friend(m.tox_friendpubkey);
+            AirRepository.requestRefresh();
         }
 
         try
@@ -878,7 +885,9 @@ public class HelperMessage
                     }
                 }
 
-                MainActivity.clipboard.setPrimaryClip(ClipData.newPlainText("", copy_text.toString()));
+                // KHANDAQ (task 27, docs/DESIGN-emoji.md): without the removed emoji.
+                MainActivity.clipboard.setPrimaryClip(ClipData.newPlainText("",
+                        KhandaqEmojiShown.typed(copy_text.toString())));
                 Toast.makeText(c, R.string.text_copied_to_clipboard, Toast.LENGTH_SHORT).show();
                 MainActivity.selected_messages.clear();
                 MainActivity.selected_messages_incoming_file.clear();
@@ -926,7 +935,7 @@ public class HelperMessage
                         final ConferenceMessage m = (ConferenceMessage) orma.selectFromConferenceMessage().idEq((Long) i.next()).get(0);
 
                         // @formatter:off
-                        final AlertDialog.Builder builder = new AlertDialog.Builder(c);
+                        final AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(c);
                         builder.
                                 setMessage(
                                         "id:"+m.id+"\n"+
@@ -1038,7 +1047,7 @@ public class HelperMessage
                         }
 
                         // @formatter:off
-                        final AlertDialog.Builder builder = new AlertDialog.Builder(c);
+                        final AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(c);
                         builder.
                                 setMessage(
                                         "id:"+m.id+"\n"+
@@ -1147,7 +1156,7 @@ public class HelperMessage
                         final Message m = (Message) orma.selectFromMessage().idEq(i.next()).get(0);
 
                         // @formatter:off
-                        final AlertDialog.Builder builder = new AlertDialog.Builder(c);
+                        final AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(c);
                         builder.
                                 setMessage(
                                         "id:"+m.id+"\n"+
@@ -1258,7 +1267,7 @@ public class HelperMessage
                                       ;
                         }
 
-                        final AlertDialog.Builder builder = new AlertDialog.Builder(c);
+                        final AlertDialog.Builder builder = new ScreenshotGuard.DialogBuilder(c);
                         builder.
                                 setMessage(
                                         "  ------------ MSG ------------  \n"+
@@ -1343,8 +1352,6 @@ public class HelperMessage
 
     static void save_selected_messages(Context c)
     {
-        ProgressDialog progressDialog2 = null;
-
         // KHANDAQ (user video 17.08): nothing selected, nothing to export. The buttons in a fading
         // ActionMode bar stay tappable for the whole ~200 ms animation, and by then
         // onDestroyActionMode has already cleared the selection — so a tap landing there used to
@@ -1355,7 +1362,14 @@ public class HelperMessage
             Log.i(TAG, "save_selected_messages: nothing selected, ignoring");
             return;
         }
+        // KHANDAQ (19.12.2026): on Android 8 and 9 the phone's storage is asked for first, at this tap
+        // (StoragePermission), and the export shows its progress once it runs.
+        StoragePermission.whenSaving(c, () -> save_selected_messages_now(c));
+    }
 
+    private static void save_selected_messages_now(Context c)
+    {
+        ProgressDialog progressDialog2 = null;
         try
         {
             try
@@ -1385,68 +1399,10 @@ public class HelperMessage
         }
     }
 
-    static boolean get_message_in_db_sent_push_is_read(final String friend_pubkey, final long sent_timestamp)
-    {
-        boolean ret = false;
-        try
-        {
-            Message m = (Message) orma.selectFromMessage().
-                    tox_friendpubkeyEq(friend_pubkey).
-                    sent_timestampBetween(sent_timestamp - PUSH_URL_TRIGGER_GET_MESSAGE_FOR_delta_ms_prev,
-                                          sent_timestamp + PUSH_URL_TRIGGER_GET_MESSAGE_FOR_delta_ms_after).
-                    directionEq(1).
-                    orderBySent_timestampAsc().
-                    limit(1).toList().get(0);
-
-            return m.read;
-        }
-        catch (Exception e)
-        {
-            // e.printStackTrace();
-        }
-
-        return ret;
-    }
-
-    static void update_message_in_db_sent_push_set(final String friend_pubkey, final long sent_timestamp)
-    {
-        try
-        {
-            // KHANDAQ: no sent_pushEq(0) filter anymore — a wake ping can be re-sent with backoff while the
-            // message stays undelivered, so we must also find rows already pushed >=1 time to bump their counter.
-            Message m = (Message) orma.selectFromMessage().
-                    tox_friendpubkeyEq(friend_pubkey).
-                    sent_timestampBetween(sent_timestamp - PUSH_URL_TRIGGER_GET_MESSAGE_FOR_delta_ms_prev,
-                                          sent_timestamp + PUSH_URL_TRIGGER_GET_MESSAGE_FOR_delta_ms_after).
-                    directionEq(1).
-                    orderBySent_timestampAsc().
-                    limit(1).toList().get(0);
-
-            // Log.i(TAG, "update_message_in_db_sent_push_set:ts=" + sent_timestamp + " m=" + m);
-
-            // KHANDAQ: sent_push doubles as the wake-attempt counter — increment, not set-to-1, so
-            // resend_push_for_v3_messages can space retries by count (backoff) and cap them.
-            final int next_push_count = m.sent_push + 1;
-
-            orma.updateMessage().
-                    tox_friendpubkeyEq(friend_pubkey).
-                    idEq(m.id).
-                    sent_push(next_push_count).
-                    execute();
-
-            m.sent_push = next_push_count;
-
-            update_single_message(m, true);
-        }
-        catch (Exception e)
-        {
-            // e.printStackTrace();
-        }
-    }
-
     /**
-     * KHANDAQ (0.2.64): the outgoing message a wake sent at about sent_timestamp is for, found as
-     * update_message_in_db_sent_push_set finds the one it counts the wake for; null when there is none.
+     * KHANDAQ (0.2.64): the outgoing message a wake sent at about sent_timestamp is for: the earliest of the person's
+     * sent rows in the window around it (DirectTextStamps.MIN_GAP_MS keeps the parts of a text apart in it); null
+     * when there is none.
      */
     static Message outgoing_message_for_wake(final String friend_pubkey, final long sent_timestamp)
     {
@@ -1464,32 +1420,6 @@ public class HelperMessage
         catch (Exception e)
         {
             return null;
-        }
-    }
-
-    /**
-     * KHANDAQ (0.2.56): after the wake for its slot (PushBackoffPolicy.slotToSend), a message waits for the slot
-     * after it. Never moves a message back: another wake may have moved it further meanwhile.
-     */
-    static void update_message_in_db_sent_push_after_slot(final long message_id, final int slot)
-    {
-        try
-        {
-            orma.updateMessage().
-                    idEq(message_id).
-                    sent_pushLt(slot + 1).
-                    sent_push(slot + 1).
-                    execute();
-
-            final Message m = (Message) orma.selectFromMessage().
-                    idEq(message_id).
-                    toList().get(0);
-
-            update_single_message(m, true);
-        }
-        catch (Exception e)
-        {
-            // e.printStackTrace();
         }
     }
 

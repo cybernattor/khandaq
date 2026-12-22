@@ -2368,6 +2368,12 @@ void tcp_con_set_custom_object(TCP_Client_Connection *con, void *object);
 non_null()
 void tcp_con_set_custom_uint(TCP_Client_Connection *con, uint32_t value);
 
+/** @brief KHANDAQ (wave 2, C2; docs/NETWORK.md rule 18): has the next do_TCP_connection() of a confirmed connection
+ * ping the relay, unless a ping is out already: its timeout then stands.
+ */
+non_null()
+void tcp_con_ping_soon(TCP_Client_Connection *con, const Mono_Time *mono_time);
+
 /** Create new TCP connection to ip_port/public_key */
 non_null(1, 2, 3, 4, 5, 6, 7, 8) nullable(9)
 TCP_Client_Connection *new_TCP_connection(
@@ -2504,6 +2510,14 @@ void oob_data_handler(TCP_Client_Connection *con, tcp_oob_data_cb *oob_data_call
 /** Number of TCP connections used for onion purposes. */
 #define NUM_ONION_TCP_CONNECTIONS RECOMMENDED_FRIEND_TCP_CONNECTIONS
 
+/* KHANDAQ (wave 2, C2; docs/NETWORK.md rules 15 to 20): a relay stalls when it was connected and its connection went
+ * TCP_CLIENT_DISCONNECTED (a pong missed, or the socket failed). khandaq_drop_stalled_tcp_relays() drops a relay that
+ * stalled KHANDAQ_TCP_STALLS_TO_DROP times within KHANDAQ_TCP_STALL_WINDOW seconds and through which no friend is
+ * online; khandaq_forget_tcp_relay_stalls() counts no stall for the next KHANDAQ_TCP_STALL_QUIET seconds. */
+#define KHANDAQ_TCP_STALLS_TO_DROP 2
+#define KHANDAQ_TCP_STALL_WINDOW 600
+#define KHANDAQ_TCP_STALL_QUIET 60
+
 typedef struct TCP_Conn_to {
     uint32_t tcp_connection;
     uint8_t status;
@@ -2531,6 +2545,12 @@ typedef struct TCP_con {
     IP_Port ip_port;
     uint8_t relay_pk[CRYPTO_PUBLIC_KEY_SIZE];
     bool unsleep; /* set to 1 to unsleep connection. */
+
+    /* KHANDAQ (wave 2, C2): the stalls of this relay counted since khandaq_first_stall (monotonic seconds). They
+     * outlast the reconnects of toxcore; a stall more than KHANDAQ_TCP_STALL_WINDOW seconds after the first one
+     * counted starts the count again. */
+    uint16_t khandaq_stalls;
+    uint64_t khandaq_first_stall;
 } TCP_con;
 
 typedef struct TCP_Connections TCP_Connections;
@@ -2767,6 +2787,26 @@ TCP_Connections *new_tcp_connections(
 
 non_null()
 int kill_tcp_relay_connection(TCP_Connections *tcp_c, int tcp_connections_number);
+
+/** @brief KHANDAQ (wave 2, C2; docs/NETWORK.md rules 16 to 18): drops each relay that stalled
+ * KHANDAQ_TCP_STALLS_TO_DROP times within KHANDAQ_TCP_STALL_WINDOW seconds and through which no friend is online,
+ * gives each free onion slot to a connected relay that never stalled, and has every connected relay pinged at the
+ * next do_tcp_connections() (unless a ping is out already).
+ *
+ * @param dropped_keys Room for max_keys relay public keys of CRYPTO_PUBLIC_KEY_SIZE bytes each; NULL only with
+ *   max_keys 0.
+ * @return How many relays were dropped, also when that is more than max_keys; the keys of the first max_keys of them
+ *   are written.
+ */
+non_null(1) nullable(2)
+uint32_t khandaq_drop_stalled_tcp_relays(TCP_Connections *tcp_c, uint8_t *dropped_keys, uint32_t max_keys);
+
+/** @brief KHANDAQ (wave 2, C2; docs/NETWORK.md rule 19): forgets the stalls of every relay, counts none for the next
+ * KHANDAQ_TCP_STALL_QUIET seconds, and has every connected relay pinged at the next do_tcp_connections() (unless a
+ * ping is out already).
+ */
+non_null()
+void khandaq_forget_tcp_relay_stalls(TCP_Connections *tcp_c);
 
 non_null(1, 2) nullable(3)
 void do_tcp_connections(const Logger *logger, TCP_Connections *tcp_c, void *userdata);
@@ -3996,10 +4036,37 @@ typedef struct GC_Message_Array_Entry {
     uint8_t *data;
     uint16_t data_length;
     uint8_t  packet_type;
+    /* KHANDAQ (gc held broadcasts, custom packets): the first fragment of a packet we send in fragments, which starts
+     * with the type of the packet (gcc_send_lossless_packet_fragments()). */
+    bool     first_fragment;
     uint64_t message_id;
     uint64_t time_added;
     uint64_t last_send_try;
 } GC_Message_Array_Entry;
+
+/** KHANDAQ (gc held broadcasts): a broadcast kept to be handled or sent later. */
+typedef struct GC_Held_Broadcast {
+    uint8_t *data;
+    uint16_t length;
+    /* KHANDAQ (gc held broadcasts, custom packets): the type a packet kept to be sent again goes as: a broadcast, a
+     * custom packet or a custom private packet (unsent_broadcasts). */
+    uint8_t packet_type;
+} GC_Held_Broadcast;
+
+/* KHANDAQ (gc held broadcasts): the most broadcasts kept from a peer we have not confirmed yet, and the most bytes one
+ * may hold. The largest broadcast we send is a message: 1 + 1 + MAX_GC_MESSAGE_RAW_SIZE bytes. */
+#define GC_MAX_HELD_BROADCASTS 32
+#define GC_MAX_HELD_BROADCAST_SIZE 2048
+
+/* KHANDAQ (gc held broadcasts, custom packets): what a new handshake left unacknowledged is kept for as many slots as
+ * it takes in the send array of the new connection (a packet takes one, or one for each fragment and one that ends
+ * them: 36 for a custom packet of MAX_GC_CUSTOM_PACKET_SIZE bytes), up to what that array holds less
+ * GC_UNSENT_RESERVED_SLOTS. Those are left for what the new connection sends besides: the invite request and our peer
+ * info, a sync response with an announce for each peer and the group state, and what the client sends meanwhile.
+ * Kept packets move out of the old send array (one sent in fragments is made whole and its fragments are freed), so
+ * they take no more memory than they did there. */
+#define GC_UNSENT_RESERVED_SLOTS 512
+#define GC_MAX_UNSENT_SLOTS (GCC_BUFFER_SIZE - 1 - GC_UNSENT_RESERVED_SLOTS)
 
 typedef struct GC_Connection {
     uint64_t send_message_id;   /* message_id of the next message we send to peer */
@@ -4011,6 +4078,17 @@ typedef struct GC_Connection {
     GC_Message_Array_Entry *recv_array;
 
     uint64_t    last_chunk_id;  /* The message ID of the last packet fragment we received */
+
+    /* KHANDAQ (gc held broadcasts): broadcasts the peer sent before we confirmed it, in the order they came; handed
+     * on once its peer info confirms it. */
+    GC_Held_Broadcast *held_broadcasts;
+    uint16_t    held_broadcasts_count;
+
+    /* KHANDAQ (gc held broadcasts): messages we sent the peer that a new handshake left unacknowledged, oldest
+     * first; sent again after our peer info on the new connection. KHANDAQ (gc held broadcasts, custom packets): and
+     * the custom packets that go again (unsent_packet_goes_again()), in the order we sent them all. */
+    GC_Held_Broadcast *unsent_broadcasts;
+    uint16_t    unsent_broadcasts_count;
 
     GC_PeerAddress   addr;   /* holds peer's extended real public key and ip_port */
     uint32_t    public_key_hash;   /* Jenkins one at a time hash of peer's real encryption public key */
@@ -4050,6 +4128,20 @@ typedef struct GC_Connection {
 
     bool        pending_delete;  /* true if this peer has been marked for deletion */
     GC_Exit_Info exit_info;
+
+    /* KHANDAQ (gc deferred invite): the invite request the peer sent before we had the group's shared state, kept
+     * to be answered once we have it unless the peer pings us first (do_deferred_invite_requests()): its data, its
+     * length and when it came. One per peer; dropped with the peer, by a ping of the peer, and after
+     * GC_DEFERRED_INVITE_REQUEST_TIMEOUT. */
+    bool        deferred_invite_request;
+    uint16_t    deferred_invite_request_length;
+    uint64_t    deferred_invite_request_time;
+    uint8_t     deferred_invite_request_data[sizeof(uint16_t) + MAX_GC_PASSWORD_SIZE];
+
+    /* KHANDAQ (gc deferred invite): the peer has not answered our invite request of this session, and whether it
+     * went again (send_gc_invite_request_again()). */
+    bool        invite_request_unanswered;
+    bool        invite_request_sent_again;
 } GC_Connection;
 
 /***
@@ -11623,6 +11715,29 @@ void tox_callback_friend_lossless_packet_per_pktid(Tox *tox, tox_friend_lossless
 void tox_get_all_tcp_relays(const Tox *tox, char *report);
 
 /**
+ * KHANDAQ (wave 2, C2; docs/NETWORK.md rules 15 to 20). Drops each TCP relay of the messenger that
+ * stalled KHANDAQ_TCP_STALLS_TO_DROP (2) times within KHANDAQ_TCP_STALL_WINDOW (600) seconds and
+ * through which no friend is online, gives each free onion slot to a connected relay that never
+ * stalled, and has every connected relay pinged at the next tox_iterate. The TCP instances of
+ * groups are not touched.
+ *
+ * @param dropped_keys Room for max_keys relay public keys of TOX_PUBLIC_KEY_SIZE bytes each; NULL
+ *   only with max_keys 0.
+ * @return How many relays were dropped, also when that is more than max_keys; the keys of the first
+ *   max_keys of them are written.
+ *
+ * Call it on the thread that calls tox_iterate.
+ */
+uint32_t tox_khandaq_drop_stalled_tcp_relays(Tox *tox, uint8_t *dropped_keys, uint32_t max_keys);
+
+/**
+ * KHANDAQ (wave 2, C2). Forgets the stalls of every relay of the messenger, counts none for the
+ * next KHANDAQ_TCP_STALL_QUIET (60) seconds, and has every connected relay pinged at the next
+ * tox_iterate. Call it on the thread that calls tox_iterate.
+ */
+void tox_khandaq_forget_tcp_relay_stalls(Tox *tox);
+
+/**
  * Get a report as utf-8 encoded string of all udp connections (friend connections and NGC group chats).
  * `report` has to be allocated to at least 60301 bytes and cleared to all NULL bytes, before calling this API function.
  *
@@ -16021,7 +16136,17 @@ enum {
 #define VIDEO_FRAGMENT_NUM_NO_FRAG (-1)
 
 
+/* KHANDAQ (C2, VP8 rate control): the speed setting of the VP8 encoder (cpu-used; higher is faster and
+ * worse). At 16 the encoder sends 744 kbit/s for 600 at 640x480, its quantizer at the maximum; at 8 it
+ * meets the bitrate for about 1.7 times the encoding time. The desktop takes 8; Android keeps 16 until the
+ * CPU and heat of phones are measured. -DVP8E_SET_CPUUSED_VALUE=N sets it per build. */
+#ifndef VP8E_SET_CPUUSED_VALUE
+#ifdef HW_CODEC_CONFIG_TRIFA
 #define VP8E_SET_CPUUSED_VALUE (16)
+#else
+#define VP8E_SET_CPUUSED_VALUE (8)
+#endif
+#endif
 /*
 Codec control function to set encoder internal speed settings.
 Changes in this value influences, among others, the encoder's selection of motion estimation methods.
@@ -17672,6 +17797,10 @@ typedef struct VCSession_s {
     uint8_t show_own_video;
     uint64_t last_decoded_frame_ts;
     uint64_t last_encoded_frame_ts;
+    /* KHANDAQ (C2, VP8 rate control): pts of the last frame given to the VP8 encoder and the mean frame
+     * duration, both in its timebase (0.1 ms) */
+    int64_t vpx_last_pts;
+    uint32_t vpx_frame_duration;
     uint8_t  flag_end_video_fragment;
     int32_t  last_seen_fragment_num;
     int32_t  last_seen_fragment_seqnum;
@@ -17700,6 +17829,11 @@ typedef struct VCSession_s {
     int32_t video_buf_ms_mean_value_long;
 
     uint8_t send_keyframe_request_received;
+    /* KHANDAQ (C3, video keyframe recovery): see vc_hold_for_keyframe() in video.c */
+    uint8_t keyframe_wait_state;
+    uint8_t keyframe_request_sent;
+    uint64_t keyframe_wait_since_ms;
+    uint64_t keyframe_request_sent_ms;
     uint8_t h264_video_capabilities_received;
 
     int64_t timestamp_difference_to_sender__for_video;
@@ -17862,6 +17996,8 @@ typedef struct ACSession_s {
     int32_t ld_channel_count; /* Last decoder channel count */
     uint64_t ldrts; /* Last decoder reconfiguration time stamp */
     int32_t lp_seqnum_new; /* last incoming packet sequence number */
+    /* KHANDAQ (C1, audio loss concealment): frames missing before the packet jbuf_read returned */
+    int32_t lp_missing_frames;
     void *j_buf; /* it's a Ringbuffer now */
     int16_t temp_audio_buffer[AUDIO_MAX_BUFFER_SIZE_PCM16_FOR_FRAME_PER_CHANNEL *
                                                                                 AUDIO_MAX_CHANNEL_COUNT];
@@ -29694,7 +29830,14 @@ static void copy_gc_saved_peer(const Random *rng, const GC_Connection *gconn, GC
         };
     }
 
-    addr->ip_port = gconn->addr.ip_port;
+    // KHANDAQ (gc oob handshake, saved address): a peer that came back out of band, through a TCP relay only, has
+    // no address on its new connection. The address we had of it stays: overwritten with none, after a restart we
+    // reached the peer only by a request out of band, which never connected before its message id was fixed
+    // (send_gc_oob_handshake_request()). Another peer's entry takes the new peer's address, set or not, as before.
+    if (ipport_isset(&gconn->addr.ip_port) || !pk_equal(addr->public_key, gconn->addr.public_key)) {
+        addr->ip_port = gconn->addr.ip_port;
+    }
+
     memcpy(addr->public_key, gconn->addr.public_key, ENC_PUBLIC_KEY_SIZE);
 }
 
@@ -30545,7 +30688,12 @@ static bool send_lossless_group_packet(const GC_Chat *chat, GC_Connection *gconn
         return gcc_send_lossless_packet_fragments(chat, gconn, data, length, packet_type);
     }
 
-    return gcc_send_lossless_packet(chat, gconn, data, length, packet_type) == 0;
+    // KHANDAQ (gc held broadcasts): -2 is a packet in the send array that did not go out at once. It goes again by
+    // itself (gcc_resend_packets()), as the fragments of a long packet do, whose first sends are not checked.
+    // Taken for a failure, it had tox_group_send_private_message() report FAIL_SEND for a message the peer got a
+    // second later. -1 is a packet that is not in the send array, and goes nowhere.
+    const int ret = gcc_send_lossless_packet(chat, gconn, data, length, packet_type);
+    return ret == 0 || ret == -2;
 }
 
 /** @brief Sends a group sync request to peer.
@@ -30590,7 +30738,7 @@ static bool send_gc_sync_response(const GC_Chat *chat, GC_Connection *gconn, con
 non_null() static bool send_gc_peer_exchange(const GC_Chat *chat, GC_Connection *gconn);
 non_null() static bool send_gc_handshake_packet(const GC_Chat *chat, GC_Connection *gconn, uint8_t handshake_type,
         uint8_t request_type, uint8_t join_type);
-non_null() static bool send_gc_oob_handshake_request(const GC_Chat *chat, const GC_Connection *gconn);
+non_null() static bool send_gc_oob_handshake_request(const GC_Chat *chat, GC_Connection *gconn);
 
 /** @brief Unpacks a sync announce.
  *
@@ -30720,6 +30868,7 @@ non_null() static bool send_peer_shared_state(const GC_Chat *chat, GC_Connection
 non_null() static bool send_peer_mod_list(const GC_Chat *chat, GC_Connection *gconn);
 non_null() static bool send_peer_sanctions_list(const GC_Chat *chat, GC_Connection *gconn);
 non_null() static bool send_peer_topic(const GC_Chat *chat, GC_Connection *gconn);
+non_null() static void send_gc_invite_request_again(const GC_Chat *chat, GC_Connection *gconn);
 
 
 /** @brief Creates a sync announce for peer designated by `gconn` and puts it in `announce`, which
@@ -30929,6 +31078,11 @@ static int handle_gc_sync_request(GC_Chat *chat, uint32_t peer_number, const uin
         return -3;
     }
 
+    // KHANDAQ (gc deferred invite): see send_gc_invite_request_again().
+    if ((sync_flags & GF_STATE) > 0) {
+        send_gc_invite_request_again(chat, gconn);
+    }
+
     return 0;
 }
 
@@ -31033,7 +31187,14 @@ static bool send_gc_invite_request(const GC_Chat *chat, GC_Connection *gconn)
         length += MAX_GC_PASSWORD_SIZE;
     }
 
-    return send_lossless_group_packet(chat, gconn, data, length, GP_INVITE_REQUEST);
+    if (!send_lossless_group_packet(chat, gconn, data, length, GP_INVITE_REQUEST)) {
+        return false;
+    }
+
+    // KHANDAQ (gc deferred invite): see send_gc_invite_request_again().
+    gconn->invite_request_unanswered = true;
+    gconn->invite_request_sent_again = false;
+    return true;
 }
 
 non_null()
@@ -31050,6 +31211,9 @@ static bool send_gc_invite_response(const GC_Chat *chat, GC_Connection *gconn)
 non_null()
 static int handle_gc_invite_response(GC_Chat *chat, GC_Connection *gconn)
 {
+    // KHANDAQ (gc deferred invite): see send_gc_invite_request_again().
+    gconn->invite_request_unanswered = false;
+
     const uint16_t flags = GF_PEERS | GF_TOPIC | GF_STATE;
 
     if (!send_gc_sync_request(chat, gconn, flags)) {
@@ -31057,6 +31221,29 @@ static int handle_gc_invite_response(GC_Chat *chat, GC_Connection *gconn)
     }
 
     return 0;
+}
+
+/** @brief KHANDAQ (gc deferred invite): sends our invite request to the peer of `gconn` once more, right after the
+ * shared state we sent it in a sync response (handle_gc_sync_request()), while we are still connecting and the
+ * peer has not answered our request of this session.
+ *
+ * A member restored from its save (a founder that restarted, say) has the group's state, and connects only through
+ * the sync an invite response starts. A member that has just joined answers no invite request until it has the
+ * shared state, and a toxcore without do_deferred_invite_requests() dropped ours: the newcomer synced from us, and
+ * we stayed connecting. Sent after our state, the request comes to the peer when it has it.
+ */
+non_null()
+static void send_gc_invite_request_again(const GC_Chat *chat, GC_Connection *gconn)
+{
+    if (chat->connection_state == CS_CONNECTED || !gconn->invite_request_unanswered
+            || gconn->invite_request_sent_again) {
+        return;
+    }
+
+    if (send_gc_invite_request(chat, gconn)) {
+        gconn->invite_request_sent_again = true;
+        LOGGER_DEBUG(chat->log, "Sent our unanswered invite request again, after our shared state");
+    }
 }
 
 /**
@@ -31114,6 +31301,37 @@ static bool send_gc_invite_response_reject(const GC_Chat *chat, GC_Connection *g
     return send_lossy_group_packet(chat, gconn, data, length, GP_INVITE_RESPONSE_REJECT);
 }
 
+/** KHANDAQ (gc deferred invite): how long an invite request that came before we had the group's shared state is
+ * kept: as long as we wait for a confirmed peer that sends nothing. */
+#define GC_DEFERRED_INVITE_REQUEST_TIMEOUT GC_CONFIRMED_PEER_TIMEOUT
+
+/** KHANDAQ (gc deferred invite): how long a kept invite request waits for a ping of its peer before it is answered.
+ * Only a connected member pings, and it pings a member it has just added within 13 s: peer_add() puts the first ping
+ * 6 to 11 s off, and do_gc_ping_and_key_rotation() looks every GC_DO_PINGS_INTERVAL (2 s). */
+#define GC_DEFERRED_INVITE_REQUEST_WAIT (GC_PING_TIMEOUT + 3)
+
+/** @brief KHANDAQ (gc deferred invite): keeps the invite request of the peer, which came before we had the group's
+ * shared state, to be answered once we have it unless the peer pings us first (do_deferred_invite_requests()). A
+ * newer request of the peer takes the place of an older one.
+ */
+non_null()
+static void defer_gc_invite_request(const GC_Chat *chat, uint32_t peer_number, const uint8_t *data, uint16_t length)
+{
+    GC_Connection *gconn = get_gc_connection(chat, peer_number);
+
+    if (gconn == nullptr) {
+        return;
+    }
+
+    const uint16_t kept = min_u16(length, (uint16_t)sizeof(gconn->deferred_invite_request_data));
+
+    memcpy(gconn->deferred_invite_request_data, data, kept);
+    gconn->deferred_invite_request_length = kept;
+    gconn->deferred_invite_request_time = mono_time_get(chat->mono_time);
+    gconn->deferred_invite_request = true;
+    LOGGER_DEBUG(chat->log, "Kept an invite request until we have the shared state");
+}
+
 /** @brief Handles an invite request and verifies that the correct password has been supplied
  * if the group is password protected.
  *
@@ -31126,7 +31344,12 @@ static bool send_gc_invite_response_reject(const GC_Chat *chat, GC_Connection *g
 non_null()
 static int handle_gc_invite_request(GC_Chat *chat, uint32_t peer_number, const uint8_t *data, uint16_t length)
 {
-    if (chat->shared_state.version == 0) {  // we aren't synced yet; ignore request
+    // KHANDAQ (gc deferred invite): we aren't synced yet, so the request is kept, and answered once we are unless
+    // the peer pings us first (do_deferred_invite_requests()). It was dropped: a member restored from its save (a
+    // founder that restarted, say) sends its invite request to a member that has just joined, and connects only
+    // through the sync the answer starts, so it stayed connecting while the newcomer synced from it.
+    if (chat->shared_state.version == 0) {
+        defer_gc_invite_request(chat, peer_number, data, length);
         return 0;
     }
 
@@ -31136,11 +31359,18 @@ static int handle_gc_invite_request(GC_Chat *chat, uint32_t peer_number, const u
         return -4;
     }
 
+    // KHANDAQ (gc deferred invite): a request answered now makes one we kept of the peer moot.
+    gconn->deferred_invite_request = false;
+
     int ret = -1;
 
     uint8_t invite_error;
 
-    if (get_gc_confirmed_numpeers(chat) >= chat->shared_state.maxpeers && !peer_is_founder(chat, peer_number)) {
+    // KHANDAQ (gc held broadcasts): a member we confirmed already is counted among the confirmed peers, so in a
+    // full group its new handshake (it timed us out, or came back) ended here: it was refused as one too many and
+    // dropped. As in handle_gc_peer_info_request() and handle_gc_peer_info_response(), only a new peer is refused.
+    if (!gconn->confirmed && get_gc_confirmed_numpeers(chat) >= chat->shared_state.maxpeers
+            && !peer_is_founder(chat, peer_number)) {
         invite_error = GJ_GROUP_FULL;
         goto FAILED_INVITE;
     }
@@ -31370,6 +31600,13 @@ static int handle_gc_ping(GC_Chat *chat, GC_Connection *gconn, const uint8_t *da
         return -1;
     }
 
+    // KHANDAQ (gc deferred invite): only a connected member pings (do_gc_ping_and_key_rotation()), and it needs no
+    // answer to the invite request we kept of it: see do_deferred_invite_requests().
+    if (gconn->deferred_invite_request) {
+        gconn->deferred_invite_request = false;
+        LOGGER_DEBUG(chat->log, "Dropped a kept invite request: the peer pings, so it is connected");
+    }
+
     do_gc_peer_state_sync(chat, gconn, data, length);
 
     if (length > GC_PING_PACKET_MIN_DATA_SIZE) {
@@ -31469,6 +31706,75 @@ void gc_get_chat_id(const GC_Chat *chat, uint8_t *dest)
     }
 }
 
+/** @brief KHANDAQ (gc held broadcasts, custom packets): the slots of a send array that a lossless packet of `length`
+ * bytes takes: one, or as gcc_send_lossless_packet_fragments() splits a longer one, a first fragment with the packet
+ * type and MAX_GC_PACKET_CHUNK_SIZE - 1 bytes, fragments of up to MAX_GC_PACKET_CHUNK_SIZE bytes with the rest, and
+ * an empty one that ends them.
+ */
+static uint16_t lossless_packet_slots(uint16_t length)
+{
+    if (length <= MAX_GC_PACKET_CHUNK_SIZE) {
+        return 1;
+    }
+
+    const uint32_t rest = length - (MAX_GC_PACKET_CHUNK_SIZE - 1);
+    return (uint16_t)(2 + (rest + MAX_GC_PACKET_CHUNK_SIZE - 1) / MAX_GC_PACKET_CHUNK_SIZE);
+}
+
+/** @brief KHANDAQ (gc held broadcasts, custom packets): the slots of the send array of `gconn` that take a packet
+ * now. It holds from the oldest packet the peer has not acknowledged to the next one we send, GCC_BUFFER_SIZE - 1 at
+ * most (add_to_send_array()).
+ */
+non_null()
+static uint16_t free_send_array_slots(const GC_Connection *gconn)
+{
+    const GC_Message_Array_Entry *oldest = &gconn->send_array[gconn->send_array_start];
+    const uint64_t used = oldest->time_added == 0 ? 0 : gconn->send_message_id - oldest->message_id;
+
+    return used >= GCC_BUFFER_SIZE - 1 ? 0 : (uint16_t)(GCC_BUFFER_SIZE - 1 - used);
+}
+
+/** @brief KHANDAQ (gc held broadcasts): sends the peer of `gconn` again the messages a new handshake left
+ * unacknowledged (keep_unsent_broadcasts()), right after our peer info. The peer takes packets in order, so it has
+ * confirmed us when it comes to them, as a peer without hold_gc_broadcast() needs.
+ *
+ * KHANDAQ (gc held broadcasts, custom packets): and the custom packets, each as the type it went as, all in the order
+ * we sent them. A packet goes only while the send array has room for all of it, so that one sent in fragments does
+ * not stop halfway; once one does not go, the rest do not either, so that the peer never gets a packet without the
+ * ones we sent before it (an edit without its message, a file chunk without the one before).
+ */
+non_null()
+static void send_unsent_broadcasts(const GC_Chat *chat, GC_Connection *gconn)
+{
+    if (gconn->unsent_broadcasts == nullptr) {
+        return;
+    }
+
+    GC_Held_Broadcast *unsent = gconn->unsent_broadcasts;
+    const uint16_t count = gconn->unsent_broadcasts_count;
+    gconn->unsent_broadcasts = nullptr;
+    gconn->unsent_broadcasts_count = 0;
+
+    uint16_t sent = 0;
+
+    for (uint16_t i = 0; i < count; ++i) {
+        if (sent == i && lossless_packet_slots(unsent[i].length) <= free_send_array_slots(gconn)
+                && send_lossless_group_packet(chat, gconn, unsent[i].data, unsent[i].length, unsent[i].packet_type)) {
+            ++sent;
+        }
+
+        free(unsent[i].data);
+    }
+
+    if (sent < count) {
+        LOGGER_WARNING(chat->log, "Sent %u of %u packets again after a new handshake", sent, count);
+    } else {
+        LOGGER_DEBUG(chat->log, "Sent %u packets again after a new handshake", count);
+    }
+
+    free(unsent);
+}
+
 /** @brief Sends self peer info to `gconn`.
  *
  * If the group is password protected the request will contain the group
@@ -31521,6 +31827,11 @@ static bool send_self_to_peer(const GC_Chat *chat, GC_Connection *gconn)
 
     free(data);
 
+    // KHANDAQ (gc held broadcasts): see send_unsent_broadcasts().
+    if (ret) {
+        send_unsent_broadcasts(chat, gconn);
+    }
+
     return ret;
 }
 
@@ -31572,6 +31883,58 @@ static bool send_gc_peer_info_request(const GC_Chat *chat, GC_Connection *gconn)
 static bool send_gc_peer_exchange(const GC_Chat *chat, GC_Connection *gconn)
 {
     return send_self_to_peer(chat, gconn) && send_gc_peer_info_request(chat, gconn);
+}
+
+/** @brief KHANDAQ (gc held broadcasts): sends our peer info at once on a connection that a new handshake made again.
+ *
+ * The peer may have dropped us (it timed us out, or came back) while we kept it, confirmed. It confirms us again only
+ * with our peer info, which the invite flow sends once the group synced us: a sync request goes once per
+ * GC_SYNC_REQUEST_LIMIT, and a full group refuses the sync response (handle_gc_sync_response()). Until then the peer
+ * refused what we broadcast, and after GC_UNCONFIRMED_PEER_TIMEOUT it timed us out again and started yet another
+ * handshake. A peer we have not confirmed yet is new to us and goes through the invite flow as before. What the new
+ * handshake left unacknowledged goes right after our peer info (send_unsent_broadcasts()).
+ */
+non_null()
+static void send_self_on_new_handshake(const GC_Chat *chat, GC_Connection *gconn)
+{
+    if (gconn->confirmed || gconn->unsent_broadcasts != nullptr) {
+        send_self_to_peer(chat, gconn);
+    }
+}
+
+/** @brief KHANDAQ (gc held broadcasts): hands on the broadcasts kept from the peer with the encryption public key
+ * `peer_pk` before it was confirmed (hold_gc_broadcast()), in the order they came.
+ */
+non_null(1, 2, 3) nullable(4)
+static void hand_on_held_broadcasts(const GC_Session *c, GC_Chat *chat, const uint8_t *peer_pk, void *userdata)
+{
+    int peer_number = get_peer_number_of_enc_pk(chat, peer_pk, false);
+    GC_Connection *gconn = get_gc_connection(chat, peer_number);
+
+    if (gconn == nullptr || gconn->held_broadcasts == nullptr) {
+        return;
+    }
+
+    // Taken off the connection first: handling a broadcast may end with the peer deleted, which frees what it holds.
+    GC_Held_Broadcast *held = gconn->held_broadcasts;
+    const uint16_t count = gconn->held_broadcasts_count;
+    gconn->held_broadcasts = nullptr;
+    gconn->held_broadcasts_count = 0;
+
+    for (uint16_t i = 0; i < count; ++i) {
+        peer_number = get_peer_number_of_enc_pk(chat, peer_pk, false);
+        gconn = get_gc_connection(chat, peer_number);
+
+        if (gconn != nullptr && gconn->confirmed && !gconn->pending_delete
+                && !handle_gc_lossless_helper(c, chat, (uint32_t)peer_number, held[i].data, held[i].length,
+                                              GP_BROADCAST, userdata)) {
+            LOGGER_DEBUG(chat->log, "Failed to hand on a broadcast held for peer %d", peer_number);
+        }
+
+        free(held[i].data);
+    }
+
+    free(held);
 }
 
 /** @brief Updates peer's info, validates their group role, and sets them as a confirmed peer.
@@ -31653,6 +32016,10 @@ static int handle_gc_peer_info_response(const GC_Session *c, GC_Chat *chat, uint
     const bool was_confirmed = gconn->confirmed;
     gconn->confirmed = true;
 
+    // KHANDAQ (gc held broadcasts): a copy, since the callback below may move the peer list.
+    uint8_t peer_pk[ENC_PUBLIC_KEY_SIZE];
+    memcpy(peer_pk, get_enc_key(gconn->addr.public_key), ENC_PUBLIC_KEY_SIZE);
+
     update_gc_peer_roles(chat);
 
     add_gc_saved_peers(chat, gconn);
@@ -31661,6 +32028,11 @@ static int handle_gc_peer_info_response(const GC_Session *c, GC_Chat *chat, uint
 
     if (c->peer_join != nullptr && !was_confirmed) {
         c->peer_join(c->messenger, chat->group_number, peer->peer_id, userdata);
+    }
+
+    // KHANDAQ (gc held broadcasts): what the peer broadcast before it was confirmed comes now, after its join.
+    if (!was_confirmed) {
+        hand_on_held_broadcasts(c, chat, peer_pk, userdata);
     }
 
     return 0;
@@ -33002,7 +33374,13 @@ static int handle_gc_key_exchange(const GC_Chat *chat, GC_Connection *gconn, con
 
     memcpy(response + 1, new_session_pk, ENC_PUBLIC_KEY_SIZE);
 
-    if (!send_lossless_group_packet(chat, gconn, response, sizeof(response), GP_KEY_ROTATION)) {
+    // KHANDAQ (gc held broadcasts): only a response that went out at once counts here, as it did before
+    // send_lossless_group_packet() took one held in the send array for sent. A held packet goes again under the key
+    // the connection has by then, and we take the new key right below: the peer could not read it. Kept as it was,
+    // the old key stays, and the peer takes a new one from the response. Either way the two ends then differ until
+    // a timeout, as they did.
+    if (!gconn->handshaked || gconn->pending_delete
+            || gcc_send_lossless_packet(chat, gconn, response, sizeof(response), GP_KEY_ROTATION) != 0) {
         // Don't really care about zeroing the secret key here, because we failed, but
         // we're doing it anyway for symmetry with the memzero+munlock below, where we
         // really do care about it.
@@ -33966,7 +34344,11 @@ non_null(1, 2, 3, 4) nullable(6)
 static int handle_gc_private_message(const GC_Session *c, const GC_Chat *chat, const GC_Peer *peer, const uint8_t *data,
                                      uint16_t length, void *userdata)
 {
-    if (data == nullptr || length > MAX_GC_MESSAGE_SIZE || length <= 1) {
+    // KHANDAQ (gc held broadcasts, private message length): the message type, then up to MAX_GC_MESSAGE_SIZE bytes of
+    // message, as gc_send_private_message() sends it. A message of MAX_GC_MESSAGE_SIZE bytes was refused here, and so
+    // never acknowledged: its sender sent it again until it dropped us as stuck (GC_CONFIRMED_PEER_TIMEOUT), with all
+    // it had sent us since.
+    if (data == nullptr || length > 1 + MAX_GC_MESSAGE_SIZE || length <= 1) {
         return -1;
     }
 
@@ -34323,6 +34705,9 @@ static int handle_gc_hs_response_ack(const GC_Chat *chat, GC_Connection *gconn)
         return -1;
     }
 
+    // KHANDAQ (gc held broadcasts): see send_self_on_new_handshake().
+    send_self_on_new_handshake(chat, gconn);
+
     return 0;
 }
 
@@ -34635,7 +35020,7 @@ static bool send_gc_handshake_packet(const GC_Chat *chat, GC_Connection *gconn, 
  *
  * Return true on success.
  */
-static bool send_gc_oob_handshake_request(const GC_Chat *chat, const GC_Connection *gconn)
+static bool send_gc_oob_handshake_request(const GC_Chat *chat, GC_Connection *gconn)
 {
     if (gconn == nullptr) {
         return false;
@@ -34658,9 +35043,45 @@ static bool send_gc_oob_handshake_request(const GC_Chat *chat, const GC_Connecti
         return false;
     }
 
-    return tcp_send_oob_packet_using_relay(chat->tcp_conn, gconn->oob_relay_pk, gconn->addr.public_key,
-                                           packet, (uint16_t)length) == 0;
+    if (tcp_send_oob_packet_using_relay(chat->tcp_conn, gconn->oob_relay_pk, gconn->addr.public_key,
+                                        packet, (uint16_t)length) != 0) {
+        return false;
+    }
+
+    // KHANDAQ (gc oob handshake): the request is message 1 of the session, as in send_gc_handshake_packet(): the peer
+    // takes it so (handle_gc_handshake_request()), and what we send next starts at 2. Left at 1, our acknowledgement of
+    // the peer's response came as message 1, the peer dropped it as a copy of the request and never took us as
+    // handshaked, and the invite request after it went unanswered: a member that reached a peer only out of band (saved
+    // without an address, found by an announce without one, or on a client without UDP) never connected, and timed the
+    // peer out every 12 s. Set, not counted: a request sent again leaves it at 2.
+    gcc_set_send_message_id(gconn, 2);
+
+    // KHANDAQ (gc oob handshake): the text by which scripts/check-gc-oob-handshake.py --binary tells a library
+    // built with this change. It does nothing at run time; the read keeps every linker from dropping it.
+    __attribute__((used)) static const char kq_gc_oob_send_id_marker[] = "khandaq-gc-oob-send-id-2";
+    (void)*(const volatile char *)kq_gc_oob_send_id_marker;
+
+    return true;
 }
+
+/** @brief KHANDAQ (gc oob handshake): returns true if a lossless packet of type `packet_type` and id `message_id`
+ * from the peer of `gconn` is the acknowledgement of our handshake response from a client up to 0.2.99 that sent its
+ * request out of band.
+ *
+ * Such a client numbered what it sent after that request from 1 (see send_gc_oob_handshake_request()): its
+ * acknowledgement comes as message 1, which we would drop as a copy of the request, and its invite request as
+ * message 2. No other peer sends a message 1 after a handshake, and only before we take it as handshaked: the
+ * acknowledgement is taken without moving the message id, so the invite request comes in order after it.
+ */
+non_null()
+static bool is_ack_of_old_oob_request(const GC_Connection *gconn, uint8_t packet_type, uint64_t message_id)
+{
+    return packet_type == GP_HS_RESPONSE_ACK && message_id == 1 && !gconn->handshaked
+           && gconn->is_pending_handshake_response && gconn->received_message_id == 1;
+}
+
+// KHANDAQ (gc held broadcasts, inbox #78): defined below, next to keep_unsent_broadcasts().
+non_null() static bool handshake_request_is_current(const GC_Connection *gconn, const uint8_t *sender_session_pk);
 
 /** @brief Handles a handshake response packet and takes appropriate action depending on the value of request_type.
  *
@@ -34694,6 +35115,17 @@ static int handle_gc_handshake_response(const GC_Chat *chat, const uint8_t *send
 
     const uint8_t *sender_session_pk = data;
 
+    // KHANDAQ (gc held broadcasts, inbox #78): a late copy of the response of this session changes nothing. The
+    // peer sends its response again until our acknowledgement reaches it, and a handshake may go over UDP and over
+    // TCP. Taken again, a copy set the receive id back to 2 after the peer had sent us later packets and dropped the
+    // ones we acknowledged, and sent a second invite request: what the peer sent next waited for a packet it no
+    // longer held, and a member that had just joined confirmed nobody until a timeout. A response of another session
+    // makes another shared key, and is taken as before.
+    if (gconn->handshaked && handshake_request_is_current(gconn, sender_session_pk)) {
+        LOGGER_DEBUG(chat->log, "Handshaked peer sent the handshake response of this session again");
+        return -1;
+    }
+
     gcc_make_session_shared_key(gconn, sender_session_pk);
 
     set_sig_pk(gconn->addr.public_key, data + ENC_PUBLIC_KEY_SIZE);
@@ -34712,6 +35144,8 @@ static int handle_gc_handshake_response(const GC_Chat *chat, const uint8_t *send
                 return -1;
             }
 
+            // KHANDAQ (gc held broadcasts): see send_self_on_new_handshake(). A peer info exchange sends it anyway.
+            send_self_on_new_handshake(chat, gconn);
             break;
         }
 
@@ -34729,6 +35163,299 @@ static int handle_gc_handshake_response(const GC_Chat *chat, const uint8_t *send
     }
 
     return peer_number;
+}
+
+/** @brief KHANDAQ (gc held broadcasts): returns true if a handshake request with the session public key
+ * `sender_session_pk` belongs to the session we have with the peer of `gconn`: the shared key it makes is ours.
+ */
+non_null()
+static bool handshake_request_is_current(const GC_Connection *gconn, const uint8_t *sender_session_pk)
+{
+    uint8_t shared_key[CRYPTO_SHARED_KEY_SIZE];
+    encrypt_precompute(sender_session_pk, gconn->session_secret_key, shared_key);
+
+    // both are CRYPTO_SHARED_KEY_SIZE (32) bytes, compared in constant time
+    const bool current = pk_equal(shared_key, gconn->session_shared_key);
+    crypto_memzero(shared_key, sizeof(shared_key));
+
+    return current;
+}
+
+/** @brief KHANDAQ (gc held broadcasts, custom packets): returns true if a lossless packet of type `packet_type` whose
+ * data of `length` bytes starts with `data` goes again after a new handshake (keep_unsent_broadcasts()).
+ *
+ * The peer may have had a packet whose ack did not reach us, and then gets it twice: toxcore gives a custom packet no
+ * id the peer could tell a copy by. So a custom packet goes again only if it is one of the Khandaq clients (it starts
+ * with their header: 6 bytes of magic, a version and a packet id) of a type listed here, whose receivers on Android,
+ * iOS and the desktop take a copy as they took the first. A copy of another type harms: a reaction set back, a
+ * declined contact offer that comes back, an old text of the group history shown again after an edit, a file shown
+ * twice, an old frame of live video. A packet of another client or without the header does not go again, nor does a
+ * new type: it is listed only once its receivers on all three clients take a copy so.
+ */
+nullable(2)
+static bool unsent_packet_goes_again(uint8_t packet_type, const uint8_t *data, uint32_t length)
+{
+    if (data == nullptr || length == 0) {
+        return false;
+    }
+
+    switch (packet_type) {
+        case GP_BROADCAST: {
+            // KHANDAQ (gc held broadcasts, custom packets): a private message of MAX_GC_MESSAGE_SIZE bytes does not go
+            // again. A peer whose handle_gc_private_message() counts the message type in that limit refuses it, and
+            // takes nothing more from us until we drop it as stuck, 58 s later: sent again, it would cost the peer all
+            // we send it in that time. It is lost around a new handshake, as before.
+            if (length == 2 + MAX_GC_MESSAGE_SIZE && data[0] == GM_PRIVATE_MESSAGE) {
+                return false;
+            }
+
+            // A broadcast starts with its type (make_gc_broadcast_header()).
+            return data[0] == GM_PLAIN_MESSAGE || data[0] == GM_ACTION_MESSAGE || data[0] == GM_PRIVATE_MESSAGE;
+        }
+
+        case GP_CUSTOM_PACKET:
+        case GP_CUSTOM_PRIVATE_PACKET: {
+            break;
+        }
+
+        default: {
+            return false;
+        }
+    }
+
+    static const uint8_t khandaq_magic[6] = {0x66, 0x77, 0x88, 0x11, 0x34, 0x35};
+
+    if (length < sizeof(khandaq_magic) + 2 || memcmp(data, khandaq_magic, sizeof(khandaq_magic)) != 0) {
+        return false;
+    }
+
+    // The version, then the packet id: 0x0113 is packet 0x13 of version 1.
+    switch ((data[sizeof(khandaq_magic)] << 8) | data[sizeof(khandaq_magic) + 1]) {
+        case 0x0101:  // history request: a requester is served at most once in 20 s, and not what it holds
+        case 0x0104:  // delivery receipt: a copy changes nothing that shows
+        case 0x0113:  // file chunk: a copy writes the same bytes at the same place
+        case 0x0114:  // chunk request: the chunks go again, at most once in 4 s
+        case 0x0141:  // edit: the newest edit stays, by the time it was made
+        case 0x0142:  // delete: a deleted message stays deleted
+        case 0x0145:  // file reply: the first reply header stays
+        case 0x0162:  // contact accept: the offer it answers is taken once
+        case 0x0250: {  // history key announce: the newest key stays
+            return true;
+        }
+
+        default: {
+            return false;
+        }
+    }
+}
+
+/** @brief KHANDAQ (gc held broadcasts, custom packets): the index in the send array of `gconn` of the empty fragment
+ * that ends the packet whose first fragment is at `first`, when every fragment of the packet is still there; the
+ * packet without its type takes `*length` bytes. Returns `first` when one is gone (the peer acknowledged it).
+ */
+non_null()
+static uint16_t unsent_fragments_end(const GC_Connection *gconn, uint16_t first, uint16_t end, uint32_t *length)
+{
+    *length = gconn->send_array[first].data_length - 1;
+
+    for (uint16_t i = (first + 1) % GCC_BUFFER_SIZE; i != end; i = (i + 1) % GCC_BUFFER_SIZE) {
+        const GC_Message_Array_Entry *entry = &gconn->send_array[i];
+
+        if (entry->time_added == 0 || entry->packet_type != GP_FRAGMENT || entry->first_fragment) {
+            return first;
+        }
+
+        if (entry->data_length == 0) {
+            return *length <= MAX_GC_PACKET_SIZE ? i : first;
+        }
+
+        *length += entry->data_length;
+    }
+
+    return first;
+}
+
+/** @brief KHANDAQ (gc held broadcasts, custom packets): the packet of `length` bytes, without its type, that the
+ * fragments from `first` up to the empty one at `last` in the send array of `gconn` carry, made whole in new memory.
+ * Their data is freed. Returns null if memory ran out.
+ */
+non_null()
+static uint8_t *join_unsent_fragments(GC_Connection *gconn, uint16_t first, uint16_t last, uint32_t length)
+{
+    uint8_t *packet = (uint8_t *)malloc(length);
+
+    if (packet == nullptr) {
+        return nullptr;
+    }
+
+    uint32_t joined = 0;
+
+    for (uint16_t i = first; i != last; i = (i + 1) % GCC_BUFFER_SIZE) {
+        GC_Message_Array_Entry *entry = &gconn->send_array[i];
+        const uint16_t type_size = i == first ? 1 : 0;
+
+        memcpy(packet + joined, entry->data + type_size, entry->data_length - type_size);
+        joined += entry->data_length - type_size;
+
+        free(entry->data);
+        entry->data = nullptr;
+    }
+
+    return packet;
+}
+
+/** @brief KHANDAQ (gc held broadcasts): keeps the messages the peer of `gconn` has not acknowledged, oldest first,
+ * before a new handshake drops the send array (clear_message_arrays()).
+ *
+ * A private message sent to a peer that had timed us out, or just before its new handshake request came, went with
+ * the array: the client had it as sent, and the peer never got it. Kept, it goes again after our peer info on the new
+ * connection (send_unsent_broadcasts()). Only messages are kept (plain, action and private), which nothing else
+ * carries. A status or a nick is in our peer info and a role in the lists the peers sync, so an old one sent again
+ * after our peer info would set the peer back; a kick or an exit was meant for the group as it was then.
+ *
+ * KHANDAQ (gc held broadcasts, custom packets): the lossless custom packets of a type unsent_packet_goes_again()
+ * lists are kept too (file chunks and chunk requests, edits, deletes, receipts), which the client counts as sent, in
+ * one list with the messages in the order we sent them all: an edit or a delete may refer to the message just before
+ * it. A packet sent in fragments is made whole again from them, and its fragments are freed. One whose first
+ * fragment, or any other, the peer acknowledged is gone from the array and cannot be: it is not kept, and counted.
+ * What is kept may take up to GC_MAX_UNSENT_SLOTS slots of the new send array; once one packet does not fit, none
+ * after it is kept, so that the peer gets them in order.
+ */
+non_null()
+static void keep_unsent_broadcasts(const Logger *log, GC_Connection *gconn)
+{
+    const uint16_t end = gcc_get_array_index(gconn->send_message_id);
+
+    // At most one for each packet the array holds, whole or by its first fragment.
+    uint32_t most = gconn->unsent_broadcasts_count;
+
+    for (uint16_t i = gconn->send_array_start; i != end; i = (i + 1) % GCC_BUFFER_SIZE) {
+        const GC_Message_Array_Entry *entry = &gconn->send_array[i];
+
+        if (entry->time_added != 0 && (entry->packet_type != GP_FRAGMENT || entry->first_fragment)) {
+            ++most;
+        }
+    }
+
+    if (most == gconn->unsent_broadcasts_count) {
+        return;
+    }
+
+    const size_t size = most * sizeof(GC_Held_Broadcast);
+    GC_Held_Broadcast *unsent = (GC_Held_Broadcast *)realloc(gconn->unsent_broadcasts, size);
+
+    if (unsent == nullptr) {
+        LOGGER_WARNING(log, "Failed to keep unacknowledged packets over a new handshake");
+        return;
+    }
+
+    gconn->unsent_broadcasts = unsent;
+
+    uint32_t slots = 0;
+
+    for (uint16_t k = 0; k < gconn->unsent_broadcasts_count; ++k) {
+        slots += lossless_packet_slots(unsent[k].length);
+    }
+
+    uint16_t not_whole = 0;  // sent in fragments, some of which the peer acknowledged
+    uint16_t no_room = 0;    // past GC_MAX_UNSENT_SLOTS, or memory ran out
+    bool full = false;       // a packet was not kept for want of room: none after it is
+    bool skipping = false;   // in the fragments of a packet that is not kept
+
+    for (uint16_t i = gconn->send_array_start; i != end; i = (i + 1) % GCC_BUFFER_SIZE) {
+        GC_Message_Array_Entry *entry = &gconn->send_array[i];
+
+        if (entry->time_added == 0) {
+            continue;  // acknowledged
+        }
+
+        if (entry->packet_type == GP_FRAGMENT && !entry->first_fragment) {
+            // A fragment of a packet whose first fragment the peer acknowledged, so it cannot be made whole.
+            if (!skipping) {
+                ++not_whole;
+                skipping = true;
+            }
+
+            if (entry->data_length == 0) {
+                skipping = false;  // the end of that packet
+            }
+
+            continue;
+        }
+
+        skipping = false;
+
+        uint16_t last = i;
+        uint8_t packet_type = entry->packet_type;
+        const uint8_t *data = entry->data;
+        uint32_t length = entry->data_length;
+
+        if (entry->packet_type == GP_FRAGMENT) {
+            // A first fragment starts with the type of the packet (gcc_send_lossless_packet_fragments()).
+            if (entry->data == nullptr || entry->data_length < 2) {
+                skipping = true;
+                continue;
+            }
+
+            packet_type = entry->data[0];
+            data = entry->data + 1;
+            last = unsent_fragments_end(gconn, i, end, &length);
+        }
+
+        if (!unsent_packet_goes_again(packet_type, data, length)) {
+            skipping = entry->packet_type == GP_FRAGMENT && last == i;
+            i = last;
+            continue;
+        }
+
+        if (entry->packet_type == GP_FRAGMENT && last == i) {
+            ++not_whole;
+            skipping = true;
+            continue;
+        }
+
+        const uint16_t packet_slots = lossless_packet_slots((uint16_t)length);
+        uint8_t *packet = nullptr;
+
+        if (!full && slots + packet_slots <= GC_MAX_UNSENT_SLOTS) {
+            if (entry->packet_type == GP_FRAGMENT) {
+                packet = join_unsent_fragments(gconn, i, last, length);
+            } else {
+                // The data moves over; clear_message_arrays() frees what stays.
+                packet = entry->data;
+                entry->data = nullptr;
+            }
+        }
+
+        if (packet == nullptr) {
+            full = true;
+            ++no_room;
+            i = last;
+            continue;
+        }
+
+        GC_Held_Broadcast *kept = &unsent[gconn->unsent_broadcasts_count];
+        kept->data = packet;
+        kept->length = (uint16_t)length;
+        kept->packet_type = packet_type;
+        ++gconn->unsent_broadcasts_count;
+        slots += packet_slots;
+        i = last;
+    }
+
+    if (gconn->unsent_broadcasts_count == 0) {
+        free(gconn->unsent_broadcasts);
+        gconn->unsent_broadcasts = nullptr;
+    }
+
+    if (not_whole > 0) {
+        LOGGER_DEBUG(log, "%u packets sent in fragments not kept over a new handshake: the peer acknowledged some of "
+                     "their fragments", not_whole);
+    }
+
+    if (no_room > 0) {
+        LOGGER_WARNING(log, "%u unacknowledged packets not kept over a new handshake: no room", no_room);
+    }
 }
 
 /** @brief Sends a handshake response packet of type `request_type` to `gconn`.
@@ -34815,6 +35542,21 @@ static int handle_gc_handshake_request(GC_Chat *chat, const IP_Port *ipp, const 
             return -1;
         }
 
+        // KHANDAQ (gc held broadcasts): a block of its own, so the 0.2.59 one below stays as it is.
+        if (gconn->handshaked) {
+            // A late copy of a request of this session (a request goes again every
+            // GC_SEND_HANDSHAKE_INTERVAL until it is answered, over UDP and over TCP) changes nothing. It
+            // reset the connection, and what the send array held went with it.
+            if (handshake_request_is_current(gconn, data)) {
+                LOGGER_DEBUG(chat->log, "Handshaked peer sent a handshake request of this session again");
+                return -1;
+            }
+
+            // The messages the peer did not acknowledge go again on the new connection.
+            // KHANDAQ (gc held broadcasts, custom packets): and the custom packets of the types that go again.
+            keep_unsent_broadcasts(chat->log, gconn);
+        }
+
         if (gconn->handshaked) {
             gconn->handshaked = false;
             // KHANDAQ (0.2.59, group files): the peer starts the connection again, and the new handshake starts the
@@ -34824,12 +35566,17 @@ static int handle_gc_handshake_request(GC_Chat *chat, const IP_Port *ipp, const 
             // be handed on as the new message of its id.
             clear_message_arrays(gconn);
             LOGGER_DEBUG(chat->log, "Handshaked peer sent a handshake request");
-            return -1;
-        }
 
-        // peers sent handshake request at same time so the closer peer becomes the requestor
-        // and ignores the request packet while further peer continues on with the response
-        if (gconn->self_is_closer) {
+            // KHANDAQ (gc held broadcasts): the peer started a new session (it timed us out, or came back), and is
+            // answered below as a new peer is. The request was dropped here, and the flag of a response we gave
+            // in an earlier handshake stayed set: do_handshakes() sent the peer that old response, the peer took it
+            // for the answer to its new request and made a session key we did not have, and neither could read
+            // the other until a timeout dropped the peer, about 50 s later. Cleared, in case the request is not
+            // taken below.
+            gconn->is_pending_handshake_response = false;
+        } else if (gconn->self_is_closer) {
+            // peers sent handshake request at same time so the closer peer becomes the requestor
+            // and ignores the request packet while further peer continues on with the response
             LOGGER_DEBUG(chat->log, "Simultaneous handshake requests; other peer is closer");
             return 0;
         }
@@ -34954,6 +35701,55 @@ static int handle_gc_handshake_packet(GC_Chat *chat, const uint8_t *sender_pk, c
     return peer_number;
 }
 
+/** @brief KHANDAQ (gc held broadcasts): keeps a broadcast from a peer we have not confirmed yet.
+ *
+ * A peer is confirmed once its peer info comes, which may be well after the handshake: a member that joins sends it
+ * after the group synced it. handle_gc_broadcast() refused a broadcast that came before, after its message id was
+ * taken (gcc_handle_received_message()), so the copy its sender sent next was acknowledged as a duplicate and dropped:
+ * a private message sent to us on a new connection never reached the client. Kept here in the order it came, it is
+ * acknowledged as handled and goes to handle_gc_broadcast() once the peer is confirmed (hand_on_held_broadcasts()).
+ *
+ * Return 0 if the broadcast is kept.
+ * Return -1 if it is not: it is too short or too long, too many are kept already, or memory ran out.
+ */
+non_null()
+static int hold_gc_broadcast(const GC_Chat *chat, GC_Connection *gconn, const uint8_t *data, uint16_t length)
+{
+    if (length < GC_BROADCAST_ENC_HEADER_SIZE || length > GC_MAX_HELD_BROADCAST_SIZE) {
+        return -1;
+    }
+
+    if (gconn->held_broadcasts_count >= GC_MAX_HELD_BROADCASTS) {
+        LOGGER_WARNING(chat->log, "Too many broadcasts from an unconfirmed peer");
+        return -1;
+    }
+
+    if (gconn->held_broadcasts == nullptr) {
+        gconn->held_broadcasts = (GC_Held_Broadcast *)calloc(GC_MAX_HELD_BROADCASTS, sizeof(GC_Held_Broadcast));
+
+        if (gconn->held_broadcasts == nullptr) {
+            return -1;
+        }
+    }
+
+    uint8_t *copy = (uint8_t *)malloc(length);
+
+    if (copy == nullptr) {
+        return -1;
+    }
+
+    memcpy(copy, data, length);
+
+    GC_Held_Broadcast *held = &gconn->held_broadcasts[gconn->held_broadcasts_count];
+    held->data = copy;
+    held->length = length;
+    ++gconn->held_broadcasts_count;
+
+    LOGGER_DEBUG(chat->log, "Holding a broadcast from an unconfirmed peer (%u held)", gconn->held_broadcasts_count);
+
+    return 0;
+}
+
 bool handle_gc_lossless_helper(const GC_Session *c, GC_Chat *chat, uint32_t peer_number, const uint8_t *data,
                                uint16_t length, uint8_t packet_type, void *userdata)
 {
@@ -34969,6 +35765,12 @@ bool handle_gc_lossless_helper(const GC_Session *c, GC_Chat *chat, uint32_t peer
 
     switch (packet_type) {
         case GP_BROADCAST: {
+            // KHANDAQ (gc held broadcasts): see hold_gc_broadcast().
+            if (!gconn->confirmed) {
+                ret = hold_gc_broadcast(chat, gconn, data, length);
+                break;
+            }
+
             ret = handle_gc_broadcast(c, chat, peer_number, data, length, userdata);
             break;
         }
@@ -35205,6 +36007,21 @@ static bool handle_gc_lossless_packet(const GC_Session *c, GC_Chat *chat, const 
         LOGGER_DEBUG(chat->log, "Missed handshake packet, type: 0x%02x", packet_type);
         free(data);
         return false;
+    }
+
+    // KHANDAQ (gc oob handshake): handled as in order, and acknowledged, while message 2 stays the next one.
+    if (is_ack_of_old_oob_request(gconn, packet_type, message_id)) {
+        LOGGER_DEBUG(chat->log, "Took a handshake response ack numbered 1 after an out-of-band request");
+        const bool handled = handle_gc_lossless_helper(c, chat, peer_number, data, (uint16_t)len, packet_type,
+                             userdata);
+        free(data);
+
+        if (!handled) {
+            return false;
+        }
+
+        gconn = get_gc_connection(chat, get_peer_number_of_enc_pk(chat, sender_pk, false));
+        return gconn == nullptr || gc_send_message_ack(chat, gconn, message_id, GR_ACK_RECV);
     }
 
     // KHANDAQ (0.2.60, group roaming): a peer that sends from another address now gets what we send it there.
@@ -36356,6 +37173,57 @@ static void do_timed_out_reconn(GC_Chat *chat)
     chat->last_timed_out_reconn_try = curr_time;
 }
 
+/** @brief KHANDAQ (gc deferred invite): answers the invite requests we kept (handle_gc_invite_request()), as if
+ * they came then, once we have the group's shared state and GC_DEFERRED_INVITE_REQUEST_WAIT has passed since each
+ * came; drops one kept for GC_DEFERRED_INVITE_REQUEST_TIMEOUT without the state. A ping of the peer drops its
+ * request before that (handle_gc_ping()): a connected member needs no answer, and a join to it goes as before.
+ * Only a peer still in the group, on a connection still handshaked, is answered.
+ */
+non_null()
+static void do_deferred_invite_requests(GC_Chat *chat)
+{
+    for (uint32_t i = 1; i < chat->numpeers; ++i) {
+        GC_Connection *gconn = get_gc_connection(chat, i);
+        assert(gconn != nullptr);
+
+        if (!gconn->deferred_invite_request) {
+            continue;
+        }
+
+        if (gconn->pending_delete || !gconn->handshaked) {
+            gconn->deferred_invite_request = false;
+            continue;
+        }
+
+        if (chat->shared_state.version == 0) {
+            if (mono_time_is_timeout(chat->mono_time, gconn->deferred_invite_request_time,
+                                     GC_DEFERRED_INVITE_REQUEST_TIMEOUT)) {
+                LOGGER_DEBUG(chat->log, "Dropped an invite request kept %d s without the shared state",
+                             GC_DEFERRED_INVITE_REQUEST_TIMEOUT);
+                gconn->deferred_invite_request = false;
+            }
+
+            continue;
+        }
+
+        // A connected peer pings us within the wait, and its ping has dropped the request.
+        if (!mono_time_is_timeout(chat->mono_time, gconn->deferred_invite_request_time,
+                                  GC_DEFERRED_INVITE_REQUEST_WAIT)) {
+            continue;
+        }
+
+        uint8_t data[sizeof(gconn->deferred_invite_request_data)];
+        const uint16_t length = gconn->deferred_invite_request_length;
+        memcpy(data, gconn->deferred_invite_request_data, length);
+        gconn->deferred_invite_request = false;
+
+        // Handled as it would be had it come now. A full group or a wrong password refuses the peer, which only
+        // marks it for deletion: the peer numbers stay as they are.
+        const int ret = handle_gc_invite_request(chat, i, data, length);
+        LOGGER_DEBUG(chat->log, "Answered a kept invite request of a peer that does not ping: %d", ret);
+    }
+}
+
 void do_gc(GC_Session *c, void *userdata)
 {
     if (c == nullptr) {
@@ -36373,6 +37241,7 @@ void do_gc(GC_Session *c, void *userdata)
 
         if (state != CS_DISCONNECTED) {
             do_peer_connections(c, chat, userdata);
+            do_deferred_invite_requests(chat);  // KHANDAQ (gc deferred invite)
             do_gc_tcp(c, chat, userdata);
             do_handshakes(chat);
             do_self_connection(c, chat);
@@ -38078,7 +38947,10 @@ bool gcc_send_lossless_packet_fragments(const GC_Chat *chat, GC_Connection *gcon
         return false;
     }
 
-    const uint16_t start_id = gconn->send_message_id;
+    // KHANDAQ (gc held broadcasts, fragment ids): all 64 bits of it, as clear_send_queue_id_range() sets the next id
+    // back to it when a fragment does not fit. Kept in 16, past message 65535 the next id went back by a multiple of
+    // 65536: the peer took every later packet for one it had, acknowledged it and dropped it.
+    const uint64_t start_id = gconn->send_message_id;
 
     // First packet segment is comprised of packet type + first chunk of payload
     uint8_t chunk[MAX_GC_PACKET_CHUNK_SIZE];
@@ -38088,6 +38960,9 @@ bool gcc_send_lossless_packet_fragments(const GC_Chat *chat, GC_Connection *gcon
     if (!add_to_send_array(chat->log, chat->mono_time, gconn, chunk, MAX_GC_PACKET_CHUNK_SIZE, GP_FRAGMENT)) {
         return false;
     }
+
+    // KHANDAQ (gc held broadcasts, custom packets): where the packet starts, for keep_unsent_broadcasts().
+    gconn->send_array[gcc_get_array_index(start_id)].first_fragment = true;
 
     uint16_t processed = MAX_GC_PACKET_CHUNK_SIZE - 1;
 
@@ -38715,6 +39590,18 @@ void gcc_peer_cleanup(GC_Connection *gconn)
         free(gconn->send_array[i].data);
         free(gconn->recv_array[i].data);
     }
+
+    // KHANDAQ (gc held broadcasts): what was kept of the broadcasts of the peer, and of ours to it.
+    for (uint16_t i = 0; i < gconn->held_broadcasts_count; ++i) {
+        free(gconn->held_broadcasts[i].data);
+    }
+
+    for (uint16_t i = 0; i < gconn->unsent_broadcasts_count; ++i) {
+        free(gconn->unsent_broadcasts[i].data);
+    }
+
+    free(gconn->held_broadcasts);
+    free(gconn->unsent_broadcasts);
 
     free(gconn->recv_array);
     free(gconn->send_array);
@@ -45801,6 +46688,19 @@ typedef struct Crypto_Connection {
     uint64_t last_request_packet_sent;
     uint64_t direct_send_attempt_time;
 
+    /* KHANDAQ (PWR-01, prompt ack): the start of the receive buffer our last request packet carried, which is what
+     * the peer knows we have. A lossless packet that moves the start is acknowledged in the pass that takes it. */
+    uint32_t khandaq_acked_start;
+
+    /* KHANDAQ (PWR-01, quiet connection): how many request packets carried khandaq_acked_start; when a data packet
+     * last went to the peer and last came from it, when a lossy one last went either way, and when we last saw a
+     * sign of loss, all in ms. */
+    uint8_t khandaq_ack_sends;
+    uint64_t khandaq_last_sent;
+    uint64_t khandaq_last_recv;
+    uint64_t khandaq_last_lossy;
+    uint64_t khandaq_loss_seen;
+
     uint32_t packet_counter;
     double packet_recv_rate;
     uint64_t packet_counter_set;
@@ -46804,7 +47704,14 @@ static int send_data_packet(Net_Crypto *c, int crypt_connection_id, const uint8_
 
     increment_nonce(conn->sent_nonce);
 
-    return send_packet_to(c, crypt_connection_id, packet, SIZEOF_VLA(packet));
+    const int ret = send_packet_to(c, crypt_connection_id, packet, SIZEOF_VLA(packet));
+
+    if (ret == 0) {
+        // KHANDAQ (PWR-01, quiet connection): the peer has a packet of ours.
+        conn->khandaq_last_sent = current_time_monotonic(c->mono_time);
+    }
+
+    return ret;
 }
 
 /** @brief Creates and sends a data packet with buffer_start and num to the peer using the fastest route.
@@ -46987,7 +47894,7 @@ static int handle_data_packet(const Net_Crypto *c, int crypt_connection_id, uint
 non_null()
 static int send_request_packet(Net_Crypto *c, int crypt_connection_id)
 {
-    const Crypto_Connection *conn = get_crypto_connection(c, crypt_connection_id);
+    Crypto_Connection *conn = get_crypto_connection(c, crypt_connection_id);
 
     if (conn == nullptr) {
         return -1;
@@ -47000,8 +47907,24 @@ static int send_request_packet(Net_Crypto *c, int crypt_connection_id)
         return -1;
     }
 
-    return send_data_packet_helper(c, crypt_connection_id, conn->recv_array.buffer_start, conn->send_array.buffer_end, data,
-                                   len);
+    // KHANDAQ (PWR-01, prompt ack): the start this request acknowledges.
+    const uint32_t acked_start = conn->recv_array.buffer_start;
+    const int ret = send_data_packet_helper(c, crypt_connection_id, acked_start, conn->send_array.buffer_end,
+                                            data, len);
+
+    if (ret == 0) {
+        if (conn->khandaq_acked_start != acked_start) {
+            conn->khandaq_acked_start = acked_start;
+            conn->khandaq_ack_sends = 0;
+        }
+
+        // KHANDAQ (PWR-01, quiet connection): how many times the peer was sent this acknowledgement.
+        if (conn->khandaq_ack_sends < UINT8_MAX) {
+            ++conn->khandaq_ack_sends;
+        }
+    }
+
+    return ret;
 }
 
 /** @brief Send up to max num previously requested data packets.
@@ -47247,6 +48170,10 @@ static int handle_data_packet_core(Net_Crypto *c, int crypt_connection_id, const
     buffer_start = net_ntohl(buffer_start);
     num = net_ntohl(num);
 
+    // KHANDAQ (PWR-01, quiet connection): the peer was heard from.
+    const uint64_t recv_time = current_time_monotonic(c->mono_time);
+    conn->khandaq_last_recv = recv_time;
+
     uint64_t rtt_calc_time = 0;
 
     if (buffer_start != conn->send_array.buffer_start) {
@@ -47305,6 +48232,11 @@ static int handle_data_packet_core(Net_Crypto *c, int crypt_connection_id, const
             return -1;
         }
 
+        // KHANDAQ (PWR-01, quiet connection): the peer missed a packet of ours.
+        if (requested > 0) {
+            conn->khandaq_loss_seen = recv_time;
+        }
+
         set_buffer_end(&conn->recv_array, num);
     } else if (real_data[0] >= PACKET_ID_RANGE_LOSSLESS_START && real_data[0] <= PACKET_ID_RANGE_LOSSLESS_END) {
         Packet_Data dt = {0};
@@ -47340,6 +48272,8 @@ static int handle_data_packet_core(Net_Crypto *c, int crypt_connection_id, const
     } else if (real_data[0] >= PACKET_ID_RANGE_LOSSY_START && real_data[0] <= PACKET_ID_RANGE_LOSSY_END) {
 
         set_buffer_end(&conn->recv_array, num);
+        // KHANDAQ (PWR-01, quiet connection): a call, say.
+        conn->khandaq_last_lossy = recv_time;
 
         if (conn->connection_lossy_data_callback != nullptr) {
             conn->connection_lossy_data_callback(conn->connection_lossy_data_callback_object,
@@ -48424,6 +49358,54 @@ static int udp_handle_packet(void *object, const IP_Port *source, const uint8_t 
  */
 #define SEND_QUEUE_RATIO 2.0
 
+/** KHANDAQ (PWR-01, quiet connection): the longest a quiet connection goes without sending its peer a packet, in ms.
+ * A peer, an old one too, takes our direct UDP for gone after UDP_DIRECT_TIMEOUT (8 s) without a packet of ours, and
+ * 3 s leaves room for one of them lost. */
+#define KHANDAQ_QUIET_SEND_INTERVAL 3000
+
+/** KHANDAQ (PWR-01, quiet connection): how many request packets carry an acknowledgement before it is left to stand,
+ * so that one of them lost keeps the peer waiting no longer than before. */
+#define KHANDAQ_ACK_SENDS 2
+
+/** KHANDAQ (PWR-01, quiet connection): a peer at rest sends at least every KHANDAQ_QUIET_SEND_INTERVAL (an old one
+ * every CRYPTO_SEND_PACKET_INTERVAL), so nothing from it for longer than this, in ms, means a packet was lost. */
+#define KHANDAQ_QUIET_GAP (KHANDAQ_QUIET_SEND_INTERVAL + CRYPTO_SEND_PACKET_INTERVAL)
+
+/** KHANDAQ (PWR-01, quiet connection): how long after a sign of loss a connection keeps its request every
+ * CRYPTO_SEND_PACKET_INTERVAL, in ms. On a lossy path two of our packets lost in a row would leave the peer more than
+ * UDP_DIRECT_TIMEOUT without one at the quiet pace. */
+#define KHANDAQ_QUIET_AFTER_LOSS 60000
+
+/** KHANDAQ (PWR-01, quiet connection): a gap in what we got, or nothing from the peer for KHANDAQ_QUIET_GAP. A
+ * request the peer asks of us again is the third sign, seen where its request comes in. */
+non_null()
+static void khandaq_note_loss(Crypto_Connection *conn, uint64_t temp_time)
+{
+    if (conn->recv_array.buffer_start != conn->recv_array.buffer_end
+            || conn->khandaq_last_recv + KHANDAQ_QUIET_GAP < temp_time) {
+        conn->khandaq_loss_seen = temp_time;
+    }
+}
+
+/** KHANDAQ (PWR-01, quiet connection): whether the request of every CRYPTO_SEND_PACKET_INTERVAL can wait. At rest it
+ * asks for nothing and repeats an acknowledgement the peer has, so it waits while the peer had a packet of ours
+ * within KHANDAQ_QUIET_SEND_INTERVAL: nothing missing on our side, nothing of ours not acknowledged, the
+ * acknowledgement sent KHANDAQ_ACK_SENDS times, no lossy packet (a call) either way within
+ * CRYPTO_SEND_PACKET_INTERVAL and no sign of loss within KHANDAQ_QUIET_AFTER_LOSS. Any of them sends the request
+ * every CRYPTO_SEND_PACKET_INTERVAL again. Nothing changes on the wire: what goes is what went. */
+non_null()
+static bool khandaq_request_can_wait(const Crypto_Connection *conn, uint64_t temp_time)
+{
+    return conn->status == CRYPTO_CONN_ESTABLISHED
+           && conn->recv_array.buffer_start == conn->recv_array.buffer_end
+           && num_packets_array(&conn->send_array) == 0
+           && conn->khandaq_acked_start == conn->recv_array.buffer_start
+           && conn->khandaq_ack_sends >= KHANDAQ_ACK_SENDS
+           && conn->khandaq_last_lossy + CRYPTO_SEND_PACKET_INTERVAL < temp_time
+           && conn->khandaq_loss_seen + KHANDAQ_QUIET_AFTER_LOSS < temp_time
+           && conn->khandaq_last_sent + KHANDAQ_QUIET_SEND_INTERVAL > temp_time;
+}
+
 non_null()
 static void send_crypto_packets(Net_Crypto *c)
 {
@@ -48442,8 +49424,27 @@ static void send_crypto_packets(Net_Crypto *c)
             send_temp_packet(c, i);
         }
 
+        if (conn->status == CRYPTO_CONN_ESTABLISHED) {
+            khandaq_note_loss(conn, temp_time);
+        }
+
         if ((conn->status == CRYPTO_CONN_NOT_CONFIRMED || conn->status == CRYPTO_CONN_ESTABLISHED)
-                && (CRYPTO_SEND_PACKET_INTERVAL + conn->last_request_packet_sent) < temp_time) {
+                && (CRYPTO_SEND_PACKET_INTERVAL + conn->last_request_packet_sent) < temp_time
+                && !khandaq_request_can_wait(conn, temp_time)) {
+            if (send_request_packet(c, i) == 0) {
+                conn->last_request_packet_sent = temp_time;
+            }
+        }
+
+        /* KHANDAQ (PWR-01, prompt ack): a lossless packet that moved the start of the receive buffer is acknowledged
+         * at this pass. Below CRYPTO_PACKET_MIN_RATE nothing else did it: the rate below is counted after its test,
+         * so a lone packet raises it only for the next pass, which sends a request only when the last one went more
+         * than 12.5 * (rate + 1) ms before (244 ms at a pass every 54 ms). Otherwise the packet waited for the
+         * request of every CRYPTO_SEND_PACKET_INTERVAL above, and the receipt of its sender as long. It goes at most
+         * once a pass, as a request sent earlier in the pass carried the start already; a faster flow keeps the
+         * pace of the rate below. */
+        if (conn->status == CRYPTO_CONN_ESTABLISHED && conn->packet_recv_rate <= CRYPTO_PACKET_MIN_RATE
+                && conn->recv_array.buffer_start != conn->khandaq_acked_start) {
             if (send_request_packet(c, i) == 0) {
                 conn->last_request_packet_sent = temp_time;
             }
@@ -48804,6 +49805,11 @@ int send_lossy_cryptpacket(Net_Crypto *c, int crypt_connection_id, const uint8_t
         const uint32_t buffer_start = conn->recv_array.buffer_start;
         const uint32_t buffer_end = conn->send_array.buffer_end;
         ret = send_data_packet_helper(c, crypt_connection_id, buffer_start, buffer_end, data, length);
+
+        if (ret == 0) {
+            // KHANDAQ (PWR-01, quiet connection): a call, say.
+            conn->khandaq_last_lossy = current_time_monotonic(c->mono_time);
+        }
     }
 
     return ret;
@@ -55597,6 +56603,18 @@ void tcp_con_set_custom_uint(TCP_Client_Connection *con, uint32_t value)
     con->custom_uint = value;
 }
 
+void tcp_con_ping_soon(TCP_Client_Connection *con, const Mono_Time *mono_time)
+{
+    /* KHANDAQ (wave 2, C2): while a ping is out, moving last_pinged back would have a new ping replace it, and its
+     * TCP_PING_TIMEOUT start over, at every call: a relay that froze would never be found. */
+    if (con->ping_id != 0) {
+        return;
+    }
+
+    const uint64_t now = mono_time_get(mono_time);
+    con->last_pinged = now > TCP_PING_FREQUENCY ? now - TCP_PING_FREQUENCY : 0;
+}
+
 /**
  * @retval true on success
  * @retval false on failure
@@ -56854,6 +57872,10 @@ struct TCP_Connections {
 
     bool onion_status;
     uint16_t onion_num_conns;
+
+    /* KHANDAQ (wave 2, C2): no stall counts before this time (monotonic seconds), see
+     * khandaq_forget_tcp_relay_stalls(). */
+    uint64_t khandaq_quiet_until;
 };
 
 
@@ -58464,6 +59486,127 @@ TCP_Connections *new_tcp_connections(
     return temp;
 }
 
+/** @brief KHANDAQ (wave 2, C2; docs/NETWORK.md rule 15): counts a stall of a relay that was connected.
+ *
+ * A stall more than KHANDAQ_TCP_STALL_WINDOW seconds after the first one counted starts the count again, and none
+ * counts before khandaq_quiet_until. The count is kept in the TCP_con, which toxcore's reconnect keeps.
+ */
+non_null()
+static void khandaq_count_tcp_stall(const TCP_Connections *tcp_c, TCP_con *tcp_con)
+{
+    const uint64_t now = mono_time_get(tcp_c->mono_time);
+
+    if (now < tcp_c->khandaq_quiet_until) {
+        return;
+    }
+
+    if (tcp_con->khandaq_stalls == 0 || now - tcp_con->khandaq_first_stall > KHANDAQ_TCP_STALL_WINDOW) {
+        tcp_con->khandaq_stalls = 0;
+        tcp_con->khandaq_first_stall = now;
+    }
+
+    if (tcp_con->khandaq_stalls < UINT16_MAX) {
+        ++tcp_con->khandaq_stalls;
+    }
+
+    LOGGER_DEBUG(tcp_c->logger, "KHANDAQ C2: relay stalled, %u time(s) in %u s",
+                 (unsigned int)tcp_con->khandaq_stalls, (unsigned int)(now - tcp_con->khandaq_first_stall));
+}
+
+/** KHANDAQ (wave 2, C2): whether a friend is online through relay `tcp_connections_number`. */
+non_null()
+static bool khandaq_tcp_relay_has_online_friend(const TCP_Connections *tcp_c, uint32_t tcp_connections_number)
+{
+    for (uint32_t i = 0; i < tcp_c->connections_length; ++i) {
+        const TCP_Connection_to *con_to = get_connection(tcp_c, i);
+
+        if (con_to == nullptr) {
+            continue;
+        }
+
+        for (uint32_t j = 0; j < MAX_FRIEND_TCP_CONNECTIONS; ++j) {
+            if (con_to->connections[j].tcp_connection == tcp_connections_number + 1
+                    && con_to->connections[j].status == TCP_CONNECTIONS_STATUS_ONLINE) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/** KHANDAQ (wave 2, C2; docs/NETWORK.md rule 18): has every connected relay pinged at the next do_tcp_conns(), so
+ * that one that froze since its last pong is found within TCP_PING_TIMEOUT. */
+non_null()
+static void khandaq_ping_connected_tcp_relays(const TCP_Connections *tcp_c)
+{
+    for (uint32_t i = 0; i < tcp_c->tcp_connections_length; ++i) {
+        const TCP_con *tcp_con = get_tcp_connection(tcp_c, i);
+
+        if (tcp_con != nullptr && tcp_con->status == TCP_CONN_CONNECTED) {
+            tcp_con_ping_soon(tcp_con->connection, tcp_c->mono_time);
+        }
+    }
+}
+
+uint32_t khandaq_drop_stalled_tcp_relays(TCP_Connections *tcp_c, uint8_t *dropped_keys, uint32_t max_keys)
+{
+    uint32_t num_dropped = 0;
+
+    for (uint32_t i = 0; i < tcp_c->tcp_connections_length; ++i) {
+        const TCP_con *tcp_con = get_tcp_connection(tcp_c, i);
+
+        if (tcp_con == nullptr || tcp_con->khandaq_stalls < KHANDAQ_TCP_STALLS_TO_DROP
+                || khandaq_tcp_relay_has_online_friend(tcp_c, i)) {
+            continue;
+        }
+
+        if (dropped_keys != nullptr && num_dropped < max_keys) {
+            const uint8_t *relay_pk = tcp_con->status == TCP_CONN_SLEEPING
+                                      ? tcp_con->relay_pk : tcp_con_public_key(tcp_con->connection);
+            memcpy(dropped_keys + (size_t)num_dropped * CRYPTO_PUBLIC_KEY_SIZE, relay_pk, CRYPTO_PUBLIC_KEY_SIZE);
+        }
+
+        LOGGER_INFO(tcp_c->logger, "KHANDAQ C2: dropping relay %u: it stalled %u time(s) in %u s, no friend online "
+                    "through it", i, (unsigned int)tcp_con->khandaq_stalls,
+                    (unsigned int)(mono_time_get(tcp_c->mono_time) - tcp_con->khandaq_first_stall));
+
+        // Frees its onion slot and its friend links; the array keeps the index of every other relay.
+        kill_tcp_relay_connection(tcp_c, i);
+        ++num_dropped;
+    }
+
+    for (uint32_t i = 0; i < tcp_c->tcp_connections_length && tcp_c->onion_status
+            && tcp_c->onion_num_conns < NUM_ONION_TCP_CONNECTIONS; ++i) {
+        TCP_con *tcp_con = get_tcp_connection(tcp_c, i);
+
+        if (tcp_con != nullptr && tcp_con->status == TCP_CONN_CONNECTED && !tcp_con->onion
+                && tcp_con->khandaq_stalls == 0) {
+            tcp_con->onion = 1;
+            ++tcp_c->onion_num_conns;
+        }
+    }
+
+    khandaq_ping_connected_tcp_relays(tcp_c);
+
+    return num_dropped;
+}
+
+void khandaq_forget_tcp_relay_stalls(TCP_Connections *tcp_c)
+{
+    for (uint32_t i = 0; i < tcp_c->tcp_connections_length; ++i) {
+        TCP_con *tcp_con = get_tcp_connection(tcp_c, i);
+
+        if (tcp_con != nullptr) {
+            tcp_con->khandaq_stalls = 0;
+            tcp_con->khandaq_first_stall = 0;
+        }
+    }
+
+    tcp_c->khandaq_quiet_until = mono_time_get(tcp_c->mono_time) + KHANDAQ_TCP_STALL_QUIET;
+    khandaq_ping_connected_tcp_relays(tcp_c);
+}
+
 non_null(1, 2) nullable(3)
 static void do_tcp_conns(const Logger *logger, TCP_Connections *tcp_c, void *userdata)
 {
@@ -58485,6 +59628,8 @@ static void do_tcp_conns(const Logger *logger, TCP_Connections *tcp_c, void *use
 
             if (tcp_con_status(tcp_con->connection) == TCP_CLIENT_DISCONNECTED) {
                 if (tcp_con->status == TCP_CONN_CONNECTED) {
+                    // KHANDAQ (wave 2, C2; docs/NETWORK.md rule 15): a relay that was connected stalled.
+                    khandaq_count_tcp_stall(tcp_c, tcp_con);
                     reconnect_tcp_relay_connection(tcp_c, i);
                 } else {
                     kill_tcp_relay_connection(tcp_c, i);
@@ -65561,6 +66706,25 @@ void tox_get_all_tcp_relays(const Tox *tox, char *report)
     tox_unlock(tox);
 }
 
+uint32_t tox_khandaq_drop_stalled_tcp_relays(Tox *tox, uint8_t *dropped_keys, uint32_t max_keys)
+{
+    assert(tox != nullptr);
+    // KHANDAQ (wave 2, C2): the messenger's relays only; a group's TCP instance is chat->tcp_conn.
+    tox_lock(tox);
+    const uint32_t num_dropped = khandaq_drop_stalled_tcp_relays(nc_get_tcp_c(tox->m->net_crypto), dropped_keys,
+                                 max_keys);
+    tox_unlock(tox);
+    return num_dropped;
+}
+
+void tox_khandaq_forget_tcp_relay_stalls(Tox *tox)
+{
+    assert(tox != nullptr);
+    tox_lock(tox);
+    khandaq_forget_tcp_relay_stalls(nc_get_tcp_c(tox->m->net_crypto));
+    tox_unlock(tox);
+}
+
 void tox_get_all_udp_connections(const Tox *tox, char *report)
 {
     tox_lock(tox);
@@ -72135,6 +73299,8 @@ static inline struct RTPMessage *jbuf_read(Logger *log, struct TSBuffer *q, int3
                     int64_t diff = (m->header.sequnum - ac->lp_seqnum_new);
 
                     if (diff > 1) {
+                        // KHANDAQ (C1, audio loss concealment): ac_iterate makes up for them.
+                        ac->lp_missing_frames = (int32_t)(diff - 1);
                         LOGGER_API_DEBUG(ac->tox, "AudioFramesIN: missing %d audio frames sequnum missing=%d",
                                      (int)(diff - 1),
                                      (ac->lp_seqnum_new + 1));
@@ -72160,6 +73326,71 @@ static inline bool jbuf_is_empty(struct TSBuffer *q)
 {
     bool res = tsb_empty(q);
     return res;
+}
+
+/* KHANDAQ (C1, audio loss concealment): makes up for the frames missing before `msg`, the packet that showed
+ * the gap. Each Opus packet carries a low bitrate copy of the frame before it (in-band FEC): the last missing
+ * frame is decoded from it, those before it are concealed (PLC), and the caller then decodes `msg` itself.
+ * toxcore used to play one PLC frame for any gap and throw `msg` away, so a lost packet cost two frames of
+ * speech. The missing frames are taken to be as long as `msg`; at most AUDIO_MAX_CONCEALED_MS is made up, so
+ * that a jump of the sequence numbers (the other side restarting its audio) is not seconds of made up sound.
+ * The frames go out without a timestamp, as the PLC frame did. Called with the queue unlocked. */
+#define AUDIO_MAX_CONCEALED_MS (120)
+
+static void ac_conceal_lost_frames(ACSession *ac, const struct RTPMessage *msg)
+{
+    const int32_t missing_frames = ac->lp_missing_frames;
+    ac->lp_missing_frames = 0;
+
+    if (ac->decoder == nullptr || ac->lp_sampling_rate <= 0) {
+        return;
+    }
+
+    const bool has_fec_source = msg != nullptr && msg->len > 4;
+    int frame_size = 0;
+
+    if (has_fec_source) {
+        frame_size = opus_decoder_get_nb_samples(ac->decoder, msg->data + 4, (opus_int32)(msg->len - 4));
+    }
+
+    if (frame_size <= 0) {
+        frame_size = (ac->lp_sampling_rate * ac->lp_frame_duration) / 1000;
+    }
+
+    if (frame_size <= 0 || frame_size > AUDIO_MAX_BUFFER_SIZE_PCM16_FOR_FRAME_PER_CHANNEL) {
+        return;
+    }
+
+    const int64_t max_frames = ((int64_t)ac->lp_sampling_rate * AUDIO_MAX_CONCEALED_MS / 1000) / frame_size;
+    int64_t frames = missing_frames > 0 ? missing_frames : 1;
+
+    if (frames > max_frames) {
+        frames = max_frames > 0 ? max_frames : 1;
+    }
+
+    for (int64_t i = 0; i < frames; ++i) {
+        int rc;
+
+        if (has_fec_source && i == frames - 1) {
+            rc = opus_decode(ac->decoder, msg->data + 4, (opus_int32)(msg->len - 4), ac->temp_audio_buffer,
+                             frame_size, 1);
+        } else {
+            rc = opus_decode(ac->decoder, nullptr, 0, ac->temp_audio_buffer, frame_size, 1);
+        }
+
+        if (rc <= 0) {
+            LOGGER_API_WARNING(ac->tox, "Concealing a lost frame failed: %s", opus_strerror(rc));
+            return;
+        }
+
+        if (ac->acb_pts) {
+            ac->acb_pts(ac->av, ac->friend_number, ac->temp_audio_buffer, rc, ac->lp_channel_count,
+                        ac->lp_sampling_rate, ac->acb_pts_user_data, 0);
+        } else if (ac->acb) {
+            ac->acb(ac->av, ac->friend_number, ac->temp_audio_buffer, rc, ac->lp_channel_count,
+                    ac->lp_sampling_rate, ac->acb_user_data);
+        }
+    }
 }
 
 uint8_t ac_iterate(ACSession *ac, uint64_t *a_r_timestamp, uint64_t *a_l_timestamp, uint64_t *v_r_timestamp,
@@ -72206,7 +73437,9 @@ uint8_t ac_iterate(ACSession *ac, uint64_t *a_r_timestamp, uint64_t *a_l_timesta
         LOGGER_API_DEBUG(ac->tox, "TOXAV:A2V_DELAY:(pos==audio-before-video)%d", (int)(*a_r_timestamp - *v_r_timestamp));
 
 
-        if (rc == AUDIO_LOST_FRAME_INDICATOR) {
+        // KHANDAQ (C1, audio loss concealment): a gap that came with a packet is made up for below, and the
+        // packet is decoded; this branch is left for a gap without one.
+        if (rc == AUDIO_LOST_FRAME_INDICATOR && msg == nullptr) {
             LOGGER_API_DEBUG(ac->tox, "OPUS correction for lost frame (3)");
 
             if (ac->lp_sampling_rate > 0) {
@@ -72219,6 +73452,13 @@ uint8_t ac_iterate(ACSession *ac, uint64_t *a_r_timestamp, uint64_t *a_l_timesta
         } else {
 
             int use_fec = 0;
+
+            // KHANDAQ (C1, audio loss concealment): the frames missing before this packet first.
+            if (rc == AUDIO_LOST_FRAME_INDICATOR) {
+                ac_conceal_lost_frames(ac, msg);
+                rc = 0;
+            }
+
             /* TODO: check if we have the full data of this frame */
 
             /* Get values from packet and decode. */
@@ -72236,6 +73476,10 @@ uint8_t ac_iterate(ACSession *ac, uint64_t *a_r_timestamp, uint64_t *a_l_timesta
                                    (unsigned)msg->len);
                 free(msg);
                 msg = nullptr;
+                /* KHANDAQ (C1): the loop condition runs jbuf_read with the queue locked and the loop body
+                 * unlocks it, so a `continue` has to lock it again, as the decoder branch below does. Without
+                 * it the queue was unlocked twice and the next jbuf_read ran with no lock. */
+                pthread_mutex_lock(ac->queue_mutex);
                 continue;
             }
 
@@ -80717,6 +81961,99 @@ void video_switch_decoder(VCSession *vc, TOXAV_ENCODER_CODEC_USED_VALUE decoder_
     }
 }
 
+/* KHANDAQ (C3, video keyframe recovery): toxav decoded every frame that came, whole or not, and every frame after
+ * a lost one. Such a frame decodes against references the decoder does not have, and the picture stayed broken
+ * until the next keyframe, which the sender makes every 6 s on its own. Now the sender is asked for a keyframe
+ * (PACKET_TOXAV_COMM_CHANNEL_REQUEST_KEYFRAME, which zoff's toxav answers with a forced keyframe) at most once in
+ * VIDEO_MIN_REQUEST_KEYFRAME_INTERVAL_MS_FOR_KF while a frame is damaged; and an H264 frame with fragments
+ * missing or a lost frame before it, and every frame after it until a whole IDR, is not decoded, so the picture
+ * holds the last whole frame. A peer that does not answer must not freeze the picture: after
+ * VIDEO_KEYFRAME_WAIT_FUSE_MS without a whole IDR, frames are decoded as before until one comes. */
+#define VIDEO_KEYFRAME_WAIT_FUSE_MS (1500)
+
+enum {
+    VIDEO_KEYFRAME_WAIT_NONE = 0,
+    VIDEO_KEYFRAME_WAIT_HOLDING = 1,
+    VIDEO_KEYFRAME_WAIT_FUSE_BLOWN = 2,
+};
+
+/* Whether an H264 frame (Annex B) is an IDR, by the type of its first slice. x264 also flags the recovery point of
+ * its intra refresh as a keyframe, and that is a P frame (NAL type 1) that needs the frames before it. A payload
+ * without start codes is taken at its keyframe flag. */
+static bool vc_h264_frame_is_idr(const uint8_t *data, uint32_t length, bool keyframe_flag)
+{
+    bool has_start_code = false;
+
+    for (uint32_t i = 0; i + 3 < length; ++i) {
+        if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+            has_start_code = true;
+            const uint8_t nal_type = data[i + 3] & 0x1F;
+
+            if (nal_type >= 1 && nal_type <= 5) {
+                return nal_type == 5;
+            }
+
+            i += 2;
+        }
+    }
+
+    return has_start_code ? false : keyframe_flag;
+}
+
+/* Returns true when `p` is not to be decoded; the caller frees it. `frames_lost_before` is the number of frames
+ * missing between the last frame taken and this one. */
+static bool vc_hold_for_keyframe(VCSession *vc, Tox *tox, const struct RTPHeader *header, const struct RTPMessage *p,
+                                 uint32_t full_data_len, bool keyframe_flag, bool h264_frame, int32_t frames_lost_before)
+{
+    if (vc->video_decoder_codec_used == TOXAV_ENCODER_CODEC_USED_H265) {
+        return false;
+    }
+
+    const uint64_t now = current_time_monotonic(vc->av->toxav_mono_time);
+    const bool whole = header->received_length_full >= full_data_len;
+
+    if (whole && keyframe_flag && (!h264_frame || vc_h264_frame_is_idr(p->data, full_data_len, keyframe_flag))) {
+        vc->keyframe_wait_state = VIDEO_KEYFRAME_WAIT_NONE;
+        return false;
+    }
+
+    const bool damaged = !whole || frames_lost_before > 0;
+
+    if (damaged && vc->keyframe_wait_state == VIDEO_KEYFRAME_WAIT_NONE) {
+        vc->keyframe_wait_state = VIDEO_KEYFRAME_WAIT_HOLDING;
+        vc->keyframe_wait_since_ms = now;
+    }
+
+    if ((damaged || vc->keyframe_wait_state == VIDEO_KEYFRAME_WAIT_HOLDING)
+            && (vc->keyframe_request_sent == 0
+                || now - vc->keyframe_request_sent_ms >= VIDEO_MIN_REQUEST_KEYFRAME_INTERVAL_MS_FOR_KF)) {
+        uint8_t request[2];
+        request[0] = PACKET_TOXAV_COMM_CHANNEL;
+        request[1] = PACKET_TOXAV_COMM_CHANNEL_REQUEST_KEYFRAME;
+        const int result = video_send_custom_lossless_packet(tox, vc->friend_number, request, sizeof(request));
+        vc->keyframe_request_sent = 1;
+        vc->keyframe_request_sent_ms = now;
+        LOGGER_API_DEBUG(tox, "video damaged (whole=%d lost_before=%d), keyframe requested: %d", (int)whole,
+                         (int)frames_lost_before, result);
+    }
+
+    /* VP8 is decoded as it comes, as before; only the request is new. Its keyframes are large and at a few
+     * percent of loss seldom arrive whole, and the iOS toxav, the peer VP8 is for, does not answer the
+     * request: on the bench holding VP8 left the picture stale longer than its damaged frames did. */
+    if (!h264_frame || vc->keyframe_wait_state != VIDEO_KEYFRAME_WAIT_HOLDING) {
+        return false;
+    }
+
+    if (now - vc->keyframe_wait_since_ms >= VIDEO_KEYFRAME_WAIT_FUSE_MS) {
+        LOGGER_API_WARNING(tox, "no whole keyframe %d ms after a damaged frame, decoding as it comes",
+                           (int)(now - vc->keyframe_wait_since_ms));
+        vc->keyframe_wait_state = VIDEO_KEYFRAME_WAIT_FUSE_BLOWN;
+        return false;
+    }
+
+    return true;
+}
+
 /* --- VIDEO DECODING happens here --- */
 /* --- VIDEO DECODING happens here --- */
 /* --- VIDEO DECODING happens here --- */
@@ -81095,9 +82432,13 @@ uint8_t vc_iterate(VCSession *vc, Tox *tox, uint8_t skip_video_flag, uint64_t *a
             return 0;
         }
 
+        // KHANDAQ (C3, video keyframe recovery): frames lost before this one; their references are gone.
+        int32_t frames_lost_before = 0;
+
         if ((int32_t)header_v3_0->sequnum != (int32_t)(vc->last_seen_fragment_seqnum + 1)) {
             int32_t missing_frames_count = (int32_t)header_v3_0->sequnum -
                                            (int32_t)(vc->last_seen_fragment_seqnum + 1);
+            frames_lost_before = missing_frames_count;
 
             LOGGER_API_DEBUG(tox, "missing some video frames: missing count=%d", (int)missing_frames_count);
 
@@ -81240,6 +82581,16 @@ uint8_t vc_iterate(VCSession *vc, Tox *tox, uint8_t skip_video_flag, uint64_t *a
 
         //* MID UNLOCK *//
         // pthread_mutex_unlock(vc->queue_mutex);
+
+        // KHANDAQ (C3, video keyframe recovery): a damaged frame, and the frames after it until a whole
+        // keyframe, are not decoded; the picture holds the last whole frame.
+        if (vc_hold_for_keyframe(vc, tox, header_v3, p, full_data_len,
+                                 (int)data_type == (int)video_frame_type_KEYFRAME,
+                                 h264_encoded_video_frame == 1, frames_lost_before)) {
+            free(p);
+            pthread_mutex_unlock(vc->queue_mutex);
+            return 0;
+        }
 
         if ((vc->video_decoder_codec_used != TOXAV_ENCODER_CODEC_USED_H264) && (vc->video_decoder_codec_used != TOXAV_ENCODER_CODEC_USED_H265)) {
             decode_frame_vpx(vc, tox, skip_video_flag, a_r_timestamp,
@@ -81598,7 +82949,11 @@ extern "C" {
 // #define RAPI_HWACCEL_DEC 1
 /* !!multithreaded H264 decoding adds about 80ms of delay!! (0 .. disable, 1 .. disable also?) */
 #define H264_DECODER_THREADS 4
-#define H264_DECODER_THREAD_FRAME_ACTIVE 1
+/* KHANDAQ (C4, H264 decode latency): no frame threads. With frame threading ffmpeg holds back a frame per
+ * extra thread before it gives one out, 3 frames or 120 ms at 25 fps on every frame of a call (video 283 ms
+ * behind on the loopback bench, 163 ms without). x264 sends 4 slices a frame, so the slice threads above
+ * still decode in parallel. Android (HW_CODEC_CONFIG_TRIFA) had frame threads off already. */
+#define H264_DECODER_THREAD_FRAME_ACTIVE 0
 /* multithreaded encoding seems to add less delay (0 .. disable) */
 #define X264_ENCODER_THREADS 4
 #define X264_ENCODER_SLICES 4
@@ -84982,20 +86337,38 @@ uint32_t encode_frame_vpx(ToxAV *av, uint32_t friend_number, uint16_t width, uin
     memcpy(img.planes[VPX_PLANE_U], u, (width / 2) * (height / 2));
     memcpy(img.planes[VPX_PLANE_V], v, (width / 2) * (height / 2));
 
-#if 0
-    uint32_t duration = (ms_to_last_frame * 10) + 1;
+    /* KHANDAQ (C2, VP8 rate control): the encoder counts time in its timebase, 1/10000 s (g_timebase). It
+     * was given the record time in milliseconds and 41 ms for every frame, so its rate control saw a
+     * tenth of the time pass and kept the quantizer at its maximum. The record time now goes in timebase
+     * units, each frame lasts the mean time between frames (over about 8 frames, 41 ms for the first,
+     * a gap counting 1 s at most), and the pts only goes forward. send_frames_vpx turns it back into
+     * milliseconds. */
+    VCSession *const vc = call->video;
+    int64_t pts = (int64_t)(*video_frame_record_timestamp) * 10;
 
-    if (duration > 10000) {
-        duration = 10000;
+    if (vc->vpx_frame_duration == 0) {
+        vc->vpx_frame_duration = 41 * 10;
+    } else {
+        if (pts <= vc->vpx_last_pts) {
+            pts = vc->vpx_last_pts + 1;
+        }
+
+        int64_t since_last = pts - vc->vpx_last_pts;
+
+        if (since_last > 10000) {
+            since_last = 10000;
+        }
+
+        vc->vpx_frame_duration = (uint32_t)((7 * (int64_t)vc->vpx_frame_duration + since_last) / 8);
+
+        if (vc->vpx_frame_duration == 0) {
+            vc->vpx_frame_duration = 1;
+        }
     }
 
-#else
-    // set to hardcoded 24fps (this is only for vpx internal calculations!!)
-    uint32_t duration = (41 * 10); // HINT: 24fps ~= 41ms
-#endif
+    vc->vpx_last_pts = pts;
 
-    vpx_codec_err_t vrc = vpx_codec_encode(call->video->encoder, &img,
-                                           (int64_t) * video_frame_record_timestamp, duration,
+    vpx_codec_err_t vrc = vpx_codec_encode(vc->encoder, &img, pts, vc->vpx_frame_duration,
                                            vpx_encode_flags,
                                            VPX_DL_REALTIME);
 
@@ -85039,7 +86412,9 @@ uint32_t send_frames_vpx(ToxAV *av, uint32_t friend_number, uint16_t width, uint
             }
 
             // use the record timestamp that was actually used for this frame
-            *video_frame_record_timestamp = (uint64_t)pkt->data.frame.pts;
+            // KHANDAQ (C2, VP8 rate control): the pts is in the encoder's timebase (0.1 ms), the record time
+            // in milliseconds.
+            *video_frame_record_timestamp = (uint64_t)pkt->data.frame.pts / 10;
             // LOGGER_DEBUG(av->m->log, "video packet record time: %llu", *video_frame_record_timestamp);
 
             // https://www.webmproject.org/docs/webm-sdk/structvpx__codec__cx__pkt.html

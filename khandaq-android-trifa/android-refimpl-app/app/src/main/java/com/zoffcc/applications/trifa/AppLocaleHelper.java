@@ -12,7 +12,10 @@ import android.os.LocaleList;
 import android.util.Log;
 
 import com.yariksoffice.lingver.Lingver;
+import com.yariksoffice.lingver.store.LocaleStore;
+import com.yariksoffice.lingver.store.PreferenceLocaleStore;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Set;
@@ -31,9 +34,97 @@ public final class AppLocaleHelper
 {
     private static final String TAG = "trifa.AppLocaleHelper";
 
-    /** KHANDAQ (#248): the languages we actually ship translations for (see resConfigs in build.gradle).
-     *  Order is the order shown in the picker. */
-    public static final String[] SUPPORTED_LANG_CODES = {"en", "ru", "ar", "zh-rCN"};
+    /**
+     * KHANDAQ (#248, task 25): the languages Android offers, as their resource folders name them (zh-rCN, in), in the
+     * order of the picker: tools/app-languages/offered.json through the generated AppLanguageList, the list the APK's
+     * resConfigs (languages.gradle) and the phone's per-app language (locales_config.xml) come from too. A language is
+     * listed there only once the checker finds it whole (docs/APP-LANGUAGES.md, 5, the gate).
+     */
+    public static final String[] SUPPORTED_LANG_CODES = AppLanguageList.OFFERED.clone();
+    /** The code applyLocaleAndRestart takes for following the phone's language. */
+    static final String FOLLOW_SYSTEM = "_default_";
+    /**
+     * KHANDAQ (task 19C, SET-07): the choices of Settings, Language, in their order: Match system first, as on iOS
+     * and the desktop, then the languages offered. Once a language was picked there was no way back to the phone's.
+     */
+    static final String[] CHOICE_CODES = choiceCodes();
+    /** The language the app shows when the phone's is not offered, and the choice that stands for a code it is not. */
+    static final String ENGLISH = "en";
+
+    private static String[] choiceCodes()
+    {
+        final String[] codes = new String[SUPPORTED_LANG_CODES.length + 1];
+        codes[0] = FOLLOW_SYSTEM;
+        System.arraycopy(SUPPORTED_LANG_CODES, 0, codes, 1, SUPPORTED_LANG_CODES.length);
+        return codes;
+    }
+
+    /** The names of the choices: {@code matchSystem} in the app's words, then each language in its own. */
+    static String[] choiceNames(final String matchSystem)
+    {
+        final String[] names = new String[AppLanguageList.OFFERED_NATIVE_NAMES.length + 1];
+        names[0] = matchSystem;
+        System.arraycopy(AppLanguageList.OFFERED_NATIVE_NAMES, 0, names, 1, AppLanguageList.OFFERED_NATIVE_NAMES.length);
+        return names;
+    }
+
+    /** The choice that stands for the language in effect: Match system while the app follows the phone. */
+    static int choiceIndex(final boolean followingSystem, final String langCode)
+    {
+        if (followingSystem)
+        {
+            return 0;
+        }
+        int english = 1;
+        for (int i = 1; i < CHOICE_CODES.length; i++)
+        {
+            if (CHOICE_CODES[i].equals(langCode))
+            {
+                return i;
+            }
+            if (CHOICE_CODES[i].equals(ENGLISH))
+            {
+                english = i;
+            }
+        }
+        // A code the picker does not offer reads as English, the language the app then shows.
+        return english;
+    }
+
+    /** Lingver's own store (PreferenceLocaleStore of Lingver 1.3.0): its file, and the key of a language it holds. */
+    static final String LINGVER_PREFERENCES = "lingver_preference";
+    static final String LINGVER_LANGUAGE_KEY = "language_key";
+
+    /**
+     * KHANDAQ (task 19C, SET-07): the store Lingver starts with. A new install follows the phone's language (Match
+     * system), so a later change of that language is followed too; it used to fix the phone's language of the first
+     * start. Lingver keeps the language in effect from its first start on, so a store that holds one is an install
+     * that ran before, and it keeps its choice: a language, or Match system. Before Lingver.init.
+     */
+    static LocaleStore startupStore(@NonNull final Context context, final Locale systemLocale)
+    {
+        final boolean ranBefore = context.getSharedPreferences(LINGVER_PREFERENCES, Context.MODE_PRIVATE)
+                                         .contains(LINGVER_LANGUAGE_KEY);
+        final PreferenceLocaleStore store = new PreferenceLocaleStore(context, startupLocaleFor(systemLocale));
+        if (!ranBefore)
+        {
+            store.setFollowSystemLocale(true);
+        }
+        return store;
+    }
+
+    /** Whether the app follows the phone's language (Lingver), false before Lingver is up. */
+    static boolean followsSystem()
+    {
+        try
+        {
+            return Lingver.getInstance().isFollowingSystemLocale();
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
+    }
 
     private AppLocaleHelper()
     {
@@ -45,44 +136,40 @@ public final class AppLocaleHelper
      *  language setting disagreed with what the user actually saw. */
     public static Locale startupLocaleFor(final Locale systemLocale)
     {
+        return systemLocale == null ? Locale.ENGLISH : startupLocaleForTags(new String[]{systemLocale.toLanguageTag()});
+    }
+
+    /**
+     * KHANDAQ (docs/APP-LANGUAGES.md 2.1): the locale of the first of the phone's tags, in their order, that names a
+     * language offered (AppLanguages.systemLanguage), English when none does. A Gurmukhi Punjabi phone (pa, pa-IN)
+     * is not the Shahmukhi of the set, nor a Central Kurdish one (ku-Arab) its Kurmanji; any Chinese is the
+     * Simplified the app is written in.
+     */
+    static Locale startupLocaleForTags(final String[] tags)
+    {
         try
         {
-            if (systemLocale != null)
-            {
-                final String lang = systemLocale.getLanguage();
-                for (final String code : SUPPORTED_LANG_CODES)
-                {
-                    if (localeForCode(code).getLanguage().equals(lang))
-                    {
-                        // Chinese: we ship Simplified only, so any zh variant maps to it.
-                        return "zh".equals(lang) ? Locale.SIMPLIFIED_CHINESE : localeForCode(code);
-                    }
-                }
-            }
+            return localeForCode(AppLanguages.systemLanguage(Arrays.asList(tags), SUPPORTED_LANG_CODES));
         }
         catch (Exception e)
         {
-            Log.i(TAG, "startupLocaleFor:EE:" + e.getMessage());
+            Log.i(TAG, "startupLocaleForTags:EE:" + e.getMessage());
         }
         return Locale.ENGLISH;
     }
 
-    /** The code ("en"/"ru"/"ar"/"zh-rCN") currently in effect, for showing in the settings row. */
+    /** The code (a folder code of SUPPORTED_LANG_CODES) currently in effect, for showing in the settings row. */
     public static String currentLangCode()
     {
         try
         {
-            final Locale l = Lingver.getInstance().getLocale();
-            final String lang = l.getLanguage();
-            for (final String code : SUPPORTED_LANG_CODES)
-            {
-                if (localeForCode(code).getLanguage().equals(lang)) { return code; }
-            }
+            final String tag = Lingver.getInstance().getLocale().toLanguageTag();
+            return AppLanguages.systemLanguage(Collections.singletonList(tag), SUPPORTED_LANG_CODES);
         }
         catch (Exception ignored)
         {
         }
-        return "en";
+        return ENGLISH;
     }
 
     /** Persist locale, sync AppCompat per-app language API, then restart to MainActivity. */
@@ -183,7 +270,7 @@ public final class AppLocaleHelper
             {
                 prefs.edit().putBoolean(PREF_APP_LOCALES_SEEN, true).apply();
             }
-            final Locale locale = startupLocaleFor(chosen.get(0));
+            final Locale locale = startupLocaleForTags(chosen.toLanguageTags().split(","));
             final boolean same = localesMatch(before, locale);
             if (same && !lingver.isFollowingSystemLocale())
             {
@@ -247,6 +334,9 @@ public final class AppLocaleHelper
             public void onActivityCreated(@NonNull final Activity activity, @Nullable final Bundle state)
             {
                 openScreens.add(activity);
+                // KHANDAQ (task 25): after Lingver's own callback set the screen's language, its numbers take the
+                // decided digits (AppDigits.applyNumbering).
+                AppDigits.applyNumbering(activity.getResources());
             }
 
             @Override
@@ -292,26 +382,51 @@ public final class AppLocaleHelper
     {
         if (Lingver.getInstance().isFollowingSystemLocale())
         {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
+            setAppCompatLocales(LocaleListCompat.getEmptyLocaleList());
         }
         else
         {
             final Locale locale = Lingver.getInstance().getLocale();
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.create(locale));
+            setAppCompatLocales(LocaleListCompat.create(locale));
         }
     }
 
+    /**
+     * KHANDAQ (inbox 9639, 19.12.2026): AppCompat's per-app language, told from Android 13 on only, where it is the
+     * system's own (LocaleManager, the language of Khandaq in the phone's settings). Below that AppCompat keeps the
+     * languages itself and, at every onStart, makes a screen again whose configuration names other languages than
+     * those it keeps. Lingver sets the language on each screen, and AppDigits puts the numbering of the language into
+     * the screen's first locale (en-US-u-nu-latn), so the two never matched: on Android 12 and earlier every screen
+     * was made again, without end, from the first start (the screen flickered and took no touch). Lingver alone sets
+     * the language there, as it did before these calls.
+     */
+    static void setAppCompatLocales(@NonNull final LocaleListCompat locales)
+    {
+        if (appCompatKeepsLocales(Build.VERSION.SDK_INT))
+        {
+            return;
+        }
+        AppCompatDelegate.setApplicationLocales(locales);
+    }
+
+    /** Whether AppCompat would keep the app's languages itself on this Android (12 and earlier), not the system. */
+    static boolean appCompatKeepsLocales(final int sdk)
+    {
+        return sdk < Build.VERSION_CODES.TIRAMISU;
+    }
+
+    /**
+     * The BCP 47 tag of a resource folder code: "zh-rCN" is zh-CN, "pt-rBR" pt-BR, and "in", the folder Android keeps
+     * Indonesian in (docs/APP-LANGUAGES.md 8.1), id.
+     */
     public static String toLanguageTag(final String langCode)
     {
-        switch (langCode)
+        if ("in".equals(langCode))
         {
-            case "zh-rCN":
-                return "zh-CN";
-            case "pt-rBR":
-                return "pt-BR";
-            default:
-                return langCode;
+            return "id";
         }
+        final int region = langCode.indexOf("-r");
+        return region > 0 ? langCode.substring(0, region) + "-" + langCode.substring(region + 2) : langCode;
     }
 
     public static Locale localeForCode(final String langCode)
@@ -320,12 +435,8 @@ public final class AppLocaleHelper
         {
             case "en":
                 return Locale.ENGLISH;
-            case "de":
-                return Locale.GERMAN;
             case "zh-rCN":
                 return Locale.SIMPLIFIED_CHINESE;
-            case "pt-rBR":
-                return localeFromTag("pt-BR");
             default:
                 return localeFromTag(toLanguageTag(langCode));
         }
@@ -333,13 +444,13 @@ public final class AppLocaleHelper
 
     private static void applyFollowSystem(final Context context)
     {
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
+        setAppCompatLocales(LocaleListCompat.getEmptyLocaleList());
         Lingver.getInstance().setFollowSystemLocale(context);
     }
 
     private static void applyFixedLocale(final Context context, final Locale locale, final String langCode)
     {
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(toLanguageTag(langCode)));
+        setAppCompatLocales(LocaleListCompat.forLanguageTags(toLanguageTag(langCode)));
         Lingver.getInstance().setLocale(context, locale);
     }
 

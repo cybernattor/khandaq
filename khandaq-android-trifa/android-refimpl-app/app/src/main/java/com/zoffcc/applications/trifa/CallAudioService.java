@@ -21,6 +21,7 @@ package com.zoffcc.applications.trifa;
 
 import org.khandaq.messenger.R;
 
+import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -59,6 +60,13 @@ import static com.zoffcc.applications.trifa.TrifaToxService.wakeup_tox_thread;
 
 public class CallAudioService extends Service
 {
+    /** KHANDAQ (task 18, A8): the second space's preferences and folders, while this process runs it (Spaces.wrap). */
+    @Override
+    protected void attachBaseContext(final android.content.Context base)
+    {
+        super.attachBaseContext(Spaces.wrap(base));
+    }
+
     static final String TAG = "trifa.GAService";
     static int ONGOING_CALL_AUDIO_NOTIFICATION_ID = 886614;
     public static final String ACTION_MUTE = "com.zoffcc.applications.trifa.ACTION_MUTE";
@@ -110,10 +118,11 @@ public class CallAudioService extends Service
      * The microphone type needs the microphone permission (Android 14 refuses the service without it), so without
      * it the service stays what it was.
      */
+    @SuppressLint("InlinedApi") // sdk is the version of the phone
     static int foregroundServiceTypes(final int sdk, final boolean microphoneGranted)
     {
         int type = 0;
-        if (sdk >= Build.VERSION_CODES.Q)
+        if (sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         {
             type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
         }
@@ -185,40 +194,20 @@ public class CallAudioService extends Service
                 try
                 {
                     Log.i(TAG, "Videocall_audio_play_thread_service:starting ...");
-                    int delta = 0;
-                    final int sleep_millis = NativeAudio.n_buf_iterate_ms; // "x" ms is what native audio wants
-                    int sleep_millis_current = sleep_millis;
                     running = true;
-                    long d1 = 0;
-                    int res = 0;
+                    // KHANDAQ (calls, 30.11): every 10 ms, everything the JNI ring holds goes on to the native
+                    // playout, 10 ms at a time; the speaker pulls from there at its own pace, and plays silence
+                    // itself when nothing has come. This thread used to set the speaker's clock: one player buffer
+                    // per round, 40 ms of zeros sent in when it was 1 ms late, the whole buffer lost when early.
+                    final CallAudioPump.Source source = ms -> MainActivity.jni_iterate_videocall_audio(
+                            0, ms, NativeAudio.channel_count, NativeAudio.sampling_rate, 0);
 
                     while (running)
                     {
-                        d1 = SystemClock.uptimeMillis();
-
-                        res = MainActivity.jni_iterate_videocall_audio(0, sleep_millis, NativeAudio.channel_count,
-                                                                 NativeAudio.sampling_rate, 0);
-                        if (res == -1)
-                        {
-                            Thread.sleep(1);
-                            res = MainActivity.jni_iterate_videocall_audio(0, sleep_millis, NativeAudio.channel_count,
-                                                                           NativeAudio.sampling_rate, 1);
-                            // Log.i(TAG, "jni_iterate_videocall_audio:res=" + res);
-                        }
-
-                        delta = (int) (SystemClock.uptimeMillis() - d1);
-
-                        sleep_millis_current = sleep_millis - delta;
-                        if (sleep_millis_current < 1)
-                        {
-                            sleep_millis_current = 1;
-                        }
-                        else if (sleep_millis_current > sleep_millis + 5)
-                        {
-                            sleep_millis_current = sleep_millis + 5;
-                        }
-
-                        Thread.sleep(sleep_millis_current - 1, (1000000 - 1000)); // sleep
+                        final long d1 = SystemClock.uptimeMillis();
+                        CallAudioPump.drain(source);
+                        final int delta = (int) (SystemClock.uptimeMillis() - d1);
+                        Thread.sleep(Math.max(1, CallAudioPump.CHUNK_MS - delta));
                     }
                 }
                 catch (Exception e)

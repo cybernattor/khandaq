@@ -95,6 +95,11 @@ public:
     void markFailed(qint64 id);
     /** The user took the message back. */
     void cancel(qint64 id);
+    /**
+     * KHANDAQ (parity MSG-03, X-9 3.1): the message, which never left, goes with message (as the
+     * history stores it: an action keeps its prefix) at the next start too.
+     */
+    void setMessage(qint64 id, const QString& message);
     /** The contact is gone: their queue goes too. Their history, if kept, stays as it is. */
     void removeChat(const ChatId& chatId);
 
@@ -120,6 +125,21 @@ public:
         QString text;
         /** KHANDAQ (beta feedback 2026-11-22): when it was last edited; invalid when never. */
         QDateTime editedAt;
+        /**
+         * KHANDAQ (task 14, desktop part 2, G6): a note that keeps a file: its name, where the copy
+         * Saved Messages keeps of it is in the profile's folder of saved files (its name there),
+         * its size and its id (32 bytes: the tag of an item of an album, or a random one). Empty
+         * filePath for a text.
+         */
+        QString fileName;
+        QString filePath;
+        qint64 fileSize = -1;
+        QByteArray fileId;
+
+        bool isFile() const
+        {
+            return !filePath.isEmpty();
+        }
     };
 
     explicit SavedNotes(std::shared_ptr<RawDatabase> db);
@@ -128,6 +148,12 @@ public:
     QVector<Note> all();
     /** Returns the new note's id. */
     qint64 add(const QDateTime& time, const QString& text);
+    /**
+     * KHANDAQ (task 14, desktop part 2, G6): a note that keeps a file, the copy at filePath of
+     * size bytes (Note). Returns the new note's id.
+     */
+    qint64 addFile(const QDateTime& time, const QString& fileName, const QString& filePath,
+                   qint64 size, const QByteArray& fileId);
     /**
      * KHANDAQ (beta feedback 2026-11-22): the note takes text, edited at time; it keeps its place,
      * which its timestamp gives.

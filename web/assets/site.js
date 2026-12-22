@@ -6,7 +6,12 @@
    - The bar under the thumb on a phone steps aside while the download list is on screen.
    - The live screen in the first band: the delivery moment, played once when it comes into view.
    - The ruler under the example ID fills once.
-   - Recent releases on the home page and the whole changelog page, drawn from /changelog.json.
+   - Recent releases on the home page and the whole changelog page, drawn from /changelog.json, or
+     from the page language's own copy where the release notes are written in it (/ru/changelog.json).
+     English and Russian words are below; a page in another language (scripts/build-site-languages.py)
+     carries its words in a JSON block, id="kq-text".
+   - The language picker in the header: a search over the 32 languages, and the choice remembered
+     (localStorage kq-lang), which the English pages read before the first paint.
 
    Only transform and opacity move, and under prefers-reduced-motion nothing moves at all: the
    stylesheet then shows the final state of the live screen by itself. */
@@ -14,7 +19,7 @@
   'use strict';
 
   var root = document.documentElement;
-  var lang = root.lang === 'ru' ? 'ru' : 'en';
+  var lang = root.lang || 'en';
   var calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   function each(list, fn) {
@@ -58,39 +63,117 @@
 
   function initTheme() {
     var control = document.querySelector('[data-theme-control]');
-    if (!control) {
+    var toggle = document.querySelector('[data-theme-toggle]');
+    if (!control && !toggle) {
       return;
     }
-    var stored = null;
-    try {
-      stored = window.localStorage.getItem('kq-theme');
-    } catch (e) {
-      stored = null;
+    var system = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    var radios = control ? control.querySelectorAll('input[type="radio"]') : [];
+
+    function stored() {
+      try {
+        var value = window.localStorage.getItem('kq-theme');
+        return value === 'light' || value === 'dark' ? value : 'system';
+      } catch (e) {
+        return 'system';
+      }
     }
-    var current = stored === 'light' || stored === 'dark' ? stored : 'system';
-    each(control.querySelectorAll('input[type="radio"]'), function (input) {
-      input.checked = input.value === current;
-      input.addEventListener('change', function () {
-        if (!input.checked) {
-          return;
-        }
-        if (input.value === 'system') {
-          root.removeAttribute('data-theme');
+
+    var current = stored();
+
+    function dark() {
+      return current === 'dark' || (current === 'system' && !!(system && system.matches));
+    }
+
+    function show() {
+      each(radios, function (input) {
+        input.checked = input.value === current;
+      });
+      if (toggle) {
+        toggle.setAttribute('aria-pressed', dark() ? 'true' : 'false');
+      }
+    }
+
+    function choose(value) {
+      current = value;
+      if (value === 'system') {
+        root.removeAttribute('data-theme');
+      } else {
+        root.setAttribute('data-theme', value);
+      }
+      try {
+        if (value === 'system') {
+          window.localStorage.removeItem('kq-theme');
         } else {
-          root.setAttribute('data-theme', input.value);
+          window.localStorage.setItem('kq-theme', value);
         }
-        try {
-          if (input.value === 'system') {
-            window.localStorage.removeItem('kq-theme');
-          } else {
-            window.localStorage.setItem('kq-theme', input.value);
-          }
-        } catch (e) {
-          /* Storage is off (a private window): the choice holds until the page is left. */
+      } catch (e) {
+        /* Storage is off (a private window): the choice holds until the page is left. */
+      }
+      show();
+    }
+
+    each(radios, function (input) {
+      input.addEventListener('change', function () {
+        if (input.checked) {
+          choose(input.value);
         }
       });
     });
-    control.hidden = false;
+    /* The header's button turns the page to the other side and keeps that choice; the footer can give
+       it back to the system. */
+    if (toggle) {
+      toggle.addEventListener('click', function () {
+        choose(dark() ? 'light' : 'dark');
+      });
+      toggle.hidden = false;
+    }
+    if (system && system.addEventListener) {
+      system.addEventListener('change', show);
+    }
+    show();
+    if (control) {
+      control.hidden = false;
+    }
+  }
+
+  /* ---- header: the surface once the page scrolls, and the menu on a phone ----------------------------- */
+
+  function initHead() {
+    var head = document.querySelector('.site-head.is-over');
+    if (head) {
+      var stuck = false;
+      var check = function () {
+        var now = window.scrollY > 8;
+        if (now !== stuck) {
+          stuck = now;
+          head.classList.toggle('is-stuck', now);
+        }
+      };
+      window.addEventListener('scroll', check, { passive: true });
+      check();
+    }
+    var menu = document.querySelector('[data-head-menu]');
+    if (!menu) {
+      return;
+    }
+    var summary = menu.querySelector('summary');
+    each(menu.querySelectorAll('a'), function (link) {
+      link.addEventListener('click', function () {
+        menu.open = false;
+      });
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && menu.open) {
+        menu.open = false;
+        summary.focus();
+      }
+    });
+    document.addEventListener('click', function (event) {
+      if (menu.open && !menu.contains(event.target)) {
+        menu.open = false;
+      }
+    });
   }
 
   /* ---- download: the visitor's platform first ----------------------------------------------------- */
@@ -125,6 +208,7 @@
     var list = document.querySelector('[data-dl-list]');
     var platform = list ? detectPlatform() : null;
     var row = platform ? list.querySelector('[data-platform="' + platform + '"]') : null;
+    initPicker(list, row);
     if (!row) {
       return null;
     }
@@ -142,12 +226,72 @@
     };
   }
 
+  /* The kit's tiles: one card at a time. The visitor's platform is the first choice, an address with
+     #dl-<platform> (a tile, a link from the first band or from elsewhere) the next, a tap the last. */
+  function initPicker(list, yours) {
+    var tabs = document.querySelectorAll('[data-dl-tab]');
+    if (!list || !tabs.length) {
+      return;
+    }
+    var rows = list.querySelectorAll('[data-platform]');
+
+    function rowOf(key) {
+      return list.querySelector('[data-platform="' + key + '"]');
+    }
+
+    function choose(key) {
+      if (!rowOf(key)) {
+        return false;
+      }
+      each(rows, function (row) {
+        row.hidden = row.getAttribute('data-platform') !== key;
+      });
+      each(tabs, function (tab) {
+        if (tab.getAttribute('data-dl-tab') === key) {
+          tab.setAttribute('aria-current', 'true');
+        } else {
+          tab.removeAttribute('aria-current');
+        }
+      });
+      return true;
+    }
+
+    function fromHash() {
+      var match = /^#dl-([a-z]+)$/.exec(window.location.hash);
+      return !!match && choose(match[1]);
+    }
+
+    each(tabs, function (tab) {
+      tab.addEventListener('click', function (event) {
+        var key = tab.getAttribute('data-dl-tab');
+        if (choose(key)) {
+          event.preventDefault();
+          if (window.history && window.history.replaceState) {
+            window.history.replaceState(null, '', '#dl-' + key);
+          }
+        }
+      });
+    });
+    /* A link to a card hidden a moment ago lands nowhere: once it is shown, bring it into view. */
+    window.addEventListener('hashchange', function () {
+      if (fromHash()) {
+        var match = /^#dl-([a-z]+)$/.exec(window.location.hash);
+        rowOf(match[1]).scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+      }
+    });
+    if (!fromHash()) {
+      choose(yours ? yours.getAttribute('data-platform') : rows[0].getAttribute('data-platform'));
+    }
+  }
+
   function initActions(choice) {
     var bar = document.querySelector('[data-thumb-bar]');
     if (choice) {
       each([document.querySelector('[data-hero-cta]'), bar && bar.querySelector('a')], function (link) {
         if (link && choice.label) {
-          link.textContent = choice.label;
+          /* The first band's button keeps its icon: only its label changes. */
+          var label = link.querySelector('[data-hero-cta-label]') || link;
+          label.textContent = choice.label;
           link.href = choice.href;
         }
       });
@@ -157,16 +301,29 @@
       }
     }
     var download = document.getElementById('download');
+    var heroActions = document.querySelector('.hero-actions');
     if (!bar || !download || !('IntersectionObserver' in window)) {
       return;
     }
-    /* One download button on screen at a time: the bar steps aside while the list is in view. */
-    var observer = new IntersectionObserver(function (entries) {
-      var inView = entries[entries.length - 1].isIntersecting;
+    /* One download button on screen at a time: the bar steps aside while the first band's buttons or the
+       list are in view. */
+    var seen = { hero: !!heroActions, list: false };
+    var tuck = function () {
+      var inView = seen.hero || seen.list;
       bar.classList.toggle('is-tucked', inView);
       bar.inert = inView;
+    };
+    tuck();
+    var observer = new IntersectionObserver(function (entries) {
+      each(entries, function (entry) {
+        seen[entry.target === download ? 'list' : 'hero'] = entry.isIntersecting;
+      });
+      tuck();
     });
     observer.observe(download);
+    if (heroActions) {
+      observer.observe(heroActions);
+    }
   }
 
   /* ---- the live screen: the moment of delivery ---------------------------------------------------- */
@@ -314,6 +471,74 @@
     observer.observe(screen);
   }
 
+  /* ---- the gallery of the Features band: one story at a time -------------------------------------- */
+
+  function initGallery() {
+    var gallery = document.querySelector('[data-gallery]');
+    if (!gallery) {
+      return;
+    }
+    var tabs = gallery.querySelectorAll('[data-story]');
+    var panels = gallery.querySelectorAll('[data-story-panel]');
+    var keys = gallery.querySelector('[data-story-keys]');
+    var current = 0;
+
+    function show(index, focus) {
+      current = (index + panels.length) % panels.length;
+      each(panels, function (panel, i) {
+        panel.classList.toggle('is-current', i === current);
+      });
+      each(tabs, function (tab, i) {
+        tab.setAttribute('aria-pressed', i === current ? 'true' : 'false');
+      });
+      if (focus) {
+        tabs[current].focus();
+      }
+    }
+
+    each(tabs, function (tab, i) {
+      tab.addEventListener('click', function () {
+        show(i, false);
+      });
+    });
+    each(keys.querySelectorAll('[data-step]'), function (button) {
+      button.addEventListener('click', function () {
+        show(current + Number(button.getAttribute('data-step')), false);
+      });
+    });
+    /* The arrow keys step through the stories while a button of the gallery has the focus; on a page read
+       right to left the arrows follow the reading. */
+    gallery.addEventListener('keydown', function (event) {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+        return;
+      }
+      var forward = (event.key === 'ArrowRight') !== (root.dir === 'rtl');
+      show(current + (forward ? 1 : -1), event.target && event.target.hasAttribute('data-story'));
+      event.preventDefault();
+    });
+    /* A swipe across the screen goes to the next or the previous story. */
+    var startX = null;
+    var stories = gallery.querySelector('[data-stories]');
+    stories.addEventListener('touchstart', function (event) {
+      startX = event.touches.length === 1 ? event.touches[0].clientX : null;
+    }, { passive: true });
+    stories.addEventListener('touchend', function (event) {
+      if (startX === null || !event.changedTouches.length) {
+        return;
+      }
+      var dx = event.changedTouches[0].clientX - startX;
+      startX = null;
+      if (Math.abs(dx) > 48) {
+        var forward = (dx < 0) !== (root.dir === 'rtl');
+        show(current + (forward ? 1 : -1), false);
+      }
+    }, { passive: true });
+    gallery.querySelector('[data-story-tabs]').hidden = false;
+    keys.hidden = false;
+    gallery.classList.add('is-live');
+    show(0, false);
+  }
+
   /* ---- the ruler under the example ID ------------------------------------------------------------- */
 
   function initRuler() {
@@ -403,7 +628,56 @@
     }
   };
 
-  var text = TEXT[lang];
+  function fillIn(template, values) {
+    return String(template).replace(/\{(\w+)\}/g, function (all, name) {
+      return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : all;
+    });
+  }
+
+  /* The changelog's words for a generated language, from the page (scripts/build-site-languages.py). */
+  function pageText() {
+    var node = document.getElementById('kq-text');
+    var words = null;
+    try {
+      words = node ? JSON.parse(node.textContent).changelog : null;
+    } catch (e) {
+      words = null;
+    }
+    if (!words) {
+      return null;
+    }
+    var platform = {};
+    for (var name in TEXT.en.platform) {
+      platform[name] = words.platform[name] || TEXT.en.platform[name];
+    }
+    return {
+      page: words.page,
+      months: null,
+      level: words.level,
+      filter: words.filter,
+      filterGroup: words.filterGroup,
+      platform: platform,
+      count: function (total, parts) {
+        return fillIn(parts.length ? words.countParts : words.count, { total: total, parts: parts.join(words.sep) });
+      },
+      part: function (n, level) {
+        return fillIn(words.part, { n: n, level: level });
+      },
+      partLevel: words.partLevel,
+      commits: words.commits,
+      nothing: words.nothing,
+      shown: function (n) {
+        return fillIn(words.shown, { n: n });
+      },
+      failed: words.failed,
+      fallback: words.fallback,
+      generated: function (date) {
+        return fillIn(words.generated, { date: date });
+      }
+    };
+  }
+
+  var text = TEXT[lang] || pageText() || TEXT.en;
 
   /* The release notes are written elsewhere and can carry typography this site does not use:
      dashes, the one-character ellipsis, arrows, the middle dot. They are rewritten in plain
@@ -428,13 +702,30 @@
     if (!parts) {
       return iso || '';
     }
+    if (!text.months) {
+      /* A generated language: the browser writes the date the way that language does. */
+      try {
+        return new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+          .format(new Date(Date.UTC(+parts[1], +parts[2] - 1, +parts[3])));
+      } catch (e) {
+        return parts[0];
+      }
+    }
     return parseInt(parts[3], 10) + '\u00a0' + text.months[parseInt(parts[2], 10) - 1] + '\u00a0' + parts[1];
   }
 
-  function english(node) {
-    if (lang !== 'en') {
+  /* The release notes in the page's language, where they are written in it (scripts/generate-changelog.py
+     writes those files); every other page reads the English ones. */
+  var FEEDS = { ru: '/ru/changelog.json' };
+
+  /* A text field of a release or a change, marked lang="en" when it is still in English: the whole
+     feed is English, or the generator left this one field in English (its "untranslated" list). */
+  function field(data, item, name, node) {
+    var untranslated = item.untranslated || [];
+    if (lang !== 'en' && (data.lang !== lang || untranslated.indexOf(name) !== -1)) {
       node.lang = 'en';
     }
+    node.textContent = plain(item[name]);
     return node;
   }
 
@@ -470,7 +761,7 @@
   }
 
   function loadChangelog() {
-    return fetch('/changelog.json', { cache: 'no-cache' }).then(function (response) {
+    return fetch(FEEDS[lang] || '/changelog.json', { cache: 'no-cache' }).then(function (response) {
       if (!response.ok) {
         throw new Error('HTTP ' + response.status);
       }
@@ -478,7 +769,7 @@
     });
   }
 
-  function renderEntry(change) {
+  function renderEntry(data, change) {
     var item = make('li', 'cl-entry');
     var meta = make('p', 'cl-entry-meta');
     meta.appendChild(make('b', null, text.level[change.severity] || change.severity));
@@ -487,14 +778,14 @@
       meta.appendChild(document.createTextNode(', ' + platforms.join(', ')));
     }
     item.appendChild(meta);
-    item.appendChild(english(make('h3', 'cl-entry-title', plain(change.title))));
+    item.appendChild(field(data, change, 'title', make('h3', 'cl-entry-title')));
     if (change.description) {
-      item.appendChild(english(make('p', 'cl-entry-text', plain(change.description))));
+      item.appendChild(field(data, change, 'description', make('p', 'cl-entry-text')));
     }
     return item;
   }
 
-  function renderRelease(release, filter) {
+  function renderRelease(data, release, filter) {
     var changes = (release.changes || []).slice().sort(byLevel);
     var shown = changes.filter(function (change) {
       return filter === 'all' || change.severity === filter;
@@ -519,17 +810,17 @@
 
     var body = make('div', 'cl-body');
     if (release.title) {
-      body.appendChild(english(make('p', 'cl-title', plain(release.title))));
+      body.appendChild(field(data, release, 'title', make('p', 'cl-title')));
     }
     if (release.summary) {
-      body.appendChild(english(make('p', null, plain(release.summary))));
+      body.appendChild(field(data, release, 'summary', make('p')));
     }
     if (changes.length) {
       body.appendChild(make('p', 'cl-count', countLine(changes)));
     }
     var list = make('ol', 'cl-list');
     each(shown, function (change) {
-      list.appendChild(renderEntry(change));
+      list.appendChild(renderEntry(data, change));
     });
     if (list.children.length) {
       body.appendChild(list);
@@ -565,14 +856,14 @@
       var fragment = document.createDocumentFragment();
       var count = 0;
       each(data.releases || [], function (release) {
-        var node = renderRelease(release, filter);
+        var node = renderRelease(data, release, filter);
         if (node) {
           fragment.appendChild(node);
           count += 1;
         }
       });
       each(data.days || [], function (day) {
-        var node = renderRelease(day, filter);
+        var node = renderRelease(data, day, filter);
         if (node) {
           fragment.appendChild(node);
           count += 1;
@@ -656,7 +947,7 @@
           var item = make('li', 'recent-item');
           var time = make('time', null, formatDate(release.date));
           time.dateTime = release.date || '';
-          var link = english(make('a', 'recent-title', plain(release.title)));
+          var link = field(data, release, 'title', make('a', 'recent-title'));
           link.href = text.page + '#v' + release.version;
           var meta = ['v' + release.version].concat(platformsOf(release.changes || []));
           item.appendChild(time);
@@ -674,9 +965,84 @@
     observer.observe(list.parentNode);
   }
 
+  /* ---- the language picker ---------------------------------------------------------------------- */
+
+  /* The picker is a <details> the script makes better: a search over the names, Escape and a click
+     outside close it, and the language chosen is remembered for the pages that do not name one. */
+  function initLanguages() {
+    var picker = document.querySelector('[data-lang-pick]');
+    if (!picker) {
+      return;
+    }
+    var search = picker.querySelector('[data-lang-search]');
+    var none = picker.querySelector('[data-lang-none]');
+    var items = picker.querySelectorAll('[data-lang-list] li');
+    var summary = picker.querySelector('summary');
+
+    function filter() {
+      var query = (search.value || '').trim().toLowerCase();
+      var shown = 0;
+      each(items, function (item) {
+        var names = (item.firstElementChild.getAttribute('data-names') || '').toLowerCase();
+        var match = !query || names.indexOf(query) !== -1;
+        item.hidden = !match;
+        shown += match ? 1 : 0;
+      });
+      if (none) {
+        none.hidden = shown !== 0;
+      }
+    }
+
+    if (search) {
+      search.hidden = false;
+      search.addEventListener('input', filter);
+      search.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          var first = picker.querySelector('[data-lang-list] li:not([hidden]) [data-lang]');
+          if (first) {
+            event.preventDefault();
+            first.click();
+          }
+        }
+      });
+    }
+    picker.addEventListener('toggle', function () {
+      if (picker.open && search && !window.matchMedia('(pointer: coarse)').matches) {
+        search.focus();
+      }
+      if (!picker.open && search && search.value) {
+        search.value = '';
+        filter();
+      }
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && picker.open) {
+        picker.open = false;
+        summary.focus();
+      }
+    });
+    document.addEventListener('click', function (event) {
+      if (picker.open && !picker.contains(event.target)) {
+        picker.open = false;
+      }
+    });
+    each(picker.querySelectorAll('[data-lang]'), function (link) {
+      link.addEventListener('click', function () {
+        try {
+          window.localStorage.setItem('kq-lang', link.getAttribute('data-lang'));
+        } catch (e) {
+          /* Storage is off: the address the link goes to names the language anyway. */
+        }
+      });
+    });
+  }
+
   initTheme();
+  initHead();
+  initLanguages();
   initActions(initDownloads());
   initAir();
+  initGallery();
   initRuler();
   initRecent();
   initChangelog();

@@ -19,6 +19,12 @@ extern uint32_t (*_tox_file_send)(Tox *tox, uint32_t friend_number, uint32_t kin
 extern NSData *OCTToxFileNameBytes(NSString *fileName);
 
 /**
+ * KHANDAQ (names, docs/NAMES.md §5.1): `length` bytes a peer chose, as text: U+FFFD for every invalid or cut UTF-8
+ * sequence, a NUL kept; "" for no bytes. Never nil.
+ */
+extern NSString *OCTToxStringFromUTF8BytesLossy(const uint8_t *bytes, size_t length);
+
+/**
  * Callbacks
  */
 tox_log_cb logCallback;
@@ -57,6 +63,13 @@ tox_group_private_message_cb groupPrivateMessageCallback;
 @interface OCTTox (Private)
 
 @property (assign, nonatomic) Tox *tox;
+
+/**
+ * KHANDAQ (wave 2, C2): toxcore's drop of the relays that keep stalling (tox_khandaq_drop_stalled_tcp_relays), with
+ * room for `room` keys at `keys`: how many relays it dropped, also more than the room. dropStalledTCPRelays reads the
+ * keys; a test stands in for toxcore here.
+ */
+- (uint32_t)dropStalledTCPRelaysIntoKeys:(uint8_t *)keys room:(uint32_t)room;
 
 - (OCTToxUserStatus)userStatusFromCUserStatus:(TOX_USER_STATUS)cStatus;
 - (OCTToxConnectionStatus)userConnectionStatusFromCUserStatus:(TOX_CONNECTION)cStatus;

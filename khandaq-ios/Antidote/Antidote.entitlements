@@ -4,6 +4,10 @@
 <dict>
 	<key>aps-environment</key>
 	<string>production</string>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:khandaq.org</string>
+	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.org.khandaq.messenger</string>
@@ -11,6 +15,7 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)org.khandaq.messenger</string>
+		<string>$(AppIdentifierPrefix)org.khandaq.messenger.push</string>
 	</array>
 </dict>
 </plist>

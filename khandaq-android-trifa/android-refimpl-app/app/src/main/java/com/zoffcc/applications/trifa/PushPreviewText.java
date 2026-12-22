@@ -9,6 +9,11 @@ final class PushPreviewText
 {
     /** A preview older than this (by its ts) is shown as the fallback text. */
     static final long MAX_AGE_SECONDS = 48L * 60L * 60L;
+    /**
+     * KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md, A call): a call's wake that comes more than this after its ts is a
+     * missed call. It waited in the push service; the 90 s hold the clocks of two devices apart.
+     */
+    static final long CALL_RINGS_SECONDS = 90L;
 
     /** The words, in the language of the device. */
     interface Labels
@@ -21,6 +26,27 @@ final class PushPreviewText
 
         /** "New reaction". */
         String newReaction();
+
+        /** KHANDAQ (task 18, A6): "New file", what a file, a voice message, a video or a photo says at No text. */
+        default String newFile()
+        {
+            return newMessage();
+        }
+
+        /**
+         * KHANDAQ (task 18 R1): "Incoming call", what a call's preview says at every level but Off (DESIGN-spaces.md
+         * 9.2, 9.4). Without words for it, the plain "New message" a call's wake said before.
+         */
+        default String incomingCall()
+        {
+            return newMessage();
+        }
+
+        /** KHANDAQ (NOT-03): "Missed call", a call's wake that came late. Without words for it, "Incoming call". */
+        default String missedCall()
+        {
+            return incomingCall();
+        }
 
         /** The voice message label, its emoji first. */
         String voice();
@@ -56,6 +82,24 @@ final class PushPreviewText
 
         /** Reacted e to your location. */
         String reactionToLocation(String emoji);
+
+        /**
+         * KHANDAQ (owner task 4): a media album, its mark first: "📷 Album: 5 photos", "🎬 Album: 4 videos". Without
+         * words for it, the label of its kind.
+         */
+        default String album(final int count, final int videos)
+        {
+            return (videos >= count) ? video() : photo();
+        }
+
+        /**
+         * KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): the line of a forwarded file, "Forwarded from Amina", and
+         * "Forwarded" for {@code name} "", a line that names nobody.
+         */
+        default String forwardedFrom(final String name)
+        {
+            return name.isEmpty() ? "Forwarded" : "Forwarded from " + name;
+        }
     }
 
     /** Title and body of the notification. */
@@ -85,22 +129,67 @@ final class PushPreviewText
     static Shown select(final PushPreviewPayload p, final String localSenderName, final boolean showContent,
                         final long nowSeconds, final Labels labels)
     {
+        return select(p, localSenderName, null, showContent, nowSeconds, labels);
+    }
+
+    /**
+     * KHANDAQ (docs/NAMES.md §9): the names a contact and a group have on this device come first; the preview's
+     * own {@code n} and {@code g} only for a sender or a group this device does not know, and cleaned (a name by
+     * {@link NameRules#sanitizeIncomingName}, a group's name display-safe). In a group's body the sender is isolated.
+     *
+     * @param localSenderName the name this device knows the sender by (cleaned), or null when it is not at hand
+     * @param localGroupName  the name this device knows the group by (display-safe), or null
+     * @param showContent     the "show message preview" setting
+     */
+    static Shown select(final PushPreviewPayload p, final String localSenderName, final String localGroupName,
+                        final boolean showContent, final long nowSeconds, final Labels labels)
+    {
+        return selectAt(p, localSenderName, localGroupName, NotifyLevel.ofShowText(showContent), nowSeconds, labels);
+    }
+
+    /**
+     * KHANDAQ (task 18, A6; docs/DESIGN-spaces.md 9.2): the same by the level of Notification content. No text names
+     * the sender or the group and says only what came; No sender name says the body under "Khandaq", without the
+     * sender, the group or who it was in the group; Normal as before. Off shows nothing, which the receiver decides
+     * before it asks.
+     *
+     * @param level a level of {@link NotifyLevel}
+     */
+    static Shown selectAt(final PushPreviewPayload p, final String localSenderName, final String localGroupName,
+                          final int level, final long nowSeconds, final Labels labels)
+    {
         if (nowSeconds - p.ts > MAX_AGE_SECONDS)
         {
             return new Shown(labels.appTitle(), labels.newMessage(), false);
         }
-        final String sender = firstNonEmpty(p.senderName, localSenderName);
+        final String sender = firstNonEmpty(NameRules.sanitizeIncomingName(localSenderName),
+                                            NameRules.sanitizeIncomingName(p.senderName));
         final String senderTitle = sender != null ? sender : labels.appTitle();
         final boolean group = p.isGroupEvent();
-        final String title = (group && p.groupName != null) ? p.groupName : senderTitle;
+        final String groupTitle = firstNonEmpty(NameRules.sanitizeDisplayText(localGroupName),
+                                                NameRules.sanitizeDisplayText(p.groupName));
+        final String title = (group && groupTitle != null) ? groupTitle : senderTitle;
         final boolean reaction = PushPreviewPayload.KIND_REACTION.equals(p.kind);
 
-        if (!showContent)
+        if (PushPreviewPayload.KIND_CALL.equals(p.kind))
         {
-            return new Shown(title, reaction ? labels.newReaction() : labels.newMessage(), false);
+            // KHANDAQ (task 18 R1; docs/PUSH_PREVIEWS.md, A call): the call rows of the levels, who calls at No text
+            // and Normal, "Khandaq" at No sender name, and "Incoming call" at each. Off never gets here. One that
+            // came more than 90 s after its ts says "Missed call" (NOT-03).
+            final NotifyLevel.Shown rule = NotifyLevel.shown(level, NotifyLevel.Event.CALL, false);
+            final boolean named = (rule != null) && (rule.title == NotifyLevel.Title.SENDER);
+            final boolean missed = nowSeconds - p.ts > CALL_RINGS_SECONDS;
+            return new Shown(named ? senderTitle : labels.appTitle(),
+                             missed ? labels.missedCall() : labels.incomingCall(), false);
         }
 
-        final String body;
+        if (NotifyLevel.of(level) == NotifyLevel.NO_TEXT)
+        {
+            return new Shown(title, reaction ? labels.newReaction() : (isFile(p.kind) ? labels.newFile()
+                                                                                    : labels.newMessage()), false);
+        }
+
+        String body;
         boolean messageText = false;
         switch (p.kind)
         {
@@ -124,30 +213,73 @@ final class PushPreviewText
                 body = labels.voice();
                 break;
             case PushPreviewPayload.KIND_VIDEO:
-                body = labels.video();
-                break;
             case PushPreviewPayload.KIND_PHOTO:
-                body = labels.photo();
+                if (p.albumId != null)
+                {
+                    // KHANDAQ (owner task 4): an album, its caption on the next line (DESIGN-media-albums.md, 5.6);
+                    // a forwarded album's goes after its line (below).
+                    body = labels.album(p.albumCount, p.albumVideos)
+                           + (((p.albumCaption != null) && (p.forwardName == null)) ? "\n" + p.albumCaption : "");
+                }
+                else
+                {
+                    body = PushPreviewPayload.KIND_VIDEO.equals(p.kind) ? labels.video() : labels.photo();
+                }
                 break;
             case PushPreviewPayload.KIND_FILE:
-                body = p.body != null ? labels.fileNamed(oneLine(p.body)) : labels.file();
+            {
+                // KHANDAQ (docs/NAMES.md §8): the file's name display-safe (one line too). KHANDAQ (inbox #141, complaint
+                // 2, 19.12.2026): as a file that came over Tox is told (HelperMsgNotification.media_label_for_filename), a
+                // voice note by the rule of its name says Voice message, and a name that says nothing (a hash of 32 hex
+                // digits and more, a voice note's own name) the word File: it said "File: cff1995f235303b88c4ef...".
+                final String name = NameRules.sanitizeDisplayText(p.body);
+                if (AutoDownloadPreference.isVoiceNoteName(name))
+                {
+                    body = labels.voice();
+                }
+                else
+                {
+                    body = NameRules.isInternalFileName(name) ? labels.file() : labels.fileNamed(name);
+                }
                 break;
+            }
             default:
                 body = reactionBody(p, labels);
                 break;
         }
+        if ((p.forwardName != null) && isFile(p.kind))
+        {
+            // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): a forwarded file's line under its words, as the app folds
+            // the line into the file's notification: whom it names, then its words, an album's being its ac.
+            final String named = NameRules.sanitizeIncomingName(p.forwardName);
+            final String words = (p.albumId != null) ? p.albumCaption : p.forwardCaption;
+            body = body + "\n" + labels.forwardedFrom(named.isEmpty() ? "" : NameRules.isolate(named))
+                   + ((words != null) ? "\n" + words : "");
+        }
+        if (NotifyLevel.of(level) == NotifyLevel.NO_SENDER)
+        {
+            return new Shown(labels.appTitle(), body, messageText);
+        }
         if (group && sender != null)
         {
             // A group event names its group in the title and who it was in the body (n: + the body).
-            return new Shown(title, sender + ": " + (messageText ? oneLine(body) : body), false);
+            return new Shown(title, NameRules.isolate(sender) + ": " + (messageText ? oneLine(body) : body), false);
         }
         return new Shown(title, body, messageText);
+    }
+
+    /** A file, a voice message, a video or a photo: what No text calls "New file". */
+    private static boolean isFile(final String kind)
+    {
+        return PushPreviewPayload.KIND_FILE.equals(kind) || PushPreviewPayload.KIND_VOICE.equals(kind)
+               || PushPreviewPayload.KIND_VIDEO.equals(kind) || PushPreviewPayload.KIND_PHOTO.equals(kind);
     }
 
     /** The body of a reaction by what is known of the reacted message (the table of the spec). */
     static String reactionBody(final PushPreviewPayload p, final Labels labels)
     {
-        if (p.emoji == null)
+        // KHANDAQ (task 27, docs/DESIGN-emoji.md): a reaction the rules hide says only that there is a new one.
+        if (p.emoji == null || !KhandaqEmojiShown.offered(p.emoji))
         {
             return labels.newReaction();
         }
@@ -159,8 +291,9 @@ final class PushPreviewText
                 {
                     return labels.reactionToLocation(p.emoji);
                 }
-                return p.body != null ? labels.reactionToText(p.emoji, oneLine(p.body))
-                                      : labels.reactionToMessage(p.emoji);
+                final String words = p.body == null ? "" : KhandaqEmojiShown.lineOrNothing(p.body);
+                return !words.isEmpty() ? labels.reactionToText(p.emoji, oneLine(words))
+                                        : labels.reactionToMessage(p.emoji);
             case PushPreviewPayload.KIND_VOICE:
                 return labels.reactionToVoice(p.emoji);
             case PushPreviewPayload.KIND_VIDEO:

@@ -1,0 +1,733 @@
+# Power: little work in the background
+
+The owner's task 10 (30.11.2026), for Android, iOS and the desktop in one wave. This file is the contract of PWR-01
+in [PARITY.md](PARITY.md): what to look for, how to measure it, what may not get worse, and when a platform is done.
+Presence has its own row (PWR-02, task 19A). The state of each client is in the PWR-01 row.
+
+## The complaint and the goal
+
+People say that Khandaq drains the battery, most of all where the system lets it work in the background without
+limits. The goal is the level of WhatsApp and Telegram: in the background, with the screen off and at rest, the app
+spends almost nothing. None of this may cost:
+
+- a message that comes later;
+- a missed call;
+- a lost notification;
+- clients out of step with each other.
+
+The system's limits on background work are not the answer: the app has to spend little with "no restrictions" too.
+
+## What is particular to Khandaq
+
+Khandaq is peer to peer over Tox. No server holds the messages, and being connected is several things at once:
+
+- toxcore: the DHT over UDP, TCP relays, onion, the pings of friends, reconnects;
+- the loops of `tox_iterate` and `toxav_iterate`;
+- in NGC groups, the pings of the peers and their sync.
+
+And besides:
+
+- the push relay (`infra/push/relay`, [PUSH_RELAY.md](PUSH_RELAY.md)) wakes whoever a message or a call is for;
+- on iOS, PushKit and CallKit.
+
+So the main question is how much traffic and how many wake-ups the core makes at rest, and whether it can rest in
+an economy mode in the background and be woken by a push without a message coming later.
+
+## 1. The audit: what to find on each platform (file and line, how often, at what cost)
+
+- **Background services.**
+  - Android: a foreground service, `WakeLock`, `WifiLock`, `AlarmManager`, `JobScheduler` and `WorkManager`, loops
+    of `Handler.postDelayed`, `BroadcastReceiver`.
+  - iOS: the background modes of `Info.plist`, `BGTaskScheduler`, PushKit, background audio,
+    `beginBackgroundTask`.
+  - The desktop: Qt's timers.
+- **The core's loop.**
+  - How often `tox_iterate` runs: at a fixed interval or by `tox_iteration_interval`.
+  - Whether `toxav_iterate` runs with no call.
+  - How many threads, and how they sleep.
+  - Whether anything waits busily.
+- **The core's network at rest:**
+  - UDP, or TCP only;
+  - how many TCP relays are kept;
+  - how often the DHT, friends and groups are pinged;
+  - reconnects on a bad network: a growing delay, or the same attempt again and again;
+  - how many groups and peers (Khandaq Community) there are, and how the traffic grows with them.
+- **Push:**
+  - how and when the app registers;
+  - what it wakes;
+  - what happens after a wake: how long the full mode lasts.
+- **The app's timers and periodic checks:**
+  - reads of the database;
+  - updates of the screen in the background;
+  - watchdogs;
+  - update checks;
+  - animations that go on while the window is hidden or the screen is off.
+- **Media:** downloads, the cache, transcoding, previews, and whether any of it repeats.
+- **The screen:** redrawing in the background and while nothing moves (animation timers, "typing", clocks,
+  indicators).
+- **Resources:**
+  - leaks;
+  - what is not let go after a call: the microphone, the camera, the audio session, codecs, threads;
+  - what is kept once a screen is closed.
+
+## 2. Measurements: before and after, in the same conditions
+
+Only a real phone gives milliampere hours, and the benches use no person's phone. So the proxies that make the
+drain are measured, the same way before and after:
+
+- **the CPU time of the process** (seconds an hour);
+- **wake-ups:**
+  - Android: the wakeups of `dumpsys batterystats`, the alarms fired, the time a wakelock was held;
+  - macOS and the iOS simulator: `idlew` of `top`; where the host is too busy for the package to idle, interrupt
+    wake-ups, context switches and the events of Qt's timers;
+  - Linux: voluntary context switches; Windows: the context switches of the process;
+- **the network:** packets and bytes an hour, in and out apart, UDP and TCP apart;
+- **radio wake-ups** (Android: `mobile_radio_active` and `wifi` in batterystats);
+- **energy**, where the tool estimates it (`top -stats power` on macOS, "Estimated power use" in batterystats).
+
+**Two networks:**
+
+- **A controlled one**, for a fair before and after: a local Tox network on the computer. A DHT bootstrap node of
+  its own on 127.0.0.1 (`DHT_bootstrap` or `tox-bootstrapd`) and a second participant, a headless client or a demo
+  contact built locally, with a fixed number of friends and groups.
+- **The real one**, for a sanity check: the usual Khandaq network, a test profile behaving as the client does.
+
+**Scenarios**, each before and after, 30 minutes at least:
+
+1. In the background, the app not used.
+2. The screen locked; on Android in Doze too (`dumpsys deviceidle force-idle`).
+3. A conversation going on: a script sends N messages a minute to a person and into a group.
+4. An audio call and a video call through a call harness, with no people, no microphone and no camera. After the
+   end, the microphone, the camera and the threads are let go.
+5. Media downloaded and played, with no sound aloud.
+6. A bad network: losses and drops. The Android emulator: `adb emu network delay` and `speed`, the network turned
+   off. A Mac without root: a proxy or a switch in the harness.
+7. A long run: 2 to 3 hours in the background in place of a day, extrapolated. Leaks by the growth of the resident
+   set and of the number of threads and descriptors.
+
+**Fairly:** the builds before and after run interleaved (A B B A) on a quiet host. A window in which the host was
+under load is invalid and is not averaged in; it is run again.
+
+**Delivery is not worse (LAT).** After the change, the delay of a message and of a call's ring is measured with the
+recipient in the background or in Doze: a push wakes it, the message comes. Before and after in one table. The run
+passes when all of this holds, after against before (the thresholds of the Android pass of 01.12.2026):
+
+1. no message lost or delivered twice, before or after;
+2. the median delay of a message's receipt at most 300 ms longer;
+3. the longest at most 1000 ms longer;
+4. no more episodes of a friend seen offline;
+5. no more packets that set up a crypto connection;
+6. every call reaches the app, before and after;
+7. the median delay of a call's signal at most 0.5 s longer;
+8. at most 5 % more onion announce packets (0x80) sent.
+
+## 3. Optimisation (after the audit, agreed first)
+
+The directions expected, to be checked by measuring and not taken on trust:
+
+- The core's loop by `tox_iteration_interval`, with no short fixed sleeps; `toxav_iterate` only during a call.
+- **An economy mode** with the screen off or in the background:
+  - fewer iterations;
+  - TCP only to one or two relays in place of the full UDP DHT, if that really costs the radio less;
+  - groups and Khandaq Community not kept in the full mode.
+  - A push for a message or a call wakes the full mode for as long as the delivery takes, then back.
+  - Where push is not available (no Google Play and the like), the behaviour stays as it is.
+- No wakelock beyond the real work, and each one with a timeout.
+- Reconnects with a growing delay and jitter, and the system's signal that a network came taken into account.
+- No animations, screen timers or reads of the database while the screen is not seen.
+- Media: no second download or transcoding, a cache with a limit.
+- After a call everything is let go.
+
+## 4. The rules of the benches
+
+- No person's phone, no emulator or simulator of someone else, no installed app and no profile of a person.
+- No calls to people; no microphone, no camera, no sound aloud.
+- Test profiles do not write in Khandaq Community and do not join the Khandaq Demo Group.
+- Test builds are debug builds and never go into a release.
+- The report is a table, scenario by metric: before, after, the difference. It says what was measured on an
+  emulator or a simulator and what is left for a real phone.
+- A script that anyone can run on their own phone gives the same numbers (`adb shell dumpsys batterystats`, the
+  Energy Log of Xcode).
+
+## 5. Done
+
+PWR-01 is `yes` on a platform when all of this holds:
+
+1. Its changes are on `master`.
+2. They were measured before and after on that platform by section 2: every scenario run, or the reason it could
+   not be named in the row and in "Not tested". macOS, Windows and Linux are one client, but each is measured, as
+   their systems schedule, sleep and network differently.
+3. Delivery is not worse: LAT passed (section 2).
+
+## 6. Results
+
+### Android: the app open and idle (inbox #87, 16.12.2026)
+
+The question: does the open app spend more at rest since v0.2.111? The answer: no.
+
+**The bench.**
+
+- An emulator with Android 13 (`Khandaq_root_A`, read-only, rooted), its network closed to all but the Mac.
+- On the Mac, the walk's own Tox network, each program in a sandbox that reaches localhost only:
+  - a DHT node with a TCP relay, and four more DHT nodes;
+  - six test contacts, toxcore peers built on the Mac, all of them online with the phone.
+- A fresh test profile with no password, those six contacts and no group, LAN discovery off.
+- Debug builds of v0.2.111 (`087817252`) and of master (`5a6c15a8e`), with the same native library.
+- One emulator window for each build, 24 minutes, the host quiet: load under 6, no swap.
+
+**The scenario.** The chat list open for 10 minutes, with nothing coming and nothing moving on it. Then Home for
+10 minutes: the app in the background, its foreground service on, the screen on.
+
+**What is counted.**
+
+- The CPU time of the process and of each of its threads (`/proc`, `schedstat`).
+- The wakes of the core's loop: the voluntary context switches of the thread `tox_iterate()`, a second.
+- The frames drawn and the package's alarms.
+
+Builds are compared by the wakes, which the code decides. The cost of a wake is not decided by the code alone: for
+v0.2.111 on the same list it came out at 0.45, 1.09 and 1.08 ms in three windows. Two of those windows are not
+valid by section 2 and are not in the table: one was cut short, the other ran on a busy host.
+
+| Build | Phase | CPU of the app in 600 s | % of one core | Loop wakes a second | ms a wake | Frames | Host load, 1 min (start / middle / end) |
+|---|---|---|---|---|---|---|---|
+| v0.2.111 | the list | 12.4 s | 2.07 | 18.4 | 1.08 | 0 | 5.6 / 4.2 / 5.6 |
+| master | the list | 14.0 s | 2.33 | 18.5 | 1.22 | 0 | 5.4 / 3.6 / 3.7 |
+| v0.2.111 | the background | 9.8 s | 1.63 | 3.9 | 4.12 | 0 | 5.5 / 3.3 / 2.5 |
+| master | the background | 9.8 s | 1.64 | 3.9 | 4.19 | 0 | 3.7 / 5.0 / 2.8 |
+
+In every phase the loop's thread spent 96 to 99.5 % of the app's CPU. The package had no alarm.
+
+**What it shows.**
+
+- **No regression since v0.2.111, and no bisection.**
+  - The loop wakes as often in both builds, and the background costs the same.
+  - On the list master spent 12 % more CPU, in one run of each build. That is within the spread of the cost of a
+    wake above.
+- **The economy pace works**: 3.9 wakes a second in the background, as its 250 ms give.
+- **But the CPU follows the pace only in part**: 4.7 times fewer wakes take it down only 1.4 times.
+  - Each build's two phases were fitted to "a cost a wake plus work a second". A wake costs 0.27 to 0.42 ms.
+  - About 15 ms of work a second (1.5 % of a core) comes whatever the pace, and that is nearly all of the
+    background.
+  - So a slower background pace (1000 ms in place of 250) would save about 0.1 % of a core.
+  - The economy pace on the idle list would save about 0.4 to 0.6 %.
+  - The fit assumes that the work a second is the same in both phases. What it is (the DHT, the onion, the pings
+    of friends, the crypto, our Java code) is not known yet: next, a profile of the background (simpleperf).
+
+**What it does not show.**
+
+- It is an emulator on a Mac, not a phone. A battery, heat and the radio are not measured, and an emulator's CPU
+  is not a phone's.
+- The network is a closed one of eleven Tox programs on one host, with six contacts and no group. The real network
+  (Khandaq Community, more relays, the onion over the internet) may cost more or less.
+- The level depends on the bench.
+  - On 15.12.2026 the same two builds spent 0.54 % (v0.2.111) and 0.83 % (master) of a core in the background, in
+    one run each without a count of the wakes.
+  - Those runs used the walk's peers as they were before the Mac's restart. The peers were rebuilt from their
+    sources on 16.12.2026.
+  - Builds are compared on one bench only.
+- The screen off and Doze were not part of this pair. They were measured on 01.12.2026 (PARITY, PWR-01).
+- One run of each build, not A B B A.
+
+### Android: where the background's CPU goes (inbox #87, a profile, 16.12.2026)
+
+The 15 ms of work a second above, taken apart by function.
+
+**The run.**
+
+- The same bench, master (`5a6c15a8e`), a debug build, one emulator window, the host quiet.
+- simpleperf of the NDK r28 on the emulator as root: `cpu-clock` at 1000 Hz with DWARF call graphs, of the app's
+  process. The chat list for 300 s, then Home for 600 s. No sample was lost.
+- Under the profiler the loop's thread spent 21.2 ms a second on the list and 17.2 in the background (22.5 and 16.3
+  without it), and woke 18.7 and 3.9 times a second, as without it.
+
+**The background**, the share of the loop thread's 17.2 ms a second:
+
+| What | Share | ms a second |
+|---|---|---|
+| toxcore, all of `tox_iterate` | 71 % | 12.2 |
+| the onion: our own announces and the answers to them | 29.5 % | 5.1 |
+| net_crypto: the request packets to friends at rest (`send_request_packet`) | 15 % | 2.6 |
+| net_crypto, the rest | 3.4 % | 0.6 |
+| the DHT: pings, get nodes, send nodes | 10.6 % | 1.8 |
+| other packets that came in | 7 % | 1.2 |
+| TCP connections and friend connections (the pings of friends) | 4.6 % | 0.8 |
+| our Java: the keepalive tick (`ConnectionHealthMonitor.tickFriendKeepalives`) | 8.4 % | 1.4 |
+| of it, each friend read from the database at each tick (`FriendList.toList`) | 7 % | 1.2 |
+| our Java at each wake: the sleep, the groups' check, `MaintenanceSchedule`, the bootstrap check | 11 % | 1.9 |
+| stacks not resolved, the garbage collector, JNI | 10 % | 1.7 |
+
+Across these rows, and counted in them already:
+
+- the crypto: about 26 %, 4.5 ms a second (curve25519 for the onion's announces 10 %, encryption 10.7 %, decryption
+  5.8 %);
+- `mlock` and `munlock` of each temporary buffer of a packet's encryption (toxcore's `crypto_malloc`, two of each
+  a packet): 13 %, 2.2 ms a second;
+- the kernel's sending of UDP: 28 %, 4.8 ms a second, about half of it the emulator's virtual Wi-Fi
+  (`mac80211_hwsim`, virtio), which a phone does not have;
+- about 14 to 15 packets a second each way, on the list as in the background.
+
+**The list** (21.2 ms a second): toxcore 13.1 ms a second, as in the background. Our loop's own Java at each wake
+5.5 ms a second, about 0.29 ms a wake. The keepalive tick 1.5 ms a second.
+
+**What is done with it** (the coordinator's decisions, 16.12.2026):
+
+1. The keepalive tick takes the friends and their links from toxcore, which keeps them in memory, and no longer
+   reads the database. Measured before and after in the PWR-01 row.
+2. The economy pace on the idle chat list, never in an open chat, after 1 and with the delay of an incoming text
+   measured. It would save the Java of the wakes, about 0.4 % of a core; toxcore's work stays.
+3. **A known price, kept:** toxcore locks the temporary buffers of its crypto in memory so that keys never go to swap
+   (zram on Android). That costs about 2 ms a second of the background on this bench, and it stays.
+4. The request packets of net_crypto at rest: done in toxcore for every client, see "toxcore: a friend at rest is
+   sent a request every 3 s" below.
+5. **The onion is probably the bench's.** An assumption, not measured on the real network:
+   - On a bench of one DHT node the phone's own connection was nearly always none (the logs of the windows p0 to w5
+     of 16.12.2026).
+   - Then the onion is not announced, and toxcore announces every 3 s (`ANNOUNCE_INTERVAL_NOT_ANNOUNCED`) in place of
+     every 15 s.
+   - On a network where the phone is announced, this row may be up to five times smaller.
+
+### Android: a text wakes the loop, and the economy pace on the idle chat list (inbox #87, 16.12.2026)
+
+Point 2 above, and a wake found on the way.
+
+**What changed.**
+
+- A text that comes from a friend holds the full pace from the tick that reads it (`Wake.MESSAGE`). Before, the
+  Message table's write held it, and that write comes on another thread, a tick later.
+- The economy pace also while the chat list is the only screen of ours that is started. A chat, a call or any other
+  screen of ours brings the full pace back at once and keeps it while it is open; coming back to the list holds it
+  30 s.
+
+**The run.** The same bench, debug builds, two emulator windows with the strict gate:
+
+- le-1: master with the keepalive change, then the economy pace on the list alone installed over it.
+- le-2: master in the background, then both changes.
+- Each phase: 8 texts from the six contacts in turn, 40 s apart on the list and in the background (more than the
+  30 s a text holds), 15 s apart in an open chat with one of them. In le-2's background 4.
+- A text's delay: from the contact's send (the Mac's clock) to the app reading it (logcat, the emulator's clock less
+  its offset, measured over adb to about 15 ms). The receipt: from the send to the receipt at the contact, on the
+  Mac's clock alone.
+
+| Where | Build | Text read: median | mean | at most | Receipt: median | least | most |
+|---|---|---|---|---|---|---|---|
+| the list | master | 31 ms | 28 | 54 | 112 ms | 101 | 176 |
+| the list | the list's pace (le-1) | 106 | 107 | 213 | 345 | 67 | 1067 |
+| the list | both (le-2) | 164 | 146 | 230 | 527 | 165 | 1041 |
+| a chat | master | 26 | 23 | 34 | 116 | 110 | 1070 |
+| a chat | the list's pace (le-1) | 17 | 14 | 26 | 114 | 110 | 963 |
+| a chat | both (le-2) | 10 | 12 | 38 | 57 | 50 | 1068 |
+| the background | master (le-2) | 133 | 134 | 224 | 557 | 331 | 806 |
+| the background | both (le-2) | 20 | 19 | 25 | 335 | 53 | 816 |
+
+**What it shows.**
+
+- On the idle list a text is read about 0.1 s later, at most 0.23 s. An open chat is as before: the loop wakes 18.6
+  times a second there.
+- `Wake.MESSAGE` halves the receipt at the full pace: 57 ms in place of 116 in a chat.
+- **A known price:** at the economy pace the sender's receipt comes after about 0.5 s, up to 1 s, on the idle list
+  as in the background since task 10. toxcore decides it, not our sleep:
+  - the receiver acknowledges with a request packet (`net_crypto.c`, `send_crypto_packets`);
+  - it sends one at once only when it counts more than 4 packets a second (`CRYPTO_PACKET_MIN_RATE`), counted over
+    the time between two iterations;
+  - at the economy pace that time is 250 ms or more, and one packet in 250 ms is 4.0, which is not more than 4;
+  - so the receipt waits for the request that goes once a second (`CRYPTO_SEND_PACKET_INTERVAL`).
+- Receipts of about 1 s come at the full pace too, now and then, before and after (one in nearly every chat phase):
+  the same timer, not the economy pace.
+
+**What it does not show.**
+
+- The emulator and the closed network above; 8 texts a phase (4 in le-2's background).
+- The saving of the idle list itself: each text held the full pace 30 s of every 40.
+- In le-2's background with both changes, after the list and the chat, the four texts were read at once, as at the
+  full pace, though the loop slept at the economy pace between them. Not explained in that window.
+
+**Then a sleep of 200 ms** (the coordinator's decision, 16.12.2026), in the background and on the list:
+
+- One packet in about 205 ms (the sleep and the iteration) counts as 4.9 a second, more than 4, so toxcore sends its
+  request at once. With `Wake.MESSAGE` the next iteration comes at once too, so the receipt goes as soon as the text
+  is read.
+- It costs a fifth more wakes at rest: 5 a second in place of 4, about 0.4 ms of CPU a second by the fit above.
+- It leans on a threshold inside toxcore. If a sleep runs long under load, the receipt is as late as at 250 ms, not
+  later. `IteratePacerTest` keeps the sleep below 250 ms and its message names the reason.
+- A request to the onion takes at most 1.6 s of sleeps on a path of phones in economy mode (was 2 s), under its 4 s.
+
+**The run (le-3).** One emulator window with the strict gate, the same bench, 8 texts a phase, 36 s apart on the list
+and in the background (more than the 30 s a text holds), 15 s apart in a chat:
+
+- both commits with a temporary log of what holds the full pace (not committed): the list, a chat, the chat left
+  (Back, Home, 90 s of that log), then the app started afresh and in the background;
+- master (with `Wake.MESSAGE`, 250 ms) installed over it, started afresh, in the background.
+
+| Where | Build | Text read: median | mean | at most | Receipt: median | least | most |
+|---|---|---|---|---|---|---|---|
+| the list | 200 ms | 114 ms | 109 | 194 | 164 ms | 55 | 236 |
+| a chat | 200 ms | 22 | 21 | 42 | 56 | 53 | 999 |
+| the background | 200 ms | 78 | 93 | 195 | 114 | 58 | 230 |
+| the background | master, 250 ms | 87 | 87 | 206 | 496 | 55 | 739 |
+
+**What it shows.**
+
+- At the economy pace the receipt now goes about 50 ms after the text is read, as at the full pace: on the idle list
+  164 ms in place of 345 and 527 (le-1, le-2), in the background 114 in place of master's 496 in the same window.
+  None of the 16 texts at 200 ms had a receipt over 240 ms; at 250 ms 15 of 32 in these runs went over 500.
+- A text is read as before, at most 0.2 s later.
+- In a chat as before; one receipt of 1 s, the timer above.
+- The log of the pacer (the open point of le-2 above): after the chat the list held the full pace its 30 s, into the
+  background after Home, then the economy pace for the rest of the 90 s, nothing held. In the background each text
+  held the full pace 30 s (`Wake.MESSAGE` and the Message table's write), then the economy pace, all 8 times.
+  Nothing held the full pace longer than its 30 s.
+- So le-2's background was not held either: it woke the loop 14.8 times a second, what 30 s at the full pace and
+  10 s at the economy pace in each 40 s give. Its four quick reads stay unexplained (4 texts); started afresh in
+  le-3, the background read the texts after 3 to 195 ms, as the economy pace does.
+
+**What it does not show.**
+
+- The cost of a fifth more wakes: a text each 36 s held the full pace 30 s of every 36, and the wakes of each phase
+  (16.3 and 16.1 a second) are mostly that hold. One wake a second more at rest is the estimate above, not measured.
+- A phone, a real network, a loaded CPU whose sleeps run long.
+
+### iOS: the pace of the loop (PWR-01, 16.12.2026)
+
+**What the code does** (read on 16.12.2026, before any change of this section):
+
+- `tox_iterate` runs on a timer of the tox queue (`OCTTox.m`, `start`). In front its gap is toxcore's own
+  (`tox_iteration_interval`, 50 ms at rest): about 20 runs a second on any screen, the idle chat list too.
+- In the background with no call and no file it is 200 ms (`kOCTToxIdleIterationIntervalMs`, `IdleIterationPolicy`)
+  until the core reports any event, then toxcore's own until the next wake sets the pace again.
+- The background is short. The app keeps a background task 25 s after it leaves the screen; then iOS suspends it and
+  the loop stops. A push wakes it for up to 25 s, ending 3 s after the sender's message is in. Longer Background
+  Mode, off by default, pushes our own device up to 9 times 21 s apart, about 3 minutes. A background fetch, at most
+  every 47 minutes, gives 5 s.
+- So the system keeps the background cheap, and the app open and idle on the chat list runs the loop at the full
+  pace, as Android did before inbox #87.
+
+**The receipt at the idle pace.**
+
+- toxcore acknowledges a packet at once only when it counts more than 4 packets a second (`CRYPTO_PACKET_MIN_RATE`)
+  over the time between two runs. It checks that rate before it counts the new packet, so the request goes at the run
+  after the one that read the text. On iOS an event of the core sets toxcore's pace in the run that read it, so that
+  next run comes about 50 ms later.
+- The idle gap is 200 ms, and the timer may fire up to a fifth of it late (`OCTToxTimerLeewayNs`): 240 ms at most,
+  10 ms under the 250 ms at which the receipt waits for the request that goes once a second. The test that kept the
+  gap at 250 ms or less keeps it below 250 now and names both reasons, this and the onion.
+- The tox queue also runs the app's synchronous blocks (`performSyncBlockOnToxQueue`), and a run that waits for one
+  comes later than its leeway. In the run below no gap went over 245 ms in either build, so the leeway has no cap.
+
+**Step 2: an event holds toxcore's pace 30 s** (the coordinator's decision, 16.12.2026).
+
+- Before, the first event of the core (any callback but the log) held toxcore's pace until the app set the pace again
+  at the next wake, and setting it forgot the event. Now each event holds it 30 s (`kOCTToxEventHoldMs`, as Android's
+  `HOLD_MS`) on a clock that counts the device's sleep, and the idle pace comes back once the last event is older;
+  setting the pace keeps the hold.
+- In the background this changes little: a wake lasts 25 s at most. What gains is Longer Background Mode, about 3
+  minutes of wakes, and the calm chat list of step 3, where no wake ends the hold.
+- Leaving the idle pace sets the timer again at once (`setTheTimerAgainNow`, as Android's `IterateSleeper.wake`): a
+  call that begins or a screen that opens waits toxcore's gap, not what is left of the idle one.
+
+**Step 3: the idle pace on the calm chat list** (inbox #87, 16.12.2026).
+
+- The list is calm when `ChatListController` (the Air screen of a phone) shows, nothing is presented over it (a
+  sheet, an alert, a call: from the list, one of its parents or the window's root), no chat's screen is shown and the
+  app is not in the background. Then the pace is idle, with no call and no file, as in the background. The PIN lock
+  has a window of its own, and the list under it may go idle. An iPad's list, `PrimaryIpadController`: step 3b.
+- Any other screen, tab, sheet, alert or call is toxcore's pace at once; a call that starts or ends sets the pace again
+  at once. The list becoming calm again, from any of them, from the background or on another manager (a new profile,
+  a restart of the core), holds toxcore's pace 30 s first, as on Android.
+- UIKit does not tell the screen under a sheet or an alert that one came or went, so the list looks once a second
+  while it shows (a timer of the main run loop, stopped in the background). It sets the pace again only when the calm
+  changed, and every 30 s while calm, as a call or a file that ends does not say so.
+- On the calm list the loop wakes 5 times a second in place of 20, and the list looks once a second: the run below,
+  with the receipt by LAT (section 2) and the gaps over 245 ms.
+
+**Step 3b: the iPad's list** (the coordinator's decision, 16.12.2026).
+
+- An iPad shows `PrimaryIpadController` as its list, with a column beside it (Friends at the start, a chat, Settings,
+  the profile); `ChatListController` never starts there. The list is calm the same way, and also only while no chat
+  is open beside it: a person's or a group's screen anywhere in that column's navigation, so a dossier pushed over a
+  chat leaves it open. Friends, Settings or the profile beside the list leave it calm. The same holds, the same look
+  once a second and the same 30 s before the idle pace.
+
+**The run** (inbox #87, 16.12.2026). Two simulator windows, one for each build, the change first:
+
+- An iPhone 17 Pro simulator with iOS 26.5 on the Mac.
+- The walk's own Tox network on the Mac, each program in a sandbox that reaches localhost only: a DHT node with a TCP
+  relay, four more DHT nodes and one test contact, a toxcore peer built on the Mac.
+- A fresh test profile with no password, that contact (added by her Tox ID) and no group; LAN discovery and IPv6 off.
+- Debug builds of master before steps 1 to 3b (`888f6eb0f`) and of the change (`bf796f51e`, merged as `939bd12e6`),
+  with the same local patch, not committed: the DHT nodes from the environment, a UI test that walks the screens,
+  and a temporary log of the loop's runs and of its gaps over 245 ms with the block of the queue that held each.
+- The walk, the same in both: the list quiet 90 s, then 4 texts 40 s apart on it (more than the 30 s a text holds);
+  a chat quiet 45 s, then 3 texts 15 s apart; the Create sheet over the list 45 s; the list again 45 s, 40 s after
+  the sheet; Home, and the background 45 s.
+- Counted: the loop's runs a second and its gaps (that log, each 10 s), the CPU time of the app (`ps`), `idlew` of
+  `top`, and the receipt: from the contact's send to the receipt at the contact, on the Mac's clock alone.
+
+| Phase | Build | Loop runs a second | Gaps over 245 ms | Longest gap | CPU of the app, s a minute | `idlew` a second |
+|---|---|---|---|---|---|---|
+| the list, quiet | master | 20.0 | 0 | 62 ms | 1.00 | 1.6 |
+| the list, quiet | the change | 5.0 | 0 | 236 ms | 0.93 | 1.4 |
+| the list, 4 texts | master | 20.0 | 0 | 72 ms | 1.10 | 1.6 |
+| the list, 4 texts | the change | 15.6 | 0 | 233 ms | 1.28 | 1.7 |
+| a chat, quiet | master | 20.0 | 0 | 60 ms | 1.34 | 1.8 |
+| a chat, quiet | the change | 20.0 | 0 | 60 ms | 1.45 | 2.0 |
+| a chat, 3 texts | master | 20.0 | 0 | 60 ms | 1.38 | 1.9 |
+| a chat, 3 texts | the change | 20.0 | 0 | 81 ms | 1.51 | 2.1 |
+| the sheet over the list | master | 20.0 | 0 | 61 ms | 1.28 | 1.9 |
+| the sheet over the list | the change | 20.0 | 0 | 62 ms | 1.32 | 1.8 |
+| the list again | master | 20.0 | 0 | 59 ms | 1.15 | 1.6 |
+| the list again | the change | 5.0 | 0 | 232 ms | 1.18 | 1.6 |
+| the background | master | 5.0 | 0 | 234 ms | 1.04 | 1.3 |
+| the background | the change | 5.0 | 0 | 232 ms | 1.11 | 1.4 |
+
+| Where | Build | Receipt: median | least | most | Lost |
+|---|---|---|---|---|---|
+| the list | master | 115.5 ms | 109 | 117 | 0 of 4 |
+| the list | the change | 219 | 157 | 277 | 0 of 4 |
+| a chat | master | 113 | 50 | 120 | 0 of 3 |
+| a chat | the change | 114 | 113 | 114 | 0 of 3 |
+
+**What it shows.**
+
+- On the calm list the loop runs 5 times a second in place of 20, quiet and again after a chat and a sheet. On master
+  it ran 20 times a second on the list with nothing coming. A chat, the sheet over the list and the background run
+  as before.
+- With 4 texts the list ran 15.6 times a second: each text held toxcore's pace 30 s of every 40, as step 2 gives
+  (100 s at 20 and 41 s at 5).
+- No gap over 245 ms in any phase of either build, the longest 236 ms: the app's blocks on the tox queue did not hold
+  a run past its leeway.
+- LAT passes (section 2, points 1 to 3). On the calm list the receipt comes about 0.1 s later (the median 104 ms
+  later, the most 160 ms), none lost and none of about 1 s: the idle gap under 250 ms keeps toxcore's request at once.
+  In a chat as before.
+- The CPU does not tell the builds apart here. In a chat and in the background both run the same pace, and the
+  change still spent 3 to 9 % more there: that is the spread between two windows. `idlew` stayed at 1.3 to 2.1 a
+  second in every phase of both builds; on the simulator it does not follow the loop's timer. The list's look once a
+  second is inside those numbers and was not measured apart.
+
+**What it does not show.**
+
+- A phone: no battery, heat or radio, and a simulator's CPU and wakes are the Mac's. On a phone the change saves 15
+  wakes of the loop a second on the calm list; their price in energy is not measured.
+- One window of each build, not A B B A. The host's load was not recorded; the gate passed it by memory, swap and
+  the disk.
+- One contact and no group: a UI test joins no group. A profile's main space joins Khandaq Community by itself, and
+  on iOS every callback of a group (a message, a peer who joins, leaves or renames, a custom packet) holds toxcore's
+  pace 30 s. How much of the time a real list stays at 20 runs a second for that is not known. Android holds it only
+  for a message of a private group, one addressed to us or a reply to ours (`IteratePacer.groupMessageHolds`); so
+  does iOS since step 4, below.
+- The background: the simulator did not suspend the app after 25 s as a phone does, so its row compares the pace only.
+- The delay of reading a text in the app, LAT points 4 to 8, and an iPad.
+
+**Step 4: a group's text holds toxcore's pace only when it is for us** (the coordinator's decision, 16.12.2026).
+
+- Before, every callback of a group held toxcore's pace 30 s, as any event of the core does: a text, a peer who joins,
+  leaves or renames, a topic, a custom packet. A profile's main space joins Khandaq Community by itself, so each of its
+  events brought the calm list back to 20 runs a second for 30 s.
+- Now no callback of a group holds it (`OCTTox.m`). A member's text holds it by Android's rule
+  (`IteratePacer.groupMessageHolds`), case for case: a text of a private group, one addressed to us (a mention of us,
+  or a private text to us in the group) or a reply to ours (the head of its quote has the tail of our key in the
+  group). A blank text holds nothing, as on Android.
+- The rule is the app's (`GroupMessagePace`). The groups' manager asks it for each text after the text's drops (a
+  group being left, our own echo, a blocked member, a notice of a large file hidden or held), with our key, our name
+  and the group's privacy from toxcore (`groupMessageHoldsPace`), and holds the pace when it says so. A group whose
+  privacy toxcore cannot say counts as private, as on Android. A mention is the one a notification reads: by our key,
+  or by our name while toxcore cannot say our key.
+- Any other text of a public group comes at the idle pace on the calm list, read up to about 0.24 s later, and
+  notifies as before: the notifications are not touched. On any other screen the pace is toxcore's anyway.
+
+**Step 4b: the data of a group's file holds toxcore's pace** (16.12.2026).
+
+- The packets of a group's file are custom packets of the group, and they held the pace through their callback until
+  step 4. A file that loads counts as a transfer only when the calm list looks again, every 30 s, so a file that
+  began while the list was calm would have loaded at the idle pace until then.
+- Now each packet of a file (`fileDataCameBlock`: a SINGLE or a BEGIN the rule of the downloads took, a CHUNK or a
+  REQUEST) holds toxcore's pace 30 s, as the data of a group's file that comes holds the full mode on Android
+  (`NgcGroupFileTransfer`). So does each packet of a file of ours that goes, so a file sent from a chat keeps its pace
+  on the calm list.
+- Only those four, since 21.12.2026. Until then any packet of version 1 that reached the file transfer held it too: the
+  history to us alone (`01 01` to `01 04`), which holds nothing on Android either, and every id the app does not know.
+  `01 72` ([DESIGN-online-badge.md](DESIGN-online-badge.md), section 12), which a member who changed that setting sends
+  at every join, would have held it 30 s each time.
+- Android, since 16.12.2026 too: a packet of a group's file that goes holds the full mode 30 s as a friend's file
+  data does (`IteratePacer`, `sinceGroupFileSentMs`); until then only a friend's file that went held it. It brings no
+  burst of 5 ms: those packets go from the transfer's own thread at its own pace (`NgcUploadPace`).
+
+**Step 4: the run** (inbox #87, 16.12.2026). One simulator window for both builds, one after the other, on the stand
+of the run above with the same local patch:
+
+- Master with steps 1 to 3b (`88ae3bf8c`) and the change (`1e5e941f5`, merged as `bdd3f77fe`).
+- The contact makes a public group of her own on the walk's nodes and invites the fresh profile; the UI test takes
+  the invitation from its card. Khandaq Community stays out: the UI test's launch never joins it, and the list showed
+  that one group alone in both builds.
+- On the calm list, the same in both: quiet 30 s; 5 plain texts of hers 10 s apart; quiet 35 s; 2 mentions of us
+  30 s apart; 2 changes of her name in the group 12 s apart.
+
+| Phase | Build | Loop runs a second | Gaps over 245 ms | CPU of the app, s a minute |
+|---|---|---|---|---|
+| the list with the group, quiet | master | 5.0 | 0 | 0.71 |
+| the list with the group, quiet | the change | 5.0 | 1 (253 ms) | 0.73 |
+| 5 plain texts | master | 17.4 | 0 | 1.13 |
+| 5 plain texts | the change | 5.0 | 0 | 1.00 |
+| 35 s after them | master | 15.9 | 0 | 1.00 |
+| 35 s after them | the change | 5.0 | 0 | 0.82 |
+| 2 mentions of us | master | 16.4 | 0 | 1.05 |
+| 2 mentions of us | the change | 16.7 | 0 | 1.04 |
+| 2 changes of her name | master | 20.0 | 0 | 1.36 |
+| 2 changes of her name | the change | 18.2 | 0 | 1.05 |
+
+**What it shows.**
+
+- A plain text of a public group no longer brings the calm list back to toxcore's pace: 5 runs a second through the
+  texts and after them, where master ran 17.4 and 15.9 (30 s from each text, 20 runs a second).
+- A mention of us holds it in both builds (16.4 and 16.7), as Android's rule says.
+- The names began inside the 30 s of the second mention in both builds. In the 10 s after those 30 s master ran 20
+  times a second from the names, the change 5.
+- All 7 texts came in both builds, and the group's row read "mentions of you: 2" in both: the notifications and
+  the counts are as before.
+- One gap over 245 ms in the change, 253 ms on the quiet list before any text: the run before it took 2 ms and no
+  block of the queue held it, so it looks like the simulator's scheduling (an assumption; step 4 does not touch the
+  timer). None in master, none in the change's other 270 s.
+
+**What it does not show.**
+
+- A phone, and Khandaq Community's real traffic: how much of a real day the calm list now spends at 5 runs a second.
+- A private group and a reply to ours: their rule is the tests'. The data of a group's file (step 4b): tests only.
+- One window, each build once, one after the other; the CPU does not tell the builds apart beyond the window's
+  spread (section 6, the run above).
+
+### toxcore: a text acknowledged in the pass that takes it (PWR-01, prompt ack, every client, 16.12.2026)
+
+The receipts of about 1 s at the full pace above.
+
+**Why.** The receiver acknowledges with a request packet (`net_crypto.c`, `send_crypto_packets`):
+
+- below 4 packets a second (`CRYPTO_PACKET_MIN_RATE`) only with the request of every second
+  (`CRYPTO_SEND_PACKET_INTERVAL`);
+- a lone text raises the rate only for the next pass, as the rate is counted after its test, and that pass sends a
+  request only when the last one went more than about 250 ms before, at a pass of 50 ms;
+- so a text that came within that time after a request waited for the next one, up to 1 s. At a pass of 200 ms one
+  packet counts 5 a second, and the next pass sent the request, as above.
+
+**What changed.** A request goes in the pass that takes a lossless packet that moved the start of the receive buffer,
+while the pace is slow; at most one a pass. Nothing changes on the wire. The same text in the desktop's toxcore (and
+both amalgamations), iOS's (`net_crypto.m`) and Android's (`patches/apply_khandaq_net_crypto_ack.py`);
+`scripts/check-net-crypto-rest.py` holds them together, `auto_tests/khandaq_net_crypto_rest_test.c` runs it.
+
+**Who sees it**, by the code:
+
+- Android and iOS show a text to a friend with msgV3 delivered when the msgV3 ack comes (`MainActivity.java` and
+  `OCTSubmanagerChatsImpl.m` ignore toxcore's receipt for such a friend). The receiver sends that ack as soon as it
+  reads the text, and like every data packet it carries toxcore's acknowledgement: their tick did not wait for the
+  timer.
+- The desktop shows its own texts delivered by toxcore's receipt (`Core::onReadReceiptCallback`) and does not read the
+  msgV3 ack. A phone answers its text with that ack as soon as it reads it, which acknowledges it too.
+- So the timer held a receipt only where the receiver answers nothing: a client without msgV3, a text without an id,
+  and the other lossless packets (typing, a file's control, a name). It also held the acknowledgement of the msgV3 ack
+  itself, so the receiver kept that ack in its send array up to 1 s.
+
+**The run (bench a), the Mac, 16.12.2026).** toxcore of the desktop's tree built as before and with the change, a pair
+of processes on loopback for each line through a hub of four DHT nodes (LAN discovery off). The receiver answers
+nothing, so a text is acknowledged by a request alone; 200 texts 3 s apart; the receipt from the send to toxcore's
+receipt at the sender.
+
+| Pass | Build | Receipt: median | 95 % | at most | over 0.5 s |
+|---|---|---|---|---|---|
+| 50 ms | before | 58 ms | 985 | 1062 | 18 of 200 |
+| 50 ms | the prompt ack | 57 | 67 | 115 | 0 |
+| 200 ms | before | 208 | 214 | 415 | 0 |
+| 200 ms | the prompt ack | 207 | 213 | 417 | 0 |
+
+**What it shows.** At the full pace the tail of about 1 s is gone; at the economy pace (200 ms) nothing changes, as
+said above. On iOS the receipt no longer needs the idle gap under 250 ms ("iOS: the pace of the loop" above); the
+onion's reason for that limit stays. **A known price:** at rest at a pass of 200 ms the prompt ack and the request
+the rate sends at the next pass both go for each ping of a friend: 73.2 small datagrams a minute to a friend in place
+of 66.7 (10 minutes).
+
+**Under loss.** The receiver answers each text at once, as the msgV3 ack does; 30 % of the crypto datagrams lost each
+way. On the bench, 4 runs of 300 texts, 1200 a build: the receipt over 1 s for 33.5 % of texts before (86 to 112 a
+run), 35.6 % with the prompt ack (103 to 113); the answer over 1 s for 53.9 % and 51.3 %. Two toxes on fake clocks in
+one process, 3 runs of 1000 texts at a pass of 200 ms: the receipt after 6.4 passes on average before, 5.8 with the
+prompt ack; the answer after 8.1 and 7.8. No change of the link in any run. So no worse under loss, as far as these
+runs tell.
+
+**What it does not show.** A phone, a real network; a file's pace (above 4 packets a second nothing changes).
+
+### toxcore: a friend at rest is sent a request every 3 s (PWR-01, quiet connection, every client, 16.12.2026)
+
+Point 4 of "What is done with it" above, after the prompt ack.
+
+**What changed.** The request of every second (`CRYPTO_SEND_PACKET_INTERVAL`) waits while it has nothing to say:
+
+- the connection is established, nothing is missing on our side and nothing of ours waits for an acknowledgement;
+- the acknowledgement went in two requests (`KHANDAQ_ACK_SENDS`), so one of them lost keeps the peer waiting no longer
+  than before;
+- no lossy packet (a call) went either way within a second: in a call the request goes every second at once;
+- no sign of loss within 60 s (`KHANDAQ_QUIET_AFTER_LOSS`): a gap in what we got, nothing from the peer for 4 s, a
+  packet of ours the peer asks for again;
+- the peer had a packet of ours within 3 s (`KHANDAQ_QUIET_SEND_INTERVAL`): a peer, an old one too, takes our direct
+  UDP for gone after 8 s without one (`UDP_DIRECT_TIMEOUT`).
+
+The 60 s after a sign of loss goes beyond the plan agreed (the acknowledgement sent twice, at most 3 s): on a path that
+loses 30 %, two quiet requests lost in a row would leave the peer 9 s without a packet of ours. Nothing changes on the
+wire. The same text in every copy, as the prompt ack (`patches/apply_khandaq_net_crypto_quiet.py` on Android, after
+it).
+
+**The run (bench a), the Mac, 16.12.2026).** As above; each process also counts the crypto data datagrams it sends,
+those lost on the way too (what a radio sends), loses the share given of them, and logs every change of the friend's
+link. Each pair: the rest (counted after its first 120 s), a call of 60 s (a lossy packet of 100 bytes each pass, both
+ways), 70 s, then texts 3 s apart that the other side answers at once, as the msgV3 ack does. A pass of 200 ms unless
+said; old is the toxcore before these two changes, new has both.
+
+| Pair | Path, loss | Rest | Small datagrams a minute, each side | Longest silence | Link changes |
+|---|---|---|---|---|---|
+| old and old | UDP | 30 min | 66.7, 66.7 | 1.2 s | 0 |
+| new and new | UDP | 30 min | 33.4, 33.4 | 3.2 s | 0 |
+| new and old | UDP | 30 min | 33.4 (new), 66.7 (old) | 3.1 s | 0 |
+| old and new | UDP | 30 min | 66.7 (old), 33.4 (new) | 3.2 s | 0 |
+| the prompt ack alone | UDP | 10 min | 73.2, 73.2 | 1.1 s | 0 |
+| old, a pass of 50 ms | UDP | 10 min | 66.5, 66.5 | 1.2 s | 0 |
+| new, a pass of 50 ms | UDP | 10 min | 33.2, 33.4 | 3.1 s | 0 |
+| old | UDP, 10 % lost | 10 min | 67.0, 67.2 | 1.1 s | 0 |
+| new | UDP, 10 % lost | 10 min | 61.4, 67.8 | 3.1 s | 0 |
+| old | UDP, 30 % lost | 10 min | 70.5, 70.8 | 1.1 s | 0 |
+| new | UDP, 30 % lost | 10 min | 76.8, 76.4 | 1.2 s | 0 |
+| old | a TCP relay only | 10 min | 4374, 4373 sends to the relay | | 0 |
+| new | a TCP relay only | 10 min | 4041, 4037 sends to the relay | | 0 |
+
+Texts under loss, the other side answering at once (300 texts a run):
+
+| Path, loss | Build | Runs | Receipt over 1 s | Answer over 1 s | Link changes |
+|---|---|---|---|---|---|
+| UDP, 10 % | old | 1 | 23 of 300 | 37 of 300 | 0 |
+| UDP, 10 % | new | 1 | 25 of 300 | 35 of 300 | 0 |
+| UDP, 30 % | old | 4 | 33.5 % (86 to 112 a run) | 53.9 % | 0 |
+| UDP, 30 % | the prompt ack alone | 4 | 35.6 % (103 to 113) | 51.3 % | 0 |
+| UDP, 30 % | new | 4 | 38.6 % (99 to 132) | 53.2 % | 0 |
+
+On fake clocks (two toxes in one process, 1000 texts a run, a pass of 200 ms), the receipt and the answer after so
+many passes on average:
+
+| Loss | Old | The prompt ack alone | New |
+|---|---|---|---|
+| 10 % (2 runs) | 3.24, 3.74 | 3.07, 3.75 | 3.00, 3.67 |
+| 30 % (3 runs) | 6.38, 8.11 | 5.77, 7.77 | 5.92, 8.02 |
+
+**What it shows.**
+
+- At rest a new client sends a friend half the small datagrams it sent: 33 a minute in place of 67, at 200 ms as at
+  50 ms. A new client beside an old one saves on its side, and the old one sends as before.
+- Old and new together, either way: 30 minutes at rest without a change of the link; the longest silence 3.2 s, under
+  the peer's 8 s.
+- Through a TCP relay alone: no change of the link. Of the sends to the relay the quiet connection saves about 330 in
+  10 minutes of 4370; the onion and the relay's pings, which go through it too, are most of them.
+- In a call each side sends its request every second (at most 1.06 s apart), the first at most 1.02 s after the call
+  starts.
+- Under loss the quiet connection stands aside: at 10 % one side kept part of the saving, at 30 % none, and the
+  requests the prompt ack sends for the resends cost 9 % more than before. No change of the link in any of them.
+- Texts under loss: the answer, what a phone's tick waits for, as before. The receipt over 1 s at 30 % for 38.6 % of
+  texts in place of 33.5 % on the bench, sooner than before on fake clocks. Under loss new runs as the prompt ack
+  alone, as long as a sign of loss came within 60 s, and at 30 % one comes every few seconds; so the gap between
+  those two rows is taken for the bench's spread (from 99 to 132 a run). An assumption, not proven by these runs.
+
+**What it does not show.** A phone's radio and battery (the datagrams are what a radio would send, the energy is not
+measured); a real network, a NAT; more than one friend (the saving is per friend); the economy pace's own wakes, which
+stay.

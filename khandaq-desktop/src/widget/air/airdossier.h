@@ -19,31 +19,23 @@
 
 #pragma once
 
+#include "src/model/air/airautodeletepeople.h"
 #include "src/model/air/airconversation.h"
 #include "src/widget/air/airpanels.h"
 
 #include <QLocale>
 #include <QPixmap>
+#include <QTimer>
 #include <QVector>
 #include <QWidget>
 
+class AirAttachmentsPanel;
 class AirButton;
-class AirDayStrip;
 class AirPathPicture;
-class AirSwitch;
 class AirTile;
 class QBoxLayout;
 class QLabel;
 class QVBoxLayout;
-
-/** A file of the conversation, for the "Files" section. */
-struct AirDossierFile
-{
-    QString name;
-    /** Where the file is on this computer; empty while it is not here. */
-    QString path;
-    qint64 size = 0;
-};
 
 /** Everything the dossier says about one person. */
 struct AirDossierInfo
@@ -54,23 +46,53 @@ struct AirDossierInfo
     QPixmap photo;
     /** The 64 hexadecimal characters of the public key. */
     QString publicKey;
+    /**
+     * KHANDAQ (29.11.2026): their whole ID, 76 hexadecimal characters, once it is known, which Copy
+     * puts then; empty while only the key is (DESIGN-contact-ids.md §2).
+     */
+    QString address;
     Air::LinkState link = Air::LinkState::None;
-    Air::DayStrip strip;
-    bool liveNow = false;
-    bool hasBest = false;
-    int bestFrom = 0;
-    int bestTo = 0;
-    bool muted = false;
+    /**
+     * KHANDAQ (UX-1, 03.12.2026): the state of our own node. While it is not online
+     * (Air::nodeOnline) nothing of the person's presence is known: the dossier shows no link
+     * (head-and-field, "Our own node is off or connecting").
+     */
+    Air::NetworkState network = Air::NetworkState::Direct;
+    /**
+     * KHANDAQ (10.12.2026, docs/SOUNDS.md rule 11): the chat's muted_until and its own sound, which
+     * the line under Mute notifications says (AirMuteMenu::stateText): "Muted until 18:30" as the
+     * phones' dossiers do.
+     */
+    qint64 mutedUntil = 0;
+    QString chatSound;
+    /**
+     * KHANDAQ (task 19C, CNT-12): our messages that have not reached the person yet, waiting or
+     * failed (the tray), which Clear history takes too; its question says how many.
+     */
+    int waiting = 0;
     /** The date the key was verified on, as the interface writes dates; empty while it is not. */
     QString verifiedDate;
-    QVector<AirDossierFile> files;
+    /**
+     * KHANDAQ (task 16, stage 3, part 2): the value of the row Wallpaper, the chat's own wallpaper by
+     * the names of the row of Appearance, or Same as all chats (AirWallpaperPage::chatValueOf).
+     */
+    QString wallpaper;
+    /**
+     * KHANDAQ (task 31, docs/AUTO-DELETE.md section 9, rule 1): the chat's timer of auto-delete in
+     * seconds (0, off), what the person is told under its row while our change is not confirmed
+     * (section 11, rule 3), and when, in ms since 1970, `waiting` turns to `unsupported` (0, never).
+     */
+    qint64 autoDelete = 0;
+    Air::AutoDelete::Notice autoDeleteNotice = Air::AutoDelete::Notice::None;
+    qint64 autoDeleteNoticeTurnsAtMs = 0;
     /** The language of the interface, for sizes and what a screen reader says. */
     QLocale locale;
 };
 
 /**
  * The dossier of a person (screen 10): a fold panel over the conversation column with its sections
- * in two columns.
+ * in two columns. KHANDAQ (task 19A, 03.12.2026): Link is the one place of how the person is
+ * reached; no Last 24 hours, and the key shows once, under Key, which the key check points to.
  */
 class AirDossier : public AirFoldPanel
 {
@@ -80,16 +102,37 @@ public:
     ~AirDossier() override;
 
     void setInfo(const AirDossierInfo& info);
+    /**
+     * KHANDAQ (parity MSG-14, 02.12.2026): the panel the "Attachments" button of the "Files"
+     * section opens over the dossier, as on iOS; the chat tells it where its files come from.
+     */
+    AirAttachmentsPanel* attachments() const;
+    /**
+     * KHANDAQ (task 19C, CNT-12): what the question of Clear history says: the messages go from this
+     * device only, and, when waiting is more than none, that many messages not sent yet will not
+     * be sent.
+     */
+    static QString clearHistoryMessage(int waiting);
 
 signals:
     void renameRequested();
-    void muteChanged(bool muted);
+    /**
+     * KHANDAQ (task 19C, CNT-14): Mute notifications was clicked; the chat opens its menu, the one of
+     * the list and of the bell (AirMuteMenu), at globalPos.
+     */
+    void notificationsMenuRequested(const QPoint& globalPos);
+    /** KHANDAQ (task 31): Auto-delete messages was clicked; the chat opens its choices at globalPos. */
+    void autoDeleteMenuRequested(const QPoint& globalPos);
     void verifiedChanged(bool verified);
+    /** KHANDAQ (task 19C, CNT-12): Clear history was confirmed; the dossier is closing. */
+    void clearHistoryRequested();
+    /** KHANDAQ (task 16, stage 3, part 2): Wallpaper was clicked; the dossier is closing. */
+    void wallpaperRequested();
     /** Remove was confirmed: the contact and the conversation go from this device. */
     void removeRequested();
     /** Block was confirmed: the key goes on the block list, then the contact is removed. */
     void blockRequested();
-    /** A file of the "Files" section was clicked; it is opened as from the file list. */
+    /** A file of Attachments was opened; it is opened as from the transcript. */
     void fileOpenRequested(const QString& path);
 
 protected:
@@ -101,7 +144,10 @@ private:
     void retranslate();
     void restyle();
     void showQr();
-    void refreshFiles();
+    /** KHANDAQ (10.12.2026): the line under Mute notifications, as things stand now. */
+    void showMuteState();
+    /** KHANDAQ (task 31): the value of Auto-delete messages and the notice under it. */
+    void showAutoDelete();
 
     AirDossierInfo info;
     QBoxLayout* columns = nullptr;
@@ -115,34 +161,43 @@ private:
     AirPathPicture* path = nullptr;
     QLabel* linkText = nullptr;
 
-    QLabel* dayTitle = nullptr;
-    AirDayStrip* strip = nullptr;
-    QWidget* axis = nullptr;
-    QLabel* bestText = nullptr;
-    QLabel* dayNote = nullptr;
-
     QLabel* notifyTitle = nullptr;
     QLabel* noWake = nullptr;
-    QLabel* muteLabel = nullptr;
-    AirSwitch* muteSwitch = nullptr;
+    AirButton* muteButton = nullptr;
     QLabel* mutedNote = nullptr;
+    /** The line says it again when a mute for a time ends, for which nothing else runs. */
+    QTimer muteEnds;
+
+    QLabel* autoDeleteTitle = nullptr;
+    AirButton* autoDeleteButton = nullptr;
+    QLabel* autoDeleteNote = nullptr;
+    /** The notice says unsupported once waiting ran out, for which nothing else runs. */
+    QTimer autoDeleteTurns;
+
+    QLabel* wallpaperTitle = nullptr;
+    AirButton* wallpaperButton = nullptr;
 
     QLabel* verifyTitle = nullptr;
     QLabel* verifyText = nullptr;
     AirButton* verifyButton = nullptr;
     QWidget* verifyBox = nullptr;
     QLabel* verifyMessage = nullptr;
-    QLabel* verifyKey = nullptr;
     AirButton* matchButton = nullptr;
 
     QLabel* keyTitle = nullptr;
     QLabel* keyText = nullptr;
     AirButton* copyButton = nullptr;
     AirButton* qrButton = nullptr;
+    /** KHANDAQ (29.11.2026): under Copy key, while their whole ID is not known. */
+    QLabel* idLaterNote = nullptr;
+    /** Copy says what it copied for a moment: a new info leaves that be. */
+    bool copiedShown = false;
+    void showCopyText();
 
-    QWidget* filesSection = nullptr;
     QLabel* filesTitle = nullptr;
-    QVBoxLayout* filesList = nullptr;
+    AirButton* attachmentsButton = nullptr;
+    AirAttachmentsPanel* attachmentsPanel = nullptr;
+    AirButton* clearButton = nullptr;
 
     AirButton* blockButton = nullptr;
     AirButton* removeButton = nullptr;

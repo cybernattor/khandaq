@@ -22,13 +22,11 @@ package com.zoffcc.applications.trifa;
 import org.khandaq.messenger.R;
 
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.util.Log;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageButton;
@@ -36,12 +34,9 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.bumptech.glide.Priority;
-import com.bumptech.glide.load.MultiTransformation;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.bitmap.FitCenter;
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
-import com.luseen.autolinklibrary.AutoLinkMode;
 import com.luseen.autolinklibrary.EmojiTextViewLinks;
 import com.mikepenz.fontawesome_typeface_library.FontAwesome;
 import com.mikepenz.google_material_typeface_library.GoogleMaterial;
@@ -51,7 +46,6 @@ import com.zoffcc.applications.sorm.Message;
 
 import java.net.URLConnection;
 
-import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.recyclerview.widget.RecyclerView;
@@ -59,6 +53,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.format_speed;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.get_filetransfer_filenum_from_id;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.bindOutgoingCompactAudioUi;
+import static com.zoffcc.applications.trifa.HelperFiletransfer.bindOutgoingCompactMediaUi;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.isAudioMessage;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.outgoingFileDisplayLabel;
 import static com.zoffcc.applications.trifa.HelperFiletransfer.remove_ft_from_cache;
@@ -181,8 +176,7 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
         // --------- message date header (show only if different from previous message) ---------
 
 
-        textView.addAutoLinkMode(AutoLinkMode.MODE_URL, AutoLinkMode.MODE_EMAIL, AutoLinkMode.MODE_HASHTAG,
-                                 AutoLinkMode.MODE_MENTION);
+        textView.addAutoLinkMode(ChatLinkModes.fileName());
 
         resetOutgoingFtAudioPlayer(ft_audio_player);
 
@@ -209,6 +203,19 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
             bindOutgoingCompactAudioUi(context, message, textView, imageView, ft_preview_container, ft_preview_image,
                                        ft_buttons_container, ft_progressbar, ft_audio_player, button_ok, button_cancel,
                                        true, percent, true);
+            setup_cancel_button(message);
+            HelperGeneric.set_avatar_img_height_in_chat(img_avatar);
+            ChatTransferProgressHelper.applyDirect(context, itemView, message, true);
+            return;
+        }
+
+        // KHANDAQ (inbox #34): our photo or video stays its own picture while it goes, as before it went, once it
+        // has gone and in a group. Only a photo had its picture here: a video turned into the paperclip on the
+        // still plate with the bar under it, which read as the video loading on the phone that sends it.
+        if (bindOutgoingCompactMediaUi(context, itemView, message, textView, imageView, ft_preview_container,
+                                       ft_preview_image, ft_buttons_container, ft_progressbar, ft_audio_player,
+                                       button_ok, button_cancel, true))
+        {
             setup_cancel_button(message);
             HelperGeneric.set_avatar_img_height_in_chat(img_avatar);
             ChatTransferProgressHelper.applyDirect(context, itemView, message, true);
@@ -243,7 +250,8 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
                 mimeType = URLConnection.guessContentTypeFromName(message.filename_fullpath.toLowerCase());
             }
 
-            if (mimeType.startsWith("image/"))
+            // Nothing for a name whose type nobody knows.
+            if ((mimeType != null) && mimeType.startsWith("image/"))
             {
                 is_image = true;
             }
@@ -260,54 +268,47 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
         {
             ft_preview_image.setImageDrawable(null); // KHANDAQ (redesign, stage 3b): the still plate, no spinner
 
-            ft_preview_image.setOnTouchListener(new View.OnTouchListener()
-            {
-                @Override
-                public boolean onTouch(View v, MotionEvent event)
+            // KHANDAQ (accessibility A-02, docs/MEDIA-BOX.md section 7): a tap opens it, by every way in; a long press
+            // selects its message, as on every other picture. It opened on any lifted finger, a long press too.
+            final Runnable open = () -> {
+                final Context at = ft_preview_image.getContext();
+                try
                 {
-                    if (event.getAction() == MotionEvent.ACTION_UP)
+                    if (message.storage_frame_work)
                     {
-                        try
-                        {
-                            if (message.storage_frame_work)
-                            {
-                                Uri uri = Uri.parse(message.filename_fullpath);
-                                DocumentFile documentFile = DocumentFile.fromSingleUri(context, uri);
-                                String fileName = documentFile.getName();
+                        Uri uri = Uri.parse(message.filename_fullpath);
+                        DocumentFile documentFile = DocumentFile.fromSingleUri(context, uri);
+                        String fileName = documentFile.getName();
 
-                                Intent intent = new Intent(v.getContext(), ImageviewerActivity_SD.class);
-                                intent.putExtra("image_filename", uri.toString());
-                                intent.putExtra("storage_frame_work", "1");
-                                v.getContext().startActivity(intent);
-                            }
-                            else
-                            {
-                                Intent intent = new Intent(v.getContext(), ImageviewerActivity_SD.class);
-                                intent.putExtra("image_filename", message.filename_fullpath);
-                                v.getContext().startActivity(intent);
-                            }
-                        }
-                        catch (Exception e)
-                        {
-                            e.printStackTrace();
-                            Log.i(TAG, "open_attachment_intent:EE:" + e.getMessage());
-                        }
+                        Intent intent = new Intent(at, ImageviewerActivity_SD.class);
+                        intent.putExtra("image_filename", uri.toString());
+                        intent.putExtra("storage_frame_work", "1");
+                        ChatMediaHelper.putMessage(intent, message.id, false);
+                        at.startActivity(intent);
                     }
                     else
                     {
+                        Intent intent = new Intent(at, ImageviewerActivity_SD.class);
+                        intent.putExtra("image_filename", message.filename_fullpath);
+                        ChatMediaHelper.putMessage(intent, message.id, false);
+                        at.startActivity(intent);
                     }
-                    return true;
                 }
-            });
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                    Log.i(TAG, "open_attachment_intent:EE:" + e.getMessage());
+                }
+            };
+            MediaTap.set(ft_preview_image, ChatMediaHelper.gestureMediaOpenTouchListener(context, open,
+                    itemView.findViewById(R.id.layout_message_container)), context.getString(R.string.media_label_photo));
 
             if (message.storage_frame_work)
             {
                 try
                 {
-                    // KHANDAQ (Figma): rounded photo bubble (FitCenter + RoundedCorners combined).
-                    final RequestOptions glide_options = new RequestOptions().transform(
-                            new MultiTransformation<>(new FitCenter(),
-                                    new RoundedCorners(ChatBubbleUiHelper.media_corner_radius_px(context))));
+                    // KHANDAQ (Figma): the whole photo (FitCenter); its bubble cuts it (#102).
+                    final RequestOptions glide_options = new RequestOptions().transform(new FitCenter());
 
                     GlideApp.
                             with(context).
@@ -316,7 +317,6 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
                             diskCacheStrategy(DiskCacheStrategy.RESOURCE).
                             skipMemoryCache(false).
                             priority(Priority.LOW).
-                            placeholder(R.drawable.air_file_photo_ground).
                             into(ft_preview_image);
                 }
                 catch (Exception e)
@@ -329,10 +329,8 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
                 java.io.File f2 = new java.io.File(message2.filename_fullpath);
                 try
                 {
-                    // KHANDAQ (Figma): rounded photo bubble (FitCenter + RoundedCorners combined).
-                    final RequestOptions glide_options = new RequestOptions().transform(
-                            new MultiTransformation<>(new FitCenter(),
-                                    new RoundedCorners(ChatBubbleUiHelper.media_corner_radius_px(context))));
+                    // KHANDAQ (Figma): the whole photo (FitCenter); its bubble cuts it (#102).
+                    final RequestOptions glide_options = new RequestOptions().transform(new FitCenter());
 
                     GlideApp.
                             with(context).
@@ -341,7 +339,6 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
                             diskCacheStrategy(DiskCacheStrategy.RESOURCE).
                             skipMemoryCache(false).
                             priority(Priority.LOW).
-                            placeholder(R.drawable.air_file_photo_ground).
                             into(ft_preview_image);
                 }
                 catch (Exception e)
@@ -364,7 +361,6 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
                     diskCacheStrategy(DiskCacheStrategy.NONE).
                     skipMemoryCache(false).
                     priority(Priority.LOW).
-                    placeholder(R.drawable.air_file_photo_ground).
                     into(ft_preview_image);
         }
 
@@ -374,63 +370,10 @@ public class MessageListHolder_file_outgoing_state_resume extends RecyclerView.V
 
     private void setup_cancel_button(final Message message)
     {
-        button_cancel.setOnTouchListener(new View.OnTouchListener()
-        {
-            @Override
-            public boolean onTouch(View v, MotionEvent event)
-            {
-                if (event.getAction() == MotionEvent.ACTION_DOWN)
-                {
-                    AlertDialog.Builder builder = new AlertDialog.Builder(v.getContext());
-                    builder.setTitle(
-                            v.getContext().getString(R.string.MessageListHolder_file_outgoing_cancel_ft_title));
-                    builder.setMessage(
-                            v.getContext().getString(R.string.MessageListHolder_file_outgoing_cancel_ft_message));
-
-                    builder.setNegativeButton(v.getContext().getString(R.string.MainActivity_no_button), null);
-                    builder.setPositiveButton(v.getContext().getString(R.string.MainActivity_yes_button),
-                                              new DialogInterface.OnClickListener()
-                                              {
-                                                  @Override
-                                                  public void onClick(DialogInterface dialog, int which)
-                                                  {
-                                                      cancel_outgoing_filetransfer(message);
-                                                  }
-                                              });
-
-                    AlertDialog dialog = builder.create();
-                    dialog.show();
-                }
-                return true;
-            }
-        });
-    }
-
-    private void cancel_outgoing_filetransfer(final Message message)
-    {
-        try
-        {
-            // cancel FT
-            Log.i(TAG, "button_cancel:OnTouch:001");
-            tox_file_control(tox_friend_by_public_key__wrapper(message.tox_friendpubkey),
-                             get_filetransfer_filenum_from_id(message.filetransfer_id),
-                             TOX_FILE_CONTROL_CANCEL.value);
-            set_filetransfer_state_from_id(message.filetransfer_id, TOX_FILE_CONTROL_CANCEL.value);
-            set_message_state_from_id(message.id, TOX_FILE_CONTROL_CANCEL.value);
-
-            // TODO: cleanup duplicated outgoing files from provider here ************
-            remove_ft_from_cache(message);
-
-            button_ok.setVisibility(View.GONE);
-            button_cancel.setVisibility(View.GONE);
-            ft_progressbar.setVisibility(View.GONE);
-
-            // update message view
-            update_single_message_from_messge_id(message.id, true);
-        }
-        catch (Exception e)
-        {
-        }
+        // KHANDAQ (X-8, docs/MESSAGE-MENU.md): the cross cancels as the file entry's Cancel does, with no
+        // question, as on iOS and the desktop; TRIfA's yes/no dialog took the touch before the design's click.
+        button_cancel.setOnClickListener(
+                v -> ChatTransferProgressHelper.directCallbacks(context, itemView, message, true).onCancel());
     }
 
     @Override

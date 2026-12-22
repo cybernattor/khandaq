@@ -7,7 +7,6 @@
     <string name="air_new_contact">Новый контакт</string>
     <string name="air_you">Вы</string>
     <string name="air_you_hint">Открывает ваш профиль</string>
-    <string name="air_you_share">Поделиться ID</string>
     <string name="air_you_copy">Копировать ID</string>
     <string name="air_you_copied">ID скопирован</string>
     <string name="air_you_qr">QR-код вашего ID</string>
@@ -17,16 +16,19 @@
     <string name="air_you_name">Имя</string>
     <string name="air_you_name_placeholder">Ваше имя</string>
     <string name="air_you_status">Статус</string>
+    <!-- KHANDAQ (task 19C, CNT-11): My profile, Status: your status for your contacts. -->
+    <string name="air_you_own_status">Статус</string>
+    <string name="air_you_own_status_online">В сети</string>
+    <string name="air_you_own_status_away">Отошёл</string>
+    <string name="air_you_own_status_busy">Занят</string>
     <string name="air_you_status_placeholder">Строка, которую видят контакты</string>
     <string name="air_you_details">Подробности</string>
+    <string name="air_you_presence_online">В сети</string>
+    <string name="air_you_presence_offline">Не в сети</string>
+    <string name="air_you_connection">Связь</string>
     <string name="air_you_part_key">Ключ</string>
     <string name="air_you_part_antispam">Антиспам</string>
     <string name="air_you_part_check">Проверка</string>
-    <string name="air_you_antispam">Сменить антиспам</string>
-    <string name="air_you_antispam_title">Сменить антиспам?</string>
-    <string name="air_you_antispam_message">Старый ID перестанет принимать новые запросы. Контакты останутся, ID и QR-код сменятся.</string>
-    <string name="air_you_antispam_action">Сменить</string>
-    <string name="air_you_antispam_done">Антиспам сменён: делитесь новым ID</string>
     <string name="air_you_security">Пароль и PIN-код</string>
     <string name="air_you_logout">Выйти</string>
     <string name="air_you_logout_title">Выйти из профиля?</string>
@@ -39,29 +41,57 @@
     <string name="air_you_photo_remove">Убрать фото</string>
     <string name="air_you_logout_message_no_password">Профиль остаётся на этом устройстве. Пароля у него нет, поэтому войти в него снова может любой, кто откроет приложение на этом телефоне.</string>
     <string name="air_you_saved">Сохранено</string>
+    <!-- KHANDAQ (task 20, docs/DESIGN-my-profile.md section 6): My profile. -->
+    <string name="air_you_page_title">Мой профиль</string>
+    <string name="air_you_qr_title">Мой QR-код</string>
+    <string name="air_you_qr_scan">Отсканируйте, чтобы добавить меня</string>
+    <string name="air_you_qr_bigger">Увеличить</string>
+    <string name="air_you_qr_opens">Открывает код во весь экран</string>
+    <string name="air_you_more">Ещё</string>
+    <string name="air_you_edit_name">Изменить имя</string>
+    <string name="air_you_edit_status">Изменить статус</string>
+    <string name="air_you_change_photo">Изменить фото</string>
+    <string name="air_you_qr_close">Закрыть</string>
     <string name="air_net_direct">в сети, напрямую</string>
     <string name="air_net_relay">в сети, через ретранслятор</string>
     <string name="air_net_connecting">подключаемся</string>
     <string name="air_net_offline">нет сети: сообщения ждут</string>
+    <!-- KHANDAQ (RU 2026-11, C5): the Air line on a network that let nothing through for 3 minutes. -->
+    <string name="air_net_restricted">нет связи через этот интернет</string>
     <string name="air_filter_all">Все</string>
+    <string name="air_filter_online">В сети</string>
     <string name="air_filter_requests">Запросы</string>
     <string name="air_filter_transit">В пути</string>
     <string name="air_section_live">В сети сейчас</string>
-    <string name="air_section_away">Не в сети</string>
     <string name="air_section_saved">Для себя</string>
     <string name="air_section_messages">Сообщения</string>
     <string name="air_request_tag">Входящий запрос</string>
     <string name="air_request_key_format">ключ %1$s. Имя станет известно, когда вы примете запрос</string>
     <string name="air_reach_live">в сети</string>
-    <string name="air_reach_relay">в сети, узел</string>
+    <string name="air_reach_relay">в сети, ретранслятор</string>
     <string name="air_reach_pending">ждёт ответа</string>
     <string name="air_reach_connecting">подключаемся</string>
     <string name="air_reach_group_online">%1$d в сети</string>
     <string name="air_reach_group_none">никого</string>
     <string name="air_reach_just_now">только что</string>
-    <string name="air_reach_minutes">%1$d мин назад</string>
-    <string name="air_reach_hours">%1$d ч назад</string>
-    <string name="air_reach_days">%1$d дн назад</string>
+    <plurals name="air_reach_minutes">
+        <item quantity="one">%1$d мин назад</item>
+        <item quantity="few">%1$d мин назад</item>
+        <item quantity="many">%1$d мин назад</item>
+        <item quantity="other">%1$d мин назад</item>
+    </plurals>
+    <plurals name="air_reach_hours">
+        <item quantity="one">%1$d ч назад</item>
+        <item quantity="few">%1$d ч назад</item>
+        <item quantity="many">%1$d ч назад</item>
+        <item quantity="other">%1$d ч назад</item>
+    </plurals>
+    <plurals name="air_reach_days">
+        <item quantity="one">%1$d дн назад</item>
+        <item quantity="few">%1$d дн назад</item>
+        <item quantity="many">%1$d дн назад</item>
+        <item quantity="other">%1$d дн назад</item>
+    </plurals>
     <string name="air_reach_long_ago">давно</string>
     <string name="air_delivery_transit">в пути</string>
     <string name="air_delivery_sent">отправлено</string>
@@ -72,9 +102,6 @@
     <string name="air_hint_request_sent">запрос отправлен</string>
     <string name="air_hint_saved">только на этом устройстве</string>
     <string name="air_hint_no_messages">сообщений пока нет</string>
-    <string name="air_menu_select">Выбрать</string>
-    <string name="air_menu_remove_contact">Удалить контакт</string>
-    <string name="air_selected_format">Выбрано: %1$d</string>
     <string name="air_empty_nothing_title">Пока никого нет</string>
     <string name="air_empty_nothing_body">Вставьте ID человека в строку сверху или откройте «Новый контакт».</string>
     <string name="air_empty_no_match_title">Ничего не нашлось</string>
@@ -85,6 +112,11 @@
     <string name="air_empty_no_transit_body">Сообщения, которые ждут, пока человек появится в сети, собираются здесь.</string>
     <string name="air_empty_no_favorites_title">Нет избранных чатов</string>
     <string name="air_empty_no_favorites_body">Отметьте чат в его меню, и он будет здесь.</string>
+    <string name="air_empty_no_online_title">Никого нет в сети</string>
+    <string name="air_empty_no_online_body">Здесь появляются контакты, пока они в сети.</string>
+    <string name="air_empty_presence_hidden_title">Вам не видно, кто в сети</string>
+    <string name="air_empty_presence_hidden_body">В настройке «Кто видит, что я в сети» выбрано «Никто». Это взаимно: вы тоже не видите, кто в сети.</string>
+    <string name="air_empty_presence_hidden_open">Открыть настройку</string>
     <string name="air_empty_show_all">Показать все чаты</string>
     <string name="air_request_declined">Запрос отклонён</string>
     <string name="air_undo">Отменить</string>
@@ -92,11 +124,8 @@
     <!-- The conversation with one person (02-plan.md, screens 5, 6, 7, 10 and 16). Keys and wording
          as on iOS where the screen is the same. -->
     <string name="air_presence_typing">печатает</string>
-    <string name="air_presence_direct">в сети, связь напрямую</string>
-    <string name="air_presence_direct_since_format">в сети с %1$s, связь напрямую</string>
-    <string name="air_presence_relay">в сети, через ретранслятор</string>
-    <string name="air_presence_relay_since_format">в сети с %1$s, через ретранслятор</string>
     <string name="air_presence_pending">ждёт ответа на запрос</string>
+    <string name="air_presence_in_group_format">в сети в группе «%1$s»</string>
     <string name="air_presence_away_just_now">не в сети меньше минуты</string>
     <plurals name="air_presence_away_minutes">
         <item quantity="one">не в сети %1$d минуту</item>
@@ -117,26 +146,18 @@
         <item quantity="other">не в сети %1$d дня</item>
     </plurals>
     <string name="air_presence_away_long">не в сети больше недели</string>
-    <string name="air_link_direct">связь напрямую</string>
-    <string name="air_link_relay">связь через ретранслятор</string>
-    <string name="air_link_none">связи нет</string>
+    <string name="air_seen_recently">был(а) недавно</string>
+    <string name="air_seen_week">был(а) на этой неделе</string>
+    <string name="air_seen_month">был(а) в этом месяце</string>
+    <string name="air_seen_long_ago">был(а) давно</string>
     <string name="air_path_relay">ретранслятор</string>
-    <string name="air_day_title">Сутки</string>
     <string name="air_day_today">Сегодня</string>
     <string name="air_day_yesterday">Вчера</string>
-    <string name="air_day_range_format">с %1$d до %2$d</string>
-    <string name="air_day_a11y_format">в сети %1$s</string>
-    <string name="air_day_a11y_none">отметок нет</string>
-    <string name="air_day_now_online">Сейчас в сети</string>
-    <string name="air_day_best_format">обычно в сети с %1$d до %2$d</string>
-    <string name="air_day_empty">отметок пока нет</string>
-    <string name="air_day_hint_ranges_format">в сети за сутки: %1$s</string>
-    <string name="air_day_note">Отметки ставит этот телефон, когда видит человека в сети. Они хранятся только здесь, семь дней.</string>
     <string name="air_delivery_sending">отправляется</string>
     <string name="air_delivery_failed">не отправлено</string>
     <string name="air_compose_placeholder">Сообщение</string>
-    <string name="air_compose_hint_live_format">Уйдёт сразу: %1$s в сети</string>
-    <string name="air_compose_hint_wait_format">Подождёт в пути: %1$s не в сети. Уйдёт само</string>
+    <string name="air_compose_hint_self_connecting">Подождёт в пути: приложение подключается. Уйдёт само</string>
+    <string name="air_compose_hint_self_offline">Подождёт в пути: у телефона нет сети. Уйдёт само</string>
     <string name="air_compose_hint_saved">Заметка останется только на этом устройстве</string>
     <plurals name="air_compose_bytes_left">
         <item quantity="one">остался %1$d байт</item>
@@ -157,8 +178,9 @@
         <item quantity="other">на %1$d байта больше предела: так не сохранится</item>
     </plurals>
     <string name="air_compose_send">Отправить</string>
-    <string name="air_compose_voice">Голосовое сообщение: удерживайте, чтобы записать</string>
     <string name="air_compose_attach">Прикрепить файл</string>
+    <string name="air_attach_show_recent">Показать недавние фото</string>
+    <string name="air_attach_select_more">Выбрать ещё</string>
     <plurals name="air_tray_head_format">
         <item quantity="one">В пути: %1$d сообщение</item>
         <item quantity="few">В пути: %1$d сообщения</item>
@@ -173,7 +195,6 @@
     <string name="air_tray_item_hint">Пока не ушло, можно изменить или отменить</string>
     <string name="air_tray_edit">Изменить</string>
     <string name="air_tray_cancel">Отменить отправку</string>
-    <string name="air_tray_edit_title">Изменить сообщение</string>
     <string name="air_tray_save">Сохранить</string>
     <string name="air_tray_already_left">Уже ушло, здесь его не изменить</string>
     <string name="air_failed_retry">Не отправлено. Повторить</string>
@@ -182,18 +203,15 @@
     <string name="air_entry_read_more">Читать полностью</string>
     <string name="air_entry_read_more_hint">Открывает сообщение целиком</string>
     <string name="air_long_text_title">Сообщение</string>
-    <string name="air_chat_dossier_hint">Открывает досье: связь, сутки, ключ</string>
+    <string name="air_chat_dossier_hint">Открывает досье: связь, ключ</string>
     <string name="air_dossier_close_hint">Закрывает досье</string>
     <string name="air_dossier_link_title">Связь</string>
     <string name="air_dossier_link_direct">Напрямую, без ретранслятора.</string>
     <string name="air_dossier_link_relay">Через ретранслятор. Он передаёт зашифрованные сообщения и не видит, что в них.</string>
     <string name="air_dossier_link_none">Связи сейчас нет. Сообщения подождут в пути и уйдут сами.</string>
-    <string name="air_dossier_day_title">Последние сутки</string>
-    <string name="air_dossier_best_format">Лучше писать с %1$d до %2$d: в эти часы человек чаще всего в сети.</string>
     <string name="air_dossier_notifications_title">Уведомления</string>
     <string name="air_dossier_push_on_format">Доходят. Когда %1$s не в сети, телефон получает сигнал без текста и сам забирает сообщения.</string>
     <string name="air_dossier_push_off">Уведомлений не будет: приложение собеседника их не подключило. Сообщения дойдут, когда собеседник откроет Khandaq.</string>
-    <string name="air_dossier_mute">Без звука</string>
     <string name="air_dossier_verify_title">Сверка ключа</string>
     <string name="air_dossier_not_verified">Ключ не сверен.</string>
     <string name="air_dossier_verified_format">Ключ сверен %1$s</string>
@@ -205,12 +223,15 @@
     <string name="air_dossier_key_title">Ключ</string>
     <string name="air_dossier_copy_key">Копировать ключ</string>
     <string name="air_dossier_key_copied">Ключ скопирован</string>
+    <string name="air_dossier_id_later">Полный ID придёт, когда собеседник будет в сети с обновлённым Khandaq.</string>
     <string name="air_dossier_qr">QR-код</string>
     <string name="air_qr_key_heading_format">Ключ: %1$s</string>
     <string name="air_qr_key_subtitle">Сверьте его с ID в профиле собеседника: первые 64 знака должны совпасть.</string>
     <string name="air_dossier_rename">Переименовать</string>
     <string name="air_dossier_rename_title">Псевдоним</string>
     <string name="air_dossier_files_title">Файлы</string>
+    <string name="air_dossier_page_title">Профиль контакта</string>
+    <string name="air_chat_call">Позвонить</string>
     <string name="air_dossier_files">Вложения</string>
     <string name="air_dossier_block">Заблокировать</string>
     <string name="air_dossier_block_title_format">Заблокировать контакт %1$s?</string>
@@ -221,6 +242,10 @@
     <string name="air_blocked_section_note">Запросы с заблокированных ключей не показываются. Список хранится только на этом устройстве.</string>
     <string name="air_blocked_empty">Здесь появятся ключи, которые вы заблокируете из досье контакта.</string>
     <string name="air_blocked_note">Запросы с этих ключей не показываются. Разблокировка не возвращает контакт: для этого нужен новый запрос.</string>
+    <string name="air_hidden_title">Скрытые в группах</string>
+    <string name="air_hidden_section_note">Их сообщения не показываются ни в одной группе. Список хранится только на этом устройстве.</string>
+    <string name="air_hidden_empty">Здесь появятся участники, чьи сообщения вы скроете в досье группы.</string>
+    <string name="air_hidden_shown">Сообщения снова видны</string>
     <string name="air_blocked_unblock">Разблокировать</string>
     <string name="air_blocked_unblocked">Ключ разблокирован</string>
     <string name="air_settings_appearance">Оформление</string>
@@ -228,15 +253,127 @@
     <string name="air_theme_system">Как в системе</string>
     <string name="air_theme_light">Светлая</string>
     <string name="air_theme_dark">Тёмная</string>
+    <!-- Task 16, stage 2b, part 2: the themes (design/DESIGN.md "Themes on the clients"); the Arabic and Chinese wait for proof-reading (PARITY APP-01). -->
+    <string name="air_settings_mode">Режим</string>
+    <string name="air_theme_card_said">Тема: %1$s</string>
+    <string name="air_settings_black">Чёрный фон в тёмной теме</string>
+    <string name="air_theme_apply">Применить</string>
+    <string name="air_settings_restore_appearance">Сбросить оформление</string>
+    <string name="air_settings_restore_appearance_question">Сбросить оформление?</string>
+    <string name="air_settings_restore_appearance_note">Тема, ваши цвета, фоны чатов и настройки текста станут такими, как в самом начале.</string>
+    <string name="air_settings_restore_appearance_verb">Сбросить</string>
+    <!-- Task 16, stage 2b, part 3: Your colours (design/DESIGN.md "Your colours"); the Arabic and Chinese wait for proof-reading (PARITY APP-02). -->
+    <string name="air_colours_title">Ваши цвета</string>
+    <string name="air_colours_on">Вкл.</string>
+    <string name="air_colours_side_light">светлая</string>
+    <string name="air_colours_side_dark">тёмная</string>
+    <string name="air_colours_accent">Акцент</string>
+    <string name="air_colours_own">Ваши сообщения</string>
+    <string name="air_colours_other">Чужие сообщения</string>
+    <string name="air_colours_ground">Фон чата</string>
+    <string name="air_colours_themes">Как в теме</string>
+    <string name="air_colours_other_colour">Другой цвет</string>
+    <string name="air_colours_reset">Сбросить цвета</string>
+    <string name="air_colours_warning">%1$s: %2$s</string>
+    <string name="air_colours_warning_side">%1$s, %2$s: %3$s</string>
+    <string name="air_colours_fix">Исправить</string>
+    <string name="air_colours_keep">Оставить</string>
+    <string name="air_colours_fix_first">Сначала исправьте предупреждение</string>
+    <string name="air_colours_unreadable">Текст на этом цвете не прочитать</string>
+    <string name="air_colours_hard_to_read">Текст на этом цвете читается с трудом</string>
+    <string name="air_colours_blends">Сообщения сливаются с фоном</string>
+    <string name="air_colours_sides">Ваши сообщения похожи на чужие</string>
+    <string name="air_colours_meaning_private">Похоже на личное сообщение</string>
+    <string name="air_colours_meaning_transit">Похоже на сообщение в пути</string>
+    <string name="air_colours_meaning_danger">Похоже на неотправленное сообщение</string>
+    <string name="air_colours_accent_live">Похоже на цвет «в сети»</string>
+    <string name="air_colours_accent_transit">Похоже на цвет сообщения в пути</string>
+    <string name="air_colours_accent_danger">Похоже на цвет ошибки</string>
+    <string name="air_colours_accent_private">Похоже на цвет личного сообщения</string>
+    <string name="air_colours_accent_focus">Похоже на цвет фокуса клавиатуры</string>
+    <string name="air_colours_marks">Отметки на этом цвете плохо видны</string>
+    <string name="air_colours_hue">Оттенок</string>
+    <string name="air_colours_chroma">Насыщенность</string>
+    <string name="air_colours_lightness">Яркость</string>
+    <string name="air_colours_hex_hint">#rrggbb</string>
+    <!-- Task 16, stage 3, part 1: Chat wallpaper (design/DESIGN.md "Chat backgrounds"); the names of the
+         patterns are kq_pattern_names.xml. "Messages blend into the background" is air_colours_blends; the lines and warnings
+         of one side name it (#886). -->
+    <string name="air_wallpaper_title">Обои чата</string>
+    <string name="air_wallpaper_none">Нет</string>
+    <string name="air_wallpaper_gradient">Градиент</string>
+    <string name="air_wallpaper_radial">Радиальный</string>
+    <string name="air_wallpaper_intensity">Насыщенность</string>
+    <string name="air_wallpaper_scale">Масштаб</string>
+    <string name="air_wallpaper_brightness">Яркость</string>
+    <string name="air_wallpaper_moved">%1$s: %2$s, чтобы сообщения не сливались с фоном</string>
+    <string name="air_wallpaper_set_back">Вернуть</string>
+    <string name="air_wallpaper_solid">Сплошной цвет</string>
+    <string name="air_wallpaper_moved_light">%1$s: %2$s, чтобы сообщения не сливались с фоном в светлой теме</string>
+    <string name="air_wallpaper_moved_dark">%1$s: %2$s, чтобы сообщения не сливались с фоном в тёмной теме</string>
+    <string name="air_wallpaper_blends_light">Сообщения сливаются с фоном в светлой теме</string>
+    <string name="air_wallpaper_blends_dark">Сообщения сливаются с фоном в тёмной теме</string>
+    <!-- Task 16, stage 3, part 2: a wallpaper for one chat (design/DESIGN.md "A wallpaper for one chat, in detail"). -->
+    <string name="air_wallpaper_chat">Обои</string>
+    <string name="air_wallpaper_reset_chat">Сбросить для этого чата</string>
+    <string name="air_wallpaper_same_as_all">Как у всех чатов</string>
+    <string name="air_wallpaper_photo">Ваше фото</string>
+    <string name="air_wallpaper_choose_another">Выбрать другое фото</string>
+    <string name="air_wallpaper_photo_failed">Не удалось открыть это изображение</string>
+    <string name="air_wallpaper_dim">Затемнение</string>
+    <string name="air_wallpaper_blur">Размытие</string>
+    <string name="air_wallpaper_blur_again">Чтобы изменить размытие, выберите фото снова</string>
+    <!-- Task 16, stage 4: the chat list (design/DESIGN.md "Chat list"). -->
+    <string name="air_settings_chat_list">Список чатов</string>
+    <string name="air_chat_list_regular">Обычный</string>
+    <string name="air_chat_list_compact">Компактный</string>
+    <!-- Task 16, stage 4: the faces of message text per script (design/DESIGN.md "Font settings"). -->
+    <string name="air_settings_font_per_script">Шрифт для письменности</string>
+    <string name="air_font_latin">Латиница и кириллица</string>
+    <string name="air_font_arabic">Арабское письмо</string>
+    <string name="air_font_plex">Plex</string>
+    <string name="air_font_naskh">Насх</string>
+    <string name="air_font_system">Системный</string>
+    <string name="air_font_plex_spoken">IBM Plex</string>
+    <string name="air_font_naskh_spoken">Noto Naskh</string>
+    <string name="air_font_system_spoken">Системный шрифт</string>
+    <!-- Task 16, stage 4: the text settings (design/DESIGN.md "Font settings"). -->
+    <string name="air_settings_message_size">Размер сообщений</string>
+    <string name="air_settings_message_size_exact">Точный размер</string>
+    <string name="air_settings_interface_size">Размер интерфейса</string>
+    <string name="air_settings_interface_size_exact">Точный размер интерфейса</string>
+    <string name="air_size_xs_spoken">Очень мелкий</string>
+    <string name="air_size_s_spoken">Мелкий</string>
+    <string name="air_size_m_spoken">Средний</string>
+    <string name="air_size_l_spoken">Крупный</string>
+    <string name="air_size_xl_spoken">Очень крупный</string>
+    <string name="air_settings_heavier">Насыщеннее</string>
+    <string name="air_settings_heavier_detail">Системный «Жирный шрифт» тоже делает его насыщеннее.</string>
+    <string name="air_settings_line_spacing">Межстрочный интервал</string>
+    <string name="air_line_compact">Плотный</string>
+    <string name="air_line_normal">Обычный</string>
+    <string name="air_line_relaxed">Свободный</string>
+    <string name="air_settings_text_default">По умолчанию</string>
+    <string name="air_settings_text_preview">Как это выглядит</string>
+    <string name="air_settings_text_preview_reply">Хорошо, спасибо!</string>
+    <string name="air_settings_text_preview_ask">И напомни, сколько брать воды</string>
     <string name="air_settings_notifications">Уведомления</string>
     <string name="air_settings_transfer">Перенос профиля</string>
     <string name="air_settings_network">Сеть</string>
     <string name="air_settings_connection">Связь</string>
+    <!-- KHANDAQ (task 19C, NET-06): Settings, Network: Restore default network settings, as on iOS and the desktop. -->
+    <string name="air_settings_restore_network">Сбросить настройки сети</string>
+    <string name="air_settings_restore_network_question">Сбросить настройки сети?</string>
+    <string name="air_settings_restore_network_note">UDP, IPv6, локальная сеть, Tor, свой прокси и «Только прямые соединения» вернутся к значениям нового профиля. Это вступит в силу при следующем запуске Khandaq.</string>
+    <string name="air_settings_restore_network_verb">Сбросить</string>
+    <string name="air_settings_network_restored">Настройки сети сброшены</string>
     <string name="air_settings_about">О приложении</string>
     <string name="air_dossier_remove">Удалить</string>
     <string name="air_dossier_remove_title_format">Удалить контакт %1$s?</string>
     <string name="air_dossier_remove_message">Переписка удалится с этого устройства. Чтобы снова писать друг другу, понадобится новый запрос.</string>
     <string name="air_chat_jump_latest">К последним сообщениям</string>
+    <string name="air_chat_jump_latest_new">К последним сообщениям, новых: %1$s</string>
+    <string name="air_chat_back_to_reply">Назад к ответу</string>
     <string name="air_nc_greeting">Мир тебе! Добавьте меня, пожалуйста, в контакты.</string>
     <string name="air_nc_id_label">ID собеседника</string>
     <string name="air_nc_id_placeholder">Вставьте ID: 76 знаков, цифры и буквы от A до F</string>
@@ -252,6 +389,7 @@
         <item quantity="other">Осталось %1$d знака.</item>
     </plurals>
     <string name="air_nc_verdict_bad">Проверка не сошлась: в ID опечатка или он скопирован не целиком. Скопируйте его ещё раз.</string>
+    <string name="id_not_valid">ID неверный: в нём опечатка или он скопирован не целиком.</string>
     <string name="air_nc_verdict_own">Это ваш собственный ID: его отправляют собеседнику, а не добавляют.</string>
     <string name="air_nc_verdict_contact_format">%1$s уже в контактах.</string>
     <string name="air_nc_verdict_they_asked">Этот человек уже прислал вам запрос. Он ждёт в «Запросах».</string>
@@ -274,7 +412,6 @@
     <string name="air_nc_send">Отправить запрос</string>
     <string name="air_nc_own_title">Ваш ID</string>
     <string name="air_nc_own_note">Его отправляют тем, кто хочет вас добавить.</string>
-    <string name="air_nc_copy">Копировать</string>
     <string name="air_nc_copied">ID скопирован</string>
     <string name="air_nc_sent_title">Запрос в пути</string>
     <string name="air_nc_sent_text">Запрос уйдёт, как только собеседник будет в сети. Имя станет известно после того, как он примет запрос. Пока что он в списке со строкой «ждёт ответа».</string>
@@ -294,6 +431,7 @@
     </plurals>
     <string name="air_cmd_id_own">это ваш ID</string>
     <string name="air_cmd_id_bad">проверка не сошлась</string>
+    <string name="air_cmd_id_not_valid">ID неверный</string>
     <string name="air_cmd_id_contact">уже в контактах</string>
     <string name="air_nc_clear">Очистить</string>
     <string name="air_invite_tag">Приглашение в группу</string>
@@ -307,7 +445,7 @@
     <string name="air_group_role_moderator">модератор</string>
     <string name="air_group_role_user">участник</string>
     <string name="air_group_role_observer">наблюдатель</string>
-    <string name="air_group_you_founder">Вы основали группу: назначаете модераторов, делаете любого участником или наблюдателем, исключаете и меняете настройки группы.</string>
+    <string name="air_group_you_founder">Вы основали группу: управляете участниками, модераторами и настройками.</string>
     <string name="air_group_you_moderator">Вы модератор: делаете участников наблюдателями и наоборот и можете исключать их из группы.</string>
     <string name="air_group_you_user">Вы участник: пишете в группе, а управляют ею основатель и модераторы.</string>
     <string name="air_group_you_observer">Вы наблюдатель: читаете группу, но писать не можете. Право писать может дать модератор.</string>
@@ -317,28 +455,15 @@
         <item quantity="many">%1$d участников</item>
         <item quantity="other">%1$d участника</item>
     </plurals>
-    <string name="air_group_header_format">%1$s, %2$d в сети сейчас</string>
-    <string name="air_group_header_none_format">%1$s, сейчас в сети только вы</string>
+    <string name="air_group_header_format">%1$s, %2$d в сети</string>
+    <string name="air_group_header_none_format">%1$s, в сети только вы</string>
     <string name="air_group_header_offline_format">%1$s, нет связи с группой</string>
+    <!-- KHANDAQ (inbox #105): a public group says no total; with somebody online it says air_reach_group_online -->
+    <string name="air_group_header_open_none">в сети только вы</string>
+    <string name="air_group_header_open_offline">нет связи с группой</string>
     <string name="air_group_hint_offline">Нет связи с группой: сообщения подождут на этом устройстве и уйдут, когда связь появится</string>
     <string name="air_group_hint_alone">В группе пока только вы: пригласите людей из досье группы</string>
     <string name="air_group_hint_none">Сейчас никого нет в сети: участники получат сообщение, когда появятся</string>
-    <plurals name="air_group_hint_all_format">
-        <item quantity="one">Сразу получат все %1$d: все в сети</item>
-        <item quantity="few">Сразу получат все %1$d: все в сети</item>
-        <item quantity="many">Сразу получат все %1$d: все в сети</item>
-        <item quantity="other">Сразу получат все %1$d: все в сети</item>
-    </plurals>
-    <plurals name="air_group_hint_format">
-        <item quantity="one">Сразу получит %1$d из %2$d, остальные, когда появятся в сети</item>
-        <item quantity="few">Сразу получат %1$d из %2$d, остальные, когда появятся в сети</item>
-        <item quantity="many">Сразу получат %1$d из %2$d, остальные, когда появятся в сети</item>
-        <item quantity="other">Сразу получат %1$d из %2$d, остальные, когда появятся в сети</item>
-    </plurals>
-    <string name="air_group_hint_one_other">Второй участник в сети и получит сразу</string>
-    <string name="air_group_get_now">Получат сразу</string>
-    <string name="air_group_get_now_spoken_format">Получат сразу: %1$s</string>
-    <string name="air_group_dossier_hint">Открывает досье группы</string>
     <string name="air_group_read_only_observer">Только чтение. Вы наблюдатель: право писать может дать модератор.</string>
     <string name="air_group_read_only_moderators">Только чтение. Здесь пишут только модераторы и основатель.</string>
     <string name="air_group_read_only_founder">Только чтение. Здесь пишет только основатель.</string>
@@ -349,11 +474,14 @@
     <string name="air_group_member_status_format">%1$s, %2$s</string>
     <string name="air_group_member_offline">не в сети</string>
     <string name="air_group_your_role">Ваша роль</string>
-    <string name="air_group_write_privately">Написать лично</string>
     <string name="air_group_member_mute">Без звука в этой группе</string>
     <string name="air_group_member_unmute">Со звуком в этой группе</string>
     <string name="air_group_member_muted_format">%1$s: без звука в этой группе</string>
     <string name="air_group_member_unmuted_format">%1$s: снова со звуком</string>
+    <string name="air_group_member_hide">Скрывать сообщения</string>
+    <string name="air_group_member_show">Показывать сообщения</string>
+    <string name="air_group_member_hidden_format">%1$s: сообщения скрыты на этом устройстве</string>
+    <string name="air_group_member_shown_format">%1$s: сообщения снова видны</string>
     <string name="air_group_make_moderator">Назначить модератором</string>
     <string name="air_group_make_user">Сделать участником</string>
     <string name="air_group_make_observer">Сделать наблюдателем</string>
@@ -386,6 +514,7 @@
     <string name="air_new_group_name_first">Назовите группу, чтобы создать её</string>
     <string name="air_new_group_name_too_long">Название слишком длинное для группы: сократите его</string>
     <string name="air_invite_already_member">уже в группе</string>
+    <string name="air_invite_already_in_group_format">«%1$s» уже в группе</string>
     <string name="air_invite_when_online">получит приглашение, когда будет в сети</string>
     <string name="air_invite_no_contacts">Контактов пока нет: сначала добавьте человека.</string>
     <string name="air_invite_search">Найти контакт</string>
@@ -405,12 +534,16 @@
     <string name="air_network_title_relay">В сети, через ретранслятор</string>
     <string name="air_network_title_connecting">Подключаемся</string>
     <string name="air_network_title_offline">Нет сети</string>
+    <string name="air_network_title_restricted">Нет связи через этот интернет</string>
     <string name="air_no_network_note">Сообщения и файлы подождут и уйдут сами, когда связь вернётся.</string>
+    <string name="air_no_network_note_saved">Заметки хранятся только на этом устройстве, сеть им не нужна.</string>
     <string name="air_no_network_back">Снова в сети</string>
     <string name="air_network_meaning_direct">Сообщения уходят сразу, прямо на телефон собеседника.</string>
     <string name="air_network_meaning_relay">Сообщения уходят сразу, через ретранслятор: эта сеть закрывает прямой путь, на доставку это не влияет.</string>
     <string name="air_network_meaning_connecting">Интернет есть, приложение ищет сеть. Новые сообщения ждут в пути и уйдут сами.</string>
     <string name="air_network_meaning_offline">У телефона нет интернета. Новые сообщения ждут в пути и уйдут, когда он появится.</string>
+    <!-- KHANDAQ (RU 2026-11, C5): the one hint of a restricted-network episode (RestrictedNetworkMode). -->
+    <string name="air_network_meaning_restricted">Нет связи с сетью Khandaq через этот интернет. В мобильном интернете в России это обычно означает ограничения; на Wi-Fi или домашнем интернете Khandaq подключится сам.</string>
     <string name="air_network_internet">Интернет</string>
     <string name="air_network_internet_yes">Есть</string>
     <string name="air_network_internet_no">Нет</string>
@@ -418,6 +551,14 @@
     <string name="air_network_link_direct">Напрямую</string>
     <string name="air_network_link_relay">Через ретранслятор</string>
     <string name="air_network_link_none">Пока нет</string>
+    <!-- KHANDAQ (RU 2026-11, C7): the proxy row of the Network screen, while Tox talks through one -->
+    <string name="air_network_proxy">Прокси</string>
+    <string name="air_network_proxy_tor">Tor (Orbot)</string>
+    <string name="air_network_proxy_own">Свой SOCKS5-прокси</string>
+    <string name="air_network_proxy_checking">Проверка</string>
+    <string name="air_network_proxy_ok">Отвечает</string>
+    <string name="air_network_proxy_none">Не отвечает</string>
+    <string name="air_network_proxy_unusable">Не подходит</string>
     <string name="air_network_reconnect">Подключиться заново</string>
     <string name="air_network_reconnect_toast">Подключаемся заново</string>
     <string name="air_network_log">Журнал для поддержки</string>
@@ -453,12 +594,13 @@
     <string name="air_group_author_unconfirmed">Автор не подтверждён</string>
     <string name="air_group_author_unknown">Участник группы</string>
     <string name="air_group_mentions_you">Упоминает вас</string>
-    <string name="air_group_private_to_you">Личное сообщение вам</string>
     <string name="air_group_private_to_format">Личное сообщение для %1$s</string>
     <!-- The group dossier (redesign, stage 3b), the iOS keys and words -->
     <string name="air_group_dossier_title">Группа</string>
     <string name="air_group_who_gets_now">Кто получит сообщение сейчас</string>
     <string name="air_group_members">Участники</string>
+    <string name="air_group_members_seen_format">Участники, которых видело это устройство: %1$d</string>
+    <string name="air_group_members_old">Давно не были в сети</string>
     <string name="air_group_search_members">Найти участника</string>
     <string name="air_group_key">Ключ группы</string>
     <string name="air_group_copy_key">Копировать</string>
@@ -469,11 +611,16 @@
     <string name="air_group_settings_detail">Ваше имя в группе, тема, кто входит и кто пишет</string>
     <string name="air_group_settings_detail_name">Ваше имя в группе, название, кто входит и кто пишет</string>
     <string name="air_group_nobody_found">Никого с таким именем</string>
-    <string name="air_group_who_gets_now_note_format">В сети сейчас %1$d из %2$d. Остальные получат сообщения, когда появятся.</string>
+    <string name="air_group_who_gets_now_note_format">В сети сейчас %1$d из %2$d, не считая вас. Остальные получат сообщения, когда появятся.</string>
+    <string name="air_group_who_gets_now_open_note_format">В сети сейчас %1$d, не считая вас. Остальные получат сообщения, когда появятся.</string>
     <string name="air_group_key_copied">Ключ группы скопирован</string>
     <string name="air_group_clear_history">Очистить историю</string>
     <string name="air_group_clear_history_title">Очистить историю группы?</string>
     <string name="air_group_clear_history_message">Сообщения удалятся только с этого устройства, у участников они останутся.</string>
+    <!-- KHANDAQ (task 19C, CNT-12): the contact dossier's Clear history, as a group's. -->
+    <string name="air_dossier_clear_history">Очистить историю</string>
+    <string name="air_dossier_clear_history_title">Очистить историю этого чата?</string>
+    <string name="air_dossier_clear_history_message">Сообщения и их файлы удалятся только с этого устройства, у собеседника они останутся.</string>
     <string name="air_group_remove_system_format">Удалить служебные сообщения: %d</string>
     <string name="air_group_remove_system_message">Сообщения о входе, выходе и изменениях группы удалятся с этого устройства.</string>
     <string name="air_group_remove_system_action">Удалить</string>
@@ -484,22 +631,73 @@
     <!-- Group dossier (stage 3b): your own row and the member rows (from iOS). -->
     <string name="air_group_member_you_format">%s (вы)</string>
     <string name="air_group_member_hint">Открывает действия с участником</string>
-    <!-- E21 (stage 3b): a large group file goes all the same; the line under the field says it may be slow. -->
-    <string name="air_group_file_slow_format">Файл размером %1$s может долго идти к участникам.</string>
     <!-- E21 (stage 3b): deleting a group from the list asks from below, with its consequence. -->
     <string name="air_group_delete_title_format">Удалить %1$s?</string>
     <string name="air_group_delete_message">Группа, её сообщения и файлы удалятся с этого устройства. Если вы ещё в группе, вы из неё выйдете.</string>
     <!-- Testers' ideas (0.2.67): over the first message that came while the chat was closed (AirUnreadMark); iOS unread_messages_separator -->
     <string name="air_unread_mark">Непрочитанные сообщения</string>
     <!-- KHANDAQ (testers' ideas, 0.2.67): Settings, Notifications: the row that opens the phone's settings of the background channel, where its notification can be hidden. -->
+    <!-- KHANDAQ (task 19C, NOT-05): the switches of Settings > Notifications, as the desktop names them. -->
+    <string name="air_settings_notify">Уведомлять о новых сообщениях</string>
+    <string name="air_settings_notification_sound">Звук</string>
+    <!-- KHANDAQ (task 19C, NOT-09): Settings, Notifications, as on the desktop. -->
+    <string name="air_settings_busy_sound">Звук в статусе «Занят»</string>
+    <string name="air_settings_busy_sound_note">Пока у вас статус «Занят» (Мой профиль, Статус), сообщения приходят без звука, если это выключено.</string>
+    <string name="air_settings_groups_title">Группы</string>
+    <string name="air_settings_mentions_only">Только когда вас упоминают</string>
+    <string name="air_settings_mentions_only_note">Остальные сообщения групп считаются без звука и уведомлений.</string>
     <string name="air_settings_background_notification">Фоновое уведомление</string>
     <string name="air_settings_background_notification_note">Khandaq работает в фоне, чтобы получать сообщения. Это уведомление можно скрыть, приложение продолжит работать.</string>
     <string name="air_settings_background_notification_failed">Телефон не открыл настройки уведомлений. Они есть в настройках телефона: «Приложения», «Khandaq», «Уведомления».</string>
+    <string name="air_settings_allow_notifications">Разрешить уведомления</string>
+    <string name="air_settings_allow_notifications_note">Android не показывает уведомления Khandaq.</string>
+    <!-- KHANDAQ (sounds, 29.11): docs/SOUNDS.md, rule 8. -->
+    <string name="air_settings_chat_sounds">Звуки в чате</string>
+    <string name="air_settings_chat_sounds_note">Звук при отправке и получении сообщения в открытом чате</string>
+    <!-- KHANDAQ (sounds v2, 30.11): sound sets, docs/SOUNDS.md rules 9 and 16. -->
+    <string name="air_settings_sounds">Звуки</string>
+    <string name="air_sound_set">Набор звуков</string>
+    <string name="air_sound_set_note">Нажмите на набор, чтобы услышать его уведомление</string>
+    <string name="air_sound_set_phone">Из настроек телефона: %1$s</string>
+    <string name="air_sound_set_drops">Капли</string>
+    <string name="air_sound_set_clicks">Щелчки</string>
+    <string name="air_sound_set_wood">Дерево</string>
+    <string name="air_sound_set_paper">Бумага</string>
+    <string name="air_sound_set_bubbles">Пузырьки</string>
+    <!-- KHANDAQ (sounds v2, 30.11): vibration, docs/SOUNDS.md rules 12 and 16. -->
+    <string name="air_vibration">Вибрация</string>
+    <string name="air_vibration_always">Всегда</string>
+    <string name="air_vibration_silent">Только в беззвучном режиме</string>
+    <string name="air_vibration_never">Никогда</string>
+    <!-- KHANDAQ (sounds v2, 30.11): muting a chat, docs/SOUNDS.md rules 11 and 16. -->
+    <string name="air_mute_menu">Выключить уведомления</string>
+    <string name="air_mute_unmute">Включить уведомления</string>
+    <string name="air_mute_for_1h">На 1 час</string>
+    <string name="air_mute_for_8h">На 8 часов</string>
+    <string name="air_mute_for_12h">На 12 часов</string>
+    <string name="air_mute_for_1d">На 1 день</string>
+    <string name="air_mute_for_3d">На 3 дня</string>
+    <string name="air_mute_until_date">До даты и времени</string>
+    <string name="air_mute_forever">Навсегда</string>
+    <string name="air_mute_picker_title">Выключить до</string>
+    <string name="air_mute_picker_button">Выключить</string>
+    <string name="air_mute_picker_error">Выберите время позже текущего</string>
+    <string name="air_mute_state_on">Включены</string>
+    <string name="air_mute_state_until">Выключены до %1$s</string>
+    <string name="air_mute_state_muted">Выключены</string>
+    <!-- KHANDAQ (sounds v2, 30.11): a chat's own sound, docs/SOUNDS.md rules 10, 12 and 16. -->
+    <string name="air_chat_sound_choose">Выбрать звук</string>
+    <string name="air_chat_sound_off">Выключить звук</string>
+    <string name="air_chat_sound_on">Включить звук</string>
+    <string name="air_chat_sound_vibrate">Только вибрация</string>
+    <string name="air_chat_sound_default">По умолчанию (%1$s)</string>
+    <string name="air_chat_sound_none">Без звука</string>
+    <string name="air_mute_state_sound_off">Без звука</string>
     <!-- KHANDAQ (26.11.2026): a member of a group to contacts, private messages in the feed. -->
     <string name="air_group_private_note_to_format">Только вы и %1$s: другие участники этого не видят</string>
     <string name="air_group_private_note_to_you">Лично вам: другие участники этого не видят</string>
     <string name="air_group_contact_sent_format">Запрос отправлен: %1$s появится в контактах, когда примет его</string>
-    <string name="air_group_contact_offline_format">%1$s сейчас не в сети в этой группе: отправьте запрос, когда появится</string>
+    <string name="air_group_contact_waiting_format">Запрос уйдёт, когда «%1$s» снова появится в группе «%2$s».</string>
     <string name="air_group_contact_failed">Запрос не ушёл. Попробуйте ещё раз.</string>
     <string name="air_group_contact_added_format">%1$s теперь в ваших контактах</string>
     <string name="air_group_contact_from_format">Из группы «%1$s»</string>
@@ -510,8 +708,78 @@
     <string name="air_group_contact_request_words">Принимаю ваш запрос из нашей группы</string>
     <string name="air_group_member_key_title">Ключ в этой группе</string>
     <string name="air_group_member_key_note">Этот ключ действует только в этой группе, по нему в контакты не добавить. Нажмите «Добавить в контакты».</string>
+    <string name="air_group_member_kept_link">Этот участник был связан с одним из ваших контактов. Связь вернётся, когда контакт подтвердит её в обновлённом Khandaq.</string>
     <string name="air_nc_verdict_member_format">Это ключ %1$s в группе «%2$s», а не ID</string>
     <string name="air_nc_verdict_member_unnamed_format">Это ключ %1$s в одной из ваших групп, а не ID</string>
     <string name="air_nc_send_member_request">Отправить запрос в контакты через группу</string>
     <string name="air_cmd_member_format">%1$s в группе «%2$s»</string>
+    <string name="air_nc_verdict_own_key">Это ваш собственный ключ.</string>
+    <string name="air_nc_verdict_key_contact_format">«%1$s» есть в ваших контактах.</string>
+    <string name="air_nc_verdict_key_only">Это ключ, а не ID: в ID Khandaq 76 символов. Попросите у собеседника его ID или нажмите на нём в группе «Добавить в контакты».</string>
+    <!-- KHANDAQ (wave 1, 30.11.2026): pinned chats (ChatPins). -->
+    <string name="air_chat_pin">Закрепить</string>
+    <string name="air_chat_unpin">Открепить</string>
+    <string name="air_chat_pin_limit">Можно закрепить не больше %1$d чатов</string>
+    <string name="air_row_pinned">закреплён</string>
+    <string name="air_row_muted">без звука</string>
+    <string name="air_search_close">Закрыть</string>
+    <!-- KHANDAQ (wave 1, 30.11.2026): the menu of a message, its footer, the pinned message, Forward. -->
+    <string name="air_msg_menu_title">Действия с сообщением</string>
+    <string name="air_msg_copy_text">Копировать текст</string>
+    <string name="air_msg_copy_link">Копировать ссылку</string>
+    <string name="air_msg_copy_photo">Копировать фото</string>
+    <string name="air_msg_translate">Перевести</string>
+    <string name="air_msg_forward">Переслать</string>
+    <string name="air_msg_save_to_saved">В Избранное</string>
+    <string name="air_msg_saved_to_saved">Сохранено в «Избранное»</string>
+    <string name="air_msg_select">Выделить</string>
+    <string name="air_msg_pinned_title">Закреплённое сообщение</string>
+    <string name="air_msg_pinned_count_format">Закреплённое сообщение %1$d из %2$d</string>
+    <string name="air_msg_pinned_not_loaded">Закреплённого сообщения нет в загруженной части чата</string>
+    <string name="air_msg_read_today">сегодня в %1$s</string>
+    <string name="air_msg_read_yesterday">вчера в %1$s</string>
+    <string name="air_msg_read_on">%1$s в %2$s</string>
+    <string name="air_msg_delivered_today">доставлено в %1$s</string>
+    <string name="air_msg_delivered_yesterday">доставлено вчера в %1$s</string>
+    <string name="air_msg_delivered_on">доставлено %1$s в %2$s</string>
+    <string name="air_msg_read">прочитано</string>
+    <string name="air_forward_title">Переслать в</string>
+    <string name="air_forward_search">Поиск чатов</string>
+    <string name="air_forward_none">Нет чата с таким названием</string>
+    <string name="air_forward_comment_hint">Добавить комментарий</string>
+    <string name="air_forward_send_format">Отправить (%d)</string>
+    <string name="air_forward_send_spoken">Отправить в чаты: %d</string>
+    <string name="air_forward_full">Можно выбрать не больше 20 чатов</string>
+    <string name="air_forward_done_many">Переслано в чаты: %d</string>
+    <string name="air_forward_not_sent">Не отправлено в %1$s: %2$s</string>
+    <string name="air_forward_deleted">Удалённое сообщение не переслано</string>
+    <string name="air_forward_read_only">Только чтение</string>
+    <string name="air_forward_files_away">Файлы, которых ещё нет на этом устройстве, переслать нельзя</string>
+    <!-- KHANDAQ (task 19 B): the marks of the chat list and the jump buttons (docs/DESIGN-chatlist-badges.md §7). -->
+    <string name="air_badge_reactions_a11y">новых реакций: %1$d</string>
+    <string name="air_badge_mentions_a11y">упоминаний вас: %1$d</string>
+    <string name="air_badge_next_mention">Следующее упоминание, %1$d</string>
+    <string name="air_badge_next_reaction">Следующая реакция, %1$d</string>
+    <string name="air_badge_mark_all_read">Отметить все как прочитанные</string>
+    <!-- KHANDAQ (redesign v2, C02): Join a group, the third way of the create sheet, with iOS's keys and words. -->
+    <string name="air_join_title">Вступить в группу</string>
+    <string name="air_join_key_placeholder">Ключ из 64 знаков</string>
+    <string name="air_join_key_hint">Ключ группы есть в её досье: попросите участника нажать там «Копировать» или показать QR-код.</string>
+    <string name="air_join_key_partial_format">Набрано %1$d из 64 знаков</string>
+    <string name="air_join_key_not_key">Это не ключ группы: в ключе 64 знака, цифры и буквы от A до F.</string>
+    <string name="air_join_key_person">Это ID человека, а не ключ группы. Человека добавляют через «Новый контакт».</string>
+    <string name="air_join_key_member">Вы уже в этой группе.</string>
+    <string name="air_join_open_group">Открыть группу</string>
+    <string name="air_join_password_placeholder">Если основатель его задал</string>
+    <string name="air_join_password_note">Если пароля нет, оставьте поле пустым.</string>
+    <string name="air_join_how">Группа найдётся, когда в сети будет кто-то из её участников. Если среди них есть ваш контакт, Khandaq попросит его прислать вам приглашение.</string>
+    <string name="air_join_why_key">Сначала ключ группы</string>
+    <string name="air_reaction_who_reacted">Кто отреагировал</string>
+    <string name="air_edit_history_title">История изменений</string>
+    <string name="air_edit_history_original">Оригинал, %1$s</string>
+    <string name="air_edit_history_gap">Часть промежуточных версий не сохранилась.</string>
+    <string name="air_edit_history_not_kept">Прежние версии этого сообщения на этом устройстве не сохранились.</string>
+    <string name="air_spoken_parts_format">%1$s, %2$s</string>
+    <string name="air_spoken_label_format">%1$s: %2$s</string>
+    <string name="air_spoken_sentences_format">%1$s. %2$s</string>
 </resources>

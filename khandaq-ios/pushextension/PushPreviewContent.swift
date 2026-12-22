@@ -12,7 +12,9 @@ import UserNotifications
 /// extension reads and words its own notifications the same way.
 struct PushPreview: Equatable {
     enum Kind: String {
-        case text, voice, video, photo, file, reaction
+        /// KHANDAQ (task 18 R1; docs/PUSH_PREVIEWS.md, A call): `call`, a call to a phone that is asleep or a space
+        /// that is locked, which cannot ring. Read from R1, sent from R2.
+        case text, voice, video, photo, file, reaction, call
     }
 
     var kind: Kind
@@ -27,6 +29,35 @@ struct PushPreview: Equatable {
     var groupPeerKey: String?
     var sentAt: TimeInterval
     var eventKey: String?
+    /// KHANDAQ (GRP-08): `m` = 1, a group's text that mentions the member this device is in that group, as its sender
+    /// knew it; the wake of Only when someone mentions you lets it through.
+    var mentionsYou = false
+
+    /// KHANDAQ (media albums, DESIGN-media-albums.md 5.6): the wake of an album's item 0 says what the whole album
+    /// holds.
+    struct Album: Equatable {
+        /// `al`: 16 lowercase hex.
+        var id: String
+        /// `an`: 2 to 10.
+        var count: Int
+        /// `av`: 0 to `count`.
+        var videos: Int
+        /// `ac`: its caption, cut as `b` is; nil for none.
+        var caption: String?
+    }
+
+    var album: Album?
+
+    /// KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md, DESIGN-forward-multi.md 5.1): the wake of a forwarded file, whose
+    /// line wakes nobody, says the line.
+    struct Forward: Equatable {
+        /// `fn`: whom the line names, cleaned as a name; "" for a line that names nobody.
+        var name: String
+        /// `fc`: its words; nil for none, and for an album, whose words are its caption.
+        var words: String?
+    }
+
+    var forward: Forward? = nil
 }
 
 enum PushPreviewCrypto {
@@ -86,16 +117,60 @@ enum PushPreviewCrypto {
             groupId = nil
         }
 
+        // KHANDAQ (names, docs/NAMES.md §9): the names the sender put in are what anyone may choose: cleaned (a name by
+        // §5, a group's name by §8), nil when nothing is left. The extension shows them only for a contact or a group
+        // this device does not know by its key (PushNamesRecord).
+        let senderName = text("n", limit: 256).map(KhandaqNames.sanitizeIncomingName).flatMap { $0.isEmpty ? nil : $0 }
+        let groupName = text("g", limit: 256).map(KhandaqNames.sanitizeDisplayText).flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
+
+        if kind == .call {
+            // KHANDAQ (task 18 R1): a call says who calls and nothing else; a group call does not wake, so whatever a
+            // sender put besides is left out rather than shown under "Incoming call".
+            return PushPreview(kind: .call, body: nil, reactedKind: nil, emoji: nil, senderName: senderName,
+                               groupName: nil, groupId: nil, groupPeerKey: nil,
+                               sentAt: (fields["ts"] as? NSNumber)?.doubleValue ?? 0,
+                               eventKey: text("h", limit: 200), album: nil)
+        }
+
         return PushPreview(kind: kind,
                            body: text("b", limit: 200),
                            reactedKind: (fields["rk"] as? String).flatMap { PushPreview.Kind(rawValue: $0) },
                            emoji: text("e", limit: 8),
-                           senderName: text("n", limit: 64),
-                           groupName: text("g", limit: 64),
+                           senderName: senderName,
+                           groupName: groupName,
                            groupId: groupId,
                            groupPeerKey: peerKey(fields["gp"]),
                            sentAt: (fields["ts"] as? NSNumber)?.doubleValue ?? 0,
-                           eventKey: text("h", limit: 200))
+                           eventKey: text("h", limit: 200),
+                           mentionsYou: groupId != nil && (fields["m"] as? NSNumber)?.intValue == 1,
+                           album: album(fields, caption: text("ac", limit: 200)),
+                           forward: kind == .text || kind == .reaction ? nil
+                               : forward(fields, words: text("fc", limit: 200)))
+    }
+
+    /// KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): `fn`, whom the line of a forwarded file names ("" for nobody), and
+    /// its words; nil without `fn`.
+    static func forward(_ fields: [String: Any], words: String?) -> PushPreview.Forward? {
+        guard let name = fields["fn"] as? String else {
+            return nil
+        }
+        let cleaned = name.isEmpty ? "" : KhandaqNames.sanitizeIncomingName(String(name.prefix(256)))
+        return PushPreview.Forward(name: cleaned, words: fields["al"] == nil ? words : nil)
+    }
+
+    /// The most items an album holds (DESIGN-media-albums.md 5.6; 20 since 03.12.2026, the owner's task 14), as
+    /// MediaAlbum.maxCount of the app.
+    static let albumMaxCount = 20
+
+    /// KHANDAQ (media albums): `al`, `an` and `av` when all three say an album (16 hex, 2 to 20 items, at most as many
+    /// videos); nil otherwise, and the preview reads as one without them.
+    static func album(_ fields: [String: Any], caption: String?) -> PushPreview.Album? {
+        guard let id = fields["al"] as? String, id.utf8.count == 16, data(fromHex: id) != nil,
+              let count = (fields["an"] as? NSNumber)?.intValue, (2...albumMaxCount).contains(count),
+              let videos = (fields["av"] as? NSNumber)?.intValue, (0...count).contains(videos) else {
+            return nil
+        }
+        return PushPreview.Album(id: id.lowercased(), count: count, videos: videos, caption: caption)
     }
 
     /// KHANDAQ (0.2.69, group message wakes): a member key as `gp` gives it, exactly 64 hex digits, in upper case; nil
@@ -165,9 +240,32 @@ enum PushPreviewCrypto {
     }
 }
 
+/// KHANDAQ (task 18, X2): the Keychain groups of this build, from KhandaqKeychainPrefix (the team prefix) in the
+/// Info.plist. The push extension's entitlements name the shared group only: it reads what the app writes there and
+/// nothing else of the app's. The app's own group stays its default one.
+enum PushKeychainGroup {
+    static let sharedSuffix = "org.khandaq.messenger.push"
+    static let appSuffix = "org.khandaq.messenger"
+
+    static var prefix: String? {
+        return Bundle.main.object(forInfoDictionaryKey: "KhandaqKeychainPrefix") as? String
+    }
+
+    /// The group the app and the push extension share; nil when the build names no prefix.
+    static var shared: String? {
+        return prefix.map { $0 + sharedSuffix }
+    }
+
+    /// The app's own group, where an earlier version kept the preview items too.
+    static var app: String? {
+        return prefix.map { $0 + appSuffix }
+    }
+}
+
 /// This device's preview items in the Keychain, shared by the app and the extension: the master key and
 /// the allowed senders (written by objcTox, OCTPushPreview), and the "show message preview" setting and the
-/// language, which the app mirrors here because the extension cannot read the app's own settings.
+/// language, which the app mirrors here because the extension cannot read the app's own settings. They are written into
+/// the shared group (PushKeychainGroup); the extension finds them there, its only group.
 enum PushPreviewStore {
     static let service = "org.khandaq.push.preview"
 
@@ -186,18 +284,25 @@ enum PushPreviewStore {
         return String(data: value, encoding: .utf8) != "0"
     }
 
+    /// KHANDAQ (task 18, I6): `level`, the notification level's number; missing means the level `show` maps to (9.2).
+    static func level() -> NotifyLevel {
+        if let value = read("level"), let text = String(data: value, encoding: .utf8), let number = Int(text) {
+            return NotifyLevel.of(number)
+        }
+        return NotifyLevel.ofShowText(showsContent())
+    }
+
+    static func mirror(level: NotifyLevel) {
+        write("level", Data(String(level.rawValue).utf8))
+    }
+
     /// `lang`: the app's language; missing means the phone's, if the app speaks it.
     static func language() -> String {
         if let value = read("lang"), let code = String(data: value, encoding: .utf8), PushPreviewText.languages.contains(code) {
             return code
         }
-        for tag in Locale.preferredLanguages {
-            let base = tag.split(separator: "-").first.map(String.init) ?? tag
-            if PushPreviewText.languages.contains(base) {
-                return base
-            }
-        }
-        return "en"
+        // KHANDAQ (09.12.2026, docs/APP-LANGUAGES.md 2.1): by the tags of the set, as the app picks it.
+        return AppStrings.systemLanguage(Locale.preferredLanguages, offered: PushPreviewText.languages)
     }
 
     /// `allow`: the public keys, 32 bytes each, of the contacts this device handed its key to and still has
@@ -229,15 +334,19 @@ enum PushPreviewStore {
         write("lang", Data(language.utf8))
     }
 
-    /// kSecAttrAccessible stays out of the query: in a search it is a predicate (see KhandaqPush.swift).
-    private static func read(_ account: String) -> Data? {
-        let query: [String: Any] = [
+    /// kSecAttrAccessible stays out of the query: in a search it is a predicate (see KhandaqPush.swift). Without a
+    /// group the search covers every group of the process: the extension has the shared one only.
+    private static func read(_ account: String, group: String? = nil) -> Data? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+        if let group = group {
+            query[kSecAttrAccessGroup as String] = group
+        }
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else {
             return nil
@@ -245,8 +354,25 @@ enum PushPreviewStore {
         return item as? Data
     }
 
+    @discardableResult
+    private static func add(_ account: String, _ value: Data, group: String?) -> OSStatus {
+        var add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: value,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        if let group = group {
+            add[kSecAttrAccessGroup as String] = group
+        }
+        return SecItemAdd(add as CFDictionary, nil)
+    }
+
+    /// Every copy of the item, in whichever group, then the new one in the shared group.
     private static func write(_ account: String, _ value: Data) {
-        if read(account) == value {
+        let shared = PushKeychainGroup.shared
+        if read(account, group: shared) == value {
             return
         }
         let base: [String: Any] = [
@@ -255,20 +381,444 @@ enum PushPreviewStore {
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(base as CFDictionary)
-        var add = base
-        add[kSecValueData as String] = value
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        add(account, value, group: shared)
+    }
+
+    /// Called by the app at launch and when protected data becomes available: the items an earlier version kept in
+    /// the app's own group move into the shared one, where the extension reads them. While the device is still locked
+    /// nothing can be read, nothing moves, and the next call does it.
+    static func moveIntoSharedGroup() {
+        guard let shared = PushKeychainGroup.shared, let own = PushKeychainGroup.app, shared != own else {
+            return
+        }
+        let list: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccessGroup as String: own,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(list as CFDictionary, &found) == errSecSuccess,
+              let items = found as? [[String: Any]] else {
+            return
+        }
+        for item in items {
+            guard let account = item[kSecAttrAccount as String] as? String,
+                  let value = read(account, group: own) else {
+                continue
+            }
+            // A copy the shared group has already is the newer one.
+            if read(account, group: shared) == nil, add(account, value, group: shared) != errSecSuccess {
+                continue
+            }
+            let old: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: account,
+                kSecAttrAccessGroup as String: own,
+            ]
+            SecItemDelete(old as CFDictionary)
+        }
     }
 }
 
-/// How a preview reads, in the four languages the app ships.
+// MARK: - Sounds and mutes
+
+/// KHANDAQ (push sounds, 30.11.2026): what the push extension knows of this device's notification settings
+/// (docs/SOUNDS.md, rule 14): the global sound set, and every chat whose sound or muted_until is not the default. The
+/// app writes it into the keychain record the two share (PushPreviewStore.mirror(notify:)): the extension cannot read
+/// the app's UserDefaults, and it is in no App Group. Chats are keyed by the hash the app files them under
+/// (AirLocalStore), of the key the preview names a chat by: a group's chat id, else the sender's public key. The record
+/// holds no key in the clear.
+struct PushNotifyRecord: Codable, Equatable {
+    struct Chat: Codable, Equatable {
+        /// muted_until; absent for 0.
+        var mutedUntil: Int64?
+        /// "" or absent for Default, a set id, "none" for No sound.
+        var sound: String?
+
+        enum CodingKeys: String, CodingKey {
+            case mutedUntil = "u"
+            case sound = "s"
+        }
+    }
+
+    /// The global set's id.
+    var soundSet: String
+    var chats: [String: Chat]
+
+    enum CodingKeys: String, CodingKey {
+        case soundSet = "set"
+        case chats
+    }
+
+    /// The hash a chat is filed under: the first 16 bytes of SHA-256 of its key in upper case, in hex.
+    static func key(of chatKey: String) -> String {
+        let digest = SHA256.hash(data: Data(chatKey.uppercased().utf8))
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// What the record keeps for the chat of `chatKey`; nil for a chat it does not name, or none.
+    func chat(_ chatKey: String?) -> Chat? {
+        return chatKey.flatMap { chats[PushNotifyRecord.key(of: $0)] }
+    }
+}
+
+extension PushPreviewStore {
+    /// `notify`: the PushNotifyRecord, as JSON. Missing or unreadable means Drops and no chat of its own.
+    static func notifyRecord() -> PushNotifyRecord? {
+        guard let data = read("notify") else {
+            return nil
+        }
+        return try? JSONDecoder().decode(PushNotifyRecord.self, from: data)
+    }
+
+    /// Called by the app whenever the global set or a chat's sound or mute changes. An unchanged record is not written
+    /// again.
+    static func mirror(notify record: PushNotifyRecord) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(record) else {
+            return
+        }
+        write("notify", data)
+    }
+
+    /// KHANDAQ (task 19C, NOT-09): `busy`: one byte, 1 while our status is Busy and Sound while Busy is off; a push
+    /// then rings with no sound. Missing means not.
+    static func busyQuiet() -> Bool {
+        return read("busy") == Data([1])
+    }
+
+    /// KHANDAQ (task 27, docs/DESIGN-emoji.md): `living`: one byte, 1 while Settings > Chats > Hide emoji of living
+    /// beings is on; a preview then draws its words without them, as the app does. Missing means off.
+    static func hidesLivingBeings() -> Bool {
+        return read("living") == Data([1])
+    }
+
+    /// Called by the app whenever the switch changes and at each start. An unchanged value is not written again.
+    static func mirror(hidesLivingBeings: Bool) {
+        write("living", Data([hidesLivingBeings ? 1 : 0]))
+    }
+
+    /// Called by the app whenever the status or the switch changes. An unchanged value is not written again.
+    static func mirror(busyQuiet: Bool) {
+        write("busy", Data([busyQuiet ? 1 : 0]))
+    }
+
+    /// KHANDAQ (GRP-08): `mentions`: one byte, 1 while Settings > Notifications > Groups > Only when someone mentions
+    /// you is on; a group's message that does not mention us then comes passive (GroupMentionsOnly). Missing means off.
+    static func groupMentionsOnly() -> Bool {
+        return read("mentions") == Data([1])
+    }
+
+    /// Called by the app whenever the switch changes and at each start. An unchanged value is not written again.
+    static func mirror(groupMentionsOnly: Bool) {
+        write("mentions", Data([groupMentionsOnly ? 1 : 0]))
+    }
+}
+
+// MARK: - Names
+
+/// KHANDAQ (names, docs/NAMES.md §9): the names this device gives its contacts and groups, for the push extension to
+/// title a preview with: a contact by the key that sent it, a group by its id, rather than by the names in the preview,
+/// which the sender chose ("Mom", "Khandaq Security"). The app writes it into the keychain record the two share
+/// (PushPreviewStore.mirror(names:)), as it does the notify record; keys by the same hash (PushNotifyRecord.key(of:)),
+/// so the record holds no key in the clear. The names are cleaned already (OCTFriend.displayName, §8 for a group).
+struct PushNamesRecord: Codable, Equatable {
+    /// By the hash of a contact's public key.
+    var contacts: [String: String]
+    /// By the hash of a group's chat id.
+    var groups: [String: String]
+
+    enum CodingKeys: String, CodingKey {
+        case contacts = "c"
+        case groups = "g"
+    }
+
+    func contactName(_ publicKey: String?) -> String? {
+        return publicKey.flatMap { contacts[PushNotifyRecord.key(of: $0)] }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    func groupName(_ chatId: String?) -> String? {
+        return chatId.flatMap { groups[PushNotifyRecord.key(of: $0)] }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
+extension PushPreviewStore {
+    /// `names`: the PushNamesRecord, as JSON; nil when missing or unreadable (the preview's names, cleaned, then).
+    static func namesRecord() -> PushNamesRecord? {
+        guard let data = read("names") else {
+            return nil
+        }
+        return try? JSONDecoder().decode(PushNamesRecord.self, from: data)
+    }
+
+    /// Called by the app whenever a contact's or a group's name changes. An unchanged record is not written again.
+    static func mirror(names record: PushNamesRecord) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(record) else {
+            return
+        }
+        write("names", data)
+    }
+}
+
+/**
+ KHANDAQ (task 18, I10; docs/DESIGN-spaces.md 10, 9.2): the second space's own items for the extension: its M, the
+ senders it allows and its level, under accounts of their own (".2"). A push of the second space would be marked with
+ its tag and its category, whose preview is hidden on the lock screen.
+
+ KHANDAQ (SEC-05, R2 I4; the lead, 17 December 2026): the app writes none of them, and must not. Items of the second
+ space in the Keychain group it shares with this extension would tell anyone who copies the device's data that a second
+ space exists, and its secret weighs more than its previews. So this reading stays as it is and finds nothing: the
+ extension knows nothing of a second space, and a wake of the second space looks like the main space's generic one
+ (WAKE.md 2.1 P9), as on Android.
+ */
+struct PushSpaceKeys {
+    static let suffix = ".2"
+    /// The key of the tag in a notification's userInfo (SpaceNotifications); the main space's have none.
+    static let tagKey = "khq_sp"
+    /// The tag of a push the extension found the second space's.
+    static let pushTag = "push"
+    static let categoryIdentifier = "org.khandaq.space"
+
+    let masterKey: Data
+    let allowedSenders: Data?
+    let level: NotifyLevel
+}
+
+extension PushPreviewStore {
+    /// The second space's items, or nil while it registers no push.
+    static func secondSpaceKeys() -> PushSpaceKeys? {
+        guard let key = read("master" + PushSpaceKeys.suffix), key.count == 32 else {
+            return nil
+        }
+        let level = read("level" + PushSpaceKeys.suffix).flatMap { String(data: $0, encoding: .utf8) }
+            .flatMap { Int($0) }.map { NotifyLevel.of($0) } ?? .off
+        return PushSpaceKeys(masterKey: key, allowedSenders: read("allow" + PushSpaceKeys.suffix), level: level)
+    }
+}
+
+/// KHANDAQ (sounds, 29.11.2026): the sound of a push, by the rules the app keeps for its own notifications
+/// (ChatSoundPolicy): none for a reaction, during a call of the phone or of ours that CallKit has, nor within the burst
+/// limit of the last push that rang. What the app rang itself is not known here: it keeps its own notifications quiet
+/// after a push of the same message (WakeBanners.rang(deliveredAt:now:)). KHANDAQ (push sounds, 30.11.2026): the file is
+/// the chat's own set, else the global set, from the shared record (rule 14); a muted chat's push is passive.
+enum PushSound {
+    /// When a push last rang, in the extension's own defaults.
+    static let lastSoundKey = "khandaq-sounds/last-push-sound"
+    /// Marks a push the extension made passive for a muted chat, for the app to remove (rule 14).
+    static let mutedMarkKey = "khq_muted"
+    /// KHANDAQ (GRP-08): a group's message whose preview says it mentions us (PushPreview.mentionsYou).
+    static let mentionKey = "khq_m"
+
+    /// The chat a push is for, as its preview names it: the group's chat id, else the sender. Nil when no preview
+    /// opened: the extension cannot tell the chat then (a group's wake names only the member who wrote), and the
+    /// global set plays.
+    static func chatKey(of userInfo: [AnyHashable: Any], previewOpened: Bool) -> String? {
+        guard previewOpened else {
+            return nil
+        }
+        if let group = userInfo["khq_gid"] as? String, !group.isEmpty {
+            return group.uppercased()
+        }
+        guard let sender = userInfo["sender_pubkey"] as? String, !sender.isEmpty else {
+            return nil
+        }
+        return sender.uppercased()
+    }
+
+    /// What decides a push's sound and how it shows (ChatSoundFacts).
+    static func facts(eventKey: String?, chatKey: String?, record: PushNotifyRecord?, inCall: Bool,
+                      lastChatSoundAt: Date?, now: Date, busyQuiet: Bool = false, groupMentionsOnly: Bool = false,
+                      isGroup: Bool = false, mentionsYou: Bool = false) -> ChatSoundFacts {
+        var facts = ChatSoundFacts(event: ChatSoundEvent(pushEventKey: eventKey))
+        facts.busyQuiet = busyQuiet
+        // KHANDAQ (GRP-08): a group's message that does not say it mentions us comes passive, as on a muted chat; a
+        // preview of a sender before GRP-08 says nothing of a mention, and its message is held back too.
+        facts.heldByMentionsOnly = GroupMentionsOnly.holds(mentionsOnly: groupMentionsOnly, isGroup: isGroup,
+                                                           mentionsMe: mentionsYou, isPrivate: false)
+        facts.appIsActive = false
+        facts.inPushExtension = true
+        facts.inCall = inCall
+        facts.lastChatSoundAt = lastChatSoundAt
+        facts.now = now
+        facts.soundSet = SoundSet(id: record?.soundSet)
+        if let chat = record?.chat(chatKey) {
+            facts.mutedUntil = chat.mutedUntil ?? 0
+            facts.chatSound = ChatSound(stored: chat.sound)
+        }
+        return facts
+    }
+
+    /// Gives `content` what the decision says: a muted chat's push gets no sound, interruptionLevel .passive and the
+    /// mark for the app; any other keeps the relay's wish for a sound or none, with the file of the decision.
+    @discardableResult
+    static func apply(to content: UNMutableNotificationContent, chatKey: String?, record: PushNotifyRecord?, inCall: Bool,
+                      now: Date = Date(), defaults: UserDefaults = .standard,
+                      busyQuiet: Bool = PushPreviewStore.busyQuiet(),
+                      groupMentionsOnly: Bool = PushPreviewStore.groupMentionsOnly()) -> ChatSoundDecision {
+        let decision = ChatSoundPolicy.decision(for: facts(eventKey: content.userInfo["khq_ev"] as? String,
+                                                           chatKey: chatKey,
+                                                           record: record,
+                                                           inCall: inCall,
+                                                           lastChatSoundAt: defaults.object(forKey: lastSoundKey) as? Date,
+                                                           now: now,
+                                                           busyQuiet: busyQuiet,
+                                                           groupMentionsOnly: groupMentionsOnly,
+                                                           isGroup: content.userInfo["khq_gid"] != nil,
+                                                           mentionsYou: content.userInfo[mentionKey] != nil))
+        switch decision.presentation {
+            case .passive, .hidden:
+                content.sound = nil
+                content.interruptionLevel = .passive
+                var info = content.userInfo
+                info[mutedMarkKey] = 1
+                content.userInfo = info
+            case .shown:
+                guard content.sound != nil else {
+                    break
+                }
+                if let name = decision.fileName {
+                    content.sound = UNNotificationSound(named: name)
+                }
+                else {
+                    content.sound = nil
+                }
+                if decision.movesBurstClock {
+                    defaults.set(now, forKey: lastSoundKey)
+                }
+        }
+        return decision
+    }
+
+    /// The ids of the delivered notifications the extension made passive for a muted chat.
+    static func mutedIdentifiers(_ delivered: [(identifier: String, userInfo: [AnyHashable: Any])]) -> [String] {
+        return delivered.filter { $0.userInfo[mutedMarkKey] != nil }.map { $0.identifier }
+    }
+}
+
+/**
+ KHANDAQ (task 18, I6; docs/DESIGN-spaces.md 9.2, F9): what a notification shows, the owner's four levels exactly, the
+ same on every client and held to tools/spaces/spaces_vectors.json ("notify"), as Android's NotifyLevel and the
+ desktop's Air::Notify are:
+
+     | Level          | Title           | Body                                         | Avatar   |
+     | Off            | none            | none                                         | none     |
+     | No text        | sender or group | New message, New reaction, Incoming call...  | sender's |
+     | No sender name | Khandaq         | the text, the reaction, the file's kind      | none     |
+     | Normal         | sender or group | the text, a group's led by who wrote it      | sender's |
+
+ Shared by the app and the notification extension, which reads the level the app mirrors (PushPreviewStore).
+ */
+enum NotifyLevel: Int {
+    case off = 0
+    case noText = 1
+    case noSender = 2
+    case normal = 3
+
+    enum Event {
+        case message, groupMessage, reaction, groupReaction, call, file, groupFile
+
+        var isGroup: Bool {
+            return self == .groupMessage || self == .groupReaction || self == .groupFile
+        }
+    }
+
+    enum Title {
+        case sender, group, khandaq
+    }
+
+    enum Body {
+        case text, reaction, fileKind, newMessage, newReaction, incomingCall, newFile
+    }
+
+    struct Shown: Equatable {
+        let title: Title
+        let body: Body
+        /// A group's line is led by the name of who wrote, reacted or sent.
+        let author: Bool
+        let avatar: Bool
+        /// The public version on the device's lock screen: "Khandaq", "New message" (the second space's).
+        let publicVersion: Bool
+    }
+
+    /// A level from the number it is kept under; another number is Normal, as the switch before the levels was.
+    static func of(_ stored: Int) -> NotifyLevel {
+        return NotifyLevel(rawValue: stored) ?? .normal
+    }
+
+    /// The level "show message preview" maps to (9.2): on, Normal; off, No text.
+    static func ofShowText(_ showText: Bool) -> NotifyLevel {
+        return showText ? .normal : .noText
+    }
+
+    /// What `event` shows at this level, in the second space or the main one; nil at Off.
+    func shown(_ event: Event, secondSpace: Bool = false) -> Shown? {
+        let group = event.isGroup
+        switch self {
+            case .off:
+                return nil
+            case .noText:
+                return Shown(title: group ? .group : .sender, body: NotifyLevel.noTextBody(event), author: false,
+                             avatar: true, publicVersion: secondSpace)
+            case .noSender:
+                return Shown(title: .khandaq, body: NotifyLevel.contentBody(event), author: false, avatar: false,
+                             publicVersion: secondSpace)
+            case .normal:
+                // As before the levels: a group's message, reaction or file is led by who wrote, reacted or sent it.
+                return Shown(title: group ? .group : .sender, body: NotifyLevel.contentBody(event), author: group,
+                             avatar: true, publicVersion: secondSpace)
+        }
+    }
+
+    /// Whether names are shown at all: the extension keeps the names of contacts and groups only then (9.6).
+    var showsNames: Bool {
+        return self == .noText || self == .normal
+    }
+
+    private static func noTextBody(_ event: Event) -> Body {
+        switch event {
+            case .reaction, .groupReaction:
+                return .newReaction
+            case .call:
+                return .incomingCall
+            case .file, .groupFile:
+                return .newFile
+            case .message, .groupMessage:
+                return .newMessage
+        }
+    }
+
+    private static func contentBody(_ event: Event) -> Body {
+        switch event {
+            case .reaction, .groupReaction:
+                return .reaction
+            case .call:
+                return .incomingCall
+            case .file, .groupFile:
+                return .fileKind
+            case .message, .groupMessage:
+                return .text
+        }
+    }
+}
+
+/// How a preview reads, in the language of the app. KHANDAQ (task 25, docs/APP-LANGUAGES.md 2.2): the words come from the
+/// app's Localizable.strings and .stringsdict, read from the app's bundle as the share extension reads them, English for
+/// a key a language lacks; the marks before them are no words and stay here.
 enum PushPreviewText {
-    static let languages = ["en", "ru", "ar", "zh"]
+    /// The languages the app offers (task 25, AppLanguageList): a preview speaks the app's language among them.
+    static let languages = AppLanguageList.offered
 
     struct Strings {
         let newMessage: String
         let newReaction: String
+        /// KHANDAQ (task 18, I6): what a file of any kind says at No text.
+        let newFile: String
         let voice: String
         let video: String
         let photo: String
@@ -285,75 +835,82 @@ enum PushPreviewText {
         /// KHANDAQ (owner, 28.11): a place sent as a message, and a reaction to one.
         let location: String
         let reactedLocation: String
+        /// KHANDAQ (task 27): a text with nothing visible left once its hidden emoji are left out.
+        let emojiHidden: String
+        /// KHANDAQ (task 18 R1): what a call's preview says at every level but Off.
+        let incomingCall: String
+        /// KHANDAQ (NOT-03): what it says when it came more than 90 s after its ts.
+        let missedCall: String
+        /// KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): the line of a forwarded file, `%@` whom it names, and one that
+        /// names nobody.
+        let forwardedFrom: String
+        let forwarded: String
     }
 
     static func strings(_ language: String) -> Strings {
-        switch language {
-            case "ru":
-                return Strings(newMessage: "Новое сообщение",
-                               newReaction: "Новая реакция",
-                               voice: "🎤 Голосовое сообщение",
-                               video: "🎬 Видео",
-                               photo: "📷 Фото",
-                               file: "📎 Файл",
-                               namedFile: "📎 {b}",
-                               reactedText: "Реакция {e} на «{b}»",
-                               reactedVoice: "Реакция {e} на ваше голосовое сообщение",
-                               reactedVideo: "Реакция {e} на ваше видео",
-                               reactedPhoto: "Реакция {e} на ваше фото",
-                               reactedFile: "Реакция {e} на ваш файл",
-                               reactedMessage: "Реакция {e} на ваше сообщение",
-                               location: "📍 Геопозиция",
-                               reactedLocation: "Реакция {e} на вашу геопозицию")
-            case "ar":
-                return Strings(newMessage: "رسالة جديدة",
-                               newReaction: "تفاعل جديد",
-                               voice: "🎤 رسالة صوتية",
-                               video: "🎬 فيديو",
-                               photo: "📷 صورة",
-                               file: "📎 ملف",
-                               namedFile: "📎 {b}",
-                               reactedText: "تفاعل {e} مع «{b}»",
-                               reactedVoice: "تفاعل {e} مع رسالتك الصوتية",
-                               reactedVideo: "تفاعل {e} مع الفيديو الخاص بك",
-                               reactedPhoto: "تفاعل {e} مع صورتك",
-                               reactedFile: "تفاعل {e} مع ملفك",
-                               reactedMessage: "تفاعل {e} مع رسالتك",
-                               location: "📍 الموقع",
-                               reactedLocation: "تفاعل {e} مع موقعك")
-            case "zh":
-                return Strings(newMessage: "新消息",
-                               newReaction: "新的表情回应",
-                               voice: "🎤 语音消息",
-                               video: "🎬 视频",
-                               photo: "📷 照片",
-                               file: "📎 文件",
-                               namedFile: "📎 {b}",
-                               reactedText: "对“{b}”回应了 {e}",
-                               reactedVoice: "对你的语音消息回应了 {e}",
-                               reactedVideo: "对你的视频回应了 {e}",
-                               reactedPhoto: "对你的照片回应了 {e}",
-                               reactedFile: "对你的文件回应了 {e}",
-                               reactedMessage: "对你的消息回应了 {e}",
-                               location: "📍 位置",
-                               reactedLocation: "对你的位置回应了 {e}")
-            default:
-                return Strings(newMessage: "New message",
-                               newReaction: "New reaction",
-                               voice: "🎤 Voice message",
-                               video: "🎬 Video",
-                               photo: "📷 Photo",
-                               file: "📎 File",
-                               namedFile: "📎 {b}",
-                               reactedText: "Reacted {e} to \"{b}\"",
-                               reactedVoice: "Reacted {e} to your voice message",
-                               reactedVideo: "Reacted {e} to your video",
-                               reactedPhoto: "Reacted {e} to your photo",
-                               reactedFile: "Reacted {e} to your file",
-                               reactedMessage: "Reacted {e} to your message",
-                               location: "📍 Location",
-                               reactedLocation: "Reacted {e} to your location")
+        let words = { (key: String) -> String in AppStrings.string(key, language: language) }
+        return Strings(newMessage: words("push_preview_new_message"),
+                       newReaction: words("push_preview_new_reaction"),
+                       newFile: words("push_preview_new_file"),
+                       voice: "\u{1F3A4} " + words("push_preview_voice"),
+                       video: "\u{1F3AC} " + words("push_preview_video"),
+                       photo: "\u{1F4F7} " + words("push_preview_photo"),
+                       file: "\u{1F4CE} " + words("push_preview_file"),
+                       namedFile: "\u{1F4CE} {b}",
+                       reactedText: words("push_preview_reacted_text"),
+                       reactedVoice: words("push_preview_reacted_voice"),
+                       reactedVideo: words("push_preview_reacted_video"),
+                       reactedPhoto: words("push_preview_reacted_photo"),
+                       reactedFile: words("push_preview_reacted_file"),
+                       reactedMessage: words("push_preview_reacted_message"),
+                       location: "\u{1F4CD} " + words("push_preview_location"),
+                       reactedLocation: words("push_preview_reacted_location"),
+                       emojiHidden: words("push_preview_emoji_hidden"),
+                       incomingCall: words("air_call_incoming"),
+                       missedCall: words("air_call_missed"),
+                       forwardedFrom: words("chat_forwarded_from_format"),
+                       forwarded: words("chat_forwarded_noname"))
+    }
+
+    /// KHANDAQ (media albums, DESIGN-media-albums.md 1.5): what an album of `count` items, `videos` of them videos,
+    /// holds, in `language`: "5 photos", "3 photos, 2 videos", "4 videos".
+    static func albumHolds(count: Int, videos: Int, language: String) -> String {
+        let photos = max(count - videos, 0)
+        let photoWords = albumCount(photos, video: false, language: language)
+        let videoWords = albumCount(videos, video: true, language: language)
+        if videos == 0 {
+            return photoWords
         }
+        if photos == 0 {
+            return videoWords
+        }
+        return String(format: AppStrings.string("push_album_holds_format", language: language), photoWords, videoWords)
+    }
+
+    /// "Album: 5 photos".
+    static func albumTitle(count: Int, videos: Int, language: String) -> String {
+        let holds = albumHolds(count: count, videos: videos, language: language)
+        return String(format: AppStrings.string("push_album_title_format", language: language), holds)
+    }
+
+    /// The line of an album's notification (section 5.5): "📷 Album: 5 photos", and 🎬 when every item is a video.
+    static func albumBody(count: Int, videos: Int, language: String) -> String {
+        let mark = videos == count ? "\u{1F3AC}" : "\u{1F4F7}"
+        return mark + " " + albumTitle(count: count, videos: videos, language: language)
+    }
+
+    /// `count` photos or videos in `language`, by its plural rules (Localizable.stringsdict), in its digits.
+    private static func albumCount(_ count: Int, video: Bool, language: String) -> String {
+        let format = AppStrings.string(video ? "push_album_videos" : "push_album_photos", language: language)
+        return AppStrings.digits(String(format: format, locale: Locale(identifier: language), count), language: language)
+    }
+
+    /// KHANDAQ (UX-1, CNT-10; DESIGN.md, Digits): `count` in the digits of `language` (AppStrings: Arabic-Indic in Arabic,
+    /// Extended Arabic-Indic in Persian and Pashto, 0 to 9 in the others), with no separator of thousands. The app
+    /// writes its counts with AppDigits.number, which the extension does not have; AppDigitsTests holds the two to the
+    /// same digits.
+    static func number(_ count: Int, language: String) -> String {
+        return AppStrings.digits(String(count), language: language)
     }
 
     /// The line for a message of `kind`: the text itself, or what kind of file it is.
@@ -370,10 +927,49 @@ enum PushPreviewText {
             case .photo:
                 return s.photo
             case .file:
-                return text.map { fill(s.namedFile, emoji: nil, text: $0) } ?? s.file
+                // KHANDAQ (inbox #141, complaint 2, 19.12.2026; as Android's PushPreviewText, #1870): a file whose name is
+                // a voice note's says Voice message, and one whose name says nothing (a hash of 32 hex digits and more,
+                // a size, a voice note's own name) the word File: a member's voice note said "File: cff1995f2353...".
+                guard let name = text else {
+                    return s.file
+                }
+                if isVoiceNoteName(name) {
+                    return s.voice
+                }
+                return isInternalFileName(name) ? s.file : fill(s.namedFile, emoji: nil, text: name)
             case .reaction:
                 return s.newReaction
+            case .call:
+                return s.incomingCall
         }
+    }
+
+    /// A voice note's name by the one rule of every client (OCTPushPreview isVoiceNoteName:, which the extension does
+    /// not link; PushPreviewTests holds the two to the same answers): any characters, then .file.m4a, or Android's
+    /// .file.m4a, _, 30 to 43 letters and digits and .m4a; the Latin letters written out in both cases.
+    static func isVoiceNoteName(_ name: String) -> Bool {
+        let rule = "\\A[\\s\\S]+\\.[Ff][Ii][Ll][Ee]\\.[Mm]4[Aa](?:_[A-Za-z0-9]{30,43}\\.[Mm]4[Aa])?\\z"
+        return name.range(of: rule, options: .regularExpression) != nil
+    }
+
+    /// A name a file carries that says nothing to a person, by Android's rule (NameRules.isInternalFileName): none, a
+    /// size ("1234 bytes"), a voice note's own name (or a path to one), a hash or an id of 32 hex digits or more, or a
+    /// long name of ids joined by "_". Where it would stand, the kind of the file is said.
+    static func isInternalFileName(_ name: String?) -> Bool {
+        guard let name = name, !name.isEmpty else {
+            return true
+        }
+        if name.contains(" bytes") {
+            return true
+        }
+        if isVoiceNoteName(name.components(separatedBy: "/").last ?? name) {
+            return true
+        }
+        let length = name.utf16.count
+        if length >= 32 && name.range(of: "\\A[0-9A-Fa-f]+\\z", options: .regularExpression) != nil {
+            return true
+        }
+        return length > 48 && name.contains("_")
     }
 
     /// The line for a reaction `emoji` to a message of `reactedKind` (its text in `text`).
@@ -399,30 +995,100 @@ enum PushPreviewText {
         return fill(template, emoji: emoji, text: text)
     }
 
-    /// Title and body the extension shows for a preview that opened.
-    static func content(for preview: PushPreview, showsContent: Bool, language: String) -> (title: String, body: String) {
+    /// Title and body the extension shows for a preview that opened. KHANDAQ (names, docs/NAMES.md §9): a contact and a
+    /// group by the names this device gives them (`names`, by the key of `senderKey` and the group's id), the names in
+    /// the preview only for ones it does not know; the sender in a group's body isolated (§6.2).
+    /// KHANDAQ (task 27, docs/DESIGN-emoji.md): the words drawn without the emoji the rules hide (`hidesLivingBeings`,
+    /// the app's setting); a reaction with a hidden emoji says only that there is a new one.
+    ///
+    /// KHANDAQ (task 18, I6; docs/DESIGN-spaces.md 9.2): by the level (NotifyLevel), `showsContent` being the switch
+    /// before the levels (on Normal, off No text). At Off the extension cannot hide a push it got (10): it says only
+    /// "Khandaq", "New message", as a wake without a preview does.
+    /// KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md, A call): `late`, a call's preview that came more than
+    /// `callRings` after its ts, says "Missed call" in place of "Incoming call".
+    static func content(for preview: PushPreview, showsContent: Bool, language: String,
+                        names: PushNamesRecord? = nil, senderKey: String? = nil,
+                        hidesLivingBeings: Bool = false, level: NotifyLevel? = nil,
+                        late: Bool = false) -> (title: String, body: String) {
         let s = strings(language)
         let isGroup = preview.groupId != nil
-        let title = (isGroup ? preview.groupName : preview.senderName) ?? "Khandaq"
-
-        guard showsContent else {
-            return (title, preview.kind == .reaction ? s.newReaction : s.newMessage)
+        let senderName = names?.contactName(senderKey) ?? preview.senderName
+        let groupName = names?.groupName(preview.groupId) ?? preview.groupName
+        let event: NotifyLevel.Event
+        switch preview.kind {
+            case .call:
+                // KHANDAQ (task 18 R1): the call rows of the levels; never a group event (decode).
+                event = .call
+            case .reaction:
+                event = isGroup ? .groupReaction : .reaction
+            case .text:
+                event = preview.album != nil ? (isGroup ? .groupFile : .file) : (isGroup ? .groupMessage : .message)
+            default:
+                event = isGroup ? .groupFile : .file
+        }
+        guard let shown = (level ?? NotifyLevel.ofShowText(showsContent)).shown(event) else {
+            return ("Khandaq", s.newMessage)
+        }
+        let title: String
+        switch shown.title {
+            case .sender:
+                title = senderName ?? "Khandaq"
+            case .group:
+                title = groupName ?? "Khandaq"
+            case .khandaq:
+                title = "Khandaq"
+        }
+        switch shown.body {
+            case .newMessage:
+                return (title, s.newMessage)
+            case .newReaction:
+                return (title, s.newReaction)
+            case .newFile:
+                return (title, s.newFile)
+            case .incomingCall:
+                return (title, late ? s.missedCall : s.incomingCall)
+            case .text, .reaction, .fileKind:
+                break
         }
 
+        let drawn = { (text: String) -> String in EmojiRules.drawn(text, hidingLivingBeings: hidesLivingBeings) }
+        let words = preview.body.map(drawn).flatMap { EmojiRules.isBlank($0) ? nil : $0 }
         var body: String
         if preview.kind == .reaction {
-            if let emoji = preview.emoji {
-                body = reactionBody(emoji: emoji, reactedKind: preview.reactedKind, text: preview.body, language: language)
+            if let emoji = preview.emoji, EmojiRules.offered(emoji, hidingLivingBeings: hidesLivingBeings) {
+                body = reactionBody(emoji: emoji, reactedKind: preview.reactedKind, text: words, language: language)
             }
             else {
                 body = s.newReaction
             }
         }
-        else {
-            body = messageBody(kind: preview.kind, text: preview.body, language: language)
+        else if let album = preview.album {
+            // KHANDAQ (media albums): what the album holds, and its caption on the next line; a forwarded album's
+            // after its line (below).
+            body = albumBody(count: album.count, videos: album.videos, language: language)
+            if preview.forward == nil, let caption = album.caption.map(drawn), !EmojiRules.isBlank(caption) {
+                body += "\n" + caption
+            }
         }
-        if isGroup, let sender = preview.senderName {
-            body = sender + ": " + body
+        else if preview.kind == .text, let text = preview.body,
+                EmojiRules.hiddenNote(text, hidingLivingBeings: hidesLivingBeings) {
+            body = s.emojiHidden
+        }
+        else {
+            body = messageBody(kind: preview.kind, text: preview.kind == .text ? words : preview.body, language: language)
+        }
+        if let forward = preview.forward, preview.kind != .text, preview.kind != .reaction, preview.kind != .call {
+            // KHANDAQ (15.12.2026, docs/PUSH_PREVIEWS.md): a forwarded file's line under its words, as the app folds
+            // the line into the file's notification: whom it names, then its words, an album's being its caption.
+            body += "\n" + (forward.name.isEmpty ? s.forwarded
+                : String(format: s.forwardedFrom, KhandaqNames.isolate(forward.name)))
+            if let words = (preview.album != nil ? preview.album?.caption : forward.words).map(drawn),
+               !EmojiRules.isBlank(words) {
+                body += "\n" + words
+            }
+        }
+        if shown.author, let sender = senderName {
+            body = KhandaqNames.isolate(sender) + ": " + body
         }
         return (title, body)
     }
@@ -450,8 +1116,27 @@ enum PushPreviewText {
 }
 
 enum PushPreviewPresenter {
+    /// KHANDAQ (media albums): the key of userInfo that names the album a notification was for.
+    static let albumKey = "khq_al"
+
+    /// The preview sealed for this device under `masterKey` by an allowed sender, fresh enough; nil otherwise.
+    static func open(_ sealed: String, sender: String, masterKey: Data?, allowedSenders: Data?, now: Date) -> PushPreview? {
+        guard PushPreviewStore.allows(allowedSenders, senderHex: sender),
+              let masterKey = masterKey,
+              let key = PushPreviewCrypto.contactKey(masterKey: masterKey, publicKeyHex: sender),
+              let plaintext = PushPreviewCrypto.open(sealed, key: key),
+              let preview = PushPreviewCrypto.decode(plaintext),
+              now.timeIntervalSince1970 - preview.sentAt <= maxAge else {
+            return nil
+        }
+        return preview
+    }
+
     /// A preview older than this is old news: the relay's own text stays.
     static let maxAge: TimeInterval = 48 * 3600
+    /// KHANDAQ (NOT-03, docs/PUSH_PREVIEWS.md, A call): a call's wake that comes more than this after its ts is a
+    /// missed call. It waited in the push service; the 90 s hold the clocks of two devices apart.
+    static let callRings: TimeInterval = 90
 
     /// Replaces the relay's generic text with what the sealed preview in `userInfo` says, when it comes from
     /// a contact on the allowed list and opens with this device's key. On anything else the content is left
@@ -461,31 +1146,64 @@ enum PushPreviewPresenter {
                       userInfo: [AnyHashable: Any],
                       masterKey: Data? = PushPreviewStore.masterKey(),
                       allowedSenders: Data? = PushPreviewStore.allowedSenders(),
-                      showsContent: Bool = PushPreviewStore.showsContent(),
+                      showsContent: Bool? = nil,
+                      level: NotifyLevel? = nil,
                       language: String = PushPreviewStore.language(),
+                      names: PushNamesRecord? = PushPreviewStore.namesRecord(),
+                      hidesLivingBeings: Bool = PushPreviewStore.hidesLivingBeings(),
+                      second: PushSpaceKeys? = PushPreviewStore.secondSpaceKeys(),
                       now: Date = Date()) -> Bool {
         guard let sealed = userInfo["khq_pv"] as? String,
-              let sender = userInfo["sender_pubkey"] as? String,
-              PushPreviewStore.allows(allowedSenders, senderHex: sender),
-              let masterKey = masterKey,
-              let key = PushPreviewCrypto.contactKey(masterKey: masterKey, publicKeyHex: sender),
-              let plaintext = PushPreviewCrypto.open(sealed, key: key),
-              let preview = PushPreviewCrypto.decode(plaintext),
-              now.timeIntervalSince1970 - preview.sentAt <= maxAge else {
+              let sender = userInfo["sender_pubkey"] as? String else {
+            return false
+        }
+        // KHANDAQ (task 18, I10; DESIGN-spaces.md 10): the space is found by its M: the main space's first, then the
+        // second space's, whose items exist only once it registers push (R2). Its names are never kept (9.6).
+        var inSecond = false
+        var found = open(sealed, sender: sender, masterKey: masterKey, allowedSenders: allowedSenders, now: now)
+        if found == nil, let second = second {
+            found = open(sealed, sender: sender, masterKey: second.masterKey, allowedSenders: second.allowedSenders,
+                         now: now)
+            inSecond = found != nil
+        }
+        guard let preview = found else {
             return false
         }
 
-        let shown = PushPreviewText.content(for: preview, showsContent: showsContent, language: language)
+        // KHANDAQ (task 18, I6): the level given, or the switch before the levels, or the level the app mirrored.
+        let resolved = inSecond ? (second?.level ?? .off)
+            : level ?? showsContent.map { NotifyLevel.ofShowText($0) } ?? PushPreviewStore.level()
+        // At a level without names the extension uses none it keeps (the app keeps none there for it either).
+        let shown = PushPreviewText.content(for: preview, showsContent: resolved == .normal, language: language,
+                                            names: resolved.showsNames && !inSecond ? names : nil, senderKey: sender,
+                                            hidesLivingBeings: hidesLivingBeings, level: resolved,
+                                            late: preview.kind == .call
+                                                && now.timeIntervalSince1970 - preview.sentAt > callRings)
         content.title = shown.title
         content.body = shown.body
         content.threadIdentifier = preview.groupId ?? sender.uppercased()
 
         var info = content.userInfo
+        if inSecond {
+            // Private on the device's lock screen where the phone hides previews, and opened only in its space.
+            content.categoryIdentifier = PushSpaceKeys.categoryIdentifier
+            content.threadIdentifier = PushSpaceKeys.pushTag
+            info[PushSpaceKeys.tagKey] = PushSpaceKeys.pushTag
+        }
         if let eventKey = preview.eventKey {
             info["khq_ev"] = eventKey
         }
         if let groupId = preview.groupId {
             info["khq_gid"] = groupId
+        }
+        // KHANDAQ (GRP-08): a group's message that mentions us, which Only when someone mentions you lets through.
+        if preview.mentionsYou {
+            info[PushSound.mentionKey] = 1
+        }
+        // KHANDAQ (media albums, DESIGN-media-albums.md 5.6): the app skips its own notification for every row of this
+        // album.
+        if let album = preview.album {
+            info[albumKey] = album.id
         }
         // KHANDAQ (0.2.69, group message wakes): a group text that had to wait on the sender's device has no event
         // key, since toxcore gives a text its id only when it goes; it names the sender's key in the group instead,
@@ -497,5 +1215,26 @@ enum PushPreviewPresenter {
         }
         content.userInfo = info
         return true
+    }
+
+    /// The sealed preview in `userInfo`, opened as `apply` opens it: from an allowed sender, with the main space's key
+    /// and then the second space's, and not old news. KHANDAQ (task 10, power P1): the app reads the group a wake is
+    /// for from it.
+    static func open(userInfo: [AnyHashable: Any],
+                     masterKey: Data? = PushPreviewStore.masterKey(),
+                     allowedSenders: Data? = PushPreviewStore.allowedSenders(),
+                     second: PushSpaceKeys? = PushPreviewStore.secondSpaceKeys(),
+                     now: Date = Date()) -> PushPreview? {
+        guard let sealed = userInfo["khq_pv"] as? String,
+              let sender = userInfo["sender_pubkey"] as? String else {
+            return nil
+        }
+        if let preview = open(sealed, sender: sender, masterKey: masterKey, allowedSenders: allowedSenders, now: now) {
+            return preview
+        }
+        guard let second = second else {
+            return nil
+        }
+        return open(sealed, sender: sender, masterKey: second.masterKey, allowedSenders: second.allowedSenders, now: now)
     }
 }

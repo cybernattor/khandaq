@@ -67,13 +67,16 @@ import com.mikepenz.fontawesome_typeface_library.FontAwesome;
 import com.mikepenz.iconics.IconicsDrawable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.appcompat.widget.Toolbar;
@@ -282,28 +285,55 @@ public class SettingsActivity extends AppCompatPreferenceActivity
     @TargetApi(Build.VERSION_CODES.HONEYCOMB)
     public static class GeneralPreferenceFragment extends PreferenceFragment
     {
+        /** Work in the background: asks again for the battery exemption (AirBatteryQuestion.askAgain). */
+        private static final String BACKGROUND_WORK_KEY = "background_work";
+        /** Start after a restart, drawn only where the system lets the app open itself (BootReceiver). */
+        private static final String START_ON_BOOT_KEY = "start_on_boot";
         /**
          * The rows by task, as Settings sorts its own (DESIGN.md, "Settings on the phone"). A key not listed
          * keeps its category of pref_general.xml, so a preference added there later still shows.
          */
-        private static final int[] SECTION_TITLES = {R.string.air_settings_appearance, R.string.air_privacy_title,
+        private static final int[] SECTION_TITLES = {R.string.air_privacy_title,
                                                      R.string.air_pref_section_chats, R.string.air_pref_section_files,
                                                      R.string.air_pref_section_call_sound,
                                                      R.string.air_pref_section_call_video,
                                                      R.string.air_settings_network, R.string.air_pref_section_system};
         private static final String[][] SECTION_KEYS = {
-                {"dark_mode_pref", "global_font_size", "compact_friendlist"},
+                // KHANDAQ (task 16, stage 4): Appearance draws no preference: the theme, the text size and the chat
+                // list are the profile's (SettingsTabFragment), and the old keys of the theme and the list stay
+                // undrawn (NOT_DRAWN_KEYS).
                 {"use_incognito_keyboard", "window_security"},
-                {"message_paging_num_msgs_per_page", "conference_show_system_messages", "toxirc_muted_peers_01",
-                 "toxirc_muted_peers_02", "toxirc_muted_peers_03"},
-                {"auto_accept_image", "auto_accept_video", "auto_accept_all_upto",
-                 "allow_file_sharing_to_trifa_via_intent", "allow_open_encrypted_file_via_intent"},
-                {"speakerphone_tweak", "allow_screen_off_in_audio_call", "gainprocessing_active", "mic_gain_factor",
-                 "mic_gain_factor_toggle", "rnnoise_active", "higher_audio_quality", "min_audio_samplingrate_out"},
-                {"video_uv_reversed", "camera_get_preview_format", "use_H264_hw_encoding", "video_cam_resolution",
+                {"message_paging_num_msgs_per_page", "conference_show_system_messages"},
+                // KHANDAQ (SET-10): the three older download switches are gone into Download attachments.
+                {"allow_file_sharing_to_trifa_via_intent", "allow_open_encrypted_file_via_intent"},
+                // KHANDAQ (calls, CALL-05): the rows of every client, in their order (docs/DESIGN-call-quality.md).
+                // KHANDAQ (parity X-2, docs/PARITY-settings.md, Calls): the shared rows first (Audio quality, Echo
+                // cancellation, Noise reduction, Automatic microphone level), then Android's own (Screen off at your
+                // ear); under Call video Camera resolution first, then Android's camera and encoder rows.
+                {"speakerphone_tweak", "higher_audio_quality", "aec_active", "rnnoise_active", "gainprocessing_active",
+                 "allow_screen_off_in_audio_call", "mic_gain_factor", "mic_gain_factor_toggle",
+                 "min_audio_samplingrate_out"},
+                {"video_cam_resolution", "video_uv_reversed", "camera_get_preview_format", "use_H264_hw_encoding",
                  "h264_encoder_use_intra_refresh", "fps_half", "set_fps"},
-                {"udp_enabled", "force_udp_only", "local_discovery_enabled", "orbot_enabled", "network_diagnostics"},
-                {"start_on_boot"}};
+                // KHANDAQ (parity X-2, docs/PARITY-settings.md, Network): the own proxy's switch, its type, address
+                // and port, the three shown while it is on (PROXY_ROWS). NET-03, NET-04: Use UDP, Use IPv6 and Find
+                // contacts on the local network first, in the desktop's order, then Direct connections only and Tor.
+                {NetworkDefaults.UDP, NetworkDefaults.IPV6, NetworkDefaults.LAN, "force_udp_only", "orbot_enabled",
+                 SocksProxy.PREF_OWN_ENABLED, SocksProxy.PREF_OWN_TYPE, SocksProxy.PREF_OWN_HOST,
+                 SocksProxy.PREF_OWN_PORT, "network_diagnostics"},
+                {"start_on_boot", BACKGROUND_WORK_KEY}};
+        /**
+         * KHANDAQ (task 19C, G-28): the section of Settings each plate above stands in, plate by plate. Advanced is
+         * gone: each section's screen draws its own plates under the rows it builds itself.
+         */
+        private static final SettingsSection[] SECTION_OF = {SettingsSection.PRIVACY,
+                                                              SettingsSection.CHATS, SettingsSection.DATA_AND_STORAGE,
+                                                              SettingsSection.CALLS, SettingsSection.CALLS,
+                                                              SettingsSection.NETWORK, SettingsSection.STARTUP};
+        /** The rows of the own proxy shown only while its switch is on (docs/PARITY-settings.md, Network, row 5). */
+        static final String[] PROXY_ROWS = {SocksProxy.PREF_OWN_TYPE, SocksProxy.PREF_OWN_HOST, SocksProxy.PREF_OWN_PORT};
+        /** The argument naming the one section the screen draws (SettingsSection.name()); without it, all of them. */
+        static final String ARG_SECTION = "kq_settings_section";
         /**
          * Preferences that keep their key, default, listener and dependents but get no row here: the theme,
          * which Settings already sets, and switches that change nothing in this build, whose rows would
@@ -318,12 +348,17 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                 "speakerphone_tweak",
                 // MainActivity puts SAMPLE_RATE_FIXED into PREF__min_audio_samplingrate_out right after reading it.
                 "min_audio_samplingrate_out",
+                // KHANDAQ (calls, F2 of docs/DESIGN-call-quality.md): the microphone boost and its direction reach
+                // only wanted_mic_gain* in native-audio-jni.c, which nothing reads; the automatic level sets the
+                // voice. A manual microphone level is the desktop's only, where microphones differ widely.
+                "mic_gain_factor", "mic_gain_factor_toggle",
                 // MainActivity reads it into PREF__U_keep_nospam, and nothing acts on it: the warning icon it
                 // drove (top_imageview2) went with the old header, and since QA live F16 the antispam changes
                 // only when the user asks (HelperFriend.add_friend_to_system).
                 "U_keep_nospam",
-                // create_tox (jni-c-toxcore.c) sets UDP and LAN discovery from the Tor choice alone.
-                "udp_enabled", "local_discovery_enabled"};
+                // MainActivity.onResume sets PREF__message_paging_num_msgs_per_page to 0 right after reading it:
+                // every chat shows its whole history (task 19C).
+                "message_paging_num_msgs_per_page"};
         /** The debug-only category of switches that weaken the profile: its rows read in the danger colour. */
         private static final String UNSAFE_CATEGORY = "cat_dev_unsafe";
         /** A SeekBarPreference, a class the SDK hides: its int is read and written as that preference does. */
@@ -331,6 +366,58 @@ public class SettingsActivity extends AppCompatPreferenceActivity
         /** The range of pref_general.xml, which MainActivity clamps the gain to as well. */
         private static final int MIC_GAIN_MIN = 1;
         private static final int MIC_GAIN_MAX = 30;
+
+        /**
+         * KHANDAQ (task 19C, G-28): the rows of one section of Settings, drawn into that section's screen with no
+         * scroll of their own. Debugging takes the categories no section lists, those of debug builds.
+         */
+        static GeneralPreferenceFragment forSection(final SettingsSection section)
+        {
+            final GeneralPreferenceFragment fragment = new GeneralPreferenceFragment();
+            final Bundle arguments = new Bundle();
+            arguments.putString(ARG_SECTION, section.name());
+            fragment.setArguments(arguments);
+            return fragment;
+        }
+
+        /** The section a key's row stands in; null for a key no section lists. */
+        @Nullable
+        static SettingsSection sectionOf(final String key)
+        {
+            for (int plate = 0; plate < SECTION_KEYS.length; plate++)
+            {
+                for (final String listed : SECTION_KEYS[plate])
+                {
+                    if (listed.equals(key))
+                    {
+                        return SECTION_OF[plate];
+                    }
+                }
+            }
+            return null;
+        }
+
+        /** How many plates a section draws here: more than one, and each keeps its title. */
+        static int platesIn(final SettingsSection section)
+        {
+            int plates = 0;
+            for (final SettingsSection of : SECTION_OF)
+            {
+                if (of == section)
+                {
+                    plates++;
+                }
+            }
+            return plates;
+        }
+
+        /** The section this screen draws, null when it draws them all. */
+        @Nullable
+        private SettingsSection section()
+        {
+            final Bundle arguments = getArguments();
+            return arguments == null ? null : SettingsSection.named(arguments.getString(ARG_SECTION));
+        }
 
         /** Brings each Air row in step with its preference: the value, the words, enabled or not. */
         private final List<Runnable> airRows = new ArrayList<>();
@@ -357,12 +444,37 @@ public class SettingsActivity extends AppCompatPreferenceActivity
         /** The pick, edit or gain dialog on screen, closed with the view. */
         @Nullable
         private AlertDialog airDialog;
+        /** Use UDP and the two proxies it cannot go through (followProxy). */
+        @Nullable
+        private TwoStatePreference udpSwitch;
+        @Nullable
+        private TwoStatePreference torSwitch;
+        @Nullable
+        private TwoStatePreference ownProxySwitch;
+        /** KHANDAQ (NET-02): the fields of the own proxy, whose lines say what cannot be used (followProxy). */
+        @Nullable
+        private EditTextPreference ownProxyHost;
+        @Nullable
+        private EditTextPreference ownProxyPort;
 
         @Override
         public void onCreate(Bundle savedInstanceState)
         {
             super.onCreate(savedInstanceState);
             addPreferencesFromResource(R.xml.pref_general);
+
+            final Preference backgroundWork = findPreference(BACKGROUND_WORK_KEY);
+            if (backgroundWork != null)
+            {
+                backgroundWork.setOnPreferenceClickListener(preference -> {
+                    final Activity activity = getActivity();
+                    if (activity != null)
+                    {
+                        AirBatteryQuestion.askAgain(activity);
+                    }
+                    return true;
+                });
+            }
 
             final Preference prefNetworkDiag = findPreference("network_diagnostics");
             if (prefNetworkDiag != null)
@@ -442,6 +554,81 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                 }
             });
 
+            // KHANDAQ (RU 2026-11, C7): the user's own SOCKS5 proxy. Its switch turns on only with an address to reach
+            // it at and with Tor off, and Tor only with it off: Khandaq connects through one proxy at a time. Neither
+            // turns on with "Direct connections only", nor that one with either: a proxy carries relay connections
+            // only, so with both Tox could reach nothing. A value that cannot work stays out, with a word why.
+            final TwoStatePreference prefOwnProxy = (TwoStatePreference) findPreference(SocksProxy.PREF_OWN_ENABLED);
+            final TwoStatePreference prefTor = (TwoStatePreference) findPreference("orbot_enabled");
+            final TwoStatePreference prefDirectOnly = (TwoStatePreference) findPreference("force_udp_only");
+            udpSwitch = (TwoStatePreference) findPreference(NetworkDefaults.UDP);
+            torSwitch = prefTor;
+            ownProxySwitch = prefOwnProxy;
+            final EditTextPreference prefOwnProxyHost = (EditTextPreference) findPreference(SocksProxy.PREF_OWN_HOST);
+            final EditTextPreference prefOwnProxyPort = (EditTextPreference) findPreference(SocksProxy.PREF_OWN_PORT);
+            ownProxyHost = prefOwnProxyHost;
+            ownProxyPort = prefOwnProxyPort;
+            followProxy();
+            if (prefOwnProxy != null && prefTor != null && prefDirectOnly != null && prefOwnProxyHost != null
+                && prefOwnProxyPort != null)
+            {
+                prefOwnProxy.setOnPreferenceChangeListener((preference, newValue) -> {
+                    if (!Boolean.TRUE.equals(newValue))
+                    {
+                        return true;
+                    }
+                    final SocksProxy.Refusal refusal = SocksProxy.refusalToTurnOn(prefTor.isChecked(),
+                                                                                  inEffect(prefDirectOnly),
+                                                                                  prefOwnProxyHost.getText(),
+                                                                                  prefOwnProxyPort.getText());
+                    if (refusal == null)
+                    {
+                        return true;
+                    }
+                    askOwnProxy(prefOwnProxy, prefTor, prefDirectOnly, prefOwnProxyHost, prefOwnProxyPort, refusal);
+                    return false;
+                });
+                prefOwnProxyHost.setOnPreferenceChangeListener((preference, newValue) -> {
+                    final String text = newValue == null ? "" : newValue.toString();
+                    // Empty means no proxy, which only a switched-off one may have.
+                    if (SocksProxy.host(text) != null || (text.trim().isEmpty() && !prefOwnProxy.isChecked()))
+                    {
+                        return true;
+                    }
+                    refuseProxySetting(preference, R.string.air_pref_own_proxy_bad_host);
+                    return false;
+                });
+                prefOwnProxyPort.setOnPreferenceChangeListener((preference, newValue) -> {
+                    if (SocksProxy.port(newValue == null ? null : newValue.toString()) > 0)
+                    {
+                        return true;
+                    }
+                    refuseProxySetting(preference, R.string.air_pref_own_proxy_bad_port);
+                    return false;
+                });
+                prefTor.setOnPreferenceChangeListener((preference, newValue) -> {
+                    if (Boolean.TRUE.equals(newValue) && prefOwnProxy.isChecked())
+                    {
+                        refuseProxySetting(preference, R.string.air_pref_tor_own_proxy_on);
+                        return false;
+                    }
+                    if (Boolean.TRUE.equals(newValue) && inEffect(prefDirectOnly))
+                    {
+                        refuseProxySetting(preference, R.string.air_pref_proxy_direct_only_on);
+                        return false;
+                    }
+                    return true;
+                });
+                prefDirectOnly.setOnPreferenceChangeListener((preference, newValue) -> {
+                    if (Boolean.TRUE.equals(newValue) && (prefTor.isChecked() || prefOwnProxy.isChecked()))
+                    {
+                        refuseProxySetting(preference, R.string.air_pref_direct_only_proxy_on);
+                        return false;
+                    }
+                    return true;
+                });
+            }
+
             final SwitchPreference pref_startonboot = (SwitchPreference) findPreference("start_on_boot");
 
             pref_startonboot.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener()
@@ -459,7 +646,7 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                                 // other apps", a permission the app no longer holds (AndroidManifest.xml,
                                 // M-01), so on Android 10 and later nothing can start the app after a
                                 // restart; the dialog now says that in the app's language.
-                                final AlertDialog dialog = new AlertDialog.Builder(preference.getContext())
+                                final AlertDialog dialog = new ScreenshotGuard.DialogBuilder(preference.getContext())
                                         .setTitle(R.string.air_pref_boot_title)
                                         .setMessage(R.string.air_pref_boot_message)
                                         .setPositiveButton(R.string.air_pref_ok, null)
@@ -491,7 +678,7 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                     LayoutInflater li = LayoutInflater.from(preference.getContext());
                     View promptsView = li.inflate(R.layout.custom_bootstrap_prompt, null);
 
-                    AlertDialog.Builder alertDialogBuilder = new AlertDialog.Builder(preference.getContext());
+                    AlertDialog.Builder alertDialogBuilder = new ScreenshotGuard.DialogBuilder(preference.getContext());
 
                     alertDialogBuilder.setView(promptsView);
                     final EditText edit_bootstrap_udp_ip = (EditText) promptsView.findViewById(
@@ -636,7 +823,8 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                     {
                         e.printStackTrace();
                     }
-                    return true;
+                    // KHANDAQ (task 16, stage 2): the choice is the profile's; the old shared key is never written.
+                    return false;
                 }
             });
 
@@ -669,7 +857,9 @@ public class SettingsActivity extends AppCompatPreferenceActivity
         public View onCreateView(final LayoutInflater inflater, @Nullable final ViewGroup container,
                                  @Nullable final Bundle savedInstanceState)
         {
-            final View view = inflater.inflate(R.layout.air_pref_screen, container, false);
+            // A section's rows stand in its screen's own scroll, under the rows Settings builds for it.
+            final View view = inflater.inflate(section() != null ? R.layout.air_pref_section : R.layout.air_pref_screen,
+                                               container, false);
             airColumn = view.findViewById(R.id.air_pref_column);
             return view;
         }
@@ -686,6 +876,24 @@ public class SettingsActivity extends AppCompatPreferenceActivity
         public void onResume()
         {
             super.onResume();
+            // Back from the battery settings: the row says what Android allows now.
+            final Preference backgroundWork = findPreference(BACKGROUND_WORK_KEY);
+            final Activity activity = getActivity();
+            if (backgroundWork != null && activity != null)
+            {
+                backgroundWork.setSummary(AirBatteryQuestion.allowed(activity) ? R.string.air_pref_background_work_on
+                                                                              : R.string.air_pref_background_work_off);
+            }
+            // KHANDAQ (task 18, A4; DESIGN-spaces.md 9.7): below Android 13 the lock keeps screenshots out with the
+            // recent apps, and Block screenshots says so while the lock is on.
+            final Preference screenshots = findPreference(ScreenshotGuard.PREF_KEY);
+            if (screenshots != null && activity != null)
+            {
+                final boolean byLock = ScreenshotGuard.lockHidesScreenshots() && ScreenshotGuard.lockOn(
+                        PreferenceManager.getDefaultSharedPreferences(activity));
+                screenshots.setSummary(byLock ? R.string.air_pref_screenshots_lock_summary
+                                              : R.string.air_pref_screenshots_summary);
+            }
             refreshAirRows();
         }
 
@@ -724,29 +932,84 @@ public class SettingsActivity extends AppCompatPreferenceActivity
             column.removeAllViews();
             airRows.clear();
 
-            final TextView heading = AirScreenKit.text(context, R.style.TextAppearance_KQ_Heading, R.color.kq_ink);
-            heading.setText(R.string.settings_advanced);
-            ViewCompat.setAccessibilityHeading(heading, true);
-            column.addView(heading, AirScreenKit.matchWidth());
+            final SettingsSection only = section();
+            if (only == null)
+            {
+                final TextView heading = AirScreenKit.text(context, R.style.TextAppearance_KQ_Heading, R.color.kq_ink);
+                heading.setText(R.string.settings_advanced);
+                ViewCompat.setAccessibilityHeading(heading, true);
+                column.addView(heading, AirScreenKit.matchWidth());
+            }
 
             final Map<String, Preference> byKey = new HashMap<>();
             final Map<PreferenceGroup, List<Preference>> byCategory = new LinkedHashMap<>();
             collect(screen, byKey, byCategory);
             for (int section = 0; section < SECTION_KEYS.length; section++)
             {
+                if (only != null && SECTION_OF[section] != only)
+                {
+                    continue;
+                }
                 final List<View> rows = new ArrayList<>();
+                // The screen's title names a section of one plate already.
+                CharSequence title = only == null || platesIn(only) > 1 ? getString(SECTION_TITLES[section]) : null;
                 for (final String key : SECTION_KEYS[section])
                 {
                     final Preference preference = byKey.get(key);
-                    if (preference != null)
+                    if (preference instanceof ListPreference && inPlace(key) != null)
                     {
-                        rows.add(rowFor(context, preference, false));
+                        // KHANDAQ (redesign v2, C11, X4): a list the kit draws in place stands under its own name, as
+                        // iOS draws Calls (docs/PARITY-settings.md): the rows before it keep the plate's title, and a
+                        // plate it opens needs none.
+                        addPlate(column, title, rows);
+                        rows.clear();
+                        title = null;
+                        addInPlace(column, (ListPreference) preference, inPlace(key));
+                    }
+                    else if (preference != null)
+                    {
+                        if (opensCard(key))
+                        {
+                            // KHANDAQ (redesign v2, C11 Network): the rows before it on their card, then a card of its
+                            // own, under its heading where it has one.
+                            addPlate(column, title, rows);
+                            rows.clear();
+                            title = cardHeading(key) == 0 ? null : getString(cardHeading(key));
+                        }
+                        final View row = rowFor(context, preference, false);
+                        if (row instanceof AirSettingRow && rowGlyph(key) != 0)
+                        {
+                            ((AirSettingRow) row).icon(rowGlyph(key));
+                        }
+                        rows.add(row);
+                        showWhileProxyOn(row, key, byKey.get(SocksProxy.PREF_OWN_ENABLED));
+                        if (lineUnderCard(key) && preference instanceof TwoStatePreference)
+                        {
+                            // KHANDAQ (redesign v2, C11 Chats): its line as the kit's footnote under its card, which
+                            // ends with it.
+                            addPlate(column, title, rows, switchSummary((TwoStatePreference) preference));
+                            rows.clear();
+                            title = null;
+                        }
+                        else if (lineUnderCard(key))
+                        {
+                            // KHANDAQ (redesign v2, C11 Startup): the same, for a row whose line changes while the
+                            // screen stands (Work in the background, back from the battery settings): the footnote
+                            // follows it.
+                            addPlateWithLine(column, title, rows, preference);
+                            rows.clear();
+                            title = null;
+                        }
                     }
                 }
-                addPlate(column, getString(SECTION_TITLES[section]), rows);
+                addPlate(column, title, rows);
             }
             for (final Map.Entry<PreferenceGroup, List<Preference>> category : byCategory.entrySet())
             {
+                if (only != null && only != SettingsSection.DEBUGGING)
+                {
+                    break;
+                }
                 final PreferenceGroup group = category.getKey();
                 final boolean unsafe = UNSAFE_CATEGORY.equals(group.getKey());
                 final List<View> rows = new ArrayList<>();
@@ -768,6 +1031,150 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                 observedAdapter = adapter;
             }
             refreshAirRows();
+        }
+
+        /**
+         * KHANDAQ (redesign v2, C11 Network; DIFFS.md W1, main's decisions 17.12.2026): a row that opens a card of its own
+         * in its section: Tor and the own proxy together under the heading Proxy, the expert switches staying on the
+         * card before them, and the log for support alone, as the kit's.
+         */
+        static boolean opensCard(final String key)
+        {
+            return "orbot_enabled".equals(key) || "network_diagnostics".equals(key);
+        }
+
+        /**
+         * KHANDAQ (redesign v2, C11 Chats; DIFFS.md W1, main's decisions 17.12.2026): a switch whose line stands under
+         * its card as the kit's footnote, one per group, not under its title: Group system messages. KHANDAQ (redesign
+         * v2, C11 Startup): and Work in the background, what Android allows now, under the card of Startup, whose rows
+         * the kit draws on one line each.
+         */
+        static boolean lineUnderCard(final String key)
+        {
+            return "conference_show_system_messages".equals(key) || BACKGROUND_WORK_KEY.equals(key);
+        }
+
+        /** The heading of the card {@link #opensCard} opens; 0 for a card with none. */
+        @StringRes
+        static int cardHeading(final String key)
+        {
+            return "orbot_enabled".equals(key) ? R.string.air_network_proxy : 0;
+        }
+
+        /** The kit's glyph of a preference's row: the log for support's notebook; 0 for none. */
+        @DrawableRes
+        static int rowGlyph(final String key)
+        {
+            return "network_diagnostics".equals(key) ? R.drawable.kq_ic_notebook_text : 0;
+        }
+
+        /** How a list of a section's screen is drawn in place, as the kit's check rows or as its segment. */
+        enum InPlace
+        {
+            CHECKS,
+            SEGMENT
+        }
+
+        /**
+         * KHANDAQ (redesign v2, C11 Calls; DIFFS.md X4, main's decisions 17.12.2026): Audio quality as the kit's check
+         * rows, Camera resolution as its segment of Standard and HD; null for a list that opens its choice.
+         */
+        @Nullable
+        static InPlace inPlace(final String key)
+        {
+            if ("higher_audio_quality".equals(key))
+            {
+                return InPlace.CHECKS;
+            }
+            if ("video_cam_resolution".equals(key))
+            {
+                return InPlace.SEGMENT;
+            }
+            return null;
+        }
+
+        /**
+         * A list drawn in place under its name, its line under it as the kit's footnote: a tap writes what the choice
+         * of its dialog wrote (accepts, then setValue; the same answer again changes nothing), and the answer in force
+         * shows whatever changed it.
+         */
+        private void addInPlace(final LinearLayout column, final ListPreference preference, final InPlace how)
+        {
+            final Context context = column.getContext();
+            final CharSequence[] entries = preference.getEntries();
+            final CharSequence[] values = preference.getEntryValues();
+            if (entries == null || values == null)
+            {
+                return;
+            }
+            final int count = Math.min(entries.length, values.length);
+            final View choices;
+            if (how == InPlace.SEGMENT)
+            {
+                final LinearLayout segment = AirScreenKit.segment(
+                        context, preference.getTitle(), Arrays.copyOf(entries, count),
+                        preference.findIndexOfValue(preference.getValue()),
+                        index -> choose(preference, values[index].toString()));
+                airRows.add(() -> {
+                    AirScreenKit.showSegment(segment, preference.findIndexOfValue(preference.getValue()));
+                    showEnabled(segment, preference.isEnabled());
+                });
+                choices = segment;
+            }
+            else
+            {
+                final AirSettingRow[] rows = new AirSettingRow[count];
+                for (int i = 0; i < count; i++)
+                {
+                    rows[i] = new AirSettingRow(context, entries[i], false).asChoice();
+                    final String value = values[i].toString();
+                    rows[i].setOnClickListener(v -> choose(preference, value));
+                }
+                final LinearLayout plate = AirScreenKit.plateOf(context, rows);
+                airRows.add(() -> {
+                    final int chosen = preference.findIndexOfValue(preference.getValue());
+                    for (int i = 0; i < rows.length; i++)
+                    {
+                        rows[i].setChosen(i == chosen);
+                    }
+                    showEnabled(plate, preference.isEnabled());
+                });
+                choices = plate;
+            }
+            AirScreenKit.addSection(column, preference.getTitle(), preference.getSummary(), choices);
+        }
+
+        /** An answer of a list drawn in place, as pick() takes one from its dialog. */
+        private void choose(final ListPreference preference, final String value)
+        {
+            if (takesTaps(preference) && !value.equals(preference.getValue()) && accepts(preference, value))
+            {
+                preference.setValue(value);
+            }
+            refreshAirRows();
+        }
+
+        /** A row of PROXY_ROWS follows the switch of the own proxy: shown while it is on. */
+        private void showWhileProxyOn(final View row, final String key, @Nullable final Preference proxySwitch)
+        {
+            if (!followsProxySwitch(key) || !(proxySwitch instanceof TwoStatePreference))
+            {
+                return;
+            }
+            final TwoStatePreference on = (TwoStatePreference) proxySwitch;
+            airRows.add(() -> row.setVisibility(on.isChecked() ? View.VISIBLE : View.GONE));
+        }
+
+        static boolean followsProxySwitch(final String key)
+        {
+            for (final String each : PROXY_ROWS)
+            {
+                if (each.equals(key))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** The preferences of a group, those a section lists by key and the others under their category. */
@@ -804,6 +1211,11 @@ public class SettingsActivity extends AppCompatPreferenceActivity
 
         private static boolean notDrawn(final String key)
         {
+            if (START_ON_BOOT_KEY.equals(key) && !BootReceiver.opensAfterRestart(Build.VERSION.SDK_INT))
+            {
+                // KHANDAQ (task 19C, SYS-03): the switch changed nothing from Android 10 on and still said On.
+                return true;
+            }
             for (final String hidden : NOT_DRAWN_KEYS)
             {
                 if (hidden.equals(key))
@@ -832,11 +1244,40 @@ public class SettingsActivity extends AppCompatPreferenceActivity
         private static void addPlate(final LinearLayout column, @Nullable final CharSequence title,
                                      final List<View> rows)
         {
+            addPlate(column, title, rows, null);
+        }
+
+        /** The rows on their card under {@code title}, {@code note} under it as the kit's footnote; nothing for none. */
+        private static void addPlate(final LinearLayout column, @Nullable final CharSequence title,
+                                     final List<View> rows, @Nullable final CharSequence note)
+        {
             if (!rows.isEmpty())
             {
-                AirScreenKit.addSection(column, title, null,
+                AirScreenKit.addSection(column, title, note,
                                         AirScreenKit.plateOf(column.getContext(), rows.toArray(new View[0])));
             }
+        }
+
+        /**
+         * The rows on their card under {@code title}, and under it the kit's footnote with the line of {@code
+         * preference}, which follows that line whenever the rows are brought in step with their preferences.
+         */
+        private void addPlateWithLine(final LinearLayout column, @Nullable final CharSequence title,
+                                      final List<View> rows, final Preference preference)
+        {
+            if (rows.isEmpty())
+            {
+                return;
+            }
+            final Context context = column.getContext();
+            final TextView line = AirScreenKit.note(context, preference.getSummary());
+            AirScreenKit.addSection(column, title, null,
+                                    AirScreenKit.plateOf(context, rows.toArray(new View[0])), line);
+            airRows.add(() -> {
+                final CharSequence summary = preference.getSummary();
+                line.setText(summary);
+                line.setVisibility(summary == null || summary.length() == 0 ? View.GONE : View.VISIBLE);
+            });
         }
 
         private View rowFor(final Context context, final Preference preference, final boolean unsafe)
@@ -875,7 +1316,7 @@ public class SettingsActivity extends AppCompatPreferenceActivity
         private View switchRow(final Context context, final TwoStatePreference preference, final boolean unsafe)
         {
             final AirSettingRow row = newRow(context, preference, false, unsafe);
-            final SwitchCompat toggle = row.withSwitch(preference.isChecked(), null);
+            final SwitchCompat toggle = row.withSwitch(shownOn(preference), null);
             row.setOnClickListener(v -> {
                 if (!takesTaps(preference))
                 {
@@ -891,11 +1332,13 @@ public class SettingsActivity extends AppCompatPreferenceActivity
             });
             airRows.add(() -> {
                 // Only a change moves the knob: setting the same state again would still start its animator.
-                if (toggle.isChecked() != preference.isChecked())
+                if (toggle.isChecked() != shownOn(preference))
                 {
-                    toggle.setChecked(preference.isChecked());
+                    toggle.setChecked(shownOn(preference));
                 }
-                row.detail(switchSummary(preference));
+                // A line that stands under its card says nothing under the title (lineUnderCard).
+                row.detail(preference.getKey() != null && lineUnderCard(preference.getKey()) ? null
+                                                                                            : switchSummary(preference));
                 showEnabled(row, preference.isEnabled());
             });
             return row;
@@ -974,7 +1417,9 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                 }
             });
             airRows.add(() -> {
-                row.detail(preference.getSummary());
+                // A line that stands under its card says nothing under the title (lineUnderCard).
+                row.detail(preference.getKey() != null && lineUnderCard(preference.getKey()) ? null
+                                                                                            : preference.getSummary());
                 showEnabled(row, preference.isEnabled());
             });
             return row;
@@ -998,7 +1443,7 @@ public class SettingsActivity extends AppCompatPreferenceActivity
             final ScrollView scroll = new ScrollView(activity);
             scroll.addView(choices, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                                                                  ViewGroup.LayoutParams.WRAP_CONTENT));
-            final AlertDialog dialog = new AlertDialog.Builder(activity)
+            final AlertDialog dialog = new ScreenshotGuard.DialogBuilder(activity)
                     .setTitle(dialogTitle(preference))
                     .setView(scroll)
                     .setNegativeButton(R.string.cancel, null)
@@ -1028,6 +1473,12 @@ public class SettingsActivity extends AppCompatPreferenceActivity
         /** The text in a field that keeps the preference's input type and length limit. */
         private void edit(final EditTextPreference preference)
         {
+            edit(preference, null);
+        }
+
+        /** The field's dialog; {@code saved} runs once a value the preference takes is saved. */
+        private void edit(final EditTextPreference preference, @Nullable final Runnable saved)
+        {
             final Activity activity = getActivity();
             if (activity == null)
             {
@@ -1040,7 +1491,7 @@ public class SettingsActivity extends AppCompatPreferenceActivity
             input.setFilters(source.getFilters());
             input.setText(preference.getText());
             input.setSelection(input.length());
-            final AlertDialog dialog = new AlertDialog.Builder(activity)
+            final AlertDialog dialog = new ScreenshotGuard.DialogBuilder(activity)
                     .setTitle(dialogTitle(preference))
                     .setView(dialogBox(activity, input))
                     .setNegativeButton(R.string.cancel, null)
@@ -1049,6 +1500,10 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                         if (accepts(preference, value))
                         {
                             preference.setText(value);
+                            if (saved != null)
+                            {
+                                saved.run();
+                            }
                         }
                         refreshAirRows();
                     })
@@ -1110,7 +1565,7 @@ public class SettingsActivity extends AppCompatPreferenceActivity
                     ViewGroup.LayoutParams.MATCH_PARENT, res.getDimensionPixelSize(R.dimen.kq_size_target_android));
             sliderParams.topMargin = res.getDimensionPixelSize(R.dimen.kq_space_8);
             box.addView(slider, sliderParams);
-            final AlertDialog dialog = new AlertDialog.Builder(activity)
+            final AlertDialog dialog = new ScreenshotGuard.DialogBuilder(activity)
                     .setTitle(preference.getTitle())
                     .setView(dialogBox(activity, box))
                     .setNegativeButton(R.string.cancel, null)
@@ -1153,6 +1608,56 @@ public class SettingsActivity extends AppCompatPreferenceActivity
             return Math.max(MIC_GAIN_MIN, Math.min(MIC_GAIN_MAX, value));
         }
 
+        /**
+         * KHANDAQ (NET-03, as the desktop's Network page): Use UDP takes no taps while Tor or the own proxy is on, a
+         * proxy carrying TCP alone, and its line says so; the rows that need UDP follow it (android:dependency).
+         */
+        private void followProxy()
+        {
+            final TwoStatePreference udp = udpSwitch;
+            if (udp == null)
+            {
+                return;
+            }
+            final boolean proxy = (torSwitch != null && torSwitch.isChecked())
+                                  || (ownProxySwitch != null && ownProxySwitch.isChecked());
+            udp.setEnabled(!proxy);
+            udp.setSummary(proxy ? R.string.air_pref_udp_proxy : R.string.air_pref_network_next_start);
+            // KHANDAQ (NET-02, docs/NETWORK.md rule 50): an own proxy switched on with an address or a port stored that
+            // cannot be used (an older build, a restore) holds the network; its field says why from the moment the
+            // screen opens, in the words it gives when such a value is typed.
+            final boolean own = ownProxySwitch != null && ownProxySwitch.isChecked();
+            if (ownProxyHost != null)
+            {
+                ownProxyHost.setSummary(SocksProxy.hostLine(own, ownProxyHost.getText()));
+            }
+            if (ownProxyPort != null)
+            {
+                ownProxyPort.setSummary(SocksProxy.portLine(own, ownProxyPort.getText()));
+            }
+        }
+
+        /**
+         * The state a switch shows: its own, but Use UDP and the rows that need it show off while what they need is
+         * off (the row takes no taps then), as the desktop's do; the choice stays for when it is back.
+         */
+        static boolean shownOn(final TwoStatePreference preference)
+        {
+            return preference.isChecked() && (preference.isEnabled() || !showsOffWhileOff(preference.getKey()));
+        }
+
+        static boolean showsOffWhileOff(@Nullable final String key)
+        {
+            return NetworkDefaults.UDP.equals(key) || NetworkDefaults.LAN.equals(key)
+                   || NetworkDefaults.DIRECT_ONLY.equals(key);
+        }
+
+        /** Direct connections only as it acts: on, with Use UDP on (its row takes taps then). */
+        private static boolean inEffect(final TwoStatePreference directOnly)
+        {
+            return directOnly.isChecked() && directOnly.isEnabled();
+        }
+
         /** As Preference.performClick: an off or unselectable preference takes no taps. */
         private static boolean takesTaps(final Preference preference)
         {
@@ -1164,6 +1669,62 @@ public class SettingsActivity extends AppCompatPreferenceActivity
         {
             final Preference.OnPreferenceChangeListener listener = preference.getOnPreferenceChangeListener();
             return listener == null || listener.onPreferenceChange(preference, value);
+        }
+
+        /**
+         * KHANDAQ (parity X-2): the address and the port of the own proxy show only while it is on, so a switch that
+         * lacks one of them asks for it in its field, and turns on once it is saved; Tor or Direct connections only
+         * are said as before (C7).
+         */
+        private void askOwnProxy(final TwoStatePreference proxy, final TwoStatePreference tor,
+                                 final TwoStatePreference directOnly, final EditTextPreference host,
+                                 final EditTextPreference port, final SocksProxy.Refusal refusal)
+        {
+            if (refusal == SocksProxy.Refusal.NO_ADDRESS || refusal == SocksProxy.Refusal.NO_PORT)
+            {
+                edit(refusal == SocksProxy.Refusal.NO_ADDRESS ? host : port, () -> {
+                    final SocksProxy.Refusal now = SocksProxy.refusalToTurnOn(tor.isChecked(), inEffect(directOnly),
+                                                                              host.getText(), port.getText());
+                    if (now == null)
+                    {
+                        proxy.setChecked(true);
+                        refreshAirRows();
+                    }
+                    else
+                    {
+                        askOwnProxy(proxy, tor, directOnly, host, port, now);
+                    }
+                });
+                return;
+            }
+            refuseProxySetting(proxy, refusalText(refusal));
+        }
+
+        /** C7: why a proxy setting stays as it was, under the setting's title, with one button. */
+        private void refuseProxySetting(final Preference preference, final int message)
+        {
+            show(new ScreenshotGuard.DialogBuilder(preference.getContext())
+                         .setTitle(preference.getTitle())
+                         .setMessage(message)
+                         .setPositiveButton(R.string.air_pref_ok, null)
+                         .create());
+        }
+
+        /** C7: the words for a switch of the user's own proxy that cannot turn on. */
+        private static int refusalText(final SocksProxy.Refusal refusal)
+        {
+            switch (refusal)
+            {
+                case TOR_ON:
+                    return R.string.air_pref_own_proxy_tor_on;
+                case DIRECT_ONLY:
+                    return R.string.air_pref_proxy_direct_only_on;
+                case NO_PORT:
+                    return R.string.air_pref_own_proxy_bad_port;
+                case NO_ADDRESS:
+                default:
+                    return R.string.air_pref_own_proxy_needs_address;
+            }
         }
 
         /** The rest of Preference.performClick: the click listener, the tree, then the preference's intent. */
@@ -1204,7 +1765,7 @@ public class SettingsActivity extends AppCompatPreferenceActivity
          * A row whose preference is off (its dependency not met) takes no taps and its words turn to the
          * quiet ink: every text of the row gets that colour for its disabled state, once.
          */
-        private static void showEnabled(final View view, final boolean enabled)
+        static void showEnabled(final View view, final boolean enabled)
         {
             if (view instanceof TextView)
             {
@@ -1274,6 +1835,7 @@ public class SettingsActivity extends AppCompatPreferenceActivity
 
         private void refreshAirRows()
         {
+            followProxy();
             if (airColumn == null)
             {
                 return;

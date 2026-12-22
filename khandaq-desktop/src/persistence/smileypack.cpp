@@ -18,6 +18,7 @@
 */
 
 #include "smileypack.h"
+#include "emojirules.h"
 #include "src/persistence/settings.h"
 
 #include <QDir>
@@ -81,69 +82,6 @@ const QString EMOJI_FONT_SIZED_PATTERN =
     QStringLiteral("<span style=\"font-family:'%1'; font-size:%2px\">%3</span>");
 // The line breaks and the runs of spaces of a plain text, kept in rich text.
 const QString PLAIN_TEXT_PATTERN = QStringLiteral("<span style=\"white-space:pre-wrap\">%1</span>");
-
-QString fromCodePoints(std::initializer_list<uint> codePoints)
-{
-    QString text;
-    for (const uint codePoint : codePoints) {
-        text += QString::fromUcs4(&codePoint, 1);
-    }
-    return text;
-}
-
-// KHANDAQ (owner, 2026-11-14; QA live F14): the joined sequences that Android's emoji picker does
-// not offer (KhandaqEmojiFilter.BLOCKED_CONTAINS, a user's request of 17 Aug 2026) are not drawn
-// as one picture here either: their joiners are taken out of what is drawn, and the members are
-// drawn apart, as before #95 made every joined sequence one character. Written without U+FE0F and the
-// skin tones, which are taken out of a sequence before it is compared, so that every spelling and
-// every skin tone of these hits. Keep in step with KhandaqEmojiFilter.java.
-const QStringList BLOCKED_SEQUENCES = {
-    fromCodePoints({0x1F3F3, 0x200D, 0x1F308}),                          // rainbow flag
-    fromCodePoints({0x1F3F3, 0x200D, 0x26A7}),                           // transgender flag
-    fromCodePoints({0x1F468, 0x200D, 0x2764, 0x200D, 0x1F468}),          // couple with heart, men
-    fromCodePoints({0x1F469, 0x200D, 0x2764, 0x200D, 0x1F469}),          // couple with heart, women
-    fromCodePoints({0x1F468, 0x200D, 0x2764, 0x200D, 0x1F48B, 0x200D, 0x1F468}), // kiss, men
-    fromCodePoints({0x1F469, 0x200D, 0x2764, 0x200D, 0x1F48B, 0x200D, 0x1F469}), // kiss, women
-    fromCodePoints({0x1F468, 0x200D, 0x1F468}),                          // two fathers, any children
-    fromCodePoints({0x1F469, 0x200D, 0x1F469}),                          // two mothers, any children
-    fromCodePoints({0x1F468, 0x200D, 0x1F91D, 0x200D, 0x1F468}),         // men holding hands
-    fromCodePoints({0x1F469, 0x200D, 0x1F91D, 0x200D, 0x1F469}),         // women holding hands
-};
-
-// KHANDAQ (owner, 2026-11-14): the single emoji that Android's picker does not offer either
-// (KhandaqEmojiFilter BLOCKED_SYMBOLS, BLOCKED_CREATURES and BLOCKED_PAIRS, the same request of
-// 17 Aug 2026): symbols of other religions and of the occult, devils and the like, same-sex pairs.
-// The desktop's packs had ⛪, the zodiac, 🔯, 👻 👽 👾 👹 👺 😈 👿 and 👬 👭 in the picker. Only the
-// picker leaves them out: a message that carries one shows it as before. Compared without U+FE0F
-// and the skin tones, like BLOCKED_SEQUENCES. Keep in step with KhandaqEmojiFilter.java.
-const QSet<uint> BLOCKED_SINGLES = {
-    0x271D,  // latin cross
-    0x2626,  // orthodox cross
-    0x2721,  // star of David
-    0x1F52F, // six-pointed star with dot
-    0x1F54E, // menorah
-    0x1F549, // om
-    0x2638,  // wheel of dharma
-    0x262F,  // yin yang
-    0x1F6D0, // place of worship
-    0x26EA,  // church
-    0x1F54D, // synagogue
-    0x1F6D5, // hindu temple
-    0x26E9,  // shinto shrine
-    0x2648, 0x2649, 0x264A, 0x264B, 0x264C, 0x264D, // zodiac, aries to virgo
-    0x264E, 0x264F, 0x2650, 0x2651, 0x2652, 0x2653, // zodiac, libra to pisces
-    0x26CE,  // ophiuchus
-    0x1F47F, // angry face with horns
-    0x1F608, // smiling face with horns
-    0x1F479, // ogre
-    0x1F47A, // goblin
-    0x1F47B, // ghost
-    0x1F47D, // alien
-    0x1F47E, // alien monster
-    0x1F46C, // two men holding hands
-    0x1F46D, // two women holding hands
-    0x26A7,  // transgender symbol
-};
 
 bool isSkinTone(uint codePoint)
 {
@@ -331,46 +269,13 @@ QVector<QPair<int, int>> emojiCharacters(const QString& text)
     return characters;
 }
 
+/**
+ * @brief Whether a joined sequence is one the rules remove (tools/emoji, docs/DESIGN-emoji.md), in any
+ * spelling and any skin tone: it is never drawn as one character
+ */
 bool isBlockedSequence(const QString& sequence)
 {
-    QString bare;
-    bare.reserve(sequence.size());
-    for (int position = 0; position < sequence.size();) {
-        int length = 0;
-        const uint codePoint = codePointAt(sequence, position, &length);
-        if (codePoint != 0xFE0F && !isSkinTone(codePoint)) {
-            bare += sequence.mid(position, length);
-        }
-        position += length;
-    }
-    for (const QString& blocked : BLOCKED_SEQUENCES) {
-        if (bare.contains(blocked)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * @brief Whether the text is one of BLOCKED_SINGLES, in any spelling and any skin tone
- */
-bool isBlockedSingle(const QString& emoticon)
-{
-    uint single = 0;
-    int count = 0;
-    for (int position = 0; position < emoticon.size();) {
-        int length = 0;
-        const uint codePoint = codePointAt(emoticon, position, &length);
-        position += length;
-        if (codePoint == 0xFE0F || isSkinTone(codePoint)) {
-            continue;
-        }
-        single = codePoint;
-        if (++count > 1) {
-            return false;
-        }
-    }
-    return count == 1 && BLOCKED_SINGLES.contains(single);
+    return !EmojiRules::offered(sequence, false);
 }
 
 /**
@@ -634,6 +539,47 @@ QList<QPair<QString, QString>> SmileyPack::listSmileyPacks(const QStringList& pa
 }
 
 /**
+ * @brief The pictures a pack has for some emoticons, read from its file
+ * @param filename The emoticons.xml of the pack, as listSmileyPacks() gives it
+ * @param emoticons The emoticons asked about, as they are typed
+ * @return The picture of each emoticon the pack draws, by the emoticon, in the form load() gives
+ * the pack in use; an emoticon the pack leaves as text is not there, nor is any when the file
+ * cannot be read
+ * @note KHANDAQ (inbox #37): for the sample of a pack in the settings, which need not be the pack
+ * in use. The file is read anew; the pack in use and its lock are not touched.
+ */
+QHash<QString, QString> SmileyPack::picturesOf(const QString& filename,
+                                               const QStringList& emoticons)
+{
+    QHash<QString, QString> pictures;
+    QFile xmlFile(filename);
+    if (!xmlFile.open(QIODevice::ReadOnly)) {
+        return pictures;
+    }
+    QDomDocument doc;
+    if (!doc.setContent(xmlFile.readAll())) {
+        return pictures;
+    }
+
+    // As load() reads it: the file of a picture is relative to the folder of the pack, and a
+    // spelling given twice is the picture of its last entry.
+    const QString folder = QFileInfo(filename).absolutePath();
+    const QDomNodeList emoticonElements = doc.elementsByTagName(QStringLiteral("emoticon"));
+    for (int i = 0; i < emoticonElements.size(); ++i) {
+        const QDomNode node = emoticonElements.at(i);
+        const QString iconName = node.attributes().namedItem(QStringLiteral("file")).nodeValue();
+        const QString iconPath = QDir{folder}.filePath(iconName);
+        for (QDomElement stringElement = node.firstChildElement(QStringLiteral("string"));
+             !stringElement.isNull(); stringElement = stringElement.nextSibling().toElement()) {
+            if (emoticons.contains(stringElement.text())) {
+                pictures.insert(stringElement.text(), iconPath);
+            }
+        }
+    }
+    return pictures;
+}
+
+/**
  * @brief Load smile pack
  * @note The caller must lock loadingMutex and should run it in a thread
  * @param filename Filename of smilepack.
@@ -673,6 +619,7 @@ bool SmileyPack::load(const QString& filename)
     const int iconsCount = emoticonElements.size();
     emoticons.clear();
     emoticonToPath.clear();
+    setOfKey.clear();
     cachedIcon.clear();
 
     for (int i = 0; i < iconsCount; ++i) {
@@ -684,6 +631,7 @@ bool SmileyPack::load(const QString& filename)
         while (!stringElement.isNull()) {
             QString emoticon = stringElement.text().replace("<", "&lt;").replace(">", "&gt;");
             emoticonToPath.insert(emoticon, iconPath);
+            setOfKey.insert(emoticon, emoticons.size());
             emoticonList.append(emoticon);
             stringElement = stringElement.nextSibling().toElement();
         }
@@ -769,11 +717,18 @@ QString SmileyPack::smileyfied(const QString& message)
     // longest key first as before: the regex tries the keys of several code points (the flags)
     // before the others.
     QTextBoundaryFinder graphemes(QTextBoundaryFinder::Grapheme, msg);
+    const bool hideLiving = settings.getHideLivingEmoji();
     while (iter.hasNext()) {
         QRegularExpressionMatch match = iter.next();
         int startPos = match.capturedStart();
         int keyLength = match.capturedLength();
         if (!isWholeCharacter(graphemes, msg, startPos, startPos + keyLength)) {
+            continue;
+        }
+        // KHANDAQ (task 27, docs/DESIGN-emoji.md): a key of a set the rules hide, a shortcode such as
+        // :beer: or an ASCII smiley such as :) while living beings are hidden, stays the text it is.
+        const auto set = setOfKey.constFind(match.captured());
+        if (set != setOfKey.constEnd() && !isOfferedInPicker(emoticons.at(set.value()), hideLiving)) {
             continue;
         }
         // A key inside a joined sequence is never a whole character; this keeps the two apart
@@ -821,17 +776,16 @@ QList<QStringList> SmileyPack::getEmoticons() const
 
 /**
  * @brief Whether the picker offers this emoticon, given with all of its spellings
- * @note The same as Android's picker (KhandaqEmojiFilter): no single emoji of BLOCKED_SINGLES and
- * no joined sequence of BLOCKED_SEQUENCES, in any spelling and any skin tone.
+ * @param hideLiving Hide emoji of living beings is on
+ * @note KHANDAQ (task 27, docs/DESIGN-emoji.md): the rules every client shares (tools/emoji), as
+ * Android's and iOS's pickers: nothing the rules remove, and no living being while the setting is on;
+ * hands, hearts and plants stay. A spelling in letters (":)") has no emoji of its own.
  */
-bool SmileyPack::isOfferedInPicker(const QStringList& emoticonSet)
+bool SmileyPack::isOfferedInPicker(const QStringList& emoticonSet, bool hideLiving)
 {
-    for (const QString& emoticon : emoticonSet) {
-        if (isBlockedSingle(emoticon) || isBlockedSequence(emoticon)) {
-            return false;
-        }
-    }
-    return true;
+    return std::all_of(emoticonSet.cbegin(), emoticonSet.cend(), [hideLiving](const QString& emoticon) {
+        return EmojiRules::offered(emoticon, hideLiving);
+    });
 }
 
 /**
@@ -855,6 +809,18 @@ std::shared_ptr<QIcon> SmileyPack::getAsIcon(const QString& emoticon) const
     auto icon = std::make_shared<QIcon>(iconPath);
     cachedIcon[emoticon] = icon;
     return icon;
+}
+
+QIcon SmileyPack::pictureOf(const QString& emoji) const
+{
+    std::shared_ptr<QIcon> picture = getAsIcon(emoji);
+    const QChar selector(0xFE0F);
+    if ((!picture || picture->isNull()) && emoji.contains(selector)) {
+        QString bare = emoji;
+        bare.remove(selector);
+        picture = getAsIcon(bare);
+    }
+    return picture ? *picture : QIcon();
 }
 
 void SmileyPack::onSmileyPackChanged()

@@ -26,7 +26,6 @@ import android.app.ProgressDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
@@ -42,12 +41,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.bumptech.glide.Priority;
-import com.bumptech.glide.load.MultiTransformation;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.bitmap.FitCenter;
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
-import com.luseen.autolinklibrary.AutoLinkMode;
 import com.luseen.autolinklibrary.EmojiTextViewLinks;
 import com.mikepenz.google_material_typeface_library.GoogleMaterial;
 import com.mikepenz.iconics.IconicsDrawable;
@@ -175,15 +171,6 @@ public class MessageListHolder_file_incoming_state_cancel extends RecyclerView.V
             is_selected = selected_messages.contains(m.id);
         }
 
-        if (is_selected)
-        {
-            layout_message_container.setBackgroundResource(AirTranscript.selectionPlate(layout_message_container));
-        }
-        else
-        {
-            layout_message_container.setBackgroundColor(Color.TRANSPARENT);
-        }
-
         // ft_preview_container.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, 150));
         // ft_preview_image.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, 150));
 
@@ -238,8 +225,7 @@ public class MessageListHolder_file_incoming_state_cancel extends RecyclerView.V
 
         final Message message = m;
 
-        textView.addAutoLinkMode(AutoLinkMode.MODE_URL, AutoLinkMode.MODE_EMAIL, AutoLinkMode.MODE_HASHTAG,
-                                 AutoLinkMode.MODE_MENTION);
+        textView.addAutoLinkMode(ChatLinkModes.fileName());
 
         button_ok.setVisibility(View.GONE);
         button_cancel.setVisibility(View.GONE);
@@ -340,7 +326,9 @@ public class MessageListHolder_file_incoming_state_cancel extends RecyclerView.V
 
                 if (VFS_ENCRYPT)
                 {
-                    ft_preview_image.setOnTouchListener(mediaOpenTouchListener(context, message2, export_filename_with_path, layout_message_container));
+                    MediaTap.set(ft_preview_image, mediaOpenTouchListener(context, message2, export_filename_with_path,
+                                                                          layout_message_container),
+                                 context.getString(R.string.media_label_photo));
 
 
                     info.guardianproject.iocipher.File f2 = new info.guardianproject.iocipher.File(
@@ -349,16 +337,14 @@ public class MessageListHolder_file_incoming_state_cancel extends RecyclerView.V
                     {
                         // Log.i(TAG, "glide:img:001");
 
-                        // KHANDAQ (Figma): rounded photo bubble that HUGS the image at a sane size —
-                        // .override(max W/H) + FitCenter makes the bitmap the final fitted size, and the
-                        // preview view wraps to it (no full-width letterbox). RoundedCorners 16dp.
+                        // KHANDAQ (Figma): the photo at a sane size: .override(max W/H) + FitCenter makes the
+                        // bitmap the final fitted size (no full-width letterbox). The bubble cuts its corners (#102).
                         ChatBubbleUiHelper.apply_media_thumb_wrap(ft_preview_container);
                         ChatBubbleUiHelper.apply_media_thumb_wrap(ft_preview_image);
                         final RequestOptions glide_options = new RequestOptions().
                                 override(ChatBubbleUiHelper.media_thumb_max_w_px(context),
                                         ChatBubbleUiHelper.media_thumb_max_h_px(context)).
-                                transform(new MultiTransformation<>(new FitCenter(),
-                                        new RoundedCorners(ChatBubbleUiHelper.media_corner_radius_px(context))));
+                                transform(new FitCenter());
 
                         // KHANDAQ (#172): no Glide placeholder here. New content already shows the
                         // spinner (set above with the tag guard); same content keeps its current
@@ -408,8 +394,9 @@ public class MessageListHolder_file_incoming_state_cancel extends RecyclerView.V
                     resize_view(ft_preview_image, 180);
 
                     bindVideoPreview(context, message2, export_filename_with_path, ft_preview_image);
-                    ft_preview_image.setOnTouchListener(
-                            mediaOpenTouchListener(context, message2, export_filename_with_path, layout_message_container));
+                    MediaTap.set(ft_preview_image, mediaOpenTouchListener(context, message2, export_filename_with_path,
+                                                                          layout_message_container),
+                                 context.getString(R.string.media_label_video));
                 }
                 catch (Exception e)
                 {
@@ -483,30 +470,14 @@ public class MessageListHolder_file_incoming_state_cancel extends RecyclerView.V
                 }
             });
 
-                AirFileEntry.setCopyActions(itemView, new AirFileEntry.CopyActions()
-                {
-                    @Override
-                    public void save(final View anchor)
-                    {
-                        ask_export(anchor, message2);
-                    }
-
-                    @Override
-                    public boolean canShare()
-                    {
-                        return export_filename_with_path != null;
-                    }
-
-                    @Override
-                    public void share(final View anchor)
-                    {
-                        try_to_share_file(message2, export_filename_with_path, anchor.getContext());
-                    }
-                });
-
                 ft_preview_container.setVisibility(View.VISIBLE);
                 ft_preview_image.setVisibility(View.VISIBLE);
             }
+
+            // KHANDAQ (MED-06, 16.12.2026, seen by hand): Save and Share of the entry for every finished file of
+            // theirs, an audio file too (AirFileEntry.offerCopy; a voice note alone takes neither). Set only for a
+            // file that is no audio, an mp3 from the desktop had neither.
+            AirFileEntry.setCopyActions(itemView, copyActions(message2, export_filename_with_path));
         }
 
         HelperGeneric.fill_friend_avatar_icon(m, context, img_avatar);
@@ -516,6 +487,38 @@ public class MessageListHolder_file_incoming_state_cancel extends RecyclerView.V
         {
             finishDirectVoiceChrome();
         }
+    }
+
+    /** Save and Share of the entry of a finished file of theirs, {@code exported} its copy outside the app, if any. */
+    private AirFileEntry.CopyActions copyActions(final Message message2, final String exported)
+    {
+        // KHANDAQ (ANR, 16.12.2026): drawn from a guess, Save and Share wait for the facts (FileRowFacts.whenKnown).
+        final FileRowFacts.Facts drawn = FileRowFacts.drawnFrom(message2);
+        return new AirFileEntry.CopyActions()
+        {
+            @Override
+            public void save(final View anchor)
+            {
+                FileRowFacts.whenKnown(message2, drawn, () -> {
+                    ask_export(anchor, message2);
+                });
+            }
+
+            @Override
+            public boolean canShare()
+            {
+                return AirFileEntry.canShare(exported, message2.filename_fullpath);
+            }
+
+            @Override
+            public void share(final View anchor)
+            {
+                FileRowFacts.whenKnown(message2, drawn, () -> {
+                    AirFileEntry.share(anchor, AirFileEntry.shareSource(
+                            exported, message2.filename_fullpath, FavoritesChatHelper.directForwardName(message2)));
+                });
+            }
+        };
     }
 
     /**
@@ -572,18 +575,19 @@ public class MessageListHolder_file_incoming_state_cancel extends RecyclerView.V
     {
         if ((PREF__allow_open_encrypted_file_via_intent) && (export_filename_with_path == null))
         {
-            ft_preview_image.setOnTouchListener(mediaOpenTouchListener(context, message2, null, layout_message_container));
+            MediaTap.set(ft_preview_image, mediaOpenTouchListener(context, message2, null, layout_message_container),
+                         null);
         }
         else
         {
             if (export_filename_with_path == null)
             {
-                ft_preview_image.setOnTouchListener(null);
+                MediaTap.set(ft_preview_image, null, null);
             }
             else
             {
-                ft_preview_image.setOnTouchListener(
-                        mediaOpenTouchListener(context, message2, export_filename_with_path, layout_message_container));
+                MediaTap.set(ft_preview_image, mediaOpenTouchListener(context, message2, export_filename_with_path,
+                                                                      layout_message_container), null);
             }
         }
     }

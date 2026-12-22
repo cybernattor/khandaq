@@ -6,6 +6,7 @@ import android.os.Build;
 import android.util.Log;
 
 import java.io.File;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * KHANDAQ (Khandaq Testers 8249): the recorder of one voice note, which can pause and go on into the same
@@ -25,6 +26,8 @@ final class VoiceNoteRecorder
     static final int BIT_RATE_BPS = 64000;
     /** How long AudioRecorder let a running note go on after it was asked to stop. */
     private static final long STOP_DELAY_MS = 300L;
+    /** KHANDAQ (task 15): the notes started and not stopped yet, in every conversation (active()). */
+    private static final AtomicInteger RUNNING = new AtomicInteger();
 
     private final VoiceRecordingClock clock = new VoiceRecordingClock();
     private MediaRecorder recorder = null;
@@ -60,8 +63,18 @@ final class VoiceNoteRecorder
             return false;
         }
         recorder = r;
+        RUNNING.incrementAndGet();
         clock.start();
         return true;
+    }
+
+    /**
+     * KHANDAQ (task 15): a voice note is being recorded now, running or paused, in any conversation. An update
+     * waits for it (docs/UPDATES.md section 7). Any thread.
+     */
+    static boolean active()
+    {
+        return RUNNING.get() > 0;
     }
 
     /** Pauses a running note: the microphone and the clock stop. True when the note is paused now. */
@@ -125,6 +138,28 @@ final class VoiceNoteRecorder
         return paused;
     }
 
+    /**
+     * KHANDAQ (redesign v2, C04; the owner, 16.12.2026): the level of the microphone since the last read, 0..1, for the
+     * live wave (VoiceRecordingLevels): MediaRecorder's peak, no second stream and no new permission. NONE while the
+     * note is paused or stopped, so no bar comes and the wave stands still. Read on the recording thread's tick.
+     */
+    synchronized float level()
+    {
+        if ((recorder == null) || stopped || paused)
+        {
+            return VoiceRecordingLevels.NONE;
+        }
+        try
+        {
+            return VoiceRecordingLevels.ofAmplitude(recorder.getMaxAmplitude());
+        }
+        catch (Exception e)
+        {
+            Log.w(TAG, "level:EE:" + e.getMessage());
+            return VoiceRecordingLevels.NONE;
+        }
+    }
+
     /** The seconds recorded so far, without the pauses. */
     long elapsedSeconds()
     {
@@ -169,6 +204,7 @@ final class VoiceNoteRecorder
             {
                 return -1;
             }
+            RUNNING.decrementAndGet();
             int seconds = -1;
             try
             {

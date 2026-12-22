@@ -258,6 +258,13 @@ void Outbox::cancel(qint64 id)
                                           .arg(id))});
 }
 
+void Outbox::setMessage(qint64 id, const QString& message)
+{
+    db->execLater(RawDatabase::Query(QStringLiteral("UPDATE outbox SET message = ? WHERE id = %1;")
+                                         .arg(id),
+                                     {message.toUtf8()}));
+}
+
 void Outbox::removeChat(const ChatId& chatId)
 {
     db->execLater(RawDatabase::Query(QStringLiteral("DELETE FROM outbox WHERE chat_uuid = ?;"),
@@ -273,7 +280,8 @@ SavedNotes::SavedNotes(std::shared_ptr<RawDatabase> db_)
 QVector<SavedNotes::Note> SavedNotes::all()
 {
     QVector<Note> notes;
-    db->execNow(RawDatabase::Query(QStringLiteral("SELECT id, timestamp, message, edited_at "
+    db->execNow(RawDatabase::Query(QStringLiteral("SELECT id, timestamp, message, edited_at, "
+                                                  "file_name, file_path, file_size, file_id "
                                                   "FROM notes ORDER BY timestamp, id;"),
                                    [&notes](const QVector<QVariant>& row) {
                                        Note note;
@@ -284,6 +292,12 @@ QVector<SavedNotes::Note> SavedNotes::all()
                                        if (!row[3].isNull()) {
                                            note.editedAt =
                                                QDateTime::fromMSecsSinceEpoch(row[3].toLongLong());
+                                       }
+                                       if (!row[5].isNull()) {
+                                           note.fileName = QString::fromUtf8(row[4].toByteArray());
+                                           note.filePath = QString::fromUtf8(row[5].toByteArray());
+                                           note.fileSize = row[6].toLongLong();
+                                           note.fileId = row[7].toByteArray();
                                        }
                                        notes << note;
                                    }));
@@ -298,6 +312,20 @@ qint64 SavedNotes::add(const QDateTime& time, const QString& text)
                                          .arg(id)
                                          .arg(time.toMSecsSinceEpoch()),
                                      {text.toUtf8()}));
+    return id;
+}
+
+qint64 SavedNotes::addFile(const QDateTime& time, const QString& fileName, const QString& filePath,
+                           qint64 size, const QByteArray& fileId)
+{
+    const qint64 id = nextId++;
+    db->execLater(RawDatabase::Query(
+        QStringLiteral("INSERT INTO notes (id, timestamp, message, file_name, file_path, "
+                       "file_size, file_id) VALUES (%1, %2, ?, ?, ?, %3, ?);")
+            .arg(id)
+            .arg(time.toMSecsSinceEpoch())
+            .arg(size),
+        {QByteArray(""), fileName.toUtf8(), filePath.toUtf8(), fileId}));
     return id;
 }
 

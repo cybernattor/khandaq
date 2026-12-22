@@ -114,7 +114,7 @@ final class PushPreviewTests: XCTestCase {
 
         let shown = PushPreviewText.content(for: preview, showsContent: true, language: "en")
         XCTAssertEqual(shown.title, "Book club")
-        XCTAssertEqual(shown.body, "Amina: Reacted ❤️ to your voice message")
+        XCTAssertEqual(shown.body, "\u{2068}Amina\u{2069}: Reacted ❤️ to your voice message")
     }
 
     func testALongTextIsShortenedToFit() {
@@ -348,7 +348,7 @@ final class PushPreviewTests: XCTestCase {
                                                  language: "en",
                                                  now: Date(timeIntervalSince1970: sentAt + 60)))
         XCTAssertEqual(content.title, "Book club")
-        XCTAssertEqual(content.body, "Isa: Salam")
+        XCTAssertEqual(content.body, "\u{2068}Isa\u{2069}: Salam")
         XCTAssertEqual(content.userInfo["khq_gid"] as? String, groupChatId)
         XCTAssertEqual(content.userInfo["khq_ev"] as? String, NotificationCoordinator.groupEventKey(of: live))
 
@@ -472,7 +472,7 @@ final class PushPreviewTests: XCTestCase {
                                                  language: "en",
                                                  now: Date(timeIntervalSince1970: sentAt + 60)))
         XCTAssertEqual(content.title, "Book club")
-        XCTAssertEqual(content.body, "Isa: Wake  test\none")
+        XCTAssertEqual(content.body, "\u{2068}Isa\u{2069}: Wake  test\none")
         XCTAssertEqual(content.userInfo["khq_gid"] as? String, groupChatId)
         XCTAssertNil(content.userInfo["khq_ev"])
         XCTAssertEqual(content.userInfo["khq_tm"] as? String, waitedMark)
@@ -715,6 +715,9 @@ final class PushPreviewTests: XCTestCase {
 
     func testTheAllowedListFollowsTheContactsAndADeletedProfileTakesItAll() {
         // The real Keychain of the test host: the list objcTox writes is the one the extension reads.
+        guard KeychainTestHost.isUsable() else {
+            return
+        }
         OCTPushPreview.resetAll()
         defer { OCTPushPreview.resetAll() }
         let other = String(repeating: "22", count: 32)
@@ -746,6 +749,327 @@ final class PushPreviewTests: XCTestCase {
         let after = OCTPushPreview.masterKey()
         XCTAssertNotNil(after)
         XCTAssertNotEqual(after, before)
+    }
+
+    // MARK: The extension's Keychain group (task 18, X2)
+
+    /// The keychain-access-groups of an entitlements file of the checkout the tests were built from.
+    private static func keychainGroups(_ relativePath: String) throws -> [String] {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()      // AntidoteTests
+            .deletingLastPathComponent()      // khandaq-ios
+            .appendingPathComponent(relativePath)
+        let data = try XCTUnwrap(FileManager.default.contents(atPath: url.path), "\(url.path) is not readable from here")
+        let plist = try XCTUnwrap(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        return try XCTUnwrap(plist["keychain-access-groups"] as? [String], "no keychain-access-groups in \(relativePath)")
+    }
+
+    /// The groups the items of `service` and `account` are in, one entry per copy.
+    private static func groupsOfItems(service: String, account: String) -> [String] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
+              let items = found as? [[String: Any]] else {
+            return []
+        }
+        return items.compactMap { $0[kSecAttrAccessGroup as String] as? String }
+    }
+
+    func testTheExtensionHasTheSharedKeychainGroupOnly() throws {
+        let shared = "$(AppIdentifierPrefix)" + PushKeychainGroup.sharedSuffix
+        let own = "$(AppIdentifierPrefix)" + PushKeychainGroup.appSuffix
+        XCTAssertEqual(try PushPreviewTests.keychainGroups("pushextension/pushextension.entitlements"), [shared])
+        // The app keeps its own group first, the default of everything it writes without naming a group.
+        XCTAssertEqual(try PushPreviewTests.keychainGroups("Antidote/Antidote.entitlements"), [own, shared])
+    }
+
+    func testThePreviewItemsGoToTheSharedGroupAndTheAppsOwnStayOut() throws {
+        guard KeychainTestHost.isUsable() else {
+            return
+        }
+        let shared = try XCTUnwrap(PushKeychainGroup.shared)
+        let own = try XCTUnwrap(PushKeychainGroup.app)
+        XCTAssertNotEqual(shared, own)
+        let everyPreviewItem: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: PushPreviewStore.service,
+        ]
+        OCTPushPreview.resetAll()
+        defer {
+            SecItemDelete(everyPreviewItem as CFDictionary)
+            OCTPushPreview.resetAll()
+        }
+
+        // objcTox's master key and list, and the settings the app mirrors.
+        XCTAssertNotNil(OCTPushPreview.masterKey())
+        XCTAssertTrue(OCTPushPreview.allowSenderPublicKey(publicKey))
+        PushPreviewStore.mirror(showContent: false, language: "ar")
+        for account in ["master", "allow", "show", "lang"] {
+            XCTAssertEqual(PushPreviewTests.groupsOfItems(service: PushPreviewStore.service, account: account), [shared],
+                           account)
+        }
+        XCTAssertNotNil(PushPreviewStore.masterKey())
+        XCTAssertFalse(PushPreviewStore.showsContent())
+        XCTAssertEqual(PushPreviewStore.language(), "ar")
+
+        // A key a contact sent stays in the app's own group.
+        OCTPushPreview.storePeerKey(contactKey, forFriendPublicKey: publicKey)
+        XCTAssertEqual(PushPreviewTests.groupsOfItems(service: "org.khandaq.push.preview.peer", account: publicKey), [own])
+
+        // So does what the app keeps for itself, the password of the profile among it.
+        let keychain = KeychainManager()
+        let before = keychain.toxPasswordForActiveAccount
+        defer { keychain.toxPasswordForActiveAccount = before }
+        keychain.toxPasswordForActiveAccount = "a password of the test"
+        // KeychainManager's service and account, which it keeps private.
+        let groups = PushPreviewTests.groupsOfItems(service: "org.khandaq.messenger.KeychainManager.ActiveAccountDataService",
+                                                    account: "toxPasswordForActiveAccount")
+        XCTAssertEqual(groups, [own])
+    }
+
+    func testItemsOfAnEarlierVersionMoveIntoTheSharedGroup() throws {
+        guard KeychainTestHost.isUsable() else {
+            return
+        }
+        let shared = try XCTUnwrap(PushKeychainGroup.shared)
+        let own = try XCTUnwrap(PushKeychainGroup.app)
+        OCTPushPreview.resetAll()
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: PushPreviewStore.service,
+        ]
+        defer {
+            SecItemDelete(base as CFDictionary)
+            OCTPushPreview.resetAll()
+        }
+        SecItemDelete(base as CFDictionary)
+        func add(_ account: String, _ value: String, group: String) {
+            var item = base
+            item[kSecAttrAccount as String] = account
+            item[kSecAttrAccessGroup as String] = group
+            item[kSecValueData as String] = Data(value.utf8)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            XCTAssertEqual(SecItemAdd(item as CFDictionary, nil), errSecSuccess, "\(account) in \(group)")
+        }
+        // As an earlier version wrote them: in the app's own group.
+        add("show", "0", group: own)
+        add("lang", "ru", group: own)
+        // One the shared group has already is the newer: it stays.
+        add("lang", "zh", group: shared)
+
+        PushPreviewStore.moveIntoSharedGroup()
+
+        for account in ["show", "lang"] {
+            XCTAssertEqual(PushPreviewTests.groupsOfItems(service: PushPreviewStore.service, account: account), [shared],
+                           account)
+        }
+        XCTAssertFalse(PushPreviewStore.showsContent())
+        XCTAssertEqual(PushPreviewStore.language(), "zh")
+
+        // Nothing left to move: a second call changes nothing.
+        PushPreviewStore.moveIntoSharedGroup()
+        XCTAssertEqual(PushPreviewTests.groupsOfItems(service: PushPreviewStore.service, account: "show"), [shared])
+    }
+
+    /// KHANDAQ (inbox #141, complaint 2, 19.12.2026; as Android's PushPreviewTextTest, #1870): a member's voice note was
+    /// told as "📎 cff1995f235303b88c4ef...": a file whose name is a voice note's says Voice message, and one whose name says
+    /// nothing (a hash, a size) says File, in the extension's own words; a name of a person's choosing stays, hex digits in
+    /// it too. The extension's rule of a voice note's name answers as objcTox's does.
+    func testAVoiceNoteAndAHashAreNotToldByTheirNames() {
+        let hash = "cff1995f235303b88c4ef0a9d2b7e61c4a8f0e3d"
+        for language in ["en", "ru"] {
+            let voice = PushPreviewText.messageBody(kind: .voice, text: nil, language: language)
+            let file = PushPreviewText.strings(language).file
+            XCTAssertEqual(PushPreviewText.messageBody(kind: .file, text: "voice_7d41c2a9.file.m4a", language: language), voice)
+            XCTAssertEqual(PushPreviewText.messageBody(kind: .file, text: "cff1995f235303b88c4ef0a9d2b7e61c.file.m4a",
+                                                       language: language), voice)
+            XCTAssertEqual(PushPreviewText.messageBody(kind: .file, text: hash, language: language), file)
+            XCTAssertEqual(PushPreviewText.messageBody(kind: .file, text: hash.uppercased(), language: language), file)
+            XCTAssertEqual(PushPreviewText.messageBody(kind: .file, text: "1234 bytes", language: language), file)
+            XCTAssertEqual(PushPreviewText.messageBody(kind: .file, text: "cff1995f.pdf", language: language), "📎 cff1995f.pdf")
+        }
+        XCTAssertEqual(PushPreviewText.messageBody(kind: .file, text: hash, language: "ru"), "📎 Файл")
+        XCTAssertEqual(PushPreviewText.messageBody(kind: .file, text: "x.file.m4a", language: "ru"), "🎤 Голосовое сообщение")
+
+        // The wake as the extension shows it.
+        let wake: [String: Any] = ["k": "file", "b": hash, "n": "Amina", "ts": NSNumber(value: Int64(sentAt))]
+        XCTAssertEqual(shown(wake)?.body, "📎 File")
+        var voiceWake = wake
+        voiceWake["b"] = "voice_1763571600.file.m4a"
+        XCTAssertEqual(shown(voiceWake)?.body, "🎤 Voice message")
+
+        for name in ["voice_7d41c2a9.file.m4a", "1763571600.FILE.M4A", "x.file.m4a_" + String(repeating: "a1", count: 16) + ".m4a",
+                     ".file.m4a", "song.m4a", "report.pdf", "a.file.m4a.pdf", "x.file.m4a\n", "voice.file.m4a ", hash] {
+            XCTAssertEqual(PushPreviewText.isVoiceNoteName(name), OCTPushPreview.isVoiceNoteName(name), name)
+        }
+        XCTAssertTrue(PushPreviewText.isInternalFileName(nil))
+        XCTAssertTrue(PushPreviewText.isInternalFileName("CFF1995F235303B88C4EF0A9D2B7E61C"))
+        XCTAssertTrue(PushPreviewText.isInternalFileName("/a/b/voice_1.file.m4a"))
+        XCTAssertTrue(PushPreviewText.isInternalFileName(String(repeating: "id_", count: 17)))
+        XCTAssertFalse(PushPreviewText.isInternalFileName("report.pdf"))
+        XCTAssertFalse(PushPreviewText.isInternalFileName("CFF1995F235303B88C4EF0A9D2B7E61"), "31 hex digits")
+    }
+
+    // MARK: A forwarded file (docs/PUSH_PREVIEWS.md, Test vectors, 15.12.2026)
+
+    /// U+1D49C: one character of 4 bytes of UTF-8, as the vectors write it (A).
+    private let scriptA = "\u{1D49C}"
+    private let vectorGid = "0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F20"
+
+    private func shown(_ fields: [String: Any], language: String = "en") -> (title: String, body: String)? {
+        guard let bytes = OCTPushPreview.plaintext(withFields: fields), let preview = PushPreviewCrypto.decode(bytes) else {
+            return nil
+        }
+        return PushPreviewText.content(for: preview, showsContent: true, language: language)
+    }
+
+    func testTheWakeOfAForwardedFileSaysWhomItsLineNamesAndItsWords() {
+        let fileTag = "4B514601" + "0102030405060708" + "0000" + String(repeating: "A1", count: 18)
+        OCTPushPreview.setForwardedName("Amina", words: "The sea at dawn", forIdHex: fileTag)
+        let fields = NSMutableDictionary(dictionary: ["k": "photo", "n": "Isa", "ts": NSNumber(value: Int64(sentAt)),
+                                                      "h": "f:" + String(repeating: "AB", count: 32)])
+        OCTPushPreview.addForwardWakeFields(fields, forFileIdHex: fileTag.lowercased())
+        XCTAssertEqual(fields["fn"] as? String, "Amina")
+        XCTAssertEqual(fields["fc"] as? String, "The sea at dawn")
+        guard let bytes = OCTPushPreview.plaintext(withFields: fields as! [String: Any]),
+              let json = String(data: bytes, encoding: .utf8) else {
+            return XCTFail("no plaintext")
+        }
+        XCTAssertTrue(json.hasSuffix(",\"fn\":\"Amina\",\"fc\":\"The sea at dawn\"}"), json)
+        let preview = PushPreviewCrypto.decode(bytes)
+        XCTAssertEqual(preview?.forward, PushPreview.Forward(name: "Amina", words: "The sea at dawn"))
+        let content = shown(fields as! [String: Any])
+        XCTAssertEqual(content?.title, "Isa")
+        XCTAssertEqual(content?.body, "📷 Photo\nForwarded from \u{2068}Amina\u{2069}\nThe sea at dawn")
+        XCTAssertEqual(PushPreviewText.content(for: preview!, showsContent: true, language: "ru").body,
+                       "📷 Фото\nПереслано от \u{2068}Amina\u{2069}\nThe sea at dawn")
+
+        // A file not forwarded here, and one forgotten, say nothing of a line.
+        let other = NSMutableDictionary(dictionary: ["k": "photo"])
+        OCTPushPreview.addForwardWakeFields(other, forFileIdHex: String(repeating: "CD", count: 32))
+        XCTAssertNil(other["fn"])
+        OCTPushPreview.setForwardedName(nil, words: nil, forIdHex: fileTag)
+        let forgotten = NSMutableDictionary(dictionary: ["k": "photo"])
+        OCTPushPreview.addForwardWakeFields(forgotten, forFileIdHex: fileTag)
+        XCTAssertNil(forgotten["fn"])
+    }
+
+    /// The wakes of a person's and a group's file ask for the line of their forward, and the forwards keep it, in the
+    /// sources the app is built from.
+    func testTheWakesOfAFileSayTheLineTheForwardKept() throws {
+        let root = URL(fileURLWithPath: "\(#filePath)").deletingLastPathComponent().deletingLastPathComponent()
+        let base = "local_pod_repo/objcTox/Classes/Private/Manager/Submanagers/"
+        let read = { (path: String) throws -> String in
+            try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        }
+        XCTAssertTrue(try read(base + "OCTSubmanagerChatsImpl.m")
+            .contains("[OCTPushPreview addForwardWakeFields:fields forFileIdHex:file.fileIdHex];"))
+        XCTAssertTrue(try read(base + "OCTSubmanagerGroupsImpl.m")
+            .contains("[OCTPushPreview addForwardWakeFields:album forFileIdHex:msgIdHex];"))
+        XCTAssertTrue(try read("Antidote/ChatMovableDateCell.swift")
+            .contains("OCTPushPreview.setForwardedName(named.name, words: said.words, forIdHex: fileTag)"))
+        XCTAssertTrue(try read("Antidote/MediaAlbumActions.swift")
+            .contains("OCTPushPreview.setForwardedName(named, words: nil, forIdHex: plan.shape.album)"))
+    }
+
+    func testAForwardedVoiceNoteInAGroupWhoseLineNamesNobodySaysForwarded() {
+        let fields: [String: Any] = ["k": "voice", "n": "Isa", "g": "Line walk", "gid": vectorGid,
+                                     "ts": NSNumber(value: Int64(sentAt)), "h": "gf:" + String(repeating: "CD", count: 32),
+                                     "fn": ""]
+        let content = shown(fields)
+        XCTAssertEqual(content?.title, "Line walk")
+        XCTAssertEqual(content?.body, "\u{2068}Isa\u{2069}: 🎤 Voice message\nForwarded")
+        // KHANDAQ (17.12.2026): the Russian line of the vector too.
+        XCTAssertEqual(shown(fields, language: "ru")?.body,
+                       "\u{2068}Isa\u{2069}: 🎤 Голосовое сообщение\nПереслано")
+    }
+
+    func testAForwardedAlbumSaysItsLineBeforeItsCaption() {
+        // Words kept for an album stay out of its wake: its caption says them (`ac`).
+        OCTPushPreview.setForwardedName("Amina", words: "The sea at dawn", forIdHex: "0102030405060708")
+        let fields = NSMutableDictionary(dictionary: ["k": "photo", "n": "Isa", "ts": NSNumber(value: Int64(sentAt)),
+                                                      "al": "0102030405060708", "an": 3, "av": 0,
+                                                      "ac": "The sea at dawn"])
+        OCTPushPreview.addForwardWakeFields(fields, forFileIdHex: String(repeating: "EF", count: 32))
+        XCTAssertEqual(fields["fn"] as? String, "Amina")
+        XCTAssertNil(fields["fc"], "an album's words are its caption")
+        let content = shown(fields as! [String: Any])
+        XCTAssertEqual(content?.body, PushPreviewText.albumBody(count: 3, videos: 0, language: "en")
+                       + "\nForwarded from \u{2068}Amina\u{2069}\nThe sea at dawn")
+        let plain = shown(["k": "photo", "n": "Isa", "ts": NSNumber(value: Int64(sentAt)), "al": "0102030405060708",
+                           "an": 3, "av": 0, "ac": "The sea at dawn"])
+        XCTAssertEqual(plain?.body, PushPreviewText.albumBody(count: 3, videos: 0, language: "en") + "\nThe sea at dawn")
+        OCTPushPreview.setForwardedName(nil, words: nil, forIdHex: "0102030405060708")
+    }
+
+    func testALongPersonsFileDropsItsWordsAndCutsItsNameTheNamesStayWhole() {
+        // Test vectors, "a person's file": 1641 bytes; fc dropped, b cut to 96 characters: 897 bytes.
+        let fields: [String: Any] = ["k": "file", "b": String(repeating: scriptA, count: 140),
+                                     "n": String(repeating: scriptA, count: 48), "ts": NSNumber(value: Int64(sentAt)),
+                                     "h": "f:" + String(repeating: "AB", count: 32),
+                                     "fn": String(repeating: scriptA, count: 48),
+                                     "fc": String(repeating: scriptA, count: 140)]
+        guard let bytes = OCTPushPreview.plaintext(withFields: fields),
+              let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else {
+            return XCTFail("no plaintext")
+        }
+        XCTAssertEqual(bytes.count, 897)
+        XCTAssertNil(object["fc"])
+        XCTAssertEqual(object["b"] as? String, String(repeating: scriptA, count: 96))
+        XCTAssertEqual(object["n"] as? String, String(repeating: scriptA, count: 48))
+        XCTAssertEqual(object["fn"] as? String, String(repeating: scriptA, count: 48))
+    }
+
+    func testALongGroupsAlbumDropsItsCaptionTheNamesStayWhole() {
+        // Test vectors, "a group's album": 1386 bytes; ac dropped: 818 bytes.
+        let fields: [String: Any] = ["k": "photo", "n": String(repeating: scriptA, count: 48),
+                                     "g": String(repeating: scriptA, count: 48), "gid": vectorGid,
+                                     "ts": NSNumber(value: Int64(sentAt)), "h": "gf:" + String(repeating: "CD", count: 32),
+                                     "al": "0102030405060708", "an": 3, "av": 0,
+                                     "ac": String(repeating: scriptA, count: 140),
+                                     "fn": String(repeating: scriptA, count: 48)]
+        guard let bytes = OCTPushPreview.plaintext(withFields: fields),
+              let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else {
+            return XCTFail("no plaintext")
+        }
+        XCTAssertEqual(bytes.count, 818)
+        XCTAssertNil(object["ac"])
+        XCTAssertEqual(object["n"] as? String, String(repeating: scriptA, count: 48))
+        XCTAssertEqual(object["g"] as? String, String(repeating: scriptA, count: 48))
+        XCTAssertEqual(object["fn"] as? String, String(repeating: scriptA, count: 48))
+    }
+
+    func testALongGroupsTextCutsItsTextTheNamesStayWhole() {
+        // Test vectors, "a group's text": 1155 bytes; b cut to 76 characters: 899 bytes.
+        let fields: [String: Any] = ["k": "text", "b": String(repeating: scriptA, count: 140),
+                                     "n": String(repeating: scriptA, count: 48),
+                                     "g": String(repeating: scriptA, count: 48), "gid": vectorGid,
+                                     "ts": NSNumber(value: Int64(sentAt)),
+                                     "h": "gt:0000ABCD:" + String(repeating: "A1", count: 32)]
+        guard let bytes = OCTPushPreview.plaintext(withFields: fields),
+              let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else {
+            return XCTFail("no plaintext")
+        }
+        XCTAssertEqual(bytes.count, 899)
+        XCTAssertEqual(object["b"] as? String, String(repeating: scriptA, count: 76))
+        XCTAssertEqual(object["n"] as? String, String(repeating: scriptA, count: 48))
+        XCTAssertEqual(object["g"] as? String, String(repeating: scriptA, count: 48))
+    }
+
+    func testTheNameOfTheSenderIsNeverCut() {
+        // 48 families of 25 bytes each are 1200 bytes: the text goes, the group's name goes, the name stays whole, and
+        // a preview that still does not fit is not sent.
+        let family = "👨‍👩‍👧‍👦"
+        let fields: [String: Any] = ["k": "text", "b": "hello", "n": String(repeating: family, count: 48),
+                                     "g": String(repeating: family, count: 48), "gid": vectorGid,
+                                     "ts": NSNumber(value: Int64(sentAt))]
+        XCTAssertNil(OCTPushPreview.plaintext(withFields: fields))
     }
 
     func testFileKindsAndTheirLines() {
@@ -780,6 +1104,54 @@ final class PushPreviewTests: XCTestCase {
                        "Reacted 👍 to your location")
         XCTAssertEqual(PushPreviewText.reactionBody(emoji: "❤️", reactedKind: .text, text: place, language: "ru"),
                        "Реакция ❤️ на вашу геопозицию")
+    }
+
+    /// KHANDAQ (task 25): the words of a preview come from Localizable.strings now, and say what the code said in each
+    /// language before (the marks stay in the code).
+    func testTheLinesOfEachLanguageAreThoseOfBefore() {
+        let before: [String: [String]] = [
+            "en": ["New message", "New reaction", "🎤 Voice message", "🎬 Video", "📷 Photo", "📎 File", "📎 {b}",
+                   "Reacted {e} to \"{b}\"", "Reacted {e} to your voice message", "Reacted {e} to your video",
+                   "Reacted {e} to your photo", "Reacted {e} to your file", "Reacted {e} to your message", "📍 Location",
+                   "Reacted {e} to your location", "Emoji hidden"],
+            "ru": ["Новое сообщение", "Новая реакция", "🎤 Голосовое сообщение", "🎬 Видео", "📷 Фото", "📎 Файл", "📎 {b}",
+                   "Реакция {e} на «{b}»", "Реакция {e} на ваше голосовое сообщение", "Реакция {e} на ваше видео",
+                   "Реакция {e} на ваше фото", "Реакция {e} на ваш файл", "Реакция {e} на ваше сообщение", "📍 Геопозиция",
+                   "Реакция {e} на вашу геопозицию", "Эмодзи скрыто"],
+            "ar": ["رسالة جديدة", "تفاعل جديد", "🎤 رسالة صوتية", "🎬 فيديو", "📷 صورة", "📎 ملف", "📎 {b}",
+                   "تفاعل {e} مع «{b}»", "تفاعل {e} مع رسالتك الصوتية", "تفاعل {e} مع الفيديو الخاص بك", "تفاعل {e} مع صورتك",
+                   "تفاعل {e} مع ملفك", "تفاعل {e} مع رسالتك", "📍 الموقع", "تفاعل {e} مع موقعك", "رمز تعبيري مخفي"],
+            "zh": ["新消息", "新的表情回应", "🎤 语音消息", "🎬 视频", "📷 照片", "📎 文件", "📎 {b}", "对“{b}”回应了 {e}",
+                   "对你的语音消息回应了 {e}", "对你的视频回应了 {e}", "对你的照片回应了 {e}", "对你的文件回应了 {e}",
+                   "对你的消息回应了 {e}", "📍 位置", "对你的位置回应了 {e}", "表情已隐藏"],
+        ]
+        for (language, lines) in before {
+            let s = PushPreviewText.strings(language)
+            XCTAssertEqual([s.newMessage, s.newReaction, s.voice, s.video, s.photo, s.file, s.namedFile, s.reactedText,
+                            s.reactedVoice, s.reactedVideo, s.reactedPhoto, s.reactedFile, s.reactedMessage, s.location,
+                            s.reactedLocation, s.emojiHidden], lines, language)
+        }
+        let albums: [String: [String]] = [
+            "en": ["📷 Album: 1 photo", "📷 Album: 2 photos", "📷 Album: 3 photos, 1 video", "🎬 Album: 20 videos"],
+            "ru": ["📷 Альбом: 1 фото", "📷 Альбом: 2 фото", "📷 Альбом: 3 фото, 1 видео", "🎬 Альбом: 20 видео"],
+            "ar": ["📷 ألبوم: صورة واحدة", "📷 ألبوم: صورتان", "📷 ألبوم: ٣ صور، فيديو واحد", "🎬 ألبوم: ٢٠ فيديو"],
+            "zh": ["📷 相册：1 张照片", "📷 相册：2 张照片", "📷 相册：3 张照片，1 个视频", "🎬 相册：20 个视频"],
+        ]
+        for (language, lines) in albums {
+            XCTAssertEqual([PushPreviewText.albumBody(count: 1, videos: 0, language: language),
+                            PushPreviewText.albumBody(count: 2, videos: 0, language: language),
+                            PushPreviewText.albumBody(count: 4, videos: 1, language: language),
+                            PushPreviewText.albumBody(count: 20, videos: 20, language: language)], lines, language)
+        }
+        // Arabic counts every number of an album as before: 0, 1, 2, 3 to 10, 11 and more.
+        let arabic = (0...20).map { PushPreviewText.albumHolds(count: $0, videos: 0, language: "ar") }
+        XCTAssertEqual(arabic[0], "٠ صورة")
+        XCTAssertEqual(arabic[1], "صورة واحدة")
+        XCTAssertEqual(arabic[2], "صورتان")
+        XCTAssertEqual(arabic[3], "٣ صور")
+        XCTAssertEqual(arabic[10], "١٠ صور")
+        XCTAssertEqual(arabic[11], "١١ صورة")
+        XCTAssertEqual(arabic[20], "٢٠ صورة")
     }
 
     func testEveryLanguageHasEveryLine() {

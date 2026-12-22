@@ -38,9 +38,13 @@ public:
 
 public slots:
     void notifyMessage(const NotificationData& notificationData);
+    /** KHANDAQ (task 31, docs/AUTO-DELETE.md section 7, rule 3): takes back the newest notification. */
+    void closeShown();
 
 signals:
     void notificationClosed();
+    /** KHANDAQ (inbox #91): the person clicked the notification, as TrayNotify::activated. */
+    void activated();
 
 private slots:
     void onNotificationClose(Snore::Notification notification);

@@ -41,6 +41,7 @@ import android.webkit.MimeTypeMap;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 
+import androidx.annotation.Nullable;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.luseen.autolinklibrary.EmojiTextViewLinks;
@@ -74,7 +75,6 @@ import java.util.concurrent.ExecutionException;
 import androidx.core.content.FileProvider;
 
 import static android.webkit.MimeTypeMap.getFileExtensionFromUrl;
-import static com.zoffcc.applications.trifa.HelperFriend.friend_call_push_url;
 import static com.zoffcc.applications.trifa.HelperFriend.is_friend_online_real;
 import static com.zoffcc.applications.trifa.HelperFriend.tox_friend_by_public_key__wrapper;
 import static com.zoffcc.applications.trifa.HelperGeneric.dp2px;
@@ -85,9 +85,6 @@ import static com.zoffcc.applications.trifa.HelperMessage.set_message_state_from
 import static com.zoffcc.applications.trifa.HelperMessage.update_message_in_db_filetransfer_kind;
 import static com.zoffcc.applications.trifa.HelperMessage.update_single_message_from_messge_id;
 import static com.zoffcc.applications.trifa.Identicon.bytesToHex;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__auto_accept_all_upto;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__auto_accept_image;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__auto_accept_video;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_FILES_EXPORT_DIR;
 import static com.zoffcc.applications.trifa.MainActivity.SD_CARD_FILES_OUTGOING_WRAPPER_DIR;
 import static com.zoffcc.applications.trifa.MainActivity.context_s;
@@ -110,6 +107,7 @@ import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_CONTROL.TOX_FILE_CO
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_CONTROL.TOX_FILE_CONTROL_RESUME;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_ID_LENGTH;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_MAX_FILENAME_LENGTH;
+import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_KIND.TOX_FILE_KIND_AVATAR;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_KIND.TOX_FILE_KIND_DATA;
 import static com.zoffcc.applications.trifa.ToxVars.TOX_FILE_KIND.TOX_FILE_KIND_FTV2;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
@@ -133,6 +131,18 @@ public class HelperFiletransfer
             return is_on_wifi();
         }
         return true;
+    }
+
+    /**
+     * KHANDAQ (task 14, docs/LARGE-FILES.md section 2): whether a group file of {@code name} and {@code size} comes by
+     * itself under the attachment download mode (AutoDownloadPreference.comesByItself): up to 200 MiB by the mode, a
+     * voice note up to 4 MiB under every mode. Khandaq Community and a tap are HelperGroup's.
+     */
+    static boolean attachment_comes_by_itself(final String name, final long size)
+    {
+        final int mode = MainActivity.PREF__attachment_download_mode;
+        return AutoDownloadPreference.comesByItself(mode, (mode == 1) && is_on_wifi(), size,
+                                                    AutoDownloadPreference.isVoiceNoteName(name), false);
     }
 
     private static boolean is_on_wifi()
@@ -188,10 +198,9 @@ public class HelperFiletransfer
     }
 
     /**
-     * KHANDAQ (0.2.57, SPEC-network part 3): whether a 1:1 file of theirs downloads by itself now, by the switches
-     * of Settings and the attachment download mode (AutoDownloadPreference). A file downloads by itself only so;
-     * the switches used to be passed over (ensure_incoming_dm_file_accepted accepted every file), so turning
-     * them off did nothing.
+     * KHANDAQ (0.2.57, SPEC-network part 3): whether a 1:1 file of theirs downloads by itself now, by the attachment
+     * download mode (AutoDownloadPreference.comesByItself). A file downloads by itself only so
+     * (ensure_incoming_dm_file_accepted accepted every file once).
      */
     static boolean auto_download_allows(final Message message)
     {
@@ -200,12 +209,14 @@ public class HelperFiletransfer
             return false;
         }
         final String name = get_filetransfer_filename_from_id(message.filetransfer_id);
-        final String mime = (name == null) ? null : guess_mime_type_from_filename(name.toLowerCase(Locale.ROOT));
-        final boolean voice = isVoiceMessagePath(name) || ((mime != null) && mime.startsWith("audio/"));
+        // KHANDAQ (task 14, docs/LARGE-FILES.md section 2): a voice note is one by its name, as on every client; any
+        // other sound is a file like any other. KHANDAQ (SET-10): a person's file follows the one rule a group file
+        // follows, with nothing beside it (the three older switches are gone into the choice).
+        final boolean voice = AutoDownloadPreference.isVoiceNoteName(name);
         final int mode = MainActivity.PREF__attachment_download_mode;
-        return AutoDownloadPreference.allows(mode, (mode == 1) && is_on_wifi(), PREF__auto_accept_image,
-                                             PREF__auto_accept_video, PREF__auto_accept_all_upto,
-                                             get_filetransfer_filesize_from_id(message.filetransfer_id), mime, voice);
+        return AutoDownloadPreference.comesByItself(mode, (mode == 1) && is_on_wifi(),
+                                                    get_filetransfer_filesize_from_id(message.filetransfer_id), voice,
+                                                    false);
     }
 
     /** After a new offer of theirs: the same rule as check_auto_accept_incoming_filetransfer, kept for its callers. */
@@ -228,16 +239,21 @@ public class HelperFiletransfer
 
     public static String get_incoming_filetransfer_local_filename(String incoming_filename, String friend_pubkey_str)
     {
-        String result = TrifaSetPatternActivity.filter_out_specials_from_filepath(incoming_filename);
-        String wanted_full_filename_path = VFS_PREFIX + VFS_FILE_DIR + "/" + friend_pubkey_str;
+        final String wanted_full_filename_path = VFS_PREFIX + VFS_FILE_DIR + "/" + friend_pubkey_str;
+        return incoming_local_name(incoming_filename, name -> new info.guardianproject.iocipher.File(
+                wanted_full_filename_path + "/" + name).exists());
+    }
 
-        // Log.i(TAG, "check_auto_accept_incoming_filetransfer:start=" + incoming_filename + " " + result + " " +
-        //           wanted_full_filename_path);
+    /**
+     * KHANDAQ (P0, 0.2.112): the name a file that came is kept under in its folder: cleaned_incoming_name, with a
+     * random part before its extension when {@code taken} says a file of that name is there already.
+     */
+    static String incoming_local_name(final String incoming_filename,
+                                      final java.util.function.Predicate<String> taken)
+    {
+        String result = cleaned_incoming_name(incoming_filename);
 
-        info.guardianproject.iocipher.File f1 = new info.guardianproject.iocipher.File(
-                wanted_full_filename_path + "/" + result);
-
-        if (f1.exists())
+        if (taken.test(result))
         {
             Random random = new Random();
             long new_random_log = (long) random.nextInt() + (1L << 31);
@@ -272,6 +288,25 @@ public class HelperFiletransfer
         }
 
         return result;
+    }
+
+    /**
+     * KHANDAQ (P0, 0.2.112): the name a file that came from someone else is kept under, never the text that came. It
+     * is the display-safe one (docs/NAMES.md §8): "invoice<U+202E>fdp.exe" is kept and shown as "invoicefdp.exe",
+     * never drawn as "invoiceexe.pdf", and so are the type and icon taken from it; and it is always one part of a path
+     * (is_one_part_of_a_path), "_" when nothing of it is left.
+     */
+    static String cleaned_incoming_name(final String incoming_filename)
+    {
+        final String cleaned = TrifaSetPatternActivity.filter_out_specials_from_filepath(
+                NameRules.sanitizeDisplayText(incoming_filename));
+        return is_one_part_of_a_path(cleaned) ? cleaned : "_";
+    }
+
+    /** KHANDAQ (P0, 0.2.112): whether a stored name is one part of a path (the rule of path_inside_dir_or_null). */
+    static boolean is_one_part_of_a_path(final String name)
+    {
+        return path_inside_dir_or_null("/", name) != null;
     }
 
     /**
@@ -321,11 +356,12 @@ public class HelperFiletransfer
      *
      * The assembly already carries the sanitised form; fall back to sanitising in place if it does not.
      * Display is unaffected — the original name stays in the message text.
+     * KHANDAQ (P0, 0.2.112): the name of the assembly only when it is one part of a path, else cleaned_incoming_name.
      */
     static String sanitised_stored_filename(final NgcGroupFileTransfer.IncomingAssembly asm,
                                             final String display_name)
     {
-        if ((asm != null) && (asm.filename != null) && !asm.filename.isEmpty())
+        if ((asm != null) && is_one_part_of_a_path(asm.filename))
         {
             return asm.filename;
         }
@@ -333,7 +369,7 @@ public class HelperFiletransfer
         {
             return "file.bin";
         }
-        return TrifaSetPatternActivity.filter_out_specials_from_filepath(display_name);
+        return cleaned_incoming_name(display_name);
     }
 
     /**
@@ -360,6 +396,70 @@ public class HelperFiletransfer
         }
         final String base = dir.endsWith("/") ? dir : dir + "/";
         return base + file_name;
+    }
+
+    /**
+     * KHANDAQ (P0, 0.2.112): path_inside_dir_or_null for a stored file that is read or deleted, and a log line when a
+     * name is refused, saying where; never the name, which may have come from someone else.
+     */
+    static String stored_path_or_null(final String dir, final String file_name, final String where)
+    {
+        final String path = path_inside_dir_or_null(dir, file_name);
+        if ((path == null) && (dir != null) && (file_name != null) && !file_name.isEmpty())
+        {
+            Log.w(TAG, "stored_path_or_null:refused at " + where);
+        }
+        return path;
+    }
+
+    /**
+     * KHANDAQ (P0, 0.2.112): the name of the stored file of a row of a group in path_name: its file_name, or, for a row
+     * an earlier version wrote with a name that is refused, the last part of filename_fullpath when that stands in
+     * path_name (the file a member's file is kept in); null when neither is safe.
+     */
+    static String stored_name_of(final String path_name, final String file_name, final String filename_fullpath,
+                                 final String where)
+    {
+        if (stored_path_or_null(path_name, file_name, where) != null)
+        {
+            return file_name;
+        }
+        if ((path_name == null) || (filename_fullpath == null))
+        {
+            return null;
+        }
+        final String base = path_name.endsWith("/") ? path_name : path_name + "/";
+        final int slash = filename_fullpath.lastIndexOf('/');
+        if ((slash < 0) || !filename_fullpath.substring(0, slash + 1).replaceAll("/+", "/")
+                                             .equals(base.replaceAll("/+", "/")))
+        {
+            return null;
+        }
+        final String kept = filename_fullpath.substring(slash + 1);
+        return path_inside_dir_or_null(path_name, kept) != null ? kept : null;
+    }
+
+    /**
+     * KHANDAQ (P0, 0.2.112): the file a member's file that resumes goes on in, the one its row names
+     * (filename_fullpath), when that is one part of a path in the group's folder dir (its id in either case); null
+     * when the row names none, and when it names another place, then with a log line saying where.
+     */
+    static String kept_full_path_in_dir_or_null(final String dir, final String filename_fullpath, final String where)
+    {
+        if ((dir == null) || (filename_fullpath == null) || filename_fullpath.isEmpty())
+        {
+            return null;
+        }
+        final String base = dir.endsWith("/") ? dir : dir + "/";
+        final int slash = filename_fullpath.lastIndexOf('/');
+        if ((slash >= 0) && filename_fullpath.substring(0, slash + 1).replaceAll("/+", "/")
+                                             .equalsIgnoreCase(base.replaceAll("/+", "/"))
+            && is_one_part_of_a_path(filename_fullpath.substring(slash + 1)))
+        {
+            return filename_fullpath;
+        }
+        Log.w(TAG, "stored_path_or_null:refused at " + where);
+        return null;
     }
 
     public static long get_filetransfer_id_from_friendnum_and_filenum(long friend_number, long file_number)
@@ -449,6 +549,16 @@ public class HelperFiletransfer
 
     public static void delete_filetransfer_tmpfile(long filetransfer_id)
     {
+        delete_tmpfile_at(filetransfer_tmpfile_path(filetransfer_id));
+    }
+
+    /**
+     * Where the bytes of a transfer wait until the file is whole; null with no row. KHANDAQ (ANR, 17.12.2026): read
+     * apart from their removal, which a cancel on the main thread leaves to IncomingTempDeletes.
+     */
+    @Nullable
+    static String filetransfer_tmpfile_path(final long filetransfer_id)
+    {
         try
         {
             Filetransfer ft = (Filetransfer) orma.selectFromFiletransfer().idEq(filetransfer_id).get(0);
@@ -456,16 +566,32 @@ public class HelperFiletransfer
             // since 0.2.57 (incoming_temp_path_name); the others name their friend's folder, as before.
             final String tmp_dir = ((ft.direction == TRIFA_FT_DIRECTION_INCOMING.value) && (ft.path_name != null))
                                    ? ft.path_name : VFS_PREFIX + VFS_TMP_FILE_DIR + "/" + ft.tox_public_key_string + "/";
+            return tmp_dir + "/" + ft.file_name;
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+            return null;
+        }
+    }
 
+    /** Removes the bytes of a transfer at a path from filetransfer_tmpfile_path; nothing for null. */
+    static void delete_tmpfile_at(@Nullable final String path)
+    {
+        if (path == null)
+        {
+            return;
+        }
+        try
+        {
             if (MainActivity.VFS_ENCRYPT)
             {
-                info.guardianproject.iocipher.File f1 = new info.guardianproject.iocipher.File(
-                        tmp_dir + "/" + ft.file_name);
+                info.guardianproject.iocipher.File f1 = new info.guardianproject.iocipher.File(path);
                 f1.delete();
             }
             else
             {
-                java.io.File f1 = new java.io.File(tmp_dir + "/" + ft.file_name);
+                java.io.File f1 = new java.io.File(path);
                 f1.delete();
             }
         }
@@ -791,6 +917,9 @@ public class HelperFiletransfer
                     delete_filetransfer_tmpfile(friend_number, file_number);
                     // set state for FT in message
                     HelperMessage.set_message_state_from_id(msg_id, TOX_FILE_CONTROL_CANCEL.value);
+                    // KHANDAQ (inbox #36): their CANCEL is the only way here, so the sender cancelled it; the entry
+                    // says so rather than "The download stopped" with nothing to do about it.
+                    mark_incoming_cancelled_there(msg_id);
                     remove_vfs_ft_from_cache(f);
                     // remove link to any message
                     set_filetransfer_for_message_from_friendnum_and_filenum(friend_number, file_number, -1);
@@ -836,6 +965,9 @@ public class HelperFiletransfer
                         try_start_next_queued_outgoing_file(f.tox_public_key_string);
                         return;
                     }
+                    // KHANDAQ (task 14): an earlier Android cancels a file of 200 MB or more at its offer; the entry
+                    // said "cancelled" as if the person had said no.
+                    say_if_cancelled_by_their_limit(f);
                     long ft_id = get_filetransfer_id_from_friendnum_and_filenum(friend_number, file_number);
                     long msg_id = HelperMessage.get_message_id_from_filetransfer_id_and_friendnum(ft_id, friend_number);
                     // set state for FT in message
@@ -1317,6 +1449,8 @@ public class HelperFiletransfer
             FileTransferDebug.logPeerConnectionStatus(friendNum);
             FileTransferDebug.logToxFileSendCall(friendNum, ft.filesize);
 
+            // KHANDAQ (task 31, docs/AUTO-DELETE.md section 6 rule 2): its end goes before each offer of it.
+            AutoDeleteFriend.beforeOffer(friendNum, m, file_id_buffer_hex);
             long file_number = -1;
             if (TOX_CAPABILITY_DECODE(tox_friend_get_capabilities(friendNum)).ftv2)
             {
@@ -1362,6 +1496,8 @@ public class HelperFiletransfer
                 // a row offered again can be older than one a cut left with it.
                 unbind_other_filetransfers(ft.tox_public_key_string, file_number, ft.id);
                 outgoing_offered_at.put(m.id, System.currentTimeMillis());
+                // KHANDAQ (owner, 28.11): the reply the file was sent with goes right after its offer, each time.
+                HelperFileReply.sendForOfferedFile(friendNum, m, file_id_buffer_hex);
             }
         }
         catch (Exception e)
@@ -1784,6 +1920,27 @@ public class HelperFiletransfer
      * means its app started again while toxcore kept our FTV2 transfer, and its new toxcore answered our next data
      * with a kill (FileResume.LOST_TRANSFER_WINDOW_MS): the file goes back to the queue and is offered again, once.
      */
+    /** KHANDAQ (task 14, docs/LARGE-FILES.md section 8): "Their Khandaq takes files up to 200 MB." in their chat. */
+    private static void say_if_cancelled_by_their_limit(final Filetransfer f)
+    {
+        try
+        {
+            final Long offered = outgoing_offered_at.get(message_id_of_filetransfer(f));
+            if (!OutgoingFileLimit.cancelledByTheirLimit(f.filesize, f.ft_accepted, f.current_position,
+                                                         (offered == null) ? 0L : offered, System.currentTimeMillis()))
+            {
+                return;
+            }
+            HelperGeneric.logI(TAG, "cancel_filetransfer:their limit size=" + f.filesize);
+            AirComposerNotice.sayInChat(f.tox_public_key_string, OutgoingFileLimit.theirLimit(MainActivity.context_s),
+                                        false);
+        }
+        catch (Exception e)
+        {
+            Log.w(TAG, "say_if_cancelled_by_their_limit:EE:" + e.getMessage());
+        }
+    }
+
     private static boolean outgoing_kill_means_lost_transfer(final Filetransfer f)
     {
         final long mid = message_id_of_filetransfer(f);
@@ -1916,6 +2073,8 @@ public class HelperFiletransfer
             {
                 return false;
             }
+            // KHANDAQ (inbox #106, task 14): an ask of ours for it again, if any, is answered.
+            HelperFileReoffer.offered(pubkey, id, m.id);
 
             final Filetransfer earlier = transfer_row(m.filetransfer_id);
             if (m.filedb_id != -1)
@@ -1997,11 +2156,13 @@ public class HelperFiletransfer
             f.message_id = m.id;
             update_filetransfer_db_full(f);
             orma.updateFiletransfer().idEq(f.id).ft_accepted(false).execute();
+            // KHANDAQ (inbox #36): its sender offers it again, so a cancel of theirs no longer holds.
             orma.updateMessage().idEq(m.id).
                     filetransfer_id(f.id).
                     filetransfer_kind(kind).
                     state(TOX_FILE_CONTROL_PAUSE.value).
                     ft_accepted(accepted_before).
+                    ft_cancelled_there(false).
                     execute();
 
             final Message current = (Message) orma.selectFromMessage().idEq(m.id).get(0);
@@ -2048,6 +2209,28 @@ public class HelperFiletransfer
     }
 
     /** The control of a transfer of a file that is whole here already; true when it was one. */
+    /**
+     * KHANDAQ (16.12.2026): the rows of our avatar transfers to a friend who went offline. toxcore ends a friend's
+     * transfers without a word when the friend goes, so a row of ours whose receiver neither took nor cancelled the
+     * avatar (a picture, or the avatar of size 0 sent at every connection) stayed until the next start of the app: one
+     * more at each connection.
+     */
+    static void forget_outgoing_avatar_transfers(final String friend_pubkey)
+    {
+        try
+        {
+            orma.deleteFromFiletransfer().
+                    tox_public_key_stringEq(friend_pubkey).
+                    directionEq(TRIFA_FT_DIRECTION_OUTGOING.value).
+                    kindEq(TOX_FILE_KIND_AVATAR.value).
+                    execute();
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
     static boolean forget_incoming_already_here(final long friend_number, final long file_number)
     {
         return !incoming_already_here.isEmpty() && incoming_already_here.remove(
@@ -2159,6 +2342,11 @@ public class HelperFiletransfer
             final boolean cut_off = (m.state == TOX_FILE_CONTROL_PAUSE.value) && !m.ft_outgoing_started
                                     && (f != null) && (f.current_position > 0);
             return FileResume.outgoingWait(online, m.ft_outgoing_started, cut_off);
+        }
+        // KHANDAQ (inbox #106, task 14): its sender did not answer our ask for it again: it stopped.
+        if (HelperFileReoffer.saysNotSentAgain(m.id) && (f == null || f.file_number < 0))
+        {
+            return FileResume.Wait.STOPPED;
         }
         final boolean under_way = m.ft_accepted || (m.state == TOX_FILE_CONTROL_RESUME.value);
         long online_for = friend_online_for_ms(m.tox_friendpubkey);
@@ -2329,8 +2517,7 @@ public class HelperFiletransfer
 
             if (m.sent_push < 1)
             {
-                friend_call_push_url(m.tox_friendpubkey, m.sent_timestamp);
-                orma.updateMessage().idEq(m.id).sent_push(1).execute();
+                HelperFriend.wake_for_outgoing_file(m.tox_friendpubkey, m.id, m.sent_timestamp);
             }
 
             final long friendNum = tox_friend_by_public_key__wrapper(m.tox_friendpubkey);
@@ -2843,6 +3030,7 @@ public class HelperFiletransfer
             // KHANDAQ (inbox #10, 27.11): a reply to it says it was deleted.
             HelperReply.rememberDeletedReplyTarget(m);
             orma.deleteFromMessage().idEq(m.id).execute();
+            ChatBadgeBook.friendMessageGone(m.tox_friendpubkey, m.id); // task 19 B: its marks go with it
         }
         catch (Exception e)
         {
@@ -2992,14 +3180,30 @@ public class HelperFiletransfer
         }
         final int newline = text.indexOf('\n');
         final String name = (newline > 0) ? text.substring(0, newline) : text;
-        return name.trim();
+        // KHANDAQ (docs/NAMES.md §8): a file's name as shown: display-safe.
+        return NameRules.sanitizeDisplayText(name);
     }
 
-    static String guess_mime_type_from_filename(String file_name)
+    static String guess_mime_type_from_filename(String raw_file_name)
     {
-        if ((file_name == null) || (file_name.isEmpty()))
+        // KHANDAQ (docs/NAMES.md §8): the type of the name as it is shown.
+        final String file_name = NameRules.sanitizeDisplayText(raw_file_name);
+        if (file_name.isEmpty())
         {
             return "application/octet-stream";
+        }
+        // KHANDAQ (12.12.2026, docs/LARGE-FILES.md 11.1): an AVIF is a picture where the phone decodes it, a file before
+        // Android 12; the system's own table may not name it at all.
+        if (file_name.trim().toLowerCase(java.util.Locale.ROOT).endsWith("." + LargeFileRules.AVIF))
+        {
+            return LargeFileRules.decodesAvif() ? "image/avif" : "application/octet-stream";
+        }
+        // KHANDAQ (12.12.2026, docs/LARGE-FILES.md 11.1): a HEIC or a HEIF is a picture from Android 9, a file before;
+        // the system's table names it from one version and not another.
+        final String heif = LargeFileRules.heifExtension(file_name);
+        if (heif != null)
+        {
+            return LargeFileRules.decodesHeif() ? "image/" + heif : "application/octet-stream";
         }
 
         try
@@ -3198,13 +3402,19 @@ public class HelperFiletransfer
         }
     }
 
+    /**
+     * KHANDAQ (14.12.2026, design/DESIGN.md "Files, voice and calls on the phone"; tools/video-messages voiceNames):
+     * whether {@code path}, a file's name or the path of the file kept here, is a voice note's by the one rule of every
+     * client (AutoDownloadPreference.isVoiceNoteName); a path counts by its last part. Before, any name with ".file.m4a"
+     * inside it was one, "x.file.m4a.jpg" too.
+     */
     static boolean isVoiceMessagePath(String path)
     {
         if ((path == null) || path.isEmpty())
         {
             return false;
         }
-        return path.toLowerCase().contains(".file.m4a");
+        return AutoDownloadPreference.isVoiceNoteName(path.substring(path.lastIndexOf('/') + 1));
     }
 
     static boolean isIocipherVirtualPath(final String path)
@@ -3473,7 +3683,6 @@ public class HelperFiletransfer
         {
             player.setVisibility(View.VISIBLE);
             player.refreshPlayer(path);
-            player.refreshVisualizer();
         }
         catch (Exception ignored)
         {
@@ -3499,7 +3708,6 @@ public class HelperFiletransfer
         {
             player.setVisibility(View.VISIBLE);
             player.refreshPlayer(path);
-            player.refreshVisualizer();
         }
         catch (Exception ignored)
         {
@@ -3518,6 +3726,46 @@ public class HelperFiletransfer
             return true;
         }
         return isVoiceMessagePath(display_name_from_message_text(message.text));
+    }
+
+    /**
+     * KHANDAQ (MSG-13, docs/CHAT-SEARCH.md section 2 rule 2): the name a voice note of a person's chat carries
+     * (voice_ and eight hex digits, .file.m4a), display-safe, which a search finds it by as iOS and the desktop do; its entry shows no name
+     * (looksLikeInternalFtName). Null for anything else.
+     */
+    @Nullable
+    static String voiceNoteName(@Nullable final Message message)
+    {
+        if (!isVoiceMessage(message))
+        {
+            return null;
+        }
+        return carriedName(display_name_from_message_text(message.text), message.filename_fullpath);
+    }
+
+    /** KHANDAQ (MSG-13): the name a voice note of a group carries, as {@link #voiceNoteName(Message)}; else null. */
+    @Nullable
+    static String groupVoiceNoteName(@Nullable final GroupMessage message)
+    {
+        if (!isGroupVoiceMessage(message))
+        {
+            return null;
+        }
+        final String name = NameRules.sanitizeDisplayText(message.file_name);
+        return carriedName(NameRules.shownFileName(name).isEmpty() ? display_name_from_message_text(message.text) : name,
+                           message.filename_fullpath);
+    }
+
+    /** The first of a name and the last part of a path that is a name to show; null for none. */
+    @Nullable
+    private static String carriedName(@Nullable final String name, @Nullable final String path)
+    {
+        if ((name != null) && !NameRules.shownFileName(name).isEmpty())
+        {
+            return name;
+        }
+        final String last = NameRules.sanitizeDisplayText(basenameFromPath(path));
+        return NameRules.shownFileName(last).isEmpty() ? null : last;
     }
 
     static boolean isAudioMessage(Context context, Message message)
@@ -3655,10 +3903,14 @@ public class HelperFiletransfer
         {
             ChatFileBubbleHelper.showMediaPreview(itemView, (int) dp2px(150));
             ChatMediaHelper.bindOutgoingImagePreview(context, message, ft_preview_image);
-            ft_preview_image.setOnTouchListener(
-                    ChatMediaHelper.mediaOpenTouchListener(context, message, null,
-                            itemView.findViewById(R.id.layout_message_container)));
         }
+
+        // KHANDAQ (inbox #34): ours is whole on this phone, so a video opens from its picture while it waits or
+        // goes, as a photo did; it had no tap of its own here.
+        MediaTap.set(ft_preview_image,
+                     ChatMediaHelper.mediaOpenTouchListener(context, message, null,
+                             itemView.findViewById(R.id.layout_message_container)),
+                     context.getString(isVideo ? R.string.media_label_video : R.string.media_label_photo));
 
         return true;
     }
@@ -3675,23 +3927,8 @@ public class HelperFiletransfer
 
     static boolean looksLikeInternalFtName(String name)
     {
-        if ((name == null) || name.isEmpty())
-        {
-            return true;
-        }
-        if (name.contains(" bytes"))
-        {
-            return true;
-        }
-        if (isVoiceMessagePath(name))
-        {
-            return true;
-        }
-        if (name.length() >= 32 && name.matches("(?i)[0-9A-F]+"))
-        {
-            return true;
-        }
-        return (name.length() > 48) && name.contains("_");
+        // KHANDAQ (19.12.2026): the rule lives in NameRules, where a push preview reads it too.
+        return NameRules.isInternalFileName(name);
     }
 
     static String basenameFromPath(String path)
@@ -3711,19 +3948,35 @@ public class HelperFiletransfer
             return context.getString(R.string.voice_message_label);
         }
 
+        // KHANDAQ (12.12.2026, docs/NAMES.md section 8): a name that is only an extension (".pdf") is no name either:
+        // the word File stands in its place, as for an empty one.
+        final String name = outgoingFileName(message);
+        return (name != null) ? name : context.getString(R.string.chat_ft_generic_file);
+    }
+
+    /**
+     * KHANDAQ (MSG-13, docs/CHAT-SEARCH.md section 2 rule 2): the name of a file of a person's chat as its entry shows
+     * it, display-safe; null when it has none to show (the word File stands there).
+     */
+    @Nullable
+    static String outgoingFileName(@Nullable final Message message)
+    {
+        if (message == null)
+        {
+            return null;
+        }
         String name = display_name_from_message_text(message.text);
-        if ((name != null) && (!name.isEmpty()) && (!looksLikeInternalFtName(name)))
+        if ((name != null) && (!NameRules.shownFileName(name).isEmpty()) && (!looksLikeInternalFtName(name)))
         {
             return name;
         }
 
-        name = basenameFromPath(message.filename_fullpath);
-        if ((name != null) && (!name.isEmpty()) && (!looksLikeInternalFtName(name)))
+        name = NameRules.sanitizeDisplayText(basenameFromPath(message.filename_fullpath));
+        if ((!NameRules.shownFileName(name).isEmpty()) && (!looksLikeInternalFtName(name)))
         {
             return name;
         }
-
-        return context.getString(R.string.chat_ft_generic_file);
+        return null;
     }
 
     static String resolve_attachment_display_name(final Context context, final Uri uri, final String preferredName)
@@ -3900,21 +4153,44 @@ public class HelperFiletransfer
         {
             return context.getString(R.string.voice_message_label);
         }
+        final String name = groupFileName(message);
+        return (name != null) ? name : context.getString(R.string.chat_ft_generic_file);
+    }
 
-        String name = message.file_name;
-        if ((name == null) || name.isEmpty() || looksLikeInternalFtName(name))
+    /**
+     * KHANDAQ (MSG-13, docs/CHAT-SEARCH.md section 2 rule 2): the name of a file of a group as its entry shows it,
+     * display-safe; null when it has none to show (the word File stands there).
+     */
+    @Nullable
+    static String groupFileName(@Nullable final GroupMessage message)
+    {
+        if (message == null)
+        {
+            return null;
+        }
+        // KHANDAQ (docs/NAMES.md §8): display-safe whichever it is.
+        // KHANDAQ (12.12.2026, docs/NAMES.md section 8): a name that is only an extension is no name either.
+        // KHANDAQ (MSG-24, 16.12.2026): the name the file came with first, when its row keeps a safe one (the rule of
+        // FavoritesChatHelper.forwardName): a member's file whose name was taken here is kept as "note.txt_", 43
+        // letters and digits and ".txt", which reads as no name, and its entry said File.
+        String name = NameRules.sanitizeDisplayText(FavoritesChatHelper.forwardName(message.file_name_came, null));
+        if (NameRules.shownFileName(name).isEmpty() || looksLikeInternalFtName(name))
+        {
+            name = NameRules.sanitizeDisplayText(message.file_name);
+        }
+        if (NameRules.shownFileName(name).isEmpty() || looksLikeInternalFtName(name))
         {
             name = display_name_from_message_text(message.text);
         }
-        if ((name == null) || name.isEmpty() || looksLikeInternalFtName(name))
+        if ((name == null) || NameRules.shownFileName(name).isEmpty() || looksLikeInternalFtName(name))
         {
-            name = basenameFromPath(message.filename_fullpath);
+            name = NameRules.sanitizeDisplayText(basenameFromPath(message.filename_fullpath));
         }
-        if ((name != null) && (!name.isEmpty()) && (!looksLikeInternalFtName(name)))
+        if ((name != null) && (!NameRules.shownFileName(name).isEmpty()) && (!looksLikeInternalFtName(name)))
         {
             return name;
         }
-        return context.getString(R.string.chat_ft_generic_file);
+        return null;
     }
 
     static boolean isSmallOutgoingFile(Message message)
@@ -3980,7 +4256,7 @@ public class HelperFiletransfer
         imageView.setVisibility(View.GONE);
 
         ft_preview_image.setVisibility(View.GONE);
-        ft_preview_image.setOnTouchListener(null);
+        MediaTap.set(ft_preview_image, null, null);
 
         final ViewGroup.LayoutParams previewLp = ft_preview_container.getLayoutParams();
         previewLp.height = (int) dp2px(56);
@@ -4078,6 +4354,12 @@ public class HelperFiletransfer
         {
             return;
         }
+        // KHANDAQ (ANR, 17.12.2026): not before the bytes a cancel left are removed (IncomingTempDeletes): the file
+        // that comes then is written where they are.
+        if (IncomingTempDeletes.after(message.filetransfer_id, () -> accept_incoming_filetransfer_by_person(message)))
+        {
+            return;
+        }
         final Filetransfer f = transfer_row(message.filetransfer_id);
         if ((f == null) || (f.state == TOX_FILE_CONTROL_CANCEL.value))
         {
@@ -4100,16 +4382,22 @@ public class HelperFiletransfer
 
     static long get_vfs_file_length(String path_name, String file_name)
     {
+        // KHANDAQ (P0, 0.2.112): a stored file is read only in its folder.
+        final String path = stored_path_or_null(path_name, file_name, "get_vfs_file_length");
+        if (path == null)
+        {
+            return -1L;
+        }
         try
         {
             if (MainActivity.VFS_ENCRYPT)
             {
-                info.guardianproject.iocipher.File f = new info.guardianproject.iocipher.File(path_name + "/" + file_name);
+                info.guardianproject.iocipher.File f = new info.guardianproject.iocipher.File(path);
                 return f.length();
             }
             else
             {
-                java.io.File f = new java.io.File(path_name + "/" + file_name);
+                java.io.File f = new java.io.File(path);
                 return f.length();
             }
         }
@@ -4360,6 +4648,28 @@ public class HelperFiletransfer
         }
     }
 
+    /**
+     * KHANDAQ (inbox #36): a file of theirs that its sender cancelled before it was whole here (their CANCEL,
+     * cancel_filetransfer). Its entry says so (AirFileEntry) instead of "The download stopped"; a new offer of
+     * the same file clears it (resume_incoming_offer).
+     */
+    static void mark_incoming_cancelled_there(long msg_id)
+    {
+        if (msg_id < 0)
+        {
+            return;
+        }
+
+        try
+        {
+            orma.updateMessage().idEq(msg_id).ft_cancelled_there(true).execute();
+        }
+        catch (Exception e)
+        {
+            Log.w(TAG, "mark_incoming_cancelled_there:EE:" + e.getMessage());
+        }
+    }
+
     static void fail_incoming_filetransfer(Filetransfer f, long friend_number, long file_number, String reason)
     {
         if (f == null)
@@ -4422,7 +4732,9 @@ public class HelperFiletransfer
             // KHANDAQ (0.2.57, SPEC-network 1.5): the bytes of a file kept for the next offer go when the person
             // cancels it. Its row stays, cancelled and without the number toxcore gives to its next transfer: that
             // is how a later offer of it knows the person said no.
-            delete_filetransfer_tmpfile(message.filetransfer_id);
+            // KHANDAQ (ANR, 17.12.2026): off the main thread (IncomingTempDeletes): the store took 323 ms there to
+            // remove the part of a file of 419 MB (the emulator walk); the row shows the stop at once.
+            IncomingTempDeletes.remove(message.filetransfer_id);
             orma.updateFiletransfer().idEq(message.filetransfer_id).file_number(-1).execute();
             update_single_message_from_messge_id(message.id, true);
         }
@@ -4460,6 +4772,9 @@ public class HelperFiletransfer
         }
         try
         {
+            // KHANDAQ (inbox #106, task 14): taken back here, it is not offered again when the person asks for it,
+            // until it is sent again (retry_outgoing_filetransfer).
+            HelperFileReoffer.markSendStopped(message);
             tox_file_control(tox_friend_by_public_key__wrapper(message.tox_friendpubkey),
                              get_filetransfer_filenum_from_id(message.filetransfer_id), TOX_FILE_CONTROL_CANCEL.value);
             set_filetransfer_state_from_id(message.filetransfer_id, TOX_FILE_CONTROL_CANCEL.value);
@@ -4500,6 +4815,12 @@ public class HelperFiletransfer
         {
             return;
         }
+        // KHANDAQ (ANR, 17.12.2026): Download again after a cancel, not before the bytes the cancel left are removed
+        // (IncomingTempDeletes): the file that comes again is written where they are.
+        if (IncomingTempDeletes.after(message.filetransfer_id, () -> retry_incoming_filetransfer(message)))
+        {
+            return;
+        }
         try
         {
             // KHANDAQ (QA live, F3): the retry works on the message as it is now, not as it was when the retry
@@ -4532,6 +4853,9 @@ public class HelperFiletransfer
                                                                             : new Handler(Looper.getMainLooper());
                 handler.postDelayed(() -> update_single_message_from_messge_id(current.id, true),
                                     FileResume.INCOMING_WAIT_AFTER_ONLINE_MS + 1000L);
+                // KHANDAQ (inbox #106, task 14): and its sender is asked to offer it again (packet 164), at once or
+                // once they are online; an old build of theirs drops the ask, and the entry says so in time.
+                HelperFileReoffer.ask(current);
                 update_single_message_from_messge_id(current.id, true);
                 Log.i(TAG, "retry_incoming_filetransfer:waits for the next offer mid=" + current.id);
                 return;
@@ -4560,6 +4884,7 @@ public class HelperFiletransfer
         }
         try
         {
+            HelperFileReoffer.clearSendStopped(message);
             orma.updateMessage().idEq(message.id).
                     state(TOX_FILE_CONTROL_PAUSE.value).
                     ft_outgoing_started(false).

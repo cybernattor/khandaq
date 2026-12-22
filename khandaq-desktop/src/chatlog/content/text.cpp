@@ -18,10 +18,14 @@
 */
 
 #include "text.h"
+#include "../customtextdocument.h"
 #include "../documentcache.h"
 #include "src/model/air/airmention.h"
+#include "src/model/air/airtypescale.h"
+#include "src/persistence/settings.h"
 #include "src/widget/air/airoverlay.h"
 #include "src/widget/air/airstrings.h"
+#include "src/widget/air/airstyle.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
@@ -33,8 +37,59 @@
 #include <QPalette>
 #include <QStyle>
 #include <QTextBlock>
+#include <QTextCharFormat>
+#include <QTextCursor>
 #include <QTextFragment>
+#include <QTextLayout>
 #include <QUrl>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+/** Whether two widths of a document are one, to the fraction a document lays out by. */
+bool sameWidth(qreal one, qreal other)
+{
+    return qAbs(one - other) < 1.0 / 128;
+}
+
+/** Whether the words hold a letter written left to right or right to left. */
+bool hasStrongLetter(const QString& words)
+{
+    for (int i = 0; i < words.size(); ++i) {
+        uint code = words.at(i).unicode();
+        if (words.at(i).isHighSurrogate() && i + 1 < words.size() && words.at(i + 1).isLowSurrogate()) {
+            code = QChar::surrogateToUcs4(words.at(i), words.at(i + 1));
+            ++i;
+        }
+        switch (QChar::direction(code)) {
+        case QChar::DirL:
+        case QChar::DirR:
+        case QChar::DirAL:
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
+/** Whether the words hold a figure, a decimal digit of any script. */
+bool hasFigure(const QString& words)
+{
+    for (int i = 0; i < words.size(); ++i) {
+        uint code = words.at(i).unicode();
+        if (words.at(i).isHighSurrogate() && i + 1 < words.size() && words.at(i + 1).isLowSurrogate()) {
+            code = QChar::surrogateToUcs4(words.at(i), words.at(i + 1));
+            ++i;
+        }
+        if (QChar::category(code) == QChar::Number_DecimalDigit) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
 
 Text::Text(DocumentCache& documentCache_, Settings& settings_, Style& style_,
     const QColor& custom, const QString& txt, const QFont& font, bool enableElide,
@@ -72,7 +127,7 @@ Text::~Text()
 void Text::setText(const QString& txt)
 {
     text = txt;
-    dirty = true;
+    wordsChanged();
 }
 
 void Text::selectText(const QString& txt, const std::pair<int, int>& point)
@@ -108,25 +163,152 @@ void Text::deselectText()
     update();
 }
 
+void Text::setSearchPlaces(const QVector<QPair<int, int>>& places)
+{
+    if (places == foundPlaces) {
+        return;
+    }
+    foundPlaces = places;
+    // A document out of view went back to the cache: the next one is filled with them.
+    if (doc) {
+        dirty = true;
+        regenerate();
+        update();
+    }
+}
+
+QVector<QPair<int, int>> Text::searchPlaces() const
+{
+    return foundPlaces;
+}
+
 void Text::setWidth(float w)
 {
-    width = static_cast<qreal>(w);
-    dirty = true;
+    const qreal asked = static_cast<qreal>(w);
+    followInterface();
+    if (!dirty && sized && !elide && sameWidth(width, asked)) {
+        // KHANDAQ (#102): a layout of the log passes over many lines in which nothing changed.
+        if (!keepInMemory) {
+            freeResources();
+        }
+        return;
+    }
+    width = asked;
+    sized = false;
+    // An elided text is cut to its width.
+    dirty = dirty || elide;
 
     regenerate();
+}
+
+ChatLineContent::Measure Text::measureWithin(qreal most)
+{
+    followInterface();
+    if (measuredWithin >= 0.0 && !dirty && measured.width <= most
+        && (most <= measuredWithin || !measureWrapped)) {
+        // In any width between, the lines break where they broke.
+        return measured;
+    }
+
+    fillDocument(most);
+    // The layout of the width asked for last is gone from the document.
+    sized = false;
+
+    measured = Measure();
+    measured.width = qMin(most, std::ceil(doc->idealWidth()));
+    measuredWithin = most;
+    measureWrapped = false;
+    const Qt::LayoutDirection interfaceDirection = QGuiApplication::layoutDirection();
+    for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+        const QTextLayout* const blockLayout = block.layout();
+        const int lines = blockLayout ? blockLayout->lineCount() : 0;
+        if (lines == 0) {
+            continue;
+        }
+        measureWrapped = measureWrapped || lines > 1;
+        measured.lastLine =
+            qMin(measured.width, std::ceil(blockLayout->lineAt(lines - 1).naturalTextWidth()));
+        measured.runsWithInterface = block.textDirection() == interfaceDirection;
+    }
+    return measured;
+}
+
+void Text::wordsChanged()
+{
+    dirty = true;
+    sized = false;
+    measuredWithin = -1.0;
+}
+
+void Text::followInterface()
+{
+    if (filledEmoji != shownEmojiSide()
+        || filledDirection != QGuiApplication::layoutDirection()) {
+        wordsChanged();
+    }
+}
+
+int Text::shownEmojiSide() const
+{
+    // An emoji alone is never smaller than one among words.
+    return qMax(emojiSide, settings.getEmojiFontPointSize());
 }
 
 void Text::setDocumentMargin(qreal margin)
 {
     documentMargin = margin;
     // As with setText(), the document takes it in when the line is laid out.
-    dirty = true;
+    wordsChanged();
 }
 
 void Text::setStartAligned(bool startAligned_)
 {
     startAligned = startAligned_;
-    dirty = true;
+    wordsChanged();
+}
+
+void Text::setOwnDirection(bool ownDirection_)
+{
+    ownDirection = ownDirection_;
+    wordsChanged();
+}
+
+void Text::setLineSpacing(qreal multiple)
+{
+    if (!qFuzzyCompare(lineSpacing, multiple)) {
+        lineSpacing = multiple;
+        wordsChanged();
+    }
+}
+
+void Text::setArabicFamilies(const QStringList& families)
+{
+    if (arabicFamilies != families) {
+        arabicFamilies = families;
+        wordsChanged();
+    }
+}
+
+void Text::followMessageText()
+{
+    followsMessageText = true;
+    const AppearanceDocument::Text chosen = settings.getMessageText();
+    setLineSpacing(Air::TypeScale::lineMultiple(chosen.spacing));
+    setArabicFamilies(AirStyle::arabicRunFamilies(chosen.latin, chosen.arabic));
+}
+
+bool Text::runsAsInterface(const QString& paragraph)
+{
+    return !hasStrongLetter(paragraph) && !hasFigure(paragraph);
+}
+
+void Text::setEmojiSide(int side)
+{
+    if (emojiSide == side) {
+        return;
+    }
+    emojiSide = side;
+    wordsChanged();
 }
 
 void Text::selectionMouseMove(QPointF scenePos)
@@ -228,9 +410,23 @@ QString Text::getSelectedText() const
     return selectedText;
 }
 
+bool Text::menuTintHidesSelection() const
+{
+    // Without the focus, which an open menu takes, it is drawn lighter than the tint (paint).
+    return selectionHasFocus && !selectedText.isEmpty();
+}
+
 void Text::fontChanged(const QFont& font)
 {
     defFont = font;
+    // KHANDAQ (task 16, hand pass 08.12.2026): the words of a message take the line spacing and the
+    // Arabic faces of the new choice with its font.
+    if (followsMessageText) {
+        const AppearanceDocument::Text chosen = settings.getMessageText();
+        lineSpacing = Air::TypeScale::lineMultiple(chosen.spacing);
+        arabicFamilies = AirStyle::arabicRunFamilies(chosen.latin, chosen.arabic);
+    }
+    wordsChanged();
 }
 
 QRectF Text::boundingRect() const
@@ -281,14 +477,47 @@ void Text::reloadTheme()
 {
     defStyleSheet = style.getStylesheet(QStringLiteral("chatArea/innerStyle.css"), settings, defFont);
     color = textColor();
-    dirty = true;
+    wordsChanged();
     regenerate();
     update();
+}
+
+void Text::setBubbleInks(const AirBubble::Inks& inks_)
+{
+    inks = inks_;
+    inBubble = true;
+    color = textColor();
+    wordsChanged();
 }
 
 qreal Text::getAscent() const
 {
     return ascent;
+}
+
+bool Text::lastTextLine(QRectF* box, qreal* baseline) const
+{
+    // Every laid-out line has a height, an empty one too: a null box is a text not laid out yet.
+    if (lastLineBox.isNull()) {
+        return false;
+    }
+    *box = lastLineBox;
+    *baseline = lastLineBaseline;
+    return true;
+}
+
+qreal Text::lineTopAt(int position) const
+{
+    if (!doc) {
+        return 0.0;
+    }
+    const QTextBlock block = doc->findBlock(position);
+    const QTextLayout* const blockLayout = block.isValid() ? block.layout() : nullptr;
+    if (!blockLayout) {
+        return 0.0;
+    }
+    const QTextLine line = blockLayout->lineForTextPosition(position - block.position());
+    return blockLayout->position().y() + (line.isValid() ? line.y() : 0.0);
 }
 
 void Text::mousePressEvent(QGraphicsSceneMouseEvent* event)
@@ -319,6 +548,11 @@ void Text::mouseReleaseEvent(QGraphicsSceneMouseEvent* event)
     // and Android shows a URL confirmation dialog for every link tapped in a message. This is the
     // one path that did not ask. It asks now, and it shows the full target, because the whole risk
     // is that the target is not what the sentence around it implies.
+    openLink(anchor, event->widget());
+}
+
+void Text::openLink(const QString& anchor, QWidget* over)
+{
     const QUrl url(anchor);
     const QString scheme = url.scheme().toLower();
     // KHANDAQ (26.11.2026): a mention opens the member, which the transcript does (ChatWidget).
@@ -327,7 +561,7 @@ void Text::mouseReleaseEvent(QGraphicsSceneMouseEvent* event)
     }
     if (scheme == QStringLiteral("file") || scheme == QStringLiteral("smb")) {
         // Asked over the window the transcript is in (E21), Cancel first, as a dangerous verb is.
-        QWidget* const view = event->widget();
+        QWidget* const view = over;
         if (!view) {
             return;
         }
@@ -383,39 +617,17 @@ QString Text::getLinkAt(QPointF scenePos) const
 
 void Text::regenerate()
 {
-    if (!doc) {
-        doc = documentCache.pop();
-        dirty = true;
+    if (!keepInMemory && sized && !dirty) {
+        freeResources();
+        return;
     }
 
-    if (dirty) {
-        // The documents are shared through the cache: each text sets its own margin.
-        doc->setDocumentMargin(documentMargin);
-        doc->setDefaultFont(defFont);
-
-        if (elide) {
-            QFontMetrics metrics = QFontMetrics(defFont);
-            QString elidedText = metrics.elidedText(text, Qt::ElideRight, qRound(width));
-
-            doc->setPlainText(elidedText);
-        } else {
-            doc->setDefaultStyleSheet(defStyleSheet);
-            doc->setHtml(text);
-        }
-
-        // wrap mode
-        QTextOption opt;
-        opt.setWrapMode(elide ? QTextOption::NoWrap : QTextOption::WrapAtWordBoundaryOrAnywhere);
-        if (startAligned) {
-            // Absolute, so a paragraph in the other script does not turn it around; the direction
-            // is read here, so a change of language comes in with the next regeneration.
-            opt.setAlignment(QStyle::visualAlignment(QGuiApplication::layoutDirection(), Qt::AlignLeft));
-        }
-        doc->setDefaultTextOption(opt);
-
-        // width
-        doc->setTextWidth(width);
-        doc->documentLayout()->update();
+    if (!doc || dirty || !sized) {
+        // KHANDAQ (#102): words that start at the left lie in any width that holds their lines as
+        // they lay in the wider one they were measured within.
+        const bool lies = doc && !dirty && leftAligned && sameWidth(documentWidth, measuredWithin)
+                          && measured.width <= width && width <= documentWidth;
+        fillDocument(lies ? documentWidth : width);
 
         // update ascent
         if (doc->firstBlock().layout()->lineCount() > 0)
@@ -428,7 +640,23 @@ void Text::regenerate()
         // get the new width and height
         size = idealSize();
 
-        dirty = false;
+        // KHANDAQ (owner, 28.11.2026): where the last line ends and where its baseline lies, read
+        // once the whole document is laid out (size above), for the time of the entry.
+        lastLineBox = QRectF();
+        lastLineBaseline = 0.0;
+        for (QTextBlock block = doc->lastBlock(); block.isValid(); block = block.previous()) {
+            const QTextLayout* const blockLayout = block.layout();
+            if (!blockLayout || blockLayout->lineCount() == 0) {
+                continue;
+            }
+            const QTextLine line = blockLayout->lineAt(blockLayout->lineCount() - 1);
+            const QPointF origin = blockLayout->position();
+            lastLineBox = line.naturalTextRect().translated(origin);
+            lastLineBaseline = origin.y() + line.y() + line.ascent();
+            break;
+        }
+
+        sized = true;
     }
 
     // if we are not visible -> free mem
@@ -436,18 +664,171 @@ void Text::regenerate()
         freeResources();
 }
 
+void Text::fillDocument(qreal at)
+{
+    if (!doc) {
+        doc = documentCache.pop();
+        documentWidth = -1.0;
+    }
+
+    if (documentWidth < 0.0 || dirty) {
+        // The documents are shared through the cache: each text sets its own margin. A document
+        // with a page of nothing is not laid out while it is filled, so it is laid out once, below.
+        doc->setPageSize(QSizeF(0.0, 0.0));
+        doc->setDocumentMargin(documentMargin);
+        doc->setDefaultFont(defFont);
+        if (auto* const pictures = qobject_cast<CustomTextDocument*>(doc)) {
+            pictures->setEmojiSide(emojiSide > 0 ? shownEmojiSide() : 0);
+        }
+
+        if (elide) {
+            QFontMetrics metrics = QFontMetrics(defFont);
+            QString elidedText = metrics.elidedText(text, Qt::ElideRight, qRound(width));
+
+            doc->setPlainText(elidedText);
+        } else {
+            doc->setDefaultStyleSheet(inBubble ? defStyleSheet + bubbleRules() : defStyleSheet);
+            doc->setHtml(text);
+            if (inBubble) {
+                setCodeFaces(*doc, AirStyle::instance().color(inks.plate));
+            }
+        }
+
+        if (emojiSide > 0) {
+            // The emoji a font draws are as big as the pictures.
+            QTextCharFormat big;
+            big.setProperty(QTextFormat::FontPixelSize, shownEmojiSide());
+            QTextCursor all(doc);
+            all.select(QTextCursor::Document);
+            all.mergeCharFormat(big);
+        }
+
+        // KHANDAQ (owner, 28.11.2026): Qt sets a paragraph without a letter of either direction
+        // from left to right. One of emoji or signs takes the interface's direction, so a smiley
+        // stands at the right in Arabic; one with figures keeps left to right, as figures are read
+        // in every language, so a phone number or the coordinates of a place keep their order (as
+        // on iOS).
+        if (ownDirection && !startAligned && QGuiApplication::layoutDirection() == Qt::RightToLeft) {
+            for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+                if (runsAsInterface(block.text())) {
+                    QTextBlockFormat format = block.blockFormat();
+                    format.setLayoutDirection(Qt::RightToLeft);
+                    QTextCursor(block).setBlockFormat(format);
+                }
+            }
+        }
+
+        // KHANDAQ (task 16, stage 4): Compact and Relaxed lines in proportion to Normal, the
+        // face's own.
+        if (!qFuzzyCompare(lineSpacing, 1.0)) {
+            for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+                QTextBlockFormat format = block.blockFormat();
+                format.setLineHeight(lineSpacing * 100.0, QTextBlockFormat::ProportionalHeight);
+                QTextCursor(block).setBlockFormat(format);
+            }
+        }
+
+        // KHANDAQ (task 16, stage 4): the runs of Arabic script in the faces of their own choice.
+        if (!arabicFamilies.isEmpty()) {
+            const QString mono = QString::fromLatin1(AirTokens::monoFamily);
+            const QStringList inCode{QString::fromLatin1(AirTokens::arabicFamily)};
+            for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+                // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 5): code is Plex Mono, then Plex
+                // Sans Arabic for the script Plex Mono lacks, whatever face the words take.
+                QVector<QPair<int, int>> code;
+                for (QTextBlock::iterator part = block.begin(); !part.atEnd(); ++part) {
+                    const QTextFragment fragment = part.fragment();
+                    if (fragment.charFormat().fontFamily() == mono) {
+                        const int from = fragment.position() - block.position();
+                        code.append({from, from + fragment.length()});
+                    }
+                }
+                for (const QPair<int, int>& run : AirStyle::arabicRuns(block.text())) {
+                    auto setFaces = [&block](int from, int to, const QStringList& families) {
+                        QTextCursor cursor(block);
+                        cursor.setPosition(block.position() + from);
+                        cursor.setPosition(block.position() + to, QTextCursor::KeepAnchor);
+                        QTextCharFormat faces;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 13, 0)
+                        faces.setFontFamilies(families);
+#endif
+                        faces.setFontFamily(families.first());
+                        cursor.mergeCharFormat(faces);
+                    };
+                    setFaces(run.first, run.first + run.second, arabicFamilies);
+                    for (const QPair<int, int>& part : code) {
+                        const int from = std::max(run.first, part.first);
+                        const int to = std::min(run.first + run.second, part.second);
+                        if (from < to) {
+                            setFaces(from, to, inCode);
+                        }
+                    }
+                }
+            }
+        }
+
+        // wrap mode
+        QTextOption opt;
+        opt.setWrapMode(elide ? QTextOption::NoWrap : QTextOption::WrapAtWordBoundaryOrAnywhere);
+        if (startAligned) {
+            // Absolute, so a paragraph in the other script does not turn it around; the direction
+            // is read here, so a change of language comes in with the next regeneration.
+            opt.setAlignment(QStyle::visualAlignment(QGuiApplication::layoutDirection(), Qt::AlignLeft));
+        }
+        doc->setDefaultTextOption(opt);
+
+        leftAligned = !startAligned;
+        for (QTextBlock block = doc->begin(); block.isValid() && leftAligned;
+             block = block.next()) {
+            leftAligned = block.textDirection() == Qt::LeftToRight;
+        }
+
+        // KHANDAQ (inbox #114, docs/CHAT-SEARCH.md section 3): the places of a search stand out,
+        // as a selection of the search did.
+        if (!foundPlaces.isEmpty()) {
+            QTextCharFormat place;
+            place.setBackground(QBrush(style.getColor(Style::ColorPalette::SearchHighlighted)));
+            const int last = std::max(0, doc->characterCount() - 1);
+            for (const QPair<int, int>& found : foundPlaces) {
+                const int from = qBound(0, found.first, last);
+                const int to = qBound(from, found.first + found.second, last);
+                if (from < to) {
+                    QTextCursor cursor(doc);
+                    cursor.setPosition(from);
+                    cursor.setPosition(to, QTextCursor::KeepAnchor);
+                    cursor.mergeCharFormat(place);
+                }
+            }
+        }
+
+        filledEmoji = shownEmojiSide();
+        filledDirection = QGuiApplication::layoutDirection();
+        dirty = false;
+        documentWidth = -1.0;
+    }
+
+    // width
+    if (!sameWidth(documentWidth, at)) {
+        doc->setTextWidth(at);
+        doc->documentLayout()->update();
+        documentWidth = at;
+    }
+}
+
 void Text::freeResources()
 {
     documentCache.push(doc);
     doc = nullptr;
+    documentWidth = -1.0;
 }
 
 QSizeF Text::idealSize()
 {
-    if (doc)
-        return doc->size();
+    if (!doc)
+        return size;
 
-    return size;
+    // The document may still lie in the width it was measured within (regenerate).
+    return sameWidth(documentWidth, width) ? doc->size() : QSizeF(width, doc->size().height());
 }
 
 int Text::cursorFromPos(QPointF scenePos, bool fuzzy) const
@@ -544,8 +925,56 @@ void Text::selectText(QTextCursor& cursor, const std::pair<int, int>& point)
     }
 }
 
+QString Text::bubbleRules() const
+{
+    return bubbleRulesOf(inks);
+}
+
+QString Text::bubbleRulesOf(const AirBubble::Inks& inks)
+{
+    const AirStyle& air = AirStyle::instance();
+    const QString ink = air.color(inks.ink).name();
+    // A link is underlined by itself; a mention, which is not, has its weight in the style.
+    // KHANDAQ (X-6, docs/TEXT-FORMATTING.md section 5): code on the bubble's plate, in its ink, also
+    // inside a quote line; a link inside code keeps the link's ink. Its faces: setCodeFaces.
+    return QStringLiteral("a { color: %1; } a.mention { color: %2; } .action { color: %2; } "
+                          ".quote { color: %3; } .code { background-color: %4; color: %2; }")
+        .arg(air.color(inks.link).name(), ink, air.color(inks.meta).name(),
+             air.color(inks.plate).name());
+}
+
+void Text::setCodeFaces(QTextDocument& document, const QColor& plate)
+{
+    // The runs of code are those on the plate (.code of bubbleRulesOf): the words of a message are
+    // escaped, so only the formatting puts a ground under them; Qt keeps no class of an element.
+    const QString mono = QString::fromLatin1(AirTokens::monoFamily);
+    const QString arabic = QString::fromLatin1(AirTokens::arabicFamily);
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        for (QTextBlock::iterator part = block.begin(); !part.atEnd(); ++part) {
+            const QTextFragment fragment = part.fragment();
+            const QTextCharFormat format = fragment.charFormat();
+            if (!format.hasProperty(QTextFormat::BackgroundBrush) || format.background().color() != plate) {
+                continue;
+            }
+            QTextCursor cursor(&document);
+            cursor.setPosition(fragment.position());
+            cursor.setPosition(fragment.position() + fragment.length(), QTextCursor::KeepAnchor);
+            QTextCharFormat faces;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 13, 0)
+            faces.setFontFamilies({mono, arabic});
+#endif
+            faces.setFontFamily(mono);
+            cursor.mergeCharFormat(faces);
+        }
+    }
+}
+
 QColor Text::textColor() const
 {
+    // KHANDAQ (#102): in a bubble, its ink, an action too.
+    if (inBubble) {
+        return AirStyle::instance().color(inks.ink);
+    }
     QColor c = style.getColor(Style::ColorPalette::MainText);
     if (textType == ACTION) {
         c = style.getColor(Style::ColorPalette::Action);

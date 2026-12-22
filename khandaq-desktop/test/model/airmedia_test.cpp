@@ -17,9 +17,14 @@
     along with Khandaq.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "src/model/air/airconversation.h"
 #include "src/model/air/airmedia.h"
+#include "src/model/air/airsystemrow.h"
+#include "src/model/names/namerules.h"
+#include "src/widget/air/airstrings.h"
 
 #include <QBuffer>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -98,8 +103,13 @@ class TestAirMedia : public QObject
 {
     Q_OBJECT
 private slots:
+    void aFileIsUntouchedOnlyUnderItsVeryName();
     void aVoiceNoteIsKnownByItsWholeSuffixInAnyCase();
+    void aVoiceNoteComesByItselfUpToItsSize();
+    void theLimitInTheWordsFollowsTheCap();
+    void aWaitingVoiceNoteOffersNoAccept();
     void aFileIsKnownByItsKindFromItsName();
+    void aTextRightAfterAPhotoOfItsAuthorIsItsCaption();
     void aFileTakenInWithoutAskingGetsAFreeName();
     void aNameFromTheSenderStaysInItsFolder();
     void aFileThatComesIsWrittenToItsPartUntilWhole();
@@ -108,12 +118,17 @@ private slots:
     void theirFileWaitsForAcceptOrDecline();
     void ourFileWaitsForTheOtherSide();
     void aMovingFileSaysWhatIsLeft();
+    void aLongSendSaysItsTimeAsAnEstimate();
     void onlyTheSideThatPausedGoesOn();
     void aStoppedFileSaysWhichWayItWent();
+    void aFileOfTheirsThatStoppedSaysWhy();
+    void aFileItsSenderCancelledSaysSo();
     void aFileThatIsHereOpens();
-    void aGroupFileHasNothingToAnswer();
-    void aHeldGroupFileWaitsForAcceptAlone();
+    void aGroupFileOfAMemberWaitsForATapAndStopsHere();
+    void aHeldGroupFileOffersShowAlone();
     void ourGroupFileWaitsForSomeoneToSendItTo();
+    void ourGroupFileWaitsForOurNodeWhileItIsNotOnline();
+    void ourGroupFileThatGoesStopsOnCancel();
     void theMarkOfOurFileFollowsTheTransfer();
     void aFileWhoseFriendWentOfflineWaitsAndNeverFails();
     void anOfferWhoseSenderWentOfflineIsNoNewOffer();
@@ -130,6 +145,7 @@ private slots:
     void lengthsReadAsClocks();
     void callRowsReadAsOneEntryEach();
     void newCallRowsReadBackAsWritten();
+    void theRowOfAnAnsweredCallSaysWhoCalled();
 };
 
 void TestAirMedia::aVoiceNoteIsKnownByItsWholeSuffixInAnyCase()
@@ -140,6 +156,70 @@ void TestAirMedia::aVoiceNoteIsKnownByItsWholeSuffixInAnyCase()
     QVERIFY(!Air::isVoiceNote(QStringLiteral("voice.m4a")));
     QVERIFY(!Air::isVoiceNote(QStringLiteral("voice.file.m4a.exe")));
     QVERIFY(!Air::isVoiceNote(QString()));
+}
+
+/**
+ * KHANDAQ (inbox #86): a voice note of the person comes by itself whatever "Download attachments"
+ * says, as on the phones, up to the 4 MiB of iOS. Nothing else does, nor a note of no bytes.
+ */
+void TestAirMedia::aVoiceNoteComesByItselfUpToItsSize()
+{
+    const QString note = QStringLiteral("voice_3F9A2C71.file.m4a");
+    QVERIFY(Air::voiceNoteComesByItself(note, 1));
+    QVERIFY(Air::voiceNoteComesByItself(note, Air::voiceNoteByItselfBytes));
+    QVERIFY(!Air::voiceNoteComesByItself(note, Air::voiceNoteByItselfBytes + 1));
+    QVERIFY(!Air::voiceNoteComesByItself(note, 0));
+    QVERIFY(!Air::voiceNoteComesByItself(note, -1));
+    QVERIFY(Air::voiceNoteComesByItself(QStringLiteral("1763571600.FILE.M4A"), 90000));
+    QVERIFY(!Air::voiceNoteComesByItself(QStringLiteral("song.m4a"), 90000));
+    QVERIFY(!Air::voiceNoteComesByItself(QStringLiteral("photo.file.m4a.jpg"), 90000));
+    QVERIFY(!Air::voiceNoteComesByItself(QStringLiteral(".file.m4a"), 90000));
+}
+
+/**
+ * KHANDAQ (task 14): the limit a refusal says is worked out from the cap, as on the phones: the cap
+ * in binary units written in decimal ones, never more than the cap, so a new cap changes the words.
+ */
+void TestAirMedia::theLimitInTheWordsFollowsTheCap()
+{
+    QCOMPARE(Air::shownLimitBytes(200ULL << 20), Q_INT64_C(200000000));
+    QCOMPARE(Air::shownLimitBytes(2ULL << 30), Q_INT64_C(2000000000));
+    QCOMPARE(Air::shownLimitBytes(4ULL << 30), Q_INT64_C(4000000000));
+    QCOMPARE(Air::shownLimitBytes(1536ULL << 20), Q_INT64_C(1536000000));
+    QCOMPARE(Air::shownLimitBytes(12345), Q_INT64_C(12345));
+    for (const quint64 cap : {200ULL << 20, 1536ULL << 20, 2ULL << 30, 12345ULL}) {
+        QVERIFY(static_cast<quint64>(Air::shownLimitBytes(cap)) <= cap);
+    }
+    QCOMPARE(Air::fileLimitShownBytes, Air::shownLimitBytes(KHANDAQ_MAX_FILE_TRANSFER_BYTES));
+    // A person's file is said 2 GB, a group file 200 MB while v2 sending is off.
+    QCOMPARE(Air::fileLimitShownBytes, Q_INT64_C(2000000000));
+    QCOMPARE(Air::groupFileLimitShownBytes, Q_INT64_C(200000000));
+}
+
+/**
+ * KHANDAQ (inbox #86): a voice note that waits offers no Accept: its Listen takes it. One of the
+ * person can still be declined; one held in Khandaq Community offers nothing. Any other file that
+ * waits keeps its Accept.
+ */
+void TestAirMedia::aWaitingVoiceNoteOffersNoAccept()
+{
+    Air::FileFacts note = facts(ToxFile::INITIALIZING, true);
+    note.voiceNote = true;
+    Air::FileEntryState state = Air::fileEntryState(note);
+    QCOMPARE(state.actions, QVector<FileAction>{FileAction::Decline});
+    QCOMPARE(state.note, FileNote::None);
+    QVERIFY(state.progress < 0);
+    note.group = true;
+    note.held = true;
+    state = Air::fileEntryState(note);
+    QVERIFY(state.actions.isEmpty());
+    QCOMPARE(state.note, FileNote::None);
+    QCOMPARE(Air::fileEntryState(facts(ToxFile::INITIALIZING, true)).actions,
+             (QVector<FileAction>{FileAction::Accept, FileAction::Decline}));
+    Air::FileFacts held = facts(ToxFile::INITIALIZING, true);
+    held.group = true;
+    held.held = true;
+    QCOMPARE(Air::fileEntryState(held).actions, QVector<FileAction>{FileAction::Show});
 }
 
 /**
@@ -166,6 +246,70 @@ void TestAirMedia::aFileIsKnownByItsKindFromItsName()
     }
     QCOMPARE(Air::fileKindOf(QStringLiteral("Видео.mp4")), FileKind::Video);
     QCOMPARE(Air::fileKindOf(QStringLiteral("Фото.jpeg")), FileKind::Photo);
+    // KHANDAQ (MSG-02): a sound by its name, which a reply quotes as "Audio"; a voice note stays one,
+    // and a name that is only its extension is none.
+    for (const char* sound : {"song.m4a", "Adhan.mp3", "Talk.FLAC", "take.wav", "a.ogg", "a.opus",
+                              "Lecture.wma", "call.amr", "tune.mid", "book.m4b", "x.aiff"}) {
+        QVERIFY2(Air::isAudioFileName(QString::fromLatin1(sound)), sound);
+    }
+    for (const char* other : {"voice_3F9A2C71.file.m4a", ".mp3", "mp3", "plan.pdf", "clip.mp4",
+                              "song.mp3.zip", ""}) {
+        QVERIFY2(!Air::isAudioFileName(QString::fromLatin1(other)), other);
+    }
+}
+
+/**
+ * KHANDAQ (inbox #44): a text of the author of a photo or a video, 0 to 5 s after it, with words
+ * of its own and no place, is its caption, as both phones read one (ChatCaptionHelper,
+ * ChatGroupController.isCaption).
+ */
+void TestAirMedia::aTextRightAfterAPhotoOfItsAuthorIsItsCaption()
+{
+    const QDateTime at(QDate(2026, 11, 28), QTime(12, 0));
+    const QString bob = QStringLiteral("bob");
+    const QString photoName = QStringLiteral("IMG_0001.JPG");
+    const QString words = QStringLiteral("Our trip");
+    const Air::RunKey photo(bob, at, false);
+    const Air::RunKey soon(bob, at.addMSecs(1200));
+    QVERIFY(Air::isCaption(photo, photoName, soon, words));
+    QVERIFY(Air::isCaption(photo, QStringLiteral("clip.mp4"), soon, words));
+    QVERIFY(Air::isCaption(photo, photoName, Air::RunKey(bob, at), words));
+    QVERIFY(Air::isCaption(photo, photoName, Air::RunKey(bob, at.addMSecs(Air::captionWindowMs)),
+                           words));
+    const Air::RunKey ourPhoto(QString(), at, false);
+    QVERIFY(Air::isCaption(ourPhoto, photoName, Air::RunKey(QString(), at.addMSecs(30)), words));
+
+    // Too late, or before it.
+    QVERIFY(!Air::isCaption(photo, photoName,
+                            Air::RunKey(bob, at.addMSecs(Air::captionWindowMs + 1)), words));
+    QVERIFY(!Air::isCaption(photo, photoName, Air::RunKey(bob, at.addMSecs(-1)), words));
+    // Another author: another member, or we after them.
+    QVERIFY(!Air::isCaption(photo, photoName, Air::RunKey(QStringLiteral("alice"), at), words));
+    QVERIFY(!Air::isCaption(photo, photoName, Air::RunKey(QString(), at), words));
+    // A file of another kind, a voice note, a text before it, a file after it.
+    QVERIFY(!Air::isCaption(photo, QStringLiteral("plan.pdf"), soon, words));
+    QVERIFY(!Air::isCaption(photo, QStringLiteral("voice_3F9A2C71.file.m4a"), soon, words));
+    QVERIFY(!Air::isCaption(Air::RunKey(bob, at), photoName, soon, words));
+    QVERIFY(!Air::isCaption(photo, photoName, Air::RunKey(bob, at.addMSecs(1200), false), words));
+    // No words of its own, or a place, which shows its map.
+    QVERIFY(!Air::isCaption(photo, photoName, soon, QStringLiteral("  ")));
+    QVERIFY(!Air::isCaption(photo, photoName, soon,
+                            QStringLiteral("khandaq-location:55.75580,37.61730")));
+    // A time not known.
+    QVERIFY(!Air::isCaption(Air::RunKey(bob, QDateTime(), false), photoName, soon, words));
+    // KHANDAQ (inbox #153, DESIGN-forward-multi.md section 5): a text forwarded right after it, its
+    // line in any language and as Android writes it, after a reply's head too; the words of a
+    // forward that only mention the mark further on are a caption.
+    for (const QString& forwarded :
+         {QStringLiteral("\u21AA Forwarded from Amina\nOur trip"),
+          QStringLiteral("\u21AA \u041F\u0435\u0440\u0435\u0441\u043B\u0430\u043D\u043E \u043E\u0442 Amina\nOur trip"),
+          QStringLiteral("\u21AA Amina \u00B7 Lessons\nOur trip")}) {
+        QVERIFY2(!Air::isCaption(photo, photoName, soon, forwarded), qPrintable(forwarded));
+        QVERIFY2(!Air::isCaption(ourPhoto, photoName, Air::RunKey(QString(), at.addMSecs(30)),
+                                 forwarded),
+                 qPrintable(forwarded));
+    }
+    QVERIFY(Air::isCaption(photo, photoName, soon, QStringLiteral("Our trip \u21AA Forwarded from Amina\nlater")));
 }
 
 /**
@@ -243,7 +387,8 @@ void TestAirMedia::aFileThatStartsAgainGetsAFreePartBeside()
 {
     QStringList there;
     const auto taken = [&there](const QString& path) { return there.contains(path); };
-    const QString folder = QStringLiteral("/home/me/Downloads");
+    // From the root of this system: on Windows a path from "/" takes the drive of the current one.
+    const QString folder = QDir::rootPath() + QStringLiteral("home/me/Downloads");
     const QString path = folder + QStringLiteral("/lecture.mkv");
     there << Air::partFilePath(path);
     QCOMPARE(Air::freePartPath(Air::partFilePath(path), taken),
@@ -292,6 +437,31 @@ void TestAirMedia::ourFileWaitsForTheOtherSide()
     const Air::FileEntryState state = Air::fileEntryState(facts(ToxFile::INITIALIZING, false));
     QCOMPARE(state.note, FileNote::WaitsAccept);
     QCOMPARE(state.actions, QVector<FileAction>{FileAction::Cancel});
+
+    // The line names the person: one without a name by the label of the key, whole.
+    const QString label = Air::shortName(
+        Names::shownName(QString(), QString(58, QLatin1Char('0')) + QStringLiteral("A1B2C3"),
+                         Names::Role::Contact));
+    QVERIFY(label.endsWith(QStringLiteral("#A1B2C3")));
+    const QString words = AirStrings::fileNoteText(state, label, QLocale::c());
+    QVERIFY(words.contains(label));
+    // One that names nobody is not shown.
+    QVERIFY(AirStrings::fileNoteText(state, QString(), QLocale::c()).isEmpty());
+}
+
+void TestAirMedia::aLongSendSaysItsTimeAsAnEstimate()
+{
+    // KHANDAQ (task 14, desktop part 2, docs/LARGE-FILES.md section 3): 2 GiB over a relay; task 24, D2:
+    // the time to reach everyone, as the owner's 155.1 MB to 186 members.
+    QCOMPARE(AirStrings::longSendTimeText(32768),
+             QStringLiteral("About 9 h 6 min to reach everyone."));
+    QCOMPARE(AirStrings::longSendTimeText(55025),
+             QStringLiteral("About 15 h 17 min to reach everyone."));
+    QCOMPARE(AirStrings::longSendTimeText(1145), QStringLiteral("About 19 min to reach everyone."));
+    QCOMPARE(AirStrings::longSendTimeText(86369),
+             QStringLiteral("About 23 h 59 min to reach everyone."));
+    QCOMPARE(AirStrings::longSendTimeText(86370),
+             QStringLiteral("More than a day to reach everyone."));
 }
 
 void TestAirMedia::aMovingFileSaysWhatIsLeft()
@@ -311,6 +481,34 @@ void TestAirMedia::aMovingFileSaysWhatIsLeft()
     QCOMPARE(state.bytesLeft, qint64{1000});
     moving.progress = 2.0;
     QCOMPARE(Air::fileEntryState(moving).progress, 1.0);
+
+    // KHANDAQ (task 14, desktop part 2, docs/LARGE-FILES.md section 6): before its time left, what
+    // is left; with it, what moved, the size, the speed and the time.
+    Air::FileFacts big = facts(ToxFile::TRANSMITTING, true);
+    big.size = 2100000000;
+    big.progress = 1200000000.0 / 2100000000.0;
+    QCOMPARE(AirStrings::fileNoteText(Air::fileEntryState(big), QString(), QLocale::c()),
+             QStringLiteral("900 MB left"));
+    big.bytesDone = 1200000000;
+    big.bytesPerSecond = 3400000;
+    big.etaSeconds = 265;
+    state = Air::fileEntryState(big);
+    QCOMPARE(state.bytesDone, qint64{1200000000});
+    QCOMPARE(AirStrings::fileNoteText(state, QString(), QLocale::c()),
+             QStringLiteral("1.2 GB of 2.1 GB, 3.4 MB/s, 4 min left"));
+    big.etaSeconds = 5399;
+    QCOMPARE(AirStrings::fileNoteText(Air::fileEntryState(big), QString(), QLocale::c()),
+             QStringLiteral("1.2 GB of 2.1 GB, 3.4 MB/s, 1 h 30 min left"));
+    big.etaSeconds = 30;
+    QVERIFY(AirStrings::fileNoteText(Air::fileEntryState(big), QString(), QLocale::c())
+                .endsWith(QStringLiteral(", less than a minute left")));
+    big.etaSeconds = 90000;
+    QVERIFY(AirStrings::fileNoteText(Air::fileEntryState(big), QString(), QLocale::c())
+                .endsWith(QStringLiteral(", more than a day left")));
+    // Paused, it says so, and no time.
+    big.status = ToxFile::PAUSED;
+    big.pausedHere = true;
+    QCOMPARE(Air::fileEntryState(big).note, FileNote::Paused);
 }
 
 void TestAirMedia::onlyTheSideThatPausedGoesOn()
@@ -332,9 +530,12 @@ void TestAirMedia::aStoppedFileSaysWhichWayItWent()
 {
     for (const ToxFile::FileStatus status : {ToxFile::BROKEN, ToxFile::CANCELED}) {
         Air::FileEntryState theirs = Air::fileEntryState(facts(status, true));
-        QCOMPARE(theirs.note, FileNote::DownloadStopped);
-        // Tox cannot ask for it again: only they can send it once more.
-        QVERIFY(theirs.actions.isEmpty());
+        // KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): why: one cancelled here was stopped
+        // by the person, one that broke got nothing from its sender for a while.
+        QCOMPARE(theirs.note,
+                 status == ToxFile::CANCELED ? FileNote::StoppedByYou : FileNote::StoppedSilence);
+        // KHANDAQ (inbox #106, task 14): its sender is asked to offer it again (packet 164).
+        QCOMPARE(theirs.actions, QVector<FileAction>{FileAction::DownloadAgain});
         QVERIFY(theirs.isProblem());
 
         Air::FileFacts ours = facts(status, false);
@@ -344,6 +545,85 @@ void TestAirMedia::aStoppedFileSaysWhichWayItWent()
         QCOMPARE(Air::fileEntryState(ours).actions, QVector<FileAction>{FileAction::SendAgain});
         QVERIFY(Air::fileEntryState(ours).isProblem());
     }
+}
+
+/**
+ * KHANDAQ (task 24, docs/LARGE-FILES.md section 11.2): a file of theirs that stopped says why, by
+ * the first that holds, in a person's chat and in a group, its sender named, and is asked for
+ * again.
+ */
+void TestAirMedia::aFileOfTheirsThatStoppedSaysWhy()
+{
+    for (const bool group : {false, true}) {
+        Air::FileFacts theirs = facts(ToxFile::BROKEN, true);
+        theirs.group = group;
+        theirs.senderOnline = false;
+        Air::FileEntryState state = Air::fileEntryState(theirs);
+        QCOMPARE(state.note, FileNote::StoppedSenderOffline);
+        QCOMPARE(state.actions, QVector<FileAction>{FileAction::DownloadAgain});
+        QVERIFY(state.isProblem());
+        QCOMPARE(AirStrings::fileNoteText(state, QStringLiteral("CyberNattor Win"), QLocale::c()),
+                 QStringLiteral("\u2068CyberNattor Win\u2069 is offline. Download it again when "
+                                "they are back."));
+        theirs.senderOnline = true;
+        state = Air::fileEntryState(theirs);
+        QCOMPARE(state.note, FileNote::StoppedSilence);
+        QCOMPARE(AirStrings::fileNoteText(state, QStringLiteral("CyberNattor Win"), QLocale::c()),
+                 QStringLiteral("Nothing came from \u2068CyberNattor Win\u2069 for a minute."));
+        theirs.status = ToxFile::CANCELED;
+        theirs.senderOnline = false;
+        state = Air::fileEntryState(theirs);
+        QCOMPARE(state.note, FileNote::StoppedByYou);
+        QCOMPARE(AirStrings::fileNoteText(state, QStringLiteral("CyberNattor Win"), QLocale::c()),
+                 QStringLiteral("You stopped the download."));
+        QCOMPARE(state.actions, QVector<FileAction>{FileAction::DownloadAgain});
+
+        // KHANDAQ (MED-20): under way when the app was closed. Nothing of a file of a group is kept
+        // across a start, and its entry says so, its sender online or not; a file of a person goes
+        // on from what came, so it says why it stopped as before.
+        theirs.status = ToxFile::BROKEN;
+        theirs.stoppedAtClose = true;
+        for (const bool online : {false, true}) {
+            theirs.senderOnline = online;
+            state = Air::fileEntryState(theirs);
+            QCOMPARE(state.note, group ? FileNote::StoppedAppClosed
+                                 : online ? FileNote::StoppedSilence
+                                          : FileNote::StoppedSenderOffline);
+            QCOMPARE(state.actions, QVector<FileAction>{FileAction::DownloadAgain});
+            QVERIFY(state.isProblem());
+        }
+        if (group) {
+            QCOMPARE(AirStrings::fileNoteText(state, QStringLiteral("Isa"), QLocale::c()),
+                     QStringLiteral("The download stopped when Khandaq was closed."));
+        }
+        // One stopped here says so first.
+        theirs.status = ToxFile::CANCELED;
+        QCOMPARE(Air::fileEntryState(theirs).note, FileNote::StoppedByYou);
+    }
+}
+
+void TestAirMedia::aFileItsSenderCancelledSaysSo()
+{
+    // KHANDAQ (inbox #36): testers read "The download stopped" and could not tell why.
+    Air::FileFacts theirs = facts(ToxFile::CANCELED, true);
+    theirs.cancelledThere = true;
+    const Air::FileEntryState state = Air::fileEntryState(theirs);
+    QCOMPARE(state.note, FileNote::CancelledThere);
+    // Nothing went wrong here, and nothing here brings it back: only they can send it again.
+    QVERIFY(!state.isProblem());
+    QVERIFY(state.actions.isEmpty());
+    QVERIFY(state.progress < 0);
+    QCOMPARE(AirStrings::fileNoteText(state, QString(), QLocale::c()),
+             QStringLiteral("The sender cancelled it"));
+
+    // A transfer that broke was cancelled by nobody, and a file of ours says how it went for us.
+    theirs.status = ToxFile::BROKEN;
+    QCOMPARE(Air::fileEntryState(theirs).note, FileNote::StoppedSilence);
+    // KHANDAQ (inbox #106, task 14): so it is asked for again; one its sender cancelled is not.
+    QCOMPARE(Air::fileEntryState(theirs).actions, QVector<FileAction>{FileAction::DownloadAgain});
+    Air::FileFacts ours = facts(ToxFile::CANCELED, false);
+    ours.cancelledThere = true;
+    QCOMPARE(Air::fileEntryState(ours).note, FileNote::NotSent);
 }
 
 void TestAirMedia::aFileThatIsHereOpens()
@@ -359,31 +639,56 @@ void TestAirMedia::aFileThatIsHereOpens()
     QVERIFY(Air::fileEntryState(done).actions.isEmpty());
 }
 
-void TestAirMedia::aGroupFileHasNothingToAnswer()
+/**
+ * KHANDAQ (inbox #106, task 14): nobody pauses a group file. One of a member that waits for a tap is
+ * accepted or declined, one that comes is cancelled here, and one that stopped is asked for again;
+ * ours stops on Cancel once it goes (MED-12).
+ */
+void TestAirMedia::aGroupFileOfAMemberWaitsForATapAndStopsHere()
 {
-    for (const ToxFile::FileStatus status :
-         {ToxFile::INITIALIZING, ToxFile::TRANSMITTING, ToxFile::PAUSED}) {
-        for (const bool incoming : {true, false}) {
-            Air::FileFacts groupFile = facts(status, incoming);
-            groupFile.group = true;
-            groupFile.pausedHere = true;
-            QVERIFY(Air::fileEntryState(groupFile).actions.isEmpty());
-        }
-    }
+    const auto actionsOf = [](ToxFile::FileStatus status, bool incoming) {
+        Air::FileFacts groupFile = facts(status, incoming);
+        groupFile.group = true;
+        groupFile.pausedHere = true;
+        return Air::fileEntryState(groupFile).actions;
+    };
+    QCOMPARE(actionsOf(ToxFile::INITIALIZING, true),
+             (QVector<FileAction>{FileAction::Accept, FileAction::Decline}));
+    QCOMPARE(actionsOf(ToxFile::TRANSMITTING, true), QVector<FileAction>{FileAction::Cancel});
+    QVERIFY(actionsOf(ToxFile::PAUSED, true).isEmpty());
+    QCOMPARE(actionsOf(ToxFile::BROKEN, true), QVector<FileAction>{FileAction::DownloadAgain});
+    QCOMPARE(actionsOf(ToxFile::CANCELED, true), QVector<FileAction>{FileAction::DownloadAgain});
+    QVERIFY(actionsOf(ToxFile::INITIALIZING, false).isEmpty());
+    QCOMPARE(actionsOf(ToxFile::TRANSMITTING, false), QVector<FileAction>{FileAction::Cancel});
+    QCOMPARE(actionsOf(ToxFile::PAUSED, false), QVector<FileAction>{FileAction::Cancel});
+    // A voice note of a member that waits is declined; its Listen takes it.
+    Air::FileFacts note = facts(ToxFile::INITIALIZING, true);
+    note.group = true;
+    note.voiceNote = true;
+    QCOMPARE(Air::fileEntryState(note).actions, QVector<FileAction>{FileAction::Decline});
+    // KHANDAQ (inbox #106, task 14): a file of a person that stopped is asked for again.
+    QCOMPARE(Air::fileEntryState(facts(ToxFile::BROKEN, true)).actions,
+             QVector<FileAction>{FileAction::DownloadAgain});
+    // A file that waits says only its size, on the line above.
+    Air::FileFacts waits = facts(ToxFile::INITIALIZING, true);
+    waits.group = true;
+    QCOMPARE(Air::fileEntryState(waits).note, FileNote::None);
+    QVERIFY(Air::fileEntryState(waits).progress < 0);
     Air::FileFacts ours = facts(ToxFile::INITIALIZING, false);
     ours.group = true;
     QCOMPARE(Air::fileEntryState(ours).note, FileNote::None);
 }
 
-void TestAirMedia::aHeldGroupFileWaitsForAcceptAlone()
+void TestAirMedia::aHeldGroupFileOffersShowAlone()
 {
-    // KHANDAQ (0.2.57): a file of Khandaq Community came and is held: Accept writes it, and
-    // there is no sender to decline it to. Nothing tells of a transfer.
+    // KHANDAQ (0.2.57): a file of Khandaq Community came and is held: the tap writes it, and
+    // there is no sender to decline it to. Nothing tells of a transfer. KHANDAQ (inbox #106): it
+    // is here already, so the tap is Show, not Accept, which said that it still had to come.
     Air::FileFacts held = facts(ToxFile::INITIALIZING, true);
     held.group = true;
     held.held = true;
     const Air::FileEntryState state = Air::fileEntryState(held);
-    QCOMPARE(state.actions, (QVector<FileAction>{FileAction::Accept}));
+    QCOMPARE(state.actions, (QVector<FileAction>{FileAction::Show}));
     QCOMPARE(state.note, FileNote::None);
     QVERIFY(state.progress < 0);
     QVERIFY(!state.isProblem());
@@ -394,8 +699,9 @@ void TestAirMedia::aHeldGroupFileWaitsForAcceptAlone()
              (QVector<FileAction>{FileAction::Open, FileAction::ShowInFolder}));
     held.status = ToxFile::BROKEN;
     held.here = false;
-    QCOMPARE(Air::fileEntryState(held).note, FileNote::DownloadStopped);
-    QVERIFY(Air::fileEntryState(held).actions.isEmpty());
+    QCOMPARE(Air::fileEntryState(held).note, FileNote::StoppedSilence);
+    // KHANDAQ (inbox #106, task 14): and is asked for again from its sender.
+    QCOMPARE(Air::fileEntryState(held).actions, QVector<FileAction>{FileAction::DownloadAgain});
 }
 
 void TestAirMedia::ourGroupFileWaitsForSomeoneToSendItTo()
@@ -404,11 +710,78 @@ void TestAirMedia::ourGroupFileWaitsForSomeoneToSendItTo()
     Air::FileFacts ours = facts(ToxFile::PAUSED, false);
     ours.group = true;
     QCOMPARE(Air::fileEntryState(ours).note, FileNote::WaitsMembers);
-    QVERIFY(Air::fileEntryState(ours).actions.isEmpty());
+    // KHANDAQ (inbox #106): and the person can still take it back.
+    QCOMPARE(Air::fileEntryState(ours).actions, QVector<FileAction>{FileAction::Cancel});
     QVERIFY(!Air::fileEntryState(ours).isProblem());
     // A paused file of a person is still the one its side paused.
     ours.group = false;
     QCOMPARE(Air::fileEntryState(ours).note, FileNote::PausedThere);
+}
+
+/**
+ * @brief KHANDAQ (UX-1, 03.12.2026, head-and-field, "Our own node is off or connecting"): while our
+ * own node is not online, ours into a group waits for the node, in transit, in the words of the
+ * line under the field of a person's chat; nothing is known of the members then.
+ */
+void TestAirMedia::ourGroupFileWaitsForOurNodeWhileItIsNotOnline()
+{
+    Air::FileFacts ours = facts(ToxFile::PAUSED, false);
+    ours.group = true;
+    for (const Air::NetworkState network : {Air::NetworkState::Offline,
+                                            Air::NetworkState::Connecting,
+                                            Air::NetworkState::Restricted}) {
+        ours.network = network;
+        const Air::FileEntryState state = Air::fileEntryState(ours);
+        QCOMPARE(state.note, FileNote::WaitsOwnNode);
+        QCOMPARE(state.actions, QVector<FileAction>{FileAction::Cancel});
+        QVERIFY(!state.isProblem());
+        const QString words = AirStrings::fileNoteText(state, QString(), QLocale::c());
+        QCOMPARE(words, AirStrings::text(network == Air::NetworkState::Offline
+                                             ? AirStrings::Text::ComposeHintSelfOffline
+                                             : AirStrings::Text::ComposeHintSelfConnecting));
+        QVERIFY2(words.startsWith(QStringLiteral("Waits in transit: ")), qPrintable(words));
+    }
+    // Online again, by UDP or a relay: it waits for the members, as before.
+    for (const Air::NetworkState network : {Air::NetworkState::Direct, Air::NetworkState::Relay}) {
+        ours.network = network;
+        QCOMPARE(Air::fileEntryState(ours).note, FileNote::WaitsMembers);
+    }
+    // A file of a member, and a file of a person, keep their own notes.
+    ours.network = Air::NetworkState::Offline;
+    ours.group = false;
+    QCOMPARE(Air::fileEntryState(ours).note, FileNote::PausedThere);
+    Air::FileFacts theirs = facts(ToxFile::PAUSED, true);
+    theirs.group = true;
+    theirs.network = Air::NetworkState::Offline;
+    QVERIFY(Air::fileEntryState(theirs).note != FileNote::WaitsOwnNode);
+}
+
+/**
+ * KHANDAQ (inbox #106, PARITY MED-12): a file of ours that goes into a group shows its bar and stops
+ * on Cancel, as on the phones, and then says it was not sent. There is no Send again in a group.
+ */
+void TestAirMedia::ourGroupFileThatGoesStopsOnCancel()
+{
+    Air::FileFacts ours = facts(ToxFile::TRANSMITTING, false);
+    ours.group = true;
+    ours.progress = 0.25;
+    Air::FileEntryState state = Air::fileEntryState(ours);
+    QCOMPARE(state.actions, QVector<FileAction>{FileAction::Cancel});
+    QCOMPARE(state.progress, 0.25);
+    QCOMPARE(state.note, FileNote::Left);
+    QCOMPARE(state.bytesLeft, qint64{750});
+    QVERIFY(!state.isProblem());
+
+    // Cancelled, it is not sent, and nothing is offered: the entry of a group file never says it
+    // can go again (FileTransferWidget::facts).
+    ours.status = ToxFile::CANCELED;
+    state = Air::fileEntryState(ours);
+    QCOMPARE(state.note, FileNote::NotSent);
+    QVERIFY(state.actions.isEmpty());
+    // KHANDAQ (inbox #106, task 14): what a member sends us stops here too.
+    Air::FileFacts theirs = facts(ToxFile::TRANSMITTING, true);
+    theirs.group = true;
+    QCOMPARE(Air::fileEntryState(theirs).actions, QVector<FileAction>{FileAction::Cancel});
 }
 
 void TestAirMedia::theMarkOfOurFileFollowsTheTransfer()
@@ -768,6 +1141,8 @@ void TestAirMedia::callRowsReadAsOneEntryEach()
                              &entry));
     QCOMPARE(entry.outcome, Air::CallOutcome::Answered);
     QCOMPARE(entry.seconds, qint64{252});
+    // Nothing in it says who called.
+    QCOMPARE(entry.caller, Air::Caller::Unknown);
     QVERIFY(Air::callEntryOf(callRow(SystemMessageType::unexpectedCallEnd,
                                      {QStringLiteral("Yusuf"),
                                       QStringLiteral("Длительность звонка: 1d02h 04m 12s"),
@@ -775,14 +1150,17 @@ void TestAirMedia::callRowsReadAsOneEntryEach()
                              &entry));
     QCOMPARE(entry.outcome, Air::CallOutcome::CutOff);
     QCOMPARE(entry.seconds, qint64{93852});
+    QCOMPARE(entry.caller, Air::Caller::Unknown);
     QVERIFY(Air::callEntryOf(callRow(SystemMessageType::outgoingCall,
                                      {QStringLiteral("Yusuf"), QString(), QString(), QString()}),
                              &entry));
     QCOMPARE(entry.outcome, Air::CallOutcome::Outgoing);
+    QCOMPARE(entry.caller, Air::Caller::Us);
     QVERIFY(Air::callEntryOf(callRow(SystemMessageType::incomingCall,
                                      {QStringLiteral("Yusuf"), QString(), QString(), QString()}),
                              &entry));
     QCOMPARE(entry.outcome, Air::CallOutcome::Incoming);
+    QCOMPARE(entry.caller, Air::Caller::Them);
 
     // Anything else is not a call.
     QVERIFY(!Air::callEntryOf(callRow(SystemMessageType::peerNameChanged,
@@ -796,7 +1174,8 @@ void TestAirMedia::newCallRowsReadBackAsWritten()
 {
     Air::CallEntry entry;
     const SystemMessage::Args answered =
-        Air::answeredCallArgs(QStringLiteral("Yusuf"), 47, QStringLiteral("Call duration: 47s"));
+        Air::answeredCallArgs(QStringLiteral("Yusuf"), 47, QStringLiteral("Call duration: 47s"),
+                              Air::Caller::Us);
     // An older build still shows the length after the name.
     QCOMPARE(answered[1], QStringLiteral("Call duration: 47s"));
     QVERIFY(Air::callEntryOf(callRow(SystemMessageType::callEnd, answered), &entry));
@@ -805,17 +1184,107 @@ void TestAirMedia::newCallRowsReadBackAsWritten()
     // The seconds win over words that say otherwise.
     QVERIFY(Air::callEntryOf(callRow(SystemMessageType::callEnd,
                                      Air::answeredCallArgs(QStringLiteral("Yusuf"), 61,
-                                                           QStringLiteral("Call duration: 05s"))),
+                                                           QStringLiteral("Call duration: 05s"),
+                                                           Air::Caller::Them)),
                              &entry));
     QCOMPARE(entry.seconds, qint64{61});
-    QCOMPARE(Air::answeredCallArgs(QStringLiteral("Yusuf"), -3, QString())[2], QStringLiteral("0"));
+    QCOMPARE(Air::answeredCallArgs(QStringLiteral("Yusuf"), -3, QString(), Air::Caller::Them)[2],
+             QStringLiteral("0"));
 
     const SystemMessage::Args unanswered = Air::unansweredCallArgs(QStringLiteral("Yusuf"));
     QCOMPARE(unanswered[0], QStringLiteral("Yusuf"));
     QVERIFY(Air::callEntryOf(callRow(SystemMessageType::outgoingCall, unanswered), &entry));
     QCOMPARE(entry.outcome, Air::CallOutcome::NoAnswer);
+    QCOMPARE(entry.caller, Air::Caller::Us);
     QVERIFY(Air::callEntryOf(callRow(SystemMessageType::incomingCall, unanswered), &entry));
     QCOMPARE(entry.outcome, Air::CallOutcome::Missed);
+    QCOMPARE(entry.caller, Air::Caller::Them);
+}
+
+/**
+ * KHANDAQ (#102): the row of an answered call says who called, however the call ended, in an
+ * argument older builds leave empty and compare with the mark of an unanswered call only; nothing a
+ * row shows or a copy of it takes has it.
+ */
+void TestAirMedia::theRowOfAnAnsweredCallSaysWhoCalled()
+{
+    const QString name = QStringLiteral("Yusuf");
+    const QString length = QStringLiteral("Call duration: 47s");
+    const QString unanswered = Air::unansweredCallArgs(name)[3];
+    QVERIFY(!unanswered.isEmpty());
+    for (const SystemMessageType type :
+         {SystemMessageType::callEnd, SystemMessageType::unexpectedCallEnd}) {
+        for (const Air::Caller caller :
+             {Air::Caller::Us, Air::Caller::Them, Air::Caller::Unknown}) {
+            const SystemMessage row =
+                callRow(type, Air::answeredCallArgs(name, 47, length, caller));
+            Air::CallEntry entry;
+            QVERIFY(Air::callEntryOf(row, &entry));
+            QCOMPARE(entry.caller, caller);
+            QCOMPARE(entry.seconds, qint64{47});
+            QCOMPARE(entry.outcome, type == SystemMessageType::callEnd
+                                        ? Air::CallOutcome::Answered
+                                        : Air::CallOutcome::CutOff);
+            QCOMPARE(row.args[0], name);
+            QCOMPARE(row.args[1], length);
+            QCOMPARE(row.args[3].isEmpty(), caller == Air::Caller::Unknown);
+            QVERIFY(row.args[3] != unanswered);
+            if (row.args[3].isEmpty()) {
+                continue;
+            }
+            QVERIFY(!row.toString().contains(row.args[3]));
+            QVERIFY(!Air::systemRow(row).text().contains(row.args[3]));
+            QVERIFY(Air::systemRowKey(row).isEmpty());
+        }
+        // The mark of an unanswered call says nothing in the row of an answered one.
+        Air::CallEntry entry;
+        QVERIFY(Air::callEntryOf(callRow(type, Air::unansweredCallArgs(name)), &entry));
+        QCOMPARE(entry.caller, Air::Caller::Unknown);
+    }
+    // The two ways differ, and neither is a way to say an unanswered call.
+    const QString byUs = Air::answeredCallArgs(name, 47, length, Air::Caller::Us)[3];
+    const QString byThem = Air::answeredCallArgs(name, 47, length, Air::Caller::Them)[3];
+    QVERIFY(byUs != byThem);
+    Air::CallEntry entry;
+    const SystemMessage::Args started = {name, QString(), QString(), byThem};
+    QVERIFY(Air::callEntryOf(callRow(SystemMessageType::outgoingCall, started), &entry));
+    QCOMPARE(entry.outcome, Air::CallOutcome::Outgoing);
+    QCOMPARE(entry.caller, Air::Caller::Us);
+}
+
+/**
+ * @brief KHANDAQ (task 31, the audit of MSG-34, D3): the file the app left is still as it left it
+ * only under that very name, with that length and that last change: a rename that changes only the
+ * case of its letters is a rename (a disk that ignores the case still finds it by its old path),
+ * and nothing to compare by is no file of the app's.
+ */
+void TestAirMedia::aFileIsUntouchedOnlyUnderItsVeryName()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("Photo.jpg"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("photo"), qint64{5});
+    file.close();
+    const ToxFile::Stamp left = Air::fileStampAt(path);
+    QVERIFY(Air::fileUntouchedAt(path, left.bytes, left.modifiedMs));
+    QVERIFY(!Air::fileUntouchedAt(path, left.bytes + 1, left.modifiedMs));
+    QVERIFY(!Air::fileUntouchedAt(path, left.bytes, left.modifiedMs + 1));
+    QVERIFY(!Air::fileUntouchedAt(QString(), left.bytes, left.modifiedMs));
+    QVERIFY(!Air::fileUntouchedAt(path, -1, left.modifiedMs));
+    QVERIFY(!Air::fileUntouchedAt(path, left.bytes, -1));
+
+    const QString lower = dir.filePath(QStringLiteral("photo.jpg"));
+    QVERIFY(QDir().rename(path, lower));
+    QVERIFY(!Air::fileUntouchedAt(path, left.bytes, left.modifiedMs));
+    QVERIFY(QDir().rename(lower, path));
+    QVERIFY(Air::fileUntouchedAt(path, left.bytes, left.modifiedMs));
+
+    QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("moved")));
+    const QString moved = dir.filePath(QStringLiteral("moved/Photo.jpg"));
+    QVERIFY(QDir().rename(path, moved));
+    QVERIFY(!Air::fileUntouchedAt(path, left.bytes, left.modifiedMs));
 }
 
 QTEST_GUILESS_MAIN(TestAirMedia)

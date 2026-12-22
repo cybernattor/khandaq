@@ -33,6 +33,9 @@
 
 #include <memory>
 
+// Group::titleChanged carries the key of the member who changed the title (owner task 9).
+Q_DECLARE_METATYPE(ToxPk)
+
 namespace {
 /** The topic of the founder that iOS and Android showed as the name of the group. */
 const QString founderTopic =
@@ -50,8 +53,9 @@ public:
     void setDesktopNotify(bool enabled) override { std::ignore = enabled; }
     bool getNotifySound() const override { return true; }
     void setNotifySound(bool newValue) override { std::ignore = newValue; }
-    bool getNotifyHide() const override { return false; }
-    void setNotifyHide(bool newValue) override { std::ignore = newValue; }
+    Air::Notify::Level getNotifyLevel() const override { return Air::Notify::Level::Normal; }
+    void setNotifyLevel(Air::Notify::Level level) override { std::ignore = level; }
+    bool getNotifyNameless() const override { return false; }
     bool getBusySound() const override { return true; }
     void setBusySound(bool newValue) override { std::ignore = newValue; }
     bool getGroupAlwaysNotify() const override { return true; }
@@ -73,6 +77,7 @@ private slots:
     void otherGroupsTakeTheirTitleAsBefore();
     void aRenameChangesTheTitleOnceToxcoreTookIt();
     void aNotificationNamesTheCommunity();
+    void theEndOfAKeyIsNoRename();
 
 private:
     std::unique_ptr<FriendList> friendList;
@@ -82,6 +87,7 @@ private:
 
 void TestGroup::init()
 {
+    qRegisterMetaType<ToxPk>("ToxPk");
     friendList.reset(new FriendList());
     groupQuery.reset(new MockGroupQuery());
     coreIdHandler.reset(new MockCoreIdHandler());
@@ -221,6 +227,67 @@ void TestGroup::aNotificationNamesTheCommunity()
 
     const NotificationData data = generator.groupMessageNotification(&community, sender, "Salam");
     QCOMPARE(data.title, communityName);
+}
+
+/**
+ * KHANDAQ (inbox #138, 04.12.2026): two members of one name show the end of their key, and it goes
+ * when one of them leaves (NAMES.md §5.5). That is no rename: the conversation wrote "Islam #9CFE4F
+ * changed the name to Islam" and back each time the other Islam went offline and came back. Only a
+ * new name the member took writes the line; the end of a key that comes or goes only shows again.
+ */
+void TestGroup::theEndOfAKeyIsNoRename()
+{
+    const auto line = [](const QList<QVariant>& change) -> QString {
+        // As GroupChatForm::onPeerNameChanged writes the line.
+        SystemMessage message;
+        message.messageType = SystemMessageType::peerNameChanged;
+        message.args[0] = change.at(1).toString();
+        message.args[1] = change.at(2).toString();
+        return message.toString();
+    };
+
+    groupQuery->setOthers(2);
+    groupQuery->setOthersName(QStringLiteral("Islam"));
+    Group group(3, GroupId(QByteArray(32, '\x0d')), QStringLiteral("Brothers"), false,
+                QStringLiteral("me"), *groupQuery, *coreIdHandler, *friendList);
+    const ToxPk first = groupQuery->getGroupPeerPk(0, 1);
+    const ToxPk second = groupQuery->getGroupPeerPk(0, 2);
+    const QString firstMarked = group.resolveToxPk(first);
+    QVERIFY(firstMarked.startsWith(QStringLiteral("Islam #")));
+    QVERIFY(group.resolveToxPk(second).startsWith(QStringLiteral("Islam #")));
+
+    QSignalSpy renamed(&group, &Group::peerNameChanged);
+    QSignalSpy shown(&group, &Group::shownNamesChanged);
+    QSignalSpy left(&group, &Group::userLeft);
+    QSignalSpy joined(&group, &Group::userJoined);
+    for (int round = 1; round <= 3; ++round) {
+        // The second Islam goes offline: the first one shows the name alone.
+        groupQuery->setOthers(1);
+        group.regeneratePeerList();
+        QCOMPARE(group.resolveToxPk(first), QStringLiteral("Islam"));
+        // And comes back: both show the end of their key again.
+        groupQuery->setOthers(2);
+        group.regeneratePeerList();
+        QCOMPARE(group.resolveToxPk(first), firstMarked);
+        QCOMPARE(left.count(), round);
+        QCOMPARE(joined.count(), round);
+        QCOMPARE(shown.count(), 2 * round);
+    }
+    QCOMPARE(renamed.count(), 0);
+
+    // A new name of the member is a rename, once; the other Islam loses the end of the key
+    // in silence.
+    group.updateUsername(first, QStringLiteral("Ali"));
+    QCOMPARE(group.resolveToxPk(first), QStringLiteral("Ali"));
+    QCOMPARE(group.resolveToxPk(second), QStringLiteral("Islam"));
+    QCOMPARE(renamed.count(), 1);
+    QCOMPARE(renamed.at(0).at(0).value<ToxPk>(), first);
+    QCOMPARE(line(renamed.at(0)), firstMarked + QStringLiteral(" is now known as Ali"));
+    QCOMPARE(shown.count(), 7);
+    // The same name again, as toxcore says it once more: nothing.
+    group.updateUsername(first, QStringLiteral("Ali"));
+    QCOMPARE(renamed.count(), 1);
+    QCOMPARE(shown.count(), 7);
 }
 
 QTEST_GUILESS_MAIN(TestGroup)

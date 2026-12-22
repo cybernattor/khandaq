@@ -22,11 +22,12 @@ class AirNetworkTests: XCTestCase {
         var requests = 0
     }
 
-    private func watchdog(_ node: Node) -> OfflineReconnectWatchdog {
+    private func watchdog(_ node: Node, nextInterval: @escaping () -> TimeInterval = { 15 }) -> OfflineReconnectWatchdog {
         return OfflineReconnectWatchdog(isOnline: { node.online },
                                         isReachable: { node.reachable },
                                         isReconnectPending: { node.pending },
-                                        requestReconnect: { node.requests += 1 })
+                                        requestReconnect: { node.requests += 1 },
+                                        nextInterval: nextInterval)
     }
 
     func testTheWatchdogAsksForAReconnectEveryFifteenSecondsWhileOfflineWithANetwork() {
@@ -62,6 +63,34 @@ class AirNetworkTests: XCTestCase {
         XCTAssertEqual(node.requests, 1)
     }
 
+    func testTheWatchdogDrawsItsIntervalAgainEachTimeItsClockStarts() {
+        let node = Node()
+        // The first interval goes to the watchdog's creation, the next to each start of its clock.
+        var intervals: [TimeInterval] = [99, 12, 18]
+        let dog = watchdog(node, nextInterval: { intervals.isEmpty ? 15 : intervals.removeFirst() })
+        let start = Date(timeIntervalSince1970: 1_000)
+
+        dog.check(now: start)
+        XCTAssertEqual(dog.currentInterval, 12)
+        XCTAssertFalse(dog.check(now: start.addingTimeInterval(11)))
+        XCTAssertTrue(dog.check(now: start.addingTimeInterval(12)))
+        XCTAssertEqual(dog.currentInterval, 18)
+        XCTAssertFalse(dog.check(now: start.addingTimeInterval(29)))
+        XCTAssertTrue(dog.check(now: start.addingTimeInterval(30)))
+        XCTAssertEqual(node.requests, 2)
+    }
+
+    func testTheWatchdogsIntervalKeepsWithinThirtyPercentOfFifteenSeconds() {
+        XCTAssertEqual(ReconnectBackoffCoordinator.jittered(15, unit: 0), 10.5, accuracy: 0.0001)
+        XCTAssertEqual(ReconnectBackoffCoordinator.jittered(15, unit: 0.5), 15, accuracy: 0.0001)
+        XCTAssertEqual(ReconnectBackoffCoordinator.jittered(15, unit: 1), 19.5, accuracy: 0.0001)
+        for _ in 0..<200 {
+            let drawn = ReconnectBackoffCoordinator.jittered(OfflineReconnectWatchdog.interval)
+            XCTAssertGreaterThanOrEqual(drawn, 10.5)
+            XCTAssertLessThanOrEqual(drawn, 19.5)
+        }
+    }
+
     func testWithoutANetworkTheWatchdogWaitsForItsReturn() {
         let node = Node()
         node.reachable = false
@@ -75,6 +104,87 @@ class AirNetworkTests: XCTestCase {
         node.reachable = true
         XCTAssertFalse(dog.check(now: start.addingTimeInterval(61)))
         XCTAssertTrue(dog.check(now: start.addingTimeInterval(76)))
+    }
+
+    /// RU wave 1 (C5): each look of the watchdog tells the restricted-network mode, and while its passes keep the slow
+    /// pace the watchdog asks for nothing; "Connect again" brings its requests back.
+    func testTheWatchdogAsksForNothingWhileARestrictedNetworkKeepsTheSlowPace() {
+        let node = Node()
+        var clock: TimeInterval = 0
+        let restricted = RestrictedNetworkMode(clock: { clock }, random: { 0.5 })
+        let dog = OfflineReconnectWatchdog(isOnline: { node.online },
+                                           isReachable: { node.reachable },
+                                           isReconnectPending: { node.pending },
+                                           requestReconnect: { node.requests += 1 },
+                                           nextInterval: { 15 },
+                                           restricted: restricted)
+        let start = Date(timeIntervalSince1970: 1_000)
+        func look(through seconds: ClosedRange<Int>) {
+            for second in seconds {
+                clock = TimeInterval(second)
+                dog.check(now: start.addingTimeInterval(clock))
+            }
+        }
+
+        // A look every second, as its timer looks: a reconnect every 15 s for 3 minutes, then the episode.
+        look(through: 0...180)
+        XCTAssertTrue(restricted.isRestricted)
+        XCTAssertEqual(node.requests, 11)
+
+        // An hour of slow passes, asked by nobody here.
+        look(through: 181...3780)
+        XCTAssertEqual(node.requests, 11)
+        XCTAssertNil(dog.offlineSince)
+
+        XCTAssertTrue(restricted.resume(.manual))
+        look(through: 3781...3796)
+        XCTAssertEqual(node.requests, 12, "full speed: the watchdog asks again 15 s on")
+    }
+
+    /// RU wave 1 (C5): connecting on a network that let nothing through for 3 minutes is restricted, with its one hint
+    /// on the Network screen and the line under the name; the hint under the field stays that of connecting.
+    /// KHANDAQ (redesign v2, C11 `networkPrefs`): the state screen's header is the kit's hero: the network's tile in the
+    /// colour of the state over its title and meaning, red without a network.
+    func testTheStateScreenHasTheKitsHeader() throws {
+        func views(_ root: UIView) -> [UIView] {
+            return root.subviews + root.subviews.flatMap { views($0) }
+        }
+        for (state, tint) in [(AirNetworkState.direct, KQColor.live), (.connecting, KQColor.ink3), (.offline, KQColor.danger)] {
+            let screen = AirNetworkController(theme: ThemeAppearance.resolvedTheme(), state: { state }, reconnect: {})
+            screen.loadViewIfNeeded()
+            let all = views(screen.view)
+            let tile = try XCTUnwrap(all.first { $0.accessibilityIdentifier == "air.network.tile" } as? AirHeroTile)
+            XCTAssertEqual(tile.iconView.tintColor, tint, "\(state)")
+            let title = try XCTUnwrap(all.first { $0.accessibilityIdentifier == "air.network.title" } as? UILabel)
+            XCTAssertEqual(title.text, AirNetworkReport(state: state).title)
+            XCTAssertEqual(title.textColor, state == .offline ? KQColor.danger : KQColor.ink)
+            let meaning = try XCTUnwrap(all.first { $0.accessibilityIdentifier == "air.network.meaning" } as? UILabel)
+            XCTAssertEqual(meaning.text, AirNetworkReport(state: state).meaning)
+        }
+    }
+
+    func testARestrictedNetworkSaysSoWhereConnectingWas() {
+        XCTAssertEqual(AirNetworkState(connection: .none, networkReachable: true, restricted: true), .restricted)
+        XCTAssertEqual(AirNetworkState(connection: .none, networkReachable: true), .connecting)
+        XCTAssertEqual(AirNetworkState(connection: .none, networkReachable: false, restricted: true), .offline)
+        XCTAssertEqual(AirNetworkState(connection: .TCP, networkReachable: true, restricted: true), .relay)
+        XCTAssertEqual(AirNetworkState(connection: .UDP, networkReachable: true, restricted: true), .direct)
+
+        let report = AirNetworkReport(state: .restricted)
+        XCTAssertEqual(report.title, String(localized: "air_network_title_restricted"))
+        XCTAssertEqual(report.meaning, String(localized: "air_network_meaning_restricted"))
+        XCTAssertEqual(report.internet, String(localized: "air_network_internet_yes"))
+        XCTAssertEqual(report.link, String(localized: "air_network_link_none"))
+        XCTAssertTrue(report.offersReconnect, "Connect again also brings the passes back to full speed")
+        XCTAssertFalse(report.isAlarm, "the phone has internet: not the red of no network")
+        XCTAssertFalse(report.isLive)
+
+        let block = AirSelfView()
+        block.setNetwork(.restricted, animated: false)
+        XCTAssertTrue(block.accessibilityLabel?.hasSuffix(String(localized: "air_net_restricted")) ?? false,
+                      block.accessibilityLabel ?? "")
+        XCTAssertEqual(AirComposeHint.ownNode(.restricted), AirComposeHint.ownNode(.connecting))
+        assertTranslated(["air_net_restricted", "air_network_title_restricted", "air_network_meaning_restricted"])
     }
 
     func testTheNetworkScreenSaysWhatEachStateMeans() {
@@ -99,7 +209,8 @@ class AirNetworkTests: XCTestCase {
         XCTAssertFalse(offline.offersReconnect, "without internet a reconnect cannot help")
         XCTAssertEqual(offline.internet, String(localized: "air_network_internet_no"))
 
-        for report in [direct, relay, connecting, offline] {
+        let restricted = AirNetworkReport(state: .restricted)
+        for report in [direct, relay, connecting, restricted, offline] {
             for words in [report.title, report.meaning] {
                 XCTAssertFalse(words.isEmpty)
                 XCTAssertNil(words.range(of: "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+", options: .regularExpression), "an address in \(words)")
@@ -136,65 +247,69 @@ class AirNetworkTests: XCTestCase {
         XCTAssertEqual(AirSelfNetwork.state, other)
     }
 
-    func testTheLineUnderTheNameIsATargetOfItsOwnAFingerHigh() {
+    /// KHANDAQ (redesign v2, C02, the kit's .word; on Android AirTopBarTest): your photo in the top bar is one target
+    /// of 44 with the photo of 34 in its middle; VoiceOver hears "You", your name and the state of your node, and has
+    /// the Network screen as an action of the photo (the line under your name left the bar). The dot of your node shows
+    /// while it is online, directly or through a relay.
+    func testYourPhotoIsOneTargetWithTheNetworkScreenAsItsAction() {
         let block = AirSelfView()
         block.configure(name: "Samir Valiev", photo: nil)
         block.setNetwork(.relay, animated: false)
-        // In the app's scene, as on the phone: a window of no scene has no place on the screen. The block
-        // stands off the window's corner, so a frame left in the view's own coordinates would show.
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let host = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
-        host.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let host = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         host.isHidden = false
         defer {
             host.isHidden = true
         }
         host.addSubview(block)
-        block.frame = CGRect(x: 10, y: 60, width: 280, height: 67)
+        block.frame.origin = CGPoint(x: 10, y: 60)
         block.setNeedsLayout()
         block.layoutIfNeeded()
+        host.layoutIfNeeded()
 
-        let elements = block.accessibilityElements as? [NSObject] ?? []
-        let identifiers = elements.map { element -> String? in
-            if let view = element as? UIView {
-                return view.accessibilityIdentifier
-            }
-            return (element as? UIAccessibilityElement)?.accessibilityIdentifier
-        }
-        XCTAssertEqual(identifiers, ["air.you", "air.you.network"])
-        let you = elements[0]
-        let line = elements[1] as? UIControl
-        XCTAssertEqual(you.accessibilityLabel, String(localized: "air_you") + ", Samir Valiev")
-        XCTAssertEqual(line?.accessibilityLabel, String(localized: "air_net_relay"))
-
-        guard let target = line else {
-            return XCTFail("the line is not a control")
-        }
-        XCTAssertGreaterThanOrEqual(target.frame.height, KQSize.targetIos - 0.5, "the line is not a finger high")
-        let lineMiddle = CGPoint(x: target.frame.midX, y: target.frame.midY)
-        XCTAssertTrue(block.hitTest(lineMiddle, with: nil) === target, "a tap on the line does not reach it")
-        let tileMiddle = CGPoint(x: KQSize.tilePhone / 2, y: block.bounds.midY)
-        XCTAssertTrue(block.hitTest(tileMiddle, with: nil) === block, "a tap on the tile does not open You")
-
-        // Voice Control and the UI tests tap "You" in the middle of the tile, away from the line.
-        let onScreen = { (view: UIView) -> CGRect in
-            host.convert(view.convert(view.bounds, to: nil), to: host.screen.coordinateSpace)
-        }
-        let tileFrame = onScreen(block.tileView)
-        let lineFrame = onScreen(target)
-        XCTAssertEqual(tileFrame.width, KQSize.tilePhone, accuracy: 0.5, "the tile has no place on the screen")
-        XCTAssertFalse(lineFrame.isEmpty, "the line has no place on the screen")
-        XCTAssertFalse(lineFrame.insetBy(dx: 0.5, dy: 0.5).intersects(tileFrame), "the line's target covers the tile")
-        let point = you.accessibilityActivationPoint
-        XCTAssertTrue(tileFrame.contains(point), "You is tapped at \(point), off the tile \(tileFrame)")
-        XCTAssertFalse(lineFrame.contains(point), "You is tapped on the line \(lineFrame)")
+        XCTAssertTrue(block.isAccessibilityElement)
+        XCTAssertEqual(block.accessibilityIdentifier, "air.you")
+        XCTAssertNil(block.accessibilityElements, "the line under the name is gone from the bar")
+        XCTAssertEqual(block.accessibilityLabel, String(localized: "air_you") + ", " + NameDisplay.isolate("Samir Valiev")
+                       + ", " + String(localized: "air_net_relay"))
+        XCTAssertEqual(block.bounds.size, CGSize(width: KQSize.targetIos, height: KQSize.targetIos))
+        XCTAssertEqual(block.tileView.bounds.width, AirSelfView.photoSide, accuracy: 0.5)
+        XCTAssertEqual(block.tileView.center.x, block.bounds.midX, accuracy: 0.5)
+        XCTAssertTrue(block.showsOnlineDot, "no dot while our node is online through a relay")
 
         var opened = 0
         block.onNetworkTap = {
             opened += 1
         }
-        target.sendActions(for: .touchUpInside)
+        let action = block.accessibilityCustomActions?.first
+        XCTAssertEqual(action?.name, String(localized: "air_settings_network"))
+        if let action = action {
+            _ = action.actionHandler?(action)
+        }
+        XCTAssertEqual(opened, 1, "the action does not open the Network screen")
+
+        for (state, live) in [(AirNetworkState.direct, true), (.relay, true), (.connecting, false), (.restricted, false),
+                              (.offline, false)] {
+            block.setNetwork(state, animated: false)
+            XCTAssertEqual(block.showsOnlineDot, live, "the dot of our node while \(state)")
+            XCTAssertTrue(block.accessibilityLabel?.hasSuffix(AirSelfView.networkWords(state)) ?? false, "\(state)")
+        }
+    }
+
+    /// KHANDAQ (redesign v2, C02; on Android a tap on the connection banner): the band of no network opens the Network
+    /// screen on a tap, and VoiceOver hears it as a button, since the line under your name left the top bar.
+    func testATapOnTheBandOfNoNetworkOpensTheNetworkScreen() {
+        let band = AirNetworkBandView()
+        XCTAssertTrue(band.accessibilityTraits & UIAccessibilityTraitStaticText != 0)
+        XCTAssertFalse(band.accessibilityActivate(), "a band with nothing to open acts")
+        var opened = 0
+        band.onTap = {
+            opened += 1
+        }
+        XCTAssertTrue(band.accessibilityTraits & UIAccessibilityTraitButton != 0)
+        XCTAssertEqual(band.accessibilityHint, String(localized: "air_net_hint"))
+        XCTAssertTrue(band.accessibilityActivate())
         XCTAssertEqual(opened, 1)
+        XCTAssertTrue(band.gestureRecognizers?.contains { $0 is UITapGestureRecognizer } ?? false, "no tap on the band")
     }
 
     func testOnlyAMessageThatArrivedJustNowComesAsABand() {
@@ -305,9 +420,74 @@ class AirNetworkTests: XCTestCase {
     /// A wake push used to only wait 25 seconds on connections that died while the phone slept, so the
     /// message it announced rarely arrived in time. It reconnects first now.
     func testAWakePushReconnectsAtOnce() {
+        // RU wave 1 (C5): on a restricted network the passes go at full speed first, or the slow pace would skip it.
+        var clock: TimeInterval = 0
+        let restricted = RestrictedNetworkMode(clock: { clock }, random: { 0.5 })
+        // 3 minutes of looks with a network and no way through.
+        for second in stride(from: 0, through: RestrictedNetworkMode.triggerTime, by: 5) {
+            clock = second
+            restricted.update(network: true, reached: false)
+        }
+        XCTAssertTrue(restricted.isSlow)
+
         let bootstrap = OCTSubmanagerBootstrapMock()
-        AppDelegate.reconnectForWake(bootstrap)
+        // A coordinator of its own: the shared one may have cleared the rests within the last 5 minutes.
+        let coordinator = ReconnectBackoffCoordinator(clock: { clock })
+        AppDelegate.reconnectForWake(bootstrap, status: .none, restricted: restricted, coordinator: coordinator)
         XCTAssertEqual(bootstrap.rebootstrapCount, 1, "the wake did not ask for an urgent reconnect")
+        XCTAssertFalse(restricted.isSlow, "the wake left the passes slow")
+        // docs/NETWORK.md rule 13: offline, the wake starts over, and no relay rests.
+        XCTAssertEqual(bootstrap.forgetCount, 1, "the wake left the relays resting")
+
+        let online = OCTSubmanagerBootstrapMock()
+        AppDelegate.reconnectForWake(online, status: .TCP, restricted: restricted, coordinator: coordinator)
+        XCTAssertEqual(online.rebootstrapCount, 1)
+        XCTAssertEqual(online.forgetCount, 0, "online, the rests stand")
+    }
+
+    /// RU wave 1: the log of a wake push tells how the wake found our node, with no address. After a long sleep
+    /// toxcore can still say online, as its timeouts run on a clock that stops while the device sleeps; the wake then
+    /// takes the online path, where 3 relays listed let no pass add one.
+    func testAWakePushLogsHowItFoundOurNode() {
+        let bootstrap = OCTSubmanagerBootstrapMock()
+        bootstrap.wakeRelays = 3
+        bootstrap.wakeIterate = OCTToxIterateTimes(sinceLast: 0.04, lastPause: 3_725, lastPauseOnToxcoreClock: 4.5,
+                                                   sinceLastPause: 0.3)
+        AppDelegate.reconnectForWake(bootstrap, status: .TCP, restricted: RestrictedNetworkMode(clock: { 0 }),
+                                     coordinator: ReconnectBackoffCoordinator(clock: { 0 }))
+
+        let line = NetworkDiagnosticsLog.snapshot().components(separatedBy: "\n").last { $0.contains("[push_wake]") }
+        XCTAssertEqual(line?.components(separatedBy: "[push_wake] ").last,
+                       "status=tcp relays=3 since_iterate=0s last_pause=1h02m last_pause_toxcore=4s last_pause_ago=0s")
+
+        let never = OCTToxIterateTimes(sinceLast: -1, lastPause: 0, lastPauseOnToxcoreClock: 0, sinceLastPause: 0)
+        XCTAssertEqual(AppDelegate.wakeDetail(status: .none, relays: 0, iterate: never),
+                       "status=none relays=0 since_iterate=never last_pause=none")
+    }
+
+    /// RU wave 1: OCTTox keeps when tox_iterate ran and its last pause, a second or more without a run (the app
+    /// suspended, the device asleep), with how much of that toxcore's own clock counted.
+    func testTheIterateClockKeepsTheLastPauseAndHowMuchOfItToxcoresClockCounted() {
+        let iterate = OCTToxIterateClock()
+        XCTAssertEqual(iterate.times(at: 5).sinceLast, -1, "it never ran")
+        XCTAssertEqual(iterate.times(at: 5).lastPause, 0)
+
+        // The loop runs every 50 ms: no pause.
+        for step in 0...20 {
+            iterate.iterate(at: 100 + 0.05 * Double(step), uptime: 50 + 0.05 * Double(step))
+        }
+        let running = iterate.times(at: 101.03)
+        XCTAssertEqual(running.sinceLast, 0.03, accuracy: 0.0001)
+        XCTAssertEqual(running.lastPause, 0)
+
+        // An hour asleep, of which toxcore's clock counted 4 s; the loop runs again at once as the app thaws.
+        iterate.iterate(at: 3_701, uptime: 55)
+        iterate.iterate(at: 3_701.05, uptime: 55.05)
+        let woken = iterate.times(at: 3_701.25)
+        XCTAssertEqual(woken.sinceLast, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(woken.lastPause, 3_600, accuracy: 0.0001)
+        XCTAssertEqual(woken.lastPauseOnToxcoreClock, 4, accuracy: 0.0001)
+        XCTAssertEqual(woken.sinceLastPause, 0.25, accuracy: 0.0001)
     }
 
     // MARK: - The band of no network (0.2.57)
@@ -523,5 +703,91 @@ class AirNetworkTests: XCTestCase {
         XCTAssertEqual(band.accessibilityLabel, String(localized: "air_net_band_back"))
         band.show(.hidden, animated: false)
         XCTAssertTrue(band.isHidden)
+    }
+
+    /// KHANDAQ (QA 20.12.2026): in Saved Messages nothing waits for the network, so the band's line says the notes stay
+    /// on this device; the words in sight change at once, and elsewhere the line is what the messages do.
+    func testTheBandOfSavedMessagesSaysTheNotesNeedNoNetwork() {
+        let title = String(localized: "air_net_band_offline")
+        let saved = String(localized: "air_net_band_offline_line_saved")
+        let messages = String(localized: "air_net_band_offline_line")
+        XCTAssertNotEqual(saved, messages)
+        XCTAssertNotEqual(saved, "air_net_band_offline_line_saved", "the key has no words")
+        let band = AirNetworkBandView()
+        band.savedNotes = true
+        band.show(.offline, animated: false)
+        XCTAssertEqual(band.accessibilityLabel, title + ". " + saved)
+        band.savedNotes = false
+        XCTAssertEqual(band.accessibilityLabel, title + ". " + messages)
+        band.savedNotes = true
+        XCTAssertEqual(band.accessibilityLabel, title + ". " + saved)
+        band.show(.connecting, animated: false)
+        XCTAssertEqual(band.accessibilityLabel, String(localized: "air_net_band_connecting"))
+    }
+
+    // MARK: - KHANDAQ (13.12.2026): our own connection status, without the core's lock
+
+    /// A real OCTTox with no network: it never connects by itself.
+    private static func quietTox() throws -> OCTTox {
+        let options = OCTToxOptions()
+        options.udpEnabled = false
+        options.ipv6Enabled = false
+        options.localDiscoveryEnabled = false
+        return try OCTTox(options: options, savedData: nil)
+    }
+
+    /// The status the core last reported through its callback is what the app reads, not a reading of the core: here
+    /// the callback says UDP while the core, with no network, would say none.
+    func testOurConnectionStatusIsWhatTheCoreLastReported() throws {
+        let tox = try Self.quietTox()
+        XCTAssertEqual(tox.connectionStatus, .none, "a new core is offline")
+
+        typealias Callback = @convention(c) (OpaquePointer?, Int32, UnsafeMutableRawPointer?) -> Void
+        let symbol = try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "connectionStatusCallback"),
+                                   "the callback of objcTox")
+        let callback = unsafeBitCast(symbol, to: Callback.self)
+        let me = Unmanaged.passUnretained(tox).toOpaque()
+
+        callback(nil, 2, me) // TOX_CONNECTION_UDP
+        XCTAssertEqual(tox.connectionStatus, .UDP)
+        callback(nil, 1, me) // TOX_CONNECTION_TCP
+        XCTAssertEqual(tox.connectionStatus, .TCP)
+        callback(nil, 0, me) // TOX_CONNECTION_NONE
+        XCTAssertEqual(tox.connectionStatus, .none)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1)) // the callback's word to the delegate, on main
+    }
+
+    /// The offline watchdog looks at our node from a timer of the main thread. While the tox queue is held for 5 s (as
+    /// a tox thread that gets no CPU in the background holds it), that look still takes no time.
+    func testTheWatchdogsLookDoesNotWaitForABusyToxQueue() throws {
+        let tox = try Self.quietTox()
+        tox.start()
+        defer { tox.stop() }
+        let held = expectation(description: "the tox queue was held")
+        let hold: @convention(block) () -> Void = {
+            held.fulfill()
+            Thread.sleep(forTimeInterval: 5)
+        }
+        let released = expectation(description: "the tox queue was let go")
+        DispatchQueue.global(qos: .userInitiated).async {
+            tox.perform(NSSelectorFromString("performSyncBlockOnToxQueue:"), with: hold)
+            released.fulfill()
+        }
+        wait(for: [held], timeout: 5)
+
+        var took: TimeInterval?
+        var seen: OCTToxConnectionStatus?
+        let looked = expectation(description: "the watchdog looked")
+        let timer = Timer(timeInterval: 0.05, repeats: false) { _ in
+            let start = ProcessInfo.processInfo.systemUptime
+            seen = tox.connectionStatus
+            took = ProcessInfo.processInfo.systemUptime - start
+            looked.fulfill()
+        }
+        RunLoop.main.add(timer, forMode: .commonModes)
+        wait(for: [looked], timeout: 8)
+        XCTAssertEqual(seen, OCTToxConnectionStatus.none)
+        XCTAssertLessThan(try XCTUnwrap(took), 0.2, "the main thread waited for the tox queue")
+        wait(for: [released], timeout: 8)
     }
 }

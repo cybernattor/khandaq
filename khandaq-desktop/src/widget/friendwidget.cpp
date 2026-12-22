@@ -20,19 +20,17 @@
 #include "friendwidget.h"
 
 #include "circlewidget.h"
-#include "friendlistwidget.h"
 #include "groupwidget.h"
 #include "maskablepixmapwidget.h"
 
 #include "src/core/core.h"
 #include "src/friendlist.h"
-#include "src/model/about/aboutfriend.h"
 #include "src/model/chatroom/friendchatroom.h"
 #include "src/model/friend.h"
 #include "src/model/group.h"
+#include "src/model/names/namerules.h"
 #include "src/model/status.h"
 #include "src/persistence/settings.h"
-#include "src/widget/about/aboutfriendform.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/form/chatform.h"
 #include "src/widget/style.h"
@@ -59,15 +57,11 @@
  * When you click should open the chat with friend. Widget has a context menu.
  */
 FriendWidget::FriendWidget(std::shared_ptr<FriendChatroom> chatroom_, bool compact_,
-    Settings& settings_, Style& style_, IMessageBoxManager& messageBoxManager_,
-    Profile& profile_)
+    Settings& settings_, Style& style_)
     : GenericChatroomWidget(compact_, settings_, style_)
     , chatroom{chatroom_}
     , isDefaultAvatar{true}
     , settings{settings_}
-    , style{style_}
-    , messageBoxManager{messageBoxManager_}
-    , profile{profile_}
 {
     avatar->setPixmap(QPixmap(":/img/contact.svg"));
     statusPic.setPixmap(QPixmap(Status::getIconPath(Status::Status::Offline)));
@@ -106,8 +100,15 @@ void FriendWidget::onContextMenuCalled(QContextMenuEvent* event)
     showContextMenu(event->globalPos());
 }
 
-void FriendWidget::showContextMenu(const QPoint& globalPos, const QList<QAction*>& leadingActions)
+void FriendWidget::setInGroup(std::function<bool(const Group& group, const ToxPk& friendPk)> asked)
 {
+    inGroup = std::move(asked);
+}
+
+void FriendWidget::showContextMenu(const QPoint& globalPos, const Air::RowFacts& facts,
+                                   const QMap<Air::RowItem, QAction*>& given)
+{
+    using AirStrings::Text;
     if (!active) {
         setBackgroundRole(QPalette::Highlight);
     }
@@ -115,23 +116,88 @@ void FriendWidget::showContextMenu(const QPoint& globalPos, const QList<QAction*
     installEventFilter(this); // Disable leave event.
 
     QMenu menu;
-
-    if (!leadingActions.isEmpty()) {
-        menu.addActions(leadingActions);
+    // KHANDAQ (parity CNT-12, docs/MESSAGE-MENU.md 5.3): what only a computer has, between Rename
+    // and the items that cannot be taken back.
+    bool ownAdded = false;
+    const auto addOwn = [this, &menu, &ownAdded] {
+        if (ownAdded) {
+            return;
+        }
+        ownAdded = true;
+        auto autoAccept =
+            menu.addAction(tr("Auto accept files from this friend", "context menu entry"));
+        autoAccept->setCheckable(true);
+        autoAccept->setChecked(!chatroom->autoAcceptEnabled());
+        connect(autoAccept, &QAction::triggered, this, &FriendWidget::changeAutoAccept);
+        if (chatroom->possibleToOpenInNewWindow()) {
+            const auto openChatWindow = menu.addAction(tr("Open chat in new window"));
+            connect(openChatWindow, &QAction::triggered, [=]() { emit newWindowOpened(this); });
+        }
+        if (chatroom->canBeRemovedFromWindow()) {
+            const auto removeChatWindow = menu.addAction(tr("Remove chat from this window"));
+            connect(removeChatWindow, &QAction::triggered, this, &FriendWidget::removeChatWindow);
+        }
         menu.addSeparator();
-    }
+    };
 
-    if (chatroom->possibleToOpenInNewWindow()) {
-        const auto openChatWindow = menu.addAction(tr("Open chat in new window"));
-        connect(openChatWindow, &QAction::triggered, [=]() { emit newWindowOpened(this); });
+    for (const Air::RowItem item : Air::rowItems(facts)) {
+        if (Air::rowItemIsLast(item)) {
+            addOwn();
+        }
+        if (QAction* const action = given.value(item, nullptr)) {
+            menu.addAction(action);
+            continue;
+        }
+        switch (item) {
+        case Air::RowItem::Wallpaper: {
+            // KHANDAQ (task 16, stage 3, part 2): the chat opens with its Wallpaper page over it.
+            const auto wallpaper = menu.addAction(AirStrings::text(Text::WallpaperMenu));
+            connect(wallpaper, &QAction::triggered, this,
+                    [this] { emit wallpaperRequested(this); });
+            break;
+        }
+        case Air::RowItem::Info: {
+            // KHANDAQ (task 19A, 03.12.2026): the dossier of the chat, not qTox's window of its
+            // own.
+            const auto details = menu.addAction(AirStrings::text(Text::RowInfo));
+            connect(details, &QAction::triggered, this, [this] { emit detailsRequested(this); });
+            break;
+        }
+        case Air::RowItem::InviteToGroup:
+            addInviteMenu(menu);
+            break;
+        case Air::RowItem::Rename: {
+            const auto setAlias = menu.addAction(AirStrings::text(Text::DossierRename));
+            connect(setAlias, &QAction::triggered, this, &FriendWidget::editAlias);
+            break;
+        }
+        case Air::RowItem::RemoveContact:
+            if (chatroom->friendCanBeRemoved()) {
+                const auto friendPk = chatroom->getFriend()->getPublicKey();
+                const auto removeAction =
+                    menu.addAction(AirStrings::text(AirStrings::Text::ContactRemove));
+                connect(removeAction, &QAction::triggered, this,
+                        [=]() { emit removeFriend(friendPk); }, Qt::QueuedConnection);
+            }
+            break;
+        default:
+            // The Air list's own (Pin, Mute notifications, the favourite, Select, Delete).
+            break;
+        }
     }
+    addOwn();
 
-    if (chatroom->canBeRemovedFromWindow()) {
-        const auto removeChatWindow = menu.addAction(tr("Remove chat from this window"));
-        connect(removeChatWindow, &QAction::triggered, this, &FriendWidget::removeChatWindow);
+    menu.exec(globalPos);
+
+    removeEventFilter(this);
+
+    if (!active) {
+        setBackgroundRole(QPalette::Window);
     }
+}
 
-    menu.addSeparator();
+void FriendWidget::addInviteMenu(QMenu& menu)
+{
     QMenu* inviteMenu =
         menu.addMenu(tr("Invite to group", "Menu to invite a friend to a groupchat"));
     const auto newGroupAction = inviteMenu->addAction(tr("To new group"));
@@ -139,8 +205,18 @@ void FriendWidget::showContextMenu(const QPoint& globalPos, const QList<QAction*
             [this] { emit newGroupRequested(chatroom->getFriend()->getPublicKey()); });
     inviteMenu->addSeparator();
 
+    const ToxPk contactKey = chatroom->getFriend()->getPublicKey();
     for (const auto& group : chatroom->getGroups()) {
-        const auto groupAction = inviteMenu->addAction(tr("Invite to group '%1'").arg(group.name));
+        // KHANDAQ (29.11.2026, inbox #70): a group the contact is in already cannot be chosen.
+        const bool member = group.group && inGroup && inGroup(*group.group, contactKey);
+        // KHANDAQ (names, 30.11.2026): a menu reads "&" as the mark of a shortcut: doubled, it
+        // is the character.
+        QString groupName = Names::isolate(group.name);
+        groupName.replace(QLatin1Char('&'), QStringLiteral("&&"));
+        const QString item = tr("Invite to group '%1'").arg(groupName);
+        const auto groupAction = inviteMenu->addAction(
+            member ? AirStrings::text(AirStrings::Text::InviteMenuAlreadyMember).arg(item) : item);
+        groupAction->setEnabled(!member);
         // KHANDAQ (0.2.60): offline too, the way New group and the dossier invite (Widget): the
         // invitation went past the queue for the contacts offline, and the menu was disabled then.
         // The menu runs the events, so the group may be gone by the time it is chosen.
@@ -151,59 +227,8 @@ void FriendWidget::showContextMenu(const QPoint& globalPos, const QList<QAction*
             }
         });
     }
-
-    const auto circleId = chatroom->getCircleId();
-    auto circleMenu =
-        menu.addMenu(tr("Move to circle...", "Menu to move a friend into a different circle"));
-
-    const auto newCircleAction = circleMenu->addAction(tr("To new circle"));
-    connect(newCircleAction, &QAction::triggered, this, &FriendWidget::moveToNewCircle);
-
-    if (circleId != -1) {
-        const auto circleName = chatroom->getCircleName();
-        const auto removeCircleAction =
-            circleMenu->addAction(tr("Remove from circle '%1'").arg(circleName));
-        connect(removeCircleAction, &QAction::triggered, this, &FriendWidget::removeFromCircle);
-    }
-
-    circleMenu->addSeparator();
-
-    for (const auto& circle : chatroom->getOtherCircles()) {
-        QAction* action = new QAction(tr("Move to circle \"%1\"").arg(circle.name), circleMenu);
-        connect(action, &QAction::triggered, [=]() { moveToCircle(circle.circleId); });
-        circleMenu->addAction(action);
-    }
-
-    const auto setAlias = menu.addAction(AirStrings::text(AirStrings::Text::DossierRename));
-    connect(setAlias, &QAction::triggered, this, &FriendWidget::editAlias);
-
-    menu.addSeparator();
-    auto autoAccept =
-        menu.addAction(tr("Auto accept files from this friend", "context menu entry"));
-    autoAccept->setCheckable(true);
-    autoAccept->setChecked(!chatroom->autoAcceptEnabled());
-    connect(autoAccept, &QAction::triggered, this, &FriendWidget::changeAutoAccept);
-    menu.addSeparator();
-
-    if (chatroom->friendCanBeRemoved()) {
-        const auto friendPk = chatroom->getFriend()->getPublicKey();
-        const auto removeAction =
-            menu.addAction(tr("Remove friend", "Menu to remove the friend from the friend list"));
-        connect(removeAction, &QAction::triggered, this, [=]() { emit removeFriend(friendPk); },
-                Qt::QueuedConnection);
-    }
-
-    menu.addSeparator();
-    const auto aboutWindow = menu.addAction(tr("Show details"));
-    connect(aboutWindow, &QAction::triggered, this, &FriendWidget::showDetails);
-
-    menu.exec(globalPos);
-
-    removeEventFilter(this);
-
-    if (!active) {
-        setBackgroundRole(QPalette::Window);
-    }
+    // KHANDAQ (task 19A, 03.12.2026): no "Move to circle...": the list shows no circles, so a move
+    // changed nothing anyone sees.
 }
 
 void FriendWidget::editAlias()
@@ -223,84 +248,6 @@ void FriendWidget::removeChatWindow()
     chatroom->removeFriendFromDialogs();
 }
 
-namespace {
-
-std::tuple<CircleWidget*, FriendListWidget*> getCircleAndFriendList(const Friend* frnd,
-    FriendWidget* fw, Settings& settings)
-{
-    const auto pk = frnd->getPublicKey();
-    const auto circleId = settings.getFriendCircleID(pk);
-    auto circleWidget = CircleWidget::getFromID(circleId);
-    auto w = circleWidget ? static_cast<QWidget*>(circleWidget) : static_cast<QWidget*>(fw);
-    auto friendList = qobject_cast<FriendListWidget*>(w->parentWidget());
-    return std::make_tuple(circleWidget, friendList);
-}
-
-} // namespace
-
-void FriendWidget::moveToNewCircle()
-{
-    const auto frnd = chatroom->getFriend();
-    CircleWidget* circleWidget;
-    FriendListWidget* friendList;
-    std::tie(circleWidget, friendList) = getCircleAndFriendList(frnd, this, settings);
-
-    if (circleWidget != nullptr) {
-        circleWidget->updateStatus();
-    }
-
-    if (friendList != nullptr) {
-        friendList->addCircleWidget(this);
-    } else {
-        const auto pk = frnd->getPublicKey();
-        auto& s = settings;
-        auto circleId = s.addCircle();
-        s.setFriendCircleID(pk, circleId);
-    }
-}
-
-void FriendWidget::removeFromCircle()
-{
-    const auto frnd = chatroom->getFriend();
-    CircleWidget* circleWidget;
-    FriendListWidget* friendList;
-    std::tie(circleWidget, friendList) = getCircleAndFriendList(frnd, this, settings);
-
-    if (friendList != nullptr) {
-        friendList->moveWidget(this, frnd->getStatus(), true);
-    } else {
-        const auto pk = frnd->getPublicKey();
-        auto& s = settings;
-        s.setFriendCircleID(pk, -1);
-    }
-
-    if (circleWidget != nullptr) {
-        circleWidget->updateStatus();
-    }
-}
-
-void FriendWidget::moveToCircle(int newCircleId)
-{
-    const auto frnd = chatroom->getFriend();
-    const auto pk = frnd->getPublicKey();
-    const auto oldCircleId = settings.getFriendCircleID(pk);
-    auto& s = settings;
-    auto oldCircleWidget = CircleWidget::getFromID(oldCircleId);
-    auto newCircleWidget = CircleWidget::getFromID(newCircleId);
-
-    if (newCircleWidget) {
-        newCircleWidget->addFriendWidget(this, frnd->getStatus());
-        newCircleWidget->setExpanded(true);
-        s.savePersonal();
-    } else {
-        s.setFriendCircleID(pk, newCircleId);
-    }
-
-    if (oldCircleWidget) {
-        oldCircleWidget->updateStatus();
-    }
-}
-
 void FriendWidget::changeAutoAccept(bool enable)
 {
     if (enable) {
@@ -314,17 +261,6 @@ void FriendWidget::changeAutoAccept(bool enable)
         chatroom->disableAutoAccept();
     }
 }
-void FriendWidget::showDetails()
-{
-    const auto frnd = chatroom->getFriend();
-    const auto iabout = new AboutFriend(frnd, &settings, profile);
-    std::unique_ptr<IAboutFriend> about = std::unique_ptr<IAboutFriend>(iabout);
-    const auto aboutUser = new AboutFriendForm(std::move(about), settings, style,
-        messageBoxManager, this);
-    connect(aboutUser, &AboutFriendForm::histroyRemoved, this, &FriendWidget::friendHistoryRemoved);
-    aboutUser->show();
-}
-
 void FriendWidget::setAsActiveChatroom()
 {
     setActive(true);
@@ -371,9 +307,10 @@ QString FriendWidget::getStatusString() const
     const int status = static_cast<int>(frnd->getStatus());
     const bool event = frnd->getEventFlag();
 
-    // Not kept in a static: the window title says it, and it follows a change of language.
-    const QVector<QString> names = {tr("Online"),  tr("Away"),    tr("Busy"),
-                                    tr("Offline"), tr("Blocked"), tr("Negotiating")};
+    // Not kept in a static: the window title says it, and it follows a change of language. No
+    // friend is ever Blocked (Core gives the other five): its place stays, with no words.
+    const QVector<QString> names = {tr("Online"),  tr("Away"), tr("Busy"),
+                                    tr("Offline"), QString(),  tr("Negotiating")};
 
     return event ? tr("New message") : names.value(status);
 }

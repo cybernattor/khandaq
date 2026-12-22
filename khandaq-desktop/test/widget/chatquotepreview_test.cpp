@@ -18,12 +18,17 @@
 */
 
 #include "src/widget/tool/chatquotepreview.h"
+#include "src/chatlog/content/airlabel.h"
+#include "src/widget/air/aircomposer.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/air/airstyle.h"
 #include "src/widget/air/airtokens.h"
 #include "src/widget/air/airwidgets.h"
+#include "src/widget/tool/chattextedit.h"
+#include "src/widget/translator.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QImage>
 #include <QSignalSpy>
 #include <QVBoxLayout>
@@ -84,8 +89,13 @@ private slots:
     void closeStandsAtTheEndEdge();
     void showsAReplyOnOneLineUnderWhomItAnswers();
     void aReplyToYourOwnSaysYourselfAndSendsYourName();
+    void aReplyThatNamesNobodySaysNoName();
     void aReplyAndAQuoteTakeEachOthersPlace();
     void anEditSaysEditingAndIsNoQuote();
+    void anEditOfAPlaceShowsItByItsName();
+    void aReplyToAFileQuotesItByItsKind();
+    void aQuoteOfAVoiceNoteByItsFileSaysVoiceMessage();
+    void screenshots();
 };
 
 void TestChatQuotePreview::staysHiddenWithoutAQuote()
@@ -225,7 +235,7 @@ void TestChatQuotePreview::showsAReplyOnOneLineUnderWhomItAnswers()
     QVERIFY(column.preview->hasQuote());
     QVERIFY(column.preview->isReply());
     QCOMPARE(changed.count(), 1);
-    QCOMPARE(column.preview->accessibleName(), QStringLiteral("In reply to Yusuf"));
+    QCOMPARE(column.preview->accessibleName(), QStringLiteral("In reply to \u2068Yusuf\u2069"));
     // The words it shows are the quote the header carries: on one line, cut at 200 characters.
     const QString quote = Air::replyQuote(longQuote + QStringLiteral("\n") + longQuote);
     QCOMPARE(column.preview->quoteText(), quote);
@@ -265,6 +275,21 @@ void TestChatQuotePreview::aReplyToYourOwnSaysYourselfAndSendsYourName()
     QCOMPARE(Air::readMessageText(head + QStringLiteral("ok")).replyName, QStringLiteral("Amina"));
 }
 
+/** KHANDAQ (02.12.2026, inbox #115): a head that names nobody has no name to say. */
+void TestChatQuotePreview::aReplyThatNamesNobodySaysNoName()
+{
+    Column column(480);
+    for (const QString& nobody : {QString(), QStringLiteral(" ")}) {
+        column.preview->setReply(replyTo(nobody, QStringLiteral("at five")), nobody);
+        QCOMPARE(column.preview->accessibleName(), QStringLiteral("Reply to a message"));
+        QCOMPARE(column.preview->accessibleDescription(), QStringLiteral("at five"));
+    }
+    Translator::translate(QStringLiteral("ru"));
+    const QString russian = column.preview->accessibleName();
+    Translator::translate(QStringLiteral("en"));
+    QCOMPARE(russian, QStringLiteral("Ответ на сообщение"));
+}
+
 /** One waits at a time: a reply takes the place of a quote, and a quote of a reply. */
 void TestChatQuotePreview::aReplyAndAQuoteTakeEachOthersPlace()
 {
@@ -277,7 +302,7 @@ void TestChatQuotePreview::aReplyAndAQuoteTakeEachOthersPlace()
     // A new reply replaces the one before it.
     column.preview->setReply(replyTo(QStringLiteral("Mariam"), QStringLiteral("after the prayer")),
                              QStringLiteral("Mariam"));
-    QCOMPARE(column.preview->accessibleName(), QStringLiteral("In reply to Mariam"));
+    QCOMPARE(column.preview->accessibleName(), QStringLiteral("In reply to \u2068Mariam\u2069"));
     QCOMPARE(column.preview->reply().authorName, QStringLiteral("Mariam"));
 
     column.preview->setQuoteText(QStringLiteral("Материалы к четвергу"));
@@ -349,6 +374,137 @@ void TestChatQuotePreview::anEditSaysEditingAndIsNoQuote()
     QVERIFY(column.preview->isEdit());
     QVERIFY(column.preview->isVisible());
     QCOMPARE(column.preview->accessibleName(), AirStrings::text(Text::NoteEditing));
+}
+
+/**
+ * KHANDAQ (28.11.2026): words that are a place show in the bar as the transcript shows them, by
+ * the name and the coordinates of the place, never as the words they came as; a screen reader
+ * says the same.
+ */
+void TestChatQuotePreview::anEditOfAPlaceShowsItByItsName()
+{
+    Column column(480);
+    const QString place = QStringLiteral("khandaq-location:39.23726,-123.15003");
+    column.preview->setEdit(place);
+    const QStringList lines = column.preview->shownLines(480);
+    QCOMPARE(lines.size(), 1);
+    QVERIFY2(!lines.first().contains(QStringLiteral("khandaq-location")), qPrintable(lines.first()));
+    QVERIFY(lines.first().contains(QStringLiteral("-123.15003")));
+    QCOMPARE(lines.first(), AirStrings::shownWords(place));
+    QCOMPARE(column.preview->accessibleDescription(), AirStrings::shownWords(place));
+}
+
+/**
+ * KHANDAQ (inbox #84): a reply to a file quotes it as Android does: a voice note, a video or a
+ * photo by its kind, any other file by its name. The bar showed "voice_E4954286.file.m4a".
+ * KHANDAQ (MSG-02): a sound by its kind too.
+ */
+void TestChatQuotePreview::aReplyToAFileQuotesItByItsKind()
+{
+    using AirStrings::Text;
+    const QString voice = AirStrings::text(Text::VoiceNote);
+    QCOMPARE(voice, QStringLiteral("Voice message"));
+    QCOMPARE(AirStrings::quotedFileWords(QStringLiteral("voice_E4954286.file.m4a")), voice);
+    QCOMPARE(AirStrings::quotedFileWords(QStringLiteral("VOICE_E4954286.FILE.M4A")), voice);
+    QCOMPARE(AirStrings::quotedFileWords(QStringLiteral("IMG_0412.jpg")),
+             AirStrings::text(Text::NotifyPhoto));
+    QCOMPARE(AirStrings::quotedFileWords(QStringLiteral("clip.mp4")),
+             AirStrings::text(Text::NotifyVideo));
+    QCOMPARE(AirStrings::quotedFileWords(QStringLiteral("plan.pdf")), QStringLiteral("plan.pdf"));
+    // KHANDAQ (MSG-02, tools/replies `labelsOnTheWire`): audio that is no voice note, and a name that
+    // is nothing but the voice mark, are sounds by their kind, as the phones quote them; they kept
+    // their names.
+    QCOMPARE(AirStrings::quotedFileWords(QStringLiteral("song.m4a")), QStringLiteral("Audio"));
+    QCOMPARE(AirStrings::quotedFileWords(QStringLiteral(".file.m4a")), QStringLiteral("Audio"));
+
+    // The bar shows the words the reply goes out with, and a screen reader says them.
+    Column column(480);
+    column.preview->setReply(
+        replyTo(QStringLiteral("Isa"),
+                AirStrings::quotedFileWords(QStringLiteral("voice_E4954286.file.m4a"))),
+        QStringLiteral("Isa"));
+    QCOMPARE(column.preview->quoteText(), voice);
+    QCOMPARE(column.preview->shownLines(480), QStringList{voice});
+    QCOMPARE(column.preview->accessibleDescription(), voice);
+    QVERIFY(Air::replyHead(column.preview->reply()).contains(QStringLiteral("\nVoice message\n")));
+}
+
+/**
+ * KHANDAQ (inbox #84): iOS and the desktop up to 0.2.93 quote a voice note by the name of its file.
+ * The bar over the field and the quote over the entry say "Voice message" for it; the words of
+ * the head stay as they came. Words that only end like it, or a name that is nothing but the
+ * mark, are shown as they are.
+ */
+void TestChatQuotePreview::aQuoteOfAVoiceNoteByItsFileSaysVoiceMessage()
+{
+    using AirStrings::Text;
+    const QString voice = AirStrings::text(Text::VoiceNote);
+    const QString name = QStringLiteral("voice_E4954286.file.m4a");
+    QCOMPARE(AirStrings::shownQuote(name), voice);
+    QCOMPARE(AirStrings::shownQuote(QStringLiteral(" voice_E4954286.file.m4a ")), voice);
+    QCOMPARE(AirStrings::shownQuote(QStringLiteral(".file.m4a")), QStringLiteral(".file.m4a"));
+    QCOMPARE(AirStrings::shownQuote(QStringLiteral("listen to voice_1.file.m4a")),
+             QStringLiteral("listen to voice_1.file.m4a"));
+    QCOMPARE(AirStrings::shownQuote(QStringLiteral("IMG_0412.jpg")), QStringLiteral("IMG_0412.jpg"));
+    QCOMPARE(AirStrings::shownQuote(QStringLiteral("at five")), QStringLiteral("at five"));
+    // A place still shows its name and coordinates.
+    const QString place = QStringLiteral("khandaq-location:39.23726,-123.15003");
+    QCOMPARE(AirStrings::shownQuote(place), AirStrings::shownWords(place));
+
+    Column column(480);
+    column.preview->setReply(replyTo(QStringLiteral("Isa"), name), QStringLiteral("Isa"));
+    QCOMPARE(column.preview->shownLines(480), QStringList{voice});
+    QCOMPARE(column.preview->accessibleDescription(), voice);
+    QCOMPARE(column.preview->quoteText(), name);
+
+    // The quote over the entry of a reply says it too.
+    const Air::QuotedAuthor isa(Air::QuotedAuthor::Kind::Header, QStringLiteral("Isa"));
+    AirQuote quote(isa, name);
+    quote.setWidth(400);
+    QCOMPARE(quote.getSpokenText(), AirStrings::spokenQuote(isa, voice));
+
+    // Editing words of one's own that happen to be such a name shows them as they are.
+    column.preview->setEdit(name);
+    QCOMPARE(column.preview->shownLines(480), QStringList{name});
+}
+
+/**
+ * KHANDAQ (28.11.2026): the bar over the field while a reply of ours is being edited, with its words
+ * in the field under it and Save for Send (SPEC 28.11, item 1), as the composer holds them; drawn
+ * into the folder KHANDAQ_TRANSCRIPT_SHOTS names, left to right and right to left.
+ */
+void TestChatQuotePreview::screenshots()
+{
+    const QString folder = qEnvironmentVariable("KHANDAQ_TRANSCRIPT_SHOTS");
+    if (folder.isEmpty()) {
+        QSKIP("KHANDAQ_TRANSCRIPT_SHOTS names no folder for the pictures");
+    }
+    QVERIFY(QDir().mkpath(folder));
+    for (const bool rightToLeft : {false, true}) {
+        QWidget host;
+        host.setLayoutDirection(rightToLeft ? Qt::RightToLeft : Qt::LeftToRight);
+        auto* const layout = new QVBoxLayout(&host);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* const field = new ChatTextEdit();
+        field->setFrameStyle(QFrame::NoFrame);
+        auto* const composer = new AirComposer(field, &host);
+        auto* const preview = new ChatQuotePreview(&host);
+        composer->addAbove(preview);
+        layout->addWidget(composer);
+        const QString words = rightToLeft ? QStringLiteral("نلتقي عند البوابة بعد صلاة العصر")
+                                          : QStringLiteral("Six is better, see you at the gate");
+        preview->setEdit(words);
+        field->setPlainText(words);
+        composer->setSaving(true);
+        host.resize(560, host.sizeHint().height());
+        host.show();
+        QTRY_VERIFY(preview->height() > 0);
+        QVERIFY(preview->isEdit());
+        const QString name = QStringLiteral("editing-bar-%1-light.png")
+                                 .arg(rightToLeft ? QStringLiteral("rtl") : QStringLiteral("ltr"));
+        const QString path = QDir(folder).filePath(name);
+        QVERIFY2(host.grab().toImage().save(path), qPrintable(path));
+    }
 }
 
 int main(int argc, char* argv[])

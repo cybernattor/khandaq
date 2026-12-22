@@ -107,6 +107,17 @@ jobs:
       # are edited by scripts no workflow calls. Three retired anchors were still shipping.
       - name: No client may ship a retired DHT anchor
         run: python3 scripts/check-bootstrap-nodes.py
+      # KHANDAQ (network, RU 2026-11): the generator and the gate above have their own tests.
+      - name: The bootstrap list generator and its gate are tested
+        run: python3 -W error scripts/test_bootstrap_nodes.py
+      # KHANDAQ (task 21): the changelog generator refuses a release without its Russian text.
+      - name: The changelog generator and its Russian text are tested
+        run: python3 -W error scripts/test_generate_changelog.py
+      # KHANDAQ (task 25): the site in 32 languages, its generator and every translation.
+      - name: The site's languages are generated and complete
+        run: |
+          python3 scripts/build-site-languages.py --check
+          python3 -W error scripts/test_build_site_languages.py
 
   compose-parses:
     # KHANDAQ (production deploy 2026-08-21): a compose file that docker cannot load is an outage with
@@ -146,6 +157,15 @@ jobs:
       # sequence and checks that the list is made again after signing and held to the bytes.
       - name: The published checksum list must match the signatures the deploy made
         run: python3 scripts/check-deploy-checksums.py
+      # KHANDAQ (SYS-07, 14.12.2026): khandaq.org publishes an APK again (docs/UPDATES.md 12.6). The
+      # deploy may stage only Google Play's own APK of the release: one signer with the Play App Signing
+      # certificate, no debug key, no automatic protection, the release's version. The guard is tried on
+      # real APKs made and signed for the run where the runner has the Android SDK, and says so where not.
+      - name: The site publishes no APK but the release's own, signed by Google Play
+        run: |
+          set -euo pipefail
+          python3 scripts/site_apk.py --self-test
+          python3 scripts/check-site-apk-guard.py
       # KHANDAQ (0.2.66): the desktop app installs what a manifest signed by the release key names.
       # The app must trust that key and no other, agree with the release scripts on what it reads,
       # and every release build must have the update on and the QA mode off. The generator reads each
@@ -157,6 +177,16 @@ jobs:
           python3 scripts/check-desktop-update-key.py --self-test
           python3 scripts/generate-desktop-update-manifest.py --self-test
           python3 scripts/generate-desktop-update-manifest.py --check
+      # KHANDAQ (task 15): the update manifest of every platform (docs/UPDATES.md), which the Android,
+      # iOS and desktop apps read. The generator must refuse whatever an app would not read whole, a
+      # phone build its store does not have and a minimum nobody acknowledged; the policy and the
+      # committed manifest must be ones it takes; the store answers must be read as the stores give them.
+      - name: The update manifest of every platform must be one the apps read whole
+        run: |
+          set -euo pipefail
+          python3 scripts/generate-update-manifest.py --self-test
+          python3 scripts/generate-update-manifest.py --check
+          python3 scripts/update-store-state.py --self-test
 
   website:
     # KHANDAQ (re-audit 2026-08-22, W-01/W-03). The site's security posture used to live in a
@@ -190,18 +220,30 @@ jobs:
           python3 scripts/version-site-assets.py --out "$out"
           node --check "$out/assets/site.js"
           node --check "$out/assets/visit-stats.js"
+          node --check "$out/assets/link.js"
       # KHANDAQ (visit statistics, 2026-11-13): Yandex Metrica and Google Analytics run only after the
       # visitor accepts. Nothing but web/assets/visit-stats.js may load them, every content page must
       # carry it, the privacy policies must let a visitor withdraw, and ad cookie matching stays shut.
       # The loader itself runs under Node against a stand-in page: it must ask before it loads anything.
       - name: Visit statistics must stay behind the visitor's consent
         run: python3 scripts/check-visit-stats.py
+      # KHANDAQ (links, task 11): the invitation page at /<one letter> (docs/LINKS.md section 11).
+      # Its download list must be the home page's, its link.js must answer every vector of
+      # tools/links/link_vectors.json under Node (as written and as published), and the files iOS and
+      # Android read to open khandaq.org links in the app must name the app as the project does
+      # (assetlinks.json: exactly the package and its two certificate fingerprints).
+      - name: The invitation page must keep the link contract
+        run: |
+          set -euo pipefail
+          python3 scripts/generate-link-page.py --check
+          python3 scripts/check-link-page.py
+          python3 scripts/generate-app-links.py --check
       - name: nginx must accept the generated config
         run: |
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq nginx >/dev/null
           sudo mkdir -p /etc/nginx/snippets /var/www/khandaq-site
-          sudo cp infra/nginx/khandaq-security-headers.conf /etc/nginx/snippets/
+          sudo cp infra/nginx/khandaq-security-headers.conf infra/nginx/khandaq-link-security-headers.conf infra/nginx/khandaq-og-security-headers.conf /etc/nginx/snippets/
           # Wrap the locations snippet in a minimal server block so `nginx -t` sees valid context.
           {
             echo 'events {}'
@@ -227,6 +269,53 @@ jobs:
         run: bash design/check.sh
       - name: Desktop token header matches tokens.json
         run: python3 khandaq-desktop/tools/gen-design-tokens.py --check
+      - name: Member count vectors match their reference (docs/MEMBERS.md)
+        run: python3 -I tools/members/build_member_vectors.py --check
+      - name: History for new members vectors match their reference (docs/DESIGN-history-new-members.md)
+        run: python3 -I tools/history/build_new_member_history_vectors.py --check
+      - name: Group photo vectors match their reference (docs/GROUP-PHOTO.md)
+        run: python3 -I tools/groups/build_group_photo_vectors.py --check
+      - name: Unread line vectors match their reference and name tests that exist (design/DESIGN.md)
+        run: python3 -I tools/absence/build_absence_vectors.py --check
+      - name: Chat list badge vectors match their reference and name tests that exist (docs/DESIGN-chatlist-badges.md)
+        run: python3 -I tools/chatlist-badges/build_badge_vectors.py --check
+      - name: Reply vectors match their reference and name tests that exist (design/DESIGN.md)
+        run: python3 -I tools/replies/build_reply_vectors.py --check
+      - name: Forward vectors match their reference and name tests that exist (design/DESIGN.md)
+        run: python3 -I tools/forwards/build_forward_vectors.py --check
+      - name: Vectors of a row nobody confirmed match their reference and the clients' words (DESIGN-ngc-signed-history-sync.md section 13)
+        run: python3 -I tools/relayed-rows/build_relayed_row_vectors.py --check
+      - name: Forward target vectors match their reference and name tests that exist (docs/DESIGN-forward-multi.md)
+        run: python3 -I tools/forward-targets/build_forward_target_vectors.py --check
+      - name: Resume position vectors match their reference and name tests that exist (docs/DESIGN-resume-position.md)
+        run: python3 -I tools/resume-position/build_resume_vectors.py --check
+      - name: Community hint vectors match their reference (docs/COMMUNITY-HINT.md)
+        run: python3 -I tools/community-hint/build_community_hint_vectors.py --check
+      - name: Web address vectors match their reference (docs/LINKS.md section 16)
+        run: python3 -I tools/links/build_url_end_vectors.py --check
+      - name: Text formatting vectors match their reference (docs/TEXT-FORMATTING.md)
+        run: python3 -I tools/text-formatting/build_format_vectors.py --check
+      - name: Update vectors match their reference, and the signature vectors verify (docs/UPDATES.md)
+        run: |
+          set -euo pipefail
+          python3 -I tools/updates/build_update_vectors.py --check
+          python3 -I tools/updates/build_sshsig_vectors.py --check
+      - name: Lock and spaces vectors match their reference (docs/DESIGN-spaces.md section 15)
+        run: python3 -I tools/spaces/build_spaces_vectors.py --check
+      - name: Call on top vectors match their reference and name tests that exist (docs/CALL-ON-TOP.md section 2)
+        run: python3 -I tools/call-on-top/build_call_on_top_vectors.py --check
+      - name: Message menu, attach menu and row menu vectors match their reference (docs/MESSAGE-MENU.md)
+        run: python3 -I tools/message-menu/build_message_menu_vectors.py --check
+      - name: Message time and edit vectors match their reference (docs/MESSAGE-TIME-AND-EDITS.md)
+        run: python3 -I tools/message-time-edit/build_time_edit_vectors.py --check
+      - name: Auto-delete vectors match their reference (docs/AUTO-DELETE.md)
+        run: python3 -I tools/auto-delete/build_auto_delete_vectors.py --check
+      - name: Media metadata vectors match their reference (docs/MEDIA-METADATA.md)
+        run: python3 -I tools/media-metadata/build_media_metadata_vectors.py --check
+      - name: Profile backup vectors match their reference (docs/PROFILE-BACKUP.md)
+        run: python3 -I tools/profile-backup/build_profile_backup_vectors.py --check
+      - name: Backups the clients made read as the reference reads them (docs/PROFILE-BACKUP.md 11)
+        run: python3 -I tools/profile-backup/made_by_clients.py --check
 
   android-unit-tests:
     # KHANDAQ (re-audit 2026-08-22, S-01). The 172 JVM tests existed and ran only on a TAG, inside
@@ -416,6 +505,20 @@ jobs:
       # asserts from the builds users run. One packet from a contact already in a call.
       - name: The audio path must check the payload length before trusting it
         run: python3 scripts/check-audio-length-gate.py
+      # KHANDAQ (calls, 30.11): Android callers heard their own voice. The echo canceller's reference was fed
+      # only for 40 ms player buffers and shared a resampler with the microphone. This builds the real
+      # processing with the vendored WebRTC/RNNoise and measures it on a modelled call.
+      - name: The Android call's sound processing must cancel echo on a modelled call
+        run: python3 scripts/check-android-call-audio.py
+      # KHANDAQ (calls, stage A): the desktop and Android clients share zoff99's toxav, and it threw away what it did
+      # not have to: after a lost audio packet it played one concealed frame and dropped the packet that came next.
+      # Every fix is made in the desktop tree and its amalgamation and, as a patch script, in the Android build of
+      # each ABI; the copies must carry the same text, and each check must catch the mutant made for it.
+      - name: The desktop and Android toxav must carry the same call fixes
+        run: |
+          set -euo pipefail
+          python3 scripts/check-toxav-calls.py
+          python3 scripts/check-toxav-calls.py --self-test
       # KHANDAQ (0.2.57): a group's onion friend walked the DHT toward a random key, so a join by chat
       # id met the members only by chance and never found a lone founder. Every copy of toxcore (and
       # the Android build) must look a group up by its chat id, or the change works on no platform.
@@ -450,6 +553,18 @@ jobs:
           set -euo pipefail
           python3 scripts/check-gc-recv-gap.py
           python3 scripts/check-gc-recv-gap.py --self-test
+      # KHANDAQ (gc held broadcasts, inbox #75 and #78): a private message a member sent around a new handshake
+      # showed as sent and never arrived, and a member that had just joined over a mobile network waited minutes for
+      # its group: toxcore refused a broadcast from a peer not yet confirmed, dropped what a peer had not acknowledged
+      # when it asked for a new handshake, and took late copies of handshake datagrams of the current session for
+      # new ones. Every copy of toxcore (and the Android build, right after the receive gap patch) must keep and
+      # send again what such a peer is sent and leave such late copies alone; each check must catch the mutant made
+      # for it.
+      - name: Every toxcore copy must keep what a group peer is sent around a new handshake
+        run: |
+          set -euo pipefail
+          python3 scripts/check-gc-held-broadcasts.py
+          python3 scripts/check-gc-held-broadcasts.py --self-test
       # KHANDAQ (0.2.60): a phone whose address changed (Wi-Fi to mobile data) got nothing of a group file for a
       # minute: its packets from the new address kept the connection direct, so the sender sent it everything over
       # UDP to the old address until the phone timed it out. Every copy of toxcore (and the Android build) must
@@ -472,6 +587,78 @@ jobs:
           set -euo pipefail
           python3 scripts/check-gc-tcp-relays.py
           python3 scripts/check-gc-tcp-relays.py --self-test
+      # KHANDAQ (wave 2, C2): relays behind a filter that freezes a connection held the 3 onion slots for good.
+      # toxcore found a frozen relay 40 s after its last pong, reconnected it to the same address and handed its slot
+      # back, closed every new relay that came up beside 3 connected ones, and dropped another add of a key it held.
+      # Every copy of toxcore (and the Android build) must count the stalls of each relay over its reconnects and let
+      # the app drop one that stalled twice in 600 s and carries no friend; each check must catch the mutant made for
+      # it.
+      - name: Every toxcore copy must count the stalls of its TCP relays
+        run: |
+          set -euo pipefail
+          python3 scripts/check-tcp-stalls.py
+          python3 scripts/check-tcp-stalls.py --self-test
+      # KHANDAQ (gc deferred invite): a group founder restored from its save stayed connecting for good (60 to 90 s
+      # before 0.2.60) with a member that had just joined, which dropped the founder's invite request. Every copy of
+      # toxcore (and the Android build) must keep such a request until the peer pings or 15 s pass, and send a
+      # restored member's request again after its state; each check must catch the mutant made for it.
+      - name: Every toxcore copy must connect a restored group member with one that has just joined
+        run: |
+          set -euo pipefail
+          python3 scripts/check-gc-deferred-invite.py
+          python3 scripts/check-gc-deferred-invite.py --self-test
+      # KHANDAQ (gc oob handshake): group members that reached each other only through a TCP relay never connected: after
+      # a handshake request sent out of band, the requester numbered its acknowledgement 1, which the peer dropped as a
+      # copy of the request. Every copy of toxcore (and the Android build) must number what goes after such a request
+      # from 2, take an old requester's acknowledgement numbered 1, and keep the saved address of a peer that came back
+      # without one; each check must catch the mutant made for it.
+      - name: Every toxcore copy must connect group members that reach each other only through a TCP relay
+        run: |
+          set -euo pipefail
+          python3 scripts/check-gc-oob-handshake.py
+          python3 scripts/check-gc-oob-handshake.py --self-test
+      # KHANDAQ (PWR-01, what a friend costs at rest): at a slow pace net_crypto acknowledged a text only with its
+      # request of every second, so a text waited up to 1 s for its receipt; and it sent each friend at rest that
+      # request every second. Every copy of toxcore (and the Android build) must acknowledge a lossless packet at a
+      # slow pace in the pass that takes it, and send a quiet friend a request every 3 s; each check must catch the
+      # mutant made for it.
+      - name: Every toxcore copy must acknowledge a text at once and keep a friend at rest quiet
+        run: |
+          set -euo pipefail
+          python3 scripts/check-net-crypto-rest.py
+          python3 scripts/check-net-crypto-rest.py --self-test
+      # KHANDAQ (feature parity, 01.12.2026): the matrix of features must say for every platform what it has, and why
+      # or what comes next where something is missing.
+      - name: The feature matrix must be whole
+        run: |
+          set -euo pipefail
+          python3 scripts/check-parity.py
+          python3 scripts/check-parity.py --self-test
+      # KHANDAQ (22.12.2026): 17 pictures of the iOS tests had a colon in their names, and a clone of the repository
+      # did not check out on Windows. No tracked path may hold a name Windows refuses or differ from another only by
+      # case, and each case the check knows must be caught on a spoiled copy of the paths.
+      - name: Every tracked path must check out on Windows
+        run: |
+          set -euo pipefail
+          python3 scripts/check-windows-paths.py
+          python3 scripts/check-windows-paths.py --self-test
+      # KHANDAQ (task 25, 07.12.2026): every language of the site, whole in every client (docs/APP-LANGUAGES.md). The
+      # table is a warning until the translations land; then --warn comes off. The gate fails already: a language a
+      # client offers (tools/app-languages/offered.json) must be whole there. The checker's own cases must pass.
+      - name: The apps speak every language of the site (warning until the translations land)
+        run: |
+          set -euo pipefail
+          python3 tools/app-languages/check_app_languages.py --warn
+          python3 -W error tools/app-languages/check_app_languages.py --self-test
+      # KHANDAQ (GPL source, 01.12.2026): the archive of the desktop's source listed what to take by hand and forgot
+      # folders the build reads (audio, util, test, res.qrc, resources): it did not configure. It is the tree without
+      # named exclusions now; all that CMake, the build scripts and the tests read must be in it, no program may be,
+      # and each mutant made for the check must be caught.
+      - name: The source archive of the desktop must hold all that its build reads
+        run: |
+          set -euo pipefail
+          python3 scripts/check-release-source.py
+          python3 scripts/check-release-source.py --self-test
       # KHANDAQ (0.2.59): a desktop that joined a group by its key stayed out of it while a friend inside sent it
       # an invite every 30 s: the desktop copy of toxcore dropped the invite as "already added". Android and iOS
       # carried the fix; every copy of toxcore (and the Android build) must let a friend's invite finish a join
@@ -487,6 +674,37 @@ jobs:
       # handed it out. Same name was both source and destination of the export copy.
       - name: A peer-supplied filename must never steer a read or write path
         run: python3 scripts/check-incoming-filename-sanitizer.py
+      # KHANDAQ (docs/NAMES.md §6.1, §12.4): a name a peer chose was shown on Android as toxcore gave it (an RLO
+      # turned the line around, a zero-width character made two people look alike), and Html.fromHtml still took
+      # text built at runtime. Every UI read of a raw name must go through a reader that cleans it, no view that
+      # shows a name may make links of it, and Html.fromHtml takes constants only; each check must catch the
+      # mutant made for it.
+      - name: Names on Android must reach the screen cleaned and as plain text
+        run: |
+          set -euo pipefail
+          python3 scripts/check-names-android.py
+          python3 scripts/check-names-android.py --self-test
+      # KHANDAQ (names, 30.11.2026, docs/NAMES.md §12.4): a name is chosen by whoever sends it. On the
+      # desktop a label left on Qt::AutoText, a raw tooltip or an unescaped template drew it as markup
+      # (pictures from file: URLs, links), raw reads showed bidi overrides and invisible characters,
+      # a zero byte cut the name short, and an own name was sent as typed. The desktop must read
+      # every name cleaned, show it as text, check an own name before it goes out, and keep its copy
+      # of the name tables; each check must catch the mutant made for it.
+      - name: The desktop must show names as text, cleaned, and send only names the rules take
+        run: |
+          set -euo pipefail
+          python3 scripts/check-names-desktop.py
+          python3 scripts/check-names-desktop.py --self-test
+      # KHANDAQ (names, 07.12.2026, docs/NAMES.md §12.4): iOS keeps names raw in Realm and toxcore and shows them
+      # through NameDisplay. A screen that reads a raw name field, text read as HTML or Markdown, or a choke point
+      # of objcTox that goes (the lossy decoder, the boundary cut of a history name, the members list's name of a
+      # history entry) shows a name as it came. This gate was run by hand only, and its anchor of the history text
+      # went stale for three days unseen; its self-test feeds that anchor each shape of the store it guards.
+      - name: Names on iOS must reach the screen cleaned, through the choke points of objcTox
+        run: |
+          set -euo pipefail
+          python3 scripts/check-names-ios.py
+          python3 scripts/check-names-ios.py --self-test
       # KHANDAQ (2026-08-23, CodeQL triage): PRAGMA key escaped the passphrase and PRAGMA rekey did
       # not, so a password containing a quote rekeyed the database to a truncated value while the app
       # kept opening it with the escaped one — the database stops opening with the password just set.
@@ -525,6 +743,12 @@ jobs:
       # like a device that has not registered.
       - name: iOS push capabilities must stay in the Keychain
         run: python3 scripts/check-ios-capability-storage.py
+      # KHANDAQ (NOT-03, NET-02; docs/WAKE.md 5.6): a Debug build may send the calls to the push relay to a relay of a
+      # walk and trust its CA (KHANDAQ_QA_WAKE_RELAY, KHANDAQ_QA_WAKE_ANCHORS); a release build must never read them.
+      - name: The QA hooks of the iOS app are read in Debug builds only
+        run: |
+          python3 scripts/check-ios-qa-hooks.py --self-test
+          python3 scripts/check-ios-qa-hooks.py
       # KHANDAQ (internal audit 2026-08-22): the share extension writes to an App Group that no
       # entitlements file declares, so it fails on every device, silently. The gap is owner-blocked
       # (the group must exist in the portal first) and recorded with an expiry; a NEW one fails here.
@@ -540,6 +764,24 @@ jobs:
       # in place by something. This compiles the real function out of the shipped .m and attacks it.
       - name: iOS video-RTP reassembly must refuse the F-01 overflow
         run: python3 scripts/check-ios-rtp-reassembly.py
+      # KHANDAQ (calls, 30.11): the same vendored toxav's audio jitter buffer took a late packet for one far
+      # ahead and threw away everything it held, and did the same at each wrap of the 16-bit sequence. This
+      # compiles the real jitter buffer out of the shipped .m and plays late, wrapped and restarted streams.
+      - name: iOS audio jitter buffer must drop a late packet alone and survive the wrap
+        run: python3 scripts/check-ios-audio-jitter-buffer.py
+      # KHANDAQ (calls, 30.11): the same toxav, its real sources linked against libopus: a lost audio frame is
+      # decoded from the FEC copy the next packet carries, and that packet is played after it.
+      - name: iOS toxav media path must use what the packets carry
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libopus-dev libvpx-dev pkg-config >/dev/null
+          python3 scripts/check-ios-toxav-media.py
+      # KHANDAQ (calls, docs/DESIGN-call-quality.md, section 5): libopus 1.3.1 as the clients build it, each client's
+      # encoder settings on lost packets: CBR streams keep one packet size (AU3), 20 ms frames lose less speech than
+      # 40 ms (AU1), and whether expecting 10 % loss in zoff's toxav would pay (AU2, reported, not enforced).
+      - name: The Opus bench must agree with the call settings
+        run: python3 scripts/check-call-opus.py
+      - name: iOS toxav must not pass a pointer of one type where another is taken
+        run: python3 scripts/check-ios-toxav-pointer-types.py
       # KHANDAQ (RR2-12, 2026-08-23): the case list above pins defects somebody already understood.
       # This drives the same real function with sequences nobody wrote down, under ASan+UBSan. It
       # finds both memory defects the 2026-08-23 review found by hand — verified by restoring the

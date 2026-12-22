@@ -18,12 +18,17 @@
 */
 
 #include "profileinfo.h"
+
+#include "src/persistence/locklevel.h"
 #include "src/core/core.h"
+#include "src/model/air/airmediaclean.h"
 #include "src/model/air/airyou.h"
 #include "src/nexus.h"
 #include "src/persistence/credentialstore.h"
 #include "src/persistence/profile.h"
+#include "src/persistence/profilebackupexport.h"
 #include "src/persistence/settings.h"
+#include "src/persistence/spaces.h"
 #include "src/model/toxclientstandards.h"
 
 #include <QApplication>
@@ -47,7 +52,10 @@ QByteArray picToPng(const QImage& pic)
     buffer.open(QIODevice::WriteOnly);
     pic.save(&buffer, "PNG");
     buffer.close();
-    return bytes;
+    // KHANDAQ (MED-25, docs/MEDIA-METADATA.md section 4): Qt keeps the text of the picture read (a PNG's tEXt and
+    // iTXt, XMP with a place among them; a JPEG's comments) and writes it again; an avatar goes to every friend.
+    QByteArray clean;
+    return Air::MediaClean::strip(bytes, &clean) ? clean : QByteArray();
 }
 /**
  * @brief Remove characters not supported for profile name from string.
@@ -121,6 +129,10 @@ ProfileInfo::ProfileInfo(Core* core_, Profile* profile_, Settings& settings_, Ne
  */
 bool ProfileInfo::setPassword(const QString& password)
 {
+    // KHANDAQ (task 18, D6): at level 2 the password is sealed under the lock as it is; it changes once that is off.
+    if (passwordLocked()) {
+        return false;
+    }
     const ToxEncrypt* const before = profile->getPasskey();
     QString errorMsg = profile->setPassword(password);
     // The profile file takes the new password even when the history cannot (Profile::setPassword
@@ -137,10 +149,19 @@ bool ProfileInfo::setPassword(const QString& password)
  */
 bool ProfileInfo::deletePassword()
 {
+    if (passwordLocked()) {
+        return false;
+    }
     QString errorMsg = profile->setPassword("");
     // The profile file is saved without encryption whatever the history does: no password to keep.
     storePassword(QString());
     return errorMsg.isEmpty();
+}
+
+/** KHANDAQ (task 18, D6): whether the profile is at level 2, its password under the lock (LockLevel). */
+bool ProfileInfo::passwordLocked() const
+{
+    return LockLevel::isOn(settings.getPaths().getSettingsDirPath(), profile->getName());
 }
 
 /**
@@ -316,6 +337,18 @@ IProfileInfo::SaveResult ProfileInfo::exportProfile(const QString& path) const
     return SaveResult::OK;
 }
 
+bool ProfileInfo::backupSnapshot(ProfileBackup::Snapshot* snapshot)
+{
+    // KHANDAQ (PRF-02, docs/PROFILE-BACKUP.md 7.1): the main space only; a second space is no profile of the
+    // computer's to export.
+    if (!profile || Spaces::isSpaceName(profile->getName())) {
+        return false;
+    }
+    *snapshot = ProfileBackup::gather(*profile, settings, settings.getAirLocalStore(),
+                                      QStringLiteral(GIT_DESCRIBE));
+    return true;
+}
+
 /**
  * @brief Remove profile.
  *
@@ -348,7 +381,8 @@ void ProfileInfo::logout()
  */
 void ProfileInfo::logoutToImport(const QString& path)
 {
-    nexus.setPendingImport(path);
+    nexus.setPendingImport(path, profile ? profile->getName() : QString(),
+                           core ? core->getSelfPublicKey().toString() : QString());
     logout();
 }
 
@@ -420,6 +454,12 @@ IProfileInfo::SetAvatarResult ProfileInfo::readAvatar(const QString& path, QByte
         return SetAvatarResult::CanNotOpen;
     }
     return createAvatarFromFile(file, avatar);
+}
+
+IProfileInfo::SetAvatarResult ProfileInfo::readAvatarData(const QByteArray& data, QByteArray& avatar)
+{
+    const SetAvatarResult made = byteArrayToPng(data, avatar);
+    return made == SetAvatarResult::OK ? scalePngToAvatar(avatar) : made;
 }
 
 /**

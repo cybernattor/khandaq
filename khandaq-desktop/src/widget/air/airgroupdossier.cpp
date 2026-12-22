@@ -23,9 +23,13 @@
 #include "src/model/air/airconversation.h"
 #include "src/model/air/airmodel.h"
 #include "src/model/air/airyou.h"
+#include "src/model/names/namerules.h"
+#include "src/widget/air/airattachmentspanel.h"
 #include "src/widget/air/airchatparts.h"
 #include "src/widget/air/airgroupviews.h"
+#include "src/widget/air/airmutemenu.h"
 #include "src/widget/air/airnewcontact.h"
+#include "src/widget/air/airownname.h"
 #include "src/widget/air/airoverlay.h"
 #include "src/widget/air/airstrings.h"
 #include "src/widget/air/airstyle.h"
@@ -41,10 +45,12 @@
 #include <QLabel>
 #include <QLocale>
 #include <QMenu>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QStyle>
 #include <QTextEdit>
 
-#include <limits>
+#include <algorithm>
 
 using AirStrings::Text;
 using AirTokens::Color;
@@ -80,16 +86,27 @@ void alignToStart(QWidget* page, Qt::LayoutDirection direction)
     }
 }
 
-/** Hours and minutes in the Latin digits of the Plex type, with the day when it is not today. */
+/**
+ * Hours and minutes with the day when it is not today, in the words and the digits of the app's
+ * language.
+ */
 QString lineTime(qint64 date)
 {
     const QDateTime time = QDateTime::fromMSecsSinceEpoch(date).toLocalTime();
-    const QString clock = QLocale::c().toString(time.time(), QStringLiteral("H:mm"));
+    const QLocale locale = Translator::locale();
+    const QString clock =
+        AirStrings::localDigits(QLocale::c().toString(time.time(), QStringLiteral("H:mm")), locale);
     const QDate today = QDate::currentDate();
     if (time.date() == today) {
         return clock;
     }
-    return AirStrings::dayMarkText(time.date(), today, QLocale()) + QLatin1Char(' ') + clock;
+    return AirStrings::dayMarkText(time.date(), today, locale) + QLatin1Char(' ') + clock;
+}
+
+/** Who a member is from one list of the members to the next: their key, or their peer number. */
+QString memberIdentity(const Air::GroupMember& member)
+{
+    return member.publicKey.isEmpty() ? QStringLiteral("#%1").arg(member.peerId) : member.publicKey;
 }
 } // namespace
 
@@ -120,6 +137,15 @@ AirGroupDossier::AirGroupDossier(QWidget* parent)
     top->addWidget(renameButton, 0, Qt::AlignTop);
     sections->addLayout(top);
 
+    // KHANDAQ (task 32, docs/COMMUNITY-HINT.md section 2): Khandaq Community says what it is, why the
+    // person is in it and what they can do, under its name and across both columns.
+    QVBoxLayout* const about = section(sections, &communityTitle);
+    communityWords = makeLabel(TextRole::Body, Color::Ink2, pageWidget);
+    communityWords->setObjectName(QStringLiteral("groupCommunityHint"));
+    about->addWidget(communityWords);
+    communityTitle->hide();
+    communityWords->hide();
+
     columns = new QBoxLayout(QBoxLayout::LeftToRight);
     columns->setSpacing(Space::s32);
     auto* const left = new QVBoxLayout();
@@ -146,6 +172,8 @@ AirGroupDossier::AirGroupDossier(QWidget* parent)
 
     // Who gets a message now, or the members: by role, online first.
     body = section(left, &membersTitle);
+    // KHANDAQ (inbox #105): of an open group it is a sentence with a number.
+    membersTitle->setWordWrap(true);
     membersNote = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
     body->addWidget(membersNote);
     search = new AirTextField(AirTextField::Kind::Line, pageWidget);
@@ -210,28 +238,63 @@ AirGroupDossier::AirGroupDossier(QWidget* parent)
     privacyText = makeLabel(TextRole::Body, Color::Ink, pageWidget);
     privacyText->setObjectName(QStringLiteral("groupPrivacy"));
     body->addWidget(privacyText);
-    // The founder's switch stands in place of the words: on while the group is open.
-    auto* const privacyRow = new QHBoxLayout();
-    privacySwitchLabel = makeLabel(TextRole::Body, Color::Ink, pageWidget);
-    privacySwitch = new AirSwitch(pageWidget);
+    // The founder's switch stands in place of the words: on while the group is open. KHANDAQ
+    // (parity GRP-05): a widget of its own, hidden whole for everyone else. Hidden one by one in a
+    // bare layout, its parts left that layout empty but stretching sideways with no width to give;
+    // Qt 5 then took the section as no wider than its longest word, the column asked its height at
+    // that width, and squeezed the key and the settings under it to make room.
+    privacyRow = new QWidget(pageWidget);
+    auto* const privacyRowLayout = new QHBoxLayout(privacyRow);
+    privacyRowLayout->setContentsMargins(0, 0, 0, 0);
+    privacyRowLayout->setSpacing(Space::s6);
+    privacySwitchLabel = makeLabel(TextRole::Body, Color::Ink, privacyRow);
+    privacySwitch = new AirSwitch(privacyRow);
     privacySwitch->setObjectName(QStringLiteral("groupPrivacySwitch"));
-    privacyRow->addWidget(privacySwitchLabel, 1);
-    privacyRow->addWidget(privacySwitch);
-    body->addLayout(privacyRow);
+    privacyRowLayout->addWidget(privacySwitchLabel, 1);
+    privacyRowLayout->addWidget(privacySwitch);
+    body->addWidget(privacyRow);
     privacyNote = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
+    privacyNote->setObjectName(QStringLiteral("groupPrivacyNote"));
     body->addWidget(privacyNote);
 
-    // Notifications.
+    // KHANDAQ (parity GRP-05): what else the founder changes, and the members see.
+    setup = new AirGroupSetup(pageWidget);
+    right->addWidget(setup);
+
+    // Notifications. KHANDAQ (10.12.2026, docs/SOUNDS.md rule 11): Mute notifications opens the
+    // menu of the list and of the bell, with its times and the group's sound, as the contact's
+    // dossier and the phones' do, in place of a switch that could only mute for good; the line
+    // under it says how things stand ("Muted until 18:30").
     body = section(right, &notifyTitle);
-    auto* const muteRow = new QHBoxLayout();
-    muteLabel = makeLabel(TextRole::Body, Color::Ink, pageWidget, false);
-    muteSwitch = new AirSwitch(pageWidget);
-    muteSwitch->setObjectName(QStringLiteral("groupMute"));
-    muteRow->addWidget(muteLabel, 1);
-    muteRow->addWidget(muteSwitch);
-    body->addLayout(muteRow);
+    muteButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    muteButton->setObjectName(QStringLiteral("groupNotifications"));
+    body->addWidget(muteButton, 0, Qt::AlignLeading);
     mutedNote = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
+    mutedNote->setObjectName(QStringLiteral("groupNotificationsState"));
     body->addWidget(mutedNote);
+
+    // KHANDAQ (task 16, stage 3, part 2): Wallpaper, a section after Notifications: its button says
+    // the group's own wallpaper, or Same as all chats, and opens the group's Wallpaper page.
+    body = section(right, &wallpaperTitle);
+    wallpaperButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    wallpaperButton->setObjectName(QStringLiteral("groupWallpaper"));
+    body->addWidget(wallpaperButton, 0, Qt::AlignLeading);
+
+    // KHANDAQ (parity GRP-06): the history on this device, as on Android and iOS. KHANDAQ (parity
+    // MSG-14, 02.12.2026): its files first, as the iOS row "Files" opens them.
+    body = section(right, &historyTitle);
+    filesButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    filesButton->setObjectName(QStringLiteral("groupFiles"));
+    body->addWidget(filesButton, 0, Qt::AlignLeading);
+    attachmentsPanel = new AirAttachmentsPanel(this);
+    systemButton = new AirButton(AirButton::Kind::Plain, pageWidget);
+    systemButton->setObjectName(QStringLiteral("groupRemoveSystem"));
+    body->addWidget(systemButton, 0, Qt::AlignLeading);
+    clearButton = new AirButton(AirButton::Kind::Danger, pageWidget);
+    clearButton->setObjectName(QStringLiteral("groupClearHistory"));
+    body->addWidget(clearButton, 0, Qt::AlignLeading);
+    historyNote = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
+    body->addWidget(historyNote);
     right->addStretch();
 
     // Leave the group, with what follows from it.
@@ -250,6 +313,20 @@ AirGroupDossier::AirGroupDossier(QWidget* parent)
         emit renameRequested();
     });
     connect(selfNameField, &AirTextField::changed, this, &AirGroupDossier::keepSelfNameWithin);
+    // KHANDAQ (names, 30.11.2026, NAMES.md §3.3): the error of the name under the field as it is
+    // typed; an emptied field takes the name back, so it is no error.
+    selfNameCheck = new AirNameCheck([this] { return selfNameField->text(); },
+                                     [this](const Names::Verdict& verdict) {
+                                         const bool wrong = !verdict.valid
+                                                            && !selfNameField->text().trimmed().isEmpty();
+                                         showSelfNameError(wrong ? Names::errorText(verdict)
+                                                                 : QString());
+                                     },
+                                     this);
+    connect(selfNameField, &AirTextField::changed, this, [this] {
+        selfNameFixOffered = false;
+        selfNameCheck->typed();
+    });
     connect(selfNameField, &AirTextField::submitted, this, &AirGroupDossier::commitSelfName);
     selfNameField->edit()->installEventFilter(this);
     connect(search, &AirTextField::changed, this, [this] {
@@ -257,17 +334,17 @@ AirGroupDossier::AirGroupDossier(QWidget* parent)
         refreshMembers();
     });
     connect(copyButton, &AirButton::clicked, this, [this] {
-        if (info.privacy != Air::GroupPrivacy::Open) {
+        if (!info.privacyKnown || info.privacy != Air::GroupPrivacy::Open) {
             return;
         }
         QApplication::clipboard()->setText(info.groupKey);
         AirToast::post(this, AirStrings::text(Text::GroupKeyCopied));
     });
     connect(qrButton, &AirButton::clicked, this, [this] {
-        if (info.privacy != Air::GroupPrivacy::Open) {
+        if (!info.privacyKnown || info.privacy != Air::GroupPrivacy::Open) {
             return;
         }
-        showAirQr(this, AirStrings::text(Text::GroupQrHeading).arg(info.name),
+        showAirQr(this, AirStrings::text(Text::GroupQrHeading).arg(Names::isolate(info.name)),
                   QStringLiteral("khandaq:group:") + info.groupKey,
                   AirStrings::text(Text::GroupQrSubtitle));
     });
@@ -306,21 +383,62 @@ AirGroupDossier::AirGroupDossier(QWidget* parent)
                            AirStrings::text(Text::GroupOpenVerb), AirDialog::Verb::Ink,
                            [this] { emit privacyChangeRequested(Air::GroupPrivacy::Open); });
     });
-    connect(muteSwitch, &AirSwitch::toggled, this, [this](bool muted) {
-        info.muted = muted;
-        mutedNote->setText(AirStrings::text(muted ? Text::GroupMutedNote : Text::GroupUnmutedNote));
-        emit muteChanged(muted);
+    connect(setup, &AirGroupSetup::voiceChangeRequested, this,
+            &AirGroupDossier::voiceChangeRequested);
+    connect(setup, &AirGroupSetup::topicLockChangeRequested, this,
+            &AirGroupDossier::topicLockChangeRequested);
+    connect(setup, &AirGroupSetup::passwordChangeRequested, this,
+            &AirGroupDossier::passwordChangeRequested);
+    connect(setup, &AirGroupSetup::peerLimitChangeRequested, this,
+            &AirGroupDossier::peerLimitChangeRequested);
+    connect(setup, &AirGroupSetup::newMemberHistoryChosen, this,
+            &AirGroupDossier::newMemberHistoryChosen);
+    connect(setup, &AirGroupSetup::autoDeleteMenuRequested, this, &AirGroupDossier::autoDeleteMenuRequested);
+    connect(setup, &AirGroupSetup::passwordAsked, this, [this] {
+        close();
+        emit passwordAsked();
+    });
+    connect(muteButton, &AirButton::clicked, this, [this] {
+        emit notificationsMenuRequested(muteButton->mapToGlobal(QPoint(0, muteButton->height())));
+    });
+    muteEnds.setSingleShot(true);
+    connect(&muteEnds, &QTimer::timeout, this, &AirGroupDossier::showMuteState);
+    connect(filesButton, &AirButton::clicked, attachmentsPanel, &AirAttachmentsPanel::openOnFiles);
+    connect(attachmentsPanel, &AirAttachmentsPanel::fileOpenRequested, this,
+            &AirGroupDossier::fileOpenRequested);
+    connect(systemButton, &AirButton::clicked, this, [this] {
+        AirDialog::confirm(this, AirStrings::text(Text::GroupRemoveSystemTitle),
+                           AirStrings::text(Text::GroupRemoveSystemMessage),
+                           AirStrings::text(Text::GroupRemoveSystemAction), AirDialog::Verb::Danger,
+                           [this] { emit removeSystemMessagesRequested(); });
+    });
+    connect(wallpaperButton, &AirButton::clicked, this, [this] {
+        close();
+        emit wallpaperRequested();
+    });
+    connect(clearButton, &AirButton::clicked, this, [this] {
+        AirDialog::confirm(this, AirStrings::text(Text::GroupClearHistoryTitle),
+                           AirStrings::text(Text::GroupClearHistoryMessage),
+                           AirStrings::text(Text::GroupClearHistory), AirDialog::Verb::Danger,
+                           [this] {
+                               close();
+                               emit clearHistoryRequested();
+                           });
     });
     connect(leaveButton, &AirButton::clicked, this, [this] {
+        // KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rule 2): a group we left offers Delete.
+        if (info.left) {
+            askDelete(this, info.name, [this] {
+                close();
+                emit deleteRequested();
+            });
+            return;
+        }
         // The key lets nobody back into a group by invitation only.
-        const bool open = info.privacy == Air::GroupPrivacy::Open;
-        AirDialog::confirm(this, AirStrings::text(Text::GroupLeaveTitle).arg(info.name),
-                           AirStrings::text(open ? Text::GroupLeaveMessage
-                                                 : Text::GroupLeavePrivateMessage),
-                           AirStrings::text(Text::GroupLeaveVerb), AirDialog::Verb::Danger, [this] {
-                               close();
-                               emit leaveRequested();
-                           });
+        askLeave(this, info.name, info.privacy == Air::GroupPrivacy::Open, [this](bool keepHistory) {
+            close();
+            emit leaveRequested(keepHistory);
+        });
     });
 
     connect(&AirStyle::instance(), &AirStyle::changed, this, &AirGroupDossier::restyle);
@@ -332,6 +450,31 @@ AirGroupDossier::AirGroupDossier(QWidget* parent)
 AirGroupDossier::~AirGroupDossier()
 {
     Translator::unregister(this);
+}
+
+AirDialog* AirGroupDossier::askLeave(QWidget* anchor, const QString& name, bool open,
+                                     std::function<void(bool keepHistory)> onLeave)
+{
+    // Danger: the focus starts on Cancel, which Enter and Esc choose. Stacked, the verb stands on top
+    // and Cancel last, in the order of the phones.
+    AirDialog* const dialog = AirDialog::confirm(
+        anchor, AirStrings::text(Text::GroupLeaveTitle).arg(Names::isolate(name)),
+        AirStrings::text(open ? Text::GroupLeaveMessage : Text::GroupLeavePrivateMessage),
+        AirStrings::text(Text::GroupLeaveKeep), AirDialog::Verb::Danger,
+        [onLeave] { onLeave(true); });
+    if (dialog) {
+        dialog->addChoice(AirStrings::text(Text::GroupLeaveDelete), [onLeave] { onLeave(false); },
+                          true);
+    }
+    return dialog;
+}
+
+AirDialog* AirGroupDossier::askDelete(QWidget* anchor, const QString& name,
+                                      std::function<void()> onDelete)
+{
+    return AirDialog::confirm(anchor, AirStrings::text(Text::GroupDeleteTitle).arg(Names::isolate(name)),
+                              AirStrings::text(Text::GroupDeleteMessage), AirStrings::text(Text::Delete),
+                              AirDialog::Verb::Danger, std::move(onDelete));
 }
 
 QVBoxLayout* AirGroupDossier::section(QBoxLayout* column, QLabel** title)
@@ -352,6 +495,11 @@ const AirGroupInfo& AirGroupDossier::groupInfo() const
     return info;
 }
 
+AirAttachmentsPanel* AirGroupDossier::attachments() const
+{
+    return attachmentsPanel;
+}
+
 void AirGroupDossier::setInfo(const AirGroupInfo& info_)
 {
     info = info_;
@@ -363,37 +511,83 @@ void AirGroupDossier::setInfo(const AirGroupInfo& info_)
     // KHANDAQ (inbox #13, 27.11): nor does a group whose topic your role may not set: toxcore
     // refuses the rename.
     const QByteArray chatId = QByteArray::fromHex(info.groupKey.toLatin1());
-    renameButton->setVisible(!Air::Community::isCommunity(chatId)
+    // KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 8, rule 2): of a group we left, its name, its key
+    // and the members this device saw last, with Delete; nothing a member does.
+    const bool left = info.left;
+    renameButton->setVisible(!left && !Air::Community::isCommunity(chatId)
                              && Air::canRenameGroup(info.selfRole, info.topicLocked));
-    countsLabel->setText(AirStrings::groupHeaderText(info.reach));
+    if (left) {
+        countsLabel->setText(AirStrings::text(Text::GroupLeftBar));
+    } else {
+        countsLabel->setText(Air::nodeOnline(info.network) ? AirStrings::groupHeaderText(info.reach)
+                                                           : AirStrings::networkTitle(info.network));
+    }
+    // KHANDAQ (task 32): while we are in it, whether the card of its chat was dismissed or not.
+    const bool community =
+        Air::Community::hintOf(Air::Community::explainsItself(chatId), !left, true).section;
+    communityTitle->setVisible(community);
+    communityWords->setVisible(community);
+    for (QWidget* const part :
+         {static_cast<QWidget*>(selfNameTitle), static_cast<QWidget*>(selfNameField),
+          static_cast<QWidget*>(selfNameNote), static_cast<QWidget*>(roleTitle),
+          static_cast<QWidget*>(roleText), static_cast<QWidget*>(privacyTitle),
+          static_cast<QWidget*>(notifyTitle), static_cast<QWidget*>(muteButton),
+          static_cast<QWidget*>(mutedNote), static_cast<QWidget*>(wallpaperTitle),
+          static_cast<QWidget*>(wallpaperButton), static_cast<QWidget*>(inviteButton),
+          static_cast<QWidget*>(setup), static_cast<QWidget*>(leaveNote)}) {
+        part->setVisible(!left);
+    }
+    if (left) {
+        inviteBox->hide();
+    }
     // What is typed stays while the field is being edited, as on the You page.
     if (!selfNameField->edit()->hasFocus()) {
         revertSelfName();
     }
-    roleText->setText(AirStrings::groupRoleExplanation(info.selfRole));
+    roleText->setText(AirStrings::groupRoleExplanation(info.selfRole, info.voice));
     // A group by invitation only is joined by invitation, not with its key: the key is neither
-    // shown nor copied nor shared as a QR code; Invite stays.
-    const bool open = info.privacy == Air::GroupPrivacy::Open;
+    // shown nor copied nor shared as a QR code; Invite stays. KHANDAQ (GRP-10): nor while the
+    // privacy is not known yet (the group never synced here), as rule 38 takes a privacy it
+    // cannot read for not public.
+    const bool known = info.privacyKnown;
+    const bool open = known && info.privacy == Air::GroupPrivacy::Open;
     keyText->setText(open ? Air::keyLines(info.groupKey) : QString());
     keyText->setAccessibleName(AirStrings::text(Text::GroupKey));
     keyText->setAccessibleDescription(
         open ? Air::keyGroups(info.groupKey).join(QLatin1Char(' ')) : QString());
     keyText->setVisible(open);
     copyButton->setVisible(open);
-    qrButton->setVisible(open);
-    keyHidden->setVisible(!open);
+    qrButton->setVisible(open && !left);
+    keyHidden->setVisible(known && !open);
     // The founder alone may change who can join (toxcore refuses anyone else): a switch for the
     // founder, the words for everyone else.
     const bool founder = info.selfRole == Air::GroupRole::Founder;
-    privacyText->setText(AirStrings::groupPrivacyText(info.privacy));
-    privacyText->setVisible(!founder);
-    privacySwitchLabel->setVisible(founder);
-    privacySwitch->setVisible(founder);
+    privacyText->setText(known ? AirStrings::groupPrivacyText(info.privacy)
+                               : AirStrings::text(Text::NetworkTitleConnecting));
+    privacyText->setVisible(!left && (!founder || !known));
+    privacyRow->setVisible(!left && founder && known);
     privacySwitch->setChecked(open);
     privacyNote->setText(AirStrings::groupPrivacyNote(info.privacy));
-    const QSignalBlocker blocker(muteSwitch);
-    muteSwitch->setChecked(info.muted);
-    mutedNote->setText(AirStrings::text(info.muted ? Text::GroupMutedNote : Text::GroupUnmutedNote));
+    privacyNote->setVisible(!left && known);
+    leaveButton->setText(AirStrings::text(left ? Text::Delete : Text::GroupLeave));
+    info.setup.founder = founder;
+    info.setup.voice = info.voice;
+    info.setup.topicLocked = info.topicLocked;
+    info.setup.community = Air::Community::isCommunity(chatId);
+    // KHANDAQ (inbox #137, 04.12.2026): what the control of the history for new members needs.
+    info.setup.groupChatId = chatId;
+    info.setup.privacy = info.privacy;
+    setup->setInfo(info.setup);
+    systemButton->setText(
+        AirStrings::text(Text::GroupRemoveSystem).arg(AirStrings::appNumber(info.systemMessages)));
+    systemButton->setVisible(info.systemMessages > 0);
+    showMuteState();
+    // None given: the group has no wallpaper of its own. A screen reader hears Wallpaper, then its value.
+    const QString wallpaper =
+        info.wallpaper.isEmpty() ? AirStrings::text(Text::WallpaperSameAsAll) : info.wallpaper;
+    wallpaperButton->setText(wallpaper);
+    wallpaperButton->setAccessibleName(AirStrings::text(Text::WallpaperMenu));
+    wallpaperButton->setAccessibleDescription(wallpaper);
     refreshMembers();
     if (inviteBox->isVisible()) {
         refreshInvite();
@@ -408,8 +602,12 @@ void AirGroupDossier::retranslate()
     selfNameField->setPlaceholder(AirStrings::text(Text::YouNamePlaceholder));
     selfNameField->edit()->setAccessibleName(AirStrings::text(Text::GroupSelfName));
     selfNameField->edit()->setAccessibleDescription(AirStrings::text(Text::GroupSelfNameNote));
-    selfNameNote->setText(AirStrings::text(Text::GroupSelfNameNote));
+    selfNameNote->setText(selfNameError.isEmpty() ? AirStrings::text(Text::GroupSelfNameNote)
+                                                  : selfNameError);
     roleTitle->setText(AirStrings::text(Text::GroupYourRole));
+    communityTitle->setText(AirStrings::text(Text::CommunityHintTitle));
+    communityWords->setText(
+        AirStrings::text(Text::CommunityHintInfo).arg(Names::isolate(QString::fromLatin1(Air::Community::name))));
     search->setPlaceholder(AirStrings::text(Text::GroupSearchMembers));
     search->edit()->setAccessibleName(AirStrings::text(Text::GroupSearchMembers));
     keyTitle->setText(AirStrings::text(Text::GroupKey));
@@ -423,12 +621,25 @@ void AirGroupDossier::retranslate()
     inviteNote->setText(AirStrings::text(Text::InviteOnlineNote));
     cancelInvites->setText(AirStrings::text(Text::Cancel));
     notifyTitle->setText(AirStrings::text(Text::DossierNotificationsTitle));
-    muteLabel->setText(AirStrings::text(Text::DossierMute));
-    muteSwitch->setAccessibleName(muteLabel->text());
-    leaveButton->setText(AirStrings::text(Text::GroupLeave));
+    wallpaperTitle->setText(AirStrings::text(Text::WallpaperMenu));
+    historyTitle->setText(AirStrings::text(Text::GroupHistory));
+    filesButton->setText(AirStrings::text(Text::DossierFilesTitle));
+    clearButton->setText(AirStrings::text(Text::GroupClearHistory));
+    historyNote->setText(AirStrings::text(Text::GroupHistoryNote));
+    muteButton->setText(AirStrings::text(Text::MuteNotifications));
+    showMuteState();
+    leaveButton->setText(AirStrings::text(info.left ? Text::Delete : Text::GroupLeave));
     leaveNote->setText(AirStrings::text(Text::GroupLeaveNote));
     alignToStart(page(), layoutDirection());
-    // The member rows say their role and presence in the interface's words: made afresh.
+    // The member rows say their role and presence in the interface's words.
+    for (AirMemberRow* const row : membersHolder->findChildren<AirMemberRow*>()) {
+        row->retranslate();
+    }
+    if (oldTitle) {
+        oldTitle->setText(AirStrings::text(Text::GroupMembersOld));
+        oldTitle->setAlignment(
+            QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter));
+    }
     shownMembers.clear();
     setInfo(info);
 }
@@ -450,8 +661,11 @@ void AirGroupDossier::restyle()
         {selfNameNote, TextRole::Caption, Color::Ink2},
         {roleTitle, TextRole::Label, Color::Ink3},
         {roleText, TextRole::Body, Color::Ink2},
+        {communityTitle, TextRole::Label, Color::Ink3},
+        {communityWords, TextRole::Body, Color::Ink2},
         {membersTitle, TextRole::Label, Color::Ink3},
         {membersNote, TextRole::Caption, Color::Ink2},
+        {oldTitle, TextRole::Label, Color::Ink3},
         {keyTitle, TextRole::Label, Color::Ink3},
         {keyText, TextRole::Mono, Color::Ink},
         {keyHidden, TextRole::Body, Color::Ink2},
@@ -462,68 +676,245 @@ void AirGroupDossier::restyle()
         {inviteNote, TextRole::Caption, Color::Ink2},
         {inviteWhy, TextRole::Caption, Color::Ink3},
         {notifyTitle, TextRole::Label, Color::Ink3},
-        {muteLabel, TextRole::Body, Color::Ink},
+        {wallpaperTitle, TextRole::Label, Color::Ink3},
         {mutedNote, TextRole::Caption, Color::Ink2},
+        {historyTitle, TextRole::Label, Color::Ink3},
+        {historyNote, TextRole::Caption, Color::Ink2},
         {leaveNote, TextRole::Caption, Color::Ink2},
     };
     for (const auto& text : texts) {
+        if (!text.label) {
+            // The heading of the old members, with none of them shown.
+            continue;
+        }
         text.label->setFont(air().font(text.role));
         AirPaint::textColor(text.label, air().color(text.color));
     }
+    if (!selfNameError.isEmpty()) {
+        AirPaint::textColor(selfNameNote, air().color(Color::Danger));
+    }
     update();
+}
+
+
+void AirGroupDossier::showMuteState()
+{
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    mutedNote->setText(
+        AirMuteMenu::stateText(info.mutedUntil, info.chatSound, now, Translator::locale()));
+    muteEnds.stop();
+    const qint64 ends = AirMuteMenu::stateChangesAt(info.mutedUntil, now);
+    if (ends > 0) {
+        // QTimer counts in int milliseconds: an end further off is looked at again after a day.
+        muteEnds.start(static_cast<int>(std::min<qint64>((ends - now) * 1000 + 50, 24LL * 3600 * 1000)));
+    }
 }
 
 void AirGroupDossier::refreshMembers()
 {
     const Air::ComposeRight right = Air::composeRight(info.selfRole, info.voice);
-    const bool writes = right == Air::ComposeRight::Write;
-    membersTitle->setText(AirStrings::text(writes ? Text::GroupWhoGetsNow : Text::GroupMembers));
-    search->setVisible(info.members.size() >= Air::groupSearchFrom);
+    // KHANDAQ (GRP-19): nothing goes to a group we left, and nothing of its members' presence is known.
+    const bool writes = !info.left && right == Air::ComposeRight::Write;
+    // KHANDAQ (UX-1, 03.12.2026): nobody gets a message now while our own node is not online: it
+    // waits on this computer, as the line under the field says.
+    const bool presence = !info.left && Air::nodeOnline(info.network);
+    membersTitle->setText(
+        AirStrings::groupMembersTitle(info.reach, info.members.size(), writes && presence));
+    // KHANDAQ (inbox #55, parity with iOS 29.11): the search comes from 20 members on and stays
+    // while the dossier is open: a member who goes takes it away neither before a search nor from
+    // under one, whose query went on filtering the list with no field to clear it. A search not
+    // offered filters nothing.
+    searchKept = info.members.size() >= Air::groupSearchFrom || (isOpen() && searchKept);
+    search->setVisible(searchKept);
+    if (!searchKept && !query.isEmpty()) {
+        query.clear();
+        search->setText(QString());
+    }
     const QVector<Air::GroupMember> shown = Air::filteredRoster(info.members, query);
 
     QString note;
-    if (shown.isEmpty()) {
+    // KHANDAQ (GRP-19): a group we left may know nobody: a search found nobody only when there is one.
+    if (shown.isEmpty() && !(info.left && info.members.isEmpty())) {
         note = AirStrings::text(Text::GroupNobodyFound);
     } else if (writes) {
-        note = info.reach.connected && info.reach.recipients() > 0
-                   ? AirStrings::text(Text::GroupWhoGetsNowNote)
-                         .arg(info.reach.online)
-                         .arg(info.reach.recipients())
-                   : AirStrings::groupHintText(Air::GroupHint::make(info.reach), info.reach);
+        note = presence ? AirStrings::groupMembersNote(info.reach)
+                        : AirStrings::groupHintText(Air::GroupHint::make(info.reach, info.network));
     }
     membersNote->setText(note);
     membersNote->setVisible(!note.isEmpty());
 
-    if (shown == shownMembers) {
+    if (shown == shownMembers && presence == shownPresence && info.left == shownLeft) {
+        // The same members: only a photo may have come or gone.
+        showMemberPhotos();
         return;
     }
+    // KHANDAQ (inbox #52, parity with iOS 29.11): every few seconds in a big group, and a member
+    // who came or went above the screen moved the rows on it by a row.
+    const ListPlace place = listPlace(shown);
     shownMembers = shown;
-    QWidget* const focused = membersHolder->focusWidget();
-    const quint32 focusedPeer = focused && focused->parentWidget() == membersHolder
-                                    ? static_cast<AirMemberRow*>(focused)->member().peerId
-                                    : std::numeric_limits<quint32>::max();
-    while (QLayoutItem* item = membersList->takeAt(0)) {
-        delete item->widget();
-        delete item;
+    shownPresence = presence;
+    shownLeft = info.left;
+    // KHANDAQ (task 19A, 03.12.2026): each member keeps their row, by their key (the members
+    // toxcore does not list now share one peer number): one who comes online changes their own
+    // row and moves it, not every row of the list. Rows were all made again, 629 of 1000 for one
+    // member. The focus stays on its row, with the member.
+    QHash<QString, AirMemberRow*> kept;
+    QList<QWidget*> before;
+    for (int index = 0; index < membersList->count(); ++index) {
+        QWidget* const widget = membersList->itemAt(index)->widget();
+        before.append(widget);
+        if (auto* const row = qobject_cast<AirMemberRow*>(widget)) {
+            kept.insert(memberIdentity(row->member()), row);
+        }
     }
+    QList<QWidget*> after;
+    QList<QWidget*> made;
+    bool oldShown = false;
     for (const Air::GroupMember& member : shown) {
-        auto* const row = new AirMemberRow(member, membersHolder);
-        if (!member.isSelf) {
+        if (member.old && !oldShown) {
+            // KHANDAQ (inbox #105): the old ones stand at the end of the list (sortedRoster).
+            oldShown = true;
+            if (!oldTitle) {
+                oldTitle = makeLabel(TextRole::Label, Color::Ink3, membersHolder, false);
+                oldTitle->setObjectName(QStringLiteral("groupMembersOld"));
+                oldTitle->setText(AirStrings::text(Text::GroupMembersOld));
+                oldTitle->setAlignment(
+                    QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter));
+                oldTitle->setContentsMargins(0, Space::s12, 0, Space::s4);
+                made.append(oldTitle);
+            }
+            after.append(oldTitle);
+        }
+        AirMemberRow* row = kept.take(memberIdentity(member));
+        if (row) {
+            row->setMember(member, presence);
+        } else {
+            row = new AirMemberRow(member, presence, membersHolder);
+            // KHANDAQ (GRP-19, section 7, rule 1): every row of a group we left opens nothing.
             connect(row, &AirMemberRow::clicked, this, [this, row] {
+                if (row->member().isSelf) {
+                    return;
+                }
                 // Under the row, from its start edge.
                 const QPoint start = layoutDirection() == Qt::RightToLeft ? row->rect().bottomRight()
                                                                           : row->rect().bottomLeft();
                 showMemberMenu(row->member(), row->mapToGlobal(start), info);
             });
+            made.append(row);
         }
-        membersList->addWidget(row);
-        if (member.peerId == focusedPeer && !member.isSelf) {
-            row->setFocus(Qt::OtherFocusReason);
+        row->setInert(info.left);
+        after.append(row);
+    }
+    const bool moved = after != before;
+    if (moved) {
+        while (QLayoutItem* item = membersList->takeAt(0)) {
+            // The widget stays: a row kept, or one gone below.
+            delete item;
+        }
+        for (QWidget* const widget : after) {
+            membersList->addWidget(widget);
         }
     }
-    // Tab reaches the members where they stand, before the key and Leave.
-    AirFocus::inPlace(membersHolder);
+    // The members no longer shown, and the heading of the old ones without any.
+    qDeleteAll(kept);
+    if (!oldShown && oldTitle) {
+        delete oldTitle;
+        oldTitle = nullptr;
+    }
+    for (QWidget* const widget : made) {
+        // Now, not once the event loop comes to it: keepListPlace lays the rows out at once.
+        widget->show();
+    }
+    showMemberPhotos();
+    if (moved) {
+        // Tab reaches the members where they stand, before the key and Leave.
+        QList<QWidget*> stops;
+        for (QWidget* const widget : after) {
+            if (widget->focusPolicy() & Qt::TabFocus) {
+                stops.append(widget);
+            }
+        }
+        AirFocus::inPlace(membersHolder, stops);
+    }
     membersHolder->setVisible(!shown.isEmpty());
+    keepListPlace(place);
+}
+
+void AirGroupDossier::showMemberPhotos()
+{
+    for (int index = 0; index < membersList->count(); ++index) {
+        QLayoutItem* const item = membersList->itemAt(index);
+        if (auto* const row = qobject_cast<AirMemberRow*>(item ? item->widget() : nullptr)) {
+            row->setPhoto(info.memberPhotos.value(row->member().publicKey));
+        }
+    }
+}
+
+AirGroupDossier::ListPlace AirGroupDossier::listPlace(const QVector<Air::GroupMember>& next) const
+{
+    ListPlace place;
+    const QWidget* const screen = pageScroller()->viewport();
+    if (!isVisible() || !membersHolder->isVisible() || membersList->count() == 0) {
+        return place;
+    }
+    const auto topOf = [screen](const QWidget* row) { return row->mapTo(screen, QPoint(0, 0)).y(); };
+    if (topOf(membersList->itemAt(0)->widget()) >= 0) {
+        return place;
+    }
+    QHash<QString, const Air::GroupMember*> after;
+    for (const Air::GroupMember& member : next) {
+        const QString identity = memberIdentity(member);
+        if (!after.contains(identity)) {
+            after.insert(identity, &member);
+        }
+    }
+    for (int i = 0; i < membersList->count(); ++i) {
+        const auto* const row = qobject_cast<const AirMemberRow*>(membersList->itemAt(i)->widget());
+        if (!row) {
+            // The heading of the old members (inbox #105).
+            continue;
+        }
+        const int top = topOf(row);
+        if (top + row->height() <= 0 || top >= screen->height()) {
+            continue;
+        }
+        const Air::GroupMember& member = row->member();
+        const Air::GroupMember* const updated = after.value(memberIdentity(member));
+        if (updated && updated->role == member.role && updated->online == member.online
+            && updated->old == member.old) {
+            place.held = true;
+            place.member = member;
+            place.top = top;
+            break;
+        }
+    }
+    return place;
+}
+
+void AirGroupDossier::keepListPlace(const ListPlace& place)
+{
+    if (!place.held) {
+        return;
+    }
+    QScrollArea* const area = pageScroller();
+    QWidget* const screen = area->viewport();
+    // The layouts take the rows in from the holder up, and the scroll area measures the page and
+    // sets its range: the list is back in its place before the screen is painted.
+    for (QWidget* widget = membersHolder; widget; widget = widget->parentWidget()) {
+        QCoreApplication::sendPostedEvents(widget, QEvent::LayoutRequest);
+        if (widget == screen) {
+            break;
+        }
+    }
+    const QString identity = memberIdentity(place.member);
+    for (int i = 0; i < membersList->count(); ++i) {
+        const auto* const row = qobject_cast<const AirMemberRow*>(membersList->itemAt(i)->widget());
+        if (row && memberIdentity(row->member()) == identity) {
+            QScrollBar* const bar = area->verticalScrollBar();
+            bar->setValue(bar->value() + row->mapTo(screen, QPoint(0, 0)).y() - place.top);
+            return;
+        }
+    }
 }
 
 void AirGroupDossier::refreshInvite()
@@ -540,69 +931,112 @@ void AirGroupDossier::refreshInvite()
 void AirGroupDossier::showMemberMenu(const Air::GroupMember& shown, const QPoint& globalPos,
                                      const AirGroupInfo& groupInfo, bool present)
 {
+    // KHANDAQ (GRP-19, docs/GROUP-SETTINGS.md section 7, rule 1): no row of a group we left opens a menu.
+    if (groupInfo.left) {
+        return;
+    }
     // The menu runs its own loop: the rows and the info may be made afresh meanwhile, so only
     // copies are used after it.
     const Air::GroupMember member = shown;
+    const AirGroupInfo kept = groupInfo;
+    const QVector<Air::MemberItem> items = Air::memberItems(memberFacts(member, kept, present));
+    if (items.isEmpty()) {
+        return;
+    }
     QMenu menu(this);
-    QAction* const write =
-        present ? menu.addAction(AirStrings::text(Text::GroupWritePrivately)) : nullptr;
-    // KHANDAQ (26.11.2026): their key in the group adds nobody: the two of them trade IDs instead.
-    const Air::LocalStore::MemberContact contact = groupInfo.memberContacts.value(member.publicKey);
-    QAction* const addContact = contact.isNull() && present && !member.publicKey.isEmpty()
-                                    ? menu.addAction(AirStrings::text(Text::GroupContactAdd))
-                                    : nullptr;
-    QAction* const openContact =
-        contact.isNull() ? nullptr : menu.addAction(AirStrings::text(Text::GroupContactOpen));
-    QAction* const copy = contact.address.isEmpty()
-                              ? nullptr
-                              : menu.addAction(AirStrings::text(Text::YouCopyId));
-    const bool muted = groupInfo.mutedMembers.contains(member.publicKey);
-    QAction* const mute = member.publicKey.isEmpty()
-                              ? nullptr
-                              : menu.addAction(AirStrings::text(muted ? Text::GroupMemberUnmute
-                                                                      : Text::GroupMemberMute));
-    const bool hidden = groupInfo.hiddenMembers.contains(member.publicKey);
-    QAction* const hide =
-        member.publicKey.isEmpty()
-            ? nullptr
-            : menu.addAction(AirStrings::text(hidden ? Text::GroupMemberShow : Text::GroupMemberHide));
-    // A role is changed and a member removed only while they are in the group.
-    const QVector<Air::MemberAction> actions =
-        present ? Air::memberActions(member.role, groupInfo.selfRole) : QVector<Air::MemberAction>{};
-    QVector<QAction*> roleActions;
-    if (!actions.isEmpty()) {
-        menu.addSeparator();
+    QHash<QAction*, Air::MemberItem> offered;
+    bool apart = false;
+    for (const Air::MemberItem item : items) {
+        Air::MemberAction action = Air::MemberAction::Remove;
+        // What a role may do to another stands apart, Remove last (QMenu draws no item in a colour
+        // of its own: the danger colour is the question's verb).
+        if (Air::memberItemAction(item, &action) && !apart) {
+            menu.addSeparator();
+            apart = true;
+        }
+        offered.insert(menu.addAction(AirStrings::memberItemText(item)), item);
     }
-    for (const Air::MemberAction action : actions) {
-        roleActions.append(menu.addAction(AirStrings::memberActionText(action)));
-    }
-    if (menu.isEmpty()) {
-        return;
-    }
-
     QAction* const chosen = menu.exec(globalPos);
-    if (!chosen) {
+    if (chosen && offered.contains(chosen)) {
+        runMemberItem(member, offered.value(chosen), kept);
+    }
+}
+
+Air::MemberFacts AirGroupDossier::memberFacts(const Air::GroupMember& member,
+                                              const AirGroupInfo& groupInfo, bool present)
+{
+    const Air::LocalStore::MemberContact contact = groupInfo.memberContacts.value(member.publicKey);
+    Air::MemberFacts facts;
+    facts.self = member.isSelf;
+    // KHANDAQ (inbox #50): a member toxcore does not list now is offline, as one gone: nothing
+    // reaches them by a peer number until they reconnect.
+    facts.listed = present && member.listed;
+    facts.key = !member.publicKey.isEmpty();
+    facts.contact = !contact.isNull();
+    facts.id = !contact.address.isEmpty();
+    facts.muted = groupInfo.mutedMembers.contains(member.publicKey);
+    facts.hidden = groupInfo.hiddenMembers.contains(member.publicKey);
+    // The name they gave themselves, not the one this device gives a contact.
+    facts.name = member.handleName.isEmpty() ? member.name : member.handleName;
+    facts.role = member.role;
+    facts.selfRole = groupInfo.selfRole;
+    return facts;
+}
+
+void AirGroupDossier::runMemberItem(const Air::GroupMember& member, Air::MemberItem item,
+                                    const AirGroupInfo& groupInfo)
+{
+    Air::MemberAction action = Air::MemberAction::Remove;
+    if (Air::memberItemAction(item, &action)) {
+        confirm(member, action);
         return;
     }
-    if (write && chosen == write) {
+    const Air::LocalStore::MemberContact contact = groupInfo.memberContacts.value(member.publicKey);
+    switch (item) {
+    case Air::MemberItem::Write:
         emit writePrivatelyRequested(member);
-    } else if (addContact && chosen == addContact) {
-        emit addContactRequested(member);
-    } else if (openContact && chosen == openContact) {
+        break;
+    case Air::MemberItem::Open:
         emit openContactRequested(contact.contactKey);
-    } else if (copy && chosen == copy) {
+        break;
+    case Air::MemberItem::Add:
+        emit addContactRequested(member);
+        break;
+    case Air::MemberItem::CopyId:
         QApplication::clipboard()->setText(contact.address);
         AirToast::post(this, AirStrings::text(Text::YouIdCopied));
-    } else if (mute && chosen == mute) {
-        emit memberMuteRequested(member, !muted);
-    } else if (hide && chosen == hide) {
-        emit memberHideRequested(member, !hidden);
-    } else {
-        const int index = roleActions.indexOf(chosen);
-        if (index >= 0) {
-            confirm(member, actions.at(index));
-        }
+        break;
+    case Air::MemberItem::Mute:
+    case Air::MemberItem::Unmute:
+        emit memberMuteRequested(member, item == Air::MemberItem::Mute);
+        break;
+    case Air::MemberItem::Hide:
+    case Air::MemberItem::Show:
+        emit memberHideRequested(member, item == Air::MemberItem::Hide);
+        break;
+    case Air::MemberItem::Details:
+        emit memberPageRequested(member);
+        break;
+    case Air::MemberItem::BotInfo:
+        showBotInfo(member);
+        break;
+    case Air::MemberItem::MakeModerator:
+    case Air::MemberItem::MakeMember:
+    case Air::MemberItem::MakeObserver:
+    case Air::MemberItem::Remove:
+        break;
     }
+}
+
+void AirGroupDossier::showBotInfo(const Air::GroupMember& member)
+{
+    const QString key = member.publicKey;
+    AirDialog::confirm(this, AirStrings::text(Text::GroupMemberBotTitle),
+                       AirStrings::text(Text::GroupMemberBotBody).arg(key),
+                       AirStrings::text(Text::DossierCopyKey), AirDialog::Verb::Ink, [this, key] {
+                           QApplication::clipboard()->setText(key);
+                           AirToast::post(this, AirStrings::text(Text::DossierKeyCopied));
+                       });
 }
 
 void AirGroupDossier::confirm(const Air::GroupMember& member, Air::MemberAction action)
@@ -630,6 +1064,10 @@ void AirGroupDossier::arrange(int width)
 void AirGroupDossier::aboutToFold()
 {
     inviteBox->hide();
+    setup->revert();
+    // KHANDAQ (inbox #55, parity with iOS 29.11): the next opening offers the search, or not, by
+    // the members the group has then.
+    searchKept = false;
 }
 
 bool AirGroupDossier::eventFilter(QObject* watched, QEvent* event)
@@ -637,7 +1075,9 @@ bool AirGroupDossier::eventFilter(QObject* watched, QEvent* event)
     if (selfNameField && watched == selfNameField->edit()) {
         if (event->type() == QEvent::FocusOut) {
             // Editing ends when the focus goes elsewhere, not while the field's own menu is open.
-            if (static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason) {
+            // KHANDAQ (names, 30.11.2026): a name Fix offered is saved by Enter only (NAMES.md §3.5).
+            if (static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason
+                && !selfNameFixOffered) {
                 commitSelfName();
             }
         } else if (event->type() == QEvent::KeyPress
@@ -672,10 +1112,20 @@ void AirGroupDossier::commitSelfName()
         revertSelfName();
         return;
     }
+    // KHANDAQ (names, 30.11.2026, NAMES.md §3.3): a name the rules refuse is not asked for; the
+    // field keeps what was typed, with the error under it.
+    const Names::Verdict verdict = selfNameCheck->now();
+    if (!verdict.valid) {
+        return;
+    }
+    if (verdict.normalized == info.selfName) {
+        revertSelfName();
+        return;
+    }
     // The field holds the name the group has while the request goes, so that a notice taking the
     // focus asks nothing twice; then it shows the one setInfo brought.
     revertSelfName();
-    emit selfNameRequested(typed);
+    emit selfNameRequested(verdict.normalized);
     revertSelfName();
 }
 
@@ -685,6 +1135,32 @@ void AirGroupDossier::revertSelfName()
         selfNameField->setText(info.selfName);
     }
     typedSelfName = info.selfName;
+    selfNameFixOffered = false;
+    // The name the group has may be one from before the name rules: its error says so.
+    if (selfNameCheck) {
+        selfNameCheck->now();
+    }
+}
+
+void AirGroupDossier::offerSelfNameFix()
+{
+    const QString suggestion = Names::sanitizeIncomingName(info.selfName);
+    selfNameField->setText(suggestion);
+    typedSelfName = suggestion;
+    selfNameFixOffered = true;
+    selfNameCheck->stop();
+    showSelfNameError(
+        Names::errorText(Names::validateOwnName(suggestion.isEmpty() ? suggestion : info.selfName)));
+    selfNameField->edit()->setFocus();
+    selfNameField->edit()->moveCursor(QTextCursor::End);
+}
+
+void AirGroupDossier::showSelfNameError(const QString& error)
+{
+    selfNameError = error;
+    selfNameNote->setText(error.isEmpty() ? AirStrings::text(Text::GroupSelfNameNote) : error);
+    AirPaint::textColor(selfNameNote, air().color(error.isEmpty() ? Color::Ink2 : Color::Danger));
+    selfNameField->setInvalid(!error.isEmpty());
 }
 
 // ---- AirPrivateThread ----
@@ -738,10 +1214,12 @@ AirPrivateThread::AirPrivateThread(QWidget* parent)
     keyBox->setContentsMargins(0, Space::s12, 0, 0);
     keyBox->setSpacing(Space::s4);
     keyTitle = makeLabel(TextRole::Label, Color::Ink3, pageWidget);
+    keyTitle->setObjectName(QStringLiteral("groupPrivateKeyTitle"));
     keyText = makeLabel(TextRole::Mono, Color::Ink, pageWidget);
     keyText->setTextInteractionFlags(Qt::TextSelectableByMouse);
     keyText->setObjectName(QStringLiteral("groupPrivateKey"));
     keyNote = makeLabel(TextRole::Caption, Color::Ink2, pageWidget);
+    keyNote->setObjectName(QStringLiteral("groupPrivateKeyNote"));
     keyBox->addWidget(keyTitle);
     keyBox->addWidget(keyText);
     keyBox->addWidget(keyNote);
@@ -803,6 +1281,7 @@ void AirPrivateThread::showMember(const QString& name_, const QString& peerKey_)
         field->setText(QString());
         errorLabel->hide();
         contact = false;
+        showKeyBox();
     }
     keyText->setText(Air::keyLines(key));
     retranslate();
@@ -816,6 +1295,15 @@ void AirPrivateThread::setContact(bool contact_)
     contact = contact_;
     contactButton->setText(AirStrings::text(contact ? Text::GroupContactOpen : Text::GroupContactAdd));
     contactButton->updateGeometry();
+    showKeyBox();
+}
+
+void AirPrivateThread::showKeyBox()
+{
+    keyTitle->setVisible(!contact);
+    keyText->setVisible(!contact);
+    keyNote->setVisible(!contact);
+    copyKeyButton->setVisible(!contact);
 }
 
 QString AirPrivateThread::peerKey() const
@@ -887,8 +1375,8 @@ void AirPrivateThread::aboutToFold()
 
 void AirPrivateThread::retranslate()
 {
-    titleLabel->setText(AirStrings::text(Text::PrivateTitle).arg(name));
-    noteLabel->setText(AirStrings::text(Text::PrivateNote).arg(name));
+    titleLabel->setText(AirStrings::text(Text::PrivateTitle).arg(Names::isolate(name)));
+    noteLabel->setText(AirStrings::text(Text::PrivateNote).arg(Names::isolate(name)));
     emptyLabel->setText(AirStrings::text(Text::PrivateEmpty));
     field->setPlaceholder(AirStrings::text(Text::GroupWritePrivately));
     field->edit()->setAccessibleName(AirStrings::text(Text::GroupWritePrivately));
@@ -947,6 +1435,16 @@ void AirPrivateThread::rebuildLines()
         time->setText(lineTime(line.date));
         head->addWidget(author);
         head->addWidget(time);
+        QString state;
+        if (line.waiting) {
+            // KHANDAQ (UX-1, 03.12.2026, #110): it waits on this computer for our own node and the
+            // member, in the words and the colour of a message in transit.
+            QLabel* const transit = makeLabel(TextRole::Caption, Color::Transit, entry, false);
+            transit->setObjectName(QStringLiteral("privateLineTransit"));
+            state = AirStrings::deliveryText(Air::Delivery::Transit);
+            transit->setText(state);
+            head->addWidget(transit);
+        }
         head->addStretch();
         column->addLayout(head);
         QLabel* const words = makeLabel(TextRole::Body, Color::Ink, entry);
@@ -958,8 +1456,13 @@ void AirPrivateThread::rebuildLines()
         words->setLayoutDirection(AirPaint::ownDirection(shown));
         words->setAlignment(QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignTop));
         column->addWidget(words);
+        // KHANDAQ (UX-1): who wrote it, isolated in the words a screen reader says.
         entry->setAccessibleName(
-            AirStrings::text(Text::GroupMemberStatus).arg(author->text(), time->text()));
+            AirStrings::text(Text::GroupMemberStatus)
+                .arg(Names::isolate(author->text()),
+                     state.isEmpty() ? time->text()
+                                     : AirStrings::text(Text::GroupMemberStatus)
+                                           .arg(time->text(), state)));
         entry->setAccessibleDescription(shown);
         linesList->addWidget(entry);
     }
@@ -971,7 +1474,8 @@ void AirPrivateThread::refreshSend()
 {
     const QString text = field->text();
     const int bytes = text.toUtf8().size();
-    const Air::ComposeRoom room = Air::composeRoom(bytes, Air::groupMessageLimitBytes);
+    // KHANDAQ (30.11.2026): a byte less than a group message (Air::groupPrivateMessageLimitBytes).
+    const Air::ComposeRoom room = Air::composeRoom(bytes, Air::groupPrivateMessageLimitBytes);
     counter->setText(room.shown ? AirStrings::groupCounterText(room.left) : QString());
     counter->setVisible(room.shown && writable);
     sendButton->setEnabled(writable && !text.trimmed().isEmpty() && room.left >= 0 && !key.isEmpty());

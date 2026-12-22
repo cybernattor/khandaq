@@ -60,9 +60,12 @@ QColor dark(Color role)
 }
 
 /** The circle of a control, as on the phones. */
-constexpr int circleSide = Space::s64;
+constexpr int stageCircle = Space::s64;
 /** The glyph in the circle: the phones draw 30 pt call glyphs on their 64 pt circle. */
-constexpr int glyphSide = 28;
+constexpr int stageGlyph = 28;
+/** KHANDAQ (CALL-04, 13.12.2026): the circle and the glyph of a control of the small window. */
+constexpr int smallCircle = Size::control;
+constexpr int smallGlyph = 18;
 /** Between the circle and its word. */
 constexpr int wordGap = Space::s8;
 /** The shadow under words over video: its blur and how far it falls. */
@@ -98,6 +101,7 @@ enum class Glyph
 {
     Microphone,
     Speaker,
+    Camera,
     Eye,
     Bubble,
     Expand,
@@ -133,6 +137,8 @@ QByteArray glyphSource(Glyph glyph)
         return spriteGlyph("mic");
     case Glyph::Speaker:
         return drawnGlyph(speakerGlyph);
+    case Glyph::Camera:
+        return spriteGlyph("video");
     case Glyph::Eye:
         return spriteGlyph("eye");
     case Glyph::Bubble:
@@ -276,6 +282,8 @@ QString wordOf(AirCallControl::Kind kind)
         return AirStrings::text(Text::CallMicrophone);
     case AirCallControl::Kind::Sound:
         return AirStrings::text(Text::CallSound);
+    case AirCallControl::Kind::Camera:
+        return AirStrings::text(Text::CallCamera);
     case AirCallControl::Kind::SelfView:
         return AirStrings::text(Text::CallSelfView);
     case AirCallControl::Kind::Messages:
@@ -295,6 +303,8 @@ Glyph glyphOf(AirCallControl::Kind kind, bool engaged)
         return Glyph::Microphone;
     case AirCallControl::Kind::Sound:
         return Glyph::Speaker;
+    case AirCallControl::Kind::Camera:
+        return Glyph::Camera;
     case AirCallControl::Kind::SelfView:
         return Glyph::Eye;
     case AirCallControl::Kind::Messages:
@@ -320,12 +330,11 @@ void AirShadowedText::paint(QPainter& painter, const QRect& rect, int flags, con
 {
     const qreal dpr = painter.device()->devicePixelRatioF();
     const QFont font = painter.font();
+    // At once: a "%3" in a name stays in the name, not in the place of the width.
     const QString wanted = QStringLiteral("%1|%2|%3|%4|%5|%6")
-                               .arg(text, font.key())
-                               .arg(rect.width())
-                               .arg(rect.height())
-                               .arg(flags)
-                               .arg(dpr);
+                               .arg(text, font.key(), QString::number(rect.width()),
+                                    QString::number(rect.height()), QString::number(flags),
+                                    QString::number(dpr));
     if (wanted != key) {
         key = wanted;
         QImage image(qCeil((rect.width() + 2 * shadowBlur) * dpr),
@@ -384,7 +393,8 @@ void AirCallControl::setEngaged(bool engaged_)
     engaged = controlKind != Kind::End && engaged_;
     if (isCheckable()) {
         // A screen reader hears checked while what the switch turns is on: the microphone, the
-        // sound, our video and the messages while not engaged, the full screen while engaged.
+        // sound, the camera, our video and the messages while not engaged, the full screen while
+        // engaged.
         setChecked(controlKind == Kind::FullScreen ? engaged : !engaged);
     }
     update();
@@ -408,26 +418,57 @@ bool AirCallControl::hasNotice() const
     return notice;
 }
 
+void AirCallControl::setSmall(bool small_)
+{
+    if (small != small_) {
+        small = small_;
+        updateGeometry();
+        update();
+    }
+}
+
+bool AirCallControl::isSmall() const
+{
+    return small;
+}
+
+int AirCallControl::circleSide() const
+{
+    return small ? smallCircle : stageCircle;
+}
+
+int AirCallControl::glyphSide() const
+{
+    return small ? smallGlyph : stageGlyph;
+}
+
 int AirCallControl::controlHeight()
 {
-    return circleSide + wordGap + air().lineHeight(TextRole::Label);
+    return stageCircle + wordGap + air().lineHeight(TextRole::Label);
 }
 
 QSize AirCallControl::sizeHint() const
 {
+    if (small) {
+        return QSize(smallCircle, smallCircle);
+    }
     return QSize(Air::CallStage::columnWidth(), controlHeight() + AirShadowedText::reach());
 }
 
 QRectF AirCallControl::circleRect() const
 {
-    return QRectF((width() - circleSide) / 2.0, 0, circleSide, circleSide);
+    const int side = circleSide();
+    return QRectF((width() - side) / 2.0, small ? (height() - side) / 2.0 : 0, side, side);
 }
 
 QRect AirCallControl::wordRect() const
 {
+    if (small) {
+        return QRect();
+    }
     // The shadow of the word stays inside the control.
     const int reach = AirShadowedText::reach();
-    return QRect(reach, circleSide + wordGap, qMax(0, width() - 2 * reach),
+    return QRect(reach, stageCircle + wordGap, qMax(0, width() - 2 * reach),
                  air().lineHeight(TextRole::Label));
 }
 
@@ -473,10 +514,11 @@ void AirCallControl::paintEvent(QPaintEvent*)
     painter.drawEllipse(circle);
 
     const bool crossed = engaged && controlKind != Kind::FullScreen;
-    const QPixmap glyph =
-        glyphPixmap(glyphOf(controlKind, engaged), crossed, ink, glyphSide, devicePixelRatioF());
+    const int glyph = glyphSide();
+    const QPixmap drawn =
+        glyphPixmap(glyphOf(controlKind, engaged), crossed, ink, glyph, devicePixelRatioF());
     const QPointF centre = circle.center();
-    painter.drawPixmap(QPointF(centre.x() - glyphSide / 2.0, centre.y() - glyphSide / 2.0), glyph);
+    painter.drawPixmap(QPointF(centre.x() - glyph / 2.0, centre.y() - glyph / 2.0), drawn);
 
     if (notice) {
         // A dot on the rim at the top of the circle, on the side the line ends.
@@ -488,6 +530,13 @@ void AirCallControl::paintEvent(QPaintEvent*)
         painter.drawEllipse(dot, Size::dot / 2.0, Size::dot / 2.0);
     }
 
+    if (small) {
+        // The word is the tooltip and the name a screen reader says; the small window has no room.
+        if (AirPaint::keyboardFocus(this)) {
+            AirPaint::focusRing(painter, circle, Radius::round, dark(Color::Focus));
+        }
+        return;
+    }
     const QRect wordBox = wordRect();
     const QString words = text();
     const qreal basePixels = AirTokens::desktopType[static_cast<int>(TextRole::Label)].pixelSize;
@@ -599,7 +648,7 @@ void AirCallHeader::changeEvent(QEvent* event)
 void AirCallHeader::retranslate()
 {
     linkWords = AirStrings::callLinkText(link);
-    const QStringList said{name, Air::clockText(seconds), linkWords};
+    const QStringList said{name, AirStrings::durationText(seconds), linkWords};
     setAccessibleName(said.join(QStringLiteral(", ")));
     placeMark();
     update();
@@ -624,7 +673,7 @@ void AirCallHeader::paintEvent(QPaintEvent*)
     painter.setFont(air().font(TextRole::Body));
     const QRect timeRect(side, nameRect.y() + nameRect.height() + nameGap, lineWidth,
                          air().lineHeight(TextRole::Body));
-    timeText.paint(painter, timeRect, flags, Air::clockText(seconds), white);
+    timeText.paint(painter, timeRect, flags, AirStrings::durationText(seconds), white);
 
     const QRect chip = chipRect();
     painter.setPen(Qt::NoPen);

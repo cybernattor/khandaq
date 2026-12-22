@@ -6,9 +6,9 @@ import CryptoKit
 import Foundation
 import UIKit
 
-// What the conversation screen remembers that the Tox profile and its history do not: the hours a
-// contact was seen online (the day strip), "mute" and "key verified" from the contact dossier, the
-// messages the network refused and the keys the person blocked. All of it stays on this device and
+// What the conversation screen remembers that the Tox profile and its history do not: "mute" and "key verified"
+// from the contact dossier, when a request came, the messages the network refused and the keys the person blocked.
+// Task 19A: no hours a contact was seen online any more. All of it stays on this device and
 // outside Realm, so the profile, the history and the queue of outgoing messages keep their formats, and
 // nothing of it goes over the wire.
 
@@ -16,6 +16,9 @@ extension Notification.Name {
     static let airLocalStoreDidChange = Notification.Name("KhandaqAirLocalStoreDidChange")
     static let airFailedSendsDidChange = Notification.Name("KhandaqAirFailedSendsDidChange")
     static let airGroupInvitesDidChange = Notification.Name("KhandaqAirGroupInvitesDidChange")
+    /// KHANDAQ (29.11.2026, inbox #70): a contact said which member of a group they are; userInfo "groupKey", the
+    /// group's chat id in upper case.
+    static let airGroupInviteMembersDidChange = Notification.Name("KhandaqAirGroupInviteMembersDidChange")
 }
 
 /// A message the network refused outright (not one waiting for the person: those are in Realm and
@@ -136,27 +139,95 @@ final class AirKeychainSealing: AirSealing {
     }
 }
 
+/// KHANDAQ (task 18, I8; DESIGN-spaces.md 3.1): the second space's sealing: AES-GCM under a key of its SK, held while it
+/// is open; nothing of it in the Keychain.
+final class AirSpaceSealing: AirSealing {
+    private let key: SymmetricKey
+
+    init(key: Data) {
+        self.key = SymmetricKey(data: key)
+    }
+
+    func seal(_ data: Data, keyId: String) -> Data? {
+        return (try? AES.GCM.seal(data, using: key))?.combined
+    }
+
+    func open(_ data: Data, keyId: String) -> AirUnsealed {
+        guard let box = try? AES.GCM.SealedBox(combined: data), let plain = try? AES.GCM.open(box, using: key) else {
+            return .lost
+        }
+        return .opened(plain)
+    }
+}
+
 // MARK: - The store
 
 /// Per-contact marks kept in a small JSON file next to the profile (air-local.json). Contacts are
-/// filed under a hash of their key, hours are the starts of local clock hours in seconds since 1970 and
-/// are kept for seven days. Refused messages (by chat) and blocked keys sit in one sealed part of the
+/// filed under a hash of their key. Refused messages (by chat) and blocked keys sit in one sealed part of the
 /// same file. Used from the main thread only; the file is written in the background.
 final class AirLocalStore {
     static let shared = AirLocalStore()
     static let fileName = "air-local.json"
-    static let keepSeconds: TimeInterval = 7 * 86400
     /// KHANDAQ (0.2.60): thirty days: a contact away for longer is invited again by hand.
     static let outgoingInviteKeepSeconds: TimeInterval = 30 * 86400
     /// The most of our invitations kept; the oldest make room.
     static let outgoingInviteLimit = 256
+    /// KHANDAQ (29.11.2026, inbox #70): the most keys of contacts in groups kept; the oldest make room.
+    static let inviteMemberLimit = 1024
 
     private struct Contact: Codable {
-        var hours: [Int] = []
+        /// The switch "Mute" of version 1 (docs/SOUNDS.md, rule 11): still written, as muted for good.
         var muted: Bool = false
         var verifiedAt: Double?
         /// When the request of a contact made by accepting it came, in seconds since 1970 (askedAt).
         var askedAt: Double?
+
+        private enum CodingKeys: String, CodingKey {
+            case hours
+            case muted
+            case verifiedAt
+            case askedAt
+        }
+
+        init() {
+        }
+
+        /// Task 19A: the hours a contact was seen online (the day strip) are read no more; a file that has them opens,
+        /// and they leave it at the next write.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            muted = try container.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+            verifiedAt = try container.decodeIfPresent(Double.self, forKey: .verifiedAt)
+            askedAt = try container.decodeIfPresent(Double.self, forKey: .askedAt)
+        }
+
+        /// "hours" stays in the file, empty: a version before task 19A needs the key to read a contact, and an app
+        /// put back to it keeps the mutes, the verifications and the requests.
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode([Int](), forKey: .hours)
+            try container.encode(muted, forKey: .muted)
+            try container.encodeIfPresent(verifiedAt, forKey: .verifiedAt)
+            try container.encodeIfPresent(askedAt, forKey: .askedAt)
+        }
+
+        var isEmpty: Bool {
+            return !muted && verifiedAt == nil && askedAt == nil
+        }
+    }
+
+    /// KHANDAQ (mute for a time, 30.11.2026): a chat's notifications on this device (docs/SOUNDS.md, rules 10 and
+    /// 11), filed as contacts are, under the hash of the chat's key (a contact's public key, a group's chat id). Only
+    /// a chat whose marks are not the defaults has a record.
+    private struct ChatMarks: Codable, Equatable {
+        /// Absent: never written by this version, and the old switch says.
+        var mutedUntil: Int64?
+        /// "" (or absent) for Default, a set id, "none" for No sound.
+        var sound: String?
+
+        var isDefault: Bool {
+            return (mutedUntil ?? 0) == 0 && (sound ?? "").isEmpty
+        }
     }
 
     private struct FailedRecord: Codable {
@@ -179,6 +250,14 @@ final class AirLocalStore {
         let date: Double
     }
 
+    /// KHANDAQ (29.11.2026, inbox #70): the key a contact said is theirs in a group (packet 162), and when.
+    private struct InviteMemberRecord: Codable {
+        let friendKey: String
+        let groupKey: String
+        let memberKey: String
+        let date: Double
+    }
+
     /// The sealed part. Blocked keys are upper-case, 64 hex characters, in the order they were blocked.
     private struct Secrets: Codable {
         var failed: [String: [FailedRecord]] = [:]
@@ -186,6 +265,13 @@ final class AirLocalStore {
         var invites: [InviteRecord] = []
         /// KHANDAQ (0.2.60): ours, waiting for their contacts, oldest first.
         var outgoingInvites: [OutgoingInviteRecord] = []
+        /// KHANDAQ (29.11.2026, inbox #70): one per contact and group, oldest first. Sealed: it says which member of a
+        /// group each contact is.
+        var inviteMembers: [InviteMemberRecord] = []
+        /// KHANDAQ (GRP-09): the keys of the members of groups whose messages this device hides, oldest first.
+        var hidden: [String] = []
+        /// KHANDAQ (GRP-09): when each key was last shown again (Unix seconds): what it sent until then is read.
+        var hiddenShownAt: [String: Double] = [:]
 
         init() {
         }
@@ -197,10 +283,14 @@ final class AirLocalStore {
             blocked = try container.decodeIfPresent([String].self, forKey: .blocked) ?? []
             invites = try container.decodeIfPresent([InviteRecord].self, forKey: .invites) ?? []
             outgoingInvites = try container.decodeIfPresent([OutgoingInviteRecord].self, forKey: .outgoingInvites) ?? []
+            inviteMembers = try container.decodeIfPresent([InviteMemberRecord].self, forKey: .inviteMembers) ?? []
+            hidden = try container.decodeIfPresent([String].self, forKey: .hidden) ?? []
+            hiddenShownAt = try container.decodeIfPresent([String: Double].self, forKey: .hiddenShownAt) ?? [:]
         }
 
         var isEmpty: Bool {
-            return failed.isEmpty && blocked.isEmpty && invites.isEmpty && outgoingInvites.isEmpty
+            return failed.isEmpty && blocked.isEmpty && invites.isEmpty && outgoingInvites.isEmpty && inviteMembers.isEmpty
+                && hidden.isEmpty && hiddenShownAt.isEmpty
         }
     }
 
@@ -211,6 +301,8 @@ final class AirLocalStore {
         var left = false
         /// KHANDAQ (0.2.60): KhandaqCommunity.restoreSound is done.
         var soundRestored = false
+        /// KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 7): Got it on the card of the Community.
+        var hintSeen = false
 
         init() {
         }
@@ -222,10 +314,11 @@ final class AirLocalStore {
             autoJoinDone = try container.decodeIfPresent(Bool.self, forKey: .autoJoinDone) ?? false
             left = try container.decodeIfPresent(Bool.self, forKey: .left) ?? false
             soundRestored = try container.decodeIfPresent(Bool.self, forKey: .soundRestored) ?? false
+            hintSeen = try container.decodeIfPresent(Bool.self, forKey: .hintSeen) ?? false
         }
 
         var isEmpty: Bool {
-            return !autoJoinDone && !left && !soundRestored
+            return !autoJoinDone && !left && !soundRestored && !hintSeen
         }
     }
 
@@ -239,28 +332,61 @@ final class AirLocalStore {
         var sealed: String?
         /// Absent in a file of 0.2.56 and older, whose profile then joins Khandaq Community once like a new one.
         var community: CommunityMarks?
+        /// KHANDAQ (mute for a time, 30.11.2026): absent in a file older than the sound sets.
+        var chats: [String: ChatMarks]?
+        /// The old switches were turned into muted_until (convertOldMutes).
+        var mutesConverted: Bool?
+        /// KHANDAQ (task 14, part 2): the BEGINs of v2 that named a notice for old members, hashed, oldest first.
+        var noticeBegins: [String]?
+        /// KHANDAQ (task 14, part 2): the files of ours of v2 whose notice went, by id, hashed, oldest first.
+        var noticesSent: [String]?
+        /// KHANDAQ (decision X-5): the files of Khandaq Community a tap asked for, by message, hashed, oldest first.
+        var communityAsked: [String]?
     }
 
     private var contacts: [String: Contact] = [:]
+    private var chats: [String: ChatMarks] = [:]
+    private var mutesConverted = false
+    /// KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 3): the BEGINs of v2 that named a notice, by
+    /// LargeFileNotices.key, hashed, the newest noticeBeginLimit: a notice history sync brings after a restart is hidden
+    /// too.
+    static let noticeBeginLimit = 512
+    private var noticeBegins: [String] = []
+    /// KHANDAQ (task 14, part 2, docs/LARGE-FILES.md section 3): the files of ours of v2 whose notice for old members
+    /// went, by their id, hashed, the newest noticeBeginLimit: Send again after a restart sends no second one.
+    private var noticesSent: [String] = []
+    /// KHANDAQ (decision X-5, 10.12.2026, docs/LARGE-FILES.md section 2): the files of another member of Khandaq Community
+    /// a tap asked for (Accept, Download again), by the id of their message, hashed, the newest communityAskedLimit, until
+    /// their bytes carry the mark of a file taken (KhandaqCommunityFileKeeper): one is the person's as it comes, also
+    /// after a restart, and never waits for Show.
+    static let communityAskedLimit = 512
+    private var communityAsked: [String] = []
     private var community = CommunityMarks()
     private var secrets = Secrets()
     private var keyId: String?
     /// A sealed part this run could not open (the keychain was locked or the key is gone): written
     /// back unchanged, so a bad moment never destroys what is in it.
     private var unreadableSealed: String?
-    /// When this device saw each contact come online; memory only, a restart starts it again.
-    private var onlineSince: [String: Date] = [:]
+    /// KHANDAQ (29.11.2026, inbox #70): when toxcore last took our invitation of each contact to each group
+    /// ("<contact>|<group>", keys in upper case), at once or once it had waited; memory only: it is about the last two
+    /// minutes.
+    private var invitedAt: [String: Date] = [:]
     private var fileURL: URL?
     private var isDemo = false
-    private let sealing: AirSealing
+    /// KHANDAQ (task 18, I8): the Keychain's in the main space; the second space's own key in it (attach).
+    private var sealing: AirSealing
+    private let keychainSealing: AirSealing
     private let writeQueue = DispatchQueue(label: "khandaq.air.local-store", qos: .utility)
 
     init(sealing: AirSealing = AirKeychainSealing()) {
         self.sealing = sealing
+        self.keychainSealing = sealing
     }
 
-    /// Reads the marks of the profile in `directory`; a different profile drops what was in memory.
-    func attach(directory: URL) {
+    /// Reads the marks of the profile in `directory`; a different profile drops what was in memory. KHANDAQ (task 18,
+    /// I8; DESIGN-spaces.md 3.1, F12): `spaceSealing` is the second space's, whose file is sealed under its key and whose
+    /// secrets go under a key of its SK, never into the Keychain; nil in the main space.
+    func attach(directory: URL, spaceSealing: AirSealing? = nil) {
         guard !isDemo else {
             return
         }
@@ -268,31 +394,45 @@ final class AirLocalStore {
         guard url != fileURL else {
             return
         }
+        sealing = spaceSealing ?? keychainSealing
         fileURL = url
-        onlineSince = [:]
+        invitedAt = [:]
         contacts = [:]
+        chats = [:]
+        mutesConverted = false
+        noticeBegins = []
+        noticesSent = []
+        communityAsked = []
         community = CommunityMarks()
         secrets = Secrets()
         keyId = nil
         unreadableSealed = nil
-        if let data = try? Data(contentsOf: url) {
+        if let data = SpaceFiles.read(url) {
             read(data)
         }
-        pruneHours(now: Date())
+        dropEmptyContacts()
         notify()
     }
 
     func detach() {
-        guard !isDemo else {
-            return
-        }
+        // KHANDAQ (18.12.2026): a space that closes leaves nothing in memory, the demo of the UI tests included, and
+        // the demo ends with it: the mock of the next session seeds it again (OCTManagerMock), a real profile attaches
+        // its own file.
+        isDemo = false
+        // KHANDAQ (task 18, I9): the second space's sealing, and the key of its SK it holds, go with it.
+        sealing = keychainSealing
         fileURL = nil
         contacts = [:]
+        chats = [:]
+        mutesConverted = false
+        noticeBegins = []
+        noticesSent = []
+        communityAsked = []
         community = CommunityMarks()
         secrets = Secrets()
         keyId = nil
         unreadableSealed = nil
-        onlineSince = [:]
+        invitedAt = [:]
     }
 
     /// Waits for the writes already queued; for tests and for a clean shutdown.
@@ -302,21 +442,12 @@ final class AirLocalStore {
 
     /// Demo marks for the UI tests' mock profile: held in memory, never written, and from then on an
     /// attach is ignored, so the demo cannot touch a real profile's file.
-    func seedDemo(hours: [String: [Date]], onlineSince since: [String: Date], muted: Set<String>, verified: [String: Date]) {
+    func seedDemo(muted: Set<String>, verified: [String: Date]) {
         isDemo = true
         fileURL = nil
         contacts = [:]
         secrets = Secrets()
-        onlineSince = [:]
-        let calendar = Calendar.current
-        for (publicKey, dates) in hours {
-            var contact = Contact()
-            contact.hours = dates.compactMap { calendar.dateInterval(of: .hour, for: $0).map { Int($0.start.timeIntervalSince1970) } }
-            contacts[AirLocalStore.hashedKey(publicKey)] = contact
-        }
-        for (publicKey, date) in since {
-            onlineSince[AirLocalStore.hashedKey(publicKey)] = date
-        }
+        invitedAt = [:]
         for publicKey in muted {
             contacts[AirLocalStore.hashedKey(publicKey), default: Contact()].muted = true
         }
@@ -328,69 +459,203 @@ final class AirLocalStore {
 
     /// The file never names a contact: 16 bytes of SHA-256 over the upper-cased key.
     static func hashedKey(_ publicKey: String) -> String {
-        let digest = SHA256.hash(data: Data(publicKey.uppercased().utf8))
-        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        // KHANDAQ (push sounds, 30.11.2026): the push extension files the chats of its record by the same hash.
+        return PushNotifyRecord.key(of: publicKey)
     }
 
-    // MARK: Presence
+    // MARK: The notices for old members (KHANDAQ task 14, part 2)
 
-    /// Marks the clock hour of `date` as an hour the contact was online. Writes only for a new hour.
-    func markOnline(publicKey: String, at date: Date, calendar: Calendar = Calendar.current) {
-        guard let start = calendar.dateInterval(of: .hour, for: date)?.start else {
+    func hasNoticeBegin(_ key: String) -> Bool {
+        return noticeBegins.contains(AirLocalStore.hashedKey(key))
+    }
+
+    func markNoticeBegin(_ key: String) {
+        let hashed = AirLocalStore.hashedKey(key)
+        guard !noticeBegins.contains(hashed) else {
             return
         }
-        let key = AirLocalStore.hashedKey(publicKey)
-        let value = Int(start.timeIntervalSince1970)
-        var contact = contacts[key] ?? Contact()
-        guard !contact.hours.contains(value) else {
-            return
+        noticeBegins.append(hashed)
+        if noticeBegins.count > AirLocalStore.noticeBeginLimit {
+            noticeBegins.removeFirst(noticeBegins.count - AirLocalStore.noticeBeginLimit)
         }
-        let oldest = Int(date.timeIntervalSince1970 - AirLocalStore.keepSeconds)
-        contact.hours = contact.hours.filter { $0 >= oldest } + [value]
-        contacts[key] = contact
         save()
-        notify()
     }
 
-    func hours(publicKey: String) -> Set<Int> {
-        return Set(contacts[AirLocalStore.hashedKey(publicKey)]?.hours ?? [])
+    /// Whether the notice of the file of ours `msgIdHex` went, in this run or one before.
+    func hasNoticeSent(_ msgIdHex: String) -> Bool {
+        return noticesSent.contains(AirLocalStore.hashedKey(msgIdHex.lowercased()))
     }
 
-    func noteConnected(publicKey: String, at date: Date) {
-        let key = AirLocalStore.hashedKey(publicKey)
-        guard onlineSince[key] == nil else {
+    func markNoticeSent(_ msgIdHex: String) {
+        let hashed = AirLocalStore.hashedKey(msgIdHex.lowercased())
+        guard !noticesSent.contains(hashed) else {
             return
         }
-        onlineSince[key] = date
-        notify()
-    }
-
-    func noteDisconnected(publicKey: String) {
-        if onlineSince.removeValue(forKey: AirLocalStore.hashedKey(publicKey)) != nil {
-            notify()
+        noticesSent.append(hashed)
+        if noticesSent.count > AirLocalStore.noticeBeginLimit {
+            noticesSent.removeFirst(noticesSent.count - AirLocalStore.noticeBeginLimit)
         }
+        save()
     }
 
-    func onlineSince(publicKey: String) -> Date? {
-        return onlineSince[AirLocalStore.hashedKey(publicKey)]
+    // MARK: The files of Khandaq Community a tap asked for (KHANDAQ, decision X-5)
+
+    func isCommunityAsked(_ messageId: String) -> Bool {
+        return !communityAsked.isEmpty && communityAsked.contains(AirLocalStore.hashedKey(messageId))
+    }
+
+    func markCommunityAsked(_ messageId: String) {
+        let hashed = AirLocalStore.hashedKey(messageId)
+        guard !communityAsked.contains(hashed) else {
+            return
+        }
+        communityAsked.append(hashed)
+        if communityAsked.count > AirLocalStore.communityAskedLimit {
+            communityAsked.removeFirst(communityAsked.count - AirLocalStore.communityAskedLimit)
+        }
+        save()
+    }
+
+    /// The files whose bytes carry the mark of a file taken now.
+    func forgetCommunityAsked(_ messageIds: [String]) {
+        let hashed = Set(messageIds.map { AirLocalStore.hashedKey($0) })
+        let before = communityAsked.count
+        communityAsked.removeAll { hashed.contains($0) }
+        if communityAsked.count != before {
+            save()
+        }
     }
 
     // MARK: Marks from the dossier
 
+    /// The old switch "Mute" of the contact: muted for good (docs/SOUNDS.md, rule 11). What is muted now is
+    /// mutedUntil(contactKey:) read with the clock (ChatMute.isMuted).
     func isMuted(publicKey: String) -> Bool {
         return contacts[AirLocalStore.hashedKey(publicKey)]?.muted ?? false
     }
 
+    /// The old switch, for good or not at all: muted_until FOREVER or 0.
     func setMuted(_ muted: Bool, publicKey: String) {
-        let key = AirLocalStore.hashedKey(publicKey)
-        var contact = contacts[key] ?? Contact()
-        guard contact.muted != muted else {
-            return
+        setMutedUntil(muted ? ChatMute.forever : 0, chatKey: publicKey, isContact: true)
+    }
+
+    // MARK: Notifications of a chat
+
+    /// KHANDAQ (mute for a time, 30.11.2026): the muted_until this version wrote for the chat of `chatKey`; nil when it
+    /// wrote none, and the chat's old switch then says (mutedUntil(contactKey:), ChatNotifications.mutedUntil(of:)).
+    func storedMutedUntil(chatKey: String) -> Int64? {
+        return chats[AirLocalStore.hashedKey(chatKey)]?.mutedUntil
+    }
+
+    /// A contact's muted_until: as stored, else FOREVER for the old switch on and 0 for it off.
+    func mutedUntil(contactKey: String) -> Int64 {
+        if let stored = storedMutedUntil(chatKey: contactKey) {
+            return stored
         }
-        contact.muted = muted
-        contacts[key] = contact
+        return isMuted(publicKey: contactKey) ? ChatMute.forever : 0
+    }
+
+    /// Mutes the chat of `chatKey` until `value` (0 unmutes, FOREVER mutes for good). A contact's old switch is still
+    /// written, as `value >= FOREVER`, so that a downgrade keeps a mute for good; a group's is in Realm, and its caller
+    /// writes it (ChatNotifications.setMutedUntil).
+    func setMutedUntil(_ value: Int64, chatKey: String, isContact: Bool) {
+        let key = AirLocalStore.hashedKey(chatKey)
+        var marks = chats[key] ?? ChatMarks()
+        marks.mutedUntil = max(0, value)
+        var changed = setChatMarks(marks, key: key)
+        if isContact {
+            var contact = contacts[key] ?? Contact()
+            let forever = ChatMute.isForever(value)
+            if contact.muted != forever {
+                contact.muted = forever
+                contacts[key] = contact
+                changed = true
+            }
+        }
+        if changed {
+            save()
+            notify()
+        }
+    }
+
+    /// KHANDAQ (a chat's own sound, 30.11.2026): the chat's sound as stored (docs/SOUNDS.md, rule 10): "" for Default,
+    /// a set id, "none" for No sound.
+    func chatSound(chatKey: String) -> String {
+        return chats[AirLocalStore.hashedKey(chatKey)]?.sound ?? ""
+    }
+
+    func setChatSound(_ value: String, chatKey: String) {
+        let key = AirLocalStore.hashedKey(chatKey)
+        var marks = chats[key] ?? ChatMarks()
+        marks.sound = value.isEmpty ? nil : value
+        if setChatMarks(marks, key: key) {
+            save()
+            notify()
+        }
+    }
+
+    /// KHANDAQ (push sounds, 30.11.2026): the chats whose sound or muted_until is not the default, by their hashed key,
+    /// for the push extension's record (docs/SOUNDS.md, rule 14).
+    var pushNotifyChats: [String: PushNotifyRecord.Chat] {
+        return chats.mapValues { PushNotifyRecord.Chat(mutedUntil: $0.mutedUntil, sound: $0.sound) }
+    }
+
+    /// Every muted_until this version wrote, for the clock that wakes the screens when a mute runs out.
+    var storedMutedUntils: [Int64] {
+        return chats.values.compactMap { $0.mutedUntil }
+    }
+
+    /// Forgets what the chat of `chatKey` had of its own (a group left; a contact removed goes through forget).
+    func forgetChat(chatKey: String) {
+        if chats.removeValue(forKey: AirLocalStore.hashedKey(chatKey)) != nil {
+            save()
+            notify()
+        }
+    }
+
+    /// Whether the old switches were turned into muted_until in this profile (convertOldMutes).
+    var oldMutesConverted: Bool {
+        return mutesConverted
+    }
+
+    /// KHANDAQ (mute for a time, 30.11.2026): the first start of version 2 turns the old switches into muted_until,
+    /// once per profile (docs/SOUNDS.md, rule 11): a contact muted by the old switch, and each group of `silentGroups`
+    /// (the chat ids of groups whose OCTChat.groupNotificationsSilent is on), are muted for good, unless this version
+    /// wrote a muted_until for them already. The old switches stay as they are. True when it ran.
+    @discardableResult
+    func convertOldMutes(silentGroups: [String]) -> Bool {
+        guard !mutesConverted else {
+            return false
+        }
+        for (key, contact) in contacts where contact.muted && chats[key]?.mutedUntil == nil {
+            var marks = chats[key] ?? ChatMarks()
+            marks.mutedUntil = ChatMute.forever
+            chats[key] = marks
+        }
+        for group in silentGroups {
+            let key = AirLocalStore.hashedKey(group)
+            if chats[key]?.mutedUntil == nil {
+                var marks = chats[key] ?? ChatMarks()
+                marks.mutedUntil = ChatMute.forever
+                chats[key] = marks
+            }
+        }
+        mutesConverted = true
         save()
         notify()
+        return true
+    }
+
+    /// Keeps `marks` under `key`, and no record for the defaults. True when that changed anything.
+    private func setChatMarks(_ marks: ChatMarks, key: String) -> Bool {
+        let before = chats[key]
+        if marks.isDefault {
+            chats.removeValue(forKey: key)
+        }
+        else {
+            chats[key] = marks
+        }
+        return chats[key] != before
     }
 
     func verifiedAt(publicKey: String) -> Date? {
@@ -429,15 +694,21 @@ final class AirLocalStore {
 
     /// Forgets the marks of a contact, when the contact itself is removed. A block stays: it is about
     /// the key, not the contact. KHANDAQ (0.2.60): our invitations waiting for the contact go too.
+    /// KHANDAQ (29.11.2026, inbox #70): and the keys they said are theirs in groups.
     func forget(publicKey: String) {
         let key = AirLocalStore.hashedKey(publicKey)
-        onlineSince.removeValue(forKey: key)
         let friend = AirLocalStore.normalizedKey(publicKey)
+        invitedAt = invitedAt.filter { !$0.key.hasPrefix(friend + "|") }
         let invitesBefore = secrets.outgoingInvites.count
         secrets.outgoingInvites.removeAll { $0.friendKey == friend }
         let droppedInvites = secrets.outgoingInvites.count != invitesBefore
-        let hadMarks = contacts.removeValue(forKey: key) != nil
-        guard hadMarks || droppedInvites else {
+        let membersBefore = secrets.inviteMembers.count
+        secrets.inviteMembers.removeAll { $0.friendKey == friend }
+        let droppedMembers = secrets.inviteMembers.count != membersBefore
+        // KHANDAQ (mute for a time, 30.11.2026): and the notifications of their chat.
+        let hadChatMarks = chats.removeValue(forKey: key) != nil
+        let hadMarks = contacts.removeValue(forKey: key) != nil || hadChatMarks
+        guard hadMarks || droppedInvites || droppedMembers else {
             return
         }
         save()
@@ -590,6 +861,81 @@ final class AirLocalStore {
         return true
     }
 
+    /// Notes that toxcore took our invitation of the contact to the group just now, at once or once it had waited
+    /// (AirInviteMembers).
+    func noteInvited(friendKey: String, groupKey: String, at date: Date = Date()) {
+        let friend = AirLocalStore.normalizedKey(friendKey)
+        let group = AirLocalStore.normalizedKey(groupKey)
+        guard AirLocalStore.isPublicKey(friend), AirLocalStore.isPublicKey(group) else {
+            return
+        }
+        invitedAt[friend + "|" + group] = date
+    }
+
+    /// When toxcore last took our invitation of the contact to the group in this run, and forgets it: an answer is told
+    /// once.
+    func takeInvitedAt(friendKey: String, groupKey: String) -> Date? {
+        let pair = AirLocalStore.normalizedKey(friendKey) + "|" + AirLocalStore.normalizedKey(groupKey)
+        return invitedAt.removeValue(forKey: pair)
+    }
+
+    // MARK: Which member of a group a contact is (KHANDAQ 29.11.2026, inbox #70)
+
+    /// The key the contact `friendKey` said is theirs in the group `groupKey` (packet 162), 64 hex characters in upper
+    /// case; nil when they said none.
+    func inviteMemberKey(friendKey: String, groupKey: String) -> String? {
+        let friend = AirLocalStore.normalizedKey(friendKey)
+        let group = AirLocalStore.normalizedKey(groupKey)
+        return secrets.inviteMembers.last { $0.friendKey == friend && $0.groupKey == group }?.memberKey
+    }
+
+    /// The keys contacts said are theirs in the group `groupKey`, by the contact's key (both in upper case).
+    func inviteMemberKeys(groupKey: String) -> [String: String] {
+        let group = AirLocalStore.normalizedKey(groupKey)
+        var keys: [String: String] = [:]
+        for record in secrets.inviteMembers where record.groupKey == group {
+            keys[record.friendKey] = record.memberKey
+        }
+        return keys
+    }
+
+    /// Keeps `memberKey` as the contact's key in the group, in place of an earlier one. False for keys that are not
+    /// keys and for the same key again, which changes nothing.
+    @discardableResult
+    func keepInviteMember(friendKey: String, groupKey: String, memberKey: String, at date: Date = Date()) -> Bool {
+        let friend = AirLocalStore.normalizedKey(friendKey)
+        let group = AirLocalStore.normalizedKey(groupKey)
+        let member = AirLocalStore.normalizedKey(memberKey)
+        guard AirLocalStore.isPublicKey(friend), AirLocalStore.isPublicKey(group), AirLocalStore.isPublicKey(member),
+              inviteMemberKey(friendKey: friend, groupKey: group) != member else {
+            return false
+        }
+        secrets.inviteMembers.removeAll { $0.friendKey == friend && $0.groupKey == group }
+        secrets.inviteMembers.append(InviteMemberRecord(friendKey: friend, groupKey: group, memberKey: member,
+                                                        date: date.timeIntervalSince1970))
+        let excess = secrets.inviteMembers.count - AirLocalStore.inviteMemberLimit
+        if excess > 0 {
+            secrets.inviteMembers.removeFirst(excess)
+        }
+        save()
+        NotificationCenter.default.post(name: .airGroupInviteMembersDidChange, object: nil, userInfo: ["groupKey": group])
+        return true
+    }
+
+    /// The group was left or deleted: the keys its members said are theirs go, with when we invited to it.
+    @discardableResult
+    func dropInviteMembers(groupKey: String) -> Bool {
+        let group = AirLocalStore.normalizedKey(groupKey)
+        invitedAt = invitedAt.filter { !$0.key.hasSuffix("|" + group) }
+        let before = secrets.inviteMembers.count
+        secrets.inviteMembers.removeAll { $0.groupKey == group }
+        guard secrets.inviteMembers.count != before else {
+            return false
+        }
+        save()
+        return true
+    }
+
     // MARK: Block list
 
     /// Blocked keys, 64 hex characters in upper case, oldest first.
@@ -619,6 +965,45 @@ final class AirLocalStore {
         secrets.blocked.remove(at: index)
         save()
         notify()
+    }
+
+    // MARK: Hidden members (GRP-09)
+
+    /// The keys of the members of groups whose messages this device hides, 64 hex characters in upper case, oldest
+    /// first. A member's key is theirs in one group only, so a key hides them where they have it.
+    var hiddenMemberKeys: [String] {
+        return secrets.hidden
+    }
+
+    func isHidden(memberKey: String) -> Bool {
+        return secrets.hidden.contains(AirLocalStore.normalizedKey(memberKey))
+    }
+
+    /// Hides the messages of the member with `memberKey`, or shows them again at `now`; anything but a key does nothing.
+    /// What they sent until they are shown again stays read (docs/DESIGN-group-mentions-hidden.md 3.3 rule 2, 3.4).
+    func setHidden(_ hidden: Bool, memberKey: String, now: Date = Date()) {
+        let key = AirLocalStore.normalizedKey(memberKey)
+        guard AirLocalStore.isPublicKey(key), secrets.hidden.contains(key) != hidden else {
+            return
+        }
+        if hidden {
+            secrets.hidden.append(key)
+        }
+        else {
+            secrets.hidden.removeAll { $0 == key }
+            secrets.hiddenShownAt[key] = now.timeIntervalSince1970
+        }
+        save()
+        notify()
+    }
+
+    /// When the member with `memberKey` was last shown again; nil while hidden or never hidden.
+    func hiddenShownAt(memberKey: String) -> TimeInterval? {
+        let key = AirLocalStore.normalizedKey(memberKey)
+        guard !secrets.hidden.contains(key) else {
+            return nil
+        }
+        return secrets.hiddenShownAt[key]
     }
 
     static func normalizedKey(_ publicKey: String) -> String {
@@ -672,6 +1057,20 @@ final class AirLocalStore {
         return true
     }
 
+    /// KHANDAQ (task 32, docs/COMMUNITY-HINT.md rule 7): Got it on the card at the top of the Community's chat.
+    var communityHintSeen: Bool {
+        return community.hintSeen
+    }
+
+    /// Got it: the card never shows again in this profile. Written at once, as the other marks.
+    func setCommunityHintSeen() {
+        guard !community.hintSeen else {
+            return
+        }
+        community.hintSeen = true
+        save()
+    }
+
     // MARK: Private
 
     private func read(_ data: Data) {
@@ -682,6 +1081,11 @@ final class AirLocalStore {
             return
         }
         contacts = file.contacts
+        chats = file.chats ?? [:]
+        mutesConverted = file.mutesConverted ?? false
+        noticeBegins = Array((file.noticeBegins ?? []).suffix(AirLocalStore.noticeBeginLimit))
+        noticesSent = Array((file.noticesSent ?? []).suffix(AirLocalStore.noticeBeginLimit))
+        communityAsked = Array((file.communityAsked ?? []).suffix(AirLocalStore.communityAskedLimit))
         community = file.community ?? CommunityMarks()
         keyId = file.keyId
         guard let sealed = file.sealed else {
@@ -717,18 +1121,9 @@ final class AirLocalStore {
         log("AirLocalStore: the sealed part of \(AirLocalStore.fileName) cannot be opened with this device's key; refused messages and blocked keys from before are lost")
     }
 
-    private func pruneHours(now: Date) {
-        let oldest = Int(now.timeIntervalSince1970 - AirLocalStore.keepSeconds)
-        for (key, contact) in contacts {
-            var kept = contact
-            kept.hours = contact.hours.filter { $0 >= oldest }
-            if kept.hours.isEmpty && !kept.muted && kept.verifiedAt == nil && kept.askedAt == nil {
-                contacts.removeValue(forKey: key)
-            }
-            else {
-                contacts[key] = kept
-            }
-        }
+    /// A contact that kept only hours (task 19A: read no more) has nothing left to keep.
+    private func dropEmptyContacts() {
+        contacts = contacts.filter { !$0.value.isEmpty }
     }
 
     private func save() {
@@ -739,7 +1134,12 @@ final class AirLocalStore {
             keyId = UUID().uuidString
         }
         var file = FileContents(version: 2, contacts: contacts, keyId: keyId, sealed: nil,
-                                community: community.isEmpty ? nil : community)
+                                community: community.isEmpty ? nil : community,
+                                chats: chats.isEmpty ? nil : chats,
+                                mutesConverted: mutesConverted ? true : nil,
+                                noticeBegins: noticeBegins.isEmpty ? nil : noticeBegins,
+                                noticesSent: noticesSent.isEmpty ? nil : noticesSent,
+                                communityAsked: communityAsked.isEmpty ? nil : communityAsked)
         let secretsSnapshot = secrets
         let keep = unreadableSealed
         let sealing = self.sealing
@@ -758,7 +1158,7 @@ final class AirLocalStore {
                     // key, and the rest is written, the marks of Khandaq Community among them (a join or a leave
                     // not kept would be made again at the next start). What this run added to the sealed part
                     // goes with the next write that seals.
-                    let onDisk = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(FileContents.self, from: $0) }
+                    let onDisk = SpaceFiles.read(url).flatMap { try? JSONDecoder().decode(FileContents.self, from: $0) }
                     file.keyId = onDisk?.keyId
                     file.sealed = onDisk?.sealed
                     log("AirLocalStore: cannot seal, \(url.lastPathComponent) keeps its sealed part as it was")
@@ -768,7 +1168,7 @@ final class AirLocalStore {
                 return
             }
             do {
-                try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                try SpaceFiles.write(data, to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
             catch {
                 log("AirLocalStore: cannot write \(url.lastPathComponent): \(error)")
@@ -784,6 +1184,9 @@ final class AirLocalStore {
 extension AirLocalStore: KhandaqCommunityMarks {
 }
 
+extension AirLocalStore: CommunityHintMarks {
+}
+
 // MARK: - Accepting a request
 
 extension OCTSubmanagerFriends {
@@ -795,63 +1198,6 @@ extension OCTSubmanagerFriends {
         let date = request.date()
         try approve(request)
         store.noteAccepted(publicKey: publicKey, askedAt: date)
-    }
-}
-
-/// Watches the contacts while a profile is running and marks every hour each one is seen online. A
-/// friend who stays online across an hour has no Realm change at the turn of the hour, so a timer
-/// marks the current hour as well.
-final class AirPresenceRecorder {
-    static let tick: TimeInterval = 300
-
-    private let friends: Results<OCTFriend>
-    private var token: RLMNotificationToken?
-    private var timer: Timer?
-    private let store: AirLocalStore
-
-    init(submanagerObjects: OCTSubmanagerObjects, store: AirLocalStore = AirLocalStore.shared) {
-        self.friends = submanagerObjects.friends()
-        self.store = store
-    }
-
-    deinit {
-        stop()
-    }
-
-    func start() {
-        guard token == nil else {
-            return
-        }
-        token = friends.addNotificationBlock { [weak self] _ in
-            self?.record()
-        }
-        timer = Timer.scheduledTimer(withTimeInterval: AirPresenceRecorder.tick, repeats: true) { [weak self] _ in
-            self?.record()
-        }
-        record()
-    }
-
-    func stop() {
-        token?.invalidate()
-        token = nil
-        timer?.invalidate()
-        timer = nil
-    }
-
-    private func record() {
-        let now = Date()
-        for index in 0..<friends.count {
-            guard let friend = friends.object(at: index), !friend.isInvalidated else {
-                continue
-            }
-            if friend.isConnected {
-                store.markOnline(publicKey: friend.publicKey, at: now)
-                store.noteConnected(publicKey: friend.publicKey, at: now)
-            }
-            else {
-                store.noteDisconnected(publicKey: friend.publicKey)
-            }
-        }
     }
 }
 
@@ -1078,6 +1424,8 @@ enum AirOutgoingInvites {
                     tally.sent += 1
                     // One kept from before goes too: it has just been sent.
                     store.dropOutgoingInvite(friendKey: friend.key, groupKey: groupKey)
+                    // KHANDAQ (29.11.2026, inbox #70): a contact in the group already answers it (AirInviteMembers).
+                    store.noteInvited(friendKey: friend.key, groupKey: groupKey, at: now)
                 case .later:
                     store.keepOutgoingInvite(friendKey: friend.key, groupKey: groupKey, at: now, now: now)
                     if store.hasOutgoingInvite(friendKey: friend.key, groupKey: groupKey) {
@@ -1129,6 +1477,8 @@ enum AirOutgoingInvites {
                 case .sent:
                     sent += 1
                     store.dropOutgoingInvite(friendKey: invite.friendKey, groupKey: invite.groupKey)
+                    // KHANDAQ (29.11.2026, inbox #70): the two minutes of AirInviteMembers start when it goes.
+                    store.noteInvited(friendKey: invite.friendKey, groupKey: invite.groupKey, at: now)
                 case .later:
                     break
                 case .refused:
@@ -1154,6 +1504,35 @@ enum AirOutgoingInvites {
                       store: store) { friendNumber, groupNumber in
             try submanagerGroups.inviteFriend(withNumber: friendNumber, toGroupNumber: groupNumber)
         }
+    }
+}
+
+/// KHANDAQ (29.11.2026, inbox #70, DESIGN-group-invite-members.md §2): a contact told which member of a group they are
+/// (packet 162), once objcTox has checked it: they joined it by our invitation (why 01) or were in it already when it
+/// came (why 02). toxcore makes a new key pair for every group, so nothing else tells which member a contact is.
+enum AirInviteMembers {
+    /// How long after toxcore took our invitation of a contact to a group their "I was in it already" is told.
+    static let alreadyMemberNoteSeconds: TimeInterval = 120
+
+    /// Keeps the contact's key in the group for the invite list (in place of an earlier one) and drops our invitation
+    /// of them to that group that waits: they are in. True when the note "«name» is already in the group" is due: why
+    /// 02 within two minutes of toxcore taking our invitation (at once, or once it had waited for them to be online),
+    /// once per invitation. Why 01 says nothing: the join shows in the group as any join does.
+    @discardableResult
+    static func receive(reason: UInt8,
+                        groupKey: String,
+                        friendKey: String,
+                        memberKey: String,
+                        store: AirLocalStore = AirLocalStore.shared,
+                        now: Date = Date()) -> Bool {
+        store.keepInviteMember(friendKey: friendKey, groupKey: groupKey, memberKey: memberKey, at: now)
+        store.dropOutgoingInvite(friendKey: friendKey, groupKey: groupKey)
+        guard let invited = store.takeInvitedAt(friendKey: friendKey, groupKey: groupKey),
+              reason == OCTGroupInviteMemberReason.alreadyMember.rawValue else {
+            return false
+        }
+        let age = now.timeIntervalSince(invited)
+        return age >= 0 && age < alreadyMemberNoteSeconds
     }
 }
 
@@ -1276,9 +1655,13 @@ enum AirContactRemoval {
         }
         AirLocalStore.shared.forget(publicKey: publicKey)
         AirGroupInvites.shared.removeAll(from: publicKey)
+        // KHANDAQ (task 16, stage 3, part 2): and the chat's own wallpaper.
+        ThemeAppearance.resetChatBackground(chat: publicKey)
         if let chatId = chatId {
             AirFailedSends.shared.removeAll(fromChat: chatId)
-            ChatPinStore.clearPin(forChat: chatId)
+            ChatPinStore.clearPins(forChat: chatId)
+            // KHANDAQ (inbox #123): and the place it was left at.
+            ResumePlaceStore.chatGone(chatId)
         }
     }
 

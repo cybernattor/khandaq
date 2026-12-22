@@ -1,0 +1,4702 @@
+{
+ "contract": "docs/WAKE.md",
+ "relay": "https://push.khandaq.org",
+ "maxBytes": 1372,
+ "slotsMs": [
+  0,
+  45000,
+  120000,
+  300000,
+  720000,
+  1800000,
+  3600000,
+  7200000,
+  14400000,
+  21600000
+ ],
+ "coalesceMs": 45000,
+ "retryMs": 60000,
+ "backoffFirstMs": 60000,
+ "backoffMaxMs": 7200000,
+ "addressDays": 180,
+ "callTtlS": 3600,
+ "testSecret": "khandaq wake test secret",
+ "tests": {
+  "desktop": "khandaq-desktop/test/model/airwake_test.cpp",
+  "ios": "khandaq-ios/AntidoteTests/WakeVectorsTests.swift",
+  "android": "khandaq-android-trifa/android-refimpl-app/app/src/test/java/com/zoffcc/applications/trifa/WakeVectorsTest.java"
+ },
+ "addresses": [
+  {
+   "says": "a route address with its capability",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0",
+   "address": {
+    "kind": "route",
+    "id": "0123456789abcdef0123456789abcdef",
+    "cap": "Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0"
+   }
+  },
+  {
+   "says": "a route address without a capability",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef",
+   "address": {
+    "kind": "route",
+    "id": "0123456789abcdef0123456789abcdef",
+    "cap": ""
+   }
+  },
+  {
+   "says": "the capability first",
+   "text": "https://push.khandaq.org/wake?cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0&r=0123456789abcdef0123456789abcdef",
+   "address": {
+    "kind": "route",
+    "id": "0123456789abcdef0123456789abcdef",
+    "cap": "Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0"
+   }
+  },
+  {
+   "says": "a token address as the phones publish it",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0",
+   "address": {
+    "kind": "token",
+    "id": "fT3x9aQ_Rk-2:APA91bH.example-token_0123456789",
+    "cap": "Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0"
+   }
+  },
+  {
+   "says": "a token address with type=1 first",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?type=1&id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789",
+   "address": {
+    "kind": "token",
+    "id": "fT3x9aQ_Rk-2:APA91bH.example-token_0123456789",
+    "cap": ""
+   }
+  },
+  {
+   "says": "a from= in the address is kept out of the request",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&from=ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+   "address": {
+    "kind": "route",
+    "id": "0123456789abcdef0123456789abcdef",
+    "cap": ""
+   }
+  },
+  {
+   "says": "an unknown name is ignored",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&v=2",
+   "address": {
+    "kind": "route",
+    "id": "0123456789abcdef0123456789abcdef",
+    "cap": ""
+   }
+  },
+  {
+   "says": "a token with percent-escapes is read decoded",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=fT3x9aQ_Rk-2%3AAPA91bH.example-token_0123456789",
+   "address": {
+    "kind": "token",
+    "id": "fT3x9aQ_Rk-2:APA91bH.example-token_0123456789",
+    "cap": ""
+   }
+  },
+  {
+   "says": "empty",
+   "text": "",
+   "refused": "size"
+  },
+  {
+   "says": "one byte over the packet",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&pad=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "refused": "size"
+  },
+  {
+   "says": "exactly the packet",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&pad=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "address": {
+    "kind": "route",
+    "id": "0123456789abcdef0123456789abcdef",
+    "cap": ""
+   }
+  },
+  {
+   "says": "http, not https",
+   "text": "http://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef",
+   "refused": "prefix"
+  },
+  {
+   "says": "another host",
+   "text": "https://push.khandaq.org.example.com/wake?r=0123456789abcdef0123456789abcdef",
+   "refused": "prefix"
+  },
+  {
+   "says": "the legacy relay of others",
+   "text": "https://tox.zoff.xyz/toxfcm/fcm.php?id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789",
+   "refused": "prefix"
+  },
+  {
+   "says": "an upper-case host",
+   "text": "https://PUSH.khandaq.org/wake?r=0123456789abcdef0123456789abcdef",
+   "refused": "prefix"
+  },
+  {
+   "says": "a port",
+   "text": "https://push.khandaq.org:443/wake?r=0123456789abcdef0123456789abcdef",
+   "refused": "prefix"
+  },
+  {
+   "says": "a path below",
+   "text": "https://push.khandaq.org/wake/x?r=0123456789abcdef0123456789abcdef",
+   "refused": "prefix"
+  },
+  {
+   "says": "ntfy",
+   "text": "https://ntfy.sh/khandaq",
+   "refused": "prefix"
+  },
+  {
+   "says": "userinfo",
+   "text": "https://push.khandaq.org@evil.example/wake?r=0123456789abcdef0123456789abcdef",
+   "refused": "character"
+  },
+  {
+   "says": "an at sign in the query",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&x=a@b",
+   "refused": "character"
+  },
+  {
+   "says": "a backslash",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&x=a\\b",
+   "refused": "character"
+  },
+  {
+   "says": "a fragment",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef#x",
+   "refused": "character"
+  },
+  {
+   "says": "a space",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef ",
+   "refused": "character"
+  },
+  {
+   "says": "a line feed",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef\n",
+   "refused": "character"
+  },
+  {
+   "says": "a letter outside ASCII",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&n=é",
+   "refused": "character"
+  },
+  {
+   "says": "a pair without =",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap",
+   "refused": "query"
+  },
+  {
+   "says": "an empty name",
+   "text": "https://push.khandaq.org/wake?=x&r=0123456789abcdef0123456789abcdef",
+   "refused": "query"
+  },
+  {
+   "says": "an empty pair",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0",
+   "refused": "query"
+  },
+  {
+   "says": "r twice",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&r=0123456789abcdef0123456789abcdef",
+   "refused": "twice"
+  },
+  {
+   "says": "cap twice",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0",
+   "refused": "twice"
+  },
+  {
+   "says": "a route address with an id",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789",
+   "refused": "shape"
+  },
+  {
+   "says": "a token address with r",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789&r=0123456789abcdef0123456789abcdef",
+   "refused": "shape"
+  },
+  {
+   "says": "a route address without r",
+   "text": "https://push.khandaq.org/wake?cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0",
+   "refused": "shape"
+  },
+  {
+   "says": "a token address without id",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?type=1",
+   "refused": "shape"
+  },
+  {
+   "says": "a route id in upper case",
+   "text": "https://push.khandaq.org/wake?r=0123456789ABCDEF0123456789ABCDEF",
+   "refused": "route"
+  },
+  {
+   "says": "a route id of 31",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcde",
+   "refused": "route"
+  },
+  {
+   "says": "a route id of 33",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef0",
+   "refused": "route"
+  },
+  {
+   "says": "a route id with a letter past f",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdeg",
+   "refused": "route"
+  },
+  {
+   "says": "a token of 9",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=fT3x9aQ_R",
+   "refused": "token"
+  },
+  {
+   "says": "a token of 10",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=fT3x9aQ_Rk",
+   "address": {
+    "kind": "token",
+    "id": "fT3x9aQ_Rk",
+    "cap": ""
+   }
+  },
+  {
+   "says": "a plus in a token",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=abc+defghijkl",
+   "refused": "token"
+  },
+  {
+   "says": "a broken escape",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789%4",
+   "refused": "token"
+  },
+  {
+   "says": "an escape that is not hex",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789%zz",
+   "refused": "token"
+  },
+  {
+   "says": "an escape of a line feed",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789%0A",
+   "refused": "token"
+  },
+  {
+   "says": "an empty capability",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=",
+   "refused": "cap"
+  },
+  {
+   "says": "a capability of 15",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=Qk3vN0b1Xc8sY2p",
+   "refused": "cap"
+  },
+  {
+   "says": "a capability of 16",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=Qk3vN0b1Xc8sY2pL",
+   "address": {
+    "kind": "route",
+    "id": "0123456789abcdef0123456789abcdef",
+    "cap": "Qk3vN0b1Xc8sY2pL"
+   }
+  },
+  {
+   "says": "a capability of 257",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "refused": "cap"
+  },
+  {
+   "says": "a capability with base64 padding",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0=",
+   "refused": "cap"
+  },
+  {
+   "says": "a capability with a plus",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=Qk3vN0b1Xc8sY2pL7tR5+E9uI4oA6zD1fG3hJ5kM7n0",
+   "refused": "cap"
+  },
+  {
+   "says": "bytes that are not UTF-8",
+   "hex": "68747470733a2f2f707573682e6b68616e6461712e6f72672f77616b653f723dff",
+   "refused": "utf8"
+  }
+ ],
+ "requests": [
+  {
+   "says": "a route with its capability",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0",
+   "sender": "7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334",
+   "ts": 1765700000,
+   "url": "https://push.khandaq.org/wake",
+   "body": "{\"r\":\"0123456789abcdef0123456789abcdef\",\"sender\":\"7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\",\"cap\":\"Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0\"}",
+   "authorization": "Bearer c13afc37dc3db60448268b062c41f01981ef80e3fe07569381004749011bc251",
+   "preimage": "0123456789abcdef0123456789abcdef\n7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\n1765700000"
+  },
+  {
+   "says": "a route without one",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef",
+   "sender": "7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334",
+   "ts": 1765700000,
+   "url": "https://push.khandaq.org/wake",
+   "body": "{\"r\":\"0123456789abcdef0123456789abcdef\",\"sender\":\"7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\"}",
+   "authorization": "Bearer c13afc37dc3db60448268b062c41f01981ef80e3fe07569381004749011bc251",
+   "preimage": "0123456789abcdef0123456789abcdef\n7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\n1765700000"
+  },
+  {
+   "says": "a token with its capability",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?type=1&id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0",
+   "sender": "7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334",
+   "ts": 1765700000,
+   "url": "https://push.khandaq.org/wake",
+   "body": "{\"token\":\"fT3x9aQ_Rk-2:APA91bH.example-token_0123456789\",\"sender\":\"7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\",\"cap\":\"Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0\"}",
+   "authorization": "Bearer 070009726e33f64ca1c19027eafab27ff3c3f32e794f10fca4b7ac11d3c6799a",
+   "preimage": "fT3x9aQ_Rk-2:APA91bH.example-token_0123456789\n7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\n1765700000"
+  },
+  {
+   "says": "a from= of the address is not the sender",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&from=ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+   "sender": "7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334",
+   "ts": 1765700000,
+   "url": "https://push.khandaq.org/wake",
+   "body": "{\"r\":\"0123456789abcdef0123456789abcdef\",\"sender\":\"7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\"}",
+   "authorization": "Bearer c13afc37dc3db60448268b062c41f01981ef80e3fe07569381004749011bc251",
+   "preimage": "0123456789abcdef0123456789abcdef\n7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\n1765700000"
+  },
+  {
+   "says": "W10: a call's wake with its preview asks for an hour",
+   "text": "https://push.khandaq.org/wake?r=0123456789abcdef0123456789abcdef&cap=Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0",
+   "sender": "7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334",
+   "ts": 1765700000,
+   "url": "https://push.khandaq.org/wake",
+   "preview": "AQABAgMEBQYHCAkKC0cuZhE-AbCdEfGh",
+   "pid": "0123456789abcdef0123456789abcdef",
+   "ttl": 3600,
+   "body": "{\"r\":\"0123456789abcdef0123456789abcdef\",\"sender\":\"7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\",\"cap\":\"Qk3vN0b1Xc8sY2pL7tR5wE9uI4oA6zD1fG3hJ5kM7n0\",\"preview\":\"AQABAgMEBQYHCAkKC0cuZhE-AbCdEfGh\",\"pid\":\"0123456789abcdef0123456789abcdef\",\"ttl\":3600}",
+   "authorization": "Bearer c13afc37dc3db60448268b062c41f01981ef80e3fe07569381004749011bc251",
+   "preimage": "0123456789abcdef0123456789abcdef\n7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\n1765700000"
+  },
+  {
+   "says": "W10: a call's wake without a preview asks for its hour all the same",
+   "text": "https://push.khandaq.org/toxfcm/fcm.php?type=1&id=fT3x9aQ_Rk-2:APA91bH.example-token_0123456789",
+   "sender": "7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334",
+   "ts": 1765700000,
+   "url": "https://push.khandaq.org/wake",
+   "ttl": 3600,
+   "body": "{\"token\":\"fT3x9aQ_Rk-2:APA91bH.example-token_0123456789\",\"sender\":\"7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\",\"ttl\":3600}",
+   "authorization": "Bearer 070009726e33f64ca1c19027eafab27ff3c3f32e794f10fca4b7ac11d3c6799a",
+   "preimage": "fT3x9aQ_Rk-2:APA91bH.example-token_0123456789\n7E5A6B1C2D3E4F50617283940A1B2C3D4E5F60718293A4B5C6D7E8F901122334\n1765700000"
+  }
+ ],
+ "answers": [
+  {
+   "status": 200,
+   "means": "through"
+  },
+  {
+   "status": 201,
+   "means": "through"
+  },
+  {
+   "status": 204,
+   "means": "through"
+  },
+  {
+   "status": 299,
+   "means": "through"
+  },
+  {
+   "status": 300,
+   "means": "used"
+  },
+  {
+   "status": 302,
+   "means": "used"
+  },
+  {
+   "status": 400,
+   "means": "dead"
+  },
+  {
+   "status": 401,
+   "means": "profile_backoff"
+  },
+  {
+   "status": 403,
+   "means": "profile_backoff"
+  },
+  {
+   "status": 404,
+   "means": "dead"
+  },
+  {
+   "status": 410,
+   "means": "dead"
+  },
+  {
+   "status": 429,
+   "means": "address_backoff"
+  },
+  {
+   "status": 500,
+   "means": "used"
+  },
+  {
+   "status": 502,
+   "means": "used"
+  },
+  {
+   "status": 503,
+   "means": "used"
+  },
+  {
+   "status": -1,
+   "means": "none"
+  }
+ ],
+ "schedules": [
+  {
+   "says": "A message waits: a wake now, then the slots to 6 h, then nothing",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765728800000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700045000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ],
+    [
+     1765700300000,
+     "A",
+     "through"
+    ],
+    [
+     1765700720000,
+     "A",
+     "through"
+    ],
+    [
+     1765701800000,
+     "A",
+     "through"
+    ],
+    [
+     1765703600000,
+     "A",
+     "through"
+    ],
+    [
+     1765707200000,
+     "A",
+     "through"
+    ],
+    [
+     1765714400000,
+     "A",
+     "through"
+    ],
+    [
+     1765721600000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "They come online at 3 min: the schedule ends",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700180000,
+     "contact": "A",
+     "online": true
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765728800000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700045000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "Delivered or cancelled at 3 min: nothing waits, nothing more",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700180000,
+     "contact": "A",
+     "waiting": 0
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765728800000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700045000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "A new message 10 s after a wake: inside 45 s, skipped; its 45 s slot goes",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700010000,
+     "contact": "A",
+     "waiting": 1765700010000
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700180000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700055000,
+     "A",
+     "through"
+    ],
+    [
+     1765700130000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "A new message 20 min later starts the slots again",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765701200000,
+     "contact": "A",
+     "waiting": 1765701200000
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765707200000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700045000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ],
+    [
+     1765700300000,
+     "A",
+     "through"
+    ],
+    [
+     1765700720000,
+     "A",
+     "through"
+    ],
+    [
+     1765701200000,
+     "A",
+     "through"
+    ],
+    [
+     1765701245000,
+     "A",
+     "through"
+    ],
+    [
+     1765701320000,
+     "A",
+     "through"
+    ],
+    [
+     1765701500000,
+     "A",
+     "through"
+    ],
+    [
+     1765701920000,
+     "A",
+     "through"
+    ],
+    [
+     1765703000000,
+     "A",
+     "through"
+    ],
+    [
+     1765704800000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "Our node offline: nothing; back at 3 min: the last slot reached, not the ones missed",
+   "startMs": 1765700000000,
+   "start": {
+    "node": false,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700180000,
+     "node": true
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765701200000,
+   "wakes": [
+    [
+     1765700180000,
+     "A",
+     "through"
+    ],
+    [
+     1765700300000,
+     "A",
+     "through"
+    ],
+    [
+     1765700720000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "Back after 20 min and refused (500): the 12 min slot, then the 30 min slot, never the ones missed",
+   "startMs": 1765700000000,
+   "start": {
+    "node": false,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765701200000,
+     "node": true
+    }
+   ],
+   "answers": [
+    500,
+    200,
+    200
+   ],
+   "endMs": 1765702400000,
+   "wakes": [
+    [
+     1765701200000,
+     "A",
+     "used"
+    ],
+    [
+     1765701800000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "No address: nothing",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {
+      "address": false
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": []
+  },
+  {
+   "says": "An address that came at 1 min takes the wake then",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {
+      "address": false
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700060000,
+     "contact": "A",
+     "address": true
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700180000,
+   "wakes": [
+    [
+     1765700060000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "An address older than 180 days wakes nobody",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1781252000000,
+     "contact": "A",
+     "waiting": 1781252000000
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1781255600000,
+   "wakes": []
+  },
+  {
+   "says": "404: the address is dead, nothing more",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    404,
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "dead"
+    ]
+   ]
+  },
+  {
+   "says": "410 and 400 too",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {},
+     "B": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700000000,
+     "contact": "B",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    410,
+    400,
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "dead"
+    ],
+    [
+     1765700000000,
+     "B",
+     "dead"
+    ]
+   ]
+  },
+  {
+   "says": "A dead address lives again with a new packet 181",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700600000,
+     "contact": "A",
+     "address": true
+    }
+   ],
+   "answers": [
+    404,
+    200,
+    200
+   ],
+   "endMs": 1765700900000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "dead"
+    ],
+    [
+     1765700600000,
+     "A",
+     "through"
+    ],
+    [
+     1765700720000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "429: this address waits 1 min, then 2, then 4; the slot is kept",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    429,
+    429,
+    429,
+    200,
+    200
+   ],
+   "endMs": 1765700900000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "address_backoff"
+    ],
+    [
+     1765700060000,
+     "A",
+     "address_backoff"
+    ],
+    [
+     1765700180000,
+     "A",
+     "address_backoff"
+    ],
+    [
+     1765700420000,
+     "A",
+     "through"
+    ],
+    [
+     1765700720000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "429 of one contact does not hold another",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {},
+     "B": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700000000,
+     "contact": "B",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    429,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700120000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "address_backoff"
+    ],
+    [
+     1765700000000,
+     "B",
+     "through"
+    ],
+    [
+     1765700045000,
+     "B",
+     "through"
+    ],
+    [
+     1765700060000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "B",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "401: our signature, not the address: the whole profile waits, the address stays",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {},
+     "B": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700000000,
+     "contact": "B",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    401,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700180000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "profile_backoff"
+    ],
+    [
+     1765700060000,
+     "A",
+     "through"
+    ],
+    [
+     1765700060000,
+     "B",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "B",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "403 as 401, doubling",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    403,
+    403,
+    200,
+    200
+   ],
+   "endMs": 1765700360000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "profile_backoff"
+    ],
+    [
+     1765700060000,
+     "A",
+     "profile_backoff"
+    ],
+    [
+     1765700180000,
+     "A",
+     "through"
+    ],
+    [
+     1765700300000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "500: the slot is used",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    500,
+    502,
+    200
+   ],
+   "endMs": 1765700180000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "used"
+    ],
+    [
+     1765700045000,
+     "A",
+     "used"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "No answer: again in 1 min, then in 2, the slot kept",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    -1,
+    -1,
+    200,
+    200
+   ],
+   "endMs": 1765700180000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "none"
+    ],
+    [
+     1765700060000,
+     "A",
+     "none"
+    ],
+    [
+     1765700180000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "No answer for hours (the relay blocked): the waits double, 1 min to 2 h, and stay at 2 h",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1
+   ],
+   "endMs": 1765736000000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "none"
+    ],
+    [
+     1765700060000,
+     "A",
+     "none"
+    ],
+    [
+     1765700180000,
+     "A",
+     "none"
+    ],
+    [
+     1765700420000,
+     "A",
+     "none"
+    ],
+    [
+     1765700900000,
+     "A",
+     "none"
+    ],
+    [
+     1765701860000,
+     "A",
+     "none"
+    ],
+    [
+     1765703780000,
+     "A",
+     "none"
+    ],
+    [
+     1765707620000,
+     "A",
+     "none"
+    ],
+    [
+     1765714820000,
+     "A",
+     "none"
+    ],
+    [
+     1765722020000,
+     "A",
+     "none"
+    ],
+    [
+     1765729220000,
+     "A",
+     "none"
+    ]
+   ]
+  },
+  {
+   "says": "An answer ends the doubling: the next no answer waits 1 min again",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    -1,
+    -1,
+    -1,
+    500,
+    -1,
+    200,
+    200
+   ],
+   "endMs": 1765701200000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "none"
+    ],
+    [
+     1765700060000,
+     "A",
+     "none"
+    ],
+    [
+     1765700180000,
+     "A",
+     "none"
+    ],
+    [
+     1765700420000,
+     "A",
+     "used"
+    ],
+    [
+     1765700720000,
+     "A",
+     "none"
+    ],
+    [
+     1765700780000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "The waits of no answer are the address's, as 429's: a new message waits for them too",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700120000,
+     "contact": "A",
+     "waiting": 1765700120000
+    }
+   ],
+   "answers": [
+    -1,
+    -1,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700300000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "none"
+    ],
+    [
+     1765700060000,
+     "A",
+     "none"
+    ],
+    [
+     1765700180000,
+     "A",
+     "through"
+    ],
+    [
+     1765700240000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "A new packet 181 ends the waits of no answer",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700240000,
+     "contact": "A",
+     "address": true
+    }
+   ],
+   "answers": [
+    -1,
+    -1,
+    -1,
+    200,
+    200
+   ],
+   "endMs": 1765700360000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "none"
+    ],
+    [
+     1765700060000,
+     "A",
+     "none"
+    ],
+    [
+     1765700180000,
+     "A",
+     "none"
+    ],
+    [
+     1765700240000,
+     "A",
+     "through"
+    ],
+    [
+     1765700300000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "Wait and call wakes as a message does; its end ends it",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "call": 1765700000000
+    },
+    {
+     "t": 1765700240000,
+     "contact": "A",
+     "call": 0
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700045000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "Wait and call while a message already waits: a new thing, a wake now",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700600000,
+     "contact": "A",
+     "call": 1765700600000
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700780000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700045000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ],
+    [
+     1765700300000,
+     "A",
+     "through"
+    ],
+    [
+     1765700600000,
+     "A",
+     "through"
+    ],
+    [
+     1765700645000,
+     "A",
+     "through"
+    ],
+    [
+     1765700720000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "Online contacts are not woken",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {
+      "online": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": []
+  },
+  {
+   "says": "They go offline with a message of 5 min without its receipt: its 5 min slot now",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {
+      "online": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765700300000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700301000,
+     "contact": "A",
+     "online": false
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700780000,
+   "wakes": [
+    [
+     1765700301000,
+     "A",
+     "through"
+    ],
+    [
+     1765700720000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "A restart with a message of 3 days: one wake once our node is online, then nothing",
+   "startMs": 1765700000000,
+   "start": {
+    "node": false,
+    "contacts": {
+     "A": {
+      "waiting": 1765700000000
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765959200000,
+     "restart": true
+    },
+    {
+     "t": 1765959230000,
+     "node": true
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200
+   ],
+   "endMs": 1766045600000,
+   "wakes": [
+    [
+     1765959230000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "A restart with a message of 20 min: the 12 min slot at once, then 30 min",
+   "startMs": 1765700000000,
+   "start": {
+    "node": false,
+    "contacts": {
+     "A": {
+      "waiting": 1765700000000
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765701200000,
+     "restart": true
+    },
+    {
+     "t": 1765701205000,
+     "node": true
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765702700000,
+   "wakes": [
+    [
+     1765701205000,
+     "A",
+     "through"
+    ],
+    [
+     1765701800000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "The contact removed: nothing more",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700060000,
+     "contact": "A",
+     "address": false
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700045000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "Two contacts keep their own slots",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {},
+     "B": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700060000,
+     "contact": "B",
+     "waiting": 1765700060000
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700240000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700045000,
+     "A",
+     "through"
+    ],
+    [
+     1765700060000,
+     "B",
+     "through"
+    ],
+    [
+     1765700105000,
+     "B",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ],
+    [
+     1765700180000,
+     "B",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "W10: a call to someone online wakes their phone once, at once",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {
+      "online": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "ring": true
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "W10: a call while their address waits after no answer wakes nobody; one after the wait does",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {
+      "online": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "ring": true
+    },
+    {
+     "t": 1765700030000,
+     "contact": "A",
+     "ring": true
+    },
+    {
+     "t": 1765700090000,
+     "contact": "A",
+     "ring": true
+    }
+   ],
+   "answers": [
+    -1,
+    200,
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "none"
+    ],
+    [
+     1765700090000,
+     "A",
+     "through"
+    ]
+   ]
+  },
+  {
+   "says": "W10: a call with our node offline wakes nobody",
+   "startMs": 1765700000000,
+   "start": {
+    "node": false,
+    "contacts": {
+     "A": {
+      "online": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "ring": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": []
+  },
+  {
+   "says": "W10: a call to a dead address wakes nobody",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {
+      "online": true,
+      "dead": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "ring": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "wakes": []
+  },
+  {
+   "says": "W10: a call's wake moves no slot, and one that got through counts for W5",
+   "startMs": 1765700000000,
+   "start": {
+    "node": true,
+    "contacts": {
+     "A": {}
+    }
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "contact": "A",
+     "waiting": 1765700000000
+    },
+    {
+     "t": 1765700010000,
+     "contact": "A",
+     "ring": true
+    }
+   ],
+   "answers": [
+    200,
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "endMs": 1765700780000,
+   "wakes": [
+    [
+     1765700000000,
+     "A",
+     "through"
+    ],
+    [
+     1765700010000,
+     "A",
+     "through"
+    ],
+    [
+     1765700120000,
+     "A",
+     "through"
+    ],
+    [
+     1765700300000,
+     "A",
+     "through"
+    ],
+    [
+     1765700720000,
+     "A",
+     "through"
+    ]
+   ]
+  }
+ ],
+ "abilityWaitMs": 10000,
+ "routeRefreshDays": 30,
+ "routeAbility": [
+  {
+   "packet": "BE040101",
+   "wakesRoute": true
+  },
+  {
+   "packet": "BE0401FF",
+   "wakesRoute": true
+  },
+  {
+   "packet": "BE040103",
+   "wakesRoute": true
+  },
+  {
+   "packet": "BE040100",
+   "wakesRoute": false
+  },
+  {
+   "packet": "BE0401FE",
+   "wakesRoute": false
+  },
+  {
+   "packet": "BE0401",
+   "wakesRoute": null
+  },
+  {
+   "packet": "BE04010100",
+   "wakesRoute": null
+  },
+  {
+   "packet": "BE040201",
+   "wakesRoute": null
+  },
+  {
+   "packet": "BE04",
+   "wakesRoute": null
+  },
+  {
+   "packet": "BE030101",
+   "wakesRoute": null
+  },
+  {
+   "packet": "BF040101",
+   "wakesRoute": null
+  }
+ ],
+ "addressChoice": [
+  {
+   "space": "main",
+   "off": false,
+   "wakesRoute": false,
+   "routeHeld": false,
+   "routeFailed": false,
+   "gives": "token"
+  },
+  {
+   "space": "main",
+   "off": false,
+   "wakesRoute": false,
+   "routeHeld": false,
+   "routeFailed": true,
+   "gives": "token"
+  },
+  {
+   "space": "main",
+   "off": false,
+   "wakesRoute": false,
+   "routeHeld": true,
+   "routeFailed": false,
+   "gives": "token"
+  },
+  {
+   "space": "main",
+   "off": false,
+   "wakesRoute": true,
+   "routeHeld": false,
+   "routeFailed": false,
+   "gives": "keep"
+  },
+  {
+   "space": "main",
+   "off": false,
+   "wakesRoute": true,
+   "routeHeld": false,
+   "routeFailed": true,
+   "gives": "token"
+  },
+  {
+   "space": "main",
+   "off": false,
+   "wakesRoute": true,
+   "routeHeld": true,
+   "routeFailed": false,
+   "gives": "route"
+  },
+  {
+   "space": "main",
+   "off": true,
+   "wakesRoute": false,
+   "routeHeld": false,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "main",
+   "off": true,
+   "wakesRoute": false,
+   "routeHeld": false,
+   "routeFailed": true,
+   "gives": "none"
+  },
+  {
+   "space": "main",
+   "off": true,
+   "wakesRoute": false,
+   "routeHeld": true,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "main",
+   "off": true,
+   "wakesRoute": true,
+   "routeHeld": false,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "main",
+   "off": true,
+   "wakesRoute": true,
+   "routeHeld": false,
+   "routeFailed": true,
+   "gives": "none"
+  },
+  {
+   "space": "main",
+   "off": true,
+   "wakesRoute": true,
+   "routeHeld": true,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": false,
+   "wakesRoute": false,
+   "routeHeld": false,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": false,
+   "wakesRoute": false,
+   "routeHeld": false,
+   "routeFailed": true,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": false,
+   "wakesRoute": false,
+   "routeHeld": true,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": false,
+   "wakesRoute": true,
+   "routeHeld": false,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": false,
+   "wakesRoute": true,
+   "routeHeld": false,
+   "routeFailed": true,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": false,
+   "wakesRoute": true,
+   "routeHeld": true,
+   "routeFailed": false,
+   "gives": "route"
+  },
+  {
+   "space": "second",
+   "off": true,
+   "wakesRoute": false,
+   "routeHeld": false,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": true,
+   "wakesRoute": false,
+   "routeHeld": false,
+   "routeFailed": true,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": true,
+   "wakesRoute": false,
+   "routeHeld": true,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": true,
+   "wakesRoute": true,
+   "routeHeld": false,
+   "routeFailed": false,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": true,
+   "wakesRoute": true,
+   "routeHeld": false,
+   "routeFailed": true,
+   "gives": "none"
+  },
+  {
+   "space": "second",
+   "off": true,
+   "wakesRoute": true,
+   "routeHeld": true,
+   "routeFailed": false,
+   "gives": "none"
+  }
+ ],
+ "giving": [
+  {
+   "says": "A friend on a build with 190/04: its bit 0 at 2 s, the route address at once",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 2000,
+     "friend": "F",
+     "ability": "BE040101"
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     2000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A friend that sends no 190/04: the token address 10 s after it came online",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     10000,
+     "F",
+     "token"
+    ]
+   ]
+  },
+  {
+   "says": "A friend that says it does not wake routes: the token address at once",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 3000,
+     "friend": "F",
+     "ability": "BE040100"
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     3000,
+     "F",
+     "token"
+    ]
+   ]
+  },
+  {
+   "says": "A packet 190/04 of another length or version changes nothing: the token address at 10 s",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE04010100"
+    },
+    {
+     "t": 2000,
+     "friend": "F",
+     "ability": "BE040201"
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     10000,
+     "F",
+     "token"
+    ]
+   ]
+  },
+  {
+   "says": "A 190/04 at exactly 10 s comes after the 10 s: the token address, then the route address",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 10000,
+     "friend": "F",
+     "ability": "BE040101"
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     10000,
+     "F",
+     "token"
+    ],
+    [
+     10000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "wakesRoute kept from before: the route address at once, and its 190/04 confirms it",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {
+      "wakesRoute": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     0,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "wakesRoute kept from before, gone back to a build without 190/04: the token address 10 s later",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {
+      "wakesRoute": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     0,
+     "F",
+     "route"
+    ],
+    [
+     10000,
+     "F",
+     "token"
+    ]
+   ]
+  },
+  {
+   "says": "wakesRoute kept, the bit cleared at 4 s: the token address at once, nothing more at 10 s",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {
+      "wakesRoute": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 4000,
+     "friend": "F",
+     "ability": "BE040100"
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     0,
+     "F",
+     "route"
+    ],
+    [
+     4000,
+     "F",
+     "token"
+    ]
+   ]
+  },
+  {
+   "says": "It goes offline within its 10 s: nothing goes",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 5000,
+     "friend": "F",
+     "online": false
+    }
+   ],
+   "endMs": 30000,
+   "sent": []
+  },
+  {
+   "says": "No route id held yet: a friend with bit 0 keeps what it has until the route id comes",
+   "start": {
+    "space": "main",
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 20000,
+     "route": true
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     20000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A request for a route id fails: the token address to a friend with bit 0, the route address when one comes",
+   "start": {
+    "space": "main",
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 5000,
+     "routeFailed": true
+    },
+    {
+     "t": 20000,
+     "route": true
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     5000,
+     "F",
+     "token"
+    ],
+    [
+     20000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A route id lost (a refresh answered 404, no new one given): the token address once, the route id later",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 20000,
+     "routeFailed": true
+    },
+    {
+     "t": 40000,
+     "routeFailed": true
+    },
+    {
+     "t": 60000,
+     "route": true
+    }
+   ],
+   "endMs": 90000,
+   "sent": [
+    [
+     1000,
+     "F",
+     "route"
+    ],
+    [
+     20000,
+     "F",
+     "token"
+    ],
+    [
+     60000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "After a failure a friend that comes online with wakesRoute gets the token address at once",
+   "start": {
+    "space": "main",
+    "routeFailed": true,
+    "friends": {
+     "F": {
+      "wakesRoute": true
+     },
+     "G": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 0,
+     "friend": "G",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 30000,
+     "route": true
+    }
+   ],
+   "endMs": 60000,
+   "sent": [
+    [
+     0,
+     "F",
+     "token"
+    ],
+    [
+     10000,
+     "G",
+     "token"
+    ],
+    [
+     30000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A new token after a failure: a request is under way again, a friend with wakesRoute gets nothing new",
+   "start": {
+    "space": "main",
+    "routeFailed": true,
+    "friends": {
+     "F": {
+      "wakesRoute": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 10000,
+     "token": true
+    },
+    {
+     "t": 20000,
+     "route": true
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     0,
+     "F",
+     "token"
+    ],
+    [
+     20000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A new route id at 60 s goes to every online friend with wakesRoute, and to no other",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {},
+     "G": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 0,
+     "friend": "G",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 1000,
+     "friend": "G",
+     "ability": "BE040100"
+    },
+    {
+     "t": 60000,
+     "route": true
+    }
+   ],
+   "endMs": 90000,
+   "sent": [
+    [
+     1000,
+     "F",
+     "route"
+    ],
+    [
+     1000,
+     "G",
+     "token"
+    ],
+    [
+     60000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A new token: its address to a friend without wakesRoute; one with it waits for the new route id",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {},
+     "G": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 0,
+     "friend": "G",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 1000,
+     "friend": "G",
+     "ability": "BE040100"
+    },
+    {
+     "t": 60000,
+     "token": true
+    },
+    {
+     "t": 70000,
+     "route": true
+    }
+   ],
+   "endMs": 90000,
+   "sent": [
+    [
+     1000,
+     "F",
+     "route"
+    ],
+    [
+     1000,
+     "G",
+     "token"
+    ],
+    [
+     60000,
+     "G",
+     "token"
+    ],
+    [
+     70000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "At Off nothing goes, to anyone",
+   "start": {
+    "space": "main",
+    "off": true,
+    "friends": {
+     "F": {},
+     "G": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 0,
+     "friend": "G",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    }
+   ],
+   "endMs": 30000,
+   "sent": []
+  },
+  {
+   "says": "Off while online: nothing more goes, the route id is gone with the token",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 20000,
+     "off": true
+    },
+    {
+     "t": 25000,
+     "route": true
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     1000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "The second space: the route address to a friend with bit 0, nothing to one without",
+   "start": {
+    "space": "second",
+    "routeHeld": true,
+    "friends": {
+     "F": {},
+     "G": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 0,
+     "friend": "G",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    }
+   ],
+   "endMs": 30000,
+   "sent": [
+    [
+     1000,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "The second space without a route id: nothing, whatever the friend says",
+   "start": {
+    "space": "second",
+    "routeFailed": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    }
+   ],
+   "endMs": 30000,
+   "sent": []
+  },
+  {
+   "says": "The second space: a friend that clears its bit is given nothing more",
+   "start": {
+    "space": "second",
+    "routeHeld": true,
+    "friends": {
+     "F": {
+      "wakesRoute": true
+     }
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 2000,
+     "friend": "F",
+     "ability": "BE040100"
+    },
+    {
+     "t": 30000,
+     "route": true
+    }
+   ],
+   "endMs": 60000,
+   "sent": [
+    [
+     0,
+     "F",
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A friend that comes back online goes through its 10 s again",
+   "start": {
+    "space": "main",
+    "routeHeld": true,
+    "friends": {
+     "F": {}
+    }
+   },
+   "events": [
+    {
+     "t": 0,
+     "friend": "F",
+     "online": true
+    },
+    {
+     "t": 1000,
+     "friend": "F",
+     "ability": "BE040101"
+    },
+    {
+     "t": 60000,
+     "friend": "F",
+     "online": false
+    },
+    {
+     "t": 120000,
+     "friend": "F",
+     "online": true
+    }
+   ],
+   "endMs": 180000,
+   "sent": [
+    [
+     1000,
+     "F",
+     "route"
+    ],
+    [
+     120000,
+     "F",
+     "route"
+    ],
+    [
+     130000,
+     "F",
+     "token"
+    ]
+   ]
+  }
+ ],
+ "routeKeeping": [
+  {
+   "says": "A token and no route id: a new one at once",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "No answer, then 5xx, then a challenge refused: asked again 1 min later, doubling",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    -1,
+    503,
+    403,
+    400,
+    200
+   ],
+   "endMs": 1765714400000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     -1
+    ],
+    [
+     1765700060000,
+     "new",
+     503
+    ],
+    [
+     1765700180000,
+     "new",
+     403
+    ],
+    [
+     1765700420000,
+     "new",
+     400
+    ],
+    [
+     1765700900000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765700060000,
+     "routeFailed"
+    ],
+    [
+     1765700180000,
+     "routeFailed"
+    ],
+    [
+     1765700420000,
+     "routeFailed"
+    ],
+    [
+     1765700900000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "The waits stop at 2 h",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    -1,
+    200
+   ],
+   "endMs": 1765757600000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     -1
+    ],
+    [
+     1765700060000,
+     "new",
+     -1
+    ],
+    [
+     1765700180000,
+     "new",
+     -1
+    ],
+    [
+     1765700420000,
+     "new",
+     -1
+    ],
+    [
+     1765700900000,
+     "new",
+     -1
+    ],
+    [
+     1765701860000,
+     "new",
+     -1
+    ],
+    [
+     1765703780000,
+     "new",
+     -1
+    ],
+    [
+     1765707620000,
+     "new",
+     -1
+    ],
+    [
+     1765714820000,
+     "new",
+     -1
+    ],
+    [
+     1765722020000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765700060000,
+     "routeFailed"
+    ],
+    [
+     1765700180000,
+     "routeFailed"
+    ],
+    [
+     1765700420000,
+     "routeFailed"
+    ],
+    [
+     1765700900000,
+     "routeFailed"
+    ],
+    [
+     1765701860000,
+     "routeFailed"
+    ],
+    [
+     1765703780000,
+     "routeFailed"
+    ],
+    [
+     1765707620000,
+     "routeFailed"
+    ],
+    [
+     1765714820000,
+     "routeFailed"
+    ],
+    [
+     1765722020000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A new route id fails by no answer, or no nonce within 30 s: told it failed, then the route id 1 min later",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    -1,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     -1
+    ],
+    [
+     1765700060000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765700060000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A new route id fails by a 5xx: told it failed, then the route id 1 min later",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    503,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     503
+    ],
+    [
+     1765700060000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765700060000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A new route id fails by a challenge refused, 400: told it failed, then the route id 1 min later",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    400,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     400
+    ],
+    [
+     1765700060000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765700060000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A new route id fails by a challenge refused, 403: told it failed, then the route id 1 min later",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    403,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     403
+    ],
+    [
+     1765700060000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765700060000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A relay without routes (404): told it failed, and the route id the next start gets",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    },
+    {
+     "t": 1765786400000,
+     "start": true
+    }
+   ],
+   "answers": [
+    404,
+    200
+   ],
+   "endMs": 1765872800000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     404
+    ],
+    [
+     1765786400000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765786400000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A route id lost: a refresh answered 404, the new one refused, then given",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1762244000000
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    404,
+    503,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "refresh",
+     404
+    ],
+    [
+     1765700000000,
+     "new",
+     503
+    ],
+    [
+     1765700060000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765700060000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A start ends a wait: what waited is asked at once",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    },
+    {
+     "t": 1765700030000,
+     "start": true
+    }
+   ],
+   "answers": [
+    503,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     503
+    ],
+    [
+     1765700030000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765700030000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A relay that knows no routes (404 or 501): asked again at the next start only",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    },
+    {
+     "t": 1765786400000,
+     "start": true
+    }
+   ],
+   "answers": [
+    501,
+    200
+   ],
+   "endMs": 1765872800000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     501
+    ],
+    [
+     1765786400000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ],
+    [
+     1765786400000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "No token: nothing is asked",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "token": false
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [],
+   "told": []
+  },
+  {
+   "says": "A route id of 31 days is refreshed at a start",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1763021600000
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "refresh",
+     200
+    ]
+   ],
+   "told": []
+  },
+  {
+   "says": "A route id of 29 days is not",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1763194400000
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [],
+   "told": []
+  },
+  {
+   "says": "A refresh answered 404: a new route id at once",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1762244000000
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    404,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "refresh",
+     404
+    ],
+    [
+     1765700000000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "A refresh without an answer is asked again 1 min later",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1762244000000
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    -1,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "refresh",
+     -1
+    ],
+    [
+     1765700060000,
+     "refresh",
+     200
+    ]
+   ],
+   "told": []
+  },
+  {
+   "says": "A refresh is asked only at a start, however old the route id grows",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1763194400000
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1766132000000,
+   "requests": [],
+   "told": []
+  },
+  {
+   "says": "The token changes: the route id is dropped and a new one asked at once",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1765700000000
+   },
+   "events": [
+    {
+     "t": 1765703600000,
+     "token": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765707200000,
+   "requests": [
+    [
+     1765703600000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765703600000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "Off: the route id is revoked, and nothing else is asked",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1765700000000
+   },
+   "events": [
+    {
+     "t": 1765703600000,
+     "off": true,
+     "token": false
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765707200000,
+   "requests": [
+    [
+     1765703600000,
+     "revoke",
+     200
+    ]
+   ],
+   "told": []
+  },
+  {
+   "says": "Off with no answer to the revoke: asked again 1 min later, doubling, while Off",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1765700000000
+   },
+   "events": [
+    {
+     "t": 1765703600000,
+     "off": true,
+     "token": false
+    }
+   ],
+   "answers": [
+    -1,
+    500,
+    200
+   ],
+   "endMs": 1765710800000,
+   "requests": [
+    [
+     1765703600000,
+     "revoke",
+     -1
+    ],
+    [
+     1765703660000,
+     "revoke",
+     500
+    ],
+    [
+     1765703780000,
+     "revoke",
+     200
+    ]
+   ],
+   "told": []
+  },
+  {
+   "says": "Off while a new route id was asked and no answer came: revoked all the same",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main"
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    },
+    {
+     "t": 1765700030000,
+     "off": true,
+     "token": false
+    }
+   ],
+   "answers": [
+    -1,
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [
+    [
+     1765700000000,
+     "new",
+     -1
+    ],
+    [
+     1765700030000,
+     "revoke",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765700000000,
+     "routeFailed"
+    ]
+   ]
+  },
+  {
+   "says": "Off before any route id was ever asked: nothing to revoke",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "token": false,
+    "off": true
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765703600000,
+   "requests": [],
+   "told": []
+  },
+  {
+   "says": "Leaving Off: a new token, then a new route id",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "off": true,
+    "token": false
+   },
+   "events": [
+    {
+     "t": 1765700000000,
+     "start": true
+    },
+    {
+     "t": 1765703600000,
+     "off": false
+    },
+    {
+     "t": 1765703605000,
+     "token": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765707200000,
+   "requests": [
+    [
+     1765703605000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765703605000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "Leaving Off while a revoke waits: it is dropped, the new route id replaces the old",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "main",
+    "routeAt": 1765700000000
+   },
+   "events": [
+    {
+     "t": 1765703600000,
+     "off": true,
+     "token": false
+    },
+    {
+     "t": 1765703630000,
+     "off": false
+    },
+    {
+     "t": 1765703640000,
+     "token": true
+    }
+   ],
+   "answers": [
+    -1,
+    200
+   ],
+   "endMs": 1765710800000,
+   "requests": [
+    [
+     1765703600000,
+     "revoke",
+     -1
+    ],
+    [
+     1765703640000,
+     "new",
+     200
+    ]
+   ],
+   "told": [
+    [
+     1765703640000,
+     "route"
+    ]
+   ]
+  },
+  {
+   "says": "The second space while the main space is at Off: its route id is revoked, none asked",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "second",
+    "routeAt": 1765700000000
+   },
+   "events": [
+    {
+     "t": 1765703600000,
+     "mainOff": true,
+     "token": false
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765707200000,
+   "requests": [
+    [
+     1765703600000,
+     "revoke",
+     200
+    ]
+   ],
+   "told": []
+  },
+  {
+   "says": "The second space at Off: revoked, while the main space keeps its own",
+   "startMs": 1765700000000,
+   "start": {
+    "space": "second",
+    "routeAt": 1765700000000
+   },
+   "events": [
+    {
+     "t": 1765703600000,
+     "off": true
+    }
+   ],
+   "answers": [
+    200
+   ],
+   "endMs": 1765707200000,
+   "requests": [
+    [
+     1765703600000,
+     "revoke",
+     200
+    ]
+   ],
+   "told": []
+  }
+ ],
+ "placing": [
+  {
+   "main": "off",
+   "second": null,
+   "opensUnder": null,
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": null,
+   "opensUnder": "main",
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": null,
+   "opensUnder": "second",
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": "off",
+   "opensUnder": null,
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": "off",
+   "opensUnder": "main",
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": "off",
+   "opensUnder": "second",
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": "no_text",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "off",
+   "second": "no_text",
+   "opensUnder": "main",
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": "no_text",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "off",
+   "second": "no_sender",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "off",
+   "second": "no_sender",
+   "opensUnder": "main",
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": "no_sender",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "off",
+   "second": "normal",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "off",
+   "second": "normal",
+   "opensUnder": "main",
+   "shows": "nothing"
+  },
+  {
+   "main": "off",
+   "second": "normal",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "no_text",
+   "second": null,
+   "opensUnder": null,
+   "shows": "generic-main"
+  },
+  {
+   "main": "no_text",
+   "second": null,
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_text",
+   "second": null,
+   "opensUnder": "second",
+   "shows": "nothing"
+  },
+  {
+   "main": "no_text",
+   "second": "off",
+   "opensUnder": null,
+   "shows": "generic-main"
+  },
+  {
+   "main": "no_text",
+   "second": "off",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_text",
+   "second": "off",
+   "opensUnder": "second",
+   "shows": "nothing"
+  },
+  {
+   "main": "no_text",
+   "second": "no_text",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "no_text",
+   "second": "no_text",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_text",
+   "second": "no_text",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "no_text",
+   "second": "no_sender",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "no_text",
+   "second": "no_sender",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_text",
+   "second": "no_sender",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "no_text",
+   "second": "normal",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "no_text",
+   "second": "normal",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_text",
+   "second": "normal",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "no_sender",
+   "second": null,
+   "opensUnder": null,
+   "shows": "generic-main"
+  },
+  {
+   "main": "no_sender",
+   "second": null,
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_sender",
+   "second": null,
+   "opensUnder": "second",
+   "shows": "nothing"
+  },
+  {
+   "main": "no_sender",
+   "second": "off",
+   "opensUnder": null,
+   "shows": "generic-main"
+  },
+  {
+   "main": "no_sender",
+   "second": "off",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_sender",
+   "second": "off",
+   "opensUnder": "second",
+   "shows": "nothing"
+  },
+  {
+   "main": "no_sender",
+   "second": "no_text",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "no_sender",
+   "second": "no_text",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_sender",
+   "second": "no_text",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "no_sender",
+   "second": "no_sender",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "no_sender",
+   "second": "no_sender",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_sender",
+   "second": "no_sender",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "no_sender",
+   "second": "normal",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "no_sender",
+   "second": "normal",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "no_sender",
+   "second": "normal",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "normal",
+   "second": null,
+   "opensUnder": null,
+   "shows": "generic-main"
+  },
+  {
+   "main": "normal",
+   "second": null,
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "normal",
+   "second": null,
+   "opensUnder": "second",
+   "shows": "nothing"
+  },
+  {
+   "main": "normal",
+   "second": "off",
+   "opensUnder": null,
+   "shows": "generic-main"
+  },
+  {
+   "main": "normal",
+   "second": "off",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "normal",
+   "second": "off",
+   "opensUnder": "second",
+   "shows": "nothing"
+  },
+  {
+   "main": "normal",
+   "second": "no_text",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "normal",
+   "second": "no_text",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "normal",
+   "second": "no_text",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "normal",
+   "second": "no_sender",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "normal",
+   "second": "no_sender",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "normal",
+   "second": "no_sender",
+   "opensUnder": "second",
+   "shows": "second"
+  },
+  {
+   "main": "normal",
+   "second": "normal",
+   "opensUnder": null,
+   "shows": "generic-second"
+  },
+  {
+   "main": "normal",
+   "second": "normal",
+   "opensUnder": "main",
+   "shows": "main"
+  },
+  {
+   "main": "normal",
+   "second": "normal",
+   "opensUnder": "second",
+   "shows": "second"
+  }
+ ]
+}

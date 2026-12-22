@@ -25,12 +25,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
       return UIApplication.shared.delegate as! AppDelegate
     }
     
-    func displayIncomingCall(uuid: UUID, handle: String, hasVideo: Bool = false, completion: ((NSError?) -> Void)?) {
-      providerDelegate.reportIncomingCall(uuid: uuid, handle: handle, hasVideo: hasVideo, completion: completion)
+    /// `callerKey` the caller's public key, `callerName` their cleaned local name (ProviderDelegate.incomingCallUpdate).
+    func displayIncomingCall(uuid: UUID, callerKey: String?, callerName: String, hasVideo: Bool = false,
+                             completion: ((NSError?) -> Void)?) {
+      providerDelegate.reportIncomingCall(uuid: uuid, callerKey: callerKey, callerName: callerName, hasVideo: hasVideo,
+                                          completion: completion)
     }
     
     func endIncomingCalls() {
         providerDelegate.endIncomingCalls()
+    }
+
+    /// The running session's manager, if a profile is open.
+    var activeToxManager: OCTManager? {
+        guard let runcoord = coordinator?.activeCoordinator as? RunningCoordinator else {
+            return nil
+        }
+        return runcoord.activeSessionCoordinator?.toxManager
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
@@ -47,15 +58,29 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
            let runcoord = coordinator?.activeCoordinator as? RunningCoordinator,
            let session = runcoord.activeSessionCoordinator,
            let toxManager = session.toxManager {
+            // KHANDAQ (task 10, power P5): in front, tox_iterate goes at toxcore's own pace.
+            IdleIterationPolicy.apply(to: toxManager, inBackground: false)
             // KHANDAQ (#164): after a real suspension the DHT connections are dead but toxcore only
             // notices via slow timeouts (~2 min before the peer sees us online again). An urgent
             // re-bootstrap (debounced, same call the background-fetch path uses) reconnects in
             // seconds. Skip for quick app switches where the connection is still alive.
-            if let backgroundedAt = enteredBackgroundAt, Date().timeIntervalSince(backgroundedAt) > 30 {
-                toxManager.bootstrap.rebootstrapOnNetworkChange()
+            // KHANDAQ (RU wave 1, C5): in front again, the passes go at full speed; slow before, one goes now.
+            // docs/NETWORK.md rule 13: offline, coming to the front starts over at once, however short the time away.
+            if !ReconnectBackoffCoordinator.shared.startOverIfOffline(.foreground,
+                                                                      status: toxManager.user.connectionStatus,
+                                                                      bootstrap: toxManager.bootstrap) {
+                let wasSlow = RestrictedNetworkMode.shared.resume(.foreground)
+                let backgroundedLong = enteredBackgroundAt.map { Date().timeIntervalSince($0) > 30 } ?? false
+                if backgroundedLong || wasSlow {
+                    toxManager.bootstrap.rebootstrapOnNetworkChange()
+                }
             }
             toxManager.friends.refreshConnectionStatuses()
-            toxManager.chats.sendOwnPush()
+            // KHANDAQ (task 10, power P2): a push to our own device only serves Longer Background Mode; without it
+            // the push woke the app again, for nothing, right after it came to the front.
+            if UserDefaultsManager().LongerbgMode {
+                toxManager.chats.sendOwnPush()
+            }
             // KHANDAQ (re-audit 2026-08-22, K-01): make sure every connected contact has a
             // capability of its own before the URLs go out, then broadcast.
             //
@@ -67,6 +92,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             ensurePushCapabilities(for: session, toxManager: toxManager)
             toxManager.chats.broadcastOwnPushURLToConnectedFriends()
             QaCommandHandler.consumePendingCommands(coordinator: session)
+            // KHANDAQ (task 10, power P3): in front again, what waits to go is retried at once.
+            MessageDeliveryWatchdog.shared.retryNow()
         }
         enteredBackgroundAt = nil
 
@@ -79,6 +106,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         coordinator?.processPendingShareIfNeeded()
     }
 
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        // A launch before the first unlock could not read the Keychain: the move is done now.
+        PushPreviewStore.moveIntoSharedGroup()
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplicationLaunchOptionsKey: Any]?) -> Bool {
         // KHANDAQ (#248): resolve the app language before a single view exists, so the first frame
         // is already in the right language and layout direction.
@@ -86,6 +118,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // KHANDAQ (0.2.64): a push preview carries a message as the chat shows it, without the reply and
         // mention markup.
         OCTPushPreview.previewTextSanitizer = { GroupMentionHelper.notificationPreviewText($0) }
+        // KHANDAQ (task 19 B): objcTox asks the app whether a group message names our key, before any message comes.
+        ChatBadgeBook.installRules()
+        // KHANDAQ (names, docs/NAMES.md §3.3): objcTox refuses an own name that breaks a rule of names.
+        OwnNameCheck.install()
+        // KHANDAQ (task 18, X2): the preview items an earlier version kept in the app's own Keychain group move into
+        // the group the push extension reads.
+        PushPreviewStore.moveIntoSharedGroup()
 
         // KHANDAQ (App Review 2.1(a), 2026-10-21): iOS 27 terminates an app built with the current SDK
         // at launch unless it adopts the scene lifecycle (EXC_BREAKPOINT in
@@ -99,7 +138,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// did before the scene lifecycle. Under scenes the URL and the notification of a cold launch
     /// arrive in the connection options, so they are handed to the same code paths as before.
     func attachWindow(to windowScene: UIWindowScene, connectionOptions: UIScene.ConnectionOptions) {
-        let window = UIWindow(windowScene: windowScene)
+        // KHANDAQ (02.12.2026, inbox #104): AirWindow tells a conversation of what is presented over it.
+        let window = AirWindow(windowScene: windowScene)
+        // KHANDAQ (inbox #108): the style the app forces on its windows (AppCoordinator) is on the window before its
+        // first frame, so the placeholder, its logo and its colors are in the theme chosen in the app from the start.
+        window.overrideUserInterfaceStyle = ThemeAppearance.windowInterfaceStyle
         window.backgroundColor = ThemeAppearance.placeholderBackgroundColor
         AppLanguage.applyDirection(to: window)
 
@@ -111,7 +154,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
         var launchOptions = pendingLaunchOptions ?? [:]
         pendingLaunchOptions = nil
-        if let url = connectionOptions.urlContexts.first?.url {
+        // KHANDAQ (links, task 11): a Universal Link that launched the app comes as a user activity.
+        if let url = connectionOptions.urlContexts.first?.url ?? KhandaqLinkRouter.webpageURL(in: connectionOptions.userActivities) {
             pendingOpenURL = url
         }
         if let response = connectionOptions.notificationResponse {
@@ -129,6 +173,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     private func finishApplicationLaunch(_ application: UIApplication,
                                          launchOptions: [UIApplicationLaunchOptionsKey: Any]?) {
         LaunchRecovery.prepareForLaunch()
+        // KHANDAQ (task 18, I8; DESIGN-spaces.md 3.1, 3.3): no space is open at a cold start; what the second space
+        // left in the temporary folders when the app ended with it open goes before anything reads them.
+        if LockSession.spacesOn {
+            SpaceFolders.app.cleanAtStart()
+            // KHANDAQ (task 18, I10; DESIGN-spaces.md 9.2, 9.6): the second space's notifications left by an app that
+            // ended with it open go; the share inbox is sealed for this app's key from now on.
+            SpaceNotifications.removeDelivered()
+            SpaceNotifications.registerCategory()
+            if let container = ShareInboxStorage.containerURL() {
+                ShareInboxSeal.publish(in: container)
+            }
+        } else if let container = ShareInboxStorage.containerURL() {
+            // A key a build with spaces left there would have the extension seal shares this build cannot open.
+            ShareInboxSeal.withdraw(in: container)
+        }
         log("didFinishLaunchingWithOptions")
         os_log("AppDelegate:didFinishLaunchingWithOptions:start")
 
@@ -163,6 +222,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             coordinator.handleNotificationUserInfo(remoteNotification)
         }
 
+        // KHANDAQ (SEC-05): whether contacts get an address, by the main space's level, before anything gives one.
+        KhandaqPushManager.launched(mainLevel: UserDefaultsManager().notificationLevel)
         // Firebase + push registration block the main thread; defer until login UI is up.
         DispatchQueue.main.async { [weak self] in
             self?.configureFirebaseAndNotifications(application)
@@ -200,6 +261,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 self.backgroundTask = UIBackgroundTaskInvalid
             }
             return
+        }
+
+        // KHANDAQ (task 10, power P5): in the background, with no call and no file transfer, tox_iterate goes at the idle
+        // pace, at toxcore's for 30 s after each event of the core.
+        if let toxManager = activeToxManager {
+            IdleIterationPolicy.apply(to: toxManager, inBackground: true)
         }
 
         backgroundTask = UIApplication.shared.beginBackgroundTask (expirationHandler: { [weak self] in
@@ -249,8 +316,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         if let runcoord = coordinator?.activeCoordinator as? RunningCoordinator,
            let session = runcoord.activeSessionCoordinator {
             NetworkDiagnosticsLog.log("background_fetch", detail: "rebootstrap")
+            IdleIterationPolicy.apply(to: session.toxManager,
+                                      inBackground: IdleIterationPolicy.inBackground(application.applicationState))
             ConnectionQualityMonitor.shared.onBootstrapStarted()
-            session.toxManager.bootstrap.rebootstrapOnNetworkChange()
+            // KHANDAQ (RU wave 1, docs/NETWORK.md rule 13): offline, the fetch starts over at full speed.
+            if !ReconnectBackoffCoordinator.shared.startOverIfOffline(.backgroundFetch,
+                                                                      status: session.toxManager.user.connectionStatus,
+                                                                      bootstrap: session.toxManager.bootstrap) {
+                session.toxManager.bootstrap.rebootstrapOnNetworkChange()
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                 completionHandler(.newData)
                 log("performFetchWithCompletionHandler:end")
@@ -317,29 +391,88 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     os_log("AppDelegate:didReceiveRemoteNotification:start")
+    // KHANDAQ (task 10, power P5): a wake in the background takes the idle pace, unless a call or a file transfer
+    // is on; each event of the core holds toxcore's own pace 30 s.
+    if !ToxOptionsRestartScheduler.isRestartInProgress, let toxManager = activeToxManager {
+        IdleIterationPolicy.apply(to: toxManager,
+                                  inBackground: IdleIterationPolicy.inBackground(application.applicationState))
+    }
     // KHANDAQ (push wake): reconnect first. After a long sleep the old connections are dead, and
     // toxcore notices only through timeouts far longer than this handler has, so waiting alone rarely
-    // got the message. The wait below then gives it the rest of the budget to arrive. In the foreground
-    // the reconnect watchdogs already look after the connection.
-    if application.applicationState != .active,
+    // got the message. In the foreground the reconnect watchdogs already look after the connection,
+    // unless a restricted network slowed them (RU wave 1, C5). KHANDAQ (task 10, power P1): only when our
+    // node is offline or slept more than 2 minutes (reconnectForWake).
+    if application.applicationState != .active || RestrictedNetworkMode.shared.isSlow,
        !ToxOptionsRestartScheduler.isRestartInProgress,
-       let runcoord = coordinator?.activeCoordinator as? RunningCoordinator,
-       let toxManager = runcoord.activeSessionCoordinator?.toxManager {
-        AppDelegate.reconnectForWake(toxManager.bootstrap)
+       let toxManager = activeToxManager {
+        AppDelegate.reconnectForWake(toxManager.bootstrap, status: toxManager.user.connectionStatus)
     }
-    // HINT: we have 30 seconds here. use 25 of those 30 seconds to be on the safe side
-    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+    // KHANDAQ (task 10, power P3): a push wake retries at once what waits to go.
+    if !ToxOptionsRestartScheduler.isRestartInProgress, activeToxManager != nil {
+        MessageDeliveryWatchdog.shared.retryNow()
+    }
+    // KHANDAQ (task 10, power P1): the wake ends once the sender's message is in and all is quiet for 3 s, or after 25
+    // of the 30 s iOS gives, as before (PushWakeRule).
+    if !ToxOptionsRestartScheduler.isRestartInProgress, let toxManager = activeToxManager {
+        PushWakeWatch.begin(manager: toxManager, userInfo: userInfo, completion: completionHandler)
+        return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + PushWakeRule.cap) {
         completionHandler(UIBackgroundFetchResult.newData)
-        os_log("AppDelegate:didReceiveRemoteNotification:start")
+        os_log("AppDelegate:didReceiveRemoteNotification:end")
     }
   }
 
   /// KHANDAQ (push wake): the urgent re-bootstrap a background fetch and the return from the background
-  /// use (debounced in objcTox), logged as a wake.
-  static func reconnectForWake(_ bootstrap: OCTSubmanagerBootstrap) {
-    NetworkDiagnosticsLog.log("push_wake", detail: "rebootstrap")
+  /// use (debounced in objcTox), logged as a wake. KHANDAQ (RU wave 1, C5): on a restricted network the
+  /// passes go at full speed again first, or the slow pace would skip this one. docs/NETWORK.md rule 13:
+  /// with our node offline (`status`), the wake starts over: the backoff counts from nothing, and no relay
+  /// rests unless the rests were cleared less than 5 minutes ago. KHANDAQ (task 10, power P1): online, the
+  /// wake reconnects only after a sleep of more than 2 minutes, which the iterate times tell
+  /// (PushWakeRule.reconnects); after a shorter one the connections still hold.
+  static func reconnectForWake(_ bootstrap: OCTSubmanagerBootstrap,
+                               status: OCTToxConnectionStatus,
+                               restricted: RestrictedNetworkMode = .shared,
+                               coordinator: ReconnectBackoffCoordinator = .shared) {
+    let offline = status == .none
+    bootstrap.collectWakeDiagnostics { relays, iterate in
+      NetworkDiagnosticsLog.log("push_wake", detail: AppDelegate.wakeDetail(status: status, relays: relays, iterate: iterate))
+      guard !offline else {
+        return
+      }
+      restricted.resume(.pushWake)
+      let slept = PushWakeRule.sleep(before: iterate)
+      guard PushWakeRule.reconnects(status: status, slept: slept) else {
+        NetworkDiagnosticsLog.log("push_wake_reconnect", detail: "skipped: online, slept less than 2 minutes")
+        return
+      }
+      ConnectionQualityMonitor.shared.onBootstrapStarted()
+      bootstrap.rebootstrapOnNetworkChange()
+    }
+    guard offline else {
+      return
+    }
     ConnectionQualityMonitor.shared.onBootstrapStarted()
-    bootstrap.rebootstrapOnNetworkChange()
+    coordinator.startOverIfOffline(.pushWake, status: status, bootstrap: bootstrap, restricted: restricted)
+  }
+
+  /// KHANDAQ (RU wave 1): how a wake found our node, no address: its status, which chose the wake's path, the relays
+  /// toxcore lists for our own connections, and how tox_iterate ran. After a long sleep toxcore can still say online,
+  /// as its timeouts run on a clock that stops while the device sleeps: the wake then takes the online path, where 3
+  /// relays listed let no pass add one (docs/NETWORK.md rule 10). The loop runs again as the app thaws, before the
+  /// wake gets to look, so the pause it came out of tells the sleep, and how much of it toxcore's clock counted.
+  static func wakeDetail(status: OCTToxConnectionStatus, relays: Int, iterate: OCTToxIterateTimes) -> String {
+    let duration = NetworkDiagnosticsReport.duration
+    let sinceIterate = iterate.sinceLast < 0 ? "never" : duration(iterate.sinceLast)
+    var detail = "status=\(NetworkDiagnosticsReport.connectionName(status)) relays=\(relays) since_iterate=\(sinceIterate)"
+    if iterate.lastPause > 0 {
+      detail += " last_pause=\(duration(iterate.lastPause))"
+        + " last_pause_toxcore=\(duration(iterate.lastPauseOnToxcoreClock))"
+        + " last_pause_ago=\(duration(iterate.sinceLastPause))"
+    } else {
+      detail += " last_pause=none"
+    }
+    return detail
   }
 
   // APNs failed to register the device for push notifications
@@ -372,7 +505,10 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
       log("Message ID: \(messageID)")
     }
     if UIApplication.shared.applicationState == .active {
-      completionHandler([.sound])
+      // KHANDAQ (sounds, 29.11.2026): in front the app rings itself, once, as the message comes over Tox: the
+      // push of the same message would ring a second time, in the chat open on screen too, and past the burst
+      // limit and a call (docs/SOUNDS.md, rules 3, 4 and 6).
+      completionHandler([])
     } else if #available(iOS 14.0, *) {
       completionHandler([.banner, .sound, .badge])
     } else {
@@ -414,16 +550,21 @@ private extension AppDelegate {
         }
 
         FirebaseApp.configure()
+        // KHANDAQ (SEC-05): at Off Firebase makes no token, and one left from before is deleted.
+        KhandaqPushManager.shared.firebaseConfigured()
         Messaging.messaging().delegate = self
 
         if #available(iOS 10.0, *) {
             UNUserNotificationCenter.current().delegate = self
 
             let authOptions: UNAuthorizationOptions = [.alert, .badge, .sound]
-            UNUserNotificationCenter.current().requestAuthorization(
-                options: authOptions,
-                completionHandler: { _, _ in }
-            )
+            // KHANDAQ (10.12.2026, SYS-06): the window of a new version does not follow the system's question.
+            NotificationCoordinator.whenTheSystemAsks {
+                UNUserNotificationCenter.current().requestAuthorization(
+                    options: authOptions,
+                    completionHandler: { _, _ in }
+                )
+            }
         } else {
             let settings: UIUserNotificationSettings =
                 UIUserNotificationSettings(types: [.alert, .badge, .sound], categories: nil)
@@ -455,7 +596,9 @@ extension AppDelegate {
     /// would put a row in the relay for a relationship nothing is using. Offline contacts pick one
     /// up the next time both sides are up.
     func ensurePushCapabilities(for session: ActiveSessionCoordinator, toxManager: OCTManager) {
-        guard let ownToken = Messaging.messaging().fcmToken, !ownToken.isEmpty else {
+        // KHANDAQ (task 18, I8; DESIGN-spaces.md 10): the second space registers no push until R2.
+        // KHANDAQ (SEC-05): nor the main space at Off.
+        guard let ownToken = OCTPushPreview.ownWakeToken(Messaging.messaging().fcmToken), !ownToken.isEmpty else {
             return
         }
         // Indexed, not filter/map: Results is this app's own thin wrapper over RLMResults and is
@@ -469,6 +612,8 @@ extension AppDelegate {
         }
         guard !connected.isEmpty else { return }
 
+        // The way of this profile's core (KHANDAQ NET-02): through its proxy, or nowhere while its network is held.
+        let route = KhandaqRelayRoute.route(of: toxManager.configuration())
         let group = DispatchGroup()
         var issuedAny = false
         for publicKey in connected {
@@ -476,7 +621,7 @@ extension AppDelegate {
                 continue
             }
             group.enter()
-            KhandaqPush.issueCapability(forFriend: publicKey, ownToken: ownToken) { cap in
+            KhandaqPush.issueCapability(forFriend: publicKey, ownToken: ownToken, route: route) { cap in
                 if cap != nil { issuedAny = true }
                 group.leave()
             }
@@ -530,6 +675,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        // KHANDAQ (task 15): the update check, after the launch's own work (docs/UPDATES.md section 6). When one is due
+        // it is scheduled 60 to 180 s on the first time in a run, 3 to 10 s on after a return from the background.
+        DispatchQueue.main.async {
+            UpdateFlow.shared.foreground()
+        }
         guard hasEnteredBackground else { return }
         hasEnteredBackground = false
         AppDelegate.shared.applicationWillEnterForeground(UIApplication.shared)
@@ -541,12 +691,21 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         hasEnteredBackground = true
+        // KHANDAQ (10.12.2026, SYS-06): the next return is a new visit of the window of a new version.
+        UpdateFlow.shared.background()
         AppDelegate.shared.applicationDidEnterBackground(UIApplication.shared)
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         for context in URLContexts {
             _ = AppDelegate.shared.application(UIApplication.shared, open: context.url, options: [:])
+        }
+    }
+
+    /// KHANDAQ (links, task 11): a Universal Link (https://khandaq.org/<kind>#<body>) to a running app.
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if let url = KhandaqLinkRouter.webpageURL(in: [userActivity]) {
+            _ = AppDelegate.shared.application(UIApplication.shared, open: url, options: [:])
         }
     }
 }

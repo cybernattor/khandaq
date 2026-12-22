@@ -18,19 +18,54 @@ class OCTSubmanagerFilesMock: NSObject, OCTSubmanagerFiles {
     private var progressTimer: Timer?
 
     var reofferAutoAcceptPolicy: ((OCTMessageAbstract) -> Bool)?
+    var friendBlockedPolicy: ((String) -> Bool)?
+    /// The messages whose ask for them again went unanswered, as a test says.
+    var notSentAgainMessages = Set<String>()
+
+    func fileWasNotSentAgain(_ message: OCTMessageAbstract) -> Bool {
+        return notSentAgainMessages.contains(message.uniqueIdentifier)
+    }
     /// The files the conversation asked to send, by path, in order (nothing goes anywhere).
     private(set) var sentFilePaths: [String] = []
+    /// The reply each file the conversation asked to send went with, by its name or path, in order; nil for a file
+    /// that answers nothing.
+    private(set) var sentFileReplies: [(file: String, replyHeader: String?)] = []
+    /// KHANDAQ (media albums): the Tox file id each file went with, by its name or path, in order; nil for one toxcore
+    /// chose.
+    private(set) var sentFileIds: [(file: String, fileIdHex: String?)] = []
 
     deinit {
         progressTimer?.invalidate()
     }
 
     func send(_ data: Data, withFileName fileName: String, to chat: OCTChat, failureBlock: ((Error) -> Void)? = nil) {
-        // nop
+        send(data, withFileName: fileName, replyHeader: nil, to: chat, failureBlock: failureBlock)
     }
     
     func sendFile(atPath filePath: String, moveToUploads: Bool, to chat: OCTChat, failureBlock: ((Error) -> Void)? = nil) {
+        sendFile(atPath: filePath, moveToUploads: moveToUploads, replyHeader: nil, to: chat, failureBlock: failureBlock)
+    }
+
+    func send(_ data: Data, withFileName fileName: String, replyHeader: String?, to chat: OCTChat, failureBlock: ((Error) -> Void)? = nil) {
+        send(data, withFileName: fileName, replyHeader: replyHeader, fileIdHex: nil, to: chat, failureBlock: failureBlock)
+    }
+
+    func sendFile(atPath filePath: String, moveToUploads: Bool, replyHeader: String?, to chat: OCTChat, failureBlock: ((Error) -> Void)? = nil) {
+        sendFile(atPath: filePath, moveToUploads: moveToUploads, replyHeader: replyHeader, fileIdHex: nil, to: chat,
+                 failureBlock: failureBlock)
+    }
+
+    func send(_ data: Data, withFileName fileName: String, replyHeader: String?, fileIdHex: String?, to chat: OCTChat,
+              failureBlock: ((Error) -> Void)? = nil) {
+        sentFileReplies.append((file: fileName, replyHeader: replyHeader))
+        sentFileIds.append((file: fileName, fileIdHex: fileIdHex))
+    }
+
+    func sendFile(atPath filePath: String, moveToUploads: Bool, replyHeader: String?, fileIdHex: String?, to chat: OCTChat,
+                  failureBlock: ((Error) -> Void)? = nil) {
         sentFilePaths.append(filePath)
+        sentFileReplies.append((file: filePath, replyHeader: replyHeader))
+        sentFileIds.append((file: filePath, fileIdHex: fileIdHex))
     }
     
     func acceptFileTransfer(_ message: OCTMessageAbstract, failureBlock: ((Error) -> Void)? = nil) {
@@ -46,6 +81,10 @@ class OCTSubmanagerFilesMock: NSObject, OCTSubmanagerFiles {
     }
 
     func resendPendingOutgoingFilesToAllOnlineFriends() {
+        // nop
+    }
+
+    func resendPendingOutgoingFiles(to friend: OCTFriend) {
         // nop
     }
 

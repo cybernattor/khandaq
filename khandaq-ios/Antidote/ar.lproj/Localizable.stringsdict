@@ -434,54 +434,6 @@
 			<string>%d عضو</string>
 		</dict>
 	</dict>
-	<key>air_group_hint_format</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%1$#@reach@</string>
-		<key>reach</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>d</string>
-			<key>zero</key>
-			<string>يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</string>
-			<key>one</key>
-			<string>يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</string>
-			<key>two</key>
-			<string>يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</string>
-			<key>few</key>
-			<string>يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</string>
-			<key>many</key>
-			<string>يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</string>
-			<key>other</key>
-			<string>يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</string>
-		</dict>
-	</dict>
-	<key>air_group_hint_all_format</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%#@all@</string>
-		<key>all</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>d</string>
-			<key>zero</key>
-			<string>يستلمها الآن الجميع (%d): كلهم متصلون</string>
-			<key>one</key>
-			<string>يستلمها الآن الجميع (%d): كلهم متصلون</string>
-			<key>two</key>
-			<string>يستلمها الآن الاثنان: كلاهما متصل</string>
-			<key>few</key>
-			<string>يستلمها الآن الجميع (%d): كلهم متصلون</string>
-			<key>many</key>
-			<string>يستلمها الآن الجميع (%d): كلهم متصلون</string>
-			<key>other</key>
-			<string>يستلمها الآن الجميع (%d): كلهم متصلون</string>
-		</dict>
-	</dict>
 	<key>air_invite_sent</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -528,6 +480,438 @@
 			<string>ستُرسل %d دعوة عند اتصال المدعوين</string>
 			<key>other</key>
 			<string>ستُرسل %d دعوة عند اتصال المدعوين</string>
+		</dict>
+	</dict>
+	<key>air_eta_minutes_format</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@value@</string>
+		<key>value</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d دقيقة</string>
+			<key>one</key>
+			<string>%d دقيقة</string>
+			<key>two</key>
+			<string>%d دقيقتان</string>
+			<key>few</key>
+			<string>%d دقائق</string>
+			<key>many</key>
+			<string>%d دقيقة</string>
+			<key>other</key>
+			<string>%d دقيقة</string>
+		</dict>
+	</dict>
+	<key>air_eta_hours_format</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@value@</string>
+		<key>value</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d ساعة</string>
+			<key>one</key>
+			<string>%d ساعة</string>
+			<key>two</key>
+			<string>%d ساعتان</string>
+			<key>few</key>
+			<string>%d ساعات</string>
+			<key>many</key>
+			<string>%d ساعة</string>
+			<key>other</key>
+			<string>%d ساعة</string>
+		</dict>
+	</dict>
+	<key>push_album_photos</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@photos@</string>
+		<key>photos</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d صورة</string>
+			<key>one</key>
+			<string>صورة واحدة</string>
+			<key>two</key>
+			<string>صورتان</string>
+			<key>few</key>
+			<string>%d صور</string>
+			<key>many</key>
+			<string>%d صورة</string>
+			<key>other</key>
+			<string>%d صورة</string>
+		</dict>
+	</dict>
+	<key>push_album_videos</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@videos@</string>
+		<key>videos</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d فيديو</string>
+			<key>one</key>
+			<string>فيديو واحد</string>
+			<key>two</key>
+			<string>فيديوهان</string>
+			<key>few</key>
+			<string>%d فيديوهات</string>
+			<key>many</key>
+			<string>%d فيديو</string>
+			<key>other</key>
+			<string>%d فيديو</string>
+		</dict>
+	</dict>
+	<key>air_compose_bytes_left</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@bytes@</string>
+		<key>bytes</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>المتبقي: %d بايت</string>
+			<key>one</key>
+			<string>المتبقي: بايت واحد</string>
+			<key>two</key>
+			<string>المتبقي: بايتان</string>
+			<key>few</key>
+			<string>المتبقي: %d بايتات</string>
+			<key>many</key>
+			<string>المتبقي: %d بايت</string>
+			<key>other</key>
+			<string>المتبقي: %d بايت</string>
+		</dict>
+	</dict>
+	<key>air_compose_bytes_over</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@bytes@</string>
+		<key>bytes</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>أكثر من الحد بـ %d بايت</string>
+			<key>one</key>
+			<string>أكثر من الحد ببايت واحد</string>
+			<key>two</key>
+			<string>أكثر من الحد ببايتين</string>
+			<key>few</key>
+			<string>أكثر من الحد بـ %d بايتات</string>
+			<key>many</key>
+			<string>أكثر من الحد بـ %d بايت</string>
+			<key>other</key>
+			<string>أكثر من الحد بـ %d بايت</string>
+		</dict>
+	</dict>
+	<key>air_reach_minutes</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@minutes@</string>
+		<key>minutes</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>منذ %d د</string>
+			<key>one</key>
+			<string>منذ %d د</string>
+			<key>two</key>
+			<string>منذ %d د</string>
+			<key>few</key>
+			<string>منذ %d د</string>
+			<key>many</key>
+			<string>منذ %d د</string>
+			<key>other</key>
+			<string>منذ %d د</string>
+		</dict>
+	</dict>
+	<key>air_reach_hours</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@hours@</string>
+		<key>hours</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>منذ %d س</string>
+			<key>one</key>
+			<string>منذ %d س</string>
+			<key>two</key>
+			<string>منذ %d س</string>
+			<key>few</key>
+			<string>منذ %d س</string>
+			<key>many</key>
+			<string>منذ %d س</string>
+			<key>other</key>
+			<string>منذ %d س</string>
+		</dict>
+	</dict>
+	<key>air_reach_days</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@days@</string>
+		<key>days</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>منذ %d ي</string>
+			<key>one</key>
+			<string>منذ %d ي</string>
+			<key>two</key>
+			<string>منذ %d ي</string>
+			<key>few</key>
+			<string>منذ %d ي</string>
+			<key>many</key>
+			<string>منذ %d ي</string>
+			<key>other</key>
+			<string>منذ %d ي</string>
+		</dict>
+	</dict>
+	<key>air_restore_chats</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@chats@</string>
+		<key>chats</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d محادثة</string>
+			<key>one</key>
+			<string>محادثة واحدة</string>
+			<key>two</key>
+			<string>محادثتان</string>
+			<key>few</key>
+			<string>%d محادثات</string>
+			<key>many</key>
+			<string>%d محادثة</string>
+			<key>other</key>
+			<string>%d محادثة</string>
+		</dict>
+	</dict>
+	<key>air_restore_files</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@files@</string>
+		<key>files</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d ملف</string>
+			<key>one</key>
+			<string>ملف واحد</string>
+			<key>two</key>
+			<string>ملفان</string>
+			<key>few</key>
+			<string>%d ملفات</string>
+			<key>many</key>
+			<string>%d ملفًا</string>
+			<key>other</key>
+			<string>%d ملف</string>
+		</dict>
+	</dict>
+	<key>air_restore_newer_messages</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@messages@</string>
+		<key>messages</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>تُركت %d رسالة من نوع أحدث.</string>
+			<key>one</key>
+			<string>تُركت رسالة واحدة من نوع أحدث.</string>
+			<key>two</key>
+			<string>تُركت رسالتان من نوع أحدث.</string>
+			<key>few</key>
+			<string>تُركت %d رسائل من نوع أحدث.</string>
+			<key>many</key>
+			<string>تُركت %d رسالة من نوع أحدث.</string>
+			<key>other</key>
+			<string>تُركت %d رسالة من نوع أحدث.</string>
+		</dict>
+	</dict>
+	<key>air_autodelete_minutes</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@minutes@</string>
+		<key>minutes</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d دقيقة</string>
+			<key>one</key>
+			<string>دقيقة واحدة</string>
+			<key>two</key>
+			<string>دقيقتان</string>
+			<key>few</key>
+			<string>%d دقائق</string>
+			<key>many</key>
+			<string>%d دقيقة</string>
+			<key>other</key>
+			<string>%d دقيقة</string>
+		</dict>
+	</dict>
+	<key>air_autodelete_hours</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@hours@</string>
+		<key>hours</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d ساعة</string>
+			<key>one</key>
+			<string>ساعة واحدة</string>
+			<key>two</key>
+			<string>ساعتان</string>
+			<key>few</key>
+			<string>%d ساعات</string>
+			<key>many</key>
+			<string>%d ساعة</string>
+			<key>other</key>
+			<string>%d ساعة</string>
+		</dict>
+	</dict>
+	<key>air_autodelete_days</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@days@</string>
+		<key>days</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d يوم</string>
+			<key>one</key>
+			<string>يوم واحد</string>
+			<key>two</key>
+			<string>يومان</string>
+			<key>few</key>
+			<string>%d أيام</string>
+			<key>many</key>
+			<string>%d يومًا</string>
+			<key>other</key>
+			<string>%d يوم</string>
+		</dict>
+	</dict>
+	<key>air_autodelete_weeks</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@weeks@</string>
+		<key>weeks</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d أسبوع</string>
+			<key>one</key>
+			<string>أسبوع واحد</string>
+			<key>two</key>
+			<string>أسبوعان</string>
+			<key>few</key>
+			<string>%d أسابيع</string>
+			<key>many</key>
+			<string>%d أسبوعًا</string>
+			<key>other</key>
+			<string>%d أسبوع</string>
+		</dict>
+	</dict>
+	<key>air_autodelete_months</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@months@</string>
+		<key>months</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>%d شهر</string>
+			<key>one</key>
+			<string>شهر واحد</string>
+			<key>two</key>
+			<string>شهران</string>
+			<key>few</key>
+			<string>%d أشهر</string>
+			<key>many</key>
+			<string>%d شهرًا</string>
+			<key>other</key>
+			<string>%d شهر</string>
+		</dict>
+	</dict>
+	<key>air_autodelete_restored</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@messages@</string>
+		<key>messages</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>d</string>
+			<key>zero</key>
+			<string>كانت قد حُذفت %d رسالة تلقائيًا.</string>
+			<key>one</key>
+			<string>كانت قد حُذفت رسالة واحدة تلقائيًا.</string>
+			<key>two</key>
+			<string>كانت قد حُذفت رسالتان تلقائيًا.</string>
+			<key>few</key>
+			<string>كانت قد حُذفت %d رسائل تلقائيًا.</string>
+			<key>many</key>
+			<string>كانت قد حُذفت %d رسالة تلقائيًا.</string>
+			<key>other</key>
+			<string>كانت قد حُذفت %d رسالة تلقائيًا.</string>
 		</dict>
 	</dict>
 </dict>

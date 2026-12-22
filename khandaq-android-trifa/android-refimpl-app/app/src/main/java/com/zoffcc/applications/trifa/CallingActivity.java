@@ -41,6 +41,7 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -78,7 +79,6 @@ import java.nio.ByteBuffer;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
@@ -114,22 +114,25 @@ import static com.zoffcc.applications.trifa.MainActivity.PREF__allow_screen_off_
 import static com.zoffcc.applications.trifa.MainActivity.PREF__audio_play_volume_percent;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__h264_encoder_use_intra_refresh;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__use_H264_hw_encoding;
+import static com.zoffcc.applications.trifa.MainActivity.PREF__gainprocessing_active;
+import static com.zoffcc.applications.trifa.MainActivity.PREF__rnnoise_active;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__use_software_aec;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__video_call_quality;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__video_cam_resolution;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__video_play_delay_ms;
-import static com.zoffcc.applications.trifa.MainActivity.PREF__window_security;
 import static com.zoffcc.applications.trifa.MainActivity.audio_manager_s;
 import static com.zoffcc.applications.trifa.MainActivity.context_s;
 import static com.zoffcc.applications.trifa.MainActivity.set_audio_play_volume_percent;
 import static com.zoffcc.applications.trifa.MainActivity.tox_friend_get_connection_status;
 import static com.zoffcc.applications.trifa.MainActivity.tox_set_onion_active;
 import static com.zoffcc.applications.trifa.MainActivity.toxav_answer;
+import static com.zoffcc.applications.trifa.MainActivity.toxav_bit_rate_set;
 import static com.zoffcc.applications.trifa.MainActivity.toxav_option_set;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_AUDIO_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_INIT_PLAY_DELAY;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_PLAY_DELAY_SETTING_NAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GLOBAL_VIDEO_BITRATE;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_CALL_MAX_BITRATE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MAX_BITRATE_HIGH;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MAX_BITRATE_LOW;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MAX_BITRATE_MED;
@@ -140,7 +143,7 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MIN_BITRA
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MIN_BITRATE_LOW;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.VIDEO_ENCODER_MIN_BITRATE_MED;
 
-public class CallingActivity extends AppCompatActivity implements CameraWrapper.CamOpenOverCallback, SensorEventListener
+public class CallingActivity extends KqActivity implements CameraWrapper.CamOpenOverCallback, SensorEventListener
 {
     // private static final boolean AUTO_HIDE = true;
     // private static final int AUTO_HIDE_DELAY_MILLIS = 1000;
@@ -156,6 +159,8 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     static ImageButton accept_button = null;
     ImageButton decline_button = null;
     static ImageButton camera_toggle_button = null;
+    // KHANDAQ (task 33): Camera, the switch of our camera in every answered call (AirCallStage.cameraSwitchShown).
+    static ImageButton camera_switch_button = null;
     static ImageButton mute_button = null;
     static ImageButton audio_speaker_button = null; // KHANDAQ (#F2a): loudspeaker toggle in the bottom row
     static Button video_box_speaker_button = null;
@@ -243,8 +248,15 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     private TextView call_link_text = null;
     private TextView call_decline_label = null;
     private boolean call_state_is_timer = false;
+    /** KHANDAQ (accessibility A-16, docs/CALL-SPEECH.md): the state line says "Connected" as the call is up. */
+    private CallStateSpeech call_state_speech = null;
     /** With video was pressed; the camera still decides (performIncomingCallAcceptance). */
     private boolean answer_with_video = false;
+    /**
+     * KHANDAQ (redesign v2, C07): With video on a call that came with sound alone: answered as Answer answers it, then
+     * our camera on as Camera does (switch_own_camera, task 33), its permission asked as there.
+     */
+    private boolean camera_after_answer = false;
     /** The dialog that says why access is missing, over this screen; dismissed with it. */
     private AlertDialog call_explanation = null;
     /** True while a call that could not go on without the microphone is explained: the dialog closes the screen. */
@@ -316,7 +328,7 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
             R.id.video_speaker_aec, R.id.video_box_right_volumeslider_01,
             R.id.video_box_right_video_add_delay_slider_01,
             R.id.audio_bar_in_v, R.id.audio_bar_out_v, R.id.debug001, R.id.caller_avatar_view,
-            R.id.air_call_head
+            R.id.air_call_title_line, R.id.air_call_link_row, R.id.air_call_top_bar
     };
 
     @Override
@@ -324,6 +336,13 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     {
         super.onUserLeaveHint();
         enterPipIfPossible();
+    }
+
+    /** Picture in picture is there: Android 8 and later on a device that has it. */
+    private boolean canEnterPip()
+    {
+        return (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
+               && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
 
     private void enterPipIfPossible()
@@ -497,6 +516,7 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         accept_button = (ImageButton) findViewById(R.id.accept_button);
         decline_button = (ImageButton) findViewById(R.id.decline_button);
         camera_toggle_button = (ImageButton) findViewById(R.id.camera_toggle_button);
+        camera_switch_button = (ImageButton) findViewById(R.id.camera_switch_button);
         mute_button = (ImageButton) findViewById(R.id.mute_button);
         audio_speaker_button = (ImageButton) findViewById(R.id.audio_speaker_button); // KHANDAQ (#F2a)
         video_box_aec_button = findViewById(R.id.video_box_aec_button);
@@ -547,12 +567,6 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
 
         audio_bar_in_v = (BarLevelDrawable) findViewById(R.id.audio_bar_in_v);
         audio_bar_out_v = (BarLevelDrawable) findViewById(R.id.audio_bar_out_v);
-
-        if (PREF__window_security)
-        {
-            // prevent screenshots and also dont show the window content in recent activity screen
-            initializeScreenshotSecurity(this);
-        }
 
         trifa_is_MicrophoneMute = false;
         ca = this;
@@ -815,6 +829,7 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         right_top_text_3 = (TextView) findViewById(R.id.right_top_text_3);
         right_top_text_4 = (TextView) findViewById(R.id.right_top_text_4);
         right_left_text_1 = (TextView) findViewById(R.id.right_left_text_1);
+        call_state_speech = new CallStateSpeech(right_left_text_1, getString(R.string.air_call_connected));
         quality_slider = (DiscreteSlider) findViewById(R.id.quality_slider);
         text_vq_low = (TextView) findViewById(R.id.text_vq_low);
         text_vq_med = (TextView) findViewById(R.id.text_vq_med);
@@ -1362,6 +1377,22 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         // KHANDAQ (modern call screen): strip the legacy TRIfA debug/expert overlays for a clean look.
         hide_legacy_call_debug_ui();
 
+        // KHANDAQ (task 33): Camera turns our camera on in a call that goes with sound alone and off in a video call,
+        // a click as the microphone is.
+        if (camera_switch_button != null)
+        {
+            camera_switch_button.setOnClickListener(v -> switch_own_camera());
+        }
+
+        // KHANDAQ (redesign v2, C07): the kit's minimise at the start of the top bar: the call goes on in picture in
+        // picture, as leaving the screen does; no button where the device has no picture in picture.
+        final View minimize = findViewById(R.id.air_call_minimize_button);
+        if (minimize != null)
+        {
+            minimize.setVisibility(canEnterPip() ? View.VISIBLE : View.GONE);
+            minimize.setOnClickListener(v -> enterPipIfPossible());
+        }
+
         // KHANDAQ (redesign, stage 3b): Switch camera keeps one glyph and its word (the camera in use shows
         // in the preview), and it is a click, so TalkBack's double tap works it too.
         camera_toggle_button.setOnClickListener(v -> {
@@ -1397,7 +1428,7 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
 
         // KHANDAQ: never show the pubkey sentinel "-1" as the caller name (it leaks into the name field
         // when the friend isn't resolved yet — the reported "-1" at the top). Fall back to a localized title.
-        top_text_line_str1 = ("-1".equals(Callstate.friend_alias_name)
+        top_text_line_str1 = (SpaceCalls.hidesCaller(this) || "-1".equals(Callstate.friend_alias_name)
                               || Callstate.friend_alias_name == null
                               || Callstate.friend_alias_name.trim().isEmpty())
                              ? getString(R.string.notification_incoming_call_title)
@@ -1413,7 +1444,10 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         ViewCompat.setAccessibilityHeading(call_name, true);
         if (call_stage != null)
         {
-            call_stage.setPerson(call_person_name(), Callstate.friend_pubkey);
+            // KHANDAQ (task 18; docs/DESIGN-spaces.md 9.4): no name and no avatar in the second space at No sender
+            // name.
+            final boolean hidden = SpaceCalls.hidesCaller(this);
+            call_stage.setPerson(hidden ? "" : call_person_name(), hidden ? null : Callstate.friend_pubkey);
         }
         show_call_state();
 
@@ -1443,13 +1477,14 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     }
 
     /**
-     * KHANDAQ (redesign, stage 3b; stage 5): the window and the bars on the flat lock ground (lock-top), dark
-     * in both themes as on iOS (AirCallBackdropView), so the bars keep light icons by day and by night.
+     * KHANDAQ (redesign, stage 3b; stage 5): the window and the bars on the flat ground of a call, dark in both
+     * themes as on iOS (AirCallBackdropView), so the bars keep light icons by day and by night. KHANDAQ (redesign
+     * v2, C07): the kit's call ground (call-ground).
      */
     @SuppressWarnings("deprecation")
     private void style_call_window()
     {
-        final int ground = AirUi.color(this, R.color.kq_lock_top);
+        final int ground = AirUi.color(this, R.color.kq_call_ground);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(ground));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
         {
@@ -1472,6 +1507,11 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     /** The person of the call: the name the app shows for them, else the start of their key. */
     private String call_person_name()
     {
+        if (SpaceCalls.hidesCaller(this))
+        {
+            // KHANDAQ (task 18; docs/DESIGN-spaces.md 9.4): the second space at No sender name.
+            return getString(R.string.notification_incoming_call_title);
+        }
         final String key = Callstate.friend_pubkey;
         final boolean knownKey = (key != null) && !key.trim().isEmpty() && !"-1".equals(key);
         String name = knownKey ? HelperFriend.resolve_name_for_pubkey(key, "") : "";
@@ -1489,8 +1529,9 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
 
     /**
      * KHANDAQ (redesign, stage 3b): the controls of the moment, each in its column with its word under it
-     * (design/DESIGN.md, "Files, voice and calls on the phone"). While a call rings: Decline, With video
-     * (an incoming video call only: Android cannot add video to a call that came without it) and Answer.
+     * (design/DESIGN.md, "Files, voice and calls on the phone"). While a call rings: Decline, With video and Answer
+     * (KHANDAQ, redesign v2, C07: With video on every incoming call, as the kit and iOS have it; on a call that came
+     * with sound alone it answers and then turns our camera on, task 33).
      * Once answered, and while ours calls: Microphone, Speaker, Switch camera (a video call only) and End.
      * Decline and End are one button, at the start while it rings and at the end on a call, as on iOS.
      */
@@ -1498,10 +1539,11 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     {
         final boolean ringing = (Callstate.accepted_call != 1);
         show_control(R.id.air_call_answer_column, accept_button, ringing);
-        show_control(R.id.air_call_video_column, findViewById(R.id.air_call_answer_video_button),
-                     ringing && !Callstate.audio_call);
+        show_control(R.id.air_call_video_column, findViewById(R.id.air_call_answer_video_button), ringing);
         show_control(R.id.air_call_mic_column, mute_button, !ringing);
         show_control(R.id.air_call_speaker_column, audio_speaker_button, !ringing);
+        show_control(R.id.air_call_camera_switch_column, camera_switch_button, AirCallStage.cameraSwitchShown(ringing));
+        show_camera_switch();
         show_control(R.id.air_call_camera_column, camera_toggle_button, !ringing && !Callstate.audio_call);
         // The expert button keeps its own visibility (PREF__X_misc_button_enabled); never while it rings.
         final View misc = findViewById(R.id.air_call_misc_column);
@@ -1521,6 +1563,11 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
                 row.removeView(declineColumn);
                 row.addView(declineColumn, ringing ? 0 : row.getChildCount());
             }
+        }
+        // KHANDAQ (redesign v2, C07): the circles, paddings and columns of the row follow the state (call stage).
+        if (call_stage != null)
+        {
+            call_stage.setRinging(ringing);
         }
         final int word = ringing ? R.string.air_call_decline : R.string.air_call_end;
         if (decline_button != null)
@@ -1544,6 +1591,126 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         {
             button.setVisibility(View.VISIBLE);
         }
+    }
+
+    /**
+     * KHANDAQ (task 33): the camera switch, as on iOS (CallButton .video): while our camera is on, the camera glyph on
+     * the white fill; off, the camera struck through, as the muted microphone is; and "on" or "off" to TalkBack.
+     */
+    private void show_camera_switch()
+    {
+        if (camera_switch_button == null)
+        {
+            return;
+        }
+        final boolean on = !Callstate.audio_call;
+        camera_switch_button.setImageResource(on ? R.drawable.kq_ic_video : R.drawable.air_call_ic_video_off);
+        camera_switch_button.setActivated(on);
+        ViewCompat.setStateDescription(camera_switch_button,
+                                       getString(on ? R.string.air_call_camera_on : R.string.air_call_camera_off));
+    }
+
+    /**
+     * KHANDAQ (task 33): Camera pressed. In a call that goes with sound alone on our side (an audio call, a video call
+     * answered with Answer, a camera turned off) our picture starts: the camera is asked for if it was not allowed, toxav
+     * sends our video from now on at the call's rate, and the camera opens into its box with Flip beside it, as in a
+     * video call. In a video call our picture stops: toxav sends no video (the other side sees our tile), the camera
+     * is let go and the call goes on with sound alone. Their picture is theirs to send either way.
+     */
+    private void switch_own_camera()
+    {
+        if ((Callstate.state == 0) || (Callstate.accepted_call != 1))
+        {
+            return;
+        }
+        if (!Callstate.audio_call)
+        {
+            own_camera_off();
+            return;
+        }
+        if (HelperCall.hasCameraPermission(this))
+        {
+            own_camera_on();
+            return;
+        }
+        pendingCallPermissionAction = this::own_camera_on;
+        HelperCall.requestCallPermissions(this, false);
+    }
+
+    /** Task 33: our picture starts in the middle of a call (switch_own_camera); refused the camera, it says why. */
+    private void own_camera_on()
+    {
+        if ((Callstate.state == 0) || (Callstate.accepted_call != 1) || !Callstate.audio_call)
+        {
+            return;
+        }
+        if (!HelperCall.hasCameraPermission(this))
+        {
+            dismiss_call_explanation();
+            call_explanation = HelperCall.explainMissingPermission(this, false, null);
+            return;
+        }
+        final long fn = tox_friend_by_public_key__wrapper(Callstate.friend_pubkey);
+        HelperGeneric.applyGlobalVideoBitrateFromPrefs(this);
+        // -1 leaves the sound as it is. 0 and then the call's rate turn the video capability on from any start
+        // (AirCallStage.cameraOnRates); the last one must take.
+        int taken = 0;
+        for (final long rate : AirCallStage.cameraOnRates(Callstate.video_bitrate))
+        {
+            taken = (fn < 0) ? 0 : toxav_bit_rate_set(fn, -1, rate);
+        }
+        if (taken != 1)
+        {
+            HelperGeneric.logI(TAG, "own_camera_on:toxav refused the video rate");
+            return;
+        }
+        Callstate.audio_call = false;
+        Callstate.my_video_enabled = 1;
+        Callstate.camera_opened = false;
+        toggle_cam_preview(true, false);
+        apply_call_controls();
+        scheduleCameraOpen();
+    }
+
+    /** Task 33: our picture stops in the middle of a call (switch_own_camera); the call goes on with sound alone. */
+    private void own_camera_off()
+    {
+        final long fn = tox_friend_by_public_key__wrapper(Callstate.friend_pubkey);
+        if (fn >= 0)
+        {
+            // A rate of 0 takes the video capability off a call whose camera was on (cameraOnRates left it on).
+            toxav_bit_rate_set(fn, -1, 0);
+        }
+        Callstate.audio_call = true;
+        pendingCameraOpen = false;
+        try
+        {
+            CameraWrapper.getInstance().doStopCamera();
+        }
+        catch (Exception e)
+        {
+            HelperGeneric.logI(TAG, "own_camera_off:EE:" + e.getMessage());
+        }
+        Callstate.camera_opened = false;
+        if (video_box_self_preview_01 != null)
+        {
+            video_box_self_preview_01.setVisibility(
+                    AirCallStage.ownBoxUp(Callstate.audio_call, Callstate.camera_opened, pendingCameraOpen)
+                    ? View.VISIBLE : View.GONE);
+        }
+        toggle_cam_preview(false, false);
+        apply_call_controls();
+    }
+
+    /** KHANDAQ (task 33): they stopped their video (AirCallStage.theySendVideo); any thread. */
+    static void clear_their_picture()
+    {
+        post_to_call_screen(() -> {
+            if (mContentView != null)
+            {
+                mContentView.clearStagePicture();
+            }
+        });
     }
 
     /** The microphone switch: its glyph, its fill while it is off (muted), and "on" or "off" to TalkBack. */
@@ -1575,7 +1742,7 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     /**
      * KHANDAQ (redesign, stage 3b): the state of the call under the name, as on iOS (CallBaseController.setInfo):
      * "Incoming call" while it rings, "Calling" while ours waits for an answer, then the timer in tabular
-     * figures in the heading size ("4:12", as the call entry in the transcript says it).
+     * figures ("4:12", as the call entry in the transcript says it).
      */
     void show_call_state()
     {
@@ -1596,6 +1763,11 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
             text = getString((Callstate.accepted_call == 1) ? R.string.air_call_calling : R.string.air_call_incoming);
         }
         show_call_state_face(timer);
+        // KHANDAQ (accessibility A-16): told before the line shows it, so "Connected" goes out as the timer comes.
+        if (call_state_speech != null)
+        {
+            call_state_speech.state(timer);
+        }
         if (!text.contentEquals(state.getText()))
         {
             state.setText(text);
@@ -1603,8 +1775,9 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     }
 
     /**
-     * The timer in the heading size with tabular figures, so its width does not jump; a word in the body size.
-     * White either way on the lock ground, as on iOS.
+     * The timer with tabular figures, so its width does not jump. KHANDAQ (redesign v2, C07): the timer and the
+     * words keep the type and the ink the call stage gives the state (the kit's .km-audio span: the same size and
+     * call-ink-2 for both); this changed them to the heading or the body size in white.
      */
     private void show_call_state_face(final boolean timer)
     {
@@ -1613,8 +1786,6 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
             return;
         }
         call_state_is_timer = timer;
-        right_left_text_1.setTextAppearance(timer ? R.style.TextAppearance_KQ_Heading : R.style.TextAppearance_KQ_Body);
-        right_left_text_1.setTextColor(AirUi.color(this, R.color.kq_fixed_white));
         right_left_text_1.setFontFeatureSettings(timer ? "tnum" : null);
     }
 
@@ -1628,6 +1799,11 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
                 return;
             }
             show_call_state_face(false);
+            // KHANDAQ (accessibility A-16): "Connected" ends first, so the line says "Call ended" alone and once.
+            if (call_state_speech != null)
+            {
+                call_state_speech.end();
+            }
             final String ended = getString(R.string.air_call_ended);
             right_left_text_1.setText(ended);
             right_left_text_1.announceForAccessibility(ended);
@@ -1668,6 +1844,11 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         if (call_link_text != null)
         {
             call_link_text.setText(words);
+            // KHANDAQ (redesign v2, C07): the words in the colour of the mark, as the kit writes the link.
+            if (call_link_mark != null)
+            {
+                call_link_text.setTextColor(call_link_mark.color());
+            }
         }
     }
 
@@ -1685,6 +1866,7 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
             return;
         }
         answer_with_video = withVideo && !Callstate.audio_call;
+        camera_after_answer = withVideo && Callstate.audio_call;
         final boolean audioOnly = !answer_with_video;
         if (HelperCall.hasRequiredCallPermissions(this, audioOnly))
         {
@@ -1899,6 +2081,14 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
             // As on iOS: answered with sound, and the reason said over the call with the settings at hand.
             dismiss_call_explanation();
             call_explanation = HelperCall.explainMissingPermission(this, false, null);
+        }
+
+        // KHANDAQ (redesign v2, C07): With video on a call that came with sound alone: our camera on now, the way
+        // Camera turns it on in the middle of a call (the camera asked for if it was not allowed, refused it says why).
+        if (camera_after_answer)
+        {
+            camera_after_answer = false;
+            switch_own_camera();
         }
     }
 
@@ -2225,27 +2415,18 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     {
         try
         {
-            int value1 = VIDEO_ENCODER_MAX_BITRATE_LOW;
+            // KHANDAQ (calls, F3 of docs/DESIGN-call-quality.md): the encoder climbs to 1200 kbit/s at most, as on
+            // iOS and the desktop, whatever the resolution; it reached the quality's top times 1.5 or 2.
+            int value1 = VIDEO_CALL_MAX_BITRATE;
             int value2 = VIDEO_ENCODER_MIN_BITRATE_LOW;
 
             if (PREF__video_call_quality == 1)
             {
-                value1 = VIDEO_ENCODER_MAX_BITRATE_MED;
                 value2 = VIDEO_ENCODER_MIN_BITRATE_MED;
             }
             else if (PREF__video_call_quality == 2)
             {
-                value1 = VIDEO_ENCODER_MAX_BITRATE_HIGH;
                 value2 = VIDEO_ENCODER_MIN_BITRATE_HIGH;
-            }
-
-            if (PREF__video_cam_resolution == 2)
-            {
-                value1 = value1 * 2;
-            }
-            else if (PREF__video_cam_resolution == 1)
-            {
-                value1 = (int) (value1 * 1.5);
             }
 
             // KHANDAQ (calls, 27.11): the network's ceiling holds the encoder too, not only the rate a call starts
@@ -2412,18 +2593,6 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         catch (Exception e2)
         {
             HelperGeneric.logI(TAG, "set_debug_text:EE02:" + e2.getMessage());
-        }
-    }
-
-    public static void initializeScreenshotSecurity(Activity a)
-    {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.ICE_CREAM_SANDWICH)
-        {
-            a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        }
-        else
-        {
-            a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
     }
 
@@ -2689,8 +2858,29 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     @Override
     protected void onDestroy()
     {
+        // KHANDAQ (task 23): a screen closed from picture in picture never passed the rest of onStop.
+        if (sensor_manager != null)
+        {
+            sensor_manager.unregisterListener(this);
+        }
+        final DisplayManager displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (displays != null)
+        {
+            displays.unregisterDisplayListener(displayListener);
+        }
         // KHANDAQ (redesign, stage 3b): the access dialog goes with the screen, without closing it twice.
         dismiss_call_explanation();
+        // KHANDAQ (sounds, 29.11): no ringback outlives the call screen; a screen that a new call already replaced
+        // leaves that call's tones alone.
+        if (isFinishing() && (ca == this))
+        {
+            KhandaqSounds.CALL.screenClosed();
+        }
+        // KHANDAQ (accessibility A-16): "Connected" never outlives the screen (its line ends it too as it goes).
+        if (call_state_speech != null)
+        {
+            call_state_speech.end();
+        }
         super.onDestroy();
         // KHANDAQ (leak): this Activity holds its whole view tree in static fields (needed for the
         // cross-thread call-audio/video callbacks). They were never cleared, leaking the destroyed
@@ -2742,7 +2932,17 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         // preset once the screen was left; a call records with one preset now on every route (native-audio-jni), so
         // the restart changed nothing but broke the sound each time the screen went (picture in picture, the lock).
 
-        sensor_manager.unregisterListener(this);
+        // KHANDAQ (task 23): picture in picture keeps the camera and sends it, so it keeps following how the phone is
+        // held; the frames we send went out at the last turn before it, sideways once the phone was turned. The
+        // proximity sensor goes either way; the rest goes in onStop.
+        if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) && isInPictureInPictureMode())
+        {
+            sensor_manager.unregisterListener(this, proximity_sensor);
+        }
+        else
+        {
+            sensor_manager.unregisterListener(this);
+        }
 
         try
         {
@@ -2837,6 +3037,13 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         {
             return;
         }
+        // KHANDAQ (task 23): the screen is gone, picture in picture too: nothing is sent, nothing is followed.
+        sensor_manager.unregisterListener(this);
+        final DisplayManager displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (displays != null)
+        {
+            displays.unregisterDisplayListener(displayListener);
+        }
         try
         {
             CameraWrapper.getInstance().doStopCamera();
@@ -2859,6 +3066,44 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     public void onConfigurationChanged(@NonNull final Configuration newConfig)
     {
         super.onConfigurationChanged(newConfig);
+        displayTurned();
+    }
+
+    /**
+     * KHANDAQ (task 23): a display turned half way round (landscape to the other landscape) changes no
+     * configuration, so onConfigurationChanged never heard of it and your preview stood upside down until the
+     * next one. The display's own changes turn it as well.
+     */
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener()
+    {
+        private int lastRotation = -1;
+
+        @Override
+        public void onDisplayAdded(final int displayId)
+        {
+        }
+
+        @Override
+        public void onDisplayRemoved(final int displayId)
+        {
+        }
+
+        @Override
+        public void onDisplayChanged(final int displayId)
+        {
+            final int rotation = CameraWrapper.displayDegrees();
+            if (rotation == lastRotation)
+            {
+                return;
+            }
+            lastRotation = rotation;
+            displayTurned();
+        }
+    };
+
+    /** The display turned or the window was resized: your preview turns with it and the stage lays out again. */
+    private void displayTurned()
+    {
         CameraWrapper.refreshDisplayOrientation();
         if (call_stage != null)
         {
@@ -2874,6 +3119,11 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         HelperGeneric.logI(TAG, "onStart:01");
         org.khandaq.messenger.HelperCallNotification.cancel(this);
         super.onStart();
+        final DisplayManager displays = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (displays != null)
+        {
+            displays.registerDisplayListener(displayListener, callactivity_handler);
+        }
 
         if (Callstate.accepted_call == 1)
         {
@@ -3137,12 +3387,12 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
     {
         try
         {
-            set_gainprocessing_active(1);
-            // KHANDAQ (#188): iOS parity — its VoiceProcessingIO runs AEC + noise suppression on
-            // EVERY call. Android previously enabled the WebRTC echo canceller only in speaker /
-            // video mode, so earpiece audio-only calls echoed. Enable AEC + RNNoise unconditionally.
-            set_aec_active(1);
-            set_rnnoise_active(1);
+            // KHANDAQ (#188, then CALL-05): echo cancellation, noise reduction and the automatic level are on by
+            // default on every route, as on iOS and the desktop, and each follows its row in Settings > Calls
+            // (docs/DESIGN-call-quality.md). They were forced on here, so the rows changed nothing in a call.
+            set_gainprocessing_active(PREF__gainprocessing_active ? 1 : 0);
+            set_aec_active(PREF__use_software_aec ? 1 : 0);
+            set_rnnoise_active(PREF__rnnoise_active ? 1 : 0);
             na_set_audio_play_volume_percent(PREF__audio_play_volume_percent);
             // KHANDAQ (calls, 27.11): no boost on the speaker, which plays at its full volume. Tripled, the voice
             // was clipped, and a clipped voice is an echo the canceller cannot take out: it came back to the other
@@ -3687,6 +3937,8 @@ public class CallingActivity extends AppCompatActivity implements CameraWrapper.
         }
         applyCallAudioProcessing(Callstate.audio_speaker);
         requestAudioFocus();
+        // KHANDAQ (sounds, 29.11): the ringback stops, and call_connected plays once, on the call's route.
+        KhandaqSounds.CALL.connected();
 
         Runnable myRunnable = new Runnable()
         {

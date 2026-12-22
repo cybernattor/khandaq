@@ -31,13 +31,18 @@ const uint8_t ngcMagic[] = {0x66, 0x77, 0x88, 0x11, 0x34, 0x35};
 constexpr uint8_t historyVersion = 0x01;
 constexpr uint8_t historyRequestId = 0x01;
 constexpr uint8_t syncTextId = 0x02;
+constexpr uint8_t syncFileId = 0x03;
+constexpr uint8_t deliveryReceiptId = 0x04;
 constexpr int ngcHeader = 8;
+// 0x04: the header, then the id of the text that came.
+constexpr int deliveryReceiptLength = ngcHeader + 4;
 // 0x02: the header, the message id, the author, the time and the name, then the words.
 constexpr int idAt = ngcHeader;
 constexpr int authorAt = idAt + 4;
 constexpr int keyLength = 32;
 constexpr int timeAt = authorAt + keyLength;
 constexpr int nameLength = 25;
+constexpr int fileNameLength = 255;
 constexpr int syncTextHeader = timeAt + 4 + nameLength;
 // The longest words the senders put in, and the receivers take (the 0x03 files have theirs).
 constexpr int maxSyncTextBytes = 37000;
@@ -59,6 +64,25 @@ QByteArray bigEndianBytes(quint32 value)
     bytes[1] = static_cast<char>((value >> 16) & 0xFF);
     bytes[2] = static_cast<char>((value >> 8) & 0xFF);
     bytes[3] = static_cast<char>(value & 0xFF);
+    return bytes;
+}
+
+/**
+ * A name in a field of fixed width: its UTF-8 cut to the width at a character's boundary, so that
+ * no half of a character goes, and zeros after it.
+ */
+QByteArray paddedName(const QString& name, int width)
+{
+    QByteArray bytes = name.toUtf8();
+    if (bytes.size() > width) {
+        int cut = width;
+        // A continuation byte (10xxxxxx) at the cut belongs to the character before it.
+        while (cut > 0 && (static_cast<uint8_t>(bytes.at(cut)) & 0xC0) == 0x80) {
+            --cut;
+        }
+        bytes.truncate(cut);
+    }
+    bytes.append(QByteArray(width - bytes.size(), '\0'));
     return bytes;
 }
 } // namespace
@@ -84,11 +108,34 @@ bool readSyncText(const QByteArray& packet, SyncedText* text)
     read.time = bigEndian(bytes + timeAt);
     // The name at timeAt + 4 is not read: who wrote it is told by the key, and the name it shows
     // by the members of the group as this device knows them.
-    read.text = QString::fromUtf8(packet.constData() + syncTextHeader, length - syncTextHeader);
+    read.words = packet.mid(syncTextHeader);
+    read.text = QString::fromUtf8(read.words.constData(), read.words.size());
     if (read.messageId == 0 || read.author.count('\0') == keyLength || read.text.isEmpty()) {
         return false;
     }
     *text = read;
+    return true;
+}
+
+bool isDeliveryReceiptPacket(const uint8_t* data, size_t length)
+{
+    return length >= static_cast<size_t>(ngcHeader)
+           && std::memcmp(data, ngcMagic, sizeof(ngcMagic)) == 0 && data[6] == historyVersion
+           && data[7] == deliveryReceiptId;
+}
+
+bool readDeliveryReceipt(const QByteArray& packet, quint32* messageId)
+{
+    const uint8_t* const bytes = reinterpret_cast<const uint8_t*>(packet.constData());
+    if (packet.size() != deliveryReceiptLength
+        || !isDeliveryReceiptPacket(bytes, static_cast<size_t>(packet.size()))) {
+        return false;
+    }
+    const quint32 read = bigEndian(bytes + ngcHeader);
+    if (read == 0) {
+        return false;
+    }
+    *messageId = read;
     return true;
 }
 
@@ -108,6 +155,51 @@ bool groupEntryNotifies(bool relayed, bool mentionsUs, bool alwaysNotify)
     return !relayed && (mentionsUs || alwaysNotify);
 }
 
+bool isHistoryRequestPacket(const uint8_t* data, size_t length)
+{
+    return length == static_cast<size_t>(ngcHeader)
+           && std::memcmp(data, ngcMagic, sizeof(ngcMagic)) == 0 && data[6] == historyVersion
+           && data[7] == historyRequestId;
+}
+
+QByteArray syncTextPacket(quint32 messageId, const QByteArray& author, quint32 time,
+                          const QString& name, const QString& text)
+{
+    const QByteArray words = text.toUtf8();
+    if (messageId == 0 || author.size() != keyLength || author.count('\0') == keyLength
+        || words.isEmpty() || words.size() > maxSyncTextBytes) {
+        return QByteArray();
+    }
+    QByteArray packet(reinterpret_cast<const char*>(ngcMagic), static_cast<int>(sizeof(ngcMagic)));
+    packet.append(static_cast<char>(historyVersion));
+    packet.append(static_cast<char>(syncTextId));
+    packet.append(bigEndianBytes(messageId));
+    packet.append(author);
+    packet.append(bigEndianBytes(time));
+    packet.append(paddedName(name, nameLength));
+    packet.append(words);
+    return packet;
+}
+
+QByteArray syncFilePacket(const QByteArray& fileId, const QByteArray& author, quint32 time,
+                          const QString& name, const QString& fileName, const QByteArray& data)
+{
+    if (fileId.size() != keyLength || author.size() != keyLength || data.isEmpty()
+        || data.size() > syncFileMaxBytes || fileName.isEmpty()) {
+        return QByteArray();
+    }
+    QByteArray packet(reinterpret_cast<const char*>(ngcMagic), static_cast<int>(sizeof(ngcMagic)));
+    packet.append(static_cast<char>(historyVersion));
+    packet.append(static_cast<char>(syncFileId));
+    packet.append(fileId);
+    packet.append(author);
+    packet.append(bigEndianBytes(time));
+    packet.append(paddedName(name, nameLength));
+    packet.append(paddedName(fileName, fileNameLength));
+    packet.append(data);
+    return packet;
+}
+
 QByteArray historyRequestPacket()
 {
     QByteArray packet(reinterpret_cast<const char*>(ngcMagic), static_cast<int>(sizeof(ngcMagic)));
@@ -116,23 +208,88 @@ QByteArray historyRequestPacket()
     return packet;
 }
 
+bool relayProvesAuthor(const QByteArray& relayer, const QByteArray& author)
+{
+    return !relayer.isEmpty() && relayer == author;
+}
+
+namespace {
+const char unconfirmedTag[] = "K01U";
+constexpr int unconfirmedTagLength = static_cast<int>(sizeof(unconfirmedTag)) - 1;
+} // namespace
+
+QByteArray unconfirmedAuthorStamp(const QByteArray& wireId)
+{
+    return QByteArray(unconfirmedTag, unconfirmedTagLength) + wireId;
+}
+
+bool readUnconfirmedAuthorStamp(const QByteArray& stamp, QByteArray* wireId)
+{
+    if (!stamp.startsWith(QByteArray(unconfirmedTag, unconfirmedTagLength))) {
+        return false;
+    }
+    *wireId = stamp.mid(unconfirmedTagLength);
+    return true;
+}
+
 constexpr int SyncedTextLedger::limit;
 
-bool SyncedTextLedger::seen(const QByteArray& groupChatId, const QByteArray& author,
-                            quint32 messageId, const QString& text)
+SyncedTextLedger::Copy SyncedTextLedger::take(const QByteArray& groupChatId,
+                                              const QByteArray& author, quint32 messageId,
+                                              const QString& text, bool fromAuthor)
 {
     const QByteArray key =
         groupChatId + author + bigEndianBytes(messageId)
         + QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).left(16);
+    const auto known = proved.find(key);
+    if (known != proved.end()) {
+        if (!fromAuthor || known.value()) {
+            return Copy::Again;
+        }
+        known.value() = true;
+        return Copy::Proves;
+    }
+    proved.insert(key, fromAuthor);
+    order.append(key);
+    while (order.size() > limit) {
+        proved.remove(order.takeFirst());
+    }
+    return Copy::New;
+}
+
+constexpr int PrivateTextLedger::limit;
+
+namespace {
+QByteArray privateTextKey(const QByteArray& groupChatId, const QByteArray& author,
+                          const QString& text)
+{
+    return groupChatId + author
+           + QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).left(16);
+}
+} // namespace
+
+void PrivateTextLedger::note(const QByteArray& groupChatId, const QByteArray& author,
+                             const QString& text)
+{
+    if (groupChatId.isEmpty() || author.isEmpty() || text.isEmpty()) {
+        return;
+    }
+    const QByteArray key = privateTextKey(groupChatId, author, text);
     if (keys.contains(key)) {
-        return true;
+        return;
     }
     keys.insert(key);
     order.append(key);
     while (order.size() > limit) {
         keys.remove(order.takeFirst());
     }
-    return false;
+}
+
+bool PrivateTextLedger::knows(const QByteArray& groupChatId, const QByteArray& author,
+                              const QString& text) const
+{
+    return !groupChatId.isEmpty() && !author.isEmpty() && !text.isEmpty()
+           && keys.contains(privateTextKey(groupChatId, author, text));
 }
 
 constexpr int SyncedTextBudget::maxTexts;

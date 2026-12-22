@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.Locale;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.multidex.MultiDex;
 
@@ -76,23 +77,60 @@ public class MainApplication extends Application
     long prevlast_crash_time = 0L;
     int randnum = -1;
     static final String TAG = "trifa.MainApplication";
+    /** KHANDAQ (inbox 9639): the handler that was there before ours, the system's, for a crash CrashLoopGuard keeps. */
+    @Nullable
+    private static Thread.UncaughtExceptionHandler systemHandler = null;
 
 
     @Override
     public void onCreate()
     {
+        // KHANDAQ (task 18, A9; docs/DESIGN-spaces.md 3.3, F14): the space this process runs, before anything of a
+        // profile is read: the second space when a switch left its slot a moment ago, else the main space.
+        try
+        {
+            SpaceKeeper.atStart(this);
+        }
+        catch (Throwable e)
+        {
+            Spaces.runMain();
+        }
         // KHANDAQ (crash-on-launch guard, 10389): theme + locale init are guarded. A throw here — e.g.
         // Lingver/AppCompat locale init or PreferenceManager on some OEM / Android-16 firmwares — used to
         // kill the launch before the UI (or even the crash handler) could show. Now the app survives it.
         try
         {
             SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(this.getApplicationContext());
+            // KHANDAQ (task 25): the values stored under the old translated value arrays, put back once before any
+            // screen reads them; Settings may come back first after the process was killed.
+            StoredValueMigration.migrateOnce(sp);
             // KHANDAQ (testers' ideas, 0.2.67): the privacy switches count before any screen or service runs.
             PrivacyPreference.load(sp);
             // The speed voice notes play at (VoicePlaybackSpeed), kept across restarts.
             VoicePlaybackSpeed.load(sp);
-            updateTheme(sp);
+            // KHANDAQ (task 29): the audio focus a voice note or a circle with sound holds (PlaybackFocus).
+            PlaybackFocus.remember(this);
+            // KHANDAQ (sounds, 29.11): "Sounds in chat", for every process, as the privacy switches.
+            ChatSoundPreference.load(sp);
+            // KHANDAQ (sounds v2, 30.11): the sound set, for every process, the push handler's included.
+            SoundSet.load(sp);
+            // KHANDAQ (sounds v2, 30.11): the vibration, for every process, made once from the old switch.
+            KhandaqVibration.load(sp);
+            // KHANDAQ (task 19C): whether a message notifies, shows its text and rings, for every process too.
+            NotificationPreference.load(sp);
+            // KHANDAQ (SEC-05): whether the main space gives contacts an address, before Firebase gives a token.
+            PushOff.started(this);
             sp.registerOnSharedPreferenceChangeListener(sp_change_listener);
+        }
+        catch (Throwable ignored)
+        {
+        }
+
+        try
+        {
+            // KHANDAQ (SEC-05, NET-02): Orbot or the own proxy, before anything can send a request; in a block of its
+            // own, so that nothing above can keep it from being read.
+            SocksProxy.load(PreferenceManager.getDefaultSharedPreferences(this));
         }
         catch (Throwable ignored)
         {
@@ -105,14 +143,16 @@ public class MainApplication extends Application
             // working"; the app now declares supportsRtl=true and the chat surface is start/end-based,
             // so Arabic/Farsi users get a native right-to-left UI. Only ar/fa users are affected —
             // every other locale keeps the exact LTR behaviour it had before.
-            // KHANDAQ (#248): on a fresh install start in the phone's language if we ship it
-            // (English, Russian, Arabic, Chinese) and in English otherwise. Lingver only uses this
-            // default until the user picks a language, after which its stored choice wins.
-            Lingver.init(this, AppLocaleHelper.startupLocaleFor(Locale.getDefault()));
+            // KHANDAQ (task 19C, SET-07): a new install follows the phone's language (Match system); an install that
+            // ran before keeps its choice. KHANDAQ (#248): the phone's language if we ship it (English, Russian,
+            // Arabic, Chinese) and English otherwise stays the default of the store.
+            Lingver.init(this, AppLocaleHelper.startupStore(this, Locale.getDefault()));
             // KHANDAQ (redesign stage 5): a language set for Khandaq in the phone's settings since the
             // last start wins over Lingver's stored one, as it does while the app runs (onConfigurationChanged).
             AppLocaleHelper.adoptPhoneAppLanguage(this);
             AppLocaleHelper.syncAppCompatLocalesFromLingver();
+            // KHANDAQ (task 25): a translation's %d in the decided digits of the language (AppDigits).
+            AppDigits.applyNumbering(getResources());
         }
         catch (Throwable ignored)
         {
@@ -137,9 +177,7 @@ public class MainApplication extends Application
             // Read the "hide living beings" setting BEFORE building the provider: the provider decides
             // which categories exist at install time, so installing first and loading the preference
             // afterwards left the unfiltered set in place until the switch was toggled again.
-            MainActivity.PREF__hide_living_being_emoji = android.preference.PreferenceManager
-                    .getDefaultSharedPreferences(this)
-                    .getBoolean("hide_living_being_emoji", false);
+            AppSettings.loadHideLivingBeings(PreferenceManager.getDefaultSharedPreferences(this));
             com.vanniktech.emoji.EmojiManager.install(new KhandaqGoogleEmojiProvider());
         }
         catch (Throwable ignored)
@@ -152,12 +190,30 @@ public class MainApplication extends Application
         AppLockHelper.register(this);
         // KHANDAQ (redesign, E22): the in-app band follows the screens; after the lock, so it sees the gate.
         AirBand.register(this);
+        // KHANDAQ (power, task 10, P1): the screen, our screens and the switch, for the tox loop's economy mode.
+        PowerSignals.register(this);
+        // KHANDAQ (GRP-05, GRP-10): a refusal of a group is told over the next screen with content.
+        AirGroupPasswordPrompt.register(this);
         // KHANDAQ (redesign stage 5): the open screens are drawn again when the language moves under them.
         AppLocaleHelper.registerRedraw(this);
-        ensureFcmNotificationChannel();
+        // KHANDAQ (task 18, A12): Block screenshots on every screen, the first one after a start included.
+        ScreenshotGuard.register(this);
+        ensureFcmNotificationChannel(this);
+        // KHANDAQ (task 18, A10): the second space's two channels of neutral names, in every process with the switch.
+        SpaceNotifications.ensureChannels(this);
         HelperToxNotification.ensureChannel(this);
+        // KHANDAQ (sounds, 29.11): the chat sounds and the call tones load now, ready before the first one plays.
+        KhandaqSounds.init(this);
+        // KHANDAQ (ANR, 17.12.2026): zxing readied off the main thread before a screen draws a code.
+        AirQrView.warmUp();
         org.khandaq.messenger.HelperCallNotification.ensureChannel(this);
-        org.khandaq.messenger.KhandaqPushHelper.initIfAvailable(this);
+        NotificationGroup.start(this);
+        if (!Spaces.secondLive() || PushRoutes.secondRegisters())
+        {
+            // KHANDAQ (task 18, A10; docs/DESIGN-spaces.md 10): the second space registers push by route ids only
+            // (R2 A6), while neither its level nor the main space's is Off.
+            org.khandaq.messenger.KhandaqPushHelper.initIfAvailable(this);
+        }
 
         HelperGeneric.sync_have_internet_connectivity(this);
         NetworkConnectivityMonitor.register(this);
@@ -182,6 +238,7 @@ public class MainApplication extends Application
         Log.i(TAG, "MainApplication:" + randnum + ":" + "crashes[load]=" + crashes);
         Log.i(TAG, "MainApplication:" + randnum + ":" + "last_crash_time[load]=" + last_crash_time);
         Log.i(TAG, "MainApplication:" + randnum + ":" + "prevlast_crash_time[load]=" + prevlast_crash_time);
+        CrashLoopGuard.appStarting = false;
     }
 
     /**
@@ -196,6 +253,7 @@ public class MainApplication extends Application
         super.onConfigurationChanged(newConfig);
         AppLocaleHelper.adoptPhoneAppLanguage(this);
         AppLocaleHelper.redrawIfLanguageMoved(before);
+        AppDigits.applyNumbering(getResources());
     }
 
     @Override
@@ -203,12 +261,18 @@ public class MainApplication extends Application
     {
         try
         {
-            applyDarkModeFromPref(PreferenceManager.getDefaultSharedPreferences(base).getString("dark_mode_pref", "0"));
+            // KHANDAQ (task 16, stage 2): no profile is open yet, so the app follows the system; a profile's mode
+            // comes in when its database opens (ProfileStore), and dark_mode_pref is read only by a profile from before.
+            applyDarkModeFromPref(ProfileAppearance.SYSTEM);
         }
         catch (Throwable ignored)
         {
         }
         super.attachBaseContext(base);
+        // KHANDAQ (22.12.2026): the folders of the app for the delete guard, before any provider or onCreate deletes.
+        DeleteGuard.know(base);
+        // KHANDAQ (inbox 9639): until the end of onCreate a crash goes to the system, never to a crash screen.
+        CrashLoopGuard.appStarting = true;
         // KHANDAQ (crash-on-launch guard, 10389): arm the UncaughtExceptionHandler at the EARLIEST possible
         // point — here, right after super.attachBaseContext, which runs BEFORE every ContentProvider.onCreate
         // (Firebase, androidx.startup/WorkManager, our FileProviders) and before Application.onCreate. A throw
@@ -223,6 +287,53 @@ public class MainApplication extends Application
         {
         }
         warmUpMediaCodecsAsync();
+    }
+
+    // KHANDAQ (task 18, A8; docs/DESIGN-spaces.md 3.1): while this process runs the second space, the application's
+    // context gives the space's preferences and folders, as SpaceContext does for the activities and services (the
+    // application's own base is left as the system made it: a receiver's context is made from it). In a process of the
+    // main space each of these is the system's own.
+
+    @Override
+    public SharedPreferences getSharedPreferences(final String name, final int mode)
+    {
+        final SharedPreferences space = Spaces.preferences(name);
+        return space != null ? space : super.getSharedPreferences(name, mode);
+    }
+
+    @Override
+    public File getDir(final String name, final int mode)
+    {
+        final File space = Spaces.dir(getBaseContext(), name);
+        return space != null ? space : super.getDir(name, mode);
+    }
+
+    @Override
+    public File getCacheDir()
+    {
+        final File space = Spaces.cacheDir(getBaseContext());
+        return space != null ? space : super.getCacheDir();
+    }
+
+    @Override
+    public File getExternalFilesDir(final String type)
+    {
+        if (Spaces.liveId() == null)
+        {
+            return super.getExternalFilesDir(type);
+        }
+        return Spaces.externalFilesDir(getBaseContext(), type);
+    }
+
+    @Override
+    public File[] getExternalFilesDirs(final String type)
+    {
+        if (Spaces.liveId() == null)
+        {
+            return super.getExternalFilesDirs(type);
+        }
+        final File space = Spaces.externalFilesDir(getBaseContext(), type);
+        return space != null ? new File[]{space} : new File[0];
     }
 
     /** KHANDAQ: read the crash-counter prefs and install the process-wide UncaughtExceptionHandler.
@@ -249,14 +360,13 @@ public class MainApplication extends Application
         {
             try
             {
-                Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler()
+                // KHANDAQ (inbox 9639): the system's handler is kept once; armed again, ours is not taken for it.
+                final Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
+                if (!(before instanceof AppCrashHandler))
                 {
-                    @Override
-                    public void uncaughtException(Thread thread, Throwable e)
-                    {
-                        handleUncaughtException(thread, e);
-                    }
-                });
+                    systemHandler = before;
+                }
+                Thread.setDefaultUncaughtExceptionHandler(new AppCrashHandler(this));
             }
             catch (Throwable ignored)
             {
@@ -457,6 +567,23 @@ public class MainApplication extends Application
         }
     }
 
+    /** The process's handler of uncaught exceptions: MainApplication.handleUncaughtException. */
+    private static final class AppCrashHandler implements Thread.UncaughtExceptionHandler
+    {
+        private final MainApplication app;
+
+        AppCrashHandler(final MainApplication app)
+        {
+            this.app = app;
+        }
+
+        @Override
+        public void uncaughtException(@NonNull final Thread thread, @NonNull final Throwable e)
+        {
+            app.handleUncaughtException(thread, e);
+        }
+    }
+
     private void handleUncaughtException(Thread thread, Throwable e)
     {
         last_stack_trace_as_string = e.getMessage();
@@ -500,6 +627,24 @@ public class MainApplication extends Application
         crashes++;
         PreferenceManager.getDefaultSharedPreferences(this.getApplicationContext()).edit().putInt("crashes",
                                                                                                   crashes).commit();
+        // KHANDAQ (inbox 9639): the crash screen, or the system's handler for a crash that would loop (CrashLoopGuard).
+        boolean toSystem = true;
+        try
+        {
+            final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(getApplicationContext());
+            final String stored = prefs.getString(CrashLoopGuard.PREF_TIMES, "");
+            final long now = System.currentTimeMillis();
+            toSystem = CrashLoopGuard.toSystem(CrashLoopGuard.appStarting, CrashLoopGuard.inCrashScreen, stored, now);
+            if (!toSystem)
+            {
+                prefs.edit().putString(CrashLoopGuard.PREF_TIMES, CrashLoopGuard.record(stored, now)).commit();
+            }
+        }
+        catch (Throwable ignored)
+        {
+            // Unknown: the system's handler, which never loops.
+        }
+        Log.i(TAG, "MainApplication:" + randnum + ":" + "crash to " + (toSystem ? "the system" : "the crash screen"));
 
         try
         {
@@ -569,7 +714,20 @@ public class MainApplication extends Application
         TrifaToxService.vfs = null;
         TrifaToxService.trifa_service_thread = null;
         // TrifaToxService.need_wakeup_now = true;
-        TrifaToxService.TOX_SERVICE_STARTED = false;
+        ToxStart.stopped();
+
+        final Thread.UncaughtExceptionHandler system = systemHandler;
+        if (toSystem && system != null)
+        {
+            // The system says the app stopped, counts the crash and ends the process.
+            system.uncaughtException(thread, e);
+            return;
+        }
+        if (toSystem)
+        {
+            android.os.Process.killProcess(android.os.Process.myPid());
+            System.exit(2);
+        }
 
         Intent intent = new Intent(this, com.zoffcc.applications.trifa.CrashActivity.class);
         Log.i(TAG, "MainApplication:" + randnum + ":" + "xx1 intent(1)=" + intent);
@@ -584,102 +742,61 @@ public class MainApplication extends Application
     }
 
     private final SharedPreferences.OnSharedPreferenceChangeListener sp_change_listener = (sharedPreferences, key) -> {
-        // The key is null when the preferences are cleared (Android 11 and later).
-        if ("dark_mode_pref".equals(key))
-        {
-            updateTheme(sharedPreferences);
-        }
-        else if ("global_font_size".equals(key))
-        {
-            // KHANDAQ (redesign stage 5): the text size of conversations counts from the next message drawn.
-            // MainActivity reads it only in onCreate and onResume, and Advanced is shown inside MainActivity,
-            // so a chat opened right after the change still had the old size until the main screen came back.
-            MainActivity.PREF__global_font_size = globalFontSize(sharedPreferences);
-        }
-        else if (AutoDownloadPreference.KEY_PICTURES.equals(key))
-        {
-            // KHANDAQ (0.2.57, SPEC-network part 3): the file switches decide every 1:1 file now, and the same
-            // holds for them as for the text size: a switch turned in Advanced counted only once the main screen
-            // came back, so a file sent right after it still followed the old one.
-            MainActivity.PREF__auto_accept_image = autoDownloadSwitch(sharedPreferences, key);
-        }
-        else if (AutoDownloadPreference.KEY_VIDEOS.equals(key))
-        {
-            MainActivity.PREF__auto_accept_video = autoDownloadSwitch(sharedPreferences, key);
-        }
-        else if (AutoDownloadPreference.KEY_ALL_FILES.equals(key))
-        {
-            MainActivity.PREF__auto_accept_all_upto = autoDownloadSwitch(sharedPreferences, key);
-        }
+        // The key is null when the preferences are cleared (Android 11 and later). KHANDAQ (task 16, stage 4): the
+        // text size is the profile's now (ProfileAppearance.chooseMessageSize); global_font_size is never written.
         if (PrivacyPreference.concerns(key))
         {
             PrivacyPreference.load(sharedPreferences);
         }
+        if (ChatSoundPreference.concerns(key))
+        {
+            ChatSoundPreference.load(sharedPreferences);
+        }
+        if (SoundSet.concerns(key))
+        {
+            SoundSet.load(sharedPreferences);
+        }
+        if (KhandaqVibration.concerns(key))
+        {
+            KhandaqVibration.load(sharedPreferences);
+        }
+        // KHANDAQ (task 19C, NOT-02): Show message text counted for the notifications the app makes only once the
+        // main screen came back, as MainActivity read it in onCreate and onResume alone; push previews read it live.
+        if (NotificationPreference.concerns(key))
+        {
+            NotificationPreference.load(sharedPreferences);
+            // KHANDAQ (SEC-05): Off registers no push, and leaving it registers again.
+            PushOff.settingsChanged(this);
+        }
     };
 
-    /** A file switch of Settings as MainActivity reads it (AutoDownloadPreference). */
-    private static boolean autoDownloadSwitch(final SharedPreferences sharedPreferences, final String key)
-    {
-        try
-        {
-            return sharedPreferences.getBoolean(key, AutoDownloadPreference.DEFAULT);
-        }
-        catch (Exception e)
-        {
-            Log.w(TAG, "autoDownloadSwitch:EE:" + e.getMessage());
-            return AutoDownloadPreference.DEFAULT;
-        }
-    }
-
-    /** The global_font_size preference as MainActivity reads it, kept inside the size table. */
-    private static int globalFontSize(final SharedPreferences sharedPreferences)
-    {
-        try
-        {
-            final int size = Integer.parseInt(sharedPreferences.getString(
-                    "global_font_size", "" + MainActivity.PREF_GLOBAL_FONT_SIZE_DEFAULT));
-            if (size >= 0 && size < TRIFAGlobals.MESSAGE_TEXT_SIZE.length)
-            {
-                return size;
-            }
-        }
-        catch (Exception e)
-        {
-            Log.i(TAG, "global_font_size:EE:" + e.getMessage());
-        }
-        return MainActivity.PREF_GLOBAL_FONT_SIZE_DEFAULT;
-    }
-
-    private void ensureFcmNotificationChannel()
+    /**
+     * KHANDAQ (sounds, 29.11): the channel of the wake notifications rings with the message sound, the Khandaq one
+     * unless another was picked, under a new id that takes over the old channel's settings
+     * (HelperMsgNotification.create_replacing_channel). The relay names the old id; FCM then takes the manifest's
+     * default channel, which is this one.
+     */
+    static void ensureFcmNotificationChannel(final Context context)
     {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
         {
             return;
         }
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        NotificationManager nm = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
         if (nm == null)
         {
             return;
         }
-        android.net.Uri sound_uri = android.media.RingtoneManager.getDefaultUri(
-                android.media.RingtoneManager.TYPE_NOTIFICATION);
-        android.media.AudioAttributes attrs = new android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build();
         NotificationChannel channel = new NotificationChannel(
                 org.khandaq.messenger.KhandaqPush.FCM_WAKE_CHANNEL_ID,
-                getString(org.khandaq.messenger.R.string.notification_channel_fcm_wake),
+                context.getString(org.khandaq.messenger.R.string.notification_channel_fcm_wake),
                 NotificationManager.IMPORTANCE_HIGH);
-        channel.setDescription(getString(org.khandaq.messenger.R.string.notification_channel_fcm_wake_desc));
-        channel.setSound(sound_uri, attrs);
+        channel.setDescription(context.getString(org.khandaq.messenger.R.string.notification_channel_fcm_wake_desc));
+        channel.setSound(HelperMsgNotification.get_message_notification_sound_uri(context),
+                         HelperMsgNotification.notification_sound_attributes());
         channel.enableVibration(true);
-        nm.createNotificationChannel(channel);
-    }
-
-    private void updateTheme(SharedPreferences sharedPreferences)
-    {
-        applyDarkModeFromPref(sharedPreferences.getString("dark_mode_pref", "0"));
+        HelperMsgNotification.create_replacing_channel(context, nm, channel,
+                                                       org.khandaq.messenger.KhandaqPush.LEGACY_FCM_WAKE_CHANNEL_ID);
     }
 
     /** Apply AppCompat night mode and sync {@link MainActivity#PREF__dark_mode_pref}. */

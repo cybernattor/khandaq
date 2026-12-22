@@ -7,7 +7,6 @@
     <string name="air_new_contact">جهة اتصال جديدة</string>
     <string name="air_you">أنت</string>
     <string name="air_you_hint">يفتح ملفك الشخصي</string>
-    <string name="air_you_share">مشاركة المعرّف</string>
     <string name="air_you_copy">نسخ المعرّف</string>
     <string name="air_you_copied">تم نسخ المعرّف</string>
     <string name="air_you_qr">رمز QR لمعرّفك</string>
@@ -17,16 +16,19 @@
     <string name="air_you_name">الاسم</string>
     <string name="air_you_name_placeholder">اسمك</string>
     <string name="air_you_status">الحالة</string>
+    <!-- KHANDAQ (task 19C, CNT-11): My profile, Status: your status for your contacts. -->
+    <string name="air_you_own_status">الحالة</string>
+    <string name="air_you_own_status_online">متصل</string>
+    <string name="air_you_own_status_away">بعيد</string>
+    <string name="air_you_own_status_busy">مشغول</string>
     <string name="air_you_status_placeholder">سطر تراه جهات اتصالك</string>
     <string name="air_you_details">التفاصيل</string>
+    <string name="air_you_presence_online">متصل</string>
+    <string name="air_you_presence_offline">غير متصل</string>
+    <string name="air_you_connection">الاتصال</string>
     <string name="air_you_part_key">المفتاح</string>
     <string name="air_you_part_antispam">مضاد الإزعاج</string>
     <string name="air_you_part_check">التحقق</string>
-    <string name="air_you_antispam">تغيير مضاد الإزعاج</string>
-    <string name="air_you_antispam_title">تغيير مضاد الإزعاج؟</string>
-    <string name="air_you_antispam_message">سيتوقف معرّفك القديم عن استقبال طلبات جديدة. تبقى جهات اتصالك، ويتغيّر المعرّف ورمز QR.</string>
-    <string name="air_you_antispam_action">تغيير</string>
-    <string name="air_you_antispam_done">تم تغيير مضاد الإزعاج: شارك المعرّف الجديد</string>
     <string name="air_you_security">كلمة المرور ورمز PIN</string>
     <string name="air_you_logout">تسجيل الخروج</string>
     <string name="air_you_logout_title">تسجيل الخروج من الملف الشخصي؟</string>
@@ -39,15 +41,28 @@
     <string name="air_you_photo_remove">إزالة الصورة</string>
     <string name="air_you_logout_message_no_password">يبقى الملف الشخصي على هذا الجهاز. ليست له كلمة مرور، لذلك يستطيع أي شخص يفتح التطبيق على هذا الهاتف الدخول إليه مجددًا.</string>
     <string name="air_you_saved">تم الحفظ</string>
+    <!-- KHANDAQ (task 20, docs/DESIGN-my-profile.md section 6): My profile. -->
+    <string name="air_you_page_title">ملفي الشخصي</string>
+    <string name="air_you_qr_title">رمز QR الخاص بي</string>
+    <string name="air_you_qr_scan">امسح الرمز لإضافتي</string>
+    <string name="air_you_qr_bigger">تكبير</string>
+    <string name="air_you_qr_opens">يفتح الرمز بملء الشاشة</string>
+    <string name="air_you_more">المزيد</string>
+    <string name="air_you_edit_name">تعديل الاسم</string>
+    <string name="air_you_edit_status">تعديل الحالة</string>
+    <string name="air_you_change_photo">تغيير الصورة</string>
+    <string name="air_you_qr_close">إغلاق</string>
     <string name="air_net_direct">متصل، مباشرةً</string>
     <string name="air_net_relay">متصل، عبر خادم وسيط</string>
     <string name="air_net_connecting">جارٍ الاتصال</string>
     <string name="air_net_offline">لا شبكة: الرسائل بالانتظار</string>
+    <!-- KHANDAQ (RU 2026-11, C5): the Air line on a network that let nothing through for 3 minutes. -->
+    <string name="air_net_restricted">لا اتصال عبر هذا الإنترنت</string>
     <string name="air_filter_all">الكل</string>
+    <string name="air_filter_online">متصل</string>
     <string name="air_filter_requests">الطلبات</string>
     <string name="air_filter_transit">في الطريق</string>
     <string name="air_section_live">متصلون الآن</string>
-    <string name="air_section_away">غير متصلين</string>
     <string name="air_section_saved">لنفسك</string>
     <string name="air_section_messages">الرسائل</string>
     <string name="air_request_tag">طلب وارد</string>
@@ -56,12 +71,33 @@
     <string name="air_reach_relay">متصل، عبر وسيط</string>
     <string name="air_reach_pending">بانتظار الرد</string>
     <string name="air_reach_connecting">جارٍ الاتصال</string>
-    <string name="air_reach_group_online">متصلون الآن: %1$d</string>
+    <string name="air_reach_group_online">متصلون: %1$d</string>
     <string name="air_reach_group_none">لا أحد متصل</string>
     <string name="air_reach_just_now">الآن</string>
-    <string name="air_reach_minutes">منذ %1$d د</string>
-    <string name="air_reach_hours">منذ %1$d س</string>
-    <string name="air_reach_days">منذ %1$d ي</string>
+    <plurals name="air_reach_minutes">
+        <item quantity="zero">منذ %1$d د</item>
+        <item quantity="one">منذ %1$d د</item>
+        <item quantity="two">منذ %1$d د</item>
+        <item quantity="few">منذ %1$d د</item>
+        <item quantity="many">منذ %1$d د</item>
+        <item quantity="other">منذ %1$d د</item>
+    </plurals>
+    <plurals name="air_reach_hours">
+        <item quantity="zero">منذ %1$d س</item>
+        <item quantity="one">منذ %1$d س</item>
+        <item quantity="two">منذ %1$d س</item>
+        <item quantity="few">منذ %1$d س</item>
+        <item quantity="many">منذ %1$d س</item>
+        <item quantity="other">منذ %1$d س</item>
+    </plurals>
+    <plurals name="air_reach_days">
+        <item quantity="zero">منذ %1$d ي</item>
+        <item quantity="one">منذ %1$d ي</item>
+        <item quantity="two">منذ %1$d ي</item>
+        <item quantity="few">منذ %1$d ي</item>
+        <item quantity="many">منذ %1$d ي</item>
+        <item quantity="other">منذ %1$d ي</item>
+    </plurals>
     <string name="air_reach_long_ago">منذ مدة</string>
     <string name="air_delivery_transit">في الطريق</string>
     <string name="air_delivery_sent">أُرسلت</string>
@@ -72,9 +108,6 @@
     <string name="air_hint_request_sent">أُرسل الطلب</string>
     <string name="air_hint_saved">على هذا الجهاز فقط</string>
     <string name="air_hint_no_messages">لا رسائل بعد</string>
-    <string name="air_menu_select">تحديد</string>
-    <string name="air_menu_remove_contact">حذف جهة الاتصال</string>
-    <string name="air_selected_format">المحدد: %1$d</string>
     <string name="air_empty_nothing_title">لا أحد هنا بعد</string>
     <string name="air_empty_nothing_body">الصق معرّف الشخص في السطر أعلاه أو افتح «جهة اتصال جديدة».</string>
     <string name="air_empty_no_match_title">لم يُعثر على شيء</string>
@@ -85,6 +118,11 @@
     <string name="air_empty_no_transit_body">تتجمع هنا الرسائل التي تنتظر أن يتصل صاحبها.</string>
     <string name="air_empty_no_favorites_title">المفضلة فارغة</string>
     <string name="air_empty_no_favorites_body">ضع علامة على محادثة من قائمتها وستظهر هنا.</string>
+    <string name="air_empty_no_online_title">لا أحد متصل</string>
+    <string name="air_empty_no_online_body">تظهر هنا جهات الاتصال ما دامت متصلة.</string>
+    <string name="air_empty_presence_hidden_title">لا ترى من هو متصل</string>
+    <string name="air_empty_presence_hidden_body">اخترت «لا أحد» في «من يرى أنني متصل». وهذا متبادل: أنت أيضًا لا ترى من هو متصل.</string>
+    <string name="air_empty_presence_hidden_open">فتح الإعداد</string>
     <string name="air_empty_show_all">عرض كل المحادثات</string>
     <string name="air_request_declined">تم رفض الطلب</string>
     <string name="air_undo">تراجع</string>
@@ -92,11 +130,8 @@
     <!-- The conversation with one person (02-plan.md, screens 5, 6, 7, 10 and 16). Keys and wording
          as on iOS where the screen is the same. -->
     <string name="air_presence_typing">يكتب</string>
-    <string name="air_presence_direct">متصل، اتصال مباشر</string>
-    <string name="air_presence_direct_since_format">متصل منذ %1$s، اتصال مباشر</string>
-    <string name="air_presence_relay">متصل، عبر خادم وسيط</string>
-    <string name="air_presence_relay_since_format">متصل منذ %1$s، عبر خادم وسيط</string>
     <string name="air_presence_pending">بانتظار الرد على الطلب</string>
+    <string name="air_presence_in_group_format">متصل في المجموعة «%1$s»</string>
     <string name="air_presence_away_just_now">غير متصل منذ أقل من دقيقة</string>
     <plurals name="air_presence_away_minutes">
         <item quantity="zero">غير متصل منذ %1$d دقيقة</item>
@@ -123,26 +158,18 @@
         <item quantity="other">غير متصل منذ %1$d يوم</item>
     </plurals>
     <string name="air_presence_away_long">غير متصل منذ أكثر من أسبوع</string>
-    <string name="air_link_direct">اتصال مباشر</string>
-    <string name="air_link_relay">اتصال عبر خادم وسيط</string>
-    <string name="air_link_none">لا اتصال</string>
+    <string name="air_seen_recently">آخر ظهور مؤخرًا</string>
+    <string name="air_seen_week">آخر ظهور خلال أسبوع</string>
+    <string name="air_seen_month">آخر ظهور خلال شهر</string>
+    <string name="air_seen_long_ago">آخر ظهور منذ مدة طويلة</string>
     <string name="air_path_relay">خادم وسيط</string>
-    <string name="air_day_title">آخر 24 ساعة</string>
     <string name="air_day_today">اليوم</string>
     <string name="air_day_yesterday">أمس</string>
-    <string name="air_day_range_format">من %1$d:00 إلى %2$d:00</string>
-    <string name="air_day_a11y_format">متصل %1$s</string>
-    <string name="air_day_a11y_none">لا توجد علامات</string>
-    <string name="air_day_now_online">متصل الآن</string>
-    <string name="air_day_best_format">متصل عادةً من %1$d:00 إلى %2$d:00</string>
-    <string name="air_day_empty">لا علامات بعد</string>
-    <string name="air_day_hint_ranges_format">متصل خلال آخر 24 ساعة: %1$s</string>
-    <string name="air_day_note">يسجّل هذا الهاتف الساعات التي يرى فيها الشخص متصلًا. تبقى العلامات هنا فقط لمدة سبعة أيام.</string>
     <string name="air_delivery_sending">جارٍ الإرسال</string>
     <string name="air_delivery_failed">لم تُرسل</string>
     <string name="air_compose_placeholder">رسالة</string>
-    <string name="air_compose_hint_live_format">ستُرسل فورًا: %1$s متصل</string>
-    <string name="air_compose_hint_wait_format">ستنتظر في الطريق: %1$s غير متصل. ستُرسل تلقائيًا</string>
+    <string name="air_compose_hint_self_connecting">ستنتظر في الطريق: التطبيق يتصل بالشبكة. ستُرسل تلقائيًا</string>
+    <string name="air_compose_hint_self_offline">ستنتظر في الطريق: لا شبكة على هذا الهاتف. ستُرسل تلقائيًا</string>
     <string name="air_compose_hint_saved">ستبقى الملاحظة على هذا الجهاز فقط</string>
     <plurals name="air_compose_bytes_left">
         <item quantity="zero">المتبقي: %1$d بايت</item>
@@ -169,8 +196,9 @@
         <item quantity="other">أكثر من الحد بـ %1$d بايت: لن يُحفظ هكذا</item>
     </plurals>
     <string name="air_compose_send">إرسال</string>
-    <string name="air_compose_voice">رسالة صوتية: اضغط مطولًا للتسجيل</string>
     <string name="air_compose_attach">إرفاق ملف</string>
+    <string name="air_attach_show_recent">عرض الصور الأخيرة</string>
+    <string name="air_attach_select_more">اختيار المزيد</string>
     <plurals name="air_tray_head_format">
         <item quantity="zero">في الطريق: %1$d رسالة</item>
         <item quantity="one">في الطريق: %1$d رسالة</item>
@@ -187,7 +215,6 @@
     <string name="air_tray_item_hint">يمكنك تعديلها أو إلغاؤها قبل أن تُرسل</string>
     <string name="air_tray_edit">تعديل</string>
     <string name="air_tray_cancel">إلغاء الإرسال</string>
-    <string name="air_tray_edit_title">تعديل الرسالة</string>
     <string name="air_tray_save">حفظ</string>
     <string name="air_tray_already_left">أُرسلت بالفعل ولا يمكن تعديلها هنا</string>
     <string name="air_failed_retry">لم تُرسل. أعد المحاولة</string>
@@ -196,18 +223,15 @@
     <string name="air_entry_read_more">اقرأ المزيد</string>
     <string name="air_entry_read_more_hint">يفتح الرسالة كاملة</string>
     <string name="air_long_text_title">الرسالة</string>
-    <string name="air_chat_dossier_hint">يفتح الملف: الاتصال وآخر 24 ساعة والمفتاح</string>
+    <string name="air_chat_dossier_hint">يفتح الملف: الاتصال والمفتاح</string>
     <string name="air_dossier_close_hint">يغلق الملف</string>
     <string name="air_dossier_link_title">الاتصال</string>
     <string name="air_dossier_link_direct">مباشرةً، بلا خادم وسيط.</string>
     <string name="air_dossier_link_relay">عبر خادم وسيط. ينقل الرسائل مشفّرة ولا يرى محتواها.</string>
     <string name="air_dossier_link_none">لا اتصال الآن. ستنتظر الرسائل في الطريق وتُرسل تلقائيًا.</string>
-    <string name="air_dossier_day_title">آخر 24 ساعة</string>
-    <string name="air_dossier_best_format">أفضل وقت للكتابة من %1$d:00 إلى %2$d:00، حين يكون الشخص متصلًا في الغالب.</string>
     <string name="air_dossier_notifications_title">الإشعارات</string>
     <string name="air_dossier_push_on_format">تصل الإشعارات. حين يكون %1$s غير متصل، يتلقى الهاتف إشارة بلا نص ويجلب الرسائل بنفسه.</string>
     <string name="air_dossier_push_off">لن تصل إشعارات: لم يفعّلها تطبيق الطرف الآخر. ستصل الرسائل حين يفتح Khandaq.</string>
-    <string name="air_dossier_mute">كتم الصوت</string>
     <string name="air_dossier_verify_title">التحقق من المفتاح</string>
     <string name="air_dossier_not_verified">لم يتم التحقق من المفتاح.</string>
     <string name="air_dossier_verified_format">تم التحقق من المفتاح في %1$s.</string>
@@ -219,12 +243,15 @@
     <string name="air_dossier_key_title">المفتاح</string>
     <string name="air_dossier_copy_key">نسخ المفتاح</string>
     <string name="air_dossier_key_copied">تم نسخ المفتاح</string>
+    <string name="air_dossier_id_later">سيصل المعرّف الكامل عندما يكون متصلًا بإصدار حديث من Khandaq.</string>
     <string name="air_dossier_qr">رمز QR</string>
     <string name="air_qr_key_heading_format">المفتاح: %1$s</string>
     <string name="air_qr_key_subtitle">قارنه بالمعرّف في الملف الشخصي للطرف الآخر: يجب أن تتطابق أول 64 خانة.</string>
     <string name="air_dossier_rename">إعادة تسمية</string>
     <string name="air_dossier_rename_title">اللقب</string>
     <string name="air_dossier_files_title">الملفات</string>
+    <string name="air_dossier_page_title">الملف الشخصي</string>
+    <string name="air_chat_call">اتصال</string>
     <string name="air_dossier_files">المرفقات</string>
     <string name="air_dossier_block">حظر</string>
     <string name="air_dossier_block_title_format">حظر %1$s؟</string>
@@ -235,6 +262,10 @@
     <string name="air_blocked_section_note">لا تظهر الطلبات من المفاتيح المحظورة. تُحفظ القائمة على هذا الجهاز فقط.</string>
     <string name="air_blocked_empty">ستظهر هنا المفاتيح التي تحظرها من ملف جهة الاتصال.</string>
     <string name="air_blocked_note">لا تظهر الطلبات من هذه المفاتيح. إلغاء الحظر لا يعيد جهة الاتصال: يلزم لذلك طلب جديد.</string>
+    <string name="air_hidden_title">المخفيون في المجموعات</string>
+    <string name="air_hidden_section_note">لا تظهر رسائلهم في أي مجموعة. تُحفظ القائمة على هذا الجهاز فقط.</string>
+    <string name="air_hidden_empty">سيظهر هنا الأعضاء الذين تخفي رسائلهم من ملف المجموعة.</string>
+    <string name="air_hidden_shown">الرسائل ظاهرة مجددًا</string>
     <string name="air_blocked_unblock">إلغاء الحظر</string>
     <string name="air_blocked_unblocked">أُلغي حظر المفتاح</string>
     <string name="air_settings_appearance">المظهر</string>
@@ -242,15 +273,127 @@
     <string name="air_theme_system">حسب النظام</string>
     <string name="air_theme_light">فاتحة</string>
     <string name="air_theme_dark">داكنة</string>
+    <!-- Task 16, stage 2b, part 2: the themes (design/DESIGN.md "Themes on the clients"); the Arabic and Chinese wait for proof-reading (PARITY APP-01). -->
+    <string name="air_settings_mode">الوضع</string>
+    <string name="air_theme_card_said">السمة: %1$s</string>
+    <string name="air_settings_black">خلفية سوداء في السمة الداكنة</string>
+    <string name="air_theme_apply">تطبيق</string>
+    <string name="air_settings_restore_appearance">استعادة المظهر الافتراضي</string>
+    <string name="air_settings_restore_appearance_question">استعادة المظهر الافتراضي؟</string>
+    <string name="air_settings_restore_appearance_note">ستعود السمة وألوانك وخلفيات المحادثات وإعدادات النص إلى مظهر Khandaq الأول.</string>
+    <string name="air_settings_restore_appearance_verb">استعادة</string>
+    <!-- Task 16, stage 2b, part 3: Your colours (design/DESIGN.md "Your colours"); the Arabic and Chinese wait for proof-reading (PARITY APP-02). -->
+    <string name="air_colours_title">ألوانك</string>
+    <string name="air_colours_on">مُفعّلة</string>
+    <string name="air_colours_side_light">فاتح</string>
+    <string name="air_colours_side_dark">داكن</string>
+    <string name="air_colours_accent">لون التمييز</string>
+    <string name="air_colours_own">رسائلك</string>
+    <string name="air_colours_other">رسائلهم</string>
+    <string name="air_colours_ground">خلفية المحادثة</string>
+    <string name="air_colours_themes">من السمة</string>
+    <string name="air_colours_other_colour">لون آخر</string>
+    <string name="air_colours_reset">إعادة تعيين الألوان</string>
+    <string name="air_colours_warning">%1$s: %2$s</string>
+    <string name="air_colours_warning_side">%1$s، %2$s: %3$s</string>
+    <string name="air_colours_fix">إصلاح</string>
+    <string name="air_colours_keep">إبقاء</string>
+    <string name="air_colours_fix_first">أصلح التحذير أولًا</string>
+    <string name="air_colours_unreadable">لا يمكن قراءة النص على هذا اللون</string>
+    <string name="air_colours_hard_to_read">يصعب قراءة النص على هذا اللون</string>
+    <string name="air_colours_blends">تختلط الرسائل بالخلفية</string>
+    <string name="air_colours_sides">رسائلك تشبه رسائلهم</string>
+    <string name="air_colours_meaning_private">يشبه رسالة خاصة</string>
+    <string name="air_colours_meaning_transit">يشبه رسالة في الطريق</string>
+    <string name="air_colours_meaning_danger">يشبه رسالة لم تُرسل</string>
+    <string name="air_colours_accent_live">يشبه لون «متصل»</string>
+    <string name="air_colours_accent_transit">يشبه لون رسالة في الطريق</string>
+    <string name="air_colours_accent_danger">يشبه لون الخطأ</string>
+    <string name="air_colours_accent_private">يشبه لون رسالة خاصة</string>
+    <string name="air_colours_accent_focus">يشبه لون تركيز لوحة المفاتيح</string>
+    <string name="air_colours_marks">يصعب رؤية العلامات على هذا اللون</string>
+    <string name="air_colours_hue">التدرج</string>
+    <string name="air_colours_chroma">التشبع</string>
+    <string name="air_colours_lightness">السطوع</string>
+    <string name="air_colours_hex_hint">#rrggbb</string>
+    <!-- Task 16, stage 3, part 1: Chat wallpaper (design/DESIGN.md "Chat backgrounds"); the names of the
+         patterns are kq_pattern_names.xml. "Messages blend into the background" is air_colours_blends; the lines and warnings
+         of one side name it (#886). -->
+    <string name="air_wallpaper_title">خلفية الدردشة</string>
+    <string name="air_wallpaper_none">بلا</string>
+    <string name="air_wallpaper_gradient">تدرّج</string>
+    <string name="air_wallpaper_radial">شعاعي</string>
+    <string name="air_wallpaper_intensity">الكثافة</string>
+    <string name="air_wallpaper_scale">الحجم</string>
+    <string name="air_wallpaper_brightness">السطوع</string>
+    <string name="air_wallpaper_moved">تغيّر %1$s إلى %2$s لتبقى الرسائل واضحة</string>
+    <string name="air_wallpaper_set_back">إرجاع</string>
+    <string name="air_wallpaper_solid">لون واحد</string>
+    <string name="air_wallpaper_moved_light">تغيّر %1$s إلى %2$s لتبقى الرسائل واضحة في السمة الفاتحة</string>
+    <string name="air_wallpaper_moved_dark">تغيّر %1$s إلى %2$s لتبقى الرسائل واضحة في السمة الداكنة</string>
+    <string name="air_wallpaper_blends_light">تختلط الرسائل بالخلفية في السمة الفاتحة</string>
+    <string name="air_wallpaper_blends_dark">تختلط الرسائل بالخلفية في السمة الداكنة</string>
+    <!-- Task 16, stage 3, part 2: a wallpaper for one chat (design/DESIGN.md "A wallpaper for one chat, in detail"). -->
+    <string name="air_wallpaper_chat">الخلفية</string>
+    <string name="air_wallpaper_reset_chat">إعادة تعيين لهذه الدردشة</string>
+    <string name="air_wallpaper_same_as_all">مثل كل الدردشات</string>
+    <string name="air_wallpaper_photo">صورتك</string>
+    <string name="air_wallpaper_choose_another">اختر صورة أخرى</string>
+    <string name="air_wallpaper_photo_failed">تعذّر فتح هذه الصورة</string>
+    <string name="air_wallpaper_dim">التعتيم</string>
+    <string name="air_wallpaper_blur">التمويه</string>
+    <string name="air_wallpaper_blur_again">لتغيير التمويه، اختر الصورة مجددًا</string>
+    <!-- Task 16, stage 4: the chat list (design/DESIGN.md "Chat list"). -->
+    <string name="air_settings_chat_list">قائمة المحادثات</string>
+    <string name="air_chat_list_regular">عادية</string>
+    <string name="air_chat_list_compact">مضغوطة</string>
+    <!-- Task 16, stage 4: the faces of message text per script (design/DESIGN.md "Font settings"). -->
+    <string name="air_settings_font_per_script">الخط لكل كتابة</string>
+    <string name="air_font_latin">اللاتينية والسيريلية</string>
+    <string name="air_font_arabic">العربية</string>
+    <string name="air_font_plex">Plex</string>
+    <string name="air_font_naskh">النسخ</string>
+    <string name="air_font_system">النظام</string>
+    <string name="air_font_plex_spoken">IBM Plex</string>
+    <string name="air_font_naskh_spoken">خط النسخ</string>
+    <string name="air_font_system_spoken">خط النظام</string>
+    <!-- Task 16, stage 4: the text settings (design/DESIGN.md "Font settings"). -->
+    <string name="air_settings_message_size">حجم الرسائل</string>
+    <string name="air_settings_message_size_exact">الحجم بالضبط</string>
+    <string name="air_settings_interface_size">حجم الواجهة</string>
+    <string name="air_settings_interface_size_exact">حجم الواجهة بالضبط</string>
+    <string name="air_size_xs_spoken">صغير جدًا</string>
+    <string name="air_size_s_spoken">صغير</string>
+    <string name="air_size_m_spoken">متوسط</string>
+    <string name="air_size_l_spoken">كبير</string>
+    <string name="air_size_xl_spoken">كبير جدًا</string>
+    <string name="air_settings_heavier">خط أثقل</string>
+    <string name="air_settings_heavier_detail">«النص الغامق» في النظام يجعله أثقل أيضًا.</string>
+    <string name="air_settings_line_spacing">تباعد الأسطر</string>
+    <string name="air_line_compact">متقارب</string>
+    <string name="air_line_normal">عادي</string>
+    <string name="air_line_relaxed">واسع</string>
+    <string name="air_settings_text_default">الافتراضي</string>
+    <string name="air_settings_text_preview">معاينة</string>
+    <string name="air_settings_text_preview_reply">حسنًا، شكرًا!</string>
+    <string name="air_settings_text_preview_ask">وذكّرني كم ماءً نأخذ</string>
     <string name="air_settings_notifications">الإشعارات</string>
     <string name="air_settings_transfer">نقل الملف الشخصي</string>
     <string name="air_settings_network">الشبكة</string>
     <string name="air_settings_connection">الاتصال</string>
+    <!-- KHANDAQ (task 19C, NET-06): Settings, Network: Restore default network settings, as on iOS and the desktop. -->
+    <string name="air_settings_restore_network">استعادة إعدادات الشبكة الافتراضية</string>
+    <string name="air_settings_restore_network_question">استعادة إعدادات الشبكة الافتراضية؟</string>
+    <string name="air_settings_restore_network_note">تعود إعدادات UDP وIPv6 والشبكة المحلية وTor ووكيلك الخاص و«اتصالات مباشرة فقط» إلى قيم الملف الشخصي الجديد، وتسري عند تشغيل Khandaq في المرة التالية.</string>
+    <string name="air_settings_restore_network_verb">استعادة</string>
+    <string name="air_settings_network_restored">تمت استعادة إعدادات الشبكة</string>
     <string name="air_settings_about">حول التطبيق</string>
     <string name="air_dossier_remove">حذف</string>
     <string name="air_dossier_remove_title_format">حذف %1$s من جهات الاتصال؟</string>
     <string name="air_dossier_remove_message">ستُحذف المحادثة من هذا الجهاز. للتراسل من جديد ستحتاجان إلى طلب جديد.</string>
     <string name="air_chat_jump_latest">إلى أحدث الرسائل</string>
+    <string name="air_chat_jump_latest_new">إلى أحدث الرسائل، الجديدة: %1$s</string>
+    <string name="air_chat_back_to_reply">العودة إلى الرد</string>
     <string name="air_nc_greeting">مرحباً! هل من الممكن أن تقبل إضافتي في قائمتك؟</string>
     <string name="air_nc_id_label">معرّف الطرف الآخر</string>
     <string name="air_nc_id_placeholder">الصق المعرّف: 76 رمزًا من الأرقام والحروف من A إلى F</string>
@@ -268,6 +411,7 @@
         <item quantity="other">الرموز المتبقية: %1$d.</item>
     </plurals>
     <string name="air_nc_verdict_bad">لم يتطابق التحقق: في المعرّف خطأ أو لم يُنسخ كاملًا. انسخه مرة أخرى.</string>
+    <string name="id_not_valid">المعرّف غير صالح: فيه خطأ مطبعي أو لم يُنسخ كاملًا.</string>
     <string name="air_nc_verdict_own">هذا معرّفك أنت: تُرسله إلى الآخرين ولا تضيفه.</string>
     <string name="air_nc_verdict_contact_format">%1$s موجود في جهات الاتصال.</string>
     <string name="air_nc_verdict_they_asked">أرسل إليك هذا الشخص طلبًا بالفعل، وهو ينتظر في «الطلبات».</string>
@@ -290,7 +434,6 @@
     <string name="air_nc_send">إرسال الطلب</string>
     <string name="air_nc_own_title">معرّفك</string>
     <string name="air_nc_own_note">أرسله إلى من يريد إضافتك.</string>
-    <string name="air_nc_copy">نسخ</string>
     <string name="air_nc_copied">تم نسخ المعرّف</string>
     <string name="air_nc_sent_title">الطلب في الطريق</string>
     <string name="air_nc_sent_text">سيُرسل الطلب حالما يتصل الطرف الآخر. سيُعرف اسمه بعد أن يقبل الطلب. حتى ذلك الحين يظهر في القائمة بعبارة «بانتظار الرد».</string>
@@ -312,6 +455,7 @@
     </plurals>
     <string name="air_cmd_id_own">هذا معرّفك</string>
     <string name="air_cmd_id_bad">لم يتطابق التحقق</string>
+    <string name="air_cmd_id_not_valid">المعرّف غير صالح</string>
     <string name="air_cmd_id_contact">موجود في جهات الاتصال</string>
     <string name="air_nc_clear">مسح</string>
     <string name="air_invite_tag">دعوة إلى مجموعة</string>
@@ -325,7 +469,7 @@
     <string name="air_group_role_moderator">مشرف</string>
     <string name="air_group_role_user">عضو</string>
     <string name="air_group_role_observer">مراقب</string>
-    <string name="air_group_you_founder">أنت مؤسس المجموعة: تعيّن المشرفين، وتجعل أي شخص عضوًا أو مراقبًا، وتزيل الأعضاء، وتغيّر إعدادات المجموعة.</string>
+    <string name="air_group_you_founder">أنت مؤسس المجموعة: تدير أعضاءها ومشرفيها وإعداداتها.</string>
     <string name="air_group_you_moderator">أنت مشرف: تجعل الأعضاء مراقبين والمراقبين أعضاء، ويمكنك إزالتهم من المجموعة.</string>
     <string name="air_group_you_user">أنت عضو: تكتب في المجموعة، ويديرها المؤسس والمشرفون.</string>
     <string name="air_group_you_observer">أنت مراقب: تقرأ المجموعة لكن لا يمكنك الكتابة. يمكن لمشرف أن يمنحك حق الكتابة.</string>
@@ -337,32 +481,15 @@
         <item quantity="many">%1$d عضوًا</item>
         <item quantity="other">%1$d عضو</item>
     </plurals>
-    <string name="air_group_header_format">%1$s، %2$d متصلون الآن</string>
-    <string name="air_group_header_none_format">%1$s، لا أحد غيرك متصل الآن</string>
+    <string name="air_group_header_format">%1$s، %2$d متصلون</string>
+    <string name="air_group_header_none_format">%1$s، لا أحد غيرك متصل</string>
     <string name="air_group_header_offline_format">%1$s، لا اتصال بالمجموعة</string>
+    <!-- KHANDAQ (inbox #105): a public group says no total; with somebody online it says air_reach_group_online -->
+    <string name="air_group_header_open_none">لا أحد غيرك متصل</string>
+    <string name="air_group_header_open_offline">لا اتصال بالمجموعة</string>
     <string name="air_group_hint_offline">لا اتصال بالمجموعة: تنتظر الرسائل على هذا الجهاز وتُرسل عند الاتصال</string>
     <string name="air_group_hint_alone">أنت وحدك في المجموعة حتى الآن: ادعُ آخرين من ملف المجموعة</string>
     <string name="air_group_hint_none">لا أحد متصل الآن: يستلمها الأعضاء عند اتصالهم</string>
-    <plurals name="air_group_hint_all_format">
-        <item quantity="zero">يستلمها الآن الجميع (%1$d): كلهم متصلون</item>
-        <item quantity="one">يستلمها الآن الجميع (%1$d): كلهم متصلون</item>
-        <item quantity="two">يستلمها الآن الاثنان (%1$d): كلاهما متصل</item>
-        <item quantity="few">يستلمها الآن الجميع (%1$d): كلهم متصلون</item>
-        <item quantity="many">يستلمها الآن الجميع (%1$d): كلهم متصلون</item>
-        <item quantity="other">يستلمها الآن الجميع (%1$d): كلهم متصلون</item>
-    </plurals>
-    <plurals name="air_group_hint_format">
-        <item quantity="zero">يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</item>
-        <item quantity="one">يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</item>
-        <item quantity="two">يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</item>
-        <item quantity="few">يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</item>
-        <item quantity="many">يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</item>
-        <item quantity="other">يستلمها الآن %1$d من %2$d، والباقون عند اتصالهم</item>
-    </plurals>
-    <string name="air_group_hint_one_other">العضو الآخر متصل ويستلمها الآن</string>
-    <string name="air_group_get_now">يستلمونها الآن</string>
-    <string name="air_group_get_now_spoken_format">يستلمونها الآن: %1$s</string>
-    <string name="air_group_dossier_hint">يفتح ملف المجموعة</string>
     <string name="air_group_read_only_observer">قراءة فقط. أنت مراقب: يمكن لمشرف أن يمنحك حق الكتابة.</string>
     <string name="air_group_read_only_moderators">قراءة فقط. يكتب هنا المشرفون والمؤسس فقط.</string>
     <string name="air_group_read_only_founder">قراءة فقط. يكتب هنا المؤسس فقط.</string>
@@ -373,11 +500,14 @@
     <string name="air_group_member_status_format">%1$s، %2$s</string>
     <string name="air_group_member_offline">غير متصل</string>
     <string name="air_group_your_role">دورك</string>
-    <string name="air_group_write_privately">راسله على انفراد</string>
     <string name="air_group_member_mute">كتم في هذه المجموعة</string>
     <string name="air_group_member_unmute">إلغاء الكتم في هذه المجموعة</string>
     <string name="air_group_member_muted_format">كُتم %1$s في هذه المجموعة</string>
     <string name="air_group_member_unmuted_format">أُلغي كتم %1$s</string>
+    <string name="air_group_member_hide">إخفاء رسائله</string>
+    <string name="air_group_member_show">إظهار رسائله</string>
+    <string name="air_group_member_hidden_format">%1$s: الرسائل مخفية على هذا الجهاز</string>
+    <string name="air_group_member_shown_format">%1$s: الرسائل ظاهرة مجددًا</string>
     <string name="air_group_make_moderator">تعيين مشرفًا</string>
     <string name="air_group_make_user">جعله عضوًا</string>
     <string name="air_group_make_observer">جعله مراقبًا</string>
@@ -410,6 +540,7 @@
     <string name="air_new_group_name_first">سمِّ المجموعة لإنشائها</string>
     <string name="air_new_group_name_too_long">الاسم طويل جدًا لمجموعة: اختصره</string>
     <string name="air_invite_already_member">في المجموعة بالفعل</string>
+    <string name="air_invite_already_in_group_format">«%1$s» في المجموعة بالفعل</string>
     <string name="air_invite_when_online">ستصله الدعوة عند اتصاله</string>
     <string name="air_invite_no_contacts">لا توجد جهات اتصال بعد: أضف شخصًا أولًا.</string>
     <string name="air_invite_search">ابحث عن جهة اتصال</string>
@@ -431,12 +562,16 @@
     <string name="air_network_title_relay">متصل، عبر خادم وسيط</string>
     <string name="air_network_title_connecting">جارٍ الاتصال</string>
     <string name="air_network_title_offline">لا شبكة</string>
+    <string name="air_network_title_restricted">لا اتصال عبر هذا الإنترنت</string>
     <string name="air_no_network_note">ستنتظر الرسائل والملفات وتُرسَل تلقائيًا عند عودة الاتصال.</string>
+    <string name="air_no_network_note_saved">تبقى الملاحظات على هذا الجهاز فقط ولا تحتاج إلى شبكة.</string>
     <string name="air_no_network_back">عاد الاتصال</string>
     <string name="air_network_meaning_direct">تُرسل الرسائل فورًا، مباشرةً إلى هاتف الطرف الآخر.</string>
     <string name="air_network_meaning_relay">تُرسل الرسائل فورًا عبر خادم وسيط: هذه الشبكة تغلق الطريق المباشر، ولا يؤثر ذلك على التسليم.</string>
     <string name="air_network_meaning_connecting">الإنترنت متوفر والتطبيق يبحث عن الشبكة. تنتظر الرسائل الجديدة في الطريق وستُرسل تلقائيًا.</string>
     <string name="air_network_meaning_offline">لا يوجد إنترنت على الهاتف. تنتظر الرسائل الجديدة في الطريق وستُرسل عند عودته.</string>
+    <!-- KHANDAQ (RU 2026-11, C5): the one hint of a restricted-network episode (RestrictedNetworkMode). -->
+    <string name="air_network_meaning_restricted">لا يوجد اتصال بشبكة Khandaq عبر هذا الإنترنت. على إنترنت الهاتف المحمول في روسيا يعني هذا عادةً وجود قيود؛ سيعيد Khandaq الاتصال تلقائيًا عبر Wi-Fi أو الإنترنت المنزلي.</string>
     <string name="air_network_internet">الإنترنت</string>
     <string name="air_network_internet_yes">متوفر</string>
     <string name="air_network_internet_no">غير متوفر</string>
@@ -444,6 +579,14 @@
     <string name="air_network_link_direct">مباشر</string>
     <string name="air_network_link_relay">عبر خادم وسيط</string>
     <string name="air_network_link_none">ليس بعد</string>
+    <!-- KHANDAQ (RU 2026-11, C7): the proxy row of the Network screen, while Tox talks through one -->
+    <string name="air_network_proxy">الوكيل</string>
+    <string name="air_network_proxy_tor">Tor (Orbot)</string>
+    <string name="air_network_proxy_own">وكيل SOCKS5 الخاص بك</string>
+    <string name="air_network_proxy_checking">جارٍ التحقق</string>
+    <string name="air_network_proxy_ok">يستجيب</string>
+    <string name="air_network_proxy_none">لا يستجيب</string>
+    <string name="air_network_proxy_unusable">غير صالح</string>
     <string name="air_network_reconnect">إعادة الاتصال</string>
     <string name="air_network_reconnect_toast">جارٍ إعادة الاتصال</string>
     <string name="air_network_log">سجل للدعم الفني</string>
@@ -479,12 +622,13 @@
     <string name="air_group_author_unconfirmed">المرسل غير مؤكد</string>
     <string name="air_group_author_unknown">عضو في المجموعة</string>
     <string name="air_group_mentions_you">يذكرك</string>
-    <string name="air_group_private_to_you">رسالة خاصة إليك</string>
     <string name="air_group_private_to_format">رسالة خاصة إلى %1$s</string>
     <!-- The group dossier (redesign, stage 3b), the iOS keys and words -->
     <string name="air_group_dossier_title">المجموعة</string>
     <string name="air_group_who_gets_now">من يستلم الرسالة الآن</string>
     <string name="air_group_members">الأعضاء</string>
+    <string name="air_group_members_seen_format">الأعضاء الذين رآهم هذا الجهاز: %1$d</string>
+    <string name="air_group_members_old">لم يتصلوا منذ مدة طويلة</string>
     <string name="air_group_search_members">ابحث عن عضو</string>
     <string name="air_group_key">مفتاح المجموعة</string>
     <string name="air_group_copy_key">نسخ</string>
@@ -495,11 +639,16 @@
     <string name="air_group_settings_detail">اسمك في المجموعة، الموضوع، من ينضم ومن يكتب</string>
     <string name="air_group_settings_detail_name">اسمك في المجموعة، اسم المجموعة، من ينضم ومن يكتب</string>
     <string name="air_group_nobody_found">لا أحد بهذا الاسم</string>
-    <string name="air_group_who_gets_now_note_format">متصلون الآن: %1$d من %2$d. يستلم الباقون الرسائل عند اتصالهم.</string>
+    <string name="air_group_who_gets_now_note_format">متصلون الآن: %1$d من %2$d دون احتسابك. يستلم الباقون الرسائل عند اتصالهم.</string>
+    <string name="air_group_who_gets_now_open_note_format">متصلون الآن: %1$d دون احتسابك. يستلم الباقون الرسائل عند اتصالهم.</string>
     <string name="air_group_key_copied">نُسخ مفتاح المجموعة</string>
     <string name="air_group_clear_history">مسح السجل</string>
     <string name="air_group_clear_history_title">مسح سجل هذه المجموعة؟</string>
     <string name="air_group_clear_history_message">تُحذف الرسائل من هذا الجهاز فقط، وتبقى لدى الأعضاء.</string>
+    <!-- KHANDAQ (task 19C, CNT-12): the contact dossier's Clear history, as a group's. -->
+    <string name="air_dossier_clear_history">مسح السجل</string>
+    <string name="air_dossier_clear_history_title">مسح سجل هذه المحادثة؟</string>
+    <string name="air_dossier_clear_history_message">تُحذف الرسائل وملفاتها من هذا الجهاز فقط، وتبقى لدى الطرف الآخر.</string>
     <string name="air_group_remove_system_format">حذف رسائل النظام: %d</string>
     <string name="air_group_remove_system_message">تُحذف من هذا الجهاز ملاحظات الانضمام والمغادرة وتغييرات المجموعة.</string>
     <string name="air_group_remove_system_action">حذف</string>
@@ -510,22 +659,73 @@
     <!-- Group dossier (stage 3b): your own row and the member rows (from iOS). -->
     <string name="air_group_member_you_format">%s (أنت)</string>
     <string name="air_group_member_hint">يفتح الإجراءات الخاصة بهذا العضو</string>
-    <!-- E21 (stage 3b): a large group file goes all the same; the line under the field says it may be slow. -->
-    <string name="air_group_file_slow_format">قد يستغرق ملف بحجم %1$s وقتًا طويلًا حتى يصل إلى الأعضاء.</string>
     <!-- E21 (stage 3b): deleting a group from the list asks from below, with its consequence. -->
     <string name="air_group_delete_title_format">حذف %1$s؟</string>
     <string name="air_group_delete_message">تُحذف المجموعة ورسائلها وملفاتها من هذا الجهاز. وإن كنت ما زلت فيها فستغادرها.</string>
     <!-- Testers' ideas (0.2.67): over the first message that came while the chat was closed (AirUnreadMark); iOS unread_messages_separator -->
     <string name="air_unread_mark">رسائل غير مقروءة</string>
     <!-- KHANDAQ (testers' ideas, 0.2.67): Settings, Notifications: the row that opens the phone's settings of the background channel, where its notification can be hidden. -->
+    <!-- KHANDAQ (task 19C, NOT-05): the switches of Settings > Notifications, as the desktop names them. -->
+    <string name="air_settings_notify">التنبيه بالرسائل الجديدة</string>
+    <string name="air_settings_notification_sound">الصوت</string>
+    <!-- KHANDAQ (task 19C, NOT-09): Settings, Notifications, as on the desktop. -->
+    <string name="air_settings_busy_sound">الصوت في حالة «مشغول»</string>
+    <string name="air_settings_busy_sound_note">عندما تكون حالتك «مشغول» (ملفي الشخصي، الحالة) تصل الرسائل بلا صوت، ما لم يكن هذا مفعّلًا.</string>
+    <string name="air_settings_groups_title">المجموعات</string>
+    <string name="air_settings_mentions_only">فقط عند الإشارة إليك</string>
+    <string name="air_settings_mentions_only_note">تُحتسب رسائل المجموعات الأخرى دون صوت أو إشعار.</string>
     <string name="air_settings_background_notification">إشعار الخلفية</string>
     <string name="air_settings_background_notification_note">يعمل Khandaq في الخلفية لاستقبال الرسائل. يمكنك إخفاء هذا الإشعار، وسيواصل التطبيق العمل.</string>
     <string name="air_settings_background_notification_failed">لم يفتح الهاتف إعدادات الإشعارات. تجدها في إعدادات الهاتف: «التطبيقات» ثم «Khandaq» ثم «الإشعارات».</string>
+    <string name="air_settings_allow_notifications">السماح بالإشعارات</string>
+    <string name="air_settings_allow_notifications_note">لا يعرض Android إشعارات Khandaq.</string>
+    <!-- KHANDAQ (sounds, 29.11): docs/SOUNDS.md, rule 8. -->
+    <string name="air_settings_chat_sounds">أصوات المحادثة</string>
+    <string name="air_settings_chat_sounds_note">صوت عند إرسال رسالة أو استلامها في محادثة مفتوحة</string>
+    <!-- KHANDAQ (sounds v2, 30.11): sound sets, docs/SOUNDS.md rules 9 and 16. -->
+    <string name="air_settings_sounds">الأصوات</string>
+    <string name="air_sound_set">مجموعة الأصوات</string>
+    <string name="air_sound_set_note">اضغط على مجموعة لسماع صوت إشعارها</string>
+    <string name="air_sound_set_phone">من إعدادات الهاتف: %1$s</string>
+    <string name="air_sound_set_drops">قطرات</string>
+    <string name="air_sound_set_clicks">نقرات</string>
+    <string name="air_sound_set_wood">خشب</string>
+    <string name="air_sound_set_paper">ورق</string>
+    <string name="air_sound_set_bubbles">فقاعات</string>
+    <!-- KHANDAQ (sounds v2, 30.11): vibration, docs/SOUNDS.md rules 12 and 16. -->
+    <string name="air_vibration">الاهتزاز</string>
+    <string name="air_vibration_always">دائمًا</string>
+    <string name="air_vibration_silent">في الوضع الصامت فقط</string>
+    <string name="air_vibration_never">أبدًا</string>
+    <!-- KHANDAQ (sounds v2, 30.11): muting a chat, docs/SOUNDS.md rules 11 and 16. -->
+    <string name="air_mute_menu">كتم الإشعارات</string>
+    <string name="air_mute_unmute">إلغاء كتم الإشعارات</string>
+    <string name="air_mute_for_1h">لمدة ساعة واحدة</string>
+    <string name="air_mute_for_8h">لمدة 8 ساعات</string>
+    <string name="air_mute_for_12h">لمدة 12 ساعة</string>
+    <string name="air_mute_for_1d">لمدة يوم واحد</string>
+    <string name="air_mute_for_3d">لمدة 3 أيام</string>
+    <string name="air_mute_until_date">حتى تاريخ ووقت محددين</string>
+    <string name="air_mute_forever">إلى الأبد</string>
+    <string name="air_mute_picker_title">كتم حتى</string>
+    <string name="air_mute_picker_button">كتم</string>
+    <string name="air_mute_picker_error">اختر وقتًا بعد الآن</string>
+    <string name="air_mute_state_on">مفعّلة</string>
+    <string name="air_mute_state_until">مكتومة حتى %1$s</string>
+    <string name="air_mute_state_muted">مكتومة</string>
+    <!-- KHANDAQ (sounds v2, 30.11): a chat's own sound, docs/SOUNDS.md rules 10, 12 and 16. -->
+    <string name="air_chat_sound_choose">اختيار الصوت</string>
+    <string name="air_chat_sound_off">إيقاف الصوت</string>
+    <string name="air_chat_sound_on">تشغيل الصوت</string>
+    <string name="air_chat_sound_vibrate">الاهتزاز فقط</string>
+    <string name="air_chat_sound_default">الافتراضي (%1$s)</string>
+    <string name="air_chat_sound_none">بلا صوت</string>
+    <string name="air_mute_state_sound_off">بلا صوت</string>
     <!-- KHANDAQ (26.11.2026): a member of a group to contacts, private messages in the feed. -->
     <string name="air_group_private_note_to_format">خاصة إلى %1$s: لا يراها الأعضاء الآخرون</string>
     <string name="air_group_private_note_to_you">خاصة إليك: لا يراها الأعضاء الآخرون</string>
     <string name="air_group_contact_sent_format">أُرسل الطلب: سيظهر %1$s في جهات اتصالك بعد قبوله</string>
-    <string name="air_group_contact_offline_format">%1$s غير متصل في هذه المجموعة الآن: أرسل الطلب عندما يعود</string>
+    <string name="air_group_contact_waiting_format">سيُرسل الطلب عندما يعود «%1$s» إلى المجموعة «%2$s».</string>
     <string name="air_group_contact_failed">لم يُرسَل الطلب. حاول مرة أخرى.</string>
     <string name="air_group_contact_added_format">أصبح %1$s في جهات اتصالك</string>
     <string name="air_group_contact_from_format">من المجموعة %1$s</string>
@@ -536,8 +736,78 @@
     <string name="air_group_contact_request_words">قبلتُ طلبك من مجموعتنا</string>
     <string name="air_group_member_key_title">المفتاح في هذه المجموعة</string>
     <string name="air_group_member_key_note">هذا المفتاح خاص بهذه المجموعة فقط ولا يضيفه إلى جهات الاتصال. استخدم «إضافة إلى جهات الاتصال».</string>
+    <string name="air_group_member_kept_link">كان هذا العضو مرتبطًا بإحدى جهات اتصالك. سيعود الارتباط عندما تؤكده جهة الاتصال تلك في إصدار حديث من Khandaq.</string>
     <string name="air_nc_verdict_member_format">هذا مفتاح %1$s في المجموعة %2$s، وليس معرّفًا</string>
     <string name="air_nc_verdict_member_unnamed_format">هذا مفتاح %1$s في إحدى مجموعاتك، وليس معرّفًا</string>
     <string name="air_nc_send_member_request">أرسل طلب اتصال عبر المجموعة</string>
     <string name="air_cmd_member_format">%1$s في المجموعة %2$s</string>
+    <string name="air_nc_verdict_own_key">هذا مفتاحك أنت.</string>
+    <string name="air_nc_verdict_key_contact_format">«%1$s» ضمن جهات اتصالك.</string>
+    <string name="air_nc_verdict_key_only">هذا مفتاح وليس معرّفًا: معرّف Khandaq من 76 حرفًا. اطلب منه معرّفه، أو استخدم «إضافة إلى جهات الاتصال» عليه في مجموعة.</string>
+    <!-- KHANDAQ (wave 1, 30.11.2026): pinned chats (ChatPins). -->
+    <string name="air_chat_pin">تثبيت</string>
+    <string name="air_chat_unpin">إلغاء التثبيت</string>
+    <string name="air_chat_pin_limit">يمكنك تثبيت %1$d محادثات كحد أقصى</string>
+    <string name="air_row_pinned">مثبّتة</string>
+    <string name="air_row_muted">مكتوم</string>
+    <string name="air_search_close">إغلاق</string>
+    <!-- KHANDAQ (wave 1, 30.11.2026): the menu of a message, its footer, the pinned message, Forward. -->
+    <string name="air_msg_menu_title">إجراءات الرسالة</string>
+    <string name="air_msg_copy_text">نسخ النص</string>
+    <string name="air_msg_copy_link">نسخ الرابط</string>
+    <string name="air_msg_copy_photo">نسخ الصورة</string>
+    <string name="air_msg_translate">ترجمة</string>
+    <string name="air_msg_forward">إعادة توجيه</string>
+    <string name="air_msg_save_to_saved">حفظ في «الرسائل المحفوظة»</string>
+    <string name="air_msg_saved_to_saved">تم الحفظ في «الرسائل المحفوظة»</string>
+    <string name="air_msg_select">تحديد</string>
+    <string name="air_msg_pinned_title">رسالة مثبتة</string>
+    <string name="air_msg_pinned_count_format">رسالة مثبتة %1$d من %2$d</string>
+    <string name="air_msg_pinned_not_loaded">الرسالة المثبتة ليست في الجزء المحمّل من الدردشة</string>
+    <string name="air_msg_read_today">اليوم في %1$s</string>
+    <string name="air_msg_read_yesterday">أمس في %1$s</string>
+    <string name="air_msg_read_on">%1$s في %2$s</string>
+    <string name="air_msg_delivered_today">وصلت في %1$s</string>
+    <string name="air_msg_delivered_yesterday">وصلت أمس في %1$s</string>
+    <string name="air_msg_delivered_on">وصلت %1$s في %2$s</string>
+    <string name="air_msg_read">تمت القراءة</string>
+    <string name="air_forward_title">إعادة توجيه إلى</string>
+    <string name="air_forward_search">البحث في الدردشات</string>
+    <string name="air_forward_none">لا توجد دردشة بهذا الاسم</string>
+    <string name="air_forward_comment_hint">أضف تعليقًا</string>
+    <string name="air_forward_send_format">إرسال (%d)</string>
+    <string name="air_forward_send_spoken">إرسال إلى الدردشات: %d</string>
+    <string name="air_forward_full">يمكنك اختيار 20 دردشة كحد أقصى</string>
+    <string name="air_forward_done_many">تمت إعادة التوجيه إلى الدردشات: %d</string>
+    <string name="air_forward_not_sent">لم يُرسل إلى %1$s: %2$s</string>
+    <string name="air_forward_deleted">لم تتم إعادة توجيه رسالة محذوفة</string>
+    <string name="air_forward_read_only">للقراءة فقط</string>
+    <string name="air_forward_files_away">لا يمكن إعادة توجيه ملفات ليست على هذا الجهاز بعد</string>
+    <!-- KHANDAQ (task 19 B): the marks of the chat list and the jump buttons (docs/DESIGN-chatlist-badges.md §7). -->
+    <string name="air_badge_reactions_a11y">تفاعلات جديدة: %1$d</string>
+    <string name="air_badge_mentions_a11y">إشارات إليك: %1$d</string>
+    <string name="air_badge_next_mention">الإشارة التالية، %1$d</string>
+    <string name="air_badge_next_reaction">التفاعل التالي، %1$d</string>
+    <string name="air_badge_mark_all_read">تعليم الكل كمقروء</string>
+    <!-- KHANDAQ (redesign v2, C02): Join a group, the third way of the create sheet, with iOS's keys and words. -->
+    <string name="air_join_title">الانضمام إلى مجموعة</string>
+    <string name="air_join_key_placeholder">مفتاح من 64 حرفًا</string>
+    <string name="air_join_key_hint">مفتاح المجموعة موجود في ملفها: اطلب من أحد الأعضاء أن ينقر «نسخ» هناك أو أن يعرض رمز QR.</string>
+    <string name="air_join_key_partial_format">%1$d من 64 حرفًا</string>
+    <string name="air_join_key_not_key">هذا ليس مفتاح مجموعة: المفتاح 64 حرفًا من الأرقام والحروف من A إلى F.</string>
+    <string name="air_join_key_person">هذا معرّف شخص وليس مفتاح مجموعة. يُضاف الشخص من «جهة اتصال جديدة».</string>
+    <string name="air_join_key_member">أنت في هذه المجموعة بالفعل.</string>
+    <string name="air_join_open_group">فتح المجموعة</string>
+    <string name="air_join_password_placeholder">إن عيّنها المؤسس</string>
+    <string name="air_join_password_note">اتركه فارغًا إن لم تكن للمجموعة كلمة مرور.</string>
+    <string name="air_join_how">يُعثر على المجموعة حين يكون أحد أعضائها متصلًا. وإن كان بينهم أحد جهات اتصالك، يطلب منه Khandaq أن يرسل إليك دعوة.</string>
+    <string name="air_join_why_key">مفتاح المجموعة أولًا</string>
+    <string name="air_reaction_who_reacted">من تفاعل</string>
+    <string name="air_edit_history_title">سجل التعديلات</string>
+    <string name="air_edit_history_original">النص الأصلي، %1$s</string>
+    <string name="air_edit_history_gap">لم تُحفظ بعض النسخ بينهما.</string>
+    <string name="air_edit_history_not_kept">لم تُحفظ النسخ السابقة من هذه الرسالة على هذا الجهاز.</string>
+    <string name="air_spoken_parts_format">%1$s، %2$s</string>
+    <string name="air_spoken_label_format">%1$s: %2$s</string>
+    <string name="air_spoken_sentences_format">%1$s. %2$s</string>
 </resources>

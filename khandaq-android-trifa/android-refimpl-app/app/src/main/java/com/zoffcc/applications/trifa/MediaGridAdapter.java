@@ -9,7 +9,6 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
-import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
@@ -50,11 +49,36 @@ class MediaGridAdapter extends RecyclerView.Adapter<MediaGridAdapter.VH>
     private IconicsDrawable selectCheckedIcon;
     private IconicsDrawable selectUncheckedIcon;
 
+    /** KHANDAQ (redesign v2, C05): the kit's media gap between the thumbnails, put on the list this grid fills. */
+    private MediaGridGaps gaps;
+
     MediaGridAdapter(final List<Uri> items, final OnPick pickCallback, final OnSelectionChanged selectionCallback)
     {
         this.items = items;
         this.pickCallback = pickCallback;
         this.selectionCallback = selectionCallback;
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull final RecyclerView list)
+    {
+        super.onAttachedToRecyclerView(list);
+        if (gaps == null)
+        {
+            gaps = new MediaGridGaps(list.getResources().getDimensionPixelSize(R.dimen.kq_spacing_media_gap));
+        }
+        list.removeItemDecoration(gaps);
+        list.addItemDecoration(gaps);
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull final RecyclerView list)
+    {
+        if (gaps != null)
+        {
+            list.removeItemDecoration(gaps);
+        }
+        super.onDetachedFromRecyclerView(list);
     }
 
     @NonNull
@@ -70,7 +94,7 @@ class MediaGridAdapter extends RecyclerView.Adapter<MediaGridAdapter.VH>
             final int pos = vh.getBindingAdapterPosition();
             if (pos != RecyclerView.NO_POSITION)
             {
-                toggle(items.get(pos));
+                toggle(view.getContext(), items.get(pos));
             }
         });
         vh.itemView.setOnClickListener(view ->
@@ -83,7 +107,7 @@ class MediaGridAdapter extends RecyclerView.Adapter<MediaGridAdapter.VH>
             final Uri uri = items.get(pos);
             if (!selected.isEmpty())
             {
-                toggle(uri);
+                toggle(view.getContext(), uri);
             }
             else if (pickCallback != null && uri != null)
             {
@@ -100,11 +124,13 @@ class MediaGridAdapter extends RecyclerView.Adapter<MediaGridAdapter.VH>
         if (videoBadgeIcon == null)
         {
             final Context ctx = h.itemView.getContext().getApplicationContext();
-            final int teal = ContextCompat.getColor(ctx, R.color.khandaq_teal);
+            // KHANDAQ (task 16, APP-01): the chosen mark in the accent of the palette in force, read in the sheet's
+            // own (the activity's) context; the application's holds no palette.
+            final int accent = AirUi.color(h.itemView.getContext(), R.color.kq_accent);
             videoBadgeIcon = new IconicsDrawable(ctx).icon(GoogleMaterial.Icon.gmd_videocam)
                     .color(Color.WHITE).sizeDp(16);
             selectCheckedIcon = new IconicsDrawable(ctx).icon(GoogleMaterial.Icon.gmd_check_circle)
-                    .color(teal).sizeDp(24);
+                    .color(accent).sizeDp(24);
             selectUncheckedIcon = new IconicsDrawable(ctx).icon(GoogleMaterial.Icon.gmd_radio_button_unchecked)
                     .color(Color.WHITE).sizeDp(24);
         }
@@ -136,7 +162,7 @@ class MediaGridAdapter extends RecyclerView.Adapter<MediaGridAdapter.VH>
         h.thumb.setAlpha(isSelected ? 0.6f : 1f);
     }
 
-    private void toggle(final Uri uri)
+    private void toggle(final Context context, final Uri uri)
     {
         if (uri == null)
         {
@@ -145,6 +171,12 @@ class MediaGridAdapter extends RecyclerView.Adapter<MediaGridAdapter.VH>
         if (selected.contains(uri))
         {
             selected.remove(uri);
+        }
+        else if (selected.size() >= MediaAlbum.MAX_COUNT)
+        {
+            // KHANDAQ (owner task 4): one send takes up to 20 photos and videos (DESIGN-media-albums.md 1.1).
+            android.widget.Toast.makeText(context, R.string.album_too_many, android.widget.Toast.LENGTH_SHORT).show();
+            return;
         }
         else
         {

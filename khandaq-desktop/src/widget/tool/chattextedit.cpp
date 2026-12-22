@@ -19,6 +19,7 @@
 
 #include "chattextedit.h"
 
+#include "src/persistence/emojirules.h"
 #include "src/persistence/smileypack.h"
 #include "src/widget/air/airtokens.h"
 #include "src/widget/translator.h"
@@ -33,9 +34,12 @@
 #include <QResizeEvent>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QUrl>
 #include <QtGlobal>
+
+#include <algorithm>
 
 namespace {
 
@@ -211,12 +215,29 @@ constexpr int MESSAGE_EDIT_MIN_HEIGHT = AirTokens::Size::control;
 constexpr int MESSAGE_EDIT_MAX_HEIGHT = AirTokens::Size::composeMax;
 constexpr int MESSAGE_EDIT_VERTICAL_PADDING = AirTokens::Space::s8 + AirTokens::Space::s8 - 1;
 
+/** A char of the field's document as toPlainText() gives it. */
+QChar plainChar(QChar character)
+{
+    switch (character.unicode()) {
+    case 0xFDD0: // the start of a frame
+    case 0xFDD1: // the end of a frame
+    case QChar::ParagraphSeparator:
+    case QChar::LineSeparator:
+        return QLatin1Char('\n');
+    case QChar::Nbsp:
+        return QLatin1Char(' ');
+    default:
+        return character;
+    }
+}
+
 } // namespace
 
 ChatTextEdit::ChatTextEdit(QWidget* parent)
     : QTextEdit(parent)
 {
-    retranslateUi();
+    // KHANDAQ (task 25, batch 0): the form that holds the field gives it its placeholder
+    // (GenericChatForm::retranslateUi), in the words of the Air composer.
     setAcceptRichText(false);
     setAcceptDrops(false);
     setLineWrapMode(QTextEdit::WidgetWidth);
@@ -228,9 +249,8 @@ ChatTextEdit::ChatTextEdit(QWidget* parent)
     document()->setDocumentMargin(0);
     new EmojiSequenceHighlighter(document());
 
+    connect(this, &QTextEdit::textChanged, this, &ChatTextEdit::keepTypedEmoji);
     connect(this, &QTextEdit::textChanged, this, &ChatTextEdit::updateHeightForContent);
-
-    Translator::registerHandler(std::bind(&ChatTextEdit::retranslateUi, this), this);
 
     updateHeightForContent();
 }
@@ -238,6 +258,26 @@ ChatTextEdit::ChatTextEdit(QWidget* parent)
 ChatTextEdit::~ChatTextEdit()
 {
     Translator::unregister(this);
+}
+
+void ChatTextEdit::keepTypedEmoji()
+{
+    // A text that holds no char from U+00A9 on has no emoji (EmojiRules); most typing ends here.
+    const QString text = toPlainText();
+    if (std::all_of(text.cbegin(), text.cend(), [](QChar unit) { return unit.unicode() < 0xA9; })) {
+        return;
+    }
+    const QString kept = EmojiRules::typed(text);
+    if (kept == text) {
+        return;
+    }
+    const int caret = textCursor().position();
+    const int before = EmojiRules::typed(text.left(caret)).size();
+    // setPlainText signals textChanged again, with the kept text, which this leaves as it is.
+    setPlainText(kept);
+    QTextCursor cursor = textCursor();
+    cursor.setPosition(qMin(before, kept.size()));
+    setTextCursor(cursor);
 }
 
 void ChatTextEdit::keyPressEvent(QKeyEvent* event)
@@ -300,15 +340,45 @@ void ChatTextEdit::setEditLastHandler(std::function<bool()> handler)
     editLast = std::move(handler);
 }
 
-void ChatTextEdit::retranslateUi()
+bool ChatTextEdit::isBlank() const
 {
-    setPlaceholderText(tr("Type your message here..."));
+    const QTextDocument* const doc = document();
+    // The last position holds the paragraph separator that ends every document.
+    const int end = doc->characterCount() - 1;
+    for (int position = 0; position < end; ++position) {
+        if (!plainChar(doc->characterAt(position)).isSpace()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QString ChatTextEdit::textStart(int length) const
+{
+    QTextCursor cursor(document());
+    cursor.setPosition(qBound(0, length, document()->characterCount() - 1),
+                       QTextCursor::KeepAnchor);
+    QString start = cursor.selectedText();
+    for (QChar& character : start) {
+        character = plainChar(character);
+    }
+    return start;
 }
 
 void ChatTextEdit::resizeEvent(QResizeEvent* event)
 {
     QTextEdit::resizeEvent(event);
     updateHeightForContent();
+}
+
+void ChatTextEdit::changeEvent(QEvent* event)
+{
+    QTextEdit::changeEvent(event);
+    if (event->type() == QEvent::FontChange) {
+        // The placeholder is drawn in the font of the viewport, which a new font of the field did not reach.
+        viewport()->setFont(font());
+        updateHeightForContent();
+    }
 }
 
 void ChatTextEdit::updateHeightForContent()

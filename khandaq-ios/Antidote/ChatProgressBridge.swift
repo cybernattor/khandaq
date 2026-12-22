@@ -14,8 +14,20 @@ class ChatProgressBridge: NSObject, ChatProgressProtocol {
 
 extension ChatProgressBridge: OCTSubmanagerFilesProgressSubscriber {
     func submanagerFiles(onProgressUpdate progress: Float, message: OCTMessageAbstract) {
+        // KHANDAQ (MSG-34, 16.12.2026): a word of a row that went already (its auto-delete end, a delete for everyone
+        // or on this device) is not read: Realm aborts the app on any property of a deleted row.
+        guard !message.isInvalidated else {
+            return
+        }
+        // KHANDAQ (task 15): a file that moves holds the update window and its action (UpdateBusy).
+        UpdateBusy.noteFileProgress()
         if let messageId = message.uniqueIdentifier {
             FileTransferStallWatcher.shared.progressReceived(for: messageId)
+            // KHANDAQ (media albums, DESIGN-media-albums.md 2.6): an item of an album that moves keeps its album's
+            // empty cells.
+            if message.messageFile?.fileIdHex?.uppercased().hasPrefix(MediaAlbum.tagPrefixHex) == true {
+                MediaAlbumMotion.shared.touch(messageId)
+            }
         }
         DispatchQueue.main.async { [weak self] in
             self?.updateProgress?(progress)
@@ -34,7 +46,8 @@ final class ChatGroupProgressBridge: NSObject, ChatProgressProtocol {
     var updateProgress: ((_ progress: Float) -> Void)?
     var updateEta: ((_ eta: CFTimeInterval, _ bytesPerSecond: OCTToxFileSize) -> Void)?
 
-    private var timer: Timer?
+    /// KHANDAQ (task 10, power P3): stops while the app is in the background.
+    private var timer: ForegroundTimer?
     private weak var message: OCTMessageAbstract?
     private var lastBytes: OCTToxFileSize = 0
     private var lastTs: CFTimeInterval = 0
@@ -42,7 +55,7 @@ final class ChatGroupProgressBridge: NSObject, ChatProgressProtocol {
     func observe(_ message: OCTMessageAbstract) {
         self.message = message
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        timer = ForegroundTimer(interval: 0.25) { [weak self] in
             self?.poll()
         }
         poll()
@@ -59,7 +72,10 @@ final class ChatGroupProgressBridge: NSObject, ChatProgressProtocol {
     }
 
     private func poll() {
-        guard let message = message, let file = message.messageFile else {
+        // KHANDAQ (MSG-34, 16.12.2026, walk adg2): the row of a file still going can go under the bar (its auto-delete
+        // end, a delete for everyone or on this device) while its cell waits for reuse with the timer on: Realm aborts
+        // the app on any property of a deleted row (RLMVerifyAttached), so the bar stops with it.
+        guard let message = message, !message.isInvalidated, let file = message.messageFile, !file.isInvalidated else {
             stop()
             return
         }
@@ -91,6 +107,8 @@ final class ChatGroupProgressBridge: NSObject, ChatProgressProtocol {
         guard lastTs > 0, bytesDone > lastBytes else {
             return 0
         }
+        // KHANDAQ (task 15): a group file that moves holds the update window and its action (UpdateBusy).
+        UpdateBusy.noteFileProgress()
 
         let delta = max(now - lastTs, 0.001)
         return OCTToxFileSize(Double(bytesDone - lastBytes) / delta)
