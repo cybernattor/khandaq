@@ -38,6 +38,24 @@ body{font-family:"IBM Plex Sans";color:#142321;position:relative}
 #E .u{position:absolute;left:660px;width:600px;top:635px;height:120px;line-height:120px;border-radius:32px;background:#fff;color:#00675a;font-size:68px;font-weight:600;letter-spacing:-.02em}
 #E .hero-platforms{position:absolute;left:0;right:0;top:810px;display:flex;justify-content:center;gap:56px;margin:0;padding:0;list-style:none;font-size:34px;color:#fff}
 #E .hero-platforms a{color:#fff;display:flex;gap:14px;align-items:center;text-decoration:none;font-size:34px}#E .hero-platforms .ic{width:36px;height:36px;color:#fff}
+
+/* 9:16; the words stay in y 250-1536 and, in the lower half, out of the right 140 px */
+.v .bg img{max-width:none!important}
+.v,.v body{width:1080px;height:1920px}
+.v #vista img{left:-1250px!important;top:930px!important;width:2560px!important;height:1100px!important}
+.v #nv{left:-1250px!important;top:900px!important;width:2560px!important;height:1100px!important}
+.v #night>img:first-child{width:1920px!important;height:1100px!important}
+.v #veil{background:linear-gradient(180deg,#f0f8f5 0%,#f0f8f5ee 45%,#f0f8f500 80%)!important}
+.v #A .lab{left:90px;top:640px;font-size:96px}.v #A .fld{left:80px;top:790px;width:920px;height:240px;padding:0 54px;font-size:150px}
+.v #B img{left:390px;top:330px;width:300px;border-radius:68px}.v #B .n{top:655px;font-size:170px}.v #B .t{top:865px;font-size:56px}
+.v #C .tx{left:90px;top:255px;width:930px}.v #C .tx .h{font-size:84px;white-space:nowrap}.v #C .tx .h br{display:none}.v #C .tx p{font-size:46px;margin-top:22px;width:860px}
+.v #link{left:90px;top:520px;width:800px;height:166px}
+.v #C .air{left:120px;top:690px;font-size:32px}.v #C .air-window{height:30.5em}
+.v #D .ph{top:255px;left:0!important;width:1080px}.v #D .cap{font-size:92px;height:150px;letter-spacing:-.035em}
+.v #D .dev{width:640px;margin:0 auto;border-width:14px;border-radius:84px}.v #D img{border-radius:68px}.v #D .top{display:none}
+.v #E .ic1{left:415px;top:360px;width:250px}.v #E .n{top:645px;font-size:140px}.v #E .t{top:830px;font-size:52px;line-height:1.3}
+.v #E .t span{display:block}.v #E .u{left:210px;width:660px;top:1030px;height:140px;line-height:140px;font-size:80px}
+.v #E .hero-platforms{left:140px;right:140px;top:1240px;flex-wrap:wrap;gap:28px 48px}.v #E .hero-platforms a{font-size:40px}
 </style>'''+sprite+'''
 <div class="bg" id="sky" style="background:linear-gradient(175deg,#f3faf7 10%,#dcece8 86%)"></div>
 <div class="bg" id="vista"><img src="/web/assets/art/alpine-light.svg" style="position:absolute;left:0;top:200px;width:1920px;height:900px"></div>
@@ -46,18 +64,18 @@ body{font-family:"IBM Plex Sans";color:#142321;position:relative}
 <div class="sc" id="A"><div class="h lab">Номер телефона</div><div class="fld"><span id="typ"></span><span id="car"></span></div></div>
 <div class="sc" id="B"><img src="/brand/icon/Pine-1024.png"><div class="h n">Khandaq</div><div class="h t">Мессенджер без номера телефона<br>и без сервера сообщений</div></div>
 <div class="sc" id="C"><div class="tx" id="t1"><div class="h">Амина не в сети.</div><p>Сообщения ждут на вашем устройстве.</p></div>
-<div class="tx" id="t2"><div class="h">Появилась.<br>Ушли сами.</div><p>Прямо на её устройство, со сквозным шифрованием.</p></div>
+<div class="tx" id="t2"><div class="h">Появилась. <br>Ушли сами.</div><p>Прямо на её устройство, со сквозным шифрованием.</p></div>
 <svg id="link" viewBox="0 0 820 170"><path id="gap" d="M70 60H750" stroke="#738481" stroke-width="7" stroke-dasharray="14 20" fill="none"/><path id="ln" d="M70 60H750" stroke="#0c9569" stroke-width="9" fill="none"/>
 <circle id="c1" cx="40" cy="60" r="30"/><circle id="c2" cx="780" cy="60" r="27" stroke-width="7"/>
 <circle id="p1" cy="60" r="17" fill="#fff" stroke="#0c9569" stroke-width="8"/><circle id="p2" cy="60" r="17" fill="#fff" stroke="#0c9569" stroke-width="8"/>
 <g font-size="32" font-weight="600" fill="#142321"><text x="10" y="140">Вы</text><text x="810" y="140" text-anchor="end">Амина</text></g></svg>
 <div class="air">'''+air+'''</div></div>
 <div class="sc" id="D"><div class="h top">Android, iPhone, Windows, macOS, Linux</div>'''+ph+'''</div>
-<div class="sc" id="E"><img class="ic1" src="/brand/icon/Pine-1024.png"><div class="h n">Khandaq</div><div class="t">Бесплатно и с открытым кодом. 37 языков.</div><div class="u">khandaq.org</div>'''+pl+'''</div>
+<div class="sc" id="E"><img class="ic1" src="/brand/icon/Pine-1024.png"><div class="h n">Khandaq</div><div class="t">Бесплатно и с открытым кодом. <span style="white-space:nowrap">37 языков.</span></div><div class="u">khandaq.org</div>'''+pl+'''</div>
 <script>
-const $=q=>document.querySelector(q),cl=(x)=>Math.max(0,Math.min(1,x)),p=(f,a,b)=>cl((f-a)/(b-a)),o=x=>1-Math.pow(1-x,4),io=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const V=location.search=='?v',DL=V?180:140,ES=420+DL;if(V)document.documentElement.classList.add('v');const $=q=>document.querySelector(q),cl=(x)=>Math.max(0,Math.min(1,x)),p=(f,a,b)=>cl((f-a)/(b-a)),o=x=>1-Math.pow(1-x,4),io=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
 const show=(e,op,y=0,s=1,x=0)=>{e.style.opacity=op;e.style.transform=`translate(${x}px,${y}px) scale(${s})`};
-const R={A:[0,80],B:[80,200],C:[200,420],D:[420,560],E:[560,680]},OUT=8;
+const R={A:[0,80],B:[80,200],C:[200,420],D:[420,ES],E:[ES,ES+120]},OUT=8;
 let fl;
 function prep(){ // FLIP deltas, as in web/assets/site.js travel()
  $('#C').style.display='block';const b=$('[data-swap=delivered]>.is-before'),a=$('[data-swap=delivered]>.is-after');
@@ -69,7 +87,7 @@ window.seek=f=>{
  const up=o(p(f,80,120)),dn=io(p(f,408,440));
  show($('#vista'),up*(1-dn),(1-up)*260+dn*300+ +150*(1-io(p(f,192,226)))-10*p(f,80,420),1.03);
  $('#veil').style.opacity=p(f,192,212)*(1-dn);
- $('#night').style.opacity=p(f,557,569); show($('#nv'),1,40*(1-o(p(f,552,680))));
+ $('#night').style.opacity=p(f,ES-3,ES+9); show($('#nv'),1,40*(1-o(p(f,ES-8,ES+120))));
  if(f<80){const s='+7 900 0';let t=f<34?s.slice(0,Math.min(8,4+Math.floor(f/7))):f<42?s.slice(0,Math.max(0,8-(f-33))):'';
   const y=$('#typ');if(f>=42){y.textContent='не нужен';y.style.color='#00675a';show(y,p(f,42,48),(1-o(p(f,42,54)))*50);y.style.display='inline-block';$('#car').style.display='none'}
   else{y.textContent=t;y.style.color='#142321';show(y,1);$('#car').style.display='block';$('#car').style.opacity=(f%20)<12?1:0}}
@@ -86,9 +104,10 @@ window.seek=f=>{
   const g=1-p(f,362,372);$('.kq-queue-ground').style.opacity=g;$('.kq-queue-head').style.opacity=g;
   const v=io(p(f,362,380));fl.forEach(([n,x,y])=>{n.style.transform=`translate(${x*v}px,${y*v}px)`});
  }
- if(f>=420&&f<560){show($('#D .top'),p(f,422,430),(1-o(p(f,422,440)))*30);
-  document.querySelectorAll('#D .ph').forEach((e,i)=>{const s=420+20*i;e.style.left=(64+i*368)+'px';const q=o(p(f,s,s+22));show(e,p(f,s,s+6),(1-q)*320,1)})}
- if(f>=560){show($('.ic1'),p(f,564,570),0,.75+.25*o(p(f,564,582)));show($('#E .n'),p(f,568,576),(1-o(p(f,568,588)))*40);show($('#E .t'),p(f,576,584),(1-o(p(f,576,596)))*40);show($('#E .u'),p(f,580,588),(1-o(p(f,580,600)))*40);show($('#E .hero-platforms'),p(f,600,608),(1-o(p(f,600,620)))*30)}
+ if(f>=420&&f<ES){show($('#D .top'),p(f,422,430),(1-o(p(f,422,440)))*30);
+  if(V)document.querySelectorAll('#D .ph').forEach((e,i)=>{const s=420+36*i,q=o(p(f,s,s+16)),z=i<4?io(p(f,s+30,s+40)):0;e.style.display=f>=s&&f<s+40?'block':'none';show(e,p(f,s,s+5)*(1-p(f,s+31,s+36)),0,1,(1-q)*500-z*500)});
+  else document.querySelectorAll('#D .ph').forEach((e,i)=>{const s=420+20*i;e.style.left=(64+i*368)+'px';const q=o(p(f,s,s+22));show(e,p(f,s,s+6),(1-q)*320,1)})}
+ if(f>=ES){const f0=f;f=f-ES+560;show($('.ic1'),p(f,564,570),0,.75+.25*o(p(f,564,582)));show($('#E .n'),p(f,568,576),(1-o(p(f,568,588)))*40);show($('#E .t'),p(f,576,584),(1-o(p(f,576,596)))*40);show($('#E .u'),p(f,580,588),(1-o(p(f,580,600)))*40);show($('#E .hero-platforms'),p(f,600,608),(1-o(p(f,600,620)))*30)}
 };
 window.ready=(async()=>{await document.fonts.load('600 40px "IBM Plex Sans"','Жa');await document.fonts.load('400 40px "IBM Plex Sans"','Жa');await document.fonts.load('500 40px "IBM Plex Sans"','Жa');await document.fonts.ready;await Promise.all([...document.images].map(i=>i.decode()));document.querySelectorAll('.sc').forEach(e=>e.style.display='none');prep();})();
 </script></html>''')
